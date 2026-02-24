@@ -368,8 +368,12 @@ const extractSuggestionsFromValue = (
 
   const record = value as Record<string, unknown>;
 
-  if (Array.isArray(record.followUpSuggestions)) {
-    const direct = sanitizeSuggestionList(record.followUpSuggestions);
+  const rawSuggestions = Array.isArray(record.followUpSuggestions)
+    ? record.followUpSuggestions
+    : null;
+
+  if (rawSuggestions) {
+    const direct = sanitizeSuggestionList(rawSuggestions);
     if (direct.length > 0) {
       return direct;
     }
@@ -594,6 +598,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhraseTagFilter = null,
     skipAutoOverlay = false,
     skipIntroPhrase = false,
+    hideLiveStreams = false,
     summonMessage,
     summonedViaWakeWord = false,
     wakeWords: wakeWordsProp,
@@ -3198,6 +3203,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [sessionForReasoningItems?.toolExecutions]);
 
   const exampleChipsVisible = useMemo(() => {
+    // Never show examples while a run is active.
+    if (isChatActive) {
+      return false;
+    }
     // Show example chips when no timeline items OR when only prewarm assistant message exists
     // (no visible user messages yet - user hasn't interacted)
     if (timelineItems.length === 0) {
@@ -3227,7 +3236,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return false;
     }
     return true;
-  }, [awaitingUserMessage, hydratingSession, loading, streamingOutput, timelineItems]);
+  }, [awaitingUserMessage, hydratingSession, isChatActive, loading, streamingOutput, timelineItems]);
 
   // Note: hasActiveToolExecution was used for filler phrase timing, now handled server-side
 
@@ -3576,8 +3585,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       if (!item.data || item.data.role !== 'assistant') {
         continue;
       }
+      const metadata = (item.data as { metadata?: Record<string, unknown> }).metadata;
       const messageMetadataSuggestions = sanitizeSuggestionList(
-        (item.data as { metadata?: Record<string, unknown> }).metadata?.followUpSuggestions
+        metadata?.followUpSuggestions
       );
       if (messageMetadataSuggestions.length > 0) {
         const messageTimestamp = toTimestamp(item.timestamp) ?? 0;
@@ -4958,6 +4968,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Deduplicate streams by session+stream identity
   const orderedStreams = useMemo(() => {
+    if (hideLiveStreams) {
+      return [];
+    }
     const resolveWindowIdentity = (stream: (typeof liveStreams)[number]): string | null => {
       const rawWindowId =
         typeof stream.windowId === 'string'
@@ -5052,7 +5065,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       streamIds: sorted.map(s => s.streamId),
     });
     return sorted;
-  }, [liveStreams]);
+  }, [liveStreams, hideLiveStreams]);
 
   // Handle pending expanded stream
   useEffect(() => {
@@ -5243,9 +5256,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [isOpen, windowed]);
 
-  const effectiveSessionId = currentSession?.id ?? sessionId ?? null;
+  // Composer/stop state must follow the same session key used by stream/tool routing.
+  const effectiveSessionId = sessionIdForStreams ?? currentSession?.id ?? sessionId ?? null;
   const activeSessionEntry = useSessionStreamingStore(state =>
     effectiveSessionId ? state.activeSessions[effectiveSessionId] : undefined
+  );
+  const streamKeySessionEntry = useSessionStreamingStore(state =>
+    sessionIdForStreams ? state.activeSessions[sessionIdForStreams] : undefined
   );
   const sessionIsActive = useMemo(
     () => (effectiveSessionId ? isSessionActive(effectiveSessionId) : false),
@@ -5253,12 +5270,76 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const hasPendingApprovalHint =
     effectivePendingApproval?.status === 'pending' ||
-    activeSessionEntry?.hasPendingApproval === true;
-  const canShowStopForSessionState = !awaitingUserMessage;
+    activeSessionEntry?.hasPendingApproval === true ||
+    streamKeySessionEntry?.hasPendingApproval === true;
+  const streamSessionActive =
+    streamKeySessionEntry?.status === 'active' ||
+    streamKeySessionEntry?.isStreaming === true ||
+    streamKeySessionEntry?.hasPendingApproval === true;
+  // `awaitingUserMessage` can remain stale during prewarm/adopted-session transitions.
+  // Never hide Stop while we have concrete active-stream signals.
+  const canShowStopForSessionState = Boolean(
+    !awaitingUserMessage ||
+      loading ||
+      sessionIsActive ||
+      streamSessionActive ||
+      hasPendingApprovalHint ||
+      isChatActive
+  );
   const stopAvailable =
     canShowStopForSessionState && !wasManuallyStoppedSession
-      ? Boolean(loading || hasPendingApprovalHint || sessionIsActive || isChatActive)
+      ? Boolean(loading || hasPendingApprovalHint || sessionIsActive || streamSessionActive || isChatActive)
       : false;
+  useEffect(() => {
+    if (!ENABLE_SESSION_DEBUG_LOGS) {
+      return;
+    }
+    const normalizedStreamSessionId = sessionIdForStreams ?? null;
+    const normalizedEffectiveSessionId = effectiveSessionId ?? null;
+    const hasSessionRoutingMismatch =
+      normalizedStreamSessionId !== null &&
+      normalizedEffectiveSessionId !== null &&
+      normalizedStreamSessionId !== normalizedEffectiveSessionId;
+    if (!hasSessionRoutingMismatch) {
+      return;
+    }
+    sessionDebugLog(() => [
+      '[ChatDialog] Session routing mismatch affecting composer state',
+      {
+        streamSessionId: normalizedStreamSessionId,
+        effectiveSessionId: normalizedEffectiveSessionId,
+        streamEntry: streamKeySessionEntry
+          ? {
+              status: streamKeySessionEntry.status ?? null,
+              isStreaming: streamKeySessionEntry.isStreaming ?? null,
+              hasPendingApproval: streamKeySessionEntry.hasPendingApproval ?? null,
+              lastActivity: streamKeySessionEntry.lastActivity ?? null,
+            }
+          : null,
+        effectiveEntry: activeSessionEntry
+          ? {
+              status: activeSessionEntry.status ?? null,
+              isStreaming: activeSessionEntry.isStreaming ?? null,
+              hasPendingApproval: activeSessionEntry.hasPendingApproval ?? null,
+              lastActivity: activeSessionEntry.lastActivity ?? null,
+            }
+          : null,
+        sessionIsActive,
+        stopAvailable,
+        isChatActive,
+        loading,
+      },
+    ]);
+  }, [
+    activeSessionEntry,
+    effectiveSessionId,
+    isChatActive,
+    loading,
+    sessionIdForStreams,
+    sessionIsActive,
+    stopAvailable,
+    streamKeySessionEntry,
+  ]);
   const showQueuePendingButton = Boolean(
     visiblePendingApproval?.status !== 'pending' &&
     (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)
@@ -5997,8 +6078,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowSketchCapture={resolvedAllowSketchCapture}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
-            suggestedFollowUps:
-              stopAvailable && !awaitingUserMessage ? [] : visibleFollowUpSuggestions,
+            suggestedFollowUps: stopAvailable || isChatActive ? [] : visibleFollowUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
           }}
           quotaNotice={providerQuotaNotice ?? undefined}
@@ -6639,20 +6719,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           <div
             className="drag-region flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
             style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-            onMouseDown={event => {
-              if (event.button !== 0) {
-                return;
-              }
-              const target = event.target as HTMLElement | null;
-              if (target?.closest('.no-drag')) {
-                return;
-              }
-              const api = (window as { avatarOverlayAPI?: { startDrag?: () => Promise<void> } })
-                .avatarOverlayAPI;
-              if (typeof api?.startDrag === 'function') {
-                void api.startDrag();
-              }
-            }}
           >
             <div className="flex items-stretch min-w-0 self-stretch">
               <div className="min-w-0 flex-1 space-y-1">
@@ -6668,6 +6734,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     <button
                       type="button"
                       role="switch"
+                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                       aria-checked={autoApproveTools}
                       onClick={() => {
                         void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
@@ -6700,10 +6767,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 </p>
               </div>
             </div>
-            <div
-              className="no-drag flex items-center gap-2 shrink-0 self-center"
-              style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            >
+            <div className="flex items-center gap-2 shrink-0 self-center">
               {/* Memory button */}
               <button
                 type="button"
@@ -6713,6 +6777,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   });
                   setIsMemoryDialogOpen(true);
                 }}
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                 title="Agent Memory"
                 aria-label="Agent Memory"
@@ -6723,6 +6788,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 <button
                   type="button"
                   onClick={handleOpenSettings}
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                   title={settingsLabel}
                   aria-label={settingsLabel}
@@ -6747,6 +6813,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     resetAndClose();
                   }
                 }}
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
                 title="Close window"
               >

@@ -27,16 +27,35 @@ export const buildChatSessionDeepLink = ({
   agentId,
   sessionId,
   mode = 'text',
+  skipIntroPhrase = false,
+  hideLiveStreams = false,
+  scheme = APP_SCHEME,
 }: {
   agentId: string;
   sessionId: string;
   mode?: 'text' | 'voice';
+  skipIntroPhrase?: boolean;
+  hideLiveStreams?: boolean;
+  scheme?: string;
 }): string => {
-  const query = new URLSearchParams({
+  const queryParams: Record<string, string> = {
     agentId,
     mode,
-  }).toString();
-  return `${APP_SCHEME}://chats/${encodeURIComponent(sessionId)}?${query}`;
+  };
+  if (skipIntroPhrase) {
+    queryParams.skipIntroPhrase = '1';
+  }
+  if (hideLiveStreams) {
+    queryParams.hideLiveStreams = '1';
+  }
+  const query = new URLSearchParams(queryParams).toString();
+  return `${scheme}://chats/${encodeURIComponent(sessionId)}?${query}`;
+};
+
+const getAlternateAppScheme = (scheme: string): string | null => {
+  if (scheme === 'aglit-ai') return 'aglit-ai-dev';
+  if (scheme === 'aglit-ai-dev') return 'aglit-ai';
+  return null;
 };
 
 export const openChatSessionDeepLink = async ({
@@ -45,12 +64,16 @@ export const openChatSessionDeepLink = async ({
   sessionId,
   focusRequested,
   mode = 'text',
+  skipIntroPhrase = false,
+  hideLiveStreams = false,
 }: {
   desktopService: DesktopService | undefined;
   agentId: string;
   sessionId: string;
   focusRequested: boolean;
   mode?: 'text' | 'voice';
+  skipIntroPhrase?: boolean;
+  hideLiveStreams?: boolean;
 }): Promise<OpenChatSessionResult> => {
   if (!focusRequested) {
     return {
@@ -69,13 +92,56 @@ export const openChatSessionDeepLink = async ({
     };
   }
 
-  const deepLinkUrl = buildChatSessionDeepLink({ agentId, sessionId, mode });
+  const deepLinkUrl = buildChatSessionDeepLink({
+    agentId,
+    sessionId,
+    mode,
+    skipIntroPhrase,
+    hideLiveStreams,
+    scheme: APP_SCHEME,
+  });
   const openResult = await desktopService.openUrl(deepLinkUrl);
+  if (openResult?.success === true) {
+    return {
+      requested: true,
+      deepLinkUrl,
+      opened: true,
+    };
+  }
+
+  const alternateScheme = getAlternateAppScheme(APP_SCHEME);
+  if (alternateScheme) {
+    const alternateDeepLinkUrl = buildChatSessionDeepLink({
+      agentId,
+      sessionId,
+      mode,
+      skipIntroPhrase,
+      hideLiveStreams,
+      scheme: alternateScheme,
+    });
+    const alternateOpenResult = await desktopService.openUrl(alternateDeepLinkUrl);
+    if (alternateOpenResult?.success === true) {
+      return {
+        requested: true,
+        deepLinkUrl: alternateDeepLinkUrl,
+        opened: true,
+      };
+    }
+
+    const primaryError = openResult?.error || 'Failed to open URL';
+    const alternateError = alternateOpenResult?.error || 'Failed to open URL';
+    return {
+      requested: true,
+      deepLinkUrl: alternateDeepLinkUrl,
+      opened: false,
+      error: `primary(${APP_SCHEME}): ${primaryError}; alternate(${alternateScheme}): ${alternateError}`,
+    };
+  }
 
   return {
     requested: true,
     deepLinkUrl,
-    opened: openResult?.success === true,
-    error: openResult?.success === true ? undefined : openResult?.error || 'Failed to open URL',
+    opened: false,
+    error: openResult?.error || 'Failed to open URL',
   };
 };

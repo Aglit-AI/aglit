@@ -1862,6 +1862,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     const skipIntro = Boolean(
       pendingWakeWordMessage || wakeWordMessageDispatched || skipIntroPhrase
     );
+    const hasStreamingActivity = Boolean(
+      streamingText &&
+        !streamingText.trim().startsWith('{') &&
+        !streamingText.trim().startsWith('[') &&
+        streamingText.trim().length > 0
+    );
+    const hasActiveSessionWork = Boolean(effectiveIsLoading || isWaitingForResponse || hasStreamingActivity);
 
     const shouldWaitForHydration = Boolean(sessionId) && !conversationHydrated;
 
@@ -1876,6 +1883,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       initialDialogContent: !!initialDialogContent,
       alreadyQueued,
       skipIntro,
+      hasActiveSessionWork,
       pendingWakeWordMessage: !!pendingWakeWordMessage,
       wakeWordMessageDispatched,
       skipIntroPhrase,
@@ -1889,6 +1897,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
       shouldWaitForHydration ||
       hasExistingMessages ||
       initialDialogContent || // Skip greeting if we have restored content from previous session
+      hasActiveSessionWork ||
       skipIntro
     ) {
       console.log('[AvatarMode] Intro phrase SKIPPED:', {
@@ -1904,6 +1913,8 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                   ? 'hasExistingMessages'
                   : initialDialogContent
                     ? 'hasInitialDialogContent'
+                    : hasActiveSessionWork
+                      ? 'sessionAlreadyActive'
                     : 'skipIntro',
       });
       return;
@@ -2016,6 +2027,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     skipIntroPhrase,
     userInfoForSubstitution,
     conversationHydrated,
+    streamingText,
+    effectiveIsLoading,
+    isWaitingForResponse,
   ]);
 
   // Queue quick acknowledgment when loading starts (user submitted text)

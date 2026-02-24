@@ -37,6 +37,7 @@ interface AvatarWindowState {
   sessionContext?: string | null; // Optional builder/system context for new sessions
   summonMessage?: string; // Wake word message to dispatch (stored for getState fallback)
   skipIntroPhrase?: boolean; // Skip intro phrase on load
+  hideLiveStreams?: boolean; // Hide live stream previews in this overlay session
   wakeWordDetected?: boolean; // Trigger wake word UI affordances in overlay
   streamDockWindow?: BrowserWindow | null; // Companion window for live streams (right side)
   streamDockPayload?: {
@@ -371,6 +372,8 @@ function createAvatarWindow(
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
+    focusable: true,
+    movable: true,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: true,
@@ -602,6 +605,7 @@ export async function enableSessionOverlay(
   examplePhrases?: string[],
   examplePhraseTagFilter?: string | string[],
   skipIntroPhrase?: boolean,
+  hideLiveStreams?: boolean,
   summonMessage?: string,
   wakeWordDetected?: boolean,
   agentConfig?: AgentConfig,
@@ -624,6 +628,7 @@ export async function enableSessionOverlay(
       existing.sessionContext = sessionContext ?? null;
       existing.summonMessage = summonMessage;
       existing.skipIntroPhrase = skipIntroPhrase;
+      existing.hideLiveStreams = hideLiveStreams;
       existing.wakeWordDetected = wakeWordDetected;
       existing.window.webContents.send('session-overlay:init', {
         agentId,
@@ -635,6 +640,7 @@ export async function enableSessionOverlay(
         examplePhraseTagFilter,
         sessionContext: sessionContext ?? null,
         skipIntroPhrase,
+        hideLiveStreams,
         summonMessage,
         wakeWordDetected,
         agentConfig,
@@ -673,6 +679,7 @@ export async function enableSessionOverlay(
           ws.sessionContext = sessionContext ?? null;
           ws.summonMessage = summonMessage;
           ws.skipIntroPhrase = skipIntroPhrase;
+          ws.hideLiveStreams = hideLiveStreams;
           ws.wakeWordDetected = wakeWordDetected;
           state.windows.delete(pendingKey);
           state.windows.set(windowKey, ws);
@@ -691,6 +698,7 @@ export async function enableSessionOverlay(
             examplePhraseTagFilter,
             sessionContext: sessionContext ?? null,
             skipIntroPhrase,
+            hideLiveStreams,
             summonMessage,
             wakeWordDetected,
             agentConfig,
@@ -808,6 +816,7 @@ export async function enableSessionOverlay(
       sessionContext: sessionContext ?? null,
       summonMessage,
       skipIntroPhrase,
+      hideLiveStreams,
       wakeWordDetected,
     });
     console.log(
@@ -844,6 +853,7 @@ export async function enableSessionOverlay(
       examplePhraseTagFilter,
       sessionContext: sessionContext ?? null,
       skipIntroPhrase, // Skip intro phrase when summoned via wake word with message
+      hideLiveStreams,
       summonMessage, // Wake word message to dispatch immediately (avoids store sync timing issues)
       wakeWordDetected,
       agentConfig,
@@ -1827,6 +1837,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   sessionContext?: string | null;
   summonMessage?: string;
   skipIntroPhrase?: boolean;
+  hideLiveStreams?: boolean;
   wakeWordDetected?: boolean;
 } {
   if (sessionIdOrKey) {
@@ -1843,6 +1854,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
         sessionContext: windowState.sessionContext ?? null,
         summonMessage: windowState.summonMessage,
         skipIntroPhrase: windowState.skipIntroPhrase,
+        hideLiveStreams: windowState.hideLiveStreams,
         wakeWordDetected: windowState.wakeWordDetected,
       };
     }
@@ -1855,6 +1867,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
   let focusedSessionContext: string | null | undefined;
   let focusedSummonMessage: string | undefined;
   let focusedSkipIntroPhrase: boolean | undefined;
+  let focusedHideLiveStreams: boolean | undefined;
   let focusedWakeWordDetected: boolean | undefined;
   if (state.focusedWindowKey) {
     const focused = state.windows.get(state.focusedWindowKey);
@@ -1865,6 +1878,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
       focusedSessionContext = focused.sessionContext ?? null;
       focusedSummonMessage = focused.summonMessage;
       focusedSkipIntroPhrase = focused.skipIntroPhrase;
+      focusedHideLiveStreams = focused.hideLiveStreams;
       focusedWakeWordDetected = focused.wakeWordDetected;
     }
   }
@@ -1880,6 +1894,7 @@ export function getSessionOverlayState(sessionIdOrKey?: string): {
     sessionContext: focusedSessionContext,
     summonMessage: focusedSummonMessage,
     skipIntroPhrase: focusedSkipIntroPhrase,
+    hideLiveStreams: focusedHideLiveStreams,
     wakeWordDetected: focusedWakeWordDetected,
   };
 }
@@ -2055,7 +2070,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     'avatar-mode:preload',
     'dialog-overlay:show',
     'dialog-overlay:hide',
-    'session-overlay:start-drag',
     'session-overlay:update-streams',
     'session-overlay:get-focused-agent',
     'session-overlay:open-stream-in-main',
@@ -2099,6 +2113,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         sessionContext,
         skipMinimize,
         skipIntroPhrase,
+        hideLiveStreams,
         summonMessage,
         wakeWordDetected,
         agentConfig,
@@ -2113,6 +2128,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         sessionContext?: string | null;
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
+        hideLiveStreams?: boolean;
         summonMessage?: string;
         wakeWordDetected?: boolean;
         agentConfig?: AgentConfig;
@@ -2130,6 +2146,7 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           examplePhrases,
           examplePhraseTagFilter,
           skipIntroPhrase,
+          hideLiveStreams,
           summonMessage,
           wakeWordDetected,
           agentConfig,
@@ -2380,28 +2397,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
     } catch (error) {
       console.error('[SessionOverlay] IPC dialog-overlay:hide error:', error);
       return { success: false };
-    }
-  });
-
-  // Start dragging the overlay (moves main window, companion windows follow via move handlers)
-  ipcMain.handle('session-overlay:start-drag', _event => {
-    try {
-      const sender = findSenderWindowState(_event.sender);
-      if (sender?.window && !sender.window.isDestroyed()) {
-        // Focus and start native window drag on the main window
-        sender.window.focus();
-        // Use native window dragging - this starts the OS drag loop
-        // The companion windows will follow via their 'moved' event handlers
-        if (process.platform === 'darwin') {
-          // On macOS, we can use performWindowDragWithEvent but that requires NSEvent
-          // Instead, just focus the main window - user can then drag from its title area
-          // For now, we'll simulate this by making the window movable
-          sender.window.setMovable(true);
-        }
-        console.log('[SessionOverlay] Started window drag for:', sender.windowKey);
-      }
-    } catch (error) {
-      console.error('[SessionOverlay] IPC session-overlay:start-drag error:', error);
     }
   });
 
@@ -2881,39 +2876,9 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
         forwardSessionEventByAgentId(agentId, eventType, payload);
       }
 
-      const isStopLikeEvent =
-        eventType === 'session_stop' ||
-        eventType === 'session_finalized' ||
-        eventType === 'stopped' ||
-        eventType === 'session_error';
-
-      if (!isStopLikeEvent) {
-        return;
-      }
-
-      if (sessionId) {
-        void disableSessionOverlay(mainWindow, sessionId, { skipRestore: true })
-          .then(() => {
-            sweepOrphanOverlayWindows();
-          })
-          .catch(error => {
-            console.warn(
-              `[SessionOverlay] Failed to auto-close overlay for stopped session ${sessionId}:`,
-              error
-            );
-          });
-      } else if (agentId) {
-        void disableSessionOverlayByAgentId(mainWindow, agentId, { skipRestore: true })
-          .then(() => {
-            sweepOrphanOverlayWindows();
-          })
-          .catch(error => {
-            console.warn(
-              `[SessionOverlay] Failed to auto-close overlays for stopped agent ${agentId}:`,
-              error
-            );
-          });
-      }
+      // Intentionally no automatic window closing on session events.
+      // Overlay windows must only close via explicit user action (X button)
+      // or explicit close commands.
     }
   );
 

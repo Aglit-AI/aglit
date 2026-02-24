@@ -34,6 +34,7 @@ interface WindowedChatAPI {
       examplePhraseTagFilter?: string | string[];
       sessionContext?: string | null;
       skipIntroPhrase?: boolean;
+      hideLiveStreams?: boolean;
       summonMessage?: string;
       wakeWordDetected?: boolean;
       agentConfig?: AgentConfig;
@@ -49,6 +50,7 @@ interface WindowedChatAPI {
     examplePhraseTagFilter?: string | string[];
     sessionContext?: string | null;
     skipIntroPhrase?: boolean;
+    hideLiveStreams?: boolean;
     summonMessage?: string;
     wakeWordDetected?: boolean;
     agentConfig?: AgentConfig;
@@ -74,6 +76,7 @@ export function WindowedChatApp() {
   >();
   const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [skipIntroPhrase, setSkipIntroPhrase] = useState(false);
+  const [hideLiveStreams, setHideLiveStreams] = useState(false);
   const [summonMessage, setSummonMessage] = useState<string | undefined>();
   const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
@@ -172,6 +175,7 @@ export function WindowedChatApp() {
         sessionId: state.sessionId,
         mode: state.mode,
         skipIntroPhrase: state.skipIntroPhrase,
+        hideLiveStreams: state.hideLiveStreams,
         summonMessage: state.summonMessage?.slice(0, 50),
         wakeWordDetected: state.wakeWordDetected,
       });
@@ -199,6 +203,7 @@ export function WindowedChatApp() {
       setExamplePhraseTagFilter(state.examplePhraseTagFilter);
       setSessionContext(state.sessionContext ?? null);
       setSkipIntroPhrase(state.skipIntroPhrase ?? false);
+      setHideLiveStreams(state.hideLiveStreams ?? false);
       setSummonMessage(state.summonMessage);
       setSummonedViaWakeWord(state.wakeWordDetected ?? false);
       setAgentConfig(state.agentConfig ?? null);
@@ -222,6 +227,7 @@ export function WindowedChatApp() {
         sessionId: state.sessionId,
         mode: state.mode,
         skipIntroPhrase: state.skipIntroPhrase,
+        hideLiveStreams: state.hideLiveStreams,
         summonMessage: state.summonMessage?.slice(0, 50),
         wakeWordDetected: state.wakeWordDetected,
       });
@@ -356,6 +362,7 @@ export function WindowedChatApp() {
         examplePhraseTagFilter={examplePhraseTagFilter}
         sessionContext={sessionContext}
         skipIntroPhrase={skipIntroPhrase}
+        hideLiveStreams={hideLiveStreams}
         summonMessage={summonMessage}
         summonedViaWakeWord={summonedViaWakeWord}
         wakeWords={wakeWords}

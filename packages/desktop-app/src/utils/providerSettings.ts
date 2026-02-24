@@ -19,6 +19,7 @@ type ProviderSettings = ProviderModelSettings & {
   wakeWordSummonEnabled?: boolean;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
+  agentLearningEnabled?: boolean;
   showHiddenChats?: boolean;
   showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;
@@ -163,6 +164,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const interactiveLearningEnabled = response.settings.interactiveLearningEnabled === true;
       const interactiveLearningDiarizationEnabled =
         response.settings.interactiveLearningDiarizationEnabled === true;
+      const agentLearningEnabled = (response.settings as any).agentLearningEnabled === true;
       const showHiddenChats = response.settings.showHiddenChats === true;
       const showEnterpriseExtensionSetup = response.settings.showEnterpriseExtensionSetup === true;
       const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
@@ -180,6 +182,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         wakeWordSummonEnabled,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
+        agentLearningEnabled,
         showHiddenChats,
         showEnterpriseExtensionSetup,
         biometricToolApprovalEnabled,
@@ -200,6 +203,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     wakeWordSummonEnabled: false,
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
+    agentLearningEnabled: false,
     showHiddenChats: false,
     showEnterpriseExtensionSetup: false,
     biometricToolApprovalEnabled: true,

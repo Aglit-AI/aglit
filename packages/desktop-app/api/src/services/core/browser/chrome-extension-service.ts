@@ -45,6 +45,11 @@ interface NativeHostProbeResult {
   runtimeNodePath?: string | null;
 }
 
+interface NativeHostConnectedMatch {
+  port: number;
+  probe: NativeHostProbeResult;
+}
+
 interface ExtensionExecuteResult {
   success: boolean;
   result?: any;
@@ -233,7 +238,37 @@ export class ChromeExtensionService {
     return storedPort;
   }
 
+  private isSmokeNativeHostRangeKey(rangeKey: NativeHostPortRangeKey): boolean {
+    return rangeKey === 'smokeCanary' || rangeKey === 'smokeRelease';
+  }
+
+  private shouldAllowSmokeManifestRefresh(): boolean {
+    const allowSmokeManifestRefresh = `${
+      process.env.AGLIT_SMOKE_ALLOW_NATIVE_HOST_MANIFEST_REFRESH || ''
+    }`
+      .trim()
+      .toLowerCase();
+    return (
+      allowSmokeManifestRefresh === '1' ||
+      allowSmokeManifestRefresh === 'true' ||
+      allowSmokeManifestRefresh === 'yes' ||
+      allowSmokeManifestRefresh === 'on'
+    );
+  }
+
+  private shouldSkipNativeHostManifestMutation(): boolean {
+    const portRangeKey = this.getNativeHostPortRangeKey();
+    return this.isSmokeNativeHostRangeKey(portRangeKey) && !this.shouldAllowSmokeManifestRefresh();
+  }
+
   private async ensureNativeHostInstalled(reason: string): Promise<void> {
+    if (this.shouldSkipNativeHostManifestMutation()) {
+      console.log(
+        `🔒 [ChromeExtensionService] Skipping native host manifest refresh (${reason}) for smoke userData to avoid mutating dev/prod manifests`
+      );
+      return;
+    }
+
     const now = Date.now();
     if (now - this.lastNativeHostInstallAttempt < this.nativeHostInstallCooldownMs) {
       return;
@@ -348,6 +383,26 @@ export class ChromeExtensionService {
         console.log('✅ [ChromeExtensionService] Extension is available');
       } else {
         console.log('⚠️ [ChromeExtensionService] Extension ping failed:', result);
+        if (!this.extensionAvailable) {
+          const connectedPort = await this.discoverConnectedNativeHostPort();
+          if (connectedPort !== null) {
+            try {
+              const retryResult = await this.sendNativeMessage({ type: 'ping' }, 2000);
+              this.extensionAvailable =
+                retryResult.ok === true && retryResult.message === 'pong';
+              if (this.extensionAvailable) {
+                console.log(
+                  `✅ [ChromeExtensionService] Extension recovered via connected native host port ${connectedPort}`
+                );
+              }
+            } catch (retryError) {
+              console.warn(
+                '⚠️ [ChromeExtensionService] Retry ping after connected-port discovery failed:',
+                retryError instanceof Error ? retryError.message : String(retryError)
+              );
+            }
+          }
+        }
         this.logAvailabilityFailure('ping-failed', {
           result,
           ...this.getNativeHostDebugInfo(),
@@ -362,6 +417,24 @@ export class ChromeExtensionService {
         error: error instanceof Error ? error.message : String(error),
         ...this.getNativeHostDebugInfo(),
       });
+      const connectedPort = await this.discoverConnectedNativeHostPort();
+      if (connectedPort !== null) {
+        try {
+          const retryResult = await this.sendNativeMessage({ type: 'ping' }, 2000);
+          this.extensionAvailable = retryResult.ok === true && retryResult.message === 'pong';
+          if (this.extensionAvailable) {
+            console.log(
+              `✅ [ChromeExtensionService] Extension recovered after ping-error via native host port ${connectedPort}`
+            );
+            return true;
+          }
+        } catch (retryError) {
+          console.warn(
+            '⚠️ [ChromeExtensionService] Retry ping after ping-error discovery failed:',
+            retryError instanceof Error ? retryError.message : String(retryError)
+          );
+        }
+      }
       console.log(
         '⚠️ [ChromeExtensionService] Extension not available:',
         error instanceof Error ? error.message : String(error)
@@ -1011,6 +1084,160 @@ export class ChromeExtensionService {
     return healthyPorts;
   }
 
+  private buildNativeHostCandidatePorts(): number[] {
+    const preferredRange = this.getNativeHostPortRange();
+    const ranges: NativeHostPortRange[] = [
+      preferredRange,
+      ...Object.values(NATIVE_HOST_PORT_RANGE),
+      LEGACY_NATIVE_HOST_PORT_RANGE,
+    ];
+    const seen = new Set<number>();
+    const orderedPorts: number[] = [];
+    for (const range of ranges) {
+      for (let port = range.start; port <= range.end; port += 1) {
+        if (seen.has(port)) {
+          continue;
+        }
+        seen.add(port);
+        orderedPorts.push(port);
+      }
+    }
+    return orderedPorts;
+  }
+
+  private async isNativeHostPortConnected(port: number): Promise<boolean> {
+    return await new Promise(resolve => {
+      const http = require('http');
+      const req = http.request(
+        {
+          hostname: '127.0.0.1',
+          port,
+          path: '/',
+          method: 'POST',
+          timeout: 1200,
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        },
+        (
+          res: {
+            on: (event: string, cb: (chunk?: Buffer) => void) => void;
+            statusCode?: number;
+          }
+        ) => {
+          let body = '';
+          res.on('data', (chunk?: Buffer) => {
+            if (!chunk) {
+              return;
+            }
+            body += chunk.toString();
+          });
+          res.on('end', () => {
+            if ((res.statusCode || 0) < 200 || (res.statusCode || 0) >= 300) {
+              resolve(false);
+              return;
+            }
+            try {
+              const parsed = JSON.parse(body) as { ok?: boolean; message?: string };
+              resolve(parsed.ok === true && parsed.message === 'pong');
+            } catch {
+              resolve(false);
+            }
+          });
+        }
+      );
+
+      req.on('error', () => resolve(false));
+      req.on('timeout', () => {
+        req.destroy();
+        resolve(false);
+      });
+
+      try {
+        req.write(JSON.stringify({ type: 'ping' }));
+      } catch {
+        resolve(false);
+        return;
+      }
+      req.end();
+    });
+  }
+
+  private chooseConnectedNativeHostMatch(
+    matches: NativeHostConnectedMatch[],
+    expectedUserDataPath: string,
+    expectedRuntimeNodePath: string | null
+  ): NativeHostConnectedMatch | null {
+    if (!Array.isArray(matches) || matches.length === 0) {
+      return null;
+    }
+
+    const exactMatches = matches.filter(match => {
+      const candidatePath =
+        typeof match.probe.userDataPath === 'string'
+          ? this.normalizePathForComparison(match.probe.userDataPath)
+          : '';
+      return candidatePath.length > 0 && candidatePath === expectedUserDataPath;
+    });
+    if (exactMatches.length > 0) {
+      const selectedPort = this.chooseDeterministicPort(exactMatches);
+      return exactMatches.find(match => match.port === selectedPort) ?? null;
+    }
+
+    const sameInstallationMatches = matches.filter(match =>
+      this.isProbeFromCurrentInstallation(match.probe, expectedRuntimeNodePath)
+    );
+    if (sameInstallationMatches.length > 0) {
+      const selectedPort = this.chooseDeterministicPort(sameInstallationMatches);
+      return sameInstallationMatches.find(match => match.port === selectedPort) ?? null;
+    }
+
+    const trustedMatches = matches.filter(
+      match =>
+        typeof match.probe.userDataPath === 'string' &&
+        this.isTrustedAglitUserDataPath(match.probe.userDataPath)
+    );
+    if (trustedMatches.length > 0) {
+      const selectedPort = this.chooseDeterministicPort(trustedMatches);
+      return trustedMatches.find(match => match.port === selectedPort) ?? null;
+    }
+
+    const selectedPort = this.chooseDeterministicPort(matches);
+    return matches.find(match => match.port === selectedPort) ?? null;
+  }
+
+  private async discoverConnectedNativeHostPort(): Promise<number | null> {
+    const expectedUserDataPath = this.getExpectedUserDataPathForHost();
+    const expectedRuntimeNodePath = this.getExpectedRuntimeNodePathForHost();
+    const candidatePorts = this.buildNativeHostCandidatePorts();
+    const connectedMatches: NativeHostConnectedMatch[] = [];
+
+    for (const port of candidatePorts) {
+      const probe = await this.probeNativeHostPortDetailed(port);
+      if (!probe.ok) {
+        continue;
+      }
+      const connected = await this.isNativeHostPortConnected(port);
+      if (!connected) {
+        continue;
+      }
+      connectedMatches.push({ port, probe });
+    }
+
+    const selected = this.chooseConnectedNativeHostMatch(
+      connectedMatches,
+      expectedUserDataPath,
+      expectedRuntimeNodePath
+    );
+    if (!selected) {
+      return null;
+    }
+
+    const portFile = this.getNativeHostPortFilePath();
+    this.persistNativeHostPort(portFile, selected.port);
+    return selected.port;
+  }
+
   private persistNativeHostPort(portFile: string, port: number): void {
     try {
       fs.writeFileSync(portFile, String(port));
@@ -1528,6 +1755,13 @@ export class ChromeExtensionService {
    */
   async installNativeMessagingHost(): Promise<{ success: boolean; path?: string; error?: string }> {
     try {
+      if (this.shouldSkipNativeHostManifestMutation()) {
+        console.log(
+          '🔒 [ChromeExtensionService] Skipping native messaging host manifest install for smoke userData to avoid mutating dev/prod manifests'
+        );
+        return { success: true };
+      }
+
       const platform = process.platform;
 
       // Path to the native messaging host script

@@ -50,6 +50,9 @@ const env = {
 if (typeof env.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
   env.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
 }
+if (typeof env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS === 'undefined') {
+  env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = '1';
+}
 
 if (env.NODE_ENV !== 'production' && typeof env.AGLIT_ANALYTICS_DEBUG === 'undefined') {
   env.AGLIT_ANALYTICS_DEBUG = '1';

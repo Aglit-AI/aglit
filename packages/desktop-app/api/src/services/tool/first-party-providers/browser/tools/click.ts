@@ -8,6 +8,15 @@ import { BaseBrowserTool, BrowserToolRunResult } from '../base-browser-tool';
 type ClickType = 'left' | 'right' | 'double';
 
 const CLICK_TYPES = new Set<ClickType>(['left', 'right', 'double']);
+
+const parseScreenshotDim = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const n = Number(value.trim());
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+};
 const MAX_SELECTOR_LENGTH = 1000;
 const DEFAULT_MATCH_INDEX = 0;
 
@@ -286,6 +295,19 @@ export class BrowserClickTool extends BaseBrowserTool {
     if (args?.tabId !== undefined && this.getTabId(args) === undefined) {
       throw new Error('tabId must be a number');
     }
+    const hasScreenshotW = parseScreenshotDim(args?.screenshotWidth) !== null;
+    const hasScreenshotH = parseScreenshotDim(args?.screenshotHeight) !== null;
+    if (hasScreenshotW !== hasScreenshotH) {
+      throw new Error('screenshotWidth and screenshotHeight must both be provided together');
+    }
+    // When clicking by coordinates, require the screenshot dimensions so coordinates
+    // can be scaled from the model's view resolution to the actual viewport resolution.
+    if (hasX && hasY && !hasScreenshotW) {
+      throw new Error(
+        'screenshotWidth and screenshotHeight are required when using x/y coordinates. ' +
+          'Pass the pixel dimensions of the screenshot image the coordinates were read from.'
+      );
+    }
   }
 
   protected async executeWithBrowser(
@@ -332,6 +354,8 @@ export class BrowserClickTool extends BaseBrowserTool {
     const resolvedTabId = this.getTabId(args) ?? parseTabId(resolvedWindowId);
     let x = hasCoordinates ? Math.round(args.x) : 0;
     let y = hasCoordinates ? Math.round(args.y) : 0;
+    const screenshotWidth = parseScreenshotDim(args?.screenshotWidth);
+    const screenshotHeight = parseScreenshotDim(args?.screenshotHeight);
 
     if (!hasCoordinates) {
       const matchIndex = this.getMatchIndex(args);
@@ -363,6 +387,31 @@ export class BrowserClickTool extends BaseBrowserTool {
       selectorResolution = resolved.resolution;
       x = Math.round(resolved.resolution.x);
       y = Math.round(resolved.resolution.y);
+    } else if (screenshotWidth !== null && screenshotHeight !== null) {
+      // Scale coordinates from screenshot space to actual viewport space.
+      // Models (e.g. Codex via OpenAI) may receive images scaled down from the true browser
+      // viewport resolution, causing a systematic coordinate offset. Providing screenshotWidth
+      // and screenshotHeight lets the tool correct for that mismatch.
+      const vpScript =
+        '(function(){ return { w: window.innerWidth || document.documentElement.clientWidth || 0, h: window.innerHeight || document.documentElement.clientHeight || 0 }; })()';
+      try {
+        const vpResult = await this.browserService.executeJavaScript(
+          resolvedWindowId,
+          vpScript,
+          { tabId: resolvedTabId }
+        );
+        if (vpResult.success && vpResult.returnValue && typeof vpResult.returnValue === 'object') {
+          const vp = vpResult.returnValue as Record<string, unknown>;
+          const vpW = typeof vp.w === 'number' && vp.w > 0 ? vp.w : null;
+          const vpH = typeof vp.h === 'number' && vp.h > 0 ? vp.h : null;
+          if (vpW !== null && vpH !== null) {
+            x = Math.round((args.x * vpW) / screenshotWidth);
+            y = Math.round((args.y * vpH) / screenshotHeight);
+          }
+        }
+      } catch {
+        // Viewport query failed — proceed with original coordinates.
+      }
     }
 
     let clickResult: any;

@@ -94,6 +94,8 @@ export type ChatDialogProps = {
    * Used when summoned via wake word with a message - user already spoke.
    */
   skipIntroPhrase?: boolean;
+  /** Hide live stream previews/windows for this dialog session. */
+  hideLiveStreams?: boolean;
   /**
    * Wake word summon message to dispatch immediately when windowed mode opens.
    * Used when summoned via wake word - bypasses store to avoid timing issues.

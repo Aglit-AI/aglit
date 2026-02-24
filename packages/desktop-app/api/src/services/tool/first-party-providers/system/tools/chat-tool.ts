@@ -372,7 +372,9 @@ export class ChatTool extends ChatInvocationTool {
     const awaitResponse = (args as { await_response?: boolean }).await_response;
     const awaitFinalMessage =
       (args as { await_final_message?: boolean }).await_final_message === true;
-    const focusRequested = parseSessionFocusFlag((args as { focus?: unknown }).focus);
+    const focusInput = (args as { focus?: unknown }).focus;
+    const focusRequested =
+      typeof focusInput === 'undefined' ? true : parseSessionFocusFlag(focusInput);
     const requestedMode =
       (args as { mode?: string }).mode === 'voice' || (args as { mode?: string }).mode === 'text'
         ? ((args as { mode?: 'text' | 'voice' }).mode ?? 'text')
@@ -1067,6 +1069,8 @@ export class ChatTool extends ChatInvocationTool {
       sessionId,
       focusRequested: true,
       mode,
+      skipIntroPhrase: true,
+      hideLiveStreams: true,
     });
     if (!result.opened) {
       console.warn('⚠️ [ChatTool] Failed to focus/open chat session deep link:', {

@@ -103,7 +103,7 @@ p1_browser:
       # Read-only DOM query params
       selector:
         type: string
-        description: "CSS selector for DOM-targeted actions (including select_file and click when x/y are not provided)."
+        description: "CSS selector for DOM-targeted actions (including select_file, click when x/y are not provided, and type_text target focus)."
       limit:
         type: integer
         minimum: 1
@@ -207,6 +207,12 @@ p1_browser:
         type: string
         enum: [ left, right, double ]
         description: "Click type for click actions."
+      screenshotWidth:
+        type: number
+        description: "Width (px) of the screenshot image the x/y coordinates were read from. Required when x/y coordinates are used. Coordinates are automatically scaled from screenshot space to actual viewport space, correcting for any downscaling the model pipeline applies (e.g. Codex/OpenAI scales browser frames to ~1366 px wide before the model sees them)."
+      screenshotHeight:
+        type: number
+        description: "Height (px) of the screenshot image the x/y coordinates were read from. Required together with screenshotWidth when x/y coordinates are used."
       deltaX:
         type: number
         description: "Horizontal scroll delta."

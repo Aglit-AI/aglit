@@ -353,15 +353,27 @@ export interface CrunchyrollToolOutput {
 
 export interface DatadogToolInput {
   /** Action to perform on Datadog. */
-  action: "open" | "open_url" | "view_dashboards" | "view_error_metrics" | "view_create_chat_metrics" | "create_error_rate_dashboard" | "view_alerts" | "view_monitors" | "view_logs" | "view_apm" | "view_infrastructure" | "view_incidents" | "search_logs";
+  action: "open" | "open_url" | "view_dashboards" | "view_error_metrics" | "view_create_chat_metrics" | "create_error_rate_dashboard" | "create_error_rate_dashboard_api" | "query_metrics_api" | "open_api_keys" | "open_application_keys" | "create_api_key" | "create_application_key" | "view_alerts" | "view_monitors" | "view_logs" | "view_apm" | "view_infrastructure" | "view_incidents" | "search_logs";
   /** Datadog log query syntax for search_logs action. Examples: 'status:error service:web-app', '@user_id:12345 status:error', 'service:api @http.status_code:>=500'. */
   query?: string;
   /** Datadog app URL to open for open_url action. Must use app.datadoghq.com (or Datadog EU/Gov hosts). */
   url?: string;
-  /** Optional Datadog site base URL for region routing (for example https://us5.datadoghq.com). Region strategy: explicit siteUrl first, then infer from active Datadog window origin, then fallback to app.datadoghq.com. */
+  /** Optional Datadog site base URL for region routing (for example https://us5.datadoghq.com). Region strategy: explicit siteUrl first, then infer from open Datadog tabs, then browser history, then active Datadog window origin, then fallback to app.datadoghq.com. */
   siteUrl?: string;
   /** Dashboard title override for create_error_rate_dashboard action. */
   title?: string;
+  /** Datadog metrics query expression for query_metrics_api action. */
+  metricQuery?: string;
+  /** Start of query window in seconds ago for query_metrics_api (default 3600). */
+  fromSecondsAgo?: number;
+  /** End of query window in seconds ago for query_metrics_api (default 0 = now). */
+  toSecondsAgo?: number;
+  /** Display name for create_api_key action. */
+  apiKeyName?: string;
+  /** Display name for create_application_key action. */
+  applicationKeyName?: string;
+  /** Optional Datadog app-key scopes for create_application_key. */
+  keyScopes?: string[];
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -392,6 +404,9 @@ export interface DatadogToolOutput {
 };
   data?: Record<string, string>;
   debugHint?: string;
+  needsUserAction?: boolean;
+  reason?: string;
+  ready?: boolean;
   error?: string;
 }
 

@@ -121,6 +121,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
+    const resolvedTabId = this.getTabId(args);
 
     const sanitizedWindowId = sanitizeWindowIdForPath(resolvedWindowId);
     const sessionPath = this.sessionManager.getSessionPath(agentId, sessionId);
@@ -132,6 +133,7 @@ export class BrowserViewTool extends BaseBrowserTool {
       format: 'png',
       // Viewing explicitly requests a screenshot; allow focus fallback if CDP capture fails.
       allowFocus: true,
+      tabId: resolvedTabId,
     });
 
     if (!screenshot.success || !screenshot.screenshotPath) {
@@ -261,6 +263,7 @@ export class BrowserViewTool extends BaseBrowserTool {
         action: 'view',
         agentId,
         windowId: metadataWindowId,
+        tabId: resolvedTabId,
         appId,
         streamId,
         screenshotPath: sharedScreenshotPath,

@@ -1,5 +1,14 @@
 import { CallToolResult } from '@aglit-ai/types';
 import type { ClickAnnotationMetadata } from '../../../../../utils/click-annotation';
+
+const parseScreenshotDim = (value: unknown): number | null => {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === 'string' && value.trim().length > 0) {
+    const n = Number(value.trim());
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return null;
+};
 import type { LatestScreenshotMetadata } from '../../../utils/session-desktop-artifacts';
 import { createClickAnnotationMetadata } from '../../../../../utils/click-annotation';
 import { DesktopService } from '../../../../core/desktop-automation-service';
@@ -119,6 +128,21 @@ export class DesktopClickTool extends BaseDesktopTool {
     // Validate release parameter (only relevant when drag coordinates provided)
     if (args.release !== undefined && typeof args.release !== 'boolean') {
       throw new Error('release must be a boolean');
+    }
+
+    const hasScreenshotW = parseScreenshotDim(args?.screenshotWidth) !== null;
+    const hasScreenshotH = parseScreenshotDim(args?.screenshotHeight) !== null;
+    if (hasScreenshotW !== hasScreenshotH) {
+      throw new Error('screenshotWidth and screenshotHeight must both be provided together');
+    }
+    // For window-relative coordinate clicks, require the screenshot dimensions so coordinates
+    // can be scaled from the model's view resolution to the actual window resolution.
+    const isScreenCoords = args.coordinateSystem === 'screen';
+    if (!isDesktopTarget && !isScreenCoords && !hasScreenshotW) {
+      throw new Error(
+        'screenshotWidth and screenshotHeight are required for window-relative clicks. ' +
+          'Pass the pixel dimensions of the screenshot image the coordinates were read from.'
+      );
     }
   }
 
@@ -245,7 +269,14 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       if (!treatInputAsScreen) {
         let sourceDimensions: { width: number; height: number } | null = null;
-        if (latestScreenshotMetadata) {
+        const explicitW = parseScreenshotDim(args?.screenshotWidth);
+        const explicitH = parseScreenshotDim(args?.screenshotHeight);
+        if (explicitW !== null && explicitH !== null) {
+          // Caller supplied the size of the screenshot the coordinates were read from.
+          // Use these directly instead of auto-detecting from saved screenshot metadata.
+          sourceDimensions = { width: explicitW, height: explicitH };
+          scaleSourceLabel = 'explicitScreenshotSize';
+        } else if (latestScreenshotMetadata) {
           const metadataApp = latestScreenshotMetadata.appBundleId
             ? String(latestScreenshotMetadata.appBundleId).toLowerCase()
             : null;

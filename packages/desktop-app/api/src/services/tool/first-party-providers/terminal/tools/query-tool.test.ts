@@ -86,6 +86,20 @@ describe('validateReadOnlyCommand', () => {
     const result = validateReadOnlyCommand('dir && del /q deploy.log');
     expect(result.valid).toBe(false);
   });
+
+  it('allows rg alternation patterns that include quoted pipes', () => {
+    const result = validateReadOnlyCommand(
+      'rg "chat\\.create|provider_error|server_error" packages -g"*.ts" -g"*.js"'
+    );
+    expect(result.valid).toBe(true);
+  });
+
+  it('allows quoted pipes while still validating real pipeline commands', () => {
+    const result = validateReadOnlyCommand(
+      'rg "chat\\.create|provider_error" packages -g"*.ts" | head -n 20'
+    );
+    expect(result.valid).toBe(true);
+  });
 });
 
 describe('QueryTool backlog fallback', () => {
@@ -107,6 +121,7 @@ describe('QueryTool backlog fallback', () => {
         output: options?.output ?? '',
         duration: 12,
       }),
+      assertSessionCommandAllowed: jest.fn(),
       getTerminalBacklogSnapshot: jest
         .fn()
         .mockResolvedValue(options?.backlog ?? 'prompt> echo "fallback"\nfallback\nprompt>'),

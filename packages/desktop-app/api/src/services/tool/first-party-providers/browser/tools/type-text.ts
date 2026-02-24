@@ -27,6 +27,10 @@ type SelectorFocusResolution = {
   totalMatched: number;
   candidateCount: number;
   tagName?: string;
+  inputType?: string;
+  ariaLabel?: string;
+  placeholder?: string;
+  name?: string;
   id?: string;
   className?: string;
 };
@@ -161,6 +165,19 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
           totalMatched: allMatches.length,
           candidateCount: candidates.length,
           tagName: (target.tagName || '').toLowerCase(),
+          inputType:
+            target instanceof HTMLInputElement
+              ? (target.type || '').toLowerCase()
+              : '',
+          ariaLabel: (target.getAttribute('aria-label') || '').trim(),
+          placeholder:
+            target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+              ? (target.getAttribute('placeholder') || '').trim()
+              : '',
+          name:
+            target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+              ? (target.getAttribute('name') || '').trim()
+              : '',
           id: target.id || '',
           className: typeof target.className === 'string' ? target.className : '',
         };
@@ -225,10 +242,67 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             ? payload.candidateCount
             : 0,
         tagName: typeof payload.tagName === 'string' ? payload.tagName : undefined,
+        inputType: typeof payload.inputType === 'string' ? payload.inputType : undefined,
+        ariaLabel: typeof payload.ariaLabel === 'string' ? payload.ariaLabel : undefined,
+        placeholder: typeof payload.placeholder === 'string' ? payload.placeholder : undefined,
+        name: typeof payload.name === 'string' ? payload.name : undefined,
         id: typeof payload.id === 'string' ? payload.id : undefined,
         className: typeof payload.className === 'string' ? payload.className : undefined,
       },
     };
+  }
+
+  private isLikelyGlobalOrNonQueryInput(resolution: SelectorFocusResolution): boolean {
+    return (resolution.inputType || '').toLowerCase() === 'search';
+  }
+
+  private async focusAutoEditableTarget(options: {
+    windowId: string;
+    tabId?: number;
+    selector: string;
+    visibleOnly: boolean;
+  }): Promise<{ ok: true; resolution: SelectorFocusResolution } | { ok: false; error: string }> {
+    const visitedGlobalControls: SelectorFocusResolution[] = [];
+    const maxCandidatesToTry = 8;
+
+    for (let matchIndex = 0; matchIndex < maxCandidatesToTry; matchIndex += 1) {
+      const focusResult = await this.focusEditableFromSelector({
+        windowId: options.windowId,
+        tabId: options.tabId,
+        selector: options.selector,
+        matchIndex,
+        visibleOnly: options.visibleOnly,
+      });
+
+      if (!focusResult.ok) {
+        if (matchIndex === 0) return focusResult;
+        break;
+      }
+
+      if (!this.isLikelyGlobalOrNonQueryInput(focusResult.resolution)) {
+        return focusResult;
+      }
+
+      visitedGlobalControls.push(focusResult.resolution);
+      const totalCandidates = Math.max(
+        focusResult.resolution.candidateCount,
+        focusResult.resolution.totalMatched
+      );
+      if (totalCandidates > 0 && matchIndex + 1 >= totalCandidates) break;
+    }
+
+    if (visitedGlobalControls.length > 0) {
+      const first = visitedGlobalControls[0];
+      return {
+        ok: false,
+        error:
+          `Auto-focus found only global/search/date inputs (first candidate: ` +
+          `${first.tagName || 'element'} ${first.className ? `class="${first.className}"` : ''}). ` +
+          `Provide selector to target the intended editor input.`,
+      };
+    }
+
+    return { ok: false, error: 'No editable element found for selector' };
   }
 
   private isMissingActiveEditableError(message: string | undefined): boolean {
@@ -454,11 +528,10 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
 
       if (!selector && this.isMissingActiveEditableError(message)) {
         const autoFocusSelector = INPUT_ELEMENT_SELECTORS.join(', ');
-        const focusResult = await this.focusEditableFromSelector({
+        const focusResult = await this.focusAutoEditableTarget({
           windowId: resolvedWindowId,
           tabId: resolvedTabId,
           selector: autoFocusSelector,
-          matchIndex: 0,
           visibleOnly: true,
         });
 
@@ -470,11 +543,10 @@ export class BrowserTypeTextTool extends BaseBrowserTool {
             tabId: resolvedTabId,
           });
           if (revealAttempt.triggered) {
-            finalFocusResult = await this.focusEditableFromSelector({
+            finalFocusResult = await this.focusAutoEditableTarget({
               windowId: resolvedWindowId,
               tabId: resolvedTabId,
               selector: autoFocusSelector,
-              matchIndex: 0,
               visibleOnly: true,
             });
           }

@@ -22,6 +22,7 @@ declare global {
     __AGLIT_ANALYTICS_MEASUREMENT_IDS__?: Partial<Record<AnalyticsPlatform, string>>;
     __AGLIT_ANALYTICS_FORWARD_ONLY__?: boolean;
     __AGLIT_DISABLE_GOOGLE_ANALYTICS__?: boolean | string;
+    __AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__?: boolean | string;
     aglit_location?: {
       href: string;
       origin: string;
@@ -47,6 +48,7 @@ class AnalyticsService {
   private baseUrl = DESKTOP_ANALYTICS_BASE_URL;
   private isEnabled = true;
   private isGoogleAnalyticsEnabled = true;
+  private isCloudflareAnalyticsEnabled = true;
   private gtagJsInitialized = false;
   private configuredMeasurementIds = new Set<string>();
   private readonly isDev = Boolean(import.meta.env?.DEV);
@@ -59,6 +61,7 @@ class AnalyticsService {
   private init() {
     this.isEnabled = this.shouldEnable();
     this.isGoogleAnalyticsEnabled = this.shouldEnableGoogleAnalytics();
+    this.isCloudflareAnalyticsEnabled = this.shouldEnableCloudflareAnalytics();
     this.setupCustomLocation();
     if (this.isGoogleAnalyticsEnabled) {
       this.resetInvalidGaSessionState();
@@ -86,23 +89,44 @@ class AnalyticsService {
       return false;
     }
 
-    const disableFlag = window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__;
-    if (disableFlag === true) {
+    if (this.isAnalyticsDisabledByFlag(window.__AGLIT_DISABLE_GOOGLE_ANALYTICS__)) {
       return false;
+    }
+
+    return true;
+  }
+
+  private shouldEnableCloudflareAnalytics() {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+
+    // Disable Cloudflare analytics in local desktop dev.
+    if (this.isDev) {
+      return false;
+    }
+
+    if (this.isAnalyticsDisabledByFlag(window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private isAnalyticsDisabledByFlag(disableFlag: boolean | string | undefined): boolean {
+    if (disableFlag === true) {
+      return true;
     }
     if (typeof disableFlag === 'string') {
       const normalized = disableFlag.trim().toLowerCase();
-      if (
+      return (
         normalized === '1' ||
         normalized === 'true' ||
         normalized === 'yes' ||
         normalized === 'on'
-      ) {
-        return false;
-      }
+      );
     }
-
-    return true;
+    return false;
   }
 
   private shouldForwardOnly(): boolean {
@@ -306,6 +330,9 @@ class AnalyticsService {
   }
 
   private sendToCloudflare(event: AnalyticsEvent, _additionalData?: Record<string, any>) {
+    if (!this.isEnabled || !this.isCloudflareAnalyticsEnabled) {
+      return;
+    }
     try {
       document.title = event.title || `Aglit AI - ${this.getPageTitle(event.page)}`;
 
@@ -524,15 +551,17 @@ class AnalyticsService {
       ...data,
     };
 
-    try {
-      const customEvent = new CustomEvent('cf-analytics-event', {
-        detail: event,
-        bubbles: true,
-      });
-      window.dispatchEvent(customEvent);
-      document.dispatchEvent(customEvent);
-    } catch (error) {
-      console.warn('Event tracking failed:', error);
+    if (this.isCloudflareAnalyticsEnabled) {
+      try {
+        const customEvent = new CustomEvent('cf-analytics-event', {
+          detail: event,
+          bubbles: true,
+        });
+        window.dispatchEvent(customEvent);
+        document.dispatchEvent(customEvent);
+      } catch (error) {
+        console.warn('Event tracking failed:', error);
+      }
     }
 
     this.sendToGtag(eventName, data);

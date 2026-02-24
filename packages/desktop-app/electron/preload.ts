@@ -58,12 +58,16 @@ const runtimeDebugFlags = {
 const disableGoogleAnalytics = parseDebugFlag(
   resolveRuntimeEnvValue('AGLIT_DISABLE_GOOGLE_ANALYTICS', '0')
 );
+const disableCloudflareAnalytics = parseDebugFlag(
+  resolveRuntimeEnvValue('AGLIT_DISABLE_CLOUDFLARE_ANALYTICS', '0')
+);
 
 // Ensure the renderer always has the correct API base regardless of build-time values
 (window as any).__API_BASE_URL__ = apiBaseUrl;
 (window as any).__AGLIT_DEBUG_FLAGS__ = runtimeDebugFlags;
 (window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
 (window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
+(window as any).__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = disableCloudflareAnalytics;
 
 // Debug: Always log incoming user-message IPC events
 ipcRenderer.on('session-overlay:user-message', (_event, data) => {
@@ -71,7 +75,13 @@ ipcRenderer.on('session-overlay:user-message', (_event, data) => {
 });
 
 type DeepLinkAgentImportPayload = { agentId: string };
-type DeepLinkOpenChatPayload = { sessionId: string; agentId: string; mode?: 'text' | 'voice' };
+type DeepLinkOpenChatPayload = {
+  sessionId: string;
+  agentId: string;
+  mode?: 'text' | 'voice';
+  skipIntroPhrase?: boolean;
+  hideLiveStreams?: boolean;
+};
 
 // Deep link events can arrive before React has registered listeners (App.tsx useEffect).
 // Buffer the latest event in preload and deliver it to the first subscriber.
@@ -379,6 +389,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         sessionContext?: string | null;
         skipMinimize?: boolean;
         skipIntroPhrase?: boolean;
+        hideLiveStreams?: boolean;
         summonMessage?: string;
         wakeWordDetected?: boolean;
         agentConfig?: AgentConfig;
@@ -395,6 +406,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         sessionContext: initialData?.sessionContext,
         skipMinimize: initialData?.skipMinimize,
         skipIntroPhrase: initialData?.skipIntroPhrase,
+        hideLiveStreams: initialData?.hideLiveStreams,
         summonMessage: initialData?.summonMessage,
         wakeWordDetected: initialData?.wakeWordDetected,
         agentConfig: initialData?.agentConfig,
@@ -579,7 +591,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
 
   // Chat open deep link callback (aglit-ai://chats/{sessionId})
   onOpenChat: (
-    callback: (data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }) => void
+    callback: (data: {
+      sessionId: string;
+      agentId: string;
+      mode?: 'text' | 'voice';
+      skipIntroPhrase?: boolean;
+      hideLiveStreams?: boolean;
+    }) => void
   ): (() => void) => {
     openChatListeners.add(callback);
     if (pendingOpenChat) {

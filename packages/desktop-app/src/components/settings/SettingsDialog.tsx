@@ -88,6 +88,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setInteractiveLearningEnabled,
     interactiveLearningDiarizationEnabled,
     setInteractiveLearningDiarizationEnabled,
+    agentLearningEnabled,
+    setAgentLearningEnabled,
     showHiddenChats,
     setShowHiddenChats,
     showEnterpriseExtensionSetup,
@@ -971,6 +973,37 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                           proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Agent Learning Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
+                      <BrainCircuit size={16} className="text-emerald-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Agent Learning</p>
+                      <p className="text-[11px] text-slate-400">
+                        Let completed sessions generate learning proposals and suggested phrases.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">Enable learning proposals</span>
+                    <button
+                      type="button"
+                      onClick={() => setAgentLearningEnabled(!agentLearningEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                        agentLearningEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          agentLearningEnabled ? 'translate-x-4' : 'translate-x-0.5'
                         }`}
                       />
                     </button>

@@ -40,7 +40,7 @@ export function ScenarioLaunchButton({
     maxHeight: number;
   } | null>(null);
   const visibleScenarios = scenarios.filter(
-    scenario => (scenario as any).isVisibleInDropdown === true
+    scenario => (scenario as any).isVisibleInDropdown !== false
   );
   const hasScenarios = enableDropdown && visibleScenarios.length > 0;
   const dropdownWidth = 272; // slightly wider to reduce clipping

@@ -1357,10 +1357,11 @@ ${toolsList}
               continue;
             }
 
-            const entryMetadata =
+            const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
               entry.metadata && typeof entry.metadata === 'object'
-                ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, any>)
-                : undefined;
+                ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
+                : undefined
+            ) as Record<string, any> | undefined;
             const approvalStatus = entryMetadata?.approvalStatus as
               | 'pending'
               | 'approved'
@@ -1420,10 +1421,12 @@ ${toolsList}
                 : null;
             if (structuredContent) {
               attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
-              toolRecord.metadata = mergeMetadata(
-                toolRecord.metadata as Record<string, any> | undefined,
-                structuredContent.metadata as Record<string, any> | undefined
-              );
+              toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
+                mergeMetadata(
+                  toolRecord.metadata as Record<string, any> | undefined,
+                  structuredContent.metadata as Record<string, any> | undefined
+                ) as Record<string, unknown> | undefined
+              ) as Record<string, any> | undefined;
               if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
                 toolRecord.result = structuredContent.content;
               }
@@ -1454,10 +1457,12 @@ ${toolsList}
                     : null;
                 if (responsePayload) {
                   attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
-                  toolRecord.metadata = mergeMetadata(
-                    toolRecord.metadata as Record<string, any> | undefined,
-                    responsePayload.metadata as Record<string, any> | undefined
-                  );
+                  toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
+                    mergeMetadata(
+                      toolRecord.metadata as Record<string, any> | undefined,
+                      responsePayload.metadata as Record<string, any> | undefined
+                    ) as Record<string, unknown> | undefined
+                  ) as Record<string, any> | undefined;
                   if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
                     toolRecord.result = responsePayload.content;
                   }
@@ -1490,10 +1495,10 @@ ${toolsList}
             );
             if (resolvedDisplayName) {
               toolRecord.displayName = resolvedDisplayName;
-              toolRecord.metadata = {
+              toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
                 ...(metadataRecord ?? {}),
                 displayName: resolvedDisplayName,
-              };
+              }) as Record<string, any>;
             }
 
             const executionId = toolRecord.id;
@@ -1647,10 +1652,11 @@ ${toolsList}
           // Extract messageType from metadata ('thought' or 'message')
           const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
           // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
-          const preservedMetadata =
-            entry.metadata && typeof entry.metadata === 'object'
-              ? { ...entry.metadata }
-              : undefined;
+	          const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
+	            entry.metadata && typeof entry.metadata === 'object'
+	              ? ({ ...entry.metadata } as Record<string, unknown>)
+	              : undefined
+	          );
           // Remove internal fields from preserved metadata
           if (preservedMetadata) {
             delete preservedMetadata.attachments;
@@ -1718,9 +1724,7 @@ ${toolsList}
       if (!followUpSuggestions) {
         const rawFollowUps = Array.isArray(metadata.followUpSuggestions)
           ? metadata.followUpSuggestions
-          : Array.isArray((metadata as Record<string, unknown>).follow_up_suggestions)
-            ? (metadata as Record<string, unknown>).follow_up_suggestions
-            : null;
+          : null;
         if (rawFollowUps) {
           const sanitized = this.sanitizeFinalizationSuggestions(rawFollowUps);
           if (sanitized) {
@@ -1769,6 +1773,28 @@ ${toolsList}
       return [];
     }
     return normalized.slice(0, MAX_FINALIZE_FOLLOW_UPS);
+  }
+
+  private normalizeFollowUpSuggestionsMetadata(
+    metadata: Record<string, unknown> | undefined
+  ): Record<string, unknown> | undefined {
+    if (!metadata) {
+      return undefined;
+    }
+
+    const normalized = { ...metadata };
+    const legacySuggestions = normalized.follow_up_suggestions;
+    if (
+      !Array.isArray(normalized.followUpSuggestions) &&
+      Array.isArray(legacySuggestions) &&
+      legacySuggestions.length > 0
+    ) {
+      normalized.followUpSuggestions = legacySuggestions;
+    }
+    if (Object.prototype.hasOwnProperty.call(normalized, 'follow_up_suggestions')) {
+      delete normalized.follow_up_suggestions;
+    }
+    return normalized;
   }
 
   /**

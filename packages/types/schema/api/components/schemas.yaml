@@ -2271,6 +2271,8 @@ components:
           type: boolean
         interactiveLearningDiarizationEnabled:
           type: boolean
+        agentLearningEnabled:
+          type: boolean
         showHiddenChats:
           type: boolean
         showEnterpriseExtensionSetup:

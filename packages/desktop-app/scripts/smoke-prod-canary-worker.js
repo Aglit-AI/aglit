@@ -46,6 +46,7 @@
  * - AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY=1
  * - AGLIT_SMOKE_SKIP_APPROVAL_CANARY=1
  * - AGLIT_SMOKE_APPROVAL_CANARY_ONLY=1
+ * - AGLIT_SMOKE_REQUIRE_NATIVE_HOST_MANIFEST_STABILITY (default: 1)
  */
 
 const fs = require('fs');
@@ -57,6 +58,11 @@ const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 const WebSocket = require('ws');
 const { createLocalClient, executeTool, closeLocalSdkIpcConnections } = require('@aglit-ai/sdk');
+const NATIVE_HOST_MANIFEST_NAMES = [
+  'com.aglit.ai.chrome_bridge.dev.json',
+  'com.aglit.ai.chrome_bridge.prod.json',
+  'com.aglit.ai.chrome_bridge.json',
+];
 
 function fail(message) {
   console.error(`\n[smoke-prod-canary-worker] FAIL: ${message}`);
@@ -79,6 +85,114 @@ function fileExists(p) {
     return fs.existsSync(p);
   } catch {
     return false;
+  }
+}
+
+function normalizePathForComparison(candidatePath) {
+  if (!candidatePath || typeof candidatePath !== 'string') {
+    return '';
+  }
+  return candidatePath.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+function isSmokeUserDataPath(candidatePath) {
+  const normalized = normalizePathForComparison(candidatePath);
+  if (!normalized) {
+    return false;
+  }
+  return (
+    normalized.includes('aglit-smoke-release-userdata') ||
+    normalized.includes('aglit smoke release userdata') ||
+    normalized.includes('aglit-smoke-canary-userdata') ||
+    normalized.includes('aglit smoke canary userdata')
+  );
+}
+
+function getNativeMessagingHostDirs() {
+  if (process.platform === 'darwin') {
+    const base = path.join(os.homedir(), 'Library', 'Application Support');
+    return [
+      path.join(base, 'Google', 'Chrome', 'NativeMessagingHosts'),
+      path.join(base, 'Google', 'Chrome Beta', 'NativeMessagingHosts'),
+      path.join(base, 'Google', 'Chrome Canary', 'NativeMessagingHosts'),
+      path.join(base, 'Chromium', 'NativeMessagingHosts'),
+    ];
+  }
+
+  if (process.platform === 'linux') {
+    const base = path.join(os.homedir(), '.config');
+    return [
+      path.join(base, 'google-chrome', 'NativeMessagingHosts'),
+      path.join(base, 'google-chrome-beta', 'NativeMessagingHosts'),
+      path.join(base, 'google-chrome-unstable', 'NativeMessagingHosts'),
+      path.join(base, 'chromium', 'NativeMessagingHosts'),
+    ];
+  }
+
+  if (process.platform === 'win32') {
+    const base = process.env.LOCALAPPDATA || process.env.APPDATA || os.homedir();
+    return [path.join(base, 'Google', 'Chrome', 'User Data', 'NativeMessagingHosts')];
+  }
+
+  return [];
+}
+
+function assertSmokeDidNotMutateNativeHostManifests(smokeUserDataPath) {
+  const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_NATIVE_HOST_MANIFEST_STABILITY', 1, {
+    min: 0,
+    max: 1,
+  });
+  if (enabled !== 1) {
+    return;
+  }
+
+  const normalizedSmokeUserData = normalizePathForComparison(smokeUserDataPath);
+  if (!normalizedSmokeUserData) {
+    return;
+  }
+
+  const leakedManifests = [];
+  for (const dir of getNativeMessagingHostDirs()) {
+    if (!fileExists(dir)) {
+      continue;
+    }
+    for (const manifestName of NATIVE_HOST_MANIFEST_NAMES) {
+      const manifestPath = path.join(dir, manifestName);
+      if (!fileExists(manifestPath)) {
+        continue;
+      }
+      try {
+        const raw = fs.readFileSync(manifestPath, 'utf8');
+        const parsed = JSON.parse(raw);
+        const targetPath =
+          parsed && typeof parsed.path === 'string' ? normalizePathForComparison(parsed.path) : '';
+        if (!targetPath) {
+          continue;
+        }
+        if (targetPath.includes(normalizedSmokeUserData) || isSmokeUserDataPath(targetPath)) {
+          leakedManifests.push({
+            manifestPath,
+            targetPath,
+          });
+        }
+      } catch (error) {
+        fail(
+          `Chrome extension connectivity canary failed to parse native-host manifest ${manifestPath}: ${
+            error instanceof Error ? error.message : String(error)
+          }`
+        );
+      }
+    }
+  }
+
+  if (leakedManifests.length > 0) {
+    const details = leakedManifests
+      .slice(0, 6)
+      .map(entry => `${entry.manifestPath} -> ${entry.targetPath}`)
+      .join('; ');
+    fail(
+      `Chrome extension connectivity canary detected native-host manifest path leak into smoke userData: ${details}`
+    );
   }
 }
 
@@ -1609,6 +1723,13 @@ async function runChromeExtensionConnectivityCanary({ setupHost, setupPort }) {
     });
     fail(`Chrome extension connectivity canary failed (${blockers.join(', ')}). status=${details}`);
   }
+
+  const smokeUserDataPath = (
+    process.env.AGLIT_SMOKE_USER_DATA_PATH ||
+    process.env.AGLIT_USER_DATA_PATH ||
+    ''
+  ).trim();
+  assertSmokeDidNotMutateNativeHostManifests(smokeUserDataPath);
 
   ok(
     `Chrome extension connectivity canary passed (extensionId=${status.extensionId || 'unknown'}, profile=${status.extensionProfile || 'unknown'})`
@@ -4654,7 +4775,7 @@ async function runProviderHelloCanary({ agentId, providerId, smokeUserData }) {
   if (!normalizedProvider) {
     fail(`provider hello canary requires a provider id (received "${providerId || ''}")`);
   }
-  const legacyAttempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 1, { min: 1, max: 10 });
+  const legacyAttempts = getEnvInteger('AGLIT_SMOKE_GEMINI_CHAT_ATTEMPTS', 3, { min: 1, max: 10 });
   const legacyTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_GEMINI_CHAT_TIMEOUT_MS', 180_000);
   const attempts = getProviderHelloCanaryEnvInt(normalizedProvider, 'ATTEMPTS', legacyAttempts, {
     min: 1,

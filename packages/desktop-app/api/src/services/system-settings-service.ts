@@ -69,6 +69,11 @@ export interface SystemSettings {
    */
   interactiveLearningDiarizationEnabled?: boolean;
   /**
+   * When enabled, agent learning service can generate proposals from completed sessions.
+   * Default: false
+   */
+  agentLearningEnabled?: boolean;
+  /**
    * When enabled, hidden/ephemeral chats appear in session history.
    * Default: false
    */
@@ -330,6 +335,15 @@ export class SystemSettingsService {
   }
 
   /**
+   * Check if agent learning service is enabled.
+   * Default: false
+   */
+  async isAgentLearningEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('agentLearningEnabled');
+    return setting === true;
+  }
+
+  /**
    * Check if hidden chats should be shown in history.
    * Default: false
    */
@@ -489,6 +503,11 @@ export class SystemSettingsService {
     if ('interactiveLearningDiarizationEnabled' in updates) {
       const val = updates.interactiveLearningDiarizationEnabled;
       result.interactiveLearningDiarizationEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
+    if ('agentLearningEnabled' in updates) {
+      const val = updates.agentLearningEnabled;
+      result.agentLearningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
     if ('wakeWordSummonEnabled' in updates) {

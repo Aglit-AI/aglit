@@ -1043,6 +1043,69 @@ type ActiveChatTarget = {
   scenarioId?: string | null;
 };
 
+const DEV_DROPDOWN_SCENARIOS: AgentScenario[] = [
+  {
+    id: 'dev-open-yahoo-top-news',
+    name: 'Yahoo Top News',
+    description: 'Open yahoo.com and find me the top news of the day.',
+    isVisibleInDropdown: true,
+  },
+];
+
+const normalizeVisibleScenarios = (scenarios?: AgentScenario[] | null): AgentScenario[] => {
+  if (!Array.isArray(scenarios)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const normalized: AgentScenario[] = [];
+  scenarios.forEach(entry => {
+    if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string') {
+      return;
+    }
+    const id = entry.id.trim();
+    const name = entry.name.trim();
+    if (!id || !name || seen.has(id)) {
+      return;
+    }
+    const isVisible = (entry as any).isVisibleInDropdown !== false;
+    if (!isVisible) {
+      return;
+    }
+    seen.add(id);
+    normalized.push({
+      ...(entry as any),
+      id,
+      name,
+    });
+  });
+  return normalized;
+};
+
+const getScenarioDropdownOptions = (
+  agent: AgentSummary,
+  shouldUseLocalScenarioDefaults: boolean
+): AgentScenario[] => {
+  const liveScenarios = normalizeVisibleScenarios(agent.scenarios ?? []);
+  if (liveScenarios.length > 0) {
+    return liveScenarios;
+  }
+  if (!shouldUseLocalScenarioDefaults) {
+    return [];
+  }
+  if (agent.id !== ROOT_AGENT_ID) {
+    return [];
+  }
+  return DEV_DROPDOWN_SCENARIOS;
+};
+
+const DEV_SCENARIO_DEMO_AGENT: AgentSummary = {
+  id: ROOT_AGENT_ID,
+  name: ROOT_AGENT_NAME,
+  shortDescription: 'Try a local scenario example in development.',
+  description: 'Development-only demo agent for scenario UI checks.',
+  scenarios: DEV_DROPDOWN_SCENARIOS,
+};
+
 const ROOT_AGENT_CONTEXT_IDS = {
   agentBuilder: 'agent_builder' as RootAgentContextId,
   taskBuilder: 'task_builder' as RootAgentContextId,
@@ -1780,6 +1843,46 @@ export default function App(): React.JSX.Element {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
+
+  const isLocalDevelopment =
+    (() => {
+      const environment = (process.env.EXPO_PUBLIC_ENVIRONMENT || '').toLowerCase();
+      if (environment === '' || environment === 'development' || environment === 'local') {
+        return true;
+      }
+      try {
+        const parsedApiHost = new URL(API_BASE_URL).hostname.toLowerCase();
+        if (
+          parsedApiHost === 'localhost' ||
+          parsedApiHost === '127.0.0.1' ||
+          parsedApiHost === '::1' ||
+          parsedApiHost === '10.0.2.2' ||
+          parsedApiHost.startsWith('10.') ||
+          parsedApiHost.startsWith('192.168.') ||
+          /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(parsedApiHost)
+        ) {
+          return true;
+        }
+      } catch {
+        // ignore parse failures and use string matching fallback below
+      }
+
+      return (
+        API_BASE_URL.includes('localhost') ||
+        API_BASE_URL.includes('127.0.0.1') ||
+        API_BASE_URL.includes('10.0.0.') ||
+        API_BASE_URL.includes('10.0.2.2') ||
+        API_BASE_URL.includes('192.168.') ||
+        API_BASE_URL.includes('172.')
+      );
+    })();
+
+  const displayedAgents = useMemo<AgentSummary[]>(() => {
+    if (isLocalDevelopment && agents.length === 0) {
+      return [DEV_SCENARIO_DEMO_AGENT];
+    }
+    return agents;
+  }, [agents, isLocalDevelopment]);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -7933,15 +8036,15 @@ true;
   }, [connectToActiveSessionsStream, hasSession, showNavDrawer]);
 
   const agentPages = useMemo(() => {
-    if (agents.length === 0) {
+    if (displayedAgents.length === 0) {
       return [] as AgentSummary[][];
     }
     const pages: AgentSummary[][] = [];
-    for (let i = 0; i < agents.length; i += DEFAULT_AGENTS_PER_PAGE) {
-      pages.push(agents.slice(i, i + DEFAULT_AGENTS_PER_PAGE));
+    for (let i = 0; i < displayedAgents.length; i += DEFAULT_AGENTS_PER_PAGE) {
+      pages.push(displayedAgents.slice(i, i + DEFAULT_AGENTS_PER_PAGE));
     }
     return pages;
-  }, [agents]);
+  }, [displayedAgents]);
 
   const totalAgentPages = agentPages.length;
 
@@ -9542,6 +9645,38 @@ true;
     [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
+  const openAgentScenarioPicker = useCallback(
+    (agent: AgentSummary, mode: ChatModeParam) => {
+      const options = getScenarioDropdownOptions(agent, isLocalDevelopment);
+      if (options.length === 0) {
+        openAgentChat(agent, mode);
+        return;
+      }
+      setScenarioPickerTarget({ agent, mode });
+    },
+    [isLocalDevelopment, openAgentChat]
+  );
+
+  const handleScenarioPickerLaunch = useCallback(
+    (scenario: AgentScenario) => {
+      const target = scenarioPickerTarget;
+      if (!target) {
+        return;
+      }
+      const analyticsMode = target.mode === 'speak' || target.mode === 'voice' ? 'voice' : 'text';
+      logAppEvent('scenario_selected', {
+        source: 'agent_card',
+        chat_mode: analyticsMode,
+        scenario_id: scenario.id,
+      });
+      setScenarioPickerTarget(null);
+      // Intentionally do not pass scenarioId from mobile dropdown launches.
+      // This keeps scenario execution explicit in-chat and avoids URL-driven execution.
+      openAgentChat(target.agent, target.mode);
+    },
+    [logAppEvent, openAgentChat, scenarioPickerTarget]
+  );
+
   const openRootAgentChat = useCallback(
     (mode: ChatUIMode = 'text') => {
       console.log('[openRootAgentChat] opening root agent with hero filter');
@@ -10555,6 +10690,69 @@ true;
     </Modal>
   );
 
+  const renderScenarioPickerModal = () => {
+    const target = scenarioPickerTarget;
+    const options = target ? getScenarioDropdownOptions(target.agent, isLocalDevelopment) : [];
+    const modeLabel =
+      target?.mode === 'speak' || target?.mode === 'voice' ? 'Speak scenarios' : 'Chat scenarios';
+
+    return (
+      <Modal
+        visible={Boolean(target)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setScenarioPickerTarget(null)}
+      >
+        <TouchableWithoutFeedback onPress={() => setScenarioPickerTarget(null)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.scenarioPickerContainer}>
+                <View style={styles.scenarioPickerHeader}>
+                  <View style={styles.scenarioPickerHeaderText}>
+                    <Text style={styles.scenarioPickerTitle}>{modeLabel}</Text>
+                    <Text style={styles.scenarioPickerSubtitle} numberOfLines={1}>
+                      {target?.agent?.name || 'Agent'}
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={styles.menuCloseButton}
+                    onPress={() => setScenarioPickerTarget(null)}
+                  >
+                    <X size={20} color="#94a3b8" strokeWidth={2.2} />
+                  </TouchableOpacity>
+                </View>
+
+                <ScrollView
+                  style={styles.scenarioPickerList}
+                  contentContainerStyle={styles.scenarioPickerListContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {options.map(scenario => (
+                    <TouchableOpacity
+                      key={scenario.id}
+                      style={styles.scenarioPickerItem}
+                      onPress={() => handleScenarioPickerLaunch(scenario)}
+                    >
+                      <View style={styles.scenarioPickerItemText}>
+                        <Text style={styles.scenarioPickerItemTitle} numberOfLines={1}>
+                          {scenario.name}
+                        </Text>
+                        <Text style={styles.scenarioPickerItemSubtitle} numberOfLines={2}>
+                          {scenario.description || 'Launch this scenario in chat.'}
+                        </Text>
+                      </View>
+                      <ChevronRight size={18} color="#64748b" strokeWidth={2.2} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+    );
+  };
+
   const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
 
   useEffect(() => {
@@ -10897,7 +11095,7 @@ true;
                       </Text>
                     </View>
                   </TouchableOpacity>
-                ) : agents.length === 0 ? (
+                ) : displayedAgents.length === 0 ? (
                   <View style={styles.menuEmpty}>
                     <Text style={styles.menuEmptyTitle}>{HOME_PAGE_COPY.emptyAgents.title}</Text>
                     <Text style={styles.menuEmptyBody}>
@@ -10928,16 +11126,18 @@ true;
                             style={[styles.agentsPage, { width: agentPageWidth }]}
                           >
                             <View style={styles.agentWideCardWrapper}>
-                              {pageAgents.map(agent => (
-                                <View
-                                  key={agent.id}
-                                  style={[
-                                    styles.agentCard,
-                                    {
-                                      width: agentCardWidth,
-                                    },
-                                  ]}
-                                >
+                              {pageAgents.map(agent => {
+                                const scenarioOptions = getScenarioDropdownOptions(agent, isLocalDevelopment);
+                                return (
+                                  <View
+                                    key={agent.id}
+                                    style={[
+                                      styles.agentCard,
+                                      {
+                                        width: agentCardWidth,
+                                      },
+                                    ]}
+                                  >
                                   <View style={[styles.menuItemContent, styles.agentCardContent]}>
                                     <Text
                                       style={styles.agentCardTitle}
@@ -10951,67 +11151,133 @@ true;
                                         agent.description ||
                                         'Ready to help anywhere.'}
                                     </Text>
+                                    <Text style={styles.agentCardScenarioHint} numberOfLines={1}>
+                                      Scenarios available: {scenarioOptions.length}
+                                    </Text>
                                   </View>
                                   <View style={styles.agentLaunchRow}>
-                                    <TouchableOpacity
-                                      style={[
-                                        styles.agentLaunchButton,
-                                        styles.agentLaunchButtonHalf,
-                                        isRestoringSession && styles.agentLaunchButtonDisabled,
-                                      ]}
-                                      onPress={() => openAgentChat(agent, 'chat')}
-                                      disabled={isRestoringSession}
-                                      activeOpacity={0.9}
-                                    >
-                                      <LinearGradient
-                                        colors={
-                                          isRestoringSession
-                                            ? ['#1e3a8a', '#1d4ed8']
-                                            : ['#38bdf8', '#2563eb', '#4f46e5']
-                                        }
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 1 }}
-                                        style={styles.agentLaunchGradient}
+                                    <View style={styles.agentLaunchSplitGroup}>
+                                      <TouchableOpacity
+                                        style={[
+                                          styles.agentLaunchButton,
+                                          styles.agentLaunchMainButton,
+                                          isRestoringSession && styles.agentLaunchButtonDisabled,
+                                        ]}
+                                        onPress={() => openAgentChat(agent, 'chat')}
+                                        disabled={isRestoringSession}
+                                        activeOpacity={0.9}
                                       >
-                                        <MessageSquare
-                                          size={16}
-                                          color="#f8fafc"
-                                          strokeWidth={2.2}
-                                        />
-                                        <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
-                                      </LinearGradient>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity
-                                      style={[
-                                        styles.agentLaunchButton,
-                                        styles.agentLaunchButtonHalf,
-                                        isRestoringSession && styles.agentLaunchButtonDisabled,
-                                      ]}
-                                      onPress={() => openAgentChat(agent, 'speak')}
-                                      disabled={isRestoringSession}
-                                      activeOpacity={0.9}
-                                    >
-                                      <LinearGradient
-                                        colors={
-                                          isRestoringSession
-                                            ? ['#0f172a', '#1e293b']
-                                            : ['#0f172a', '#1e293b']
-                                        }
-                                        start={{ x: 0, y: 0 }}
-                                        end={{ x: 1, y: 1 }}
-                                        style={styles.agentLaunchGradient}
+                                        <LinearGradient
+                                          colors={
+                                            isRestoringSession
+                                              ? ['#1e3a8a', '#1d4ed8']
+                                              : ['#38bdf8', '#2563eb', '#4f46e5']
+                                          }
+                                          start={{ x: 0, y: 0 }}
+                                          end={{ x: 1, y: 1 }}
+                                          style={styles.agentLaunchGradient}
+                                        >
+                                          <MessageSquare
+                                            size={16}
+                                            color="#f8fafc"
+                                            strokeWidth={2.2}
+                                          />
+                                          <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
+                                        </LinearGradient>
+                                      </TouchableOpacity>
+                                      <TouchableOpacity
+                                        style={[
+                                          styles.agentLaunchButton,
+                                          styles.agentLaunchCaretButton,
+                                          isRestoringSession && styles.agentLaunchButtonDisabled,
+                                        ]}
+                                        onPress={() => openAgentScenarioPicker(agent, 'chat')}
+                                        disabled={isRestoringSession}
+                                        activeOpacity={0.9}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Open chat scenarios for ${agent.name} (${scenarioOptions.length} options)`}
                                       >
-                                        <VoiceBarsIcon
-                                          size={16}
-                                          color="#f8fafc"
-                                          strokeWidth={2.2}
-                                        />
-                                        <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
-                                      </LinearGradient>
-                                    </TouchableOpacity>
+                                        <LinearGradient
+                                          colors={
+                                            isRestoringSession
+                                              ? ['#1e3a8a', '#1d4ed8']
+                                              : ['#38bdf8', '#2563eb', '#4f46e5']
+                                          }
+                                          start={{ x: 0, y: 0 }}
+                                          end={{ x: 1, y: 1 }}
+                                          style={[styles.agentLaunchGradient, styles.agentLaunchCaretGradient]}
+                                        >
+                                          <Text style={styles.agentLaunchButtonLabel}>Scenarios</Text>
+                                          <ChevronDown size={16} color="#f8fafc" strokeWidth={2.2} />
+                                          <Text style={styles.agentLaunchBadge}>
+                                            {scenarioOptions.length}
+                                          </Text>
+                                        </LinearGradient>
+                                      </TouchableOpacity>
+                                    </View>
+                                    <View style={styles.agentLaunchSplitGroup}>
+                                      <TouchableOpacity
+                                        style={[
+                                          styles.agentLaunchButton,
+                                          styles.agentLaunchMainButton,
+                                          isRestoringSession && styles.agentLaunchButtonDisabled,
+                                        ]}
+                                        onPress={() => openAgentChat(agent, 'speak')}
+                                        disabled={isRestoringSession}
+                                        activeOpacity={0.9}
+                                      >
+                                        <LinearGradient
+                                          colors={
+                                            isRestoringSession
+                                              ? ['#0f172a', '#1e293b']
+                                              : ['#0f172a', '#1e293b']
+                                          }
+                                          start={{ x: 0, y: 0 }}
+                                          end={{ x: 1, y: 1 }}
+                                          style={styles.agentLaunchGradient}
+                                        >
+                                          <VoiceBarsIcon
+                                            size={16}
+                                            color="#f8fafc"
+                                            strokeWidth={2.2}
+                                          />
+                                          <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
+                                        </LinearGradient>
+                                      </TouchableOpacity>
+                                      <TouchableOpacity
+                                        style={[
+                                          styles.agentLaunchButton,
+                                          styles.agentLaunchCaretButton,
+                                          isRestoringSession && styles.agentLaunchButtonDisabled,
+                                        ]}
+                                        onPress={() => openAgentScenarioPicker(agent, 'speak')}
+                                        disabled={isRestoringSession}
+                                        activeOpacity={0.9}
+                                        accessibilityRole="button"
+                                        accessibilityLabel={`Open speak scenarios for ${agent.name} (${scenarioOptions.length} options)`}
+                                      >
+                                        <LinearGradient
+                                          colors={
+                                            isRestoringSession
+                                              ? ['#0f172a', '#1e293b']
+                                              : ['#0f172a', '#1e293b']
+                                          }
+                                          start={{ x: 0, y: 0 }}
+                                          end={{ x: 1, y: 1 }}
+                                          style={[styles.agentLaunchGradient, styles.agentLaunchCaretGradient]}
+                                        >
+                                          <Text style={styles.agentLaunchButtonLabel}>Scenarios</Text>
+                                          <ChevronDown size={16} color="#f8fafc" strokeWidth={2.2} />
+                                          <Text style={styles.agentLaunchBadge}>
+                                            {scenarioOptions.length}
+                                          </Text>
+                                        </LinearGradient>
+                                      </TouchableOpacity>
+                                    </View>
                                   </View>
-                                </View>
-                              ))}
+                                  </View>
+                                );
+                              })}
                             </View>
                           </View>
                         ))}
@@ -11051,6 +11317,7 @@ true;
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
       {renderInfoModal()}
+      {renderScenarioPickerModal()}
       {renderStopAllConfirmDialog()}
       <RemoteDevicePickerModal
         visible={showDevicePicker}
@@ -12211,6 +12478,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
+  agentCardScenarioHint: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    lineHeight: 14,
+    fontWeight: '600',
+  },
   agentLaunchButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -12228,6 +12501,21 @@ const styles = StyleSheet.create({
   agentLaunchRow: {
     flexDirection: 'row',
     gap: 10,
+  },
+  agentLaunchSplitGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+  },
+  agentLaunchMainButton: {
+    flex: 1,
+  },
+  agentLaunchCaretButton: {
+    minWidth: 86,
+    width: 'auto',
+  },
+  agentLaunchCaretGradient: {
+    paddingHorizontal: 0,
   },
   agentLaunchButtonHalf: {
     flex: 1,
@@ -12251,6 +12539,19 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontWeight: '600',
     fontSize: 14,
+  },
+  agentLaunchBadge: {
+    color: '#f8fafc',
+    backgroundColor: 'rgba(15, 23, 42, 0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(148, 163, 184, 0.45)',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    minWidth: 20,
+    textAlign: 'center',
   },
   agentsCarouselContainer: {
     marginHorizontal: -4,
@@ -12728,6 +13029,69 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
+  },
+  scenarioPickerContainer: {
+    backgroundColor: '#0f172a',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.5)',
+    padding: 18,
+    maxWidth: 420,
+    width: '100%',
+    maxHeight: '72%',
+  },
+  scenarioPickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  scenarioPickerHeaderText: {
+    flex: 1,
+    marginRight: 8,
+  },
+  scenarioPickerTitle: {
+    color: '#f8fafc',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  scenarioPickerSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 4,
+  },
+  scenarioPickerList: {
+    maxHeight: 360,
+  },
+  scenarioPickerListContent: {
+    gap: 8,
+    paddingBottom: 4,
+  },
+  scenarioPickerItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(71, 85, 105, 0.4)',
+    backgroundColor: 'rgba(15, 23, 42, 0.7)',
+  },
+  scenarioPickerItemText: {
+    flex: 1,
+    marginRight: 8,
+  },
+  scenarioPickerItemTitle: {
+    color: '#f8fafc',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  scenarioPickerItemSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    marginTop: 2,
+    lineHeight: 16,
   },
   devicePickerContainer: {
     backgroundColor: '#0f172a',

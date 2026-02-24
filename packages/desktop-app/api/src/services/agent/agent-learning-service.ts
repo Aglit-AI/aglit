@@ -210,7 +210,23 @@ export class AgentLearningService {
     }, 0);
   }
 
+  private async isLearningEnabled(): Promise<boolean> {
+    if (!this.systemSettingsService) {
+      return false;
+    }
+    try {
+      return await this.systemSettingsService.isAgentLearningEnabled();
+    } catch (error) {
+      console.warn('⚠️ [AgentLearning] Failed to read agent learning setting:', error);
+      return false;
+    }
+  }
+
   async recordFinalizedSession(entry: PendingLearningSessionInput): Promise<void> {
+    if (!(await this.isLearningEnabled())) {
+      return;
+    }
+
     const agentConfig = await this.safeGetAgent(entry.agentId);
     if (!this.isEligibleForLearning(entry.agentId, agentConfig)) {
       return;
@@ -231,6 +247,10 @@ export class AgentLearningService {
   }
 
   async processPendingSessions(): Promise<void> {
+    if (!(await this.isLearningEnabled())) {
+      return;
+    }
+
     if (this.processing) {
       return;
     }
@@ -290,6 +310,10 @@ export class AgentLearningService {
   }
 
   async handleToolFailure(failure: ToolFailureRecord): Promise<void> {
+    if (!(await this.isLearningEnabled())) {
+      return;
+    }
+
     try {
       const agentConfig = await this.safeGetAgent(failure.agentId);
       if (!this.isEligibleForLearning(failure.agentId, agentConfig)) {
@@ -1368,12 +1392,14 @@ export class AgentLearningService {
         action: 'send_message',
         message: prompt,
         agentId: hiddenAgent.id,
+        session_id: 'hidden',
+        focus: false,
         await_response: true,
       },
       {
         id: `agent-learning:${taskLabel}:${Date.now()}`,
         agentId: hiddenAgent.id,
-        sessionId: '',
+        sessionId: 'hidden',
       }
     );
   }

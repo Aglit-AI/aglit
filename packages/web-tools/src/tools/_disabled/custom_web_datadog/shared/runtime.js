@@ -1,0 +1,747 @@
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as net from 'net';
+import * as os from 'os';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+const HANDSHAKE_TYPE = 'handshake';
+const defaultUserDataPath = () => {
+    const isDevMode = process.env.AGLIT_DEV_MODE === '1' ||
+        process.env.NODE_ENV === 'development' ||
+        process.env.AGLIT_ENV === 'development';
+    if (process.platform === 'darwin') {
+        const dev = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)');
+        const prod = path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
+        return isDevMode ? dev : prod;
+    }
+    if (process.platform === 'win32') {
+        const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+        return path.join(appData, isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI');
+    }
+    return path.join(os.homedir(), '.config', isDevMode ? 'Aglit AI (Dev)' : 'Aglit AI');
+};
+const resolveIpcConfigPath = () => {
+    const override = process.env.AGLIT_SDK_IPC_CONFIG_PATH;
+    if (override && override.trim())
+        return override.trim();
+    const ipcDir = process.env.AGLIT_SDK_IPC_DIR?.trim() ||
+        path.join(process.env.AGLIT_USER_DATA_PATH?.trim() || defaultUserDataPath(), 'ipc');
+    return path.join(ipcDir, 'sdk-ipc.json');
+};
+const loadIpcConfig = (configPath) => {
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const endpoint = typeof parsed.endpoint === 'string' ? parsed.endpoint : '';
+    const token = typeof parsed.token === 'string' ? parsed.token : '';
+    if (!endpoint || !token) {
+        throw new Error('Local SDK IPC config is missing endpoint or token.');
+    }
+    return { endpoint, token, transport: parsed.transport };
+};
+class PersistentIpcConnection {
+    constructor(configPath) {
+        this.configPath = configPath;
+        this.socket = null;
+        this.buffer = '';
+        this.readyPromise = null;
+        this.pending = new Map();
+        this.config = loadIpcConfig(configPath);
+    }
+    restart() {
+        if (this.socket) {
+            this.socket.destroy();
+            this.socket = null;
+        }
+        if (this.readyReject) {
+            this.readyReject(new Error('Local SDK IPC connection reset'));
+        }
+        this.readyPromise = null;
+        this.readyResolve = undefined;
+        this.readyReject = undefined;
+    }
+    ensureConfig() {
+        const latest = loadIpcConfig(this.configPath);
+        if (latest.endpoint !== this.config.endpoint || latest.token !== this.config.token) {
+            this.config = latest;
+            this.restart();
+        }
+    }
+    ensureConnected() {
+        if (this.readyPromise)
+            return this.readyPromise;
+        this.ensureConfig();
+        if (!this.socket) {
+            this.socket = net.createConnection(this.config.endpoint);
+            // IMPORTANT:
+            // Do NOT call socket.unref() here.
+            //
+            // These action tools are short-lived, but Node can exit even while there are unresolved
+            // Promises if the only remaining "handles" are unref'd. That caused tools to terminate
+            // immediately after sending the IPC request, returning only the first log line:
+            //   "[runTool] Calling ..."
+            //
+            // We rely on the IPC socket to keep the event loop alive until the response arrives.
+            this.socket.setEncoding('utf8');
+            this.socket.on('connect', () => this.sendHandshake());
+            this.socket.on('data', chunk => this.handleData(chunk));
+            this.socket.on('error', err => this.handleError(err));
+            this.socket.on('close', () => this.handleClose());
+        }
+        this.readyPromise = new Promise((resolve, reject) => {
+            this.readyResolve = resolve;
+            this.readyReject = reject;
+        });
+        return this.readyPromise;
+    }
+    sendHandshake() {
+        if (!this.socket)
+            return;
+        this.socket.write(`${JSON.stringify({ type: HANDSHAKE_TYPE, token: this.config.token })}\n`);
+    }
+    handleData(chunk) {
+        const data = typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+        this.buffer += data;
+        const lines = this.buffer.split('\n');
+        this.buffer = lines.pop() ?? '';
+        for (const line of lines) {
+            if (!line.trim())
+                continue;
+            let parsed;
+            try {
+                parsed = JSON.parse(line);
+            }
+            catch (err) {
+                this.handleError(err);
+                continue;
+            }
+            if ('type' in parsed && parsed.type === HANDSHAKE_TYPE) {
+                if (parsed.ok) {
+                    this.readyResolve?.();
+                }
+                else {
+                    this.readyReject?.(new Error(parsed.error || 'Local SDK IPC handshake rejected'));
+                    this.restart();
+                }
+                continue;
+            }
+            const id = typeof parsed.id === 'string' ? parsed.id : '';
+            if (!id)
+                continue;
+            const pending = this.pending.get(id);
+            if (!pending)
+                continue;
+            clearTimeout(pending.timer);
+            this.pending.delete(id);
+            if (!parsed.ok) {
+                pending.reject(new Error(parsed.error || 'Local SDK IPC error'));
+                continue;
+            }
+            pending.resolve(parsed.result);
+        }
+    }
+    handleError(error) {
+        if (this.readyReject) {
+            this.readyReject(error);
+        }
+        for (const pending of this.pending.values()) {
+            clearTimeout(pending.timer);
+            pending.reject(error);
+        }
+        this.pending.clear();
+        this.restart();
+    }
+    handleClose() {
+        this.handleError(new Error('Local SDK IPC connection closed'));
+    }
+    async send(payload, timeoutMs) {
+        const attemptSend = async () => {
+            await this.ensureConnected();
+            if (!this.socket)
+                throw new Error('Local SDK IPC connection is not available');
+            return await new Promise((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    this.pending.delete(payload.id);
+                    reject(new Error(`Local SDK IPC timeout after ${timeoutMs}ms`));
+                }, timeoutMs);
+                this.pending.set(payload.id, { resolve, reject, timer });
+                this.socket.write(`${JSON.stringify(payload)}\n`);
+            });
+        };
+        try {
+            return await attemptSend();
+        }
+        catch (error) {
+            // HMR / Electron restarts can leave a stale socket path briefly. One retry keeps the
+            // action tools resilient without masking persistent failures.
+            const message = error instanceof Error ? error.message : String(error);
+            const retryable = /ECONNREFUSED/i.test(message) ||
+                /ENOENT/i.test(message) ||
+                /handshake/i.test(message) ||
+                /connection closed/i.test(message);
+            if (!retryable) {
+                throw error;
+            }
+            this.restart();
+            await sleep(150);
+            return await attemptSend();
+        }
+    }
+}
+const connectionPool = new Map();
+const getConnection = (configPath) => {
+    if (!connectionPool.has(configPath)) {
+        connectionPool.set(configPath, new PersistentIpcConnection(configPath));
+    }
+    return connectionPool.get(configPath);
+};
+const callLocalSdkIpc = async (request, options) => {
+    const configPath = options?.configPath?.trim() || resolveIpcConfigPath();
+    const timeoutMs = options?.timeoutMs ?? 30000;
+    const id = typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : crypto.randomBytes(16).toString('hex');
+    return await getConnection(configPath).send({ id, request }, timeoutMs);
+};
+// Default tool timeout
+const DEFAULT_IPC_TIMEOUT_MS = 60000;
+const MAX_IPC_TIMEOUT_MS = 5 * 60000;
+const webToolExecutionState = {
+    childToolErrors: [],
+    recentToolCalls: [],
+};
+const MAX_CHILD_TOOL_ERRORS = 8;
+const MAX_RECENT_TOOL_CALLS = 8;
+const TRACE_ARG_KEYS = [
+    'action',
+    'windowId',
+    'tabId',
+    'url',
+    'selector',
+    'filePath',
+    'file_path',
+    'path',
+    'appId',
+    'query',
+    'streamId',
+    'timeout',
+];
+const toNonEmptyString = (value) => {
+    if (typeof value !== 'string')
+        return undefined;
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+};
+const sanitizeWindowIdToken = (value) => value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+const isAbsolutePathPortable = (value) => path.isAbsolute(value) || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\');
+const hasUriScheme = (value) => /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(value);
+const isLikelyUri = (value) => hasUriScheme(value) && !/^[a-zA-Z]:[\\/]/.test(value);
+const normalizeFileUri = (value) => {
+    if (!/^file:\/\//i.test(value))
+        return value;
+    try {
+        return fileURLToPath(value);
+    }
+    catch {
+        return value;
+    }
+};
+const expandHomePath = (value) => {
+    if (value === '~')
+        return os.homedir();
+    if (value.startsWith(`~${path.sep}`) || value.startsWith('~/') || value.startsWith('~\\')) {
+        return path.join(os.homedir(), value.slice(2));
+    }
+    return value;
+};
+const pathExistsAsFile = (value) => {
+    try {
+        return fs.statSync(value).isFile();
+    }
+    catch {
+        return false;
+    }
+};
+const resolveSessionRootPath = () => {
+    const userDataPath = toNonEmptyString(process.env.AGLIT_USER_DATA_PATH);
+    const sessionId = toNonEmptyString(process.env.AGLIT_SESSION_ID) ||
+        toNonEmptyString(process.env.SESSION_ID) ||
+        toNonEmptyString(process.env.SESSION);
+    const agentId = toNonEmptyString(process.env.AGLIT_AGENT_ID) ||
+        toNonEmptyString(process.env.AGENT_ID) ||
+        'root-agent';
+    if (!userDataPath || !sessionId)
+        return undefined;
+    return path.join(userDataPath, 'agents', agentId, 'sessions', sessionId);
+};
+const resolveBrowserSelectFilePath = (filePath) => {
+    const normalizedInput = normalizeFileUri(filePath.trim());
+    const inputPath = expandHomePath(normalizedInput);
+    if (!inputPath)
+        return filePath;
+    if (isLikelyUri(inputPath))
+        return inputPath;
+    if (isAbsolutePathPortable(inputPath))
+        return inputPath;
+    const sessionRoot = resolveSessionRootPath();
+    const cwd = process.cwd();
+    const candidatePaths = [
+        ...(sessionRoot ? [path.resolve(sessionRoot, inputPath)] : []),
+        path.resolve(cwd, inputPath),
+    ];
+    const uniqueCandidates = Array.from(new Set(candidatePaths));
+    for (const candidate of uniqueCandidates) {
+        if (pathExistsAsFile(candidate)) {
+            return candidate;
+        }
+    }
+    // Best effort fallback when file does not exist yet (e.g. race with writer).
+    if (sessionRoot) {
+        return path.resolve(sessionRoot, inputPath);
+    }
+    return path.resolve(cwd, inputPath);
+};
+const normalizeBrowserSelectFileArgs = (toolName, args) => {
+    if (toolName !== 'p1_browser')
+        return;
+    if (toNonEmptyString(args.action) !== 'select_file')
+        return;
+    const filePath = toNonEmptyString(args.filePath);
+    if (!filePath)
+        return;
+    args.filePath = resolveBrowserSelectFilePath(filePath);
+};
+export const resolveBrowserSelectFilePathForTest = resolveBrowserSelectFilePath;
+const buildDefaultBrowserWindowId = () => {
+    const toolId = sanitizeWindowIdToken(resolveCustomToolId()) || 'web-tool';
+    const agentId = sanitizeWindowIdToken(resolveAgentId()) || 'agent';
+    const sessionId = sanitizeWindowIdToken(resolveSessionId('web-app-tool')) || 'session';
+    const composed = `web-auto-${toolId}-${agentId}-${sessionId}`;
+    return composed.slice(0, 120);
+};
+export const buildDefaultBrowserWindowIdForTest = buildDefaultBrowserWindowId;
+const setWindowId = (value) => {
+    const resolved = toNonEmptyString(value);
+    if (resolved) {
+        webToolExecutionState.windowId = resolved;
+    }
+};
+const trackWindowIdFromArgs = (args) => {
+    setWindowId(args.windowId);
+    setWindowId(args.tabId);
+};
+const extractWindowIdFromPayload = (payload) => {
+    if (!payload || typeof payload !== 'object')
+        return undefined;
+    const queue = [payload];
+    const visited = new Set();
+    const priorityKeys = ['windowId', 'tabId', 'window', 'windows', 'result', '_meta', 'data'];
+    let scanned = 0;
+    const maxScanned = 96;
+    while (queue.length > 0 && scanned < maxScanned) {
+        const current = queue.shift();
+        if (!current || typeof current !== 'object')
+            continue;
+        if (visited.has(current))
+            continue;
+        visited.add(current);
+        scanned += 1;
+        if (Array.isArray(current)) {
+            for (const entry of current) {
+                queue.push(entry);
+            }
+            continue;
+        }
+        const record = current;
+        const explicitWindowId = toNonEmptyString(record.windowId) || toNonEmptyString(record.tabId);
+        if (explicitWindowId) {
+            return explicitWindowId;
+        }
+        for (const key of priorityKeys) {
+            if (record[key] !== undefined) {
+                queue.push(record[key]);
+            }
+        }
+        for (const value of Object.values(record)) {
+            if (value && typeof value === 'object') {
+                queue.push(value);
+            }
+        }
+    }
+    return undefined;
+};
+const appendChildToolError = (toolName, args, error) => {
+    const message = error instanceof Error ? error.message : String(error);
+    const action = toNonEmptyString(args.action);
+    const windowId = toNonEmptyString(args.windowId) || toNonEmptyString(args.tabId);
+    const entry = {
+        toolName,
+        message,
+        occurredAt: new Date().toISOString(),
+        ...(action ? { action } : {}),
+        ...(windowId || webToolExecutionState.windowId
+            ? { windowId: windowId || webToolExecutionState.windowId }
+            : {}),
+    };
+    webToolExecutionState.childToolErrors.push(entry);
+    if (webToolExecutionState.childToolErrors.length > MAX_CHILD_TOOL_ERRORS) {
+        webToolExecutionState.childToolErrors.shift();
+    }
+};
+const sanitizeTraceArgValue = (value) => {
+    if (value === undefined) {
+        return undefined;
+    }
+    if (value === null) {
+        return null;
+    }
+    if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (!trimmed) {
+            return undefined;
+        }
+        return trimmed.length > 200 ? `${trimmed.slice(0, 200)}...` : trimmed;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+        return value;
+    }
+    return undefined;
+};
+const buildTraceArgumentSummary = (args) => {
+    const summary = {};
+    for (const key of TRACE_ARG_KEYS) {
+        const value = sanitizeTraceArgValue(args[key]);
+        if (value !== undefined) {
+            summary[key] = value;
+        }
+    }
+    return Object.keys(summary).length > 0 ? summary : undefined;
+};
+const appendToolCallTrace = (trace) => {
+    webToolExecutionState.recentToolCalls.push(trace);
+    if (webToolExecutionState.recentToolCalls.length > MAX_RECENT_TOOL_CALLS) {
+        webToolExecutionState.recentToolCalls.shift();
+    }
+};
+const compactRecoveryCallTrace = (trace) => ({
+    callId: trace.callId,
+    toolName: trace.toolName,
+    status: trace.status,
+    durationMs: trace.durationMs,
+    ...(trace.action ? { action: trace.action } : {}),
+    ...(trace.windowId ? { windowId: trace.windowId } : {}),
+    ...(trace.status === 'error' && trace.error ? { error: trace.error.slice(0, 240) } : {}),
+});
+const buildContinuationHint = (windowId) => {
+    if (windowId) {
+        return `Debug using windowId="${windowId}" and continue from that tab/window. Do not restart from scratch.`;
+    }
+    return 'Debug using the existing tab/window context and continue where the failure happened. Do not restart from scratch.';
+};
+export const getWebToolRuntimeState = () => ({
+    ...(webToolExecutionState.windowId ? { windowId: webToolExecutionState.windowId } : {}),
+    childToolErrors: [...webToolExecutionState.childToolErrors],
+    recentToolCalls: [...webToolExecutionState.recentToolCalls],
+});
+export const resetWebToolRuntimeState = () => {
+    delete webToolExecutionState.windowId;
+    webToolExecutionState.childToolErrors.length = 0;
+    webToolExecutionState.recentToolCalls.length = 0;
+};
+const resolveCustomToolId = () => {
+    return (process.env.CUSTOM_TOOL_ID ||
+        process.env.AGLIT_TOOL_ID ||
+        process.env.CUSTOM_TOOL_SCRIPT ||
+        'unknown-web-tool');
+};
+const toPosixPath = (value) => value.split(path.sep).join('/');
+const buildRecoveryContext = (resolvedWindowId, continuationHint) => {
+    const recentToolCalls = webToolExecutionState.recentToolCalls.map(compactRecoveryCallTrace);
+    const lastFailedCall = [...recentToolCalls].reverse().find(call => call.status === 'error');
+    const observedToolNames = Array.from(new Set(recentToolCalls.map(call => call.toolName)));
+    return {
+        version: 1,
+        kind: 'web-tool-recovery',
+        platform: 'web',
+        customToolId: resolveCustomToolId(),
+        agentId: resolveAgentId(),
+        sessionId: resolveSessionId('web-app-tool'),
+        ...(resolvedWindowId ? { windowId: resolvedWindowId, tabId: resolvedWindowId } : {}),
+        continuationHint,
+        childToolErrors: [...webToolExecutionState.childToolErrors],
+        recentToolCalls,
+        ...(lastFailedCall ? { lastFailedCall } : {}),
+        observedToolNames,
+    };
+};
+const persistRecoveryContext = (context) => {
+    const userDataPath = process.env.AGLIT_USER_DATA_PATH?.trim();
+    const sessionId = process.env.AGLIT_SESSION_ID?.trim() ||
+        process.env.SESSION_ID?.trim() ||
+        process.env.SESSION?.trim();
+    const agentId = process.env.AGLIT_AGENT_ID?.trim() || process.env.AGENT_ID?.trim() || 'root-agent';
+    if (!userDataPath || !sessionId) {
+        return undefined;
+    }
+    const fileName = `recovery-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}.json`;
+    const relativePath = path.join('artifacts', 'web-tool-recovery', fileName);
+    const absolutePath = path.join(userDataPath, 'agents', agentId, 'sessions', sessionId, relativePath);
+    try {
+        fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
+        fs.writeFileSync(absolutePath, `${JSON.stringify(context, null, 2)}\n`, 'utf8');
+        return {
+            sessionPath: toPosixPath(path.join('agents', agentId, 'sessions', sessionId, relativePath)),
+            absolutePath,
+        };
+    }
+    catch {
+        return undefined;
+    }
+};
+export const finalizeWebToolOutput = (output) => {
+    const normalized = { ...output };
+    const outputWindowId = toNonEmptyString(normalized.windowId) || toNonEmptyString(normalized.tabId);
+    const resolvedWindowId = outputWindowId || webToolExecutionState.windowId;
+    if (resolvedWindowId) {
+        normalized.windowId = resolvedWindowId;
+        if (!toNonEmptyString(normalized.tabId)) {
+            normalized.tabId = resolvedWindowId;
+        }
+    }
+    if (webToolExecutionState.childToolErrors.length > 0) {
+        normalized.childToolErrors = [...webToolExecutionState.childToolErrors];
+        normalized.continuationHint = buildContinuationHint(resolvedWindowId);
+        const latest = webToolExecutionState.childToolErrors[webToolExecutionState.childToolErrors.length - 1];
+        const latestWindowId = latest.windowId || resolvedWindowId;
+        const latestAction = latest.action ? ` (${latest.action})` : '';
+        const childSummary = `Child tool failure: ${latest.toolName}${latestAction}${latestWindowId ? ` on windowId="${latestWindowId}"` : ''}: ${latest.message}`;
+        const existingError = toNonEmptyString(normalized.error);
+        if (existingError && !existingError.includes('Child tool failure:')) {
+            normalized.error = `${existingError}\n${childSummary}\n${buildContinuationHint(latestWindowId)}`;
+        }
+        else if (!existingError && normalized.success === false) {
+            normalized.error = `${childSummary}\n${buildContinuationHint(latestWindowId)}`;
+        }
+    }
+    else if (normalized.success === false) {
+        normalized.continuationHint = buildContinuationHint(resolvedWindowId);
+    }
+    const recoveryContext = buildRecoveryContext(resolvedWindowId, normalized.continuationHint || buildContinuationHint(resolvedWindowId));
+    const recoveryContextFile = persistRecoveryContext(recoveryContext);
+    if (recoveryContextFile) {
+        normalized.recoveryContextFile = recoveryContextFile;
+    }
+    return normalized;
+};
+export const resolveAgentId = () => {
+    return process.env.AGLIT_AGENT_ID || process.env.AGENT_ID || 'root-agent';
+};
+// Generate a random session ID for this process (persists across calls within same run)
+const processSessionId = `tool-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
+export const resolveSessionId = (_fallbackPrefix) => {
+    const fromEnv = process.env.AGLIT_SESSION_ID || process.env.SESSION_ID || process.env.SESSION;
+    if (fromEnv && fromEnv.trim()) {
+        return fromEnv.trim();
+    }
+    // Use a unique session ID per process to avoid sharing browser windows between tools
+    return processSessionId;
+};
+const resolveApiKey = () => {
+    const key = process.env.PUBLIC_CHAT_API_KEY ||
+        process.env.AGLIT_CHAT_API_KEY ||
+        process.env.AGLIT_API_KEY ||
+        '';
+    return key.trim().length > 0 ? key.trim() : undefined;
+};
+const buildRequestId = (prefix) => {
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
+};
+const resolveParentToolReason = () => {
+    const raw = process.env.AGLIT_PARENT_TOOL_REASON;
+    if (typeof raw !== 'string')
+        return undefined;
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+};
+const composeToolReason = (reason, parentReason) => {
+    const normalizedReason = typeof reason === 'string' ? reason.trim() : '';
+    if (normalizedReason) {
+        return normalizedReason;
+    }
+    const normalizedParentReason = typeof parentReason === 'string' ? parentReason.trim() : '';
+    if (normalizedParentReason) {
+        return normalizedParentReason;
+    }
+    return '';
+};
+export const composeToolReasonForTest = composeToolReason;
+export async function runTool(request) {
+    const agentId = request.agentId || resolveAgentId();
+    const sessionId = request.sessionId || resolveSessionId('web-app-tool');
+    const parentReason = resolveParentToolReason();
+    // Child calls from custom tools should stay internal by default so approval/chat UX
+    // behaves like a single custom-tool action unless explicitly overridden.
+    const hiddenFromConversation = request.hiddenFromConversation === true ||
+        (request.hiddenFromConversation !== false && Boolean(parentReason));
+    const requestArgs = { ...request.args };
+    // Web/action tools should avoid stealing user focus by default.
+    // Callers can override by explicitly setting openInBackground/background/active.
+    if (request.toolName === 'p1_browser') {
+        const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
+        const hasExplicitFocusPreference = Object.prototype.hasOwnProperty.call(requestArgs, 'openInBackground') ||
+            Object.prototype.hasOwnProperty.call(requestArgs, 'background') ||
+            Object.prototype.hasOwnProperty.call(requestArgs, 'active');
+        if (action === 'navigate' && !hasExplicitFocusPreference) {
+            requestArgs.openInBackground = true;
+        }
+        else if (action === 'open_tab' && !hasExplicitFocusPreference) {
+            requestArgs.background = true;
+            requestArgs.active = false;
+        }
+        const hasWindowContext = toNonEmptyString(requestArgs.windowId) || toNonEmptyString(requestArgs.tabId);
+        const preferActiveTab = requestArgs.preferActiveTab === true || requestArgs.useActiveTab === true;
+        // Internal hint for custom tools: reuse caller-provided window context only when explicitly set.
+        const explicitReuseWindow = requestArgs.reuseWindowId === true || requestArgs.reuseExistingWindow === true;
+        if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseWindowId')) {
+            delete requestArgs.reuseWindowId;
+        }
+        if (Object.prototype.hasOwnProperty.call(requestArgs, 'reuseExistingWindow')) {
+            delete requestArgs.reuseExistingWindow;
+        }
+        if (action === 'navigate' && !preferActiveTab) {
+            const trackedWindowId = toNonEmptyString(webToolExecutionState.windowId);
+            const hasTrackedWindow = Boolean(trackedWindowId);
+            // First navigate in a tool run: always force a dedicated browser context.
+            // This prevents accidental active-tab hijacking when callers pass a windowId/tabId.
+            // IMPORTANT: do not pass an explicit windowId on the first navigate call. Passing a windowId
+            // marks the target as explicit in BrowserProvider and disables its open-in-new-tab flow.
+            if (!hasTrackedWindow) {
+                const autoWindowId = buildDefaultBrowserWindowId();
+                if (Object.prototype.hasOwnProperty.call(requestArgs, 'windowId')) {
+                    delete requestArgs.windowId;
+                }
+                if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+                    delete requestArgs.tabId;
+                }
+                // Keep a stable recovery/debug context id even before the first navigate returns.
+                setWindowId(autoWindowId);
+            }
+            else if (!explicitReuseWindow) {
+                // After first navigate, keep all navigation pinned to this tool-local tab.
+                requestArgs.windowId = trackedWindowId;
+                if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
+                    delete requestArgs.tabId;
+                }
+            }
+            else if (!hasWindowContext && trackedWindowId) {
+                requestArgs.windowId = trackedWindowId;
+            }
+        }
+    }
+    normalizeBrowserSelectFileArgs(request.toolName, requestArgs);
+    trackWindowIdFromArgs(requestArgs);
+    // Build properly typed arguments with required x_aglit_ai_tool_reason
+    const toolArgs = {
+        ...requestArgs,
+        x_aglit_ai_tool_reason: composeToolReason(request.reason, parentReason),
+        // Child tool calls are executed under an already-approved custom tool invocation.
+        // Mark them as user-initiated so they don't trigger nested approval loops.
+        __userInitiated: true,
+    };
+    const apiKey = resolveApiKey();
+    const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS, MAX_IPC_TIMEOUT_MS);
+    const body = {
+        jsonrpc: '2.0',
+        id: buildRequestId('tool'),
+        params: {
+            name: request.toolName,
+            arguments: toolArgs,
+            ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
+        },
+        context: { agentId, sessionId },
+        // AgentManagementService currently reads hidden flags from _meta.
+        // Keep params.hiddenFromConversation for backward compatibility.
+        ...(hiddenFromConversation ? { _meta: { hiddenFromConversation: true } } : {}),
+    };
+    const debug = process.env.AGLIT_ACTION_TOOL_DEBUG === '1' || process.env.AGLIT_ACTION_TOOL_DEBUG === 'true';
+    const startedAtMs = Date.now();
+    const startedAt = new Date(startedAtMs).toISOString();
+    const callId = buildRequestId('call');
+    const action = toNonEmptyString(requestArgs.action);
+    const windowIdFromArgs = toNonEmptyString(requestArgs.windowId) || toNonEmptyString(requestArgs.tabId);
+    const argumentSummary = buildTraceArgumentSummary(requestArgs);
+    if (debug) {
+        console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
+    }
+    try {
+        const result = await callLocalSdkIpc({
+            method: 'POST',
+            path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+            body,
+            headers: apiKey ? { 'x-api-key': apiKey } : undefined,
+        }, { timeoutMs });
+        if (debug) {
+            console.error(`[runTool] ${request.toolName} completed`);
+        }
+        const windowIdFromResult = extractWindowIdFromPayload(result);
+        setWindowId(windowIdFromResult);
+        const finishedAtMs = Date.now();
+        appendToolCallTrace({
+            callId,
+            toolName: request.toolName,
+            status: 'success',
+            startedAt,
+            finishedAt: new Date(finishedAtMs).toISOString(),
+            durationMs: Math.max(0, finishedAtMs - startedAtMs),
+            ...(action ? { action } : {}),
+            ...(windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId
+                ? { windowId: windowIdFromResult || windowIdFromArgs || webToolExecutionState.windowId }
+                : {}),
+            ...(request.reason ? { reason: request.reason } : {}),
+        });
+        return { data: result };
+    }
+    catch (error) {
+        appendChildToolError(request.toolName, requestArgs, error);
+        const finishedAtMs = Date.now();
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        appendToolCallTrace({
+            callId,
+            toolName: request.toolName,
+            status: 'error',
+            startedAt,
+            finishedAt: new Date(finishedAtMs).toISOString(),
+            durationMs: Math.max(0, finishedAtMs - startedAtMs),
+            ...(action ? { action } : {}),
+            ...(windowIdFromArgs || webToolExecutionState.windowId
+                ? { windowId: windowIdFromArgs || webToolExecutionState.windowId }
+                : {}),
+            ...(request.reason ? { reason: request.reason } : {}),
+            ...(argumentSummary ? { argumentSummary } : {}),
+            error: errorMessage,
+        });
+        if (debug) {
+            console.error(`[runTool] ${request.toolName} error:`, errorMessage);
+        }
+        throw error;
+    }
+}
+export function unwrapToolResult(response) {
+    const result = response?.data?.result ?? response?.result ?? null;
+    if (!result)
+        return null;
+    if (result._meta && typeof result._meta === 'object') {
+        const merged = { ...result, ...result._meta };
+        // Some tools stash the structured output under `_meta.result` to avoid polluting the
+        // top-level meta namespace. Surface it here for action-tools to consume consistently.
+        if (result._meta.result && typeof result._meta.result === 'object') {
+            Object.assign(merged, result._meta.result);
+        }
+        return merged;
+    }
+    return result;
+}
+export const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));

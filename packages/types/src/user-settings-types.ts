@@ -21,6 +21,7 @@ export interface UpdateUserSettingsRequest {
   wakeWordSummonMode?: WakeWordSummonMode;
   interactiveLearningEnabled?: boolean;
   interactiveLearningDiarizationEnabled?: boolean;
+  agentLearningEnabled?: boolean;
   showHiddenChats?: boolean;
   showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;

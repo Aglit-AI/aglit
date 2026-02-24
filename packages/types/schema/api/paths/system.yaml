@@ -111,6 +111,8 @@
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
+                      agentLearningEnabled:
+                        type: boolean
 
     put:
       operationId: updateSystemSettings
@@ -138,6 +140,8 @@
                 interactiveLearningEnabled:
                   type: boolean
                 interactiveLearningDiarizationEnabled:
+                  type: boolean
+                agentLearningEnabled:
                   type: boolean
                 providerSettings:
                   type: object
@@ -301,6 +305,8 @@
                         type: boolean
                       interactiveLearningDiarizationEnabled:
                         type: boolean
+                      agentLearningEnabled:
+                        type: boolean
                       showHiddenChats:
                         type: boolean
                       showEnterpriseExtensionSetup:
@@ -359,6 +365,8 @@
                       interactiveLearningEnabled:
                         type: boolean
                       interactiveLearningDiarizationEnabled:
+                        type: boolean
+                      agentLearningEnabled:
                         type: boolean
                       showHiddenChats:
                         type: boolean

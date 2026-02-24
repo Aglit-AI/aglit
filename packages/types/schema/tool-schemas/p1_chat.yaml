@@ -85,7 +85,8 @@ p1_chat:
             description: "Hidden mode."
           focus:
             type: boolean
-            description: "Open/focus the chat session UI when true."
+            default: true
+            description: "Open/focus the chat session UI when true. Defaults to true."
           mode:
             type: string
             enum: [text, voice]
@@ -136,7 +137,8 @@ p1_chat:
             description: "Wait for respond_to_user."
           focus:
             type: boolean
-            description: "Open/focus the chat session UI when true."
+            default: true
+            description: "Open/focus the chat session UI when true. Defaults to true."
           mode:
             type: string
             enum: [text, voice]

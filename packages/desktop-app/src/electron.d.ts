@@ -163,7 +163,13 @@ interface ElectronAPI {
 
   // Chat open deep link callback (aglit-ai://chats/{sessionId})
   onOpenChat?: (
-    callback: (data: { sessionId: string; agentId: string; mode?: 'text' | 'voice' }) => void
+    callback: (data: {
+      sessionId: string;
+      agentId: string;
+      mode?: 'text' | 'voice';
+      skipIntroPhrase?: boolean;
+      hideLiveStreams?: boolean;
+    }) => void
   ) => () => void;
 
   // Generic event listener

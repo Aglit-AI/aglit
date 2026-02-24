@@ -1072,7 +1072,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     }
 
     const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
-    const rawWindowId = meta.windowId ?? args?.windowId;
+    const rawWindowId = meta.windowId ?? args?.windowId ?? args?.tabId;
     const windowId =
       typeof rawWindowId === 'string'
         ? rawWindowId
@@ -1084,6 +1084,7 @@ export abstract class BaseBrowserTool extends BaseTool {
 
     const streamControllerService = container.resolve(LiveStreamControllerService);
     const desktopService = container.resolve(DesktopService);
+    const actionStartTs = Date.now();
 
     const fetchFrame = async () =>
       streamControllerService.getLatestVisualFrameForIdentity({
@@ -1095,36 +1096,64 @@ export abstract class BaseBrowserTool extends BaseTool {
         streamType: 'browser',
       });
 
-    let frameResult = await fetchFrame();
-    if (!frameResult.frame?.path) {
+    const captureFreshFrame = async (): Promise<void> => {
       const normalizedBrowserSessionId = Array.isArray(browserSessionId)
         ? browserSessionId.find(Boolean)
         : browserSessionId;
-      if (normalizedBrowserSessionId) {
-        const isExtensionSession = this.browserService.isExtensionSession(
-          normalizedBrowserSessionId,
-          agentId,
-          windowId
-        );
-        if (isExtensionSession) {
-          await this.browserService.captureExtensionLiveFrameNow(
-            normalizedBrowserSessionId,
-            agentId,
-            windowId,
-            this.id
-          );
-        } else if (appId && windowId) {
-          await desktopService.captureAppFrame({
-            agentId,
-            sessionId,
-            streamId: windowId,
-            appId,
-            windowId,
-          });
-        }
+      if (!normalizedBrowserSessionId) {
+        return;
       }
 
-      await new Promise(resolve => setTimeout(resolve, 2000));
+      const isExtensionSession = this.browserService.isExtensionSession(
+        normalizedBrowserSessionId,
+        agentId,
+        windowId
+      );
+      if (isExtensionSession) {
+        await this.browserService.captureExtensionLiveFrameNow(
+          normalizedBrowserSessionId,
+          agentId,
+          windowId,
+          this.id
+        );
+      } else if (appId && windowId) {
+        await desktopService.captureAppFrame({
+          agentId,
+          sessionId,
+          streamId: windowId,
+          appId,
+          windowId,
+        });
+      }
+    };
+
+    const frameTimestampFromPath = (framePath: string): number | null => {
+      const match = framePath.match(/frame-(\d+)-/);
+      if (!match) return null;
+      const parsed = Number(match[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+
+    const resolveFrameTimestamp = (
+      frame: { timestamp?: unknown; path?: unknown } | undefined
+    ): number | null => {
+      if (!frame) return null;
+      if (typeof frame.timestamp === 'number' && Number.isFinite(frame.timestamp)) {
+        return frame.timestamp;
+      }
+      if (typeof frame.path === 'string') {
+        return frameTimestampFromPath(frame.path);
+      }
+      return null;
+    };
+
+    let frameResult = await fetchFrame();
+    let frameTs = resolveFrameTimestamp(frameResult.frame as any);
+    const frameLooksStale = typeof frameTs === 'number' && frameTs + 1000 < actionStartTs;
+
+    if (!frameResult.frame?.path || frameLooksStale) {
+      await captureFreshFrame();
+      await new Promise(resolve => setTimeout(resolve, 600));
       frameResult = await fetchFrame();
     }
     if (!frameResult.frame?.path) {

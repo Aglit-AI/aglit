@@ -42,6 +42,14 @@ import {
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
+const DEV_DROPDOWN_SCENARIOS: AgentScenario[] = [
+  {
+    id: 'dev-open-yahoo-top-news',
+    name: 'Yahoo Top News',
+    description: 'Open yahoo.com and find me the top news of the day.',
+    isVisibleInDropdown: true,
+  },
+];
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -89,7 +97,15 @@ const AgentCard = memo(function AgentCard({
     }
     return { examplePhraseTagFilter };
   }, [examplePhraseTagFilter]);
-  const scenarios = agent.scenarios ?? [];
+  const scenarios = useMemo<AgentScenario[]>(
+    () =>
+      import.meta.env.DEV &&
+      agent.id === ROOT_AGENT_ID &&
+      (agent.scenarios ?? []).length === 0
+        ? DEV_DROPDOWN_SCENARIOS
+        : agent.scenarios ?? [],
+    [agent.id, agent.scenarios]
+  );
 
   return (
     <article
@@ -110,7 +126,7 @@ const AgentCard = memo(function AgentCard({
         <ScenarioLaunchButton
           label="Chat"
           icon={<MessageSquare size={14} />}
-          scenarios={[]}
+          scenarios={scenarios}
           onLaunchDefault={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
           singleButtonClassName="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
           containerClassName="w-full"

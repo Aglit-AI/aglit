@@ -8,9 +8,15 @@ import { ToolRequestProps } from '../../shared';
 const formatCustomToolName = (toolName: string): string => {
   // Remove 'custom_' prefix
   const withoutPrefix = toolName.replace(/^custom_/, '');
+  const rawWords = withoutPrefix.split('_').filter(Boolean);
+  // Drop transport prefixes so UI shows "Datadog" instead of "WEB Datadog"
+  const words = rawWords.filter(
+    (word, index) =>
+      !(index === 0 && (word.toLowerCase() === 'web' || word.toLowerCase() === 'app'))
+  );
+  const normalizedWords = words.length > 0 ? words : rawWords;
   // Split by underscore and format each word
-  return withoutPrefix
-    .split('_')
+  return normalizedWords
     .map(word => {
       // Short words (≤3 chars) are likely acronyms - uppercase them
       if (word.length <= 3) {

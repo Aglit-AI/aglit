@@ -78,6 +78,10 @@ const extractNumericId = (
   return null;
 };
 
+const CHROME_APP_ID = 'com.google.Chrome';
+const isChromeAppId = (value: string): boolean =>
+  value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
+
 /**
  * Extract visual frames from the event's frames array.
  */
@@ -1279,12 +1283,59 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       return;
     }
 
+    const focusDesktopChromeWindow = async () => {
+      if (!isChromeAppId(appId)) {
+        return;
+      }
+
+      const baseFocusArgs = { appId } as const;
+      const titleFocusArgs =
+        typeof windowName === 'string' && windowName.trim().length > 0
+          ? { windowTitle: windowName.trim() }
+          : undefined;
+
+      const focusArgs = {
+        action: 'focus',
+        ...baseFocusArgs,
+        ...(titleFocusArgs ?? {}),
+      } as const;
+
+      const focusResult = await p1_desktopTools.desktop(
+        focusArgs,
+        'UI: Focus Chrome window from live stream',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+
+      if (titleFocusArgs && focusResult.success === false) {
+        await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            ...baseFocusArgs,
+          } as const,
+          'UI: Focus Chrome window from live stream (fallback)',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+      }
+    };
+
     try {
       if (isExtensionBrowserStream) {
         if (browserTabId == null) {
           return;
         }
-        await p1_browserTools.browser(
+        await focusDesktopChromeWindow();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const switchResult = await p1_browserTools.browser(
           {
             action: 'switch_tab',
             tabId: browserTabId,
@@ -1298,21 +1349,22 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             userInitiated: true,
           }
         );
-        await p1_desktopTools.desktop(
-          {
-            action: 'focus',
-            appId,
-            appName: appName ?? undefined,
-            windowTitle: windowName ?? undefined,
-          },
-          'UI: Focus browser window from live stream',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
+        if (switchResult.isError || switchResult.success === false) {
+          await p1_desktopTools.desktop(
+            {
+              action: 'focus',
+              appId,
+            },
+            'UI: Fallback Chrome focus after tab switch failure',
+            {
+              agentId: agentId ?? undefined,
+              sessionId: sessionId ?? undefined,
+              source: 'user',
+              userInitiated: true,
+            }
+          );
+        }
+        // Switching the tab in the active Chrome window also focuses the owning browser window.
         return;
       }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });

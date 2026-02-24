@@ -164,6 +164,17 @@ function ToolDetailDialogComponent({
     return rawToolName;
   }, [execution, pendingApproval, rawToolName]);
   const isSystemTool = rawToolName.startsWith('p1_system_');
+  const pendingArgs =
+    pendingApproval?.tool?.arguments && typeof pendingApproval.tool.arguments === 'object'
+      ? (pendingApproval.tool.arguments as Record<string, any>)
+      : null;
+  const willEnableAutoApproveForCreatedChat = Boolean(
+    isApprovalMode &&
+      rawToolName === 'p1_chat' &&
+      pendingArgs &&
+      String(pendingArgs.action ?? '').trim().toLowerCase() === 'send_message' &&
+      pendingArgs.enable_agent_mode === true
+  );
 
   const approvalRequestText =
     typeof approvalRequest === 'string' && approvalRequest.trim().length > 0
@@ -504,6 +515,12 @@ function ToolDetailDialogComponent({
         </div>
 
         <p className="mt-3 text-sm text-slate-300">{summaryText}</p>
+        {willEnableAutoApproveForCreatedChat ? (
+          <div className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
+            Warning: Approving this will create/open a chat session with Autopilot (auto-approval)
+            enabled.
+          </div>
+        ) : null}
 
         <button
           type="button"

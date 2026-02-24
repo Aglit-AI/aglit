@@ -1046,6 +1046,10 @@ class SessionEventsManager {
         | Record<string, unknown>
         | undefined;
       const metadata = eventData?.metadata as Record<string, unknown> | undefined;
+      const isPrewarmEvent =
+        asBoolean((event as Record<string, unknown>).prewarm) ??
+        asBoolean(eventData?.prewarm) ??
+        asBoolean(metadata?.prewarm);
       const provider =
         asString((event as Record<string, unknown>).provider) ||
         asString(eventData?.provider) ||
@@ -1128,7 +1132,11 @@ class SessionEventsManager {
         e => (e as Record<string, unknown>).type === 'message_added'
       ).length;
 
-      if (provider) {
+      if (isPrewarmEvent === true) {
+        sessionEventsDebugLog(
+          `🧪 [SessionEventsManager] Skipping prewarm provider error analytics for session ${sessionIdFromEvent}`
+        );
+      } else if (provider) {
         analyticsService.trackProviderError(provider, normalizedType, {
           message: message ?? undefined,
           detail: detail ?? undefined,

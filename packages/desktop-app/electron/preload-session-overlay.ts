@@ -57,12 +57,16 @@ const runtimeDebugFlags = {
 const disableGoogleAnalytics = parseDebugFlag(
   resolveRuntimeEnvValue('AGLIT_DISABLE_GOOGLE_ANALYTICS', '0')
 );
+const disableCloudflareAnalytics = parseDebugFlag(
+  resolveRuntimeEnvValue('AGLIT_DISABLE_CLOUDFLARE_ANALYTICS', '0')
+);
 
 // Ensure overlay renderers use the runtime API port (prod uses 49217 on Windows).
 (window as any).__API_BASE_URL__ = apiBaseUrl;
 (window as any).__AGLIT_DEBUG_FLAGS__ = runtimeDebugFlags;
 (window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
 (window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
+(window as any).__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = disableCloudflareAnalytics;
 
 // Types for avatar overlay API
 type ChatUIMode = 'text' | 'voice';
@@ -76,6 +80,7 @@ interface SessionOverlayState {
   examplePhraseTagFilter?: string | string[]; // Filter for example phrases
   sessionContext?: string | null; // Optional session context to apply on new chats
   skipIntroPhrase?: boolean; // Skip playing intro phrase on load
+  hideLiveStreams?: boolean; // Hide live stream previews in this window
   summonMessage?: string; // Wake word message to dispatch immediately
   wakeWordDetected?: boolean; // Wake word trigger flag for UI affordances
   agentConfig?: AgentConfig; // Full agent config snapshot
@@ -95,6 +100,7 @@ interface OverlayStateResponse {
   examplePhraseTagFilter?: string | string[];
   sessionContext?: string | null;
   skipIntroPhrase?: boolean;
+  hideLiveStreams?: boolean;
   summonMessage?: string;
   wakeWordDetected?: boolean;
   agentConfig?: AgentConfig;
@@ -310,11 +316,6 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     dialogProps?: Record<string, unknown>
   ): Promise<{ success: boolean }> => {
     return ipcRenderer.invoke('dialog-overlay:show', { dialogType, dialogProps });
-  },
-
-  // Start dragging the overlay system (moves main window + companion windows)
-  startDrag: (): Promise<void> => {
-    return ipcRenderer.invoke('session-overlay:start-drag');
   },
 
   hideDialogOverlay: (): Promise<{ success: boolean }> => {

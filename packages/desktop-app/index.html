@@ -256,8 +256,27 @@
     </script>
     <script type="module" src="/src/main.tsx"></script>
 
-    <!-- Cloudflare Web Analytics -->
-    <script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "58c5226a19d348ce9239a22c628c4f9e"}'></script>
-    <!-- End Cloudflare Web Analytics -->
+    <script>
+      (function() {
+        function isDisabledFlag(value) {
+          if (value === true) return true;
+          if (typeof value === 'string') {
+            var normalized = value.trim().toLowerCase();
+            return normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on';
+          }
+          return false;
+        }
+
+        if (isDisabledFlag(window.__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__)) {
+          return;
+        }
+
+        var cfScript = document.createElement('script');
+        cfScript.defer = true;
+        cfScript.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+        cfScript.setAttribute('data-cf-beacon', '{"token":"58c5226a19d348ce9239a22c628c4f9e"}');
+        document.body.appendChild(cfScript);
+      })();
+    </script>
   </body>
 </html>

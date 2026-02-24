@@ -22,6 +22,7 @@ import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
 import { BaseRouter } from '../../utils/base-router';
 import { PathManager } from '../../utils/path-manager';
+import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
 
 import type { AgentManagementService } from '../agent/agent-management-service';
 import { readAgentMemories } from '../agent/agent-memory-storage';
@@ -1280,6 +1281,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         query,
         sessionId,
         streamId,
+        focus,
+        mode,
         suppressUserMessageLog,
         reconnect,
         isRecoverySession,
@@ -1786,6 +1789,8 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       // Use provided sessionId or generate one
       const actualSessionId = sessionId || crypto.randomUUID();
+      const focusRequested = parseSessionFocusFlag(focus);
+      const focusMode: 'text' | 'voice' = mode === 'voice' ? 'voice' : 'text';
       if (DEBUG_REJECTION_REASON && pendingUserMessageService.hasPending(actualSessionId)) {
         console.log('🔎 [RejectionReason] Starting provider invocation with pending follow-up', {
           sessionId: actualSessionId,
@@ -2023,6 +2028,38 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         sessionId: actualSessionId,
         agentId,
       });
+
+      if (!hidden && focusRequested) {
+        try {
+          const focusResult = await openChatSessionDeepLink({
+            desktopService,
+            agentId,
+            sessionId: actualSessionId,
+            focusRequested: true,
+            mode: focusMode,
+          });
+          if (!focusResult.opened) {
+            console.warn('⚠️ [ProviderInvocationRouter] Requested session focus but deep link open failed:', {
+              agentId,
+              sessionId: actualSessionId,
+              deepLinkUrl: focusResult.deepLinkUrl,
+              error: focusResult.error ?? 'unknown',
+            });
+          }
+          safeWrite({
+            type: 'session_focus',
+            sessionId: actualSessionId,
+            agentId,
+            requested: true,
+            opened: focusResult.opened,
+            deepLinkUrl: focusResult.deepLinkUrl,
+            ...(focusResult.error ? { error: focusResult.error } : {}),
+          });
+        } catch (focusError) {
+          console.warn('⚠️ [ProviderInvocationRouter] Failed to open focused session deep link:', focusError);
+        }
+      }
+
       perfLog(
         `[PERF] Sent start SSE event after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
       );
@@ -2570,7 +2607,8 @@ Your task is simple: immediately call p1_system with action: "wait_for_message".
 When the wait_for_message tool returns with nextUserMessage or _meta.x_aglit_user_msg, treat it as the user's message.
 For that user message, your FIRST tool call MUST be p1_avatar with action: "speak" to briefly acknowledge the request. If the task is multi-step, then call p1_todo with action: "add" to create a plan. Then proceed with the work.
 After completing each user request, you MUST finish with exactly one p1_system action: "respond_to_user". This rule applies to all providers (Codex, Claude, Gemini, Qwen). Use p1_system action: "request_clarification" only when unresolved todos remain and user input is required.
-VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, resource_link URI), your next read step must inspect that image first using provider-native core file/image reading tools before any p1_browser query_dom or execute_javascript.
+VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, latestFrameHostPath, resource_link URI), your very next tool call must read the newest returned image/frame file first using provider-native core file/image reading tools.
+VISUAL RULE: hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.
 VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
 IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to custom_web_chatgpt action:"edit_image" before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or custom web tools are unavailable.
 IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
@@ -3830,6 +3868,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                   model: effectiveModelForAgent ?? undefined,
                   message: providerEventPayload.message,
                   details: providerEventPayload.details,
+                  prewarm: isPrewarmInvocation,
                   sessionId: actualSessionId,
                   agentId,
                 };

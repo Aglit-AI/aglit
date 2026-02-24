@@ -620,6 +620,8 @@ export default function App() {
               sessionId: string;
               agentId: string;
               mode?: 'text' | 'voice';
+              skipIntroPhrase?: boolean;
+              hideLiveStreams?: boolean;
             }) => void
           ) => () => void;
           avatarMode?: {
@@ -627,7 +629,11 @@ export default function App() {
               agentId: string,
               sessionId: string | null,
               mode: 'text' | 'voice',
-              options?: { skipMinimize?: boolean }
+              options?: {
+                skipMinimize?: boolean;
+                skipIntroPhrase?: boolean;
+                hideLiveStreams?: boolean;
+              }
             ) => Promise<{ success: boolean; error?: string }>;
           };
         }
@@ -649,7 +655,11 @@ export default function App() {
       }
       try {
         console.log('[App] Opening chat deep link:', { agentId, sessionId, mode });
-        await electronAPI.avatarMode.enable(agentId, sessionId, mode, { skipMinimize: true });
+        await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
+          skipMinimize: true,
+          skipIntroPhrase: data?.skipIntroPhrase === true,
+          hideLiveStreams: data?.hideLiveStreams === true,
+        });
       } catch (error) {
         console.warn('[App] Failed to open chat deep link:', error);
       }

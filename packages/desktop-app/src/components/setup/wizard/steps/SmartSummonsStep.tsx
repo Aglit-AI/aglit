@@ -3,21 +3,25 @@ type SmartSummonsPermissionMode = 'all' | 'read_only';
 type SmartSummonsStepProps = {
   wakeWordEnabled: boolean;
   approvalMode: SmartSummonsPermissionMode;
+  agentLearningEnabled?: boolean;
   onWakeWordEnabledChange: (enabled: boolean) => void;
   onApprovalModeChange: (mode: SmartSummonsPermissionMode) => void;
+  onAgentLearningEnabledChange?: (enabled: boolean) => void;
 };
 
 function optionClass(active: boolean): string {
   return active
-    ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-100'
-    : 'border-slate-600/70 bg-slate-900/50 text-slate-300 hover:border-slate-500/80';
+    ? 'border-sky-400/70 bg-sky-500/20 text-sky-100'
+    : 'border-slate-600/70 bg-slate-900/40 text-slate-300 hover:border-slate-500/80';
 }
 
 export function SmartSummonsStep({
   wakeWordEnabled,
   approvalMode,
+  agentLearningEnabled = false,
   onWakeWordEnabledChange,
   onApprovalModeChange,
+  onAgentLearningEnabledChange = () => {},
 }: SmartSummonsStepProps) {
   const readOnlyModeSelected = approvalMode === 'read_only';
 
@@ -25,79 +29,85 @@ export function SmartSummonsStep({
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div>
         <p className="text-lg font-semibold text-slate-100">Preferences</p>
-        <p className="mt-1 text-slate-300">
-          Set how wake word smart summons start and how much approval they require.
-        </p>
-      </div>
-
-      <div
-        className={`rounded-lg border px-3 py-2 text-xs ${
-          wakeWordEnabled
-            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
-            : 'border-slate-600/60 bg-slate-800/60 text-slate-200'
-        }`}
-      >
-        Wake word smart summons are currently {wakeWordEnabled ? 'enabled' : 'disabled'}.
+        <p className="mt-1 text-slate-300">Choose how autonomous smart summons should be.</p>
       </div>
 
       <div className="space-y-3">
-        <section className="rounded-lg border border-slate-700/70 bg-slate-900/45 p-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-            Wake Word Smart Summons
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Allow wake words to start a new smart summon session.
-          </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <section className="grid gap-3 pb-3 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <p className="text-sm font-semibold text-slate-100">Wake Word</p>
+            <p className="mt-1 text-xs text-slate-400">Allow wake words to start a new session.</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onWakeWordEnabledChange(true)}
-              className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(wakeWordEnabled)}`}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(wakeWordEnabled)}`}
             >
-              Enabled
+              On
             </button>
             <button
               type="button"
               onClick={() => onWakeWordEnabledChange(false)}
-              className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(!wakeWordEnabled)}`}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!wakeWordEnabled)}`}
             >
-              Disabled
+              Off
             </button>
           </div>
         </section>
 
-        <section className="rounded-lg border border-slate-700/70 bg-slate-900/45 p-3">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-            Approval Level
-          </p>
-          <p className="mt-1 text-xs text-slate-400">
-            Set the default approval policy for tools in smart summon sessions.
-          </p>
-          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+        <div className="h-px bg-slate-700/70" />
+
+        <section className="grid gap-3 py-3 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <p className="text-sm font-semibold text-slate-100">Tool Approval</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Read-only mode allows file viewing without prompts and may expose sensitive local files
+              to the LLM/provider.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={() => onApprovalModeChange('read_only')}
-              className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
             >
-              Approve Read-Only Actions
+              Read-only
             </button>
             <button
               type="button"
               onClick={() => onApprovalModeChange('all')}
-              className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
             >
-              Require Approval for All Tools
+              Ask Always
             </button>
           </div>
-          <div
-            className={`mt-3 rounded-md border px-3 py-2 text-xs ${
-              readOnlyModeSelected
-                ? 'border-amber-500/45 bg-amber-500/10 text-amber-100'
-                : 'border-slate-700/80 bg-slate-900/70 text-slate-300'
-            }`}
-          >
-            Read-only actions let the agent view files and photos during an active session without
-            asking first. This can be risky for sensitive information.
+        </section>
+
+        <div className="h-px bg-slate-700/70" />
+
+        <section className="grid gap-3 pt-3 md:grid-cols-[1fr_auto] md:items-center">
+          <div>
+            <p className="text-sm font-semibold text-slate-100">Agent Learning</p>
+            <p className="mt-1 text-xs text-slate-400">
+              Let completed sessions generate learning proposals.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => onAgentLearningEnabledChange(true)}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(agentLearningEnabled)}`}
+            >
+              On
+            </button>
+            <button
+              type="button"
+              onClick={() => onAgentLearningEnabledChange(false)}
+              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!agentLearningEnabled)}`}
+            >
+              Off
+            </button>
           </div>
         </section>
       </div>

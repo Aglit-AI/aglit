@@ -52,6 +52,8 @@ interface ProviderSettingsState {
   // Interactive learning (voice annotation window)
   interactiveLearningEnabled: boolean;
   interactiveLearningDiarizationEnabled: boolean;
+  // Agent learning service (session-derived proposals)
+  agentLearningEnabled: boolean;
   // Show hidden chats in history (developer)
   showHiddenChats: boolean;
   // Enterprise Chrome extension setup dialog
@@ -98,6 +100,8 @@ interface ProviderSettingsState {
   setInteractiveLearningEnabled: (enabled: boolean) => Promise<void>;
   /** Update interactive learning diarization setting */
   setInteractiveLearningDiarizationEnabled: (enabled: boolean) => Promise<void>;
+  /** Update agent learning setting */
+  setAgentLearningEnabled: (enabled: boolean) => Promise<void>;
   /** Update hidden chats visibility */
   setShowHiddenChats: (enabled: boolean) => Promise<void>;
   /** Update enterprise extension setup visibility */
@@ -124,6 +128,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setWakeWordSummonEnabled',
       'setInteractiveLearningEnabled',
       'setInteractiveLearningDiarizationEnabled',
+      'setAgentLearningEnabled',
       'setShowHiddenChats',
       'setShowEnterpriseExtensionSetup',
       'setBiometricToolApprovalEnabled',
@@ -177,6 +182,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Interactive learning - default off
     interactiveLearningEnabled: false,
     interactiveLearningDiarizationEnabled: false,
+    agentLearningEnabled: false,
     showHiddenChats: false,
     showEnterpriseExtensionSetup: false,
 
@@ -236,6 +242,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           interactiveLearningEnabled: (settings as any).interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
             (settings as any).interactiveLearningDiarizationEnabled ?? false,
+          agentLearningEnabled: (settings as any).agentLearningEnabled ?? false,
           showHiddenChats: (settings as any).showHiddenChats ?? false,
           showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
           biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
@@ -397,6 +404,21 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           err
         );
         set({ interactiveLearningDiarizationEnabled: !enabled });
+      }
+    },
+
+    setAgentLearningEnabled: async (enabled: boolean) => {
+      try {
+        set({ agentLearningEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          agentLearningEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save agent learning setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update agent learning setting:', err);
+        set({ agentLearningEnabled: !enabled });
       }
     },
 

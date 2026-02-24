@@ -167,6 +167,7 @@ export interface BrowserProviderScreenshotOptions {
   quality?: number;
   fullPage?: boolean;
   allowFocus?: boolean;
+  tabId?: number;
 }
 
 /**

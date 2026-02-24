@@ -269,7 +269,16 @@ export const MessageItem = memo(function MessageItem({
     .filter(Boolean)
     .join(' ');
 
-  const handleAssistantClick = () => {
+  const handleAssistantClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement | null;
+    // Clicking links/buttons inside a message should not open reasoning dialog.
+    const interactiveTarget = target?.closest(
+      'a,button,input,textarea,select,label,[role="button"],[data-prevent-assistant-dialog]'
+    );
+
+    if (interactiveTarget && interactiveTarget !== event.currentTarget) {
+      return;
+    }
     if (!isCardInteractive || !onAssistantCardClick || !assistantMessageKey) {
       return;
     }
@@ -282,7 +291,10 @@ export const MessageItem = memo(function MessageItem({
     }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      handleAssistantClick();
+      if (!onAssistantCardClick || !assistantMessageKey) {
+        return;
+      }
+      onAssistantCardClick(assistantMessageKey, message as AssistantChainMessage);
     }
   };
 

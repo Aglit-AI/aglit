@@ -1603,6 +1603,7 @@ export function createSystemRouter(
           await systemSettingsService.isInteractiveLearningEnabled();
         const interactiveLearningDiarizationEnabled =
           await systemSettingsService.isInteractiveLearningDiarizationEnabled();
+        const agentLearningEnabled = await systemSettingsService.isAgentLearningEnabled();
         const showHiddenChats = await systemSettingsService.isShowHiddenChatsEnabled();
         const showEnterpriseExtensionSetup =
           await systemSettingsService.isShowEnterpriseExtensionSetupEnabled();
@@ -1647,6 +1648,7 @@ export function createSystemRouter(
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
+              agentLearningEnabled,
               showHiddenChats,
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
@@ -1654,7 +1656,7 @@ export function createSystemRouter(
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
-          });
+          } as any);
         } catch (error) {
           // User doesn't exist yet, return empty settings
           res.json({
@@ -1666,12 +1668,13 @@ export function createSystemRouter(
               wakeWordSummonEnabled,
               interactiveLearningEnabled,
               interactiveLearningDiarizationEnabled,
+              agentLearningEnabled,
               showHiddenChats,
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
             },
-          });
+          } as any);
         }
       } catch (error) {
         console.error('Get user settings error:', error);
@@ -1693,6 +1696,7 @@ export function createSystemRouter(
           wakeWordSummonEnabled,
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
+          agentLearningEnabled,
           showHiddenChats,
           showEnterpriseExtensionSetup,
           biometricToolApprovalEnabled,
@@ -1777,6 +1781,9 @@ export function createSystemRouter(
           settingsUpdate.interactiveLearningDiarizationEnabled =
             interactiveLearningDiarizationEnabled;
         }
+        if (typeof agentLearningEnabled === 'boolean') {
+          settingsUpdate.agentLearningEnabled = agentLearningEnabled;
+        }
         if (typeof showHiddenChats === 'boolean') {
           settingsUpdate.showHiddenChats = showHiddenChats;
         }
@@ -1825,6 +1832,7 @@ export function createSystemRouter(
             interactiveLearningEnabled: systemSettings.interactiveLearningEnabled ?? false,
             interactiveLearningDiarizationEnabled:
               systemSettings.interactiveLearningDiarizationEnabled ?? false,
+            agentLearningEnabled: systemSettings.agentLearningEnabled === true,
             showHiddenChats: systemSettings.showHiddenChats ?? false,
             showEnterpriseExtensionSetup: systemSettings.showEnterpriseExtensionSetup ?? false,
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
@@ -1833,7 +1841,7 @@ export function createSystemRouter(
             updatedAt: user.updatedAt,
             publicUrl,
           },
-        });
+        } as any);
       } catch (error) {
         console.error('❌ [System] Update user settings error:', error);
         res.status(500).json({
@@ -1958,6 +1966,7 @@ export function createSystemRouter(
       const interactiveLearningEnabled = await systemSettingsService.isInteractiveLearningEnabled();
       const interactiveLearningDiarizationEnabled =
         await systemSettingsService.isInteractiveLearningDiarizationEnabled();
+      const agentLearningEnabled = await systemSettingsService.isAgentLearningEnabled();
 
       res.json({
         success: true,
@@ -1970,8 +1979,9 @@ export function createSystemRouter(
           wakeWordSummonEnabled,
           interactiveLearningEnabled,
           interactiveLearningDiarizationEnabled,
+          agentLearningEnabled,
         },
-      });
+      } as any);
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to get settings:', error);
       res.status(500).json({
@@ -2376,6 +2386,7 @@ export function createSystemRouter(
         wakeWordSummonMode,
         interactiveLearningEnabled,
         interactiveLearningDiarizationEnabled,
+        agentLearningEnabled,
         providerSettings,
       } = req.body as {
         toolApprovalMode?: 'all' | 'read_only' | 'none';
@@ -2384,6 +2395,7 @@ export function createSystemRouter(
         wakeWordSummonMode?: 'voice' | 'text';
         interactiveLearningEnabled?: boolean;
         interactiveLearningDiarizationEnabled?: boolean;
+        agentLearningEnabled?: boolean;
         providerSettings?: ProviderModelSettings;
       };
       const systemSettingsService = container.resolve(SystemSettingsService);
@@ -2406,6 +2418,9 @@ export function createSystemRouter(
       }
       if (typeof interactiveLearningDiarizationEnabled === 'boolean') {
         updates.interactiveLearningDiarizationEnabled = interactiveLearningDiarizationEnabled;
+      }
+      if (typeof agentLearningEnabled === 'boolean') {
+        updates.agentLearningEnabled = agentLearningEnabled;
       }
       if (providerSettings && typeof providerSettings === 'object') {
         updates.providerSettings = providerSettings;
@@ -2455,9 +2470,10 @@ export function createSystemRouter(
           interactiveLearningEnabled: settings.interactiveLearningEnabled ?? false,
           interactiveLearningDiarizationEnabled:
             settings.interactiveLearningDiarizationEnabled ?? false,
+          agentLearningEnabled: settings.agentLearningEnabled === true,
           providerSettings: settings.providerSettings ?? {},
         },
-      });
+      } as any);
     } catch (error: any) {
       console.error('❌ [SystemSettings] Failed to update settings:', error);
       res.status(500).json({
@@ -3967,12 +3983,20 @@ export function createSystemRouter(
     const preferredHostName = normalizedUserDataPath.includes('aglit ai (dev)')
       ? NATIVE_HOST_NAMES.dev
       : NATIVE_HOST_NAMES.prod;
+    const hostNameCandidates = Array.from(
+      new Set([
+        preferredHostName,
+        NATIVE_HOST_NAMES.legacy,
+        NATIVE_HOST_NAMES.dev,
+        NATIVE_HOST_NAMES.prod,
+      ])
+    );
     const manifestCandidates =
       process.platform === 'win32'
-        ? [preferredHostName, NATIVE_HOST_NAMES.legacy].map(hostName =>
+        ? hostNameCandidates.map(hostName =>
             path.join(PathManager.getUserDataPath(), 'chrome-native-host', `${hostName}.json`)
           )
-        : [preferredHostName, NATIVE_HOST_NAMES.legacy].map(hostName =>
+        : hostNameCandidates.map(hostName =>
             path.join(
               process.env.HOME || '',
               'Library/Application Support/Google/Chrome/NativeMessagingHosts',

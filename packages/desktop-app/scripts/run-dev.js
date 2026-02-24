@@ -30,6 +30,8 @@ env.AGLIT_DESKTOP_DIST_DIR = env.AGLIT_DESKTOP_DIST_DIR || 'packages/desktop-app
 env.AGLIT_DISABLE_DIST_CACHE = env.AGLIT_DISABLE_DIST_CACHE || '1';
 // Local dev should not emit GA traffic by default.
 env.AGLIT_DISABLE_GOOGLE_ANALYTICS = env.AGLIT_DISABLE_GOOGLE_ANALYTICS || '1';
+// Local dev should not emit Cloudflare Web Analytics traffic by default.
+env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS = env.AGLIT_DISABLE_CLOUDFLARE_ANALYTICS || '1';
 
 const serverPort = env.SERVER_PORT || env.PORT || '49217';
 

@@ -104,6 +104,8 @@ export function UnifiedSetupWizard({
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
   const toolApprovalMode = providerSettingsStore(state => state.toolApprovalMode);
   const setToolApprovalMode = providerSettingsStore(state => state.setToolApprovalMode);
+  const agentLearningEnabled = providerSettingsStore(state => state.agentLearningEnabled);
+  const setAgentLearningEnabled = providerSettingsStore(state => state.setAgentLearningEnabled);
   const showEnterpriseExtensionSetup = providerSettingsStore(
     state => state.showEnterpriseExtensionSetup
   );
@@ -846,6 +848,13 @@ export function UnifiedSetupWizard({
     [setToolApprovalMode]
   );
 
+  const handleSetAgentLearningEnabled = useCallback(
+    (enabled: boolean) => {
+      void setAgentLearningEnabled(enabled);
+    },
+    [setAgentLearningEnabled]
+  );
+
   const handleOpenIosStore = useCallback(async () => {
     setAnywhereAccessMobileSkipped(true);
     try {
@@ -1038,8 +1047,10 @@ export function UnifiedSetupWizard({
           <SmartSummonsStep
             wakeWordEnabled={wakeWordSummonEnabled}
             approvalMode={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
+            agentLearningEnabled={agentLearningEnabled}
             onWakeWordEnabledChange={handleSetSmartSummonsEnabled}
             onApprovalModeChange={handleSetSmartSummonsApprovalMode}
+            onAgentLearningEnabledChange={handleSetAgentLearningEnabled}
           />
         );
       case 'anywhere-access-mobile':
@@ -1102,6 +1113,7 @@ export function UnifiedSetupWizard({
     handleCopyChromeWebStoreUrl,
     handleDownloadEnterpriseBundle,
     handleSetSmartSummonsApprovalMode,
+    handleSetAgentLearningEnabled,
     handleSetSmartSummonsEnabled,
     handleOpenAndroidStore,
     handleOpenChromeExtensionDetails,
@@ -1120,6 +1132,7 @@ export function UnifiedSetupWizard({
     selectedProvider,
     selectedProviderRequiresCliAuth,
     toolApprovalMode,
+    agentLearningEnabled,
     wakeWordSummonEnabled,
   ]);
 

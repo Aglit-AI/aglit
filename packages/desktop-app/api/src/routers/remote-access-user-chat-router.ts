@@ -17,6 +17,7 @@ import { container } from 'tsyringe';
 import { PathManager } from '../utils/path-manager';
 import { stripPastedTags } from '../utils/text-utils';
 import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../config/app-scheme';
+import { ensureSyntheticPtyProofImage } from '../services/tool/first-party-providers/terminal/terminal-proof-image-service';
 import {
   RemoteAccessRequest,
   userChatSecurity,
@@ -365,6 +366,7 @@ type ToolUsePreviewMetadata = {
   framePath?: string;
   isRespondToUser: boolean;
   respondToUserProofExecutionId?: string;
+  isTerminalTool: boolean;
 };
 
 const decodeUriComponentSafe = (value: string): string => {
@@ -462,6 +464,9 @@ const parseToolUsePreviewMetadata = (
   const hasFinalMessage = typeof requestArguments?.finalMessage === 'string';
   const isRespondToUser =
     requestToolName === 'p1_system' && (action === 'respond_to_user' || hasFinalMessage);
+  const isTerminalTool =
+    requestToolName === 'p1_terminal' ||
+    (typeof requestToolName === 'string' && requestToolName.startsWith('p1_terminal_'));
 
   const response = asRecord(parsedToolUse.response);
   const responseMeta = asRecord(response?._meta);
@@ -482,11 +487,14 @@ const parseToolUsePreviewMetadata = (
     framePath,
     isRespondToUser,
     respondToUserProofExecutionId,
+    isTerminalTool,
   };
 };
 
 const resolvePreviewFramePathFromToolUse = async (
-  sessionPath: string
+  sessionPath: string,
+  agentId: string,
+  sessionId: string
 ): Promise<string | undefined> => {
   const toolUsePath = path.join(sessionPath, 'tool-use');
   let entries: string[];
@@ -526,10 +534,14 @@ const resolvePreviewFramePathFromToolUse = async (
   let latestFramePath: string | undefined;
   let latestRespondFramePath: string | undefined;
   let respondToUserProofExecutionId: string | undefined;
+  let hasTerminalTool = false;
   for (const fileName of jsonEntries.slice(0, TOOL_USE_FILE_PREVIEW_SCAN_LIMIT)) {
     const metadata = await parseToolUseFile(fileName);
     if (!metadata) {
       continue;
+    }
+    if (metadata.isTerminalTool) {
+      hasTerminalTool = true;
     }
     if (!latestFramePath && metadata.framePath) {
       latestFramePath = metadata.framePath;
@@ -560,7 +572,19 @@ const resolvePreviewFramePathFromToolUse = async (
     }
   }
 
-  return latestRespondFramePath ?? latestFramePath;
+  if (latestRespondFramePath || latestFramePath) {
+    return latestRespondFramePath ?? latestFramePath;
+  }
+
+  if (!hasTerminalTool) {
+    return undefined;
+  }
+
+  return await ensureSyntheticPtyProofImage({
+    sessionPath,
+    agentId,
+    sessionId,
+  });
 };
 
 const replayPendingRemoteCameraEvents = ({
@@ -2703,7 +2727,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
                 ? fullConv.sessionPath
                 : null;
             const rawRecentPreviewFramePath = sessionPath
-              ? await resolvePreviewFramePathFromToolUse(sessionPath)
+              ? await resolvePreviewFramePathFromToolUse(sessionPath, conv.agentId, conv.id)
               : undefined;
             const recentPreviewFramePath = normalizePreviewFramePathForRemote(
               rawRecentPreviewFramePath,

@@ -30,6 +30,11 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       isDefault: true,
       isDefaultVision: true,
     },
+    {
+      id: 'gpt-5.3-codex-spark',
+      name: 'gpt-5.3-codex-spark',
+      supportsVision: true,
+    },
     { id: 'gpt-5.1-codex-max', name: 'gpt-5.1-codex-max', supportsVision: true },
     { id: 'gpt-5.1-codex', name: 'gpt-5.1-codex', supportsVision: true },
     { id: 'gpt-5.1-codex-mini', name: 'gpt-5.1-codex-mini', supportsVision: true },

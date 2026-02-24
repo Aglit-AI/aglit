@@ -492,6 +492,72 @@ function splitReadOnlyChain(command: string): { segments: string[]; error?: stri
   return { segments };
 }
 
+function splitPipelineSegments(command: string): { segments: string[]; error?: string } {
+  const segments: string[] = [];
+  let current = '';
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let escaped = false;
+
+  for (let index = 0; index < command.length; index += 1) {
+    const character = command[index];
+    const next = command[index + 1];
+
+    if (escaped) {
+      current += character;
+      escaped = false;
+      continue;
+    }
+
+    if (character === '\\' && !inSingleQuote) {
+      current += character;
+      escaped = true;
+      continue;
+    }
+
+    if (character === "'" && !inDoubleQuote) {
+      inSingleQuote = !inSingleQuote;
+      current += character;
+      continue;
+    }
+
+    if (character === '"' && !inSingleQuote) {
+      inDoubleQuote = !inDoubleQuote;
+      current += character;
+      continue;
+    }
+
+    if (!inSingleQuote && !inDoubleQuote && character === '|') {
+      if (next === '|') {
+        current += character;
+        continue;
+      }
+
+      const segment = current.trim();
+      if (!segment) {
+        return { segments: [], error: 'Invalid pipeline syntax. Use non-empty segments around |.' };
+      }
+      segments.push(segment);
+      current = '';
+      continue;
+    }
+
+    current += character;
+  }
+
+  if (inSingleQuote || inDoubleQuote) {
+    return { segments: [], error: 'Unterminated quote in command.' };
+  }
+
+  const lastSegment = current.trim();
+  if (!lastSegment) {
+    return { segments: [], error: 'Invalid pipeline syntax. Use non-empty segments around |.' };
+  }
+  segments.push(lastSegment);
+
+  return { segments };
+}
+
 function ensureGitNoPager(command: string): string {
   const trimmed = command.trim();
   if (!trimmed) {
@@ -609,10 +675,13 @@ export function validateReadOnlyCommand(command: string): QueryValidationResult 
   }
 
   for (const chainSegment of chain.segments) {
-    // Split on pipes and validate each command in the pipeline
-    const pipeSegments = chainSegment.split(/\s*\|\s*/);
+    // Split on unquoted pipes and validate each command in the pipeline
+    const pipeline = splitPipelineSegments(chainSegment);
+    if (pipeline.error) {
+      return { valid: false, reason: pipeline.error };
+    }
 
-    for (const segment of pipeSegments) {
+    for (const segment of pipeline.segments) {
       const segmentTrimmed = segment.trim();
       if (!segmentTrimmed) continue;
 

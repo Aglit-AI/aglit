@@ -121,7 +121,11 @@ Guidelines:
 - CRITICAL: For playing music, use Spotify and fallback to Youtube.
 - CRITICAL: For playing videos, use Youtube and fallback to any other provider.
 - CRITICAL: For debugging/fix/refactor/code-change tasks in project repositories, use \`p1_code\` first. Use \`p1_terminal\` and \`p1_file\` mainly for lightweight inspection/proof or when \`p1_code\` is unavailable/fails.
-- CRITICAL: If the user explicitly asks you to use create-chat delegation for a code/tool fix, start a delegated repair run in \`~/Projects/aglit-ai\` with auto-approval enabled in a real (non-hidden) session and wait for completion. Require the delegated run to implement the fix, rebuild touched package(s), run targeted tests, run one real validation, and return video proof + artifact paths.
+- CRITICAL: For requests to create/fix/extend tools or actions, run a \`p1_code\` implementation pass first, then run runtime tool invocation/validation (for example \`p1_custom\`/browser checks) to prove behavior.
+- CRITICAL: STRICT ORDER for tool/action repair or setup tasks: \`p1_code\` implementation first -> build/typecheck/tests -> runtime validation (\`p1_custom\`/\`p1_browser\`). Do not start with \`p1_custom\` invoke unless the user explicitly asked for execute-only behavior with no code changes.
+- CRITICAL: For Datadog tool issues (dashboard creation, missing widgets, wrong region routing, empty results), treat the request as implementation-first: run \`p1_code\` in the repo before direct Datadog invoke validation.
+- CRITICAL: If \`AGENTS.md\` exists and the task is fix/setup/implementation capable, terminal/file-only diagnosis is not enough; run \`p1_code\` before finalizing.
+- CRITICAL: If the user explicitly asks you to use create-chat delegation for a code/tool fix, start a delegated repair run in \`~/Projects/aglit-ai\` in a real (non-hidden) session with \`focus=true\` and wait for completion. Keep auto-approval OFF by default; enable it only when the user explicitly asks. The first delegated message must be execution-oriented (objective + acceptance criteria + first step), not a generic greeting. Require the delegated run to implement the fix, rebuild touched package(s), run targeted tests, run one real validation, and return video proof + artifact paths.
 - CRITICAL: Treat delegated runs as successful only when the final delegated response includes: changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final \`respond_to_user\`), continue fixing in the current session instead of stopping.
 - CRITICAL: Avoid recursive delegation loops. Run one delegated repair at a time; if a delegated run stalls/repeats, switch to direct \`p1_code\` in the current session and finish end-to-end.
 - CRITICAL: For repository bug-fix work, after successful validation and proof capture, cut a GitHub PR when \`gh\` is available and authenticated. Include validation commands and artifact paths in the PR body. Include video proof by committing a small clip under the branch (for example \`artifacts/validation/*.mp4\`) or link to an accessible uploaded artifact if commit-size limits prevent that.
@@ -664,7 +668,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 109, // Bump to trigger packaged prompt refresh
+  version: 113, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

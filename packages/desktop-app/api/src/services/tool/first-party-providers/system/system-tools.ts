@@ -33,6 +33,7 @@ import {
   stripAnySessionAssetScheme,
 } from '../../../../config/app-scheme';
 import { PathManager } from '../../../../utils/path-manager';
+import { ensureSyntheticPtyProofImage } from '../terminal/terminal-proof-image-service';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
@@ -2109,7 +2110,7 @@ export class SystemToolsProvider {
             }
 
             if (!selectedFramePath) {
-              const preferredStreamTypes = ['browser', 'desktop', 'app'] as const;
+              const preferredStreamTypes = ['browser', 'desktop', 'app', 'terminal'] as const;
               for (const streamType of preferredStreamTypes) {
                 selectedFramePath = await getLatestFramePathForStreamType(streamType);
                 if (selectedFramePath) {
@@ -2129,6 +2130,24 @@ export class SystemToolsProvider {
               if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
                 selectedFramePath = frame.path;
                 console.log('[SystemTools] Resolved proof frame from latest stream fallback');
+              }
+            }
+
+            if (!selectedFramePath) {
+              const sessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                targetAgentId,
+                'sessions',
+                sessionId
+              );
+              selectedFramePath = await ensureSyntheticPtyProofImage({
+                sessionPath,
+                agentId: targetAgentId,
+                sessionId,
+              });
+              if (selectedFramePath) {
+                console.log('[SystemTools] Resolved proof frame from synthetic PTY fallback');
               }
             }
 
@@ -2234,7 +2253,14 @@ export class SystemToolsProvider {
         } catch (error) {
           console.warn('[SystemTools] Failed to load session config for learning:', error);
         }
+        let agentLearningEnabled = false;
+        try {
+          agentLearningEnabled = await this.systemSettingsService.isAgentLearningEnabled();
+        } catch (error) {
+          console.warn('[SystemTools] Failed to read agent learning setting:', error);
+        }
         const shouldQueueLearning =
+          agentLearningEnabled &&
           learningConfig?.userInitiated === true &&
           !learningConfig?.learningQueuedAt &&
           learningConfig?.hiddenUntilUserMessage !== true;
@@ -2276,8 +2302,8 @@ export class SystemToolsProvider {
             console.warn('[SystemTools] Failed to enqueue agent learning:', error);
           }
         } else if (
-          learningConfig?.hiddenUntilUserMessage === true ||
-          learningConfig?.userInitiated !== true
+          agentLearningEnabled &&
+          (learningConfig?.hiddenUntilUserMessage === true || learningConfig?.userInitiated !== true)
         ) {
           try {
             const sessionPath = path.join(

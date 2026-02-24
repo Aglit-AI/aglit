@@ -173,4 +173,61 @@ describe('BrowserTypeTextTool', () => {
       'auto-focused target'
     );
   });
+
+  it('skips search-input auto-focus candidates and retries with a better editable target', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.typeWithSpecialKeys
+      .mockRejectedValueOnce(new Error('No active element'))
+      .mockResolvedValueOnce({ success: true, typingMethod: 'synthetic-fallback' });
+    browserService.executeJavaScript
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          ok: true,
+          selector: 'input[type="text"], textarea',
+          matchIndex: 0,
+          visibleOnly: true,
+          totalMatched: 2,
+          candidateCount: 2,
+          tagName: 'input',
+          className: 'global-toolbar-search',
+          inputType: 'search',
+          ariaLabel: 'Search',
+          placeholder: 'Search',
+        },
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        returnValue: {
+          ok: true,
+          selector: 'input[type="text"], textarea',
+          matchIndex: 1,
+          visibleOnly: true,
+          totalMatched: 2,
+          candidateCount: 2,
+          tagName: 'input',
+          className: 'query-editor-input',
+          inputType: 'text',
+          ariaLabel: 'Metric query',
+          placeholder: 'Enter metric',
+        },
+      });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        text: 'aglit.provider.error',
+        tabId: 644920543,
+        windowId: '644920543',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).toHaveBeenCalledTimes(2);
+    expect(browserService.typeWithSpecialKeys).toHaveBeenCalledTimes(2);
+    expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
+      'auto-focused target'
+    );
+  });
 });

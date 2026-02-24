@@ -2367,6 +2367,7 @@ const openNewChatFromTray = async (
       undefined,
       false,
       undefined,
+      undefined,
       false
     );
     if (!result?.success) {
@@ -5898,6 +5899,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
           undefined, // examplePhrases
           undefined, // examplePhraseTagFilter
           false, // skipIntroPhrase
+          undefined, // hideLiveStreams
           undefined, // summonMessage
           false // wakeWordDetected
         );
@@ -6671,6 +6673,12 @@ async function handleDeepLink(url: string): Promise<void> {
       const agentId = explicitAgentId || (sessionId ? resolveAgentIdForSessionId(sessionId) : null);
       const modeParam = parsed.searchParams.get('mode')?.trim().toLowerCase();
       const mode = modeParam === 'voice' ? 'voice' : 'text';
+      const skipIntroPhrase =
+        parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === '1' ||
+        parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === 'true';
+      const hideLiveStreams =
+        parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === '1' ||
+        parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === 'true';
 
       if (!sessionId) {
         console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
@@ -6684,7 +6692,13 @@ async function handleDeepLink(url: string): Promise<void> {
         if (await ensureMainWindowForDeepLink()) {
           if (mainWindow.isMinimized()) mainWindow.restore();
           mainWindow.focus();
-          sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId: '', mode });
+          sendToRendererWhenReady('deep-link-open-chat', {
+            sessionId,
+            agentId: '',
+            mode,
+            skipIntroPhrase,
+            hideLiveStreams,
+          });
         }
         return;
       }
@@ -6695,7 +6709,13 @@ async function handleDeepLink(url: string): Promise<void> {
       if (await ensureMainWindowForDeepLink()) {
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.focus();
-        sendToRendererWhenReady('deep-link-open-chat', { sessionId, agentId, mode });
+        sendToRendererWhenReady('deep-link-open-chat', {
+          sessionId,
+          agentId,
+          mode,
+          skipIntroPhrase,
+          hideLiveStreams,
+        });
       }
       return;
     }
