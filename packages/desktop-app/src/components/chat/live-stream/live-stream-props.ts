@@ -97,6 +97,10 @@ export interface LiveStreamWindowBaseProps {
   compact?: boolean;
   /** Borderless mode - no header/footer, just the content (saves vertical space) */
   borderless?: boolean;
+  /** Optional stream switch callback for header controls */
+  onOpenStream?: (sessionId: string, streamId: string, source: string) => void;
+  /** Optional list of available visual streams for stream switch controls */
+  availableVisualStreams?: LiveStream[];
 }
 
 // ============================================================================

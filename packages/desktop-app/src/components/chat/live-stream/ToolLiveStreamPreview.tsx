@@ -1,4 +1,4 @@
-import { type ReactNode, memo, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { LiveStream } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
@@ -315,6 +315,19 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   // Load terminal ANSI content
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
   const [terminalLoading, setTerminalLoading] = useState(false);
+  const [isImageLoading, setIsImageLoading] = useState(false);
+  const lastDisplayedFrameSrcRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!displayFrameSrc) {
+      setIsImageLoading(false);
+      return;
+    }
+    if (displayFrameSrc !== lastDisplayedFrameSrcRef.current) {
+      setIsImageLoading(true);
+      lastDisplayedFrameSrcRef.current = displayFrameSrc;
+    }
+  }, [displayFrameSrc]);
 
   useEffect(() => {
     if (!displayTerminalFramePath) {
@@ -409,18 +422,28 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
               onLoad={() => {
+                setIsImageLoading(false);
                 logPreview('image-loaded', {
                   streamId: streamId ?? null,
                   src: displayFrameSrc,
                 });
               }}
               onError={() => {
+                setIsImageLoading(false);
                 logPreview('image-error', {
                   streamId: streamId ?? null,
                   src: displayFrameSrc,
                 });
               }}
             />
+            {isImageLoading ? (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/50">
+                <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
+                  <Loader2 size={14} className="animate-spin text-slate-200/85" />
+                  <span>Loading frame…</span>
+                </div>
+              </div>
+            ) : null}
             {overlay ? (
               <div
                 className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"

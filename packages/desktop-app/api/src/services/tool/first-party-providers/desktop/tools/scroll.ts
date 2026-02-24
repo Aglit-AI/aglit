@@ -3,7 +3,6 @@ import { BaseDesktopTool } from '../../desktop/base-desktop-tool';
 import { DesktopService } from '../../../../core/desktop-automation-service';
 import { DESKTOP_CATEGORIES, ERROR_MESSAGES } from '../../desktop/constants';
 import { ToolExecutionContext } from '../../../tool-provider-types';
-import { deriveDesktopStreamId } from '../../../../provider/support/tool-event-service';
 import { DisplayInfo } from '../../desktop/types';
 import { isBackgroundInputAllowed } from '../utils/background-input-whitelist';
 
@@ -93,6 +92,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
       const appId = args.appId.trim();
       const normalizedBundleId = appId.toLowerCase();
       const isDesktopTarget = normalizedBundleId === 'desktop';
+      const initiatedByUser =
+        args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
       if (isDesktopTarget) {
         return this.executeDesktopSurfaceScroll({
@@ -100,7 +101,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
           amount,
           x,
           y,
-          initiatedBy: args?.initiatedBy,
+          displayId: args?.display ?? args?.displayId ?? args?.screenId,
+          initiatedBy: initiatedByUser ? 'user' : args?.initiatedBy,
           context,
         });
       }
@@ -162,17 +164,19 @@ export class DesktopScrollTool extends BaseDesktopTool {
 
       if (!method) {
         const foregroundScroll = async () => {
-          try {
-            await this.desktopService.focusWindow(
-              appId,
-              windowId,
-              targetWindow?.ownerName || appName
-            );
-          } catch (focusError) {
-            console.warn(
-              `⚠️  [DesktopScroll] Focus attempt failed for ${appName}:`,
-              focusError instanceof Error ? focusError.message : focusError
-            );
+          if (!initiatedByUser) {
+            try {
+              await this.desktopService.focusWindow(
+                appId,
+                windowId,
+                targetWindow?.ownerName || appName
+              );
+            } catch (focusError) {
+              console.warn(
+                `⚠️  [DesktopScroll] Focus attempt failed for ${appName}:`,
+                focusError instanceof Error ? focusError.message : focusError
+              );
+            }
           }
 
           // Move cursor to position if coordinates provided
@@ -192,6 +196,8 @@ export class DesktopScrollTool extends BaseDesktopTool {
 
         if (isDesktopTarget) {
           await foregroundScroll();
+        } else if (initiatedByUser) {
+          await foregroundScroll();
         } else {
           await this.executeWithFocusPreservation(foregroundScroll);
         }
@@ -209,7 +215,7 @@ export class DesktopScrollTool extends BaseDesktopTool {
         windowName: targetWindow?.title,
       });
 
-      const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+      const source = initiatedByUser ? 'user' : 'automation';
 
       return this.formatSuccessResult(
         `Scrolled ${direction} by ${amount}px\n\n` +
@@ -251,13 +257,28 @@ export class DesktopScrollTool extends BaseDesktopTool {
     amount: number;
     x?: number;
     y?: number;
+    displayId?: string | number;
     initiatedBy?: string;
     context?: ToolExecutionContext;
   }): Promise<CallToolResult> {
-    const { direction, amount, x, y, initiatedBy, context } = params;
+    const { direction, amount, x, y, displayId, initiatedBy, context } = params;
     const hasCoordinates = typeof x === 'number' && typeof y === 'number';
 
-    const resolvedDisplayId = await this.resolveDisplayIdForPoint(x, y);
+    const requestedDisplayId = this.resolveDisplayId(displayId);
+    let resolvedDisplayId = requestedDisplayId ?? '1';
+    if (!requestedDisplayId) {
+      try {
+        const cursor = await this.desktopService.getCursorPosition();
+        const cursorDisplayId = await this.resolveDisplayIdForPoint(cursor.x, cursor.y, displayId);
+        if (cursorDisplayId) {
+          resolvedDisplayId = cursorDisplayId;
+        }
+      } catch (error) {
+        console.debug('⚠️  [DesktopScroll] Failed to resolve desktop display from cursor:', error);
+      }
+    }
+
+    const streamId = `display-${resolvedDisplayId}`;
 
     if (hasCoordinates) {
       const validation = await this.desktopService.validateCoordinates(x!, y!);
@@ -280,12 +301,12 @@ export class DesktopScrollTool extends BaseDesktopTool {
 
     if (context?.agentId && context?.sessionId) {
       try {
-        const streamId = deriveDesktopStreamId(context.sessionId, { displayId: resolvedDisplayId });
         await this.desktopService.captureDesktopFrame({
           agentId: context.agentId,
           sessionId: context.sessionId,
           streamId,
           displayId: resolvedDisplayId,
+          label: `Desktop ${resolvedDisplayId}`,
         });
       } catch (error) {
         console.warn('⚠️  [DesktopScroll] Failed to capture desktop frame:', error);
@@ -308,6 +329,10 @@ export class DesktopScrollTool extends BaseDesktopTool {
         method,
         appId: 'desktop',
         desktopAppleBundleId: 'desktop',
+        windowId: streamId,
+        displayId: resolvedDisplayId,
+        display: resolvedDisplayId,
+        screenId: resolvedDisplayId,
         timestamp: new Date().toISOString(),
       },
       {
@@ -320,11 +345,38 @@ export class DesktopScrollTool extends BaseDesktopTool {
         desktopAppleBundleId: 'desktop',
         displayId: resolvedDisplayId,
         display: resolvedDisplayId,
+        screenId: resolvedDisplayId,
+        windowId: streamId,
       }
     );
   }
 
-  private async resolveDisplayIdForPoint(x?: number, y?: number): Promise<string> {
+  private resolveDisplayId(value: unknown): string | undefined {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed.length) {
+        return undefined;
+      }
+      const normalized = trimmed.replace(/^display[:\-]?/i, '');
+      const parsed = Number.parseInt(normalized, 10);
+      return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : undefined;
+    }
+    return undefined;
+  }
+
+  private async resolveDisplayIdForPoint(
+    x?: number,
+    y?: number,
+    displayId?: string | number
+  ): Promise<string> {
+    const requestedDisplayId = this.resolveDisplayId(displayId);
+    if (requestedDisplayId) {
+      return requestedDisplayId;
+    }
+
     const displays: DisplayInfo[] = await this.desktopService.getDisplays();
     if (!displays || displays.length === 0) {
       return '1';

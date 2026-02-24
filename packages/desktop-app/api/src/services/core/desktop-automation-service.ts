@@ -702,11 +702,12 @@ export class DesktopService {
     streamId?: string;
     hostPath: string;
     metadata?: Record<string, unknown>;
+    forceFrameBroadcast?: boolean;
   }): Promise<void> {
     if (!this.liveStreamControllerService) {
       return;
     }
-    const { agentId, sessionId, streamId, hostPath, metadata } = params;
+    const { agentId, sessionId, streamId, hostPath, metadata, forceFrameBroadcast } = params;
     if (!agentId || !sessionId || !streamId) {
       return;
     }
@@ -826,16 +827,21 @@ export class DesktopService {
       displayBounds: displayBounds ?? undefined,
     };
 
-    await this.liveStreamControllerService.publishEvent(agentId, sessionId, {
-      streamId,
-      sessionId,
+    await this.liveStreamControllerService.publishEvent(
       agentId,
-      appId: identity.appId,
-      windowId: identity.windowId,
-      timestamp,
-      // Content via frames array - frontend renders directly from this
-      frames: [frameEntry],
-    });
+      sessionId,
+      {
+        streamId,
+        sessionId,
+        agentId,
+        appId: identity.appId,
+        windowId: identity.windowId,
+        timestamp,
+        // Content via frames array - frontend renders directly from this
+        frames: [frameEntry],
+      },
+      { forceFrameBroadcast: forceFrameBroadcast ?? metadata?.source === 'user' }
+    );
 
     // Persist the frame path so we have a preview when reloading the session
     await this.liveStreamControllerService.persistStreamSnapshot({
@@ -1190,6 +1196,7 @@ export class DesktopService {
     streamId: string;
     displayId: string;
     label?: string;
+    metadata?: Record<string, unknown>;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] WindowRecordingService not available');
@@ -1199,6 +1206,7 @@ export class DesktopService {
     try {
       const { agentId, sessionId, streamId, displayId } = params;
       const streamLabel = params.label ?? `Display ${displayId}`;
+      const captureMetadata = params.metadata;
       const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
 
       // Don't restart streams that were explicitly stopped
@@ -1226,7 +1234,11 @@ export class DesktopService {
         streamType: 'desktop',
         label: streamLabel,
         captureTarget: { type: 'display', displayId },
-        metadata: { displayId, captureSource: 'desktop_tool' },
+        metadata: {
+          ...captureMetadata,
+          displayId,
+          captureSource: captureMetadata?.captureSource ?? 'desktop_tool',
+        },
       });
     } catch (error) {
       console.error('❌ [DesktopService] Failed to capture desktop frame:', error);
@@ -1246,6 +1258,7 @@ export class DesktopService {
     label?: string;
     appName?: string;
     windowName?: string;
+    metadata?: Record<string, unknown>;
   }): Promise<{ hostPath: string; timestamp: number } | null> {
     if (!this.desktopCapturerService) {
       console.warn('⚠️  [DesktopService] WindowRecordingService not available');
@@ -1255,6 +1268,7 @@ export class DesktopService {
     try {
       const { agentId, sessionId, streamId, appId, windowId } = params;
       const streamLabel = params.label ?? params.appName ?? appId ?? 'App';
+      const captureMetadata = params.metadata;
       const key = this.getDesktopStreamKey(agentId, sessionId, streamId);
 
       // Don't restart streams that were explicitly stopped
@@ -1295,9 +1309,10 @@ export class DesktopService {
           windowName: params.windowName,
         },
         metadata: {
+          ...captureMetadata,
           appId,
           windowId,
-          captureSource: 'app_tool',
+          captureSource: captureMetadata?.captureSource ?? 'app_tool',
         },
       });
     } catch (error) {

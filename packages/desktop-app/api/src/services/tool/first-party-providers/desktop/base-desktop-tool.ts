@@ -1288,6 +1288,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
       appName?: string;
       windowName?: string;
       label?: string;
+      captureMetadata?: Record<string, unknown>;
     }
   ): Promise<void> {
     if (!context?.agentId || !context?.sessionId) {
@@ -1329,6 +1330,7 @@ export abstract class BaseDesktopTool extends BaseTool implements DesktopTool {
         appName,
         windowName,
         label,
+        metadata: params.captureMetadata,
       });
       if (captureResult?.hostPath) {
         console.log(

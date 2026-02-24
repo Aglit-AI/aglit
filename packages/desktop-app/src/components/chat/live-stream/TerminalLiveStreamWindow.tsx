@@ -2,6 +2,7 @@ import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useS
 
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
+import { Keyboard } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
@@ -10,14 +11,68 @@ import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
 import {
+  PREVIEW_COMPACT_HEIGHT,
   PREVIEW_HEADER_HEIGHT,
   PREVIEW_HEIGHT_BORDERLESS,
   PREVIEW_HEIGHT_SIDE,
   PREVIEW_HEIGHT_SIDE_COMPACT,
-  PREVIEW_COMPACT_HEIGHT,
   PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 import { useTerminalStream } from './useTerminalStream';
+
+const TERMINAL_FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
+
+const terminalModifierKeyRows = (platform: 'mac' | 'windows') => {
+  if (platform === 'mac') {
+    return [
+      { key: 'escape', label: 'Esc' },
+      { key: 'command', label: 'Cmd' },
+      { key: 'option', label: 'Opt' },
+      { key: 'control', label: 'Ctrl' },
+      { key: 'shift', label: 'Shift' },
+      { key: 'fn', label: 'fn' },
+    ];
+  }
+  return [
+    { key: 'escape', label: 'Esc' },
+    { key: 'command', label: 'Win' },
+    { key: 'alt', label: 'Alt' },
+    { key: 'control', label: 'Ctrl' },
+    { key: 'shift', label: 'Shift' },
+    { key: 'fn', label: 'fn' },
+  ];
+};
+
+const isMacClient = (): boolean => {
+  if (typeof navigator === 'undefined') return false;
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
+};
+
+const toTerminalControlChar = (value: string): string => {
+  const upper = value.toUpperCase();
+  if (!/^[A-Z]$/.test(upper)) return value;
+  const code = upper.charCodeAt(0) - 64;
+  return String.fromCharCode(code);
+};
+
+const terminalFunctionKeySequence = (key: string): string | null => {
+  const normalized = key.toUpperCase();
+  const map: Record<string, string> = {
+    F1: '\u001bOP',
+    F2: '\u001bOQ',
+    F3: '\u001bOR',
+    F4: '\u001bOS',
+    F5: '\u001b[15~',
+    F6: '\u001b[17~',
+    F7: '\u001b[18~',
+    F8: '\u001b[19~',
+    F9: '\u001b[20~',
+    F10: '\u001b[21~',
+    F11: '\u001b[23~',
+    F12: '\u001b[24~',
+  };
+  return map[normalized] ?? null;
+};
 
 /**
  * Props for TerminalLiveStreamWindow.
@@ -175,9 +230,11 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const basePreviewHeight = sideHeight;
   // In borderless mode, use a smaller fixed height with no header/footer overhead
   const previewHeight =
-    borderless && isPreview && fitPreviewToContent ? PREVIEW_COMPACT_HEIGHT : borderless
-      ? PREVIEW_HEIGHT_BORDERLESS
-      : basePreviewHeight;
+    borderless && isPreview && fitPreviewToContent
+      ? PREVIEW_COMPACT_HEIGHT
+      : borderless
+        ? PREVIEW_HEIGHT_BORDERLESS
+        : basePreviewHeight;
   const containerHeight =
     borderless && isPreview && fitPreviewToContent ? previewHeight : previewHeight - 10;
   const previewBodyHeight = borderless
@@ -196,6 +253,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
+  const [showTypePanel, setShowTypePanel] = useState(false);
+  const [typeInput, setTypeInput] = useState('');
+  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
 
   // Frame timeline state
   const [showAllFrames, setShowAllFrames] = useState(false);
@@ -497,6 +557,117 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
+  const handleTerminalPanelKey = useCallback(
+    (key: string) => {
+      const normalized = key.toLowerCase();
+      if (['control', 'command', 'option', 'alt', 'shift', 'fn'].includes(normalized)) {
+        setPendingModifier(normalized === 'alt' ? 'option' : normalized);
+        return;
+      }
+
+      const functionSequence = terminalFunctionKeySequence(normalized);
+      if (functionSequence) {
+        handleInput(functionSequence);
+        setPendingModifier(null);
+        return;
+      }
+
+      if (normalized === 'escape') {
+        handleInput('\u001b');
+        setPendingModifier(null);
+      }
+    },
+    [handleInput]
+  );
+
+  const handleTypeSubmit = useCallback(() => {
+    const value = typeInput;
+    if (!value) return;
+    let next = value;
+    if (pendingModifier === 'control') {
+      next = value.length === 1 ? toTerminalControlChar(value) : value;
+    } else if (pendingModifier === 'option') {
+      next = `\u001b${value}`;
+    } else if (pendingModifier === 'shift') {
+      next = value.toUpperCase();
+    }
+    handleInput(next);
+    setTypeInput('');
+    setPendingModifier(null);
+  }, [handleInput, pendingModifier, typeInput]);
+
+  const panelKeys = useMemo(() => {
+    const platform: 'mac' | 'windows' = isMacClient() ? 'mac' : 'windows';
+    return terminalModifierKeyRows(platform);
+  }, []);
+  const headerRightContent =
+    !isPreview && isInteractive ? (
+      <div className="relative">
+        <button
+          onClick={() => setShowTypePanel(value => !value)}
+          className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+          title="Terminal keys"
+        >
+          <Keyboard className="h-4 w-4" />
+        </button>
+        {showTypePanel ? (
+          <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+            <div className="flex gap-2">
+              <input
+                value={typeInput}
+                onChange={e => setTypeInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleTypeSubmit();
+                  }
+                }}
+                placeholder={pendingModifier ? `${pendingModifier}+...` : 'Type terminal input'}
+                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+              />
+              <button
+                onClick={handleTypeSubmit}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+              >
+                Send
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {panelKeys.map(item => (
+                <button
+                  key={item.key}
+                  onClick={() => handleTerminalPanelKey(item.key)}
+                  className={`rounded border px-2 py-1 text-[11px] ${
+                    pendingModifier === item.key
+                      ? 'border-sky-500 bg-sky-600/20 text-sky-100'
+                      : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                  }`}
+                  title={item.key}
+                >
+                  {item.label}
+                </button>
+              ))}
+              {TERMINAL_FUNCTION_KEYS.map(fnKey => (
+                <button
+                  key={fnKey}
+                  onClick={() => handleTerminalPanelKey(fnKey)}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                >
+                  {fnKey}
+                </button>
+              ))}
+              <button
+                onClick={() => handleInput(toTerminalControlChar('c'))}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+              >
+                Ctrl+C
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    ) : undefined;
+
   // Handle frame strip scroll
   const handleFrameStripScroll = useCallback(() => {
     const el = frameStripRef.current;
@@ -517,9 +688,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     : 'flex flex-col overflow-hidden rounded-xl border border-slate-800/70';
 
   const containerStyle: CSSProperties = {
-    ...(isPreview
-      ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` }
-      : {}),
+    ...(isPreview ? { height: `${containerHeight}px`, minHeight: `${containerHeight}px` } : {}),
     ...(fitPreviewToContent && isPreview
       ? { width: 'fit-content', maxWidth: `${PREVIEW_MAX_WIDTH_COMPACT}px` }
       : { width: '100%' }),
@@ -537,6 +706,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           showControls={showControls}
           onClose={onClose}
           stream={event}
+          rightContent={headerRightContent}
         />
       )}
 

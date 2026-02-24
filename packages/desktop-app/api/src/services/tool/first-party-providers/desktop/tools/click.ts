@@ -164,6 +164,9 @@ export class DesktopClickTool extends BaseDesktopTool {
           ? (args.coordinateSystem as string).toLowerCase()
           : undefined;
       const holdMs = args.holdMs !== undefined ? Math.round(args.holdMs) : 0;
+      const desktopDisplayId = this.resolveDisplayId(
+        args?.display ?? args?.displayId ?? args?.screenId
+      );
 
       if (isDesktopTarget) {
         return this.executeDesktopSurfaceClick({
@@ -171,6 +174,8 @@ export class DesktopClickTool extends BaseDesktopTool {
           y: args.y,
           clickType,
           holdMs,
+          displayId: desktopDisplayId,
+          initiatedBy: args?.initiatedBy,
           context,
           agentId: normalizedContext.agentId,
           sessionId: normalizedContext.sessionId,
@@ -230,7 +235,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       // Get app name for logging
       const appName = await this.getAppNameFromBundleId(appId);
 
-      const initiatedByUser = args?.initiatedBy === 'user';
+      const initiatedByUser =
+        args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
       const interactionSource = initiatedByUser ? 'user' : 'automation';
 
       const targetWindow = await this.desktopService.getWindowById(normalizedWindowId, appId);
@@ -498,25 +504,29 @@ export class DesktopClickTool extends BaseDesktopTool {
             );
           }
 
-          focusAttempted = true;
-          try {
-            focusSucceeded = await this.desktopService.focusWindow(
-              appId,
-              windowId,
-              targetWindow?.ownerName || appName
-            );
-            if (focusSucceeded) {
-              console.log(`✅ [DesktopClick] Focused ${appName} (window ${windowId}) before click`);
-            } else {
+          if (!initiatedByUser) {
+            focusAttempted = true;
+            try {
+              focusSucceeded = await this.desktopService.focusWindow(
+                appId,
+                windowId,
+                targetWindow?.ownerName || appName
+              );
+              if (focusSucceeded) {
+                console.log(
+                  `✅ [DesktopClick] Focused ${appName} (window ${windowId}) before click`
+                );
+              } else {
+                console.warn(
+                  `⚠️  [DesktopClick] Unable to focus ${appName} (window ${windowId}) before click`
+                );
+              }
+            } catch (focusError) {
               console.warn(
-                `⚠️  [DesktopClick] Unable to focus ${appName} (window ${windowId}) before click`
+                `⚠️  [DesktopClick] Focus attempt failed for ${appName}:`,
+                focusError instanceof Error ? focusError.message : focusError
               );
             }
-          } catch (focusError) {
-            console.warn(
-              `⚠️  [DesktopClick] Focus attempt failed for ${appName}:`,
-              focusError instanceof Error ? focusError.message : focusError
-            );
           }
         }
 
@@ -548,6 +558,8 @@ export class DesktopClickTool extends BaseDesktopTool {
 
       if (isDesktopTarget) {
         await clickAction();
+      } else if (initiatedByUser) {
+        await clickAction();
       } else {
         await this.executeWithFocusPreservation(clickAction);
       }
@@ -558,6 +570,9 @@ export class DesktopClickTool extends BaseDesktopTool {
         windowId,
         appName,
         windowName: targetWindow?.title,
+        captureMetadata: {
+          source: interactionSource,
+        },
       });
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
@@ -580,6 +595,18 @@ export class DesktopClickTool extends BaseDesktopTool {
           : clickType === 'right'
             ? 'right_click'
             : 'click';
+      const actionMetadata = {
+        appId,
+        windowId: String(originalWindowId ?? windowId),
+        action: actionType,
+        x: screenX,
+        y: screenY,
+        windowCoordinates,
+        windowBounds,
+        source: interactionSource,
+        screenCoordinates: { x: screenX, y: screenY },
+      };
+
       const result = this.formatSuccessResult(
         `${actionLabel} performed in ${appName}${
           originalWindowId
@@ -618,6 +645,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           focusAttempted,
           focusSucceeded,
           inputMode,
+          source: interactionSource,
           coordinateSystem,
           coordinateSummary,
           screenCoordinates: { x: screenX, y: screenY },
@@ -633,18 +661,16 @@ export class DesktopClickTool extends BaseDesktopTool {
             released: release,
           }),
           timestamp: new Date().toISOString(),
-        },
-        {
-          appId,
-          windowId: String(originalWindowId ?? windowId),
-          action: actionType,
-          x: screenX,
-          y: screenY,
-          windowCoordinates,
-          windowBounds,
-          screenCoordinates: { x: screenX, y: screenY },
         }
       );
+      if (!result.metadata) {
+        result.metadata = {};
+      }
+      Object.assign(result.metadata as Record<string, unknown>, actionMetadata);
+      if (!result._meta) {
+        result._meta = {};
+      }
+      Object.assign(result._meta as Record<string, unknown>, actionMetadata);
 
       const annotation = await this.buildClickAnnotation({
         windowBounds,
@@ -771,11 +797,26 @@ export class DesktopClickTool extends BaseDesktopTool {
     y: number;
     clickType: ClickActionType;
     holdMs?: number;
+    displayId?: string | number;
+    initiatedBy?: string;
     context?: ToolExecutionContext;
     agentId: string;
     sessionId: string;
   }): Promise<CallToolResult> {
-    const { x, y, clickType, holdMs = 0, context, agentId, sessionId } = params;
+    const {
+      x,
+      y,
+      clickType,
+      holdMs = 0,
+      displayId,
+      initiatedBy,
+      context,
+      agentId,
+      sessionId,
+    } = params;
+
+    const resolvedDisplayId = await this.resolveDisplayIdForPoint(x, y, displayId);
+    const streamId = `display-${resolvedDisplayId}`;
 
     const validation = await this.desktopService.validateCoordinates(x, y);
     if (!validation.valid) {
@@ -794,6 +835,31 @@ export class DesktopClickTool extends BaseDesktopTool {
       method = this.desktopService.getAutomationMethod();
     }
 
+    const source = initiatedBy === 'user' ? 'user' : 'automation';
+
+    if (context?.agentId && context?.sessionId) {
+      try {
+        await this.desktopService.captureDesktopFrame({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          displayId: resolvedDisplayId,
+          label: `Desktop ${resolvedDisplayId}`,
+          metadata: {
+            source,
+            action: 'click',
+            appId: 'desktop',
+            windowId: streamId,
+            displayId: resolvedDisplayId,
+            clickType,
+            holdMs,
+          },
+        });
+      } catch (error) {
+        console.warn('⚠️  [DesktopClick] Failed to capture desktop frame:', error);
+      }
+    }
+
     const summary =
       `Click performed on desktop at screen (${x}, ${y})\n\n` +
       `**Type:** ${clickType}\n` +
@@ -801,19 +867,32 @@ export class DesktopClickTool extends BaseDesktopTool {
       `**Method:** ${method}\n`;
 
     const metadata = {
+      source,
       action: 'click',
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
       x,
       y,
+      windowId: streamId,
       screenCoordinates: { x, y },
       clickType,
       holdMs,
+      displayId: resolvedDisplayId,
+      display: resolvedDisplayId,
+      screenId: resolvedDisplayId,
       visualTarget: 'desktop',
       method,
     };
 
-    const result = this.formatSuccessResult(summary, metadata, metadata);
+    const result = this.formatSuccessResult(summary, metadata);
+    if (!result.metadata) {
+      result.metadata = {};
+    }
+    Object.assign(result.metadata as Record<string, unknown>, metadata);
+    if (!result._meta) {
+      result._meta = {};
+    }
+    Object.assign(result._meta as Record<string, unknown>, metadata);
 
     return {
       ...result,
@@ -837,5 +916,44 @@ export class DesktopClickTool extends BaseDesktopTool {
       }
     }
     return displays.find(display => display.primary) ?? displays[0] ?? null;
+  }
+
+  private resolveDisplayId(value: unknown): string | undefined {
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      return String(Math.trunc(value));
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed.length) {
+        return undefined;
+      }
+      const normalized = trimmed.replace(/^display[:\-]?/i, '');
+      const parsed = Number.parseInt(normalized, 10);
+      return Number.isFinite(parsed) && parsed > 0 ? String(parsed) : undefined;
+    }
+    return undefined;
+  }
+
+  private async resolveDisplayIdForPoint(
+    x: number,
+    y: number,
+    displayId?: string | number
+  ): Promise<string> {
+    const requestedDisplayId = this.resolveDisplayId(displayId);
+    if (requestedDisplayId) {
+      return requestedDisplayId;
+    }
+
+    try {
+      const displays = await this.desktopService.getDisplays();
+      const targetDisplay = this.findDisplayForPoint(displays, x, y);
+      if (targetDisplay) {
+        return targetDisplay.id;
+      }
+    } catch (error) {
+      console.warn('⚠️  [DesktopClick] Failed to resolve display from point:', error);
+    }
+
+    return '1';
   }
 }

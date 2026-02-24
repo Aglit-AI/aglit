@@ -45,6 +45,7 @@ import {
 import { RemoteAccessChatPageService } from './remote-access-chat-page-service.js';
 import type { EncryptedPayloadEnvelope } from '../services/remote/remote-session-service.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
+import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 // NOTE: BrowserProfileService and TerminalProfileService imports removed - use tools API instead
@@ -3005,22 +3006,30 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             if (!agent?.id) {
               return null;
             }
+            const resolvedAgent = await agentManagementSvc
+              .getAgent(agent.id, { skipReload: true })
+              .catch(() => agent);
             const mapping = remoteAccessSvc
               ? await remoteAccessSvc.getRemoteAccessMapping(agent.id).catch(() => null)
               : null;
             const shortDescription =
-              agent.shortDescription?.trim() || agent.description?.split('\n')[0]?.trim() || '';
+              resolvedAgent?.shortDescription?.trim() ||
+              resolvedAgent?.description?.split('\n')[0]?.trim() ||
+              '';
+
+            const scenarios = (resolvedAgent as { scenarios?: unknown } | null)?.scenarios;
 
             return {
-              id: agent.id,
-              name: agent.name || agent.id,
+              id: resolvedAgent?.id || agent.id,
+              name: resolvedAgent?.name || agent.id,
               shortDescription,
-              description: agent.description || '',
-              picture: agent.picture || null,
+              description: resolvedAgent?.description || '',
+              picture: resolvedAgent?.picture || null,
               remoteAccessEnabled: mapping?.enabled ?? false,
               remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
               remotePublicChatUrl: mapping?.publicChatUrl ?? null,
               remotePublicChatDomain: mapping?.domain ?? null,
+              scenarios: Array.isArray(scenarios) ? scenarios : [],
             };
           })
         );
@@ -3028,6 +3037,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const sanitized = agentMapEntries.filter(
           (entry): entry is NonNullable<typeof entry> => !!entry
         );
+        const rootAgentEntry = sanitized.find(entry => entry.id === 'root-agent');
+        console.log('[UserChat] agents list response', {
+          totalAgents: sanitized.length,
+          rootScenarioCount: Array.isArray(rootAgentEntry?.scenarios)
+            ? rootAgentEntry.scenarios.length
+            : 0,
+        });
         res.json({ success: true, agents: sanitized });
       } catch (error: any) {
         console.error('❌ [UserChat] Failed to load user agents:', error);
@@ -3062,6 +3078,13 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           success: true,
           agentId,
           agent: fullAgentConfig,
+        });
+        const scenarioCount = Array.isArray((fullAgentConfig as { scenarios?: unknown }).scenarios)
+          ? ((fullAgentConfig as { scenarios?: unknown[] }).scenarios?.length ?? 0)
+          : 0;
+        console.log('[UserChat] agent metadata response', {
+          agentId,
+          scenarioCount,
         });
       } catch (error) {
         console.error('❌ [UserChat] Failed to load agent metadata:', error);
@@ -3098,6 +3121,17 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             agentId,
             chatConfig: hydrated,
             agent: fullAgentConfig ?? null,
+          });
+          const scenarioCount = Array.isArray(
+            (fullAgentConfig as { scenarios?: unknown } | null)?.scenarios
+          )
+            ? (((fullAgentConfig as { scenarios?: unknown[] } | null)?.scenarios?.length ??
+                0) as number)
+            : 0;
+          console.log('[UserChat] chat-config response', {
+            agentId,
+            hasAgent: Boolean(fullAgentConfig),
+            scenarioCount,
           });
         } catch (error) {
           console.warn('⚠️ [UserChat] Local chat-config load failed, returning defaults:', error);
@@ -3216,6 +3250,12 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   // Remote Camera Endpoints
   // ============================================================================
   addRemoteCameraRoutes(apiRouter, {
+    securityMiddleware: [userChatSecurity, requireTwoFactorSession],
+    logPrefix: 'UserChat',
+    getAgentId: req => req.query?.agentId as string | undefined,
+  });
+
+  addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: [userChatSecurity, requireTwoFactorSession],
     logPrefix: 'UserChat',
     getAgentId: req => req.query?.agentId as string | undefined,

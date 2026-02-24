@@ -166,6 +166,8 @@ export class DesktopKeyTool extends BaseDesktopTool {
       const holdMs =
         event === 'press' && args.holdMs !== undefined ? Math.round(args.holdMs) : undefined;
       const originalWindowId = args.windowId;
+      const initiatedByUser =
+        args?.initiatedBy === 'user' || args?.source === 'user' || args?.__userInitiated === true;
 
       const appName = isDesktopTarget ? 'Desktop' : await this.getAppNameFromBundleId(appId);
 
@@ -224,6 +226,8 @@ export class DesktopKeyTool extends BaseDesktopTool {
 
       if (isDesktopTarget) {
         await keyAction();
+      } else if (initiatedByUser) {
+        await keyAction();
       } else {
         await this.executeWithFocusPreservation(keyAction);
       }
@@ -237,7 +241,7 @@ export class DesktopKeyTool extends BaseDesktopTool {
         });
       }
 
-      const source = args?.initiatedBy === 'user' ? 'user' : 'automation';
+      const source = initiatedByUser ? 'user' : 'automation';
       const metadata = {
         action: 'key',
         appId,

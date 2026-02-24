@@ -300,6 +300,11 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     }
   }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, showInfo]);
 
+  useEffect(() => {
+    if (!isOpen || activeStream || startingDesktop) return;
+    void handleStartDesktop();
+  }, [activeStream, handleStartDesktop, isOpen, startingDesktop]);
+
   if (!isOpen) return null;
 
   return (
@@ -334,6 +339,8 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
               onClose={onClose}
               showControls={true}
               className="w-full h-full"
+              onOpenStream={onOpenStream}
+              availableVisualStreams={visualStreams}
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">

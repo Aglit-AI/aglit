@@ -39,6 +39,10 @@ import { StreamStateRepository } from './stream-state-repository';
 type StreamStatus = 'running' | 'ended' | 'error';
 import { buildDefaultToolReason } from '../tool/tool-reason';
 
+type PublishEventOptions = {
+  forceFrameBroadcast?: boolean;
+};
+
 const DEFAULT_TERMINAL_APP_ICON =
   'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgZmlsbD0ibm9uZSI+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTIiIGZpbGw9IiMwRjE3MkEiLz48cGF0aCBkPSJNMTYgMjJsMTIgMTAtMTIgMTAiIHN0cm9rZT0iI0E1QjRGQyIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48cGF0aCBkPSJNMzIgNDRoMTYiIHN0cm9rZT0iI0E1QjRGQyIgc3Ryb2tlLXdpZHRoPSI0IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz48L3N2Zz4K';
 
@@ -439,7 +443,8 @@ export class LiveStreamControllerService implements LiveStreamController {
   async publishEvent(
     agentId?: string | null,
     sessionId?: string | null,
-    event?: LiveStreamPublishPayload
+    event?: LiveStreamPublishPayload,
+    options: PublishEventOptions = {}
   ): Promise<void> {
     if (!agentId || !sessionId || !event) {
       console.warn('[LiveStreamControllerService] Missing identifiers for publish', {
@@ -515,6 +520,7 @@ export class LiveStreamControllerService implements LiveStreamController {
       LiveStreamControllerService.FRAME_BROADCAST_MIN_MS;
     const canBroadcastFrame =
       !isVisualFrameEvent ||
+      options.forceFrameBroadcast === true ||
       timestamp - (this.lastFrameBroadcastTime.get(key) ?? 0) >= broadcastIntervalMs;
 
     // Normalize the deprecated type field so downstream persistence can infer the stream type
@@ -603,6 +609,20 @@ export class LiveStreamControllerService implements LiveStreamController {
 
       const activeSessions = getActiveProviderInvocations();
       const session = activeSessions.find(s => s.sessionId === sessionId);
+      const fallbackSessionByAgent =
+        session ??
+        (() => {
+          const sameAgentSessions = activeSessions.filter(s => s.agentId === agentId);
+          if (sameAgentSessions.length === 1) {
+            return sameAgentSessions[0];
+          }
+          if (activeSessions.length === 1) {
+            return activeSessions[0];
+          }
+          return undefined;
+        })();
+      const resolvedSession = fallbackSessionByAgent;
+      const resolvedSessionId = resolvedSession?.sessionId ?? sessionId;
 
       if (eventStreamType === 'terminal') {
         console.log(`[LiveStreamControllerService] Looking up session for terminal event:`, {
@@ -638,11 +658,11 @@ export class LiveStreamControllerService implements LiveStreamController {
         }
       }
 
-      if (session) {
-        const entry = getProviderInvocationEntry(session.streamId);
+      if (resolvedSession) {
+        const entry = getProviderInvocationEntry(resolvedSession.streamId);
         const eventPayload = {
           type: 'live_stream_event' as const,
-          sessionId,
+          sessionId: resolvedSessionId,
           agentId,
           event: finalEvent,
         };
@@ -653,9 +673,11 @@ export class LiveStreamControllerService implements LiveStreamController {
         console.log(`[LiveStreamControllerService] Emitting live_stream_event:`, {
           streamType: eventStreamType,
           appId: finalEvent.appId,
-          streamId: session.streamId,
+          streamId: resolvedSession.streamId,
           eventStreamId: finalEvent.streamId,
-          sessionId,
+          sessionId: resolvedSessionId,
+          sourceSessionId: sessionId,
+          usedSessionFallback: !session && !!fallbackSessionByAgent,
           subscriberCount: entry?.subscribers?.size ?? 0,
           hasWriteEvent: !!entry?.writeEvent,
           frameCount: finalEvent.frames?.length ?? 0,
@@ -674,20 +696,29 @@ export class LiveStreamControllerService implements LiveStreamController {
             entry.writeEvent(eventPayload);
           }
           if (hasSubscribers) {
-            broadcastToSubscribers(session.streamId, eventPayload);
+            broadcastToSubscribers(resolvedSession.streamId, eventPayload);
           }
           if (isVisualFrameEvent) {
             this.lastFrameBroadcastTime.set(key, timestamp);
           }
         }
       } else {
-        // Debug: No session found for non-terminal events
+        const fallbackPayload = {
+          type: 'live_stream_event' as const,
+          sessionId,
+          agentId,
+          event: finalEvent,
+        };
+        const fallbackEmitted = emitEventToSession(sessionId, fallbackPayload);
+
+        // Debug: No provider invocation session found; include fallback status
         console.log(`[LiveStreamControllerService] No session for live_stream_event:`, {
           streamType: eventStreamType,
           appId: finalEvent.appId,
           eventStreamId: finalEvent.streamId,
           sessionId,
           activeSessionIds: getActiveProviderInvocations().map(s => s.sessionId),
+          fallbackEmittedToSession: fallbackEmitted,
         });
       }
     } catch (error) {
@@ -1238,11 +1269,21 @@ export class LiveStreamControllerService implements LiveStreamController {
       this.streamStateRepository.updateStream(agentId, sessionId, resolvedStreamId, currentStream);
     }
 
-    // Skip duplicate annotations - check last annotation's toolReason
-    const lastAnnotation = currentStream.annotations?.[currentStream.annotations.length - 1];
-    if (lastAnnotation?.toolReason === actionReason) {
-      return;
-    }
+    const existingAnnotations = Array.isArray((currentStream as any).annotations)
+      ? ((currentStream as any).annotations as any[])
+      : [];
+    const lastAnnotation = existingAnnotations[existingAnnotations.length - 1] as Record<
+      string,
+      any
+    >;
+
+    const incomingExecutionId =
+      (toolResult._meta?.executionId as string | undefined) ??
+      (((toolResult as any).metadata as Record<string, unknown> | undefined)?.executionId as
+        | string
+        | undefined);
+
+    const lastExecutionId = lastAnnotation?.executionId;
 
     const now = Date.now();
     const annotationMetadata =
@@ -1268,6 +1309,18 @@ export class LiveStreamControllerService implements LiveStreamController {
 
     // Capitalize first letter of tool reason
     const rawReason = actionReason || actionDescription;
+    const incomingReason = this.normalizeReason(rawReason);
+    const lastReason = this.normalizeReason(lastAnnotation?.toolReason);
+    if (
+      incomingExecutionId &&
+      lastExecutionId &&
+      incomingExecutionId === lastExecutionId &&
+      actionType === lastAnnotation?.action &&
+      incomingReason === lastReason
+    ) {
+      return;
+    }
+
     const capitalizedReason =
       rawReason && rawReason.length > 0
         ? rawReason.charAt(0).toUpperCase() + rawReason.slice(1)
@@ -1287,10 +1340,6 @@ export class LiveStreamControllerService implements LiveStreamController {
       annotation.coordinates = coordinates;
     }
 
-    // Get existing annotations list
-    const existingAnnotations = Array.isArray((currentStream as any).annotations)
-      ? ((currentStream as any).annotations as any[])
-      : [];
     const annotations = [...existingAnnotations, annotation].slice(-100); // Keep last 100
 
     // Derive streamType from appId if not present (appId is the new canonical identifier)

@@ -20,6 +20,7 @@ import {
 } from '../services/remote/session-crypto.js';
 import { getDatadogMetricsClient } from '../services/core/datadog-metrics.js';
 import { addRemoteCameraRoutes } from './remote-camera-subrouter.js';
+import { addRemoteDesktopWebRtcRoutes } from './remote-desktop-webrtc-subrouter.js';
 import { addVoiceRoutes } from './voice-subrouter.js';
 import { addMimicRoutes } from './mimic-subrouter.js';
 import { BaseRouter } from '../utils/base-router.js';
@@ -1571,6 +1572,14 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   // Remote Camera Endpoints
   // ============================================================================
   addRemoteCameraRoutes(apiRouter, {
+    securityMiddleware: remoteChatSecurity,
+    cryptoMiddleware: publicChatCryptoMiddleware,
+    validateSessionOwner: requirePublicSessionOwner,
+    logPrefix: 'PublicChat',
+    getAgentId: req => req.agentId,
+  });
+
+  addRemoteDesktopWebRtcRoutes(apiRouter, {
     securityMiddleware: remoteChatSecurity,
     cryptoMiddleware: publicChatCryptoMiddleware,
     validateSessionOwner: requirePublicSessionOwner,

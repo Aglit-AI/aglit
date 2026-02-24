@@ -47,6 +47,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   zIndex,
   compact,
   borderless,
+  onOpenStream,
+  availableVisualStreams,
 }: LiveStreamWindowProps) {
   const { appId } = event;
 
@@ -68,6 +70,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
         />
       );
 
@@ -86,6 +90,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
         />
       );
 
@@ -104,6 +110,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
         />
       );
 
@@ -123,6 +131,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
         />
       );
 
@@ -162,6 +172,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
         />
       );
   }

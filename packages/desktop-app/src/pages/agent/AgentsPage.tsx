@@ -675,6 +675,7 @@ interface ScenariosTabContentProps {
     windowed?: boolean
   ) => void;
   onLaunchScenario?: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
+  onSaveScenarios?: (agentId: string, scenarios: AgentScenario[]) => Promise<void>;
   scenarioLaunchInFlight: boolean;
 }
 
@@ -685,6 +686,7 @@ const ScenariosTabContent = ({
   isPublicChatPublished,
   onLaunchAgent,
   onLaunchScenario,
+  onSaveScenarios,
   scenarioLaunchInFlight,
 }: ScenariosTabContentProps) => (
   <ScenariosTab
@@ -694,6 +696,7 @@ const ScenariosTabContent = ({
     isPublicChatPublished={isPublicChatPublished}
     onLaunchAgent={onLaunchAgent}
     onLaunchScenario={onLaunchScenario}
+    onSaveScenarios={onSaveScenarios}
     disableScenarioLaunch={scenarioLaunchInFlight}
   />
 );
@@ -3343,6 +3346,20 @@ export function AgentsPage() {
     [handleLaunchAgent, scenarioLaunchInFlight, toast]
   );
 
+  const handleSaveScenarios = useCallback(
+    async (agentId: string, scenarios: AgentScenario[]) => {
+      const updatedAgent = await updateAgentMutation.mutateAsync({
+        agentId,
+        updates: {
+          scenarios,
+        } as any,
+      });
+      upsertAgentFromConfig(updatedAgent);
+      await refetchApiAgent();
+    },
+    [refetchApiAgent, updateAgentMutation, upsertAgentFromConfig]
+  );
+
   const handleLaunchSessionIdChange = useCallback(
     async (nextSessionId: string | null) => {
       if (!nextSessionId || !pendingScenarioLaunch) {
@@ -3741,6 +3758,7 @@ export function AgentsPage() {
           isPublicChatPublished: isRemoteChatPublished,
           onLaunchAgent: handleLaunchAgent,
           onLaunchScenario: handleLaunchScenario,
+          onSaveScenarios: handleSaveScenarios,
           scenarioLaunchInFlight,
         },
       },
@@ -3848,6 +3866,7 @@ export function AgentsPage() {
       agentSkillsError,
       handleToggleLinkedSkill,
       handleSaveAgentSkills,
+      handleSaveScenarios,
     ]
   );
 

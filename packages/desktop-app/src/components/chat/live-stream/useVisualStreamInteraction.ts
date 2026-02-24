@@ -75,6 +75,21 @@ export interface TypeParams {
   reason?: string;
 }
 
+/** Key event parameters */
+export interface KeyParams {
+  /** Single key name or key chord/sequnce element */
+  key: string;
+  /** Optional source hint */
+  reason?: string;
+  /** Optional modifiers for key event */
+  modifiers?: {
+    shift?: boolean;
+    control?: boolean;
+    option?: boolean;
+    command?: boolean;
+  };
+}
+
 /** Result from the hook */
 export interface UseVisualStreamInteractionResult {
   /** Send a click event */
@@ -83,6 +98,8 @@ export interface UseVisualStreamInteractionResult {
   scroll: (params: ScrollParams) => Promise<void>;
   /** Send a type event */
   type: (params: TypeParams) => Promise<void>;
+  /** Send a key event */
+  key: (params: KeyParams) => Promise<void>;
   /** Whether the hook is ready for interactions */
   isReady: boolean;
 }
@@ -133,11 +150,20 @@ export function useVisualStreamInteraction({
   sessionId,
   agentId,
   streamType,
+  displayId,
   windowId,
   appId,
   tabId,
   enabled = true,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
+  const normalizedDisplayId = useMemo(
+    () =>
+      typeof displayId === 'number' && Number.isFinite(displayId) && displayId > 0
+        ? Math.trunc(displayId)
+        : undefined,
+    [displayId]
+  );
+
   // Determine if we have enough context for interactions
   const isReady = useMemo(() => {
     if (!enabled || !sessionId || !agentId) {
@@ -186,6 +212,8 @@ export function useVisualStreamInteraction({
               x: normalizedX,
               y: normalizedY,
               clickType,
+              initiatedBy: 'user',
+              source: 'user',
               ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
               ...(typeof tabId === 'number' ? { tabId } : {}),
             },
@@ -218,6 +246,9 @@ export function useVisualStreamInteraction({
             x: normalizedX,
             y: normalizedY,
             clickType,
+            initiatedBy: 'user',
+            source: 'user',
+            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
             windowId: streamType === 'app' ? numericWindowId : undefined,
           },
           agentId,
@@ -278,6 +309,8 @@ export function useVisualStreamInteraction({
               deltaY,
               x,
               y,
+              initiatedBy: 'user',
+              source: 'user',
               ...(derivedDirection ? { direction: derivedDirection } : {}),
               ...(scrollAmount ? { amount: scrollAmount } : {}),
               ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
@@ -313,6 +346,9 @@ export function useVisualStreamInteraction({
             amount: scrollAmount,
             x,
             y,
+            initiatedBy: 'user',
+            source: 'user',
+            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
             windowId: streamType === 'app' ? numericWindowId : undefined,
           },
           agentId,
@@ -355,6 +391,8 @@ export function useVisualStreamInteraction({
             args: {
               action: 'type_text',
               text,
+              initiatedBy: 'user',
+              source: 'user',
               ...(resolvedWindowId ? { windowId: resolvedWindowId } : {}),
               ...(typeof tabId === 'number' ? { tabId } : {}),
             },
@@ -391,6 +429,9 @@ export function useVisualStreamInteraction({
             action: 'type',
             appId: streamType === 'desktop' ? 'desktop' : (appId ?? ''),
             text,
+            initiatedBy: 'user',
+            source: 'user',
+            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
             windowId: streamType === 'app' ? numericWindowId : undefined,
           },
           agentId,
@@ -411,10 +452,60 @@ export function useVisualStreamInteraction({
     [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
   );
 
+  // Key handler using p1_desktop tool action
+  const key = useCallback(
+    async ({ key, reason, modifiers }: KeyParams) => {
+      if (!isReady) {
+        console.warn('[VisualStreamInteraction] Not ready for interactions');
+        return;
+      }
+
+      if (streamType === 'browser') {
+        console.warn('[VisualStreamInteraction] Key events are not supported for browser streams');
+        return;
+      }
+
+      const resolvedAppId = streamType === 'app' ? (appId ?? '') : 'desktop';
+      const numericWindowId = windowId ? parseInt(windowId.replace(/^window:/, ''), 10) : undefined;
+
+      const startedAt = performance.now();
+      try {
+        await executeTool({
+          toolName: 'p1_desktop',
+          args: {
+            action: 'key',
+            appId: resolvedAppId,
+            key: key.trim(),
+            event: 'press',
+            initiatedBy: 'user',
+            source: 'user',
+            ...(modifiers ? { modifiers } : {}),
+            ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
+            ...(streamType === 'app' ? { windowId: numericWindowId } : {}),
+          },
+          agentId,
+          sessionId,
+          x_aglit_ai_tool_reason: reason ?? 'UI: User key press on live stream',
+          userInitiated: true,
+        });
+      } catch (error) {
+        console.error('[VisualStreamInteraction] Key failed:', error);
+        throw error;
+      } finally {
+        logInteractionTiming('desktop key', startedAt, {
+          streamType,
+          key,
+        });
+      }
+    },
+    [isReady, streamType, appId, windowId, agentId, sessionId, normalizedDisplayId]
+  );
+
   return {
     click,
     scroll,
     type,
+    key,
     isReady,
   };
 }

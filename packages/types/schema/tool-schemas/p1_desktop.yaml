@@ -191,6 +191,10 @@ p1_desktop:
       fast:
         type: boolean
         description: "Enable faster view (skip extras)."
+      streamTransport:
+        type: string
+        enum: [ frames, webrtc ]
+        description: "Preferred stream transport mode for live interaction. 'webrtc' currently enables low-latency interactive streaming mode."
       includeScriptingInfo:
         type: boolean
         description: "Include app scripting info in view results."

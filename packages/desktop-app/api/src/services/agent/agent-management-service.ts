@@ -74,7 +74,7 @@ import {
   type ApprovalIntentClassification,
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
-import { ROOT_AGENT_ID, ROOT_AGENT_SCENARIOS } from './system/root-agent';
+import { ROOT_AGENT_ID } from './system/root-agent';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
@@ -861,30 +861,6 @@ export class AgentManagementService {
     verboseLog('🔄 [AgentManagement] Starting initialization...');
     await this.loadAgentsFromDisk();
     await this.ensureSystemAgentUpToDate();
-    if (this.agentScenarioService) {
-      const defaultScenarioIds = new Set(ROOT_AGENT_SCENARIOS.map(scenario => scenario.id));
-      const existingRootScenarios = await this.agentScenarioService
-        .list(ROOT_AGENT_ID)
-        .catch(error => {
-          console.warn(
-            '[AgentManagement] Failed to load root-agent scenarios for cleanup:',
-            error instanceof Error ? error.message : error
-          );
-          return [] as AgentScenario[];
-        });
-      const filteredRootScenarios = existingRootScenarios.filter(
-        scenario => !defaultScenarioIds.has(scenario.id)
-      );
-      if (filteredRootScenarios.length !== existingRootScenarios.length) {
-        await this.agentScenarioService.replaceAll(ROOT_AGENT_ID, filteredRootScenarios).catch(
-          error =>
-            console.warn(
-              '[AgentManagement] Failed to remove default root-agent scenarios:',
-              error instanceof Error ? error.message : error
-            )
-        );
-      }
-    }
     verboseLog(
       `📂 [AgentManagement] After loadAgentsFromDisk: ${this.userCreatedAgents.size} user-created agents loaded`
     );
@@ -2344,6 +2320,7 @@ export class AgentManagementService {
       'toolIdToAgentSpecificToolContext',
       'facts',
       'shortcuts',
+      'scenarios',
     ];
 
     // Only root-agent has update restrictions - all other agents are fully modifiable

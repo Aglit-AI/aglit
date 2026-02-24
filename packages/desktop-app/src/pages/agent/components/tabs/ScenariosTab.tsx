@@ -72,6 +72,7 @@ interface ScenariosTabProps {
     windowed?: boolean
   ) => void;
   onLaunchScenario?: (agentId: string, scenario: AgentScenario, context?: string | null) => void;
+  onSaveScenarios?: (agentId: string, scenarios: AgentScenario[]) => Promise<void>;
   disableScenarioLaunch?: boolean;
 }
 
@@ -82,10 +83,13 @@ export function ScenariosTab({
   isPublicChatPublished = false,
   onLaunchAgent,
   onLaunchScenario,
+  onSaveScenarios,
   disableScenarioLaunch = false,
 }: ScenariosTabProps) {
   const toast = useToast();
   const scenarios = Array.isArray(agent?.scenarios) ? (agent?.scenarios as AgentScenario[]) : [];
+  const [scenarioDraft, setScenarioDraft] = useState<AgentScenario[]>(scenarios);
+  const [scenarioSaveStatus, setScenarioSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
   const scenarioContextDefaults = useMemo(() => {
     const mapping: Record<string, ScenarioContextEntry[]> = {};
     scenarios.forEach(scenario => {
@@ -111,6 +115,7 @@ export function ScenariosTab({
   );
 
   useEffect(() => {
+    setScenarioDraft(scenarios);
     setScenarioContexts(prev => {
       const next = { ...prev };
       let changed = false;
@@ -123,6 +128,84 @@ export function ScenariosTab({
       return changed ? next : prev;
     });
   }, [scenarios]);
+
+  const handleDraftScenarioChange = (
+    index: number,
+    field: 'id' | 'name' | 'description' | 'toolId' | 'entryPoint' | 'isVisibleInDropdown',
+    value: string | boolean
+  ) => {
+    setScenarioDraft(prev =>
+      prev.map((scenario, draftIndex) =>
+        draftIndex === index
+          ? ({
+              ...scenario,
+              [field]: value,
+            } as AgentScenario)
+          : scenario
+      )
+    );
+  };
+
+  const handleAddScenario = () => {
+    const now = Date.now().toString(36);
+    setScenarioDraft(prev => [
+      ...prev,
+      {
+        id: `scenario-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        name: 'New scenario',
+        description: '',
+        toolId: '',
+        isVisibleInDropdown: true,
+      } as AgentScenario,
+    ]);
+  };
+
+  const handleRemoveScenario = (index: number) => {
+    setScenarioDraft(prev => prev.filter((_, draftIndex) => draftIndex !== index));
+  };
+
+  const handleSaveScenarios = async () => {
+    if (!agentId || !onSaveScenarios) {
+      return;
+    }
+    const normalized = scenarioDraft
+      .map(entry => {
+        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+        const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+        const description =
+          typeof entry.description === 'string' ? entry.description.trim() : undefined;
+        const toolId =
+          typeof (entry as any).toolId === 'string' ? (entry as any).toolId.trim() : '';
+        const entryPoint =
+          typeof (entry as any).entryPoint === 'string' ? (entry as any).entryPoint.trim() : '';
+        const isVisibleInDropdown =
+          typeof (entry as any).isVisibleInDropdown === 'boolean'
+            ? (entry as any).isVisibleInDropdown
+            : true;
+        if (!id || !name) {
+          return null;
+        }
+        return {
+          id,
+          name,
+          ...(description ? { description } : {}),
+          ...(toolId ? { toolId } : {}),
+          ...(entryPoint ? { entryPoint } : {}),
+          isVisibleInDropdown,
+        } as AgentScenario;
+      })
+      .filter((entry): entry is AgentScenario => Boolean(entry));
+
+    setScenarioSaveStatus('saving');
+    try {
+      await onSaveScenarios(agentId, normalized);
+      setScenarioSaveStatus('saved');
+      setTimeout(() => setScenarioSaveStatus('idle'), 1500);
+    } catch (error) {
+      setScenarioSaveStatus('idle');
+      toast.error(error instanceof Error ? error.message : 'Failed to save scenarios');
+    }
+  };
 
   const handleOpenScenarioDirectory = async (scenario: AgentScenario) => {
     if (!scenario.toolId) {
@@ -254,6 +337,78 @@ export function ScenariosTab({
           {scenarios.length} configured
         </span>
       </div>
+      {onSaveScenarios && agentId ? (
+        <div className="mt-4 rounded-xl border border-slate-200/70 bg-slate-50/70 p-3 dark:border-slate-700/60 dark:bg-slate-800/60">
+          <div className="mb-2 flex items-center justify-between">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+              Scenario Definitions
+            </h4>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleAddScenario}
+                className="rounded-md border border-slate-300/70 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:border-sky-300 hover:text-sky-600 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+              >
+                Add scenario
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveScenarios()}
+                disabled={scenarioSaveStatus === 'saving'}
+                className="rounded-md border border-sky-400/70 bg-sky-500 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
+              >
+                {scenarioSaveStatus === 'saving'
+                  ? 'Saving...'
+                  : scenarioSaveStatus === 'saved'
+                    ? 'Saved'
+                    : 'Save scenarios'}
+              </button>
+            </div>
+          </div>
+          <div className="space-y-2">
+            {scenarioDraft.map((scenario, index) => (
+              <div
+                key={`${scenario.id || 'scenario'}-${index}`}
+                className="grid grid-cols-12 gap-2 rounded-lg border border-slate-200/70 bg-white/90 p-2 dark:border-slate-700 dark:bg-slate-900/80"
+              >
+                <input
+                  value={scenario.id || ''}
+                  onChange={event => handleDraftScenarioChange(index, 'id', event.target.value)}
+                  placeholder="id"
+                  className="col-span-3 rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <input
+                  value={scenario.name || ''}
+                  onChange={event => handleDraftScenarioChange(index, 'name', event.target.value)}
+                  placeholder="name"
+                  className="col-span-3 rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <input
+                  value={(scenario as any).toolId || ''}
+                  onChange={event => handleDraftScenarioChange(index, 'toolId', event.target.value)}
+                  placeholder="toolId"
+                  className="col-span-3 rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <input
+                  value={scenario.description || ''}
+                  onChange={event =>
+                    handleDraftScenarioChange(index, 'description', event.target.value)
+                  }
+                  placeholder="description"
+                  className="col-span-2 rounded border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRemoveScenario(index)}
+                  className="col-span-1 rounded border border-transparent px-1 py-1 text-[11px] font-medium text-red-500 hover:border-red-200"
+                >
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {scenarios.length === 0 ? (
         <p className="mt-3 rounded-lg border border-dashed border-slate-300/70 bg-slate-50/70 px-3 py-2 text-xs text-slate-500 dark:border-slate-700/60 dark:bg-slate-800/60 dark:text-slate-400">

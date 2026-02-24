@@ -96,6 +96,24 @@ export class ToolExecutionStreamingInterceptor {
     return undefined;
   }
 
+  private isUserInitiatedToolAction(source?: Record<string, unknown> | null): boolean {
+    if (!source || typeof source !== 'object') {
+      return false;
+    }
+
+    if (source.__userInitiated === true) {
+      return true;
+    }
+
+    const initiatedBy = (source as { initiatedBy?: unknown }).initiatedBy;
+    if (typeof initiatedBy === 'string' && initiatedBy.toLowerCase() === 'user') {
+      return true;
+    }
+
+    const actionSource = (source as { source?: unknown }).source;
+    return typeof actionSource === 'string' && actionSource.toLowerCase() === 'user';
+  }
+
   private get desktopService(): DesktopService {
     return container.resolve(DesktopService);
   }
@@ -142,7 +160,7 @@ export class ToolExecutionStreamingInterceptor {
 
     // Check desktop access before starting desktop stream
     if (target.appId === 'desktop') {
-      const userInitiated = args?.__userInitiated === true;
+      const userInitiated = this.isUserInitiatedToolAction(args);
       target.userInitiated = userInitiated;
       if (userInitiated && context?.id) {
         this.userInitiatedDesktopOverrides.set(context.id, true);
@@ -213,18 +231,20 @@ export class ToolExecutionStreamingInterceptor {
       const userInitiated = Boolean(
         context?.id && this.userInitiatedDesktopOverrides.get(context.id) === true
       );
+      const resultInitiatedByUser = this.isUserInitiatedToolAction((result as any)?._meta);
+      target.userInitiated = userInitiated || resultInitiatedByUser;
       if (context?.id) {
         this.userInitiatedDesktopOverrides.delete(context.id);
       }
-      target.userInitiated = userInitiated;
+      const isUserInitiated = target.userInitiated === true;
       const hasAccess = await this.checkDesktopAccess(context.agentId);
-      if (!hasAccess && !userInitiated) {
+      if (!hasAccess && !isUserInitiated) {
         console.log(
           `[ToolExecutionStreamingInterceptor] Skipping desktop stream - agent ${context.agentId} has no desktop access`
         );
         return result;
       }
-      if (!hasAccess && userInitiated) {
+      if (!hasAccess && isUserInitiated) {
         console.log(
           `[ToolExecutionStreamingInterceptor] Allowing desktop stream for user-initiated request despite restricted profile (agent ${context.agentId})`
         );
@@ -597,18 +617,22 @@ export class ToolExecutionStreamingInterceptor {
     } else if (normalizedAppId === 'browser' || streamKey.startsWith('browser-tab:')) {
       this.activeStreamKeys.add(streamKey);
     } else if (normalizedAppId === 'desktop') {
-      const normalizedRaw =
-        typeof target.windowId === 'string' || typeof target.windowId === 'number'
-          ? String(target.windowId)
-          : null;
-      const match = normalizedRaw ? normalizedRaw.match(/display-?(\d+)/i) : null;
-      const displayId =
-        match?.[1] || (normalizedRaw ? normalizedRaw.replace(/^display-?/i, '') : '');
+      const candidateDisplay = this.extractDesktopDisplayId(target.windowId ?? target.streamId);
       let streamId: string | undefined;
+      const hasExistingStream = (candidateStreamId: string): boolean => {
+        if (this.activeStreamKeys.has(candidateStreamId)) {
+          return true;
+        }
+        const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+        return Boolean(streamState?.[candidateStreamId]);
+      };
 
       const startInteractiveDesktop = async (resolvedDisplayId: string) => {
         const normalizedDisplayId = resolvedDisplayId.trim();
         streamId = `display-${normalizedDisplayId}`;
+        if (hasExistingStream(streamId)) {
+          return;
+        }
         await this.desktopService.startInteractiveCapture({
           agentId,
           sessionId,
@@ -619,20 +643,22 @@ export class ToolExecutionStreamingInterceptor {
         });
       };
 
-      if (displayId) {
+      if (candidateDisplay) {
         if (target.userInitiated) {
-          await startInteractiveDesktop(displayId);
+          await startInteractiveDesktop(candidateDisplay);
         } else {
-          const normalizedDisplayId = displayId.trim();
+          const normalizedDisplayId = candidateDisplay.trim();
           streamId = `display-${normalizedDisplayId}`;
-          await this.desktopService.ensureDesktopStreamStarted({
-            agentId,
-            sessionId,
-            streamId,
-            label: `Desktop (${normalizedDisplayId})`,
-            streamType: 'desktop',
-            captureTarget: { type: 'display', displayId: normalizedDisplayId },
-          });
+          if (!hasExistingStream(streamId)) {
+            await this.desktopService.ensureDesktopStreamStarted({
+              agentId,
+              sessionId,
+              streamId,
+              label: `Desktop (${normalizedDisplayId})`,
+              streamType: 'desktop',
+              captureTarget: { type: 'display', displayId: normalizedDisplayId },
+            });
+          }
         }
       } else if (target.userInitiated) {
         const displays = await this.desktopService.getDisplays();
@@ -641,7 +667,15 @@ export class ToolExecutionStreamingInterceptor {
           await startInteractiveDesktop(primaryDisplay.id);
         }
       } else {
-        streamId = await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId);
+        const streamState = this.liveStreamController.getStreamState(agentId, sessionId);
+        const existingDesktopStreamId = Object.keys(streamState ?? {}).find(key =>
+          key.startsWith('display-')
+        );
+        if (existingDesktopStreamId) {
+          streamId = existingDesktopStreamId;
+        } else {
+          streamId = await this.desktopService.ensureDefaultDesktopStream(agentId, sessionId);
+        }
       }
 
       if (streamId) {
@@ -657,6 +691,33 @@ export class ToolExecutionStreamingInterceptor {
         this.activeStreamKeys.add(actualStreamKey);
       }
     }
+  }
+
+  private extractDesktopDisplayId(value: unknown): string | undefined {
+    if (value === null || value === undefined) {
+      return undefined;
+    }
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      return value > 0 ? String(Math.trunc(value)) : undefined;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        return undefined;
+      }
+      if (/^display-?(\d+)$/i.test(trimmed)) {
+        return trimmed.replace(/^display-?/i, '');
+      }
+      const windowMatch = trimmed.match(/^window:?(\d+)/i);
+      if (windowMatch?.[1]) {
+        return windowMatch[1];
+      }
+      const match = trimmed.match(/(\d+)/);
+      if (match?.[1]) {
+        return match[1];
+      }
+    }
+    return undefined;
   }
 
   private async captureImmediateFrame(
@@ -681,10 +742,17 @@ export class ToolExecutionStreamingInterceptor {
     // Dedup: skip if we captured this stream very recently
     const lastCapture = this.lastCaptureTime.get(streamKey);
     const now = Date.now();
-    if (lastCapture && now - lastCapture < ToolExecutionStreamingInterceptor.CAPTURE_DEDUP_MS) {
+    if (
+      !target.userInitiated &&
+      lastCapture &&
+      now - lastCapture < ToolExecutionStreamingInterceptor.CAPTURE_DEDUP_MS
+    ) {
       return;
     }
-    this.lastCaptureTime.set(streamKey, now);
+
+    if (!target.userInitiated) {
+      this.lastCaptureTime.set(streamKey, now);
+    }
 
     if (target.appId && target.appId.toLowerCase() === 'browser') {
       await this.browserService.captureExtensionLiveFrameNow(
@@ -723,6 +791,7 @@ export class ToolExecutionStreamingInterceptor {
               : captureTarget.windowId,
           appName: captureTarget.appName,
           windowName: captureTarget.windowName,
+          metadata: target.userInitiated ? { source: 'user' } : undefined,
         });
       } else if (captureTarget.type === 'display') {
         await this.desktopService.captureDesktopFrame({
@@ -730,6 +799,7 @@ export class ToolExecutionStreamingInterceptor {
           sessionId,
           streamId: streamKey,
           displayId: String(captureTarget.displayId),
+          metadata: target.userInitiated ? { source: 'user' } : undefined,
         });
       }
     } catch (error) {

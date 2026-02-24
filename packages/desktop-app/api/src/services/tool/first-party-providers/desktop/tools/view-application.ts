@@ -23,6 +23,15 @@ import {
 import { DESKTOP_CATEGORIES, DEFAULT_PATHS, ERROR_MESSAGES } from '../../desktop/constants';
 import type { DisplayInfo } from '../../desktop/types';
 type WindowScreenshotCapture = Awaited<ReturnType<BaseDesktopTool['captureWindowScreenshot']>>;
+type StreamTransportMode = 'frames' | 'webrtc';
+
+const normalizeStreamTransport = (value: unknown): StreamTransportMode => {
+  if (typeof value !== 'string') {
+    return 'frames';
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'webrtc' ? 'webrtc' : 'frames';
+};
 
 /** Structured result returned by p1_desktop_view */
 interface AppViewResult {
@@ -160,6 +169,12 @@ export class DesktopViewTool extends BaseDesktopTool {
     if (args.includeAppIcon !== undefined && typeof args.includeAppIcon !== 'boolean') {
       throw new Error('includeAppIcon must be a boolean');
     }
+    if (
+      args.streamTransport !== undefined &&
+      !['frames', 'webrtc'].includes(String(args.streamTransport).toLowerCase())
+    ) {
+      throw new Error('streamTransport must be one of: frames, webrtc');
+    }
   }
 
   /**
@@ -270,6 +285,9 @@ export class DesktopViewTool extends BaseDesktopTool {
     try {
       appName = await this.getAppNameFromBundleId(appId);
       const format: 'webp' | 'png' | 'jpg' = args.format || 'webp';
+      const streamTransport = normalizeStreamTransport(args.streamTransport);
+      const preferLowLatencyStream =
+        streamTransport === 'webrtc' && args?.visionMode === 'skip' && args?.fast === true;
       const includeScriptingInfo =
         process.platform === 'darwin'
           ? this.resolveIncludeFlag(args.includeScriptingInfo, args.fast)
@@ -324,6 +342,110 @@ export class DesktopViewTool extends BaseDesktopTool {
       } else {
         prioritizedWindows = this.prioritizeWindows(windows);
       }
+
+      if (preferLowLatencyStream && normalizedContext.agentId && normalizedContext.sessionId) {
+        const targetWindow = prioritizedWindows[0];
+        if (!targetWindow) {
+          return this.formatErrorResult(
+            `No target window found for ${appName} (${appId}) to start low-latency stream.`
+          );
+        }
+
+        const streamId = deriveDesktopStreamId(normalizedContext.sessionId, {
+          appId,
+          windowId: targetWindow.id,
+        });
+        const streamLabel = formatAppStreamLabel(appName, targetWindow.title, appId);
+        const desktopService = container.resolve<DesktopService>(DesktopService);
+        await desktopService.ensureDesktopStreamStarted({
+          agentId: normalizedContext.agentId,
+          sessionId: normalizedContext.sessionId,
+          streamId,
+          label: streamLabel,
+          streamType: 'app',
+          captureTarget: {
+            type: 'app',
+            appId,
+            windowId: targetWindow.id,
+            appName: appName || appId,
+            windowName: targetWindow.title,
+          },
+        });
+
+        const intervalMs = 66;
+        const interactiveResult = await desktopService.startInteractiveCapture({
+          agentId: normalizedContext.agentId,
+          sessionId: normalizedContext.sessionId,
+          streamId,
+          streamType: 'app',
+          captureTarget: {
+            type: 'app',
+            appId,
+            windowId: targetWindow.id,
+            appName: appName || appId,
+            windowName: targetWindow.title,
+          },
+          label: streamLabel,
+          intervalMs,
+        });
+
+        let seededFirstFrame = false;
+        let seededFirstFrameError: string | undefined;
+        try {
+          await this.captureAppFrameAfterAction(normalizedContext, {
+            appId,
+            windowId: targetWindow.id,
+            appName: appName || appId || 'App',
+            windowName: targetWindow.title,
+            label: streamLabel,
+          });
+          seededFirstFrame = true;
+        } catch (error: any) {
+          seededFirstFrameError = error?.message || String(error);
+          console.warn(
+            `⚠️ [DesktopView] Failed to seed first low-latency app frame (${appId}/${targetWindow.id}):`,
+            seededFirstFrameError
+          );
+        }
+
+        const result: AppViewResult = {
+          appName: appName || appId,
+          appId,
+          timestamp: new Date().toISOString(),
+          windows: [
+            {
+              windowId: String(targetWindow.id),
+              title: targetWindow.title,
+              isFrontmost: targetWindow.isFrontmost,
+              bounds: targetWindow.bounds,
+              screenshotPath: '',
+              screenshotUri: '',
+            },
+          ],
+          availableWindows: allWindowIds,
+          failedWindows: [],
+        };
+
+        const toolReason = `View ${appName || appId}`;
+        return {
+          content: [{ type: 'text', text: JSON.stringify(result) }],
+          isError: false,
+          _meta: {
+            ...result,
+            action: 'view_app',
+            visualTarget: 'app',
+            toolReason,
+            windowId: String(targetWindow.id),
+            streamTransportRequested: streamTransport,
+            streamTransportActive: interactiveResult.success ? 'low_latency' : 'frames',
+            streamIntervalMs: interactiveResult.success ? intervalMs : undefined,
+            streamStartMessage: interactiveResult.message,
+            seededFirstFrame,
+            seededFirstFrameError,
+          },
+        };
+      }
+
       const sessionDirs =
         this.resolveSessionDirectories(context) ?? ensureDetachedSessionDirectories();
 
@@ -553,6 +675,167 @@ export class DesktopViewTool extends BaseDesktopTool {
 
     const reason: string = extractReasonFromArgs(args, '');
     const toolReason = reason || 'View desktop';
+    const streamTransport = normalizeStreamTransport(args.streamTransport);
+    const preferLowLatencyStream =
+      streamTransport === 'webrtc' && args?.visionMode === 'skip' && args?.fast === true;
+
+    if (preferLowLatencyStream) {
+      const displays = await this.withTimeout(
+        () => this.desktopService.getDisplays(),
+        4000,
+        'getDisplays'
+      );
+
+      if (!Array.isArray(displays) || displays.length === 0) {
+        return this.formatErrorResult('No connected displays were detected.');
+      }
+
+      const desktopService = container.resolve<DesktopService>(DesktopService);
+      const lowLatencyIntervalMs = 66;
+      const startResults: Array<{
+        displayId: string | number;
+        success: boolean;
+        message?: string;
+      }> = [];
+      const seedResults: Array<{
+        displayId: string | number;
+        success: boolean;
+        message?: string;
+      }> = [];
+
+      for (const display of displays) {
+        const streamId = `display-${display.id}`;
+        await desktopService.ensureDesktopStreamStarted({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          label: `Desktop #${display.id}`,
+          streamType: 'desktop',
+          captureTarget: {
+            type: 'display',
+            displayId: display.id,
+          },
+        });
+
+        const interactiveResult = await desktopService.startInteractiveCapture({
+          agentId: context.agentId,
+          sessionId: context.sessionId,
+          streamId,
+          streamType: 'desktop',
+          captureTarget: {
+            type: 'display',
+            displayId: display.id,
+          },
+          label: `Desktop #${display.id}`,
+          intervalMs: lowLatencyIntervalMs,
+        });
+
+        startResults.push({
+          displayId: display.id,
+          success: interactiveResult.success,
+          message: interactiveResult.message,
+        });
+
+        try {
+          const seededCapture = await this.captureDisplayScreenshot(display, context, {
+            format: 'webp',
+            recordLatest: Boolean(display.primary),
+          });
+          await desktopService.publishDesktopFrame({
+            agentId: context.agentId,
+            sessionId: context.sessionId,
+            streamId,
+            hostPath: seededCapture.screenshotPath,
+            metadata: {
+              displayId: display.id,
+              displayBounds: { ...display.bounds },
+              captureSource: 'webrtc_seed',
+              source: 'user',
+            },
+            forceFrameBroadcast: true,
+          });
+          seedResults.push({ displayId: display.id, success: true });
+        } catch (error: any) {
+          seedResults.push({
+            displayId: display.id,
+            success: false,
+            message: error?.message || String(error),
+          });
+          console.warn(
+            `⚠️ [DesktopView] Failed to seed first low-latency desktop frame for display ${display.id}:`,
+            error?.message || error
+          );
+        }
+      }
+
+      const displayIds = displays.map(display => display.id);
+      const metadata = {
+        displays: displays.map(display => ({
+          displayId: display.id,
+          primary: Boolean(display.primary),
+          bounds: display.bounds,
+        })),
+        timestamp: new Date().toISOString(),
+        visualTarget: 'desktop',
+        appId: 'desktop',
+        desktopAppleBundleId: 'desktop',
+        desktopStreamDisplayIds: displayIds,
+        streamTransportRequested: streamTransport,
+        streamTransportActive: startResults.every(result => result.success)
+          ? 'low_latency'
+          : 'frames',
+        streamIntervalMs: lowLatencyIntervalMs,
+        streamStartResults: startResults,
+        streamSeedResults: seedResults,
+        seededFirstFrame: seedResults.some(result => result.success),
+      };
+
+      const baseResult = this.formatSuccessResult(
+        `Started low-latency desktop streaming for ${displayIds.length} display${displayIds.length === 1 ? '' : 's'}.`,
+        metadata,
+        {
+          action: 'view_desktop',
+          visualTarget: 'desktop',
+          toolReason,
+          source: args?.initiatedBy === 'user' ? 'user' : 'automation',
+          streamKind: 'desktop',
+          desktopStreamMode: 'desktop',
+          desktopStreamDisplayIds: displayIds,
+          desktopStreamLabel:
+            displayIds.length === 1
+              ? `Desktop #${displayIds[0]}`
+              : `Desktop ${displayIds.map(id => `#${id}`).join(', ')}`,
+          appId: 'desktop',
+          desktopAppleBundleId: 'desktop',
+        }
+      );
+
+      const finalMeta: Record<string, unknown> = {
+        ...(baseResult._meta ?? {}),
+        action: 'view_desktop',
+        visualTarget: 'desktop',
+        toolReason,
+        displayIds,
+        appId: 'desktop',
+        desktopAppleBundleId: 'desktop',
+        streamTransportRequested: streamTransport,
+        streamTransportActive: startResults.every(result => result.success)
+          ? 'low_latency'
+          : 'frames',
+        seededFirstFrame: seedResults.some(result => result.success),
+      };
+      if (displayIds.length > 0) {
+        finalMeta.displayId = displayIds[0];
+        finalMeta.display = displayIds[0];
+        finalMeta.screenId = displayIds[0];
+        finalMeta.windowId = `display-${displayIds[0]}`;
+      }
+
+      return {
+        ...baseResult,
+        _meta: finalMeta,
+      };
+    }
 
     const reuseStart = performance.now();
     const reusedFrames = await this.collectLiveStreamFrames(context);

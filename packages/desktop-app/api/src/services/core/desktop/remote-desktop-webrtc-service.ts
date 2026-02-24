@@ -1,0 +1,135 @@
+import { singleton } from 'tsyringe';
+
+type WebRtcRole = 'host' | 'viewer';
+
+export interface RemoteDesktopWebRtcSignalEvent {
+  type: 'offer' | 'answer' | 'ice' | 'created';
+  from: WebRtcRole;
+  payload: unknown;
+  timestamp: number;
+}
+
+interface RemoteDesktopWebRtcSession {
+  sessionId: string;
+  chatSessionId: string;
+  streamId: string;
+  createdAt: number;
+  updatedAt: number;
+  offerSdp?: string;
+  answerSdp?: string;
+  hostCandidates: unknown[];
+  viewerCandidates: unknown[];
+  events: RemoteDesktopWebRtcSignalEvent[];
+}
+
+const SESSION_TTL_MS = 10 * 60 * 1000;
+
+const randomId = (): string =>
+  `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+@singleton()
+export class RemoteDesktopWebRtcService {
+  private readonly sessions = new Map<string, RemoteDesktopWebRtcSession>();
+
+  private cleanupExpiredSessions(now = Date.now()): void {
+    for (const [id, session] of this.sessions) {
+      if (now - session.updatedAt > SESSION_TTL_MS) {
+        this.sessions.delete(id);
+      }
+    }
+  }
+
+  createSession(chatSessionId: string, streamId: string): RemoteDesktopWebRtcSession {
+    this.cleanupExpiredSessions();
+    const now = Date.now();
+    const session: RemoteDesktopWebRtcSession = {
+      sessionId: randomId(),
+      chatSessionId,
+      streamId,
+      createdAt: now,
+      updatedAt: now,
+      hostCandidates: [],
+      viewerCandidates: [],
+      events: [
+        {
+          type: 'created',
+          from: 'viewer',
+          payload: { streamId },
+          timestamp: now,
+        },
+      ],
+    };
+    this.sessions.set(session.sessionId, session);
+    return session;
+  }
+
+  getSession(sessionId: string): RemoteDesktopWebRtcSession | null {
+    this.cleanupExpiredSessions();
+    return this.sessions.get(sessionId) ?? null;
+  }
+
+  setOffer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
+    const session = this.getSession(sessionId);
+    if (!session) return null;
+    session.offerSdp = sdp;
+    session.updatedAt = Date.now();
+    session.events.push({
+      type: 'offer',
+      from,
+      payload: { sdp },
+      timestamp: session.updatedAt,
+    });
+    return session;
+  }
+
+  setAnswer(sessionId: string, from: WebRtcRole, sdp: string): RemoteDesktopWebRtcSession | null {
+    const session = this.getSession(sessionId);
+    if (!session) return null;
+    session.answerSdp = sdp;
+    session.updatedAt = Date.now();
+    session.events.push({
+      type: 'answer',
+      from,
+      payload: { sdp },
+      timestamp: session.updatedAt,
+    });
+    return session;
+  }
+
+  addIceCandidate(
+    sessionId: string,
+    from: WebRtcRole,
+    candidate: unknown
+  ): RemoteDesktopWebRtcSession | null {
+    const session = this.getSession(sessionId);
+    if (!session) return null;
+    if (from === 'host') {
+      session.hostCandidates.push(candidate);
+    } else {
+      session.viewerCandidates.push(candidate);
+    }
+    session.updatedAt = Date.now();
+    session.events.push({
+      type: 'ice',
+      from,
+      payload: { candidate },
+      timestamp: session.updatedAt,
+    });
+    return session;
+  }
+
+  getEventsSince(
+    sessionId: string,
+    since: number,
+    forRole: WebRtcRole
+  ): { events: RemoteDesktopWebRtcSignalEvent[]; session: RemoteDesktopWebRtcSession } | null {
+    const session = this.getSession(sessionId);
+    if (!session) return null;
+
+    const oppositeRole: WebRtcRole = forRole === 'host' ? 'viewer' : 'host';
+    const events = session.events.filter(
+      event => event.timestamp > since && event.from === oppositeRole
+    );
+    return { events, session };
+  }
+}

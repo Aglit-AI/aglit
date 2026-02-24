@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 
-import type { ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
+import type { AgentScenario, ChatUIMode, LiveStream, VisualFrame } from '@aglit-ai/types';
 import {
   Provider,
   REMOTE_ACCESS_ERRORS,
@@ -79,6 +79,44 @@ interface RemoteChatConfigPayload {
   /** Default mode for remote chat: true = voice/avatar, false = text chat */
   defaultVoiceMode?: boolean;
 }
+
+const SCENARIO_ID_ALIASES: Record<string, string> = {
+  'dev-open-yahoo-top-news': 'lucas-intro-showcase',
+};
+
+const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
+  if (typeof scenarioId !== 'string') {
+    return [];
+  }
+  const trimmed = scenarioId.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const aliasId = SCENARIO_ID_ALIASES[trimmed];
+  if (aliasId && aliasId !== trimmed) {
+    return Array.from(new Set([trimmed, aliasId]));
+  }
+  return [trimmed];
+};
+
+const findScenarioById = (
+  agent: ApiAgent | null,
+  scenarioId: string | null
+): { scenario: AgentScenario | null; resolvedId: string | null } => {
+  if (!agent || !Array.isArray(agent.scenarios)) {
+    return { scenario: null, resolvedId: null };
+  }
+  const candidates = resolveScenarioIdCandidates(scenarioId);
+  for (const candidateId of candidates) {
+    const match = agent.scenarios.find(
+      entry => entry && typeof entry.id === 'string' && entry.id === candidateId
+    ) as AgentScenario | undefined;
+    if (match) {
+      return { scenario: match, resolvedId: candidateId };
+    }
+  }
+  return { scenario: null, resolvedId: candidates.length > 0 ? candidates[0] : null };
+};
 
 const normalizeSnapshotCollection = (
   collection: PersistedSnapshotCollection
@@ -625,6 +663,68 @@ export function RemoteChatPage() {
   const previousErrorRef = useRef<string | null>(null);
   const lastTrackedTwoFactorLengthRef = useRef(0);
   const lastTrackedSessionIdRef = useRef<string | null>(null);
+
+  const launchPendingScenario = useCallback(
+    async (sessionId: string | null) => {
+      if (!sessionId) {
+        return;
+      }
+      const requestedScenarioId = pendingScenarioIdRef.current;
+      if (!requestedScenarioId) {
+        return;
+      }
+
+      const { scenario, resolvedId } = findScenarioById(agent, requestedScenarioId);
+      if (!scenario) {
+        const availableScenarios = Array.isArray(agent?.scenarios)
+          ? agent.scenarios
+              .map(entry => (entry && typeof entry.id === 'string' ? entry.id : null))
+              .filter(Boolean)
+          : [];
+        console.warn('[RemoteChatPage] Pending scenario not found', {
+          agentId: agent?.id || agentId || null,
+          requestedScenarioId,
+          resolvedScenarioId: resolvedId,
+          candidateScenarioIds: resolveScenarioIdCandidates(requestedScenarioId),
+          availableScenarioCount: availableScenarios.length,
+          availableScenarioIds: availableScenarios.slice(0, 20),
+        });
+        return;
+      }
+
+      if (resolvedId && resolvedId !== requestedScenarioId) {
+        console.log('[RemoteChatPage] Resolved scenario id via alias', {
+          requestedScenarioId,
+          resolvedScenarioId: resolvedId,
+        });
+      }
+
+      pendingScenarioIdRef.current = null;
+
+      console.log('[RemoteChatPage] Running pending scenario', {
+        scenarioId: scenario.id,
+        scenarioName: scenario.name,
+        toolId: scenario.toolId,
+      });
+
+      try {
+        await runAgentScenario({
+          scenario,
+          agentId: agent?.id || agentId || 'root-agent',
+          sessionId,
+          context: sessionContextParam,
+        });
+      } catch (error) {
+        console.error('[RemoteChatPage] Failed to run pending scenario', {
+          scenarioId: scenario.id,
+          sessionId,
+          agentId: agent?.id || agentId || 'root-agent',
+          error,
+        });
+      }
+    },
+    [agent, agentId, sessionContextParam]
+  );
 
   const trackRemoteEvent = useCallback(
     (eventName: string, params?: Record<string, unknown>) => {
@@ -2775,20 +2875,7 @@ export function RemoteChatPage() {
       explicitSessionIdsRef.current.add(trimmed);
       sessionIdParamRef.current = trimmed;
 
-      if (pendingScenarioIdRef.current && agent) {
-        const scenario = Array.isArray(agent.scenarios)
-          ? agent.scenarios.find(entry => entry.id === pendingScenarioIdRef.current)
-          : null;
-        if (scenario) {
-          pendingScenarioIdRef.current = null;
-          void runAgentScenario({
-            scenario,
-            agentId: agent.id || agentId || 'root-agent',
-            sessionId: trimmed,
-            context: sessionContextParam,
-          });
-        }
-      }
+      void launchPendingScenario(trimmed);
 
       if (typeof window === 'undefined') {
         return;
@@ -2817,20 +2904,8 @@ export function RemoteChatPage() {
     if (!agent || !pendingScenarioIdRef.current || !sessionIdParamRef.current) {
       return;
     }
-    const scenario = Array.isArray(agent.scenarios)
-      ? agent.scenarios.find(entry => entry.id === pendingScenarioIdRef.current)
-      : null;
-    if (!scenario) {
-      return;
-    }
-    pendingScenarioIdRef.current = null;
-    void runAgentScenario({
-      scenario,
-      agentId: agent.id || agentId || 'root-agent',
-      sessionId: sessionIdParamRef.current,
-      context: sessionContextParam,
-    });
-  }, [agent, agentId, sessionContextParam]);
+    void launchPendingScenario(sessionIdParamRef.current);
+  }, [agent, launchPendingScenario]);
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {

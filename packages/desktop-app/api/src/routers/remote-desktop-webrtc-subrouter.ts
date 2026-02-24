@@ -1,0 +1,204 @@
+import { Response, Router, RequestHandler } from 'express';
+import { container } from 'tsyringe';
+import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
+import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service.js';
+
+export interface RemoteDesktopWebRtcSubrouterOptions {
+  securityMiddleware: RequestHandler | RequestHandler[];
+  cryptoMiddleware?: RequestHandler;
+  validateSessionOwner?: (req: RemoteAccessRequest, res: Response, sessionId: string) => boolean;
+  logPrefix: string;
+  getAgentId: (req: RemoteAccessRequest) => string | undefined;
+}
+
+const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
+
+export function addRemoteDesktopWebRtcRoutes(
+  router: Router,
+  options: RemoteDesktopWebRtcSubrouterOptions
+): void {
+  const { securityMiddleware, cryptoMiddleware, validateSessionOwner, logPrefix, getAgentId } =
+    options;
+
+  const middleware: RequestHandler[] = Array.isArray(securityMiddleware)
+    ? [...securityMiddleware]
+    : [securityMiddleware];
+  if (cryptoMiddleware) {
+    middleware.push(cryptoMiddleware);
+  }
+
+  router.post(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const chatSessionId = req.params?.sessionId;
+        const agentId = getAgentId(req);
+        const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
+
+        if (!agentId) {
+          return res.status(400).json({ success: false, error: 'Agent ID is required' });
+        }
+        if (!chatSessionId) {
+          return res.status(400).json({ success: false, error: 'Session ID is required' });
+        }
+        if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+          return;
+        }
+        if (!streamId) {
+          return res.status(400).json({ success: false, error: 'streamId is required' });
+        }
+
+        const webrtc = getRemoteDesktopWebRtcService();
+        const session = webrtc.createSession(chatSessionId, streamId);
+        console.log(
+          `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
+        );
+        return res.json({
+          success: true,
+          sessionId: session.sessionId,
+          chatSessionId: session.chatSessionId,
+          streamId: session.streamId,
+          createdAt: session.createdAt,
+        });
+      } catch (error: any) {
+        console.error(`❌ [${logPrefix}] Failed to create remote desktop WebRTC session:`, error);
+        return res.status(500).json({
+          success: false,
+          error: error?.message || 'Failed to create remote desktop WebRTC session',
+        });
+      }
+    }
+  );
+
+  router.post(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+      const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
+      const from = req.body?.from === 'host' ? 'host' : 'viewer';
+
+      if (!chatSessionId || !webrtcSessionId || !sdp) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const session = webrtc.setOffer(webrtcSessionId, from, sdp);
+      if (!session || session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        updatedAt: session.updatedAt,
+      });
+    }
+  );
+
+  router.post(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+      const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
+      const from = req.body?.from === 'viewer' ? 'viewer' : 'host';
+
+      if (!chatSessionId || !webrtcSessionId || !sdp) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const session = webrtc.setAnswer(webrtcSessionId, from, sdp);
+      if (!session || session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        updatedAt: session.updatedAt,
+      });
+    }
+  );
+
+  router.post(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+      const from = req.body?.from === 'host' ? 'host' : 'viewer';
+      const candidate = req.body?.candidate;
+
+      if (!chatSessionId || !webrtcSessionId || candidate === undefined) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId, webrtcSessionId, and candidate are required',
+        });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const session = webrtc.addIceCandidate(webrtcSessionId, from, candidate);
+      if (!session || session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        updatedAt: session.updatedAt,
+      });
+    }
+  );
+
+  router.get(
+    '/chats/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events',
+    ...middleware,
+    async (req: RemoteAccessRequest, res: Response) => {
+      const chatSessionId = req.params?.sessionId;
+      const webrtcSessionId = req.params?.webrtcSessionId;
+      const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+      const role = req.query?.role === 'host' ? 'host' : 'viewer';
+
+      if (!chatSessionId || !webrtcSessionId) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+      }
+      if (validateSessionOwner && !validateSessionOwner(req, res, chatSessionId)) {
+        return;
+      }
+
+      const webrtc = getRemoteDesktopWebRtcService();
+      const result = webrtc.getEventsSince(
+        webrtcSessionId,
+        Number.isFinite(since) ? since : 0,
+        role
+      );
+      if (!result || result.session.chatSessionId !== chatSessionId) {
+        return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+      }
+      return res.json({
+        success: true,
+        sessionId: result.session.sessionId,
+        streamId: result.session.streamId,
+        events: result.events,
+        updatedAt: result.session.updatedAt,
+      });
+    }
+  );
+}

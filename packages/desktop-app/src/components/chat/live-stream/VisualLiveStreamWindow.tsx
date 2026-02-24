@@ -19,7 +19,7 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { Loader2 } from 'lucide-react';
+import { AppWindow, Keyboard, Loader2 } from 'lucide-react';
 
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
@@ -81,6 +81,72 @@ const extractNumericId = (
 const CHROME_APP_ID = 'com.google.Chrome';
 const isChromeAppId = (value: string): boolean =>
   value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
+
+const isMacPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
+};
+
+const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
+
+const fixedDesktopModifierKeyRows = (platform: 'mac' | 'windows') => {
+  if (platform === 'mac') {
+    return [
+      { key: 'escape', label: 'Esc' },
+      { key: 'command', label: '⌘' },
+      { key: 'option', label: '⌥' },
+      { key: 'control', label: '⌃' },
+      { key: 'shift', label: '⇧' },
+      { key: 'fn', label: 'fn' },
+    ];
+  }
+
+  return [
+    { key: 'escape', label: 'Esc' },
+    { key: 'command', label: 'Win' },
+    { key: 'alt', label: 'Alt' },
+    { key: 'control', label: 'Ctrl' },
+    { key: 'shift', label: '⇧' },
+    { key: 'fn', label: 'fn' },
+  ];
+};
+
+const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
+  const normalizedFunctionKey = key.toUpperCase();
+  if (FUNCTION_KEYS.includes(normalizedFunctionKey)) return normalizedFunctionKey.toLowerCase();
+
+  const normalized = key.toLowerCase();
+  if (normalized === 'esc') {
+    return 'escape';
+  }
+
+  const specialMap: Record<string, string> = {
+    escape: 'escape',
+    home: 'home',
+    end: 'end',
+    pageup: 'pageup',
+    pagedown: 'pagedown',
+    arrowup: 'up',
+    arrowdown: 'down',
+    arrowleft: 'left',
+    arrowright: 'right',
+    meta: 'command',
+    os: 'command',
+    win: 'command',
+    windows: 'command',
+    command: 'command',
+    control: 'control',
+    ctrl: 'control',
+    alt: 'option',
+    option: 'option',
+    shift: 'shift',
+    fn: 'fn',
+  };
+
+  return specialMap[normalized] ?? null;
+};
 
 /**
  * Extract visual frames from the event's frames array.
@@ -182,6 +248,28 @@ type ImageAnnotationOverlay = {
   height: number;
 };
 
+type RemoteWindowInfo = {
+  id: string;
+  title: string;
+  isFrontmost: boolean;
+};
+
+type RemoteApplicationInfo = {
+  name: string;
+  appId: string;
+  frontmost: boolean;
+  windows: RemoteWindowInfo[];
+  icon?: string | null;
+};
+
+type RemoteAppWindowTarget = {
+  appId: string;
+  appName: string;
+  windowId: string;
+  windowTitle: string;
+  isFrontmost: boolean;
+};
+
 const isImageHighlightingAnnotation = (
   annotation: ToolAnnotation | null
 ): annotation is ImageHighlightingAnnotation => {
@@ -254,6 +342,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   zIndex,
   compact,
   borderless = false,
+  onOpenStream,
+  availableVisualStreams,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -349,9 +439,25 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
+  const platformModifierKeys = useMemo(() => {
+    const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
+    return new Set(fixedDesktopModifierKeyRows(platform).map(item => item.key));
+  }, []);
 
   const [zoom, setZoom] = useState(1);
+  const [showTypePanel, setShowTypePanel] = useState(false);
+  const [showAppsPanel, setShowAppsPanel] = useState(false);
+  const [appsLoading, setAppsLoading] = useState(false);
+  const [appsError, setAppsError] = useState<string | null>(null);
+  const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
+  const [typeInput, setTypeInput] = useState('');
+  const [switchingStream, setSwitchingStream] = useState(false);
+  const [frameFallbackTriggered, setFrameFallbackTriggered] = useState(false);
   const zoomRef = useRef(1);
+  const availableStreamsRef = useRef<LiveStream[]>(availableVisualStreams ?? []);
+  useEffect(() => {
+    availableStreamsRef.current = availableVisualStreams ?? [];
+  }, [availableVisualStreams]);
 
   const updateZoom = useCallback((nextZoom: number) => {
     const clamped = Math.min(3, Math.max(1, nextZoom));
@@ -810,6 +916,65 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const hasAnnotations = annotations && annotations.length > 0;
 
   useEffect(() => {
+    setFrameFallbackTriggered(false);
+  }, [streamId]);
+
+  useEffect(() => {
+    if (frameFallbackTriggered) {
+      return;
+    }
+    if (!isRunning || hasContent) {
+      return;
+    }
+    if (!sessionId || !agentId) {
+      return;
+    }
+    if (streamType !== 'desktop') {
+      return;
+    }
+
+    const timeout = window.setTimeout(() => {
+      if (frameFallbackTriggered) {
+        return;
+      }
+      setFrameFallbackTriggered(true);
+      void p1_desktopTools
+        .desktop(
+          {
+            action: 'view',
+            appId: 'desktop',
+            ...(desktopDisplayId != null ? { display: desktopDisplayId } : {}),
+            visionMode: 'skip',
+            fast: true,
+            streamTransport: 'frames',
+          } as any,
+          'UI: fallback desktop frame refresh when low-latency stream has no frame',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        )
+        .catch(error => {
+          console.warn('[VisualLiveStreamWindow] Desktop frame fallback refresh failed:', error);
+        });
+    }, 3500);
+
+    return () => {
+      window.clearTimeout(timeout);
+    };
+  }, [
+    agentId,
+    desktopDisplayId,
+    frameFallbackTriggered,
+    hasContent,
+    isRunning,
+    sessionId,
+    streamType,
+  ]);
+
+  useEffect(() => {
     if (!streamId) return;
     const payload = {
       streamId,
@@ -1206,67 +1371,238 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     (e: KeyboardEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) return;
 
-      // Don't capture modifier-only keys or navigation keys that should bubble
-      if (['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) {
+      const mappedSpecialKey = mapSpecialKeyFromKeyboardEvent(e.key);
+      if (mappedSpecialKey && platformModifierKeys.has(mappedSpecialKey)) {
         return;
       }
 
-      // Map special keys
-      let text = '';
-      switch (e.key) {
-        case 'Enter':
-          text = '\r';
-          break;
-        case 'Tab':
-          text = '\t';
-          break;
-        case 'Escape':
-          text = '<Escape>';
-          break;
-        case 'Backspace':
-          text = '<Backspace>';
-          break;
-        case 'Delete':
-          text = '<Delete>';
-          break;
-        case 'ArrowUp':
-          text = '<Up>';
-          break;
-        case 'ArrowDown':
-          text = '<Down>';
-          break;
-        case 'ArrowLeft':
-          text = '<Left>';
-          break;
-        case 'ArrowRight':
-          text = '<Right>';
-          break;
-        default:
-          // For regular characters, use the key value
-          if (e.key.length === 1) {
-            text = e.key;
-          }
-          break;
-      }
-
-      if (text) {
+      if (mappedSpecialKey) {
         e.preventDefault();
-        void interaction.type({ text });
-
-        onKeyEvent?.({
-          key: e.key,
-          code: e.code,
+        void interaction.key({
+          key: mappedSpecialKey,
+          reason: 'User key press',
           modifiers: {
-            ctrl: e.ctrlKey,
-            alt: e.altKey,
-            shift: e.shiftKey,
-            meta: e.metaKey,
+            shift: e.shiftKey || undefined,
+            control: e.ctrlKey || undefined,
+            option: e.altKey || undefined,
+            command: e.metaKey || undefined,
           },
-          type: 'key_down',
         });
+      } else if (e.key.length === 1) {
+        e.preventDefault();
+        void interaction.type({ text: e.key });
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        void interaction.type({ text: '\r' });
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        void interaction.type({ text: '\t' });
+      }
+      onKeyEvent?.({
+        key: e.key,
+        code: e.code,
+        modifiers: {
+          ctrl: e.ctrlKey,
+          alt: e.altKey,
+          shift: e.shiftKey,
+          meta: e.metaKey,
+        },
+        type: 'key_down',
+      });
+    },
+    [isInteractive, interaction, onKeyEvent, platformModifierKeys]
+  );
+
+  const handleTypeSubmit = useCallback(() => {
+    const value = typeInput;
+    if (!value || !interaction.isReady) {
+      return;
+    }
+    void interaction.type({
+      text: value,
+      reason: 'User type from live stream key panel',
+    });
+    setTypeInput('');
+  }, [interaction, typeInput]);
+
+  const handleFixedKey = useCallback(
+    (key: string) => {
+      if (!interaction.isReady) return;
+      void interaction.key({
+        key,
+        reason: 'User fixed key from live stream key panel',
+      });
+    },
+    [interaction]
+  );
+
+  const windowIdsMatch = useCallback(
+    (left: string | null | undefined, right: string | null | undefined) => {
+      if (!left || !right) {
+        return false;
+      }
+      if (left === right) {
+        return true;
+      }
+      const leftNumeric = extractNumericId(left, { prefix: 'window' }) ?? extractNumericId(left);
+      const rightNumeric = extractNumericId(right, { prefix: 'window' }) ?? extractNumericId(right);
+      return leftNumeric != null && rightNumeric != null && leftNumeric === rightNumeric;
+    },
+    []
+  );
+
+  const findMatchingStream = useCallback(
+    (nextAppId: string, nextWindowId?: string) => {
+      const normalizedAppId = nextAppId.trim().toLowerCase();
+      const candidates = availableStreamsRef.current;
+      const byWindow = nextWindowId
+        ? candidates.find(
+            stream =>
+              stream.appId?.toLowerCase() === normalizedAppId &&
+              windowIdsMatch(String(stream.windowId ?? ''), nextWindowId)
+          )
+        : null;
+      if (byWindow) return byWindow;
+      return candidates.find(stream => stream.appId?.toLowerCase() === normalizedAppId) ?? null;
+    },
+    [windowIdsMatch]
+  );
+
+  const waitForStreamAndOpen = useCallback(
+    async (nextAppId: string, nextWindowId?: string) => {
+      if (!onOpenStream) {
+        return;
+      }
+      const maxAttempts = 12;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        const match = findMatchingStream(nextAppId, nextWindowId);
+        if (match?.streamId && match?.sessionId) {
+          onOpenStream(match.sessionId, match.streamId, 'header_apps');
+          return;
+        }
+        await new Promise(resolve => setTimeout(resolve, 300));
       }
     },
-    [isInteractive, interaction, onKeyEvent]
+    [findMatchingStream, onOpenStream]
+  );
+
+  const fetchRemoteApps = useCallback(async () => {
+    if (!sessionId || !agentId) return;
+    setAppsLoading(true);
+    setAppsError(null);
+    try {
+      const result = await p1_desktopTools.desktop(
+        { action: 'list' },
+        'UI: List desktop apps from stream header',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Failed to load applications');
+      }
+      const apps =
+        (
+          result.data as {
+            apps?: {
+              appId?: string;
+              appName?: string;
+              windows?: { windowId?: string; title?: string }[];
+            }[];
+          }
+        ).apps ?? [];
+      const normalized = apps
+        .filter(app => app?.appId || app?.appName)
+        .map(app => ({
+          name: app.appName || app.appId || 'Unknown App',
+          appId: app.appId || app.appName || 'unknown',
+          frontmost: false,
+          windows: (app.windows || []).map(window => ({
+            id: window.windowId || '',
+            title: window.title || '',
+            isFrontmost: false,
+          })),
+          icon: null,
+        }))
+        .filter(app => app.windows.length > 0);
+      setRemoteApps(normalized);
+    } catch (error) {
+      console.warn('[VisualLiveStreamWindow] Failed to fetch app list:', error);
+      setAppsError('Unable to load applications.');
+    } finally {
+      setAppsLoading(false);
+    }
+  }, [agentId, sessionId]);
+
+  const handleSwitchDesktop = useCallback(async () => {
+    if (!sessionId || !agentId) return;
+    setSwitchingStream(true);
+    try {
+      await p1_desktopTools.desktop(
+        {
+          action: 'view',
+          appId: 'desktop',
+          ...(desktopDisplayId != null ? { display: desktopDisplayId } : { display: 1 }),
+          visionMode: 'skip',
+          fast: true,
+          streamTransport: 'webrtc',
+        } as any,
+        'UI: Switch to desktop stream from stream header',
+        {
+          agentId: agentId ?? undefined,
+          sessionId: sessionId ?? undefined,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+      await waitForStreamAndOpen(
+        'desktop',
+        desktopDisplayId != null ? `display-${desktopDisplayId}` : undefined
+      );
+      setShowAppsPanel(false);
+    } catch (error) {
+      console.warn('[VisualLiveStreamWindow] Failed to switch to desktop stream:', error);
+    } finally {
+      setSwitchingStream(false);
+    }
+  }, [agentId, desktopDisplayId, sessionId, waitForStreamAndOpen]);
+
+  const handleSwitchAppWindow = useCallback(
+    async (target: RemoteAppWindowTarget) => {
+      if (!sessionId || !agentId) return;
+      setSwitchingStream(true);
+      try {
+        const numericWindowId = Number(target.windowId);
+        await p1_desktopTools.desktop(
+          {
+            action: 'view',
+            appId: target.appId,
+            ...(Number.isFinite(numericWindowId) ? { windowId: numericWindowId } : {}),
+            windowTitle: target.windowTitle || undefined,
+            visionMode: 'skip',
+            fast: true,
+            streamTransport: 'webrtc',
+          } as any,
+          'UI: Switch app stream from stream header',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+        await waitForStreamAndOpen(target.appId, target.windowId || undefined);
+        setShowAppsPanel(false);
+      } catch (error) {
+        console.warn('[VisualLiveStreamWindow] Failed to switch app stream:', error);
+      } finally {
+        setSwitchingStream(false);
+      }
+    },
+    [agentId, sessionId, waitForStreamAndOpen]
   );
 
   // Focus the interactive container when entering interact mode
@@ -1278,8 +1614,31 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Handle focus button click - brings the window/app/tab to the foreground
   const handleFocusWindow = useCallback(async () => {
-    if (!appId || appId === WELL_KNOWN_APP_IDS.DESKTOP) {
-      // Desktop streams don't have a specific app/tab to focus
+    if (!appId) {
+      return;
+    }
+
+    if (appId === WELL_KNOWN_APP_IDS.DESKTOP) {
+      try {
+        await p1_desktopTools.desktop(
+          {
+            action: 'view',
+            appId: 'desktop',
+            ...(desktopDisplayId != null ? { display: desktopDisplayId } : {}),
+            fast: true,
+            visionMode: 'skip',
+          },
+          'UI: Focus desktop stream from live stream',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+      } catch (error) {
+        console.error('[VisualLiveStreamWindow] Failed to refocus desktop stream:', error);
+      }
       return;
     }
 
@@ -1396,13 +1755,145 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     browserTabId,
     browserInteractionWindowId,
     windowId,
+    desktopDisplayId,
   ]);
 
   // Determine if focus button should be shown
   // Only show for app streams (not desktop/display-level streams)
-  const canFocusWindow = Boolean(
-    appId && appId !== WELL_KNOWN_APP_IDS.DESKTOP && sessionId && agentId
-  );
+  const canFocusWindow = Boolean(appId && sessionId && agentId);
+  const keyPanelRows = useMemo(() => {
+    const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
+    return fixedDesktopModifierKeyRows(platform);
+  }, []);
+  const appWindowTargets = useMemo<RemoteAppWindowTarget[]>(() => {
+    return remoteApps.flatMap(app =>
+      app.windows.map(window => ({
+        appId: app.appId,
+        appName: app.name,
+        windowId: window.id,
+        windowTitle: window.title || app.name,
+        isFrontmost: window.isFrontmost || app.frontmost,
+      }))
+    );
+  }, [remoteApps]);
+  const headerRightContent =
+    !isPreview && isInteractive ? (
+      <div className="relative flex items-center gap-1">
+        <div className="relative">
+          <button
+            onClick={() => {
+              setShowTypePanel(false);
+              setShowAppsPanel(value => {
+                const next = !value;
+                if (next) {
+                  void fetchRemoteApps();
+                }
+                return next;
+              });
+            }}
+            className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+            title="Switch app stream"
+          >
+            <AppWindow className="h-4 w-4" />
+          </button>
+          {showAppsPanel ? (
+            <div className="absolute right-0 top-8 z-40 w-80 max-h-80 overflow-auto rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+              <button
+                onClick={() => void handleSwitchDesktop()}
+                disabled={switchingStream}
+                className="mb-2 flex w-full items-center justify-between rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+              >
+                <span>Desktop</span>
+                {switchingStream ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              </button>
+              {appsLoading ? (
+                <div className="py-3 text-center text-xs text-slate-300">Loading apps...</div>
+              ) : null}
+              {appsError ? <div className="py-2 text-xs text-amber-200">{appsError}</div> : null}
+              {!appsLoading && remoteApps.length === 0 && !appsError ? (
+                <div className="py-3 text-center text-xs text-slate-400">
+                  No app windows available.
+                </div>
+              ) : null}
+              <div className="flex flex-col gap-1">
+                {appWindowTargets.map(target => (
+                  <button
+                    key={`${target.appId}:${target.windowId || target.windowTitle}`}
+                    onClick={() => void handleSwitchAppWindow(target)}
+                    disabled={switchingStream}
+                    className="flex w-full items-center justify-between rounded border border-slate-700 bg-slate-800 px-2 py-1 text-left text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-60"
+                    title={`${target.appName} - ${target.windowTitle}`}
+                  >
+                    <span className="truncate">
+                      {target.appName}
+                      {target.windowTitle ? ` - ${target.windowTitle}` : ''}
+                    </span>
+                    {target.isFrontmost ? (
+                      <span className="text-[10px] text-emerald-300">active</span>
+                    ) : null}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+        <button
+          onClick={() => {
+            setShowAppsPanel(false);
+            setShowTypePanel(value => !value);
+          }}
+          className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+          title="Type and keys"
+        >
+          <Keyboard className="h-4 w-4" />
+        </button>
+        {showTypePanel ? (
+          <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+            <div className="flex gap-2">
+              <input
+                value={typeInput}
+                onChange={e => setTypeInput(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleTypeSubmit();
+                  }
+                }}
+                placeholder="Type text..."
+                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+              />
+              <button
+                onClick={handleTypeSubmit}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+              >
+                Send
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {keyPanelRows.map(item => (
+                <button
+                  key={item.key}
+                  onClick={() => handleFixedKey(item.key)}
+                  className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                  title={item.key}
+                >
+                  {item.label}
+                </button>
+              ))}
+              {FUNCTION_KEYS.map(fnKey => (
+                <button
+                  key={fnKey}
+                  onClick={() => handleFixedKey(fnKey.toLowerCase())}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                >
+                  {fnKey}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    ) : undefined;
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
@@ -1539,6 +2030,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           showControls={showControls}
           onClose={onClose}
           stream={event}
+          rightContent={headerRightContent}
           onFocus={canFocusWindow ? handleFocusWindow : undefined}
         />
       )}
@@ -1634,6 +2126,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   }
                 }}
               />
+              {framePending ? (
+                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
+                  <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
+                    <span>Decoding frame…</span>
+                  </div>
+                </div>
+              ) : null}
               {imageAnnotationOverlays.map(box => {
                 const borderColor = toRgba(box.color, 0.85);
                 const fillColor = toRgba(box.color, 0.22);

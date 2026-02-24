@@ -1059,7 +1059,10 @@ export interface LiveStreamController {
   publishEvent(
     agentId?: string | null,
     sessionId?: string | null,
-    event?: LiveStreamPublishPayload
+    event?: LiveStreamPublishPayload,
+    options?: {
+      forceFrameBroadcast?: boolean;
+    }
   ): Promise<void>;
   persistStreamSnapshot(params: LiveStreamSnapshotPersistRequest): Promise<void>;
   annotateStreamAction(params: LiveStreamAnnotationRequest): Promise<void>;

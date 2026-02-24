@@ -42,14 +42,6 @@ import {
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
-const DEV_DROPDOWN_SCENARIOS: AgentScenario[] = [
-  {
-    id: 'dev-open-yahoo-top-news',
-    name: 'Yahoo Top News',
-    description: 'Open yahoo.com and find me the top news of the day.',
-    isVisibleInDropdown: true,
-  },
-];
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -97,15 +89,7 @@ const AgentCard = memo(function AgentCard({
     }
     return { examplePhraseTagFilter };
   }, [examplePhraseTagFilter]);
-  const scenarios = useMemo<AgentScenario[]>(
-    () =>
-      import.meta.env.DEV &&
-      agent.id === ROOT_AGENT_ID &&
-      (agent.scenarios ?? []).length === 0
-        ? DEV_DROPDOWN_SCENARIOS
-        : agent.scenarios ?? [],
-    [agent.id, agent.scenarios]
-  );
+  const scenarios = useMemo<AgentScenario[]>(() => agent.scenarios ?? [], [agent.scenarios]);
 
   return (
     <article

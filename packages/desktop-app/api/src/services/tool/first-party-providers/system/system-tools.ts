@@ -1113,10 +1113,24 @@ export class SystemToolsProvider {
 
     try {
       const config = await this.remoteAccessService.getChatConfig(agentId);
+      let scenarios: unknown[] = [];
+      try {
+        const agentConfig = await this.agentService.getAgent(agentId);
+        const configuredScenarios = (agentConfig as { scenarios?: unknown } | null)?.scenarios;
+        if (Array.isArray(configuredScenarios)) {
+          scenarios = configuredScenarios;
+        }
+      } catch (scenarioError) {
+        console.warn(
+          '[p1_chat:get_config] Failed to load agent scenarios:',
+          scenarioError instanceof Error ? scenarioError.message : scenarioError
+        );
+      }
       console.log('[p1_chat:get_config] Raw config:', {
         agentId,
         defaultVoiceMode: config.defaultVoiceMode,
         typeof: typeof config.defaultVoiceMode,
+        scenarios: scenarios.length,
       });
       const preferences = config.preferences || {
         showBrowserStream: true,
@@ -1127,6 +1141,7 @@ export class SystemToolsProvider {
         action: 'get_config' as const,
         success: true,
         agentId,
+        scenarios,
         preferences: {
           showBrowserStream: preferences.showBrowserStream !== false,
           showTerminalStream: preferences.showTerminalStream !== false,
@@ -1147,6 +1162,7 @@ export class SystemToolsProvider {
       console.log('[p1_chat:get_config] Normalized result:', {
         agentId,
         defaultVoiceMode: normalized.defaultVoiceMode,
+        scenarios: scenarios.length,
       });
       return {
         content: [{ type: 'text', text: JSON.stringify(normalized, null, 2) }],
@@ -2303,7 +2319,8 @@ export class SystemToolsProvider {
           }
         } else if (
           agentLearningEnabled &&
-          (learningConfig?.hiddenUntilUserMessage === true || learningConfig?.userInitiated !== true)
+          (learningConfig?.hiddenUntilUserMessage === true ||
+            learningConfig?.userInitiated !== true)
         ) {
           try {
             const sessionPath = path.join(

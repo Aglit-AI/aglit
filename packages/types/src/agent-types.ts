@@ -6,6 +6,7 @@ import type {
   AgentTool,
   AgentToolContext,
   P1AgentExamplePhrase,
+  AgentScenario,
 } from './generated/tool-schemas';
 import type { ProviderModelSettings } from './provider-types';
 import type { LocalizedString } from './tools/tools';
@@ -406,6 +407,8 @@ export interface AgentConfig extends Omit<
   examplePhrases?: AgentExamplePhrase[];
   /** Short greetings used when entering voice mode. */
   introductionPhrases?: string[];
+  /** Optional launchable scenarios attached to this agent. */
+  scenarios?: AgentScenario[];
   /** Pre-cached filler phrases the agent can use while processing complex tasks. */
   fillerPhrases?: string[];
   /**
