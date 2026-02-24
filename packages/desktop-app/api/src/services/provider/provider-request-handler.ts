@@ -2000,7 +2000,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           const metricName =
             eventType === 'tool_error'
               ? 'aglit.desktop_api.chat.tool_error'
-              : 'aglit.desktop_api.chat.provider_error';
+              : 'aglit.desktop_api.request.provider_error';
           const metricTags = [
             'source:desktop-api',
             `event_type:${eventType}`,
@@ -2027,15 +2027,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               tags: metricTags,
             },
           ];
-
-          if (eventType !== 'tool_error') {
-            metrics.push({
-              metric: 'aglit.desktop_api.request.provider_error',
-              type: 'count' as const,
-              value: 1,
-              tags: metricTags,
-            });
-          }
 
           void telemetryProxy.send({
             source: 'desktop-api',
