@@ -1464,14 +1464,18 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         shellBinary: shouldStartCliDirectly ? directShellBinary || undefined : undefined,
         shellArgs: shouldStartCliDirectly ? directLaunchArgs : undefined,
       });
-      const shellFlavor = detectShellFlavor(
+      const detectedShellFlavor = detectShellFlavor(
         shouldStartCliDirectly
           ? directShellBinary || undefined
           : activeTerminalService.getSession(windowId)?.shell
       );
+      // For direct launches on Windows we do not execute through a shell, but we still
+      // return `command` to clients/logging. Format that representation as PowerShell-safe.
+      const launchShellFlavor =
+        process.platform === 'win32' && shouldStartCliDirectly ? 'powershell' : detectedShellFlavor;
       const launchCommand = buildProviderLoginLaunchCommand({
         commandTokens,
-        shellFlavor,
+        shellFlavor: launchShellFlavor,
         providerId,
         requestedMode,
       });
