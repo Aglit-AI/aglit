@@ -25,6 +25,7 @@ const DEFAULT_BASE_URL = 'https://app.datadoghq.com';
 const DEFAULT_WAIT_MS = 1500;
 const MAX_WAIT_MS = 10_000;
 const MAX_SCRIPT_TIMEOUT_MS = 30_000;
+const DATADOG_API_TIMEOUT_MS = 15_000;
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -119,9 +120,7 @@ const normalizeScriptResult = (value: any): any => {
 
 const parseStringArray = (value: unknown): string[] => {
   if (!Array.isArray(value)) return [];
-  return value
-    .map(entry => parseString(entry))
-    .filter((entry): entry is string => Boolean(entry));
+  return value.map(entry => parseString(entry)).filter((entry): entry is string => Boolean(entry));
 };
 
 const extractDatadogBaseUrlFromText = (value: unknown): string | undefined => {
@@ -175,7 +174,9 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const fromSecondsAgoRaw = parseNumber(raw.fromSecondsAgo);
   const toSecondsAgoRaw = parseNumber(raw.toSecondsAgo);
   const fromSecondsAgo =
-    fromSecondsAgoRaw !== undefined && fromSecondsAgoRaw >= 60 ? Math.trunc(fromSecondsAgoRaw) : 3600;
+    fromSecondsAgoRaw !== undefined && fromSecondsAgoRaw >= 60
+      ? Math.trunc(fromSecondsAgoRaw)
+      : 3600;
   const toSecondsAgo =
     toSecondsAgoRaw !== undefined && toSecondsAgoRaw >= 0 ? Math.trunc(toSecondsAgoRaw) : 0;
 
@@ -259,6 +260,29 @@ const runBrowserScript = async (
   );
 };
 
+const needsDatadogApiAuth = (pageState: Record<string, unknown> | undefined): boolean => {
+  if (!pageState) return true;
+  if (pageState.isLoginPage) return true;
+  if (pageState.hasLoginPrompt) return true;
+  if (pageState.isDatadogApp === false) return true;
+  return false;
+};
+
+const setNeedsUserAction = (
+  data: Record<string, unknown>,
+  reason: string,
+  logs: string[],
+  defaultAction?: string
+) => {
+  if (data.needsUserAction !== true) {
+    data.needsUserAction = true;
+  }
+  const existingReason = parseString(data.reason);
+  const nextReason = existingReason ? `${existingReason}; ${reason}` : reason;
+  data.reason = nextReason;
+  logs.push(defaultAction ? `${defaultAction}: ${reason}` : reason);
+};
+
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
   if (!appId) return {};
   const response = await runTool({
@@ -323,7 +347,9 @@ const detectDatadogBaseUrlFromOpenTabs = async (
       }
     }
   } catch (error) {
-    logs.push(`Open tab discovery unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    logs.push(
+      `Open tab discovery unavailable: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
   return undefined;
 };
@@ -345,7 +371,9 @@ const detectDatadogBaseUrlFromHistory = async (
       timeoutMs: 30_000,
     });
     const result = unwrapToolResult(response) || {};
-    const sessions = Array.isArray((result as any).sessions) ? ((result as any).sessions as any[]) : [];
+    const sessions = Array.isArray((result as any).sessions)
+      ? ((result as any).sessions as any[])
+      : [];
     for (const session of sessions) {
       const candidate = parseString(session?.currentUrl) || parseString(session?.url);
       if (!candidate) continue;
@@ -373,13 +401,21 @@ const runDatadogApiRequest = async (
     path: string;
     body?: Record<string, unknown>;
     redactSecrets?: boolean;
+    timeoutMs?: number;
   },
   reason: string
 ) => {
+  const timeoutMs = request.timeoutMs ?? DATADOG_API_TIMEOUT_MS;
   return await runBrowserScript(
     windowId,
     tabId,
     `(() => (async () => {
+      const timeoutMs = ${JSON.stringify(timeoutMs)};
+      const shouldAbort = (error) => {
+        if (!error || typeof error !== 'object') return false;
+        const text = String(error.name || '').toLowerCase();
+        return text === 'aborterror' || text === 'timeouterror';
+      };
       const headers = { 'content-type': 'application/json' };
       const csrf =
         document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ||
@@ -392,11 +428,20 @@ const runDatadogApiRequest = async (
         if (value.length <= 8) return '***';
         return value.slice(0, 4) + '...' + value.slice(-4);
       };
+      const controller = new AbortController();
+      const timeoutHandle = setTimeout(() => {
+        try {
+          controller.abort(new Error('Datadog API request timed out'));
+        } catch {
+          controller.abort();
+        }
+      }, timeoutMs);
       try {
         const response = await fetch(${JSON.stringify(request.path)}, {
           method: ${JSON.stringify(request.method)},
           credentials: 'include',
           headers,
+          signal: controller.signal,
           ${request.body ? `body: JSON.stringify(${JSON.stringify(request.body)}),` : ''}
         });
         const text = await response.text();
@@ -426,7 +471,13 @@ const runDatadogApiRequest = async (
           textSnippet: ${Boolean(request.redactSecrets)} ? undefined : String(text || '').slice(0, 1200),
         };
       } catch (error) {
+        clearTimeout(timeoutHandle);
+        if (shouldAbort(error)) {
+          return { ok: false, status: 0, error: 'Datadog API request timed out' };
+        }
         return { ok: false, status: 0, error: String(error) };
+      } finally {
+        clearTimeout(timeoutHandle);
       }
     })())`,
     reason,
@@ -440,10 +491,9 @@ const redactDatadogSecret = (value: string | undefined): string | undefined => {
 };
 
 const summarizeDatadogKeys = (raw: unknown): Array<Record<string, unknown>> => {
-  const body = (typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}) as Record<
-    string,
-    unknown
-  >;
+  const body = (
+    typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  ) as Record<string, unknown>;
   const entries = Array.isArray(body.keys)
     ? (body.keys as unknown[])
     : Array.isArray(body.application_keys)
@@ -454,16 +504,20 @@ const summarizeDatadogKeys = (raw: unknown): Array<Record<string, unknown>> => {
 
   return entries
     .map(entry => {
-      const item = (typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {}) as Record<
-        string,
-        unknown
-      >;
-      const attributes = (typeof item.attributes === 'object' && item.attributes !== null
-        ? (item.attributes as Record<string, unknown>)
-        : {}) as Record<string, unknown>;
+      const item = (
+        typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : {}
+      ) as Record<string, unknown>;
+      const attributes = (
+        typeof item.attributes === 'object' && item.attributes !== null
+          ? (item.attributes as Record<string, unknown>)
+          : {}
+      ) as Record<string, unknown>;
       const key = parseString(item.key) || parseString(attributes.key);
       const name = parseString(item.name) || parseString(attributes.name);
-      const created = parseString(item.created) || parseString(item.created_at) || parseString(attributes.created);
+      const created =
+        parseString(item.created) ||
+        parseString(item.created_at) ||
+        parseString(attributes.created);
       const id = parseString(item.id) || parseString(attributes.id);
       const type = parseString(item.type) || parseString(attributes.type);
       return {
@@ -666,112 +720,168 @@ const run = async () => {
     const fromSec = nowSec - Math.max(input.fromSecondsAgo, input.toSecondsAgo + 60);
     const toSec = nowSec - input.toSecondsAgo;
     const queryPath = `/api/v1/query?from=${encodeURIComponent(String(fromSec))}&to=${encodeURIComponent(String(toSec))}&query=${encodeURIComponent(metricQuery)}`;
-    const metricQueryResult = await runDatadogApiRequest(
-      nav.windowId,
-      nav.tabId,
-      { method: 'GET', path: queryPath },
-      'Query Datadog metrics via browser-authenticated API request'
-    );
-    data.metricsApi = metricQueryResult;
-    const series = Array.isArray((metricQueryResult as any)?.body?.series)
-      ? ((metricQueryResult as any).body.series as any[])
-      : [];
-    const totalPoints = series.reduce((sum, entry) => {
-      const points = Array.isArray(entry?.pointlist) ? entry.pointlist.length : 0;
-      return sum + points;
-    }, 0);
-    data.metricsApiSummary = {
-      query: metricQuery,
-      from: fromSec,
-      to: toSec,
-      seriesCount: series.length,
-      totalPoints,
-    };
-    if (!(metricQueryResult as any)?.ok) {
-      throw new Error(
-        `Datadog metrics query failed with status ${String((metricQueryResult as any)?.status ?? 'unknown')}.`
+    if (needsDatadogApiAuth(pageState)) {
+      setNeedsUserAction(
+        data,
+        'Datadog API requests require an authenticated Datadog session.',
+        logs,
+        'query_metrics_api'
       );
+    } else {
+      const metricQueryResult = await runDatadogApiRequest(
+        nav.windowId,
+        nav.tabId,
+        { method: 'GET', path: queryPath },
+        'Query Datadog metrics via browser-authenticated API request'
+      );
+      data.metricsApi = metricQueryResult;
+      const series = Array.isArray((metricQueryResult as any)?.body?.series)
+        ? ((metricQueryResult as any).body.series as any[])
+        : [];
+      const totalPoints = series.reduce((sum, entry) => {
+        const points = Array.isArray(entry?.pointlist) ? entry.pointlist.length : 0;
+        return sum + points;
+      }, 0);
+      data.metricsApiSummary = {
+        query: metricQuery,
+        from: fromSec,
+        to: toSec,
+        seriesCount: series.length,
+        totalPoints,
+      };
+      if (!(metricQueryResult as any)?.ok) {
+        setNeedsUserAction(
+          data,
+          `Datadog metrics API request failed with status ${String((metricQueryResult as any)?.status ?? 'unknown')}.`,
+          logs,
+          'query_metrics_api'
+        );
+      } else {
+        logs.push(
+          `Queried metrics API successfully (${series.length} series, ${totalPoints} points).`
+        );
+      }
     }
-    logs.push(`Queried metrics API successfully (${series.length} series, ${totalPoints} points).`);
   }
 
   if (input.action === 'list_api_keys' || input.action === 'list_application_keys') {
-    const listPath = input.action === 'list_api_keys' ? '/api/v1/api_key' : '/api/v2/application_keys';
-    const listResult = await runDatadogApiRequest(
-      nav.windowId,
-      nav.tabId,
-      { method: 'GET', path: listPath, redactSecrets: true },
-      input.action === 'list_api_keys'
-        ? 'List Datadog API keys'
-        : 'List Datadog application keys'
-    );
-    const listBody = (listResult as Record<string, unknown> | null)?.body;
-    const summaries = summarizeDatadogKeys(listBody);
-    data.keyList = {
-      type: input.action,
-      ok: (listResult as any)?.ok === true,
-      status: (listResult as any)?.status,
-      count: summaries.length,
-      keys: summaries,
-    };
-    if ((listResult as any)?.ok) {
-      logs.push(`Listed ${String(summaries.length)} ${input.action === 'list_api_keys' ? 'API' : 'application'} keys.`);
-    } else {
-      data.needsUserAction = true;
-      data.reason = `${input.action === 'list_api_keys' ? 'API' : 'Application'} key list request failed; open key settings manually.`;
-      logs.push(
-        `Key list failed with status ${String((listResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`
+    const listPath =
+      input.action === 'list_api_keys' ? '/api/v1/api_key' : '/api/v2/application_keys';
+    if (needsDatadogApiAuth(pageState)) {
+      setNeedsUserAction(
+        data,
+        `Datadog ${input.action === 'list_api_keys' ? 'API' : 'application'} key list requires an authenticated Datadog session.`,
+        logs,
+        input.action
       );
+      data.keyList = {
+        type: input.action,
+        ok: false,
+        status: 'auth_required',
+        count: 0,
+        keys: [],
+      };
+    } else {
+      const listResult = await runDatadogApiRequest(
+        nav.windowId,
+        nav.tabId,
+        { method: 'GET', path: listPath, redactSecrets: true },
+        input.action === 'list_api_keys' ? 'List Datadog API keys' : 'List Datadog application keys'
+      );
+      const listBody = (listResult as Record<string, unknown> | null)?.body;
+      const summaries = summarizeDatadogKeys(listBody);
+      data.keyList = {
+        type: input.action,
+        ok: (listResult as any)?.ok === true,
+        status: (listResult as any)?.status,
+        count: summaries.length,
+        keys: summaries,
+      };
+      if ((listResult as any)?.ok) {
+        logs.push(
+          `Listed ${String(summaries.length)} ${input.action === 'list_api_keys' ? 'API' : 'application'} keys.`
+        );
+      } else {
+        logs.push(
+          `Key list failed with status ${String((listResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`
+        );
+        setNeedsUserAction(
+          data,
+          `${input.action === 'list_api_keys' ? 'API' : 'Application'} key list request failed; open key settings manually.`,
+          logs,
+          input.action
+        );
+      }
     }
   }
 
   if (input.action === 'create_monitor') {
     const monitorName = input.title || `Aglit Monitor ${Date.now()}`;
     const monitorQuery =
-      input.query ||
-      'avg(last_5m):sum:aglit.public_api.request.count{*}.as_count() > 0';
-    const monitorCreate = await runDatadogApiRequest(
-      nav.windowId,
-      nav.tabId,
-      {
-        method: 'POST',
-        path: '/api/v1/monitor',
-        body: {
-          type: 'query alert',
-          name: monitorName,
-          query: monitorQuery,
-          message: 'Created by Aglit Datadog workflow.',
-          options: {
-            thresholds: { critical: 1, warning: 2 },
-            notify_no_data: false,
-            no_data_timeframe: null,
-            include_tags: true,
-            require_full_window: true,
+      input.query || 'avg(last_5m):sum:aglit.public_api.request.count{*}.as_count() > 0';
+    if (needsDatadogApiAuth(pageState)) {
+      setNeedsUserAction(
+        data,
+        'Datadog monitor creation requires an authenticated Datadog session.',
+        logs,
+        'create_monitor'
+      );
+    } else {
+      const monitorCreate = await runDatadogApiRequest(
+        nav.windowId,
+        nav.tabId,
+        {
+          method: 'POST',
+          path: '/api/v1/monitor',
+          body: {
+            type: 'query alert',
+            name: monitorName,
+            query: monitorQuery,
+            message: 'Created by Aglit Datadog workflow.',
+            options: {
+              thresholds: { critical: 1, warning: 2 },
+              notify_no_data: false,
+              no_data_timeframe: null,
+              include_tags: true,
+              require_full_window: true,
+            },
           },
         },
-      },
-      'Create Datadog monitor via API request'
-    );
-    const monitorBody = (monitorCreate as Record<string, unknown> | null)?.body as
-      | Record<string, unknown>
-      | undefined;
-    const monitorId =
-      parseStringOrNumber(monitorBody?.id) || parseStringOrNumber((monitorBody?.options as Record<string, unknown> | undefined)?.id);
-    data.monitorCreate = monitorCreate;
-    if ((monitorCreate as any)?.ok && monitorId) {
-      createdMonitorUrl = `${baseUrl}/monitors/${monitorId}`;
-      const monitorNav = await navigateTo(createdMonitorUrl, { ...input, windowId: nav.windowId }, `Open created monitor ${monitorId}`);
-      nav = monitorNav;
-      data.actionUrl = nav.url || createdMonitorUrl;
-      logs.push(`Monitor created via API and opened: ${data.actionUrl}`);
-    } else if ((monitorCreate as any)?.ok) {
-      logs.push('Monitor create API returned no monitor id; leaving monitor list open.');
-      data.needsUserAction = true;
-      data.reason = 'Monitor created, but direct monitor URL was unavailable.';
-    } else {
-      throw new Error(
-        `Datadog monitor create failed with status ${String((monitorCreate as any)?.status ?? 'unknown')}.`
+        'Create Datadog monitor via API request'
       );
+      const monitorBody = (monitorCreate as Record<string, unknown> | null)?.body as
+        | Record<string, unknown>
+        | undefined;
+      const monitorId =
+        parseStringOrNumber(monitorBody?.id) ||
+        parseStringOrNumber((monitorBody?.options as Record<string, unknown> | undefined)?.id);
+      data.monitorCreate = monitorCreate;
+      if ((monitorCreate as any)?.ok && monitorId) {
+        createdMonitorUrl = `${baseUrl}/monitors/${monitorId}`;
+        const monitorNav = await navigateTo(
+          createdMonitorUrl,
+          { ...input, windowId: nav.windowId },
+          `Open created monitor ${monitorId}`
+        );
+        nav = monitorNav;
+        data.actionUrl = nav.url || createdMonitorUrl;
+        logs.push(`Monitor created via API and opened: ${data.actionUrl}`);
+      } else if ((monitorCreate as any)?.ok) {
+        logs.push('Monitor create API returned no monitor id; leaving monitor list open.');
+        setNeedsUserAction(
+          data,
+          'Monitor created, but direct monitor URL was unavailable.',
+          logs,
+          'create_monitor'
+        );
+      } else {
+        setNeedsUserAction(
+          data,
+          `Datadog monitor create failed with status ${String((monitorCreate as any)?.status ?? 'unknown')}.`,
+          logs,
+          'create_monitor'
+        );
+      }
     }
   }
 
@@ -793,83 +903,112 @@ const run = async () => {
       recommendedWidgets: dashboardWidgets,
     };
 
-    const dashboardApiCreate = await runDatadogApiRequest(
-      nav.windowId,
-      nav.tabId,
-      {
-        method: 'POST',
-        path: '/api/v1/dashboard',
-        body: {
-          title: dashboardTitle,
-          description: dashboardDescription,
-          layout_type: 'ordered',
-          is_read_only: false,
-          notify_list: [],
-          template_variables: [],
-          widgets: [
-            {
-              definition: {
-                type: 'timeseries',
-                title: 'Provider Error Rate (%)',
-                show_legend: true,
-                requests: [{ q: PROVIDER_ERROR_RATE_QUERY, display_type: 'line' }],
-              },
-            },
-            {
-              definition: {
-                type: 'timeseries',
-                title: 'Create Chat Count',
-                show_legend: true,
-                requests: [{ q: CREATE_CHAT_COUNT_QUERY, display_type: 'line' }],
-              },
-            },
-            {
-              definition: {
-                type: 'timeseries',
-                title: 'Create Chat Error Rate (%)',
-                show_legend: true,
-                requests: [{ q: CREATE_CHAT_ERROR_RATE_QUERY, display_type: 'line' }],
-              },
-            },
-          ],
-        },
-      },
-      'Create Datadog dashboard via browser-authenticated API request'
-    );
-    data.dashboardApiCreate = dashboardApiCreate;
-    const dashboardApiBody = (dashboardApiCreate as Record<string, unknown> | null)?.body as
-      | Record<string, unknown>
-      | undefined;
-    const dashboardUrlRaw =
-      parseString(dashboardApiBody?.url) ||
-      parseString((dashboardApiBody?.dashboard as Record<string, unknown> | undefined)?.url);
-    const dashboardIdRaw =
-      parseString(dashboardApiBody?.id) ||
-      parseString((dashboardApiBody?.dashboard as Record<string, unknown> | undefined)?.id);
-    if ((dashboardApiCreate as any)?.ok) {
-      const dashboardPath = dashboardUrlRaw || (dashboardIdRaw ? `/dashboard/${dashboardIdRaw}` : undefined);
-      createdDashboardUrl = dashboardPath
-        ? dashboardPath.startsWith('http')
-          ? dashboardPath
-          : `${baseUrl}${dashboardPath.startsWith('/') ? '' : '/'}${dashboardPath}`
-        : undefined;
-      if (createdDashboardUrl) {
-        data.actionUrl = createdDashboardUrl;
-        logs.push(`Dashboard created via API: ${createdDashboardUrl}`);
-        await navigateTo(createdDashboardUrl, { ...input, windowId: nav.windowId }, 'Open created dashboard');
-      } else {
-        logs.push('Dashboard API create succeeded but response did not include a dashboard URL.');
-      }
-    } else {
-      logs.push(
-        `Dashboard API create failed with status ${String((dashboardApiCreate as any)?.status ?? 'unknown')}.`
+    if (needsDatadogApiAuth(pageState)) {
+      setNeedsUserAction(
+        data,
+        `Datadog ${input.action === 'create_error_rate_dashboard_api' ? 'dashboard API create' : 'dashboard creation'} requires an authenticated Datadog session.`,
+        logs,
+        input.action
       );
-    }
+      if (input.action === 'create_error_rate_dashboard_api') {
+        data.dashboardApiCreate = {
+          ok: false,
+          status: 'auth_required',
+          body: null,
+        };
+      }
+      // If auth is required, do not attempt the API/UI create path.
+    } else {
+      const dashboardApiCreate = await runDatadogApiRequest(
+        nav.windowId,
+        nav.tabId,
+        {
+          method: 'POST',
+          path: '/api/v1/dashboard',
+          body: {
+            title: dashboardTitle,
+            description: dashboardDescription,
+            layout_type: 'ordered',
+            is_read_only: false,
+            notify_list: [],
+            template_variables: [],
+            widgets: [
+              {
+                definition: {
+                  type: 'timeseries',
+                  title: 'Provider Error Rate (%)',
+                  show_legend: true,
+                  requests: [{ q: PROVIDER_ERROR_RATE_QUERY, display_type: 'line' }],
+                },
+              },
+              {
+                definition: {
+                  type: 'timeseries',
+                  title: 'Create Chat Count',
+                  show_legend: true,
+                  requests: [{ q: CREATE_CHAT_COUNT_QUERY, display_type: 'line' }],
+                },
+              },
+              {
+                definition: {
+                  type: 'timeseries',
+                  title: 'Create Chat Error Rate (%)',
+                  show_legend: true,
+                  requests: [{ q: CREATE_CHAT_ERROR_RATE_QUERY, display_type: 'line' }],
+                },
+              },
+            ],
+          },
+        },
+        'Create Datadog dashboard via browser-authenticated API request'
+      );
+      data.dashboardApiCreate = dashboardApiCreate;
+      const dashboardApiBody = (dashboardApiCreate as Record<string, unknown> | null)?.body as
+        | Record<string, unknown>
+        | undefined;
+      const dashboardUrlRaw =
+        parseString(dashboardApiBody?.url) ||
+        parseString((dashboardApiBody?.dashboard as Record<string, unknown> | undefined)?.url);
+      const dashboardIdRaw =
+        parseString(dashboardApiBody?.id) ||
+        parseString((dashboardApiBody?.dashboard as Record<string, unknown> | undefined)?.id);
+      if ((dashboardApiCreate as any)?.ok) {
+        const dashboardPath =
+          dashboardUrlRaw || (dashboardIdRaw ? `/dashboard/${dashboardIdRaw}` : undefined);
+        createdDashboardUrl = dashboardPath
+          ? dashboardPath.startsWith('http')
+            ? dashboardPath
+            : `${baseUrl}${dashboardPath.startsWith('/') ? '' : '/'}${dashboardPath}`
+          : undefined;
+        if (createdDashboardUrl) {
+          data.actionUrl = createdDashboardUrl;
+          logs.push(`Dashboard created via API: ${createdDashboardUrl}`);
+          await navigateTo(
+            createdDashboardUrl,
+            { ...input, windowId: nav.windowId },
+            'Open created dashboard'
+          );
+        } else {
+          logs.push('Dashboard API create succeeded but response did not include a dashboard URL.');
+        }
+      } else {
+        logs.push(
+          `Dashboard API create failed with status ${String((dashboardApiCreate as any)?.status ?? 'unknown')}.`
+        );
+        setNeedsUserAction(
+          data,
+          `Datadog dashboard API create failed with status ${String((dashboardApiCreate as any)?.status ?? 'unknown')}.`,
+          logs,
+          'create_error_rate_dashboard_api'
+        );
+      }
 
-    if (input.action === 'create_error_rate_dashboard_api') {
-      if (!createdDashboardUrl) {
-        throw new Error(
-          `Datadog dashboard API create failed (status ${String((dashboardApiCreate as any)?.status ?? 'unknown')}).`
+      if (input.action === 'create_error_rate_dashboard_api' && !createdDashboardUrl) {
+        setNeedsUserAction(
+          data,
+          `Datadog dashboard API create failed (status ${String((dashboardApiCreate as any)?.status ?? 'unknown')}).`,
+          logs,
+          'create_error_rate_dashboard_api'
         );
       }
     }
@@ -880,449 +1019,69 @@ const run = async () => {
     const keyName =
       (isApiKey ? input.apiKeyName : input.applicationKeyName) ||
       `aglit-${isApiKey ? 'api' : 'app'}-key-${Date.now()}`;
-    const keyRequest = isApiKey
-      ? { method: 'POST', path: '/api/v1/api_key', body: { name: keyName }, redactSecrets: true }
-      : {
-          method: 'POST',
-          path: '/api/v2/application_keys',
-          body: {
-            data: {
-              type: 'application_keys',
-              attributes: {
-                name: keyName,
-                scopes: input.keyScopes,
+    if (needsDatadogApiAuth(pageState)) {
+      setNeedsUserAction(
+        data,
+        `Datadog ${isApiKey ? 'API' : 'application'} key creation requires an authenticated Datadog session.`,
+        logs,
+        `create_${isApiKey ? 'api' : 'application'}_key`
+      );
+      data.keyMetadata = {
+        keyType: isApiKey ? 'api' : 'application',
+        keyName,
+        scopes: isApiKey ? undefined : input.keyScopes,
+      };
+      data.keyCreate = {
+        ok: false,
+        status: 'auth_required',
+      };
+    } else {
+      const keyRequest = isApiKey
+        ? { method: 'POST', path: '/api/v1/api_key', body: { name: keyName }, redactSecrets: true }
+        : {
+            method: 'POST',
+            path: '/api/v2/application_keys',
+            body: {
+              data: {
+                type: 'application_keys',
+                attributes: {
+                  name: keyName,
+                  scopes: input.keyScopes,
+                },
               },
             },
-          },
-          redactSecrets: true,
-        };
-
-    const keyCreateResult = await runDatadogApiRequest(
-      nav.windowId,
-      nav.tabId,
-      keyRequest,
-      isApiKey
-        ? 'Create Datadog API key via browser-authenticated API request'
-        : 'Create Datadog application key via browser-authenticated API request'
-    );
-    data.keyCreate = keyCreateResult;
-    data.keyMetadata = {
-      keyType: isApiKey ? 'api' : 'application',
-      keyName,
-      scopes: isApiKey ? undefined : input.keyScopes,
-      keyPreview: (keyCreateResult as any)?.secretPreview || null,
-    };
-
-    if ((keyCreateResult as any)?.ok) {
-      logs.push(`Created Datadog ${isApiKey ? 'API' : 'application'} key (value redacted).`);
-    } else {
-      logs.push(
-        `Key creation API failed with status ${String((keyCreateResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`
-      );
-      data.needsUserAction = true;
-      data.reason = `${isApiKey ? 'API' : 'Application'} key creation API call failed; finish in settings UI.`;
-    }
-  }
-
-  if (input.action === 'create_error_rate_dashboard' && !createdDashboardUrl) {
-    const dashboardTitle = input.title || 'Aglit: Provider Error Rate vs Create Chat';
-    const dashboardDescription =
-      'Tracks provider error rate, create-chat volume, and create-chat error rate for Aglit APIs.';
-    const dashboardWidgets = [
-      { title: 'Provider Error Rate (%)', query: PROVIDER_ERROR_RATE_QUERY },
-      { title: 'Create Chat Count', query: CREATE_CHAT_COUNT_QUERY },
-      { title: 'Create Chat Error Rate (%)', query: CREATE_CHAT_ERROR_RATE_QUERY },
-    ];
-    data.dashboardDraft = {
-      title: dashboardTitle,
-      description: dashboardDescription,
-      recommendedWidgets: dashboardWidgets,
-    };
-
-    const dashboardApiCreate = await runBrowserScript(
-      nav.windowId,
-      nav.tabId,
-      `(() => (async () => {
-        const payload = {
-          title: ${JSON.stringify(dashboardTitle)},
-          description: ${JSON.stringify(dashboardDescription)},
-          layout_type: 'ordered',
-          is_read_only: false,
-          notify_list: [],
-          template_variables: [],
-          widgets: [
-            { definition: { type: 'timeseries', title: ${JSON.stringify('Provider Error Rate (%)')}, show_legend: true, requests: [{ q: ${JSON.stringify(PROVIDER_ERROR_RATE_QUERY)}, display_type: 'line' }] } },
-            { definition: { type: 'timeseries', title: ${JSON.stringify('Create Chat Count')}, show_legend: true, requests: [{ q: ${JSON.stringify(CREATE_CHAT_COUNT_QUERY)}, display_type: 'line' }] } },
-            { definition: { type: 'timeseries', title: ${JSON.stringify('Create Chat Error Rate (%)')}, show_legend: true, requests: [{ q: ${JSON.stringify(CREATE_CHAT_ERROR_RATE_QUERY)}, display_type: 'line' }] } },
-          ],
-        };
-        try {
-          const response = await fetch('/api/v1/dashboard', {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const text = await response.text();
-          let parsed = null;
-          try { parsed = JSON.parse(text); } catch {}
-          const dashboardUrlRaw =
-            typeof parsed?.url === 'string'
-              ? parsed.url
-              : typeof parsed?.dashboard?.url === 'string'
-                ? parsed.dashboard.url
-                : null;
-          const dashboardIdRaw =
-            typeof parsed?.id === 'string'
-              ? parsed.id
-              : typeof parsed?.dashboard?.id === 'string'
-                ? parsed.dashboard.id
-                : null;
-          const dashboardUrl =
-            typeof dashboardUrlRaw === 'string' && dashboardUrlRaw.length > 0
-              ? dashboardUrlRaw
-              : dashboardIdRaw
-                ? '/dashboard/' + encodeURIComponent(String(dashboardIdRaw))
-                : null;
-          if (dashboardUrl) {
-            try {
-              const absoluteUrl = dashboardUrl.startsWith('http')
-                ? dashboardUrl
-                : String(location.origin || '') + (dashboardUrl.startsWith('/') ? '' : '/') + dashboardUrl;
-              location.assign(absoluteUrl);
-            } catch {}
-          }
-          return {
-            ok: response.ok,
-            status: response.status,
-            dashboardUrl,
-            dashboardId: dashboardIdRaw,
-            responseSnippet: String(text || '').slice(0, 1200),
+            redactSecrets: true,
           };
-        } catch (error) {
-          return { ok: false, status: 0, error: String(error) };
-        }
-      })())`,
-      'Create Datadog dashboard with widgets via API',
-      30_000
-    );
-    data.dashboardApiCreate = dashboardApiCreate;
-    await sleep(3500);
-    const apiCreateState = await runBrowserScript(
-      nav.windowId,
-      nav.tabId,
-      `(() => ({ href: String(location.href || ''), title: String(document.title || '') }))()`,
-      'Read Datadog URL after API create attempt',
-      12_000
-    );
-    data.dashboardApiCreateState = apiCreateState;
-    const apiHref = parseString((apiCreateState as Record<string, unknown> | null)?.href);
-    if (
-      apiHref &&
-      apiHref.includes('/dashboard/') &&
-      !apiHref.includes('/dashboard/lists') &&
-      !apiHref.includes('/dashboard/new')
-    ) {
-      createdDashboardUrl = apiHref;
-      data.actionUrl = createdDashboardUrl;
-      logs.push(`Dashboard created via Datadog API and opened: ${createdDashboardUrl}`);
-    }
 
-    if (!createdDashboardUrl) {
-      const createEntryResult = await runBrowserScript(
-      nav.windowId,
-      nav.tabId,
-      `(() => {
-        const findCreateButton = () =>
-          Array.from(
-            document.querySelectorAll('button, [role="button"], a[role="button"], a')
-          )
-            .filter(node => {
-              const text = String(node.textContent || '').trim().toLowerCase();
-              if (!(text === 'new dashboard' || text.includes('new dashboard'))) return false;
-              const rect = node.getBoundingClientRect();
-              const style = window.getComputedStyle(node);
-              return (
-                rect.width > 8 &&
-                rect.height > 8 &&
-                style.visibility !== 'hidden' &&
-                style.display !== 'none'
-              );
-            })
-            .sort((a, b) => {
-              const ar = a.getBoundingClientRect();
-              const br = b.getBoundingClientRect();
-              // Prefer controls in the main viewport area over nav/sidebar duplicates.
-              const aScore = ar.width * ar.height - ar.left;
-              const bScore = br.width * br.height - br.left;
-              return bScore - aScore;
-            })[0];
-
-        const beforeHref = String(location.href || '');
-        return new Promise(resolve => {
-          const deadline = Date.now() + 15000;
-          const attempt = () => {
-            const button = findCreateButton();
-            if (button && typeof button.click === 'function') {
-              button.click();
-              resolve({
-                clicked: true,
-                buttonText: String(button.textContent || '').trim(),
-                beforeHref,
-                afterHref: String(location.href || ''),
-              });
-              return;
-            }
-            if (Date.now() >= deadline) {
-              const samples = Array.from(
-                document.querySelectorAll('button, [role="button"], a[role="button"], a')
-              )
-                .map(node => String(node.textContent || '').trim())
-                .filter(Boolean)
-                .slice(0, 80);
-              resolve({
-                clicked: false,
-                reason: 'new_dashboard_button_not_found',
-                beforeHref,
-                afterHref: String(location.href || ''),
-                sampledControls: samples,
-              });
-              return;
-            }
-            setTimeout(attempt, 500);
-          };
-          attempt();
-        });
-      })()`,
-      'Open Datadog new dashboard flow',
-      30_000
-    );
-      await sleep(3000);
-      const createEntryState = await runBrowserScript(
-      nav.windowId,
-      nav.tabId,
-      `(() => ({ href: String(location.href || ''), title: String(document.title || '') }))()`,
-      'Capture Datadog dashboard builder entry state',
-      15_000
-    );
-      let createEntryStateFinal = createEntryState;
-      if (
-      String((createEntryState as Record<string, unknown> | null)?.href || '').includes(
-        '/dashboard/lists'
-      )
-    ) {
-        const createButtonCoords = await runBrowserScript(
+      const keyCreateResult = await runDatadogApiRequest(
         nav.windowId,
         nav.tabId,
-        `(() => {
-          const button = Array.from(
-            document.querySelectorAll('button, [role="button"], a[role="button"], a')
-          )
-            .filter(node => {
-              const text = String(node.textContent || '').trim().toLowerCase();
-              if (!(text === 'new dashboard' || text.includes('new dashboard'))) return false;
-              const rect = node.getBoundingClientRect();
-              const style = window.getComputedStyle(node);
-              return (
-                rect.width > 8 &&
-                rect.height > 8 &&
-                style.visibility !== 'hidden' &&
-                style.display !== 'none'
-              );
-            })
-            .sort((a, b) => {
-              const ar = a.getBoundingClientRect();
-              const br = b.getBoundingClientRect();
-              const aScore = ar.width * ar.height - ar.left;
-              const bScore = br.width * br.height - br.left;
-              return bScore - aScore;
-            })[0];
-          if (!button) return { found: false };
-          const r = button.getBoundingClientRect();
-          return {
-            found: true,
-            x: Math.round(r.left + r.width / 2),
-            y: Math.round(r.top + r.height / 2),
-            text: String(button.textContent || '').trim(),
-          };
-        })()`,
-        'Locate New Dashboard button coordinates',
-        15_000
+        keyRequest,
+        isApiKey
+          ? 'Create Datadog API key via browser-authenticated API request'
+          : 'Create Datadog application key via browser-authenticated API request'
       );
-        if (createButtonCoords?.found && createButtonCoords?.x && createButtonCoords?.y) {
-          await runTool({
-          toolName: 'p1_browser',
-          args: {
-            action: 'click',
-            windowId: nav.windowId,
-            x: Number(createButtonCoords.x),
-            y: Number(createButtonCoords.y),
-            clickType: 'left',
-          },
-          reason: 'Click New Dashboard button by coordinates',
-        });
-          await sleep(3000);
-          createEntryStateFinal = await runBrowserScript(
-          nav.windowId,
-          nav.tabId,
-          `(() => ({ href: String(location.href || ''), title: String(document.title || '') }))()`,
-          'Capture Datadog state after coordinate click',
-          15_000
-        );
-        }
-      }
-      data.dashboardCreateEntry = {
-        click: createEntryResult,
-        state: createEntryStateFinal,
+      data.keyCreate = keyCreateResult;
+      data.keyMetadata = {
+        keyType: isApiKey ? 'api' : 'application',
+        keyName,
+        scopes: isApiKey ? undefined : input.keyScopes,
+        keyPreview: (keyCreateResult as any)?.secretPreview || null,
       };
-      const createdHrefFromEntry = parseString(
-        ((createEntryStateFinal as Record<string, unknown> | null)?.href as unknown) ?? ''
-      );
-      if (
-        createdHrefFromEntry &&
-        createdHrefFromEntry.includes('/dashboard/') &&
-        !createdHrefFromEntry.includes('/dashboard/lists') &&
-        !createdHrefFromEntry.includes('/dashboard/new')
-      ) {
-        createdDashboardUrl = createdHrefFromEntry;
-        data.actionUrl = createdDashboardUrl;
-        logs.push(`Entered dashboard URL: ${createdDashboardUrl}`);
-      }
 
-      const dashboardPrefill = await runBrowserScript(
-        nav.windowId,
-        nav.tabId,
-        `(() => {
-        const title = ${JSON.stringify('Aglit: Provider Error Rate vs Create Chat')};
-        const selectedTitle = ${JSON.stringify(dashboardTitle)};
-        const selectors = [
-          'input[name="title"]',
-          'input[id*="title"]',
-          'input[placeholder*="Title"]',
-          'input[aria-label*="Title"]',
-          'textarea[name="title"]',
-          'textarea[id*="title"]',
-          'textarea[aria-label*="Title"]'
-        ];
-        const field = selectors
-          .map(selector => document.querySelector(selector))
-          .find(node => node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement);
-        if (field) {
-          field.focus();
-          field.value = selectedTitle || title;
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-          field.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        return {
-          titleApplied: Boolean(field),
-          title: selectedTitle || title,
-          href: String(location.href || '')
-        };
-        })()`,
-        'Prepare dashboard title',
-        20_000
-      );
-      data.dashboardDraft = {
-        title: dashboardTitle,
-        description: dashboardDescription,
-        recommendedWidgets: dashboardWidgets,
-      };
-      data.dashboardPrefill = dashboardPrefill;
-      logs.push('Prepared dashboard draft with provider-error and create-chat metrics.');
-
-      const dashboardSaveClick = await runBrowserScript(
-        nav.windowId,
-        nav.tabId,
-        `(() => {
-        const beforeHref = String(location.href || '');
-        const candidates = Array.from(
-          document.querySelectorAll('button, [role="button"], a[role="button"], input[type="submit"]')
-        );
-        const target = candidates.find(node => {
-          const text =
-            (node instanceof HTMLInputElement ? node.value : node.textContent || '').toLowerCase();
-          const aria = String(node.getAttribute('aria-label') || '').toLowerCase();
-          const dataAction = String(node.getAttribute('data-dd-action-name') || '').toLowerCase();
-          const dataTestId = String(node.getAttribute('data-testid') || '').toLowerCase();
-          const rect = node.getBoundingClientRect();
-          const style = window.getComputedStyle(node);
-          const isVisible =
-            rect.width > 8 &&
-            rect.height > 8 &&
-            style.visibility !== 'hidden' &&
-            style.display !== 'none';
-          return (
-            isVisible &&
-            (text.includes('save') ||
-              text.includes('publish') ||
-              text.includes('create dashboard') ||
-              text.includes('create') ||
-              aria.includes('save') ||
-              aria.includes('publish') ||
-              dataAction.includes('save') ||
-              dataAction.includes('publish') ||
-              dataTestId.includes('save') ||
-              dataTestId.includes('publish'))
-          );
-        });
-        if (!target) return { clicked: false, reason: 'save_button_not_found', beforeHref };
-        if (target && typeof target.click === 'function') target.click();
-        return {
-          clicked: true,
-          label: (target instanceof HTMLInputElement ? target.value : target.textContent || ''),
-          beforeHref
-        };
-        })()`,
-        'Click Save/Publish Datadog dashboard',
-        12_000
-      );
-      await sleep(4000);
-      const dashboardSaveState = await runBrowserScript(
-        nav.windowId,
-        nav.tabId,
-        `(() => ({ href: String(location.href || ''), title: String(document.title || '') }))()`,
-        'Read Datadog dashboard URL after save click',
-        12_000
-      );
-      const beforeHref = parseString(
-        (dashboardSaveClick as Record<string, unknown> | null)?.beforeHref
-      );
-      const afterHref = parseString((dashboardSaveState as Record<string, unknown> | null)?.href);
-      const movedToDashboard = Boolean(
-        beforeHref &&
-          afterHref &&
-          afterHref !== beforeHref &&
-          !afterHref.includes('/dashboard/lists') &&
-          afterHref.includes('/dashboard/')
-      );
-      const dashboardSaveAttempt = {
-        click: dashboardSaveClick,
-        state: dashboardSaveState,
-        moved: movedToDashboard,
-        createdDashboardUrl: movedToDashboard ? afterHref : null,
-      };
-      data.dashboardSaveAttempt = dashboardSaveAttempt;
-      if (dashboardSaveAttempt?.createdDashboardUrl) {
-        createdDashboardUrl = String(dashboardSaveAttempt.createdDashboardUrl);
-        data.actionUrl = createdDashboardUrl;
-        logs.push(`Dashboard saved: ${createdDashboardUrl}`);
+      if ((keyCreateResult as any)?.ok) {
+        logs.push(`Created Datadog ${isApiKey ? 'API' : 'application'} key (value redacted).`);
       } else {
-        logs.push('Dashboard save not confirmed (likely auth/UI variant).');
-        const saveReason = parseString(
-          ((dashboardSaveAttempt.click as Record<string, unknown> | null)?.reason as unknown) ??
-            ''
+        logs.push(
+          `Key creation API failed with status ${String((keyCreateResult as any)?.status ?? 'unknown')}; opened settings page for manual completion.`
         );
-        const stateHref = parseString(
-          ((dashboardSaveAttempt.state as Record<string, unknown> | null)?.href as unknown) ?? ''
+        setNeedsUserAction(
+          data,
+          `${isApiKey ? 'API' : 'Application'} key creation API call failed; finish in settings UI.`,
+          logs,
+          `create_${isApiKey ? 'api' : 'application'}_key`
         );
-        if (!createdDashboardUrl) {
-          throw new Error(
-            `Datadog dashboard was not created (save not confirmed${saveReason ? `: ${saveReason}` : ''}). Current URL: ${stateHref || nav.url || targetUrl}`
-          );
-        }
       }
-    } else {
-      logs.push('Skipped UI-only dashboard draft flow because API creation succeeded.');
     }
   }
 
