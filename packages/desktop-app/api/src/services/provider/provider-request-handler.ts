@@ -2019,16 +2019,27 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             metricTags.push(`tool:${toolNameCandidate}`);
           }
 
+          const metrics = [
+            {
+              metric: metricName,
+              type: 'count' as const,
+              value: 1,
+              tags: metricTags,
+            },
+          ];
+
+          if (eventType !== 'tool_error') {
+            metrics.push({
+              metric: 'aglit.desktop_api.request.provider_error',
+              type: 'count' as const,
+              value: 1,
+              tags: metricTags,
+            });
+          }
+
           void telemetryProxy.send({
             source: 'desktop-api',
-            metrics: [
-              {
-                metric: metricName,
-                type: 'count',
-                value: 1,
-                tags: metricTags,
-              },
-            ],
+            metrics,
             logs: [
               {
                 message: providerLog.message,
