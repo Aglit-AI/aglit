@@ -1058,10 +1058,6 @@ const normalizeVisibleScenarios = (scenarios?: AgentScenario[] | null): AgentSce
     if (!id || !name || seen.has(id)) {
       return;
     }
-    const isVisible = (entry as any).isVisibleInDropdown !== false;
-    if (!isVisible) {
-      return;
-    }
     seen.add(id);
     normalized.push({
       ...(entry as any),
@@ -9809,10 +9805,6 @@ true;
         }
       }
       if (scenarioOptions.length === 0) {
-        if (pickerOptions?.forcePicker) {
-          setScenarioPickerTarget({ agent: { ...agent, scenarios: [] }, mode });
-          return;
-        }
         openAgentChat(agent, mode);
         return;
       }
@@ -11290,9 +11282,7 @@ true;
                             <View style={styles.agentWideCardWrapper}>
                               {pageAgents.map(agent => {
                                 const scenarioOptions = getScenarioDropdownOptions(agent);
-                                const shouldShowScenarioCaret =
-                                  scenarioOptions.length > 0 ||
-                                  parseCompositeAgentId(agent.id).agentId === ROOT_AGENT_ID;
+                                const shouldShowScenarioCaret = scenarioOptions.length > 0;
                                 return (
                                   <View
                                     key={agent.id}

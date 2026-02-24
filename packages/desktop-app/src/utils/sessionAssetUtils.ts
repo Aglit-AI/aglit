@@ -405,6 +405,10 @@ export const resolveSessionAssetSrc = (
       continue;
     }
 
+    if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
+      return trimmed;
+    }
+
     let resolved: string;
     if (/^https?:\/\//i.test(trimmed)) {
       resolved = rewriteForBrowserCsp(trimmed);

@@ -9,8 +9,6 @@ describe('ScenarioLaunchButton', () => {
     id: 'scenario-1',
     name: 'Walkthrough',
     toolId: 'custom:demo',
-    entryPoint: 'main.ts',
-    isVisibleInDropdown: true,
   };
 
   it('runs the default action when main button is clicked', () => {

@@ -561,7 +561,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     (key: string) => {
       const normalized = key.toLowerCase();
       if (['control', 'command', 'option', 'alt', 'shift', 'fn'].includes(normalized)) {
-        setPendingModifier(normalized === 'alt' ? 'option' : normalized);
+        setPendingModifier(normalized);
         return;
       }
 
@@ -586,7 +586,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     let next = value;
     if (pendingModifier === 'control') {
       next = value.length === 1 ? toTerminalControlChar(value) : value;
-    } else if (pendingModifier === 'option') {
+    } else if (pendingModifier === 'option' || pendingModifier === 'alt') {
       next = `\u001b${value}`;
     } else if (pendingModifier === 'shift') {
       next = value.toUpperCase();
@@ -600,6 +600,15 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     const platform: 'mac' | 'windows' = isMacClient() ? 'mac' : 'windows';
     return terminalModifierKeyRows(platform);
   }, []);
+  const modifierPanelKeys = useMemo(() => panelKeys.filter(item => item.key !== 'escape'), [panelKeys]);
+  const pendingModifierLabel = useMemo(() => {
+    if (!pendingModifier) return null;
+    return panelKeys.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
+  }, [panelKeys, pendingModifier]);
+  const sendPreviewLabel = useMemo(() => {
+    if (!pendingModifierLabel) return 'Send';
+    return `Send ${pendingModifierLabel}+${typeInput || '...'}`;
+  }, [pendingModifierLabel, typeInput]);
   const headerRightContent =
     !isPreview && isInteractive ? (
       <div className="relative">
@@ -612,7 +621,29 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
         </button>
         {showTypePanel ? (
           <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+            <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
+              <button
+                onClick={() => handleTerminalPanelKey('escape')}
+                className="rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+              >
+                Esc
+              </button>
+              {TERMINAL_FUNCTION_KEYS.map(fnKey => (
+                <button
+                  key={fnKey}
+                  onClick={() => handleTerminalPanelKey(fnKey)}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                >
+                  {fnKey}
+                </button>
+              ))}
+            </div>
             <div className="flex gap-2">
+              {pendingModifierLabel ? (
+                <span className="inline-flex items-center rounded border border-sky-500/60 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100">
+                  {pendingModifierLabel}+
+                </span>
+              ) : null}
               <input
                 value={typeInput}
                 onChange={e => setTypeInput(e.target.value)}
@@ -622,18 +653,18 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                     handleTypeSubmit();
                   }
                 }}
-                placeholder={pendingModifier ? `${pendingModifier}+...` : 'Type terminal input'}
+                placeholder={pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type terminal input'}
                 className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
               />
               <button
                 onClick={handleTypeSubmit}
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
               >
-                Send
+                {sendPreviewLabel}
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1">
-              {panelKeys.map(item => (
+            <div className="mt-2 grid grid-cols-6 gap-1">
+              {modifierPanelKeys.map(item => (
                 <button
                   key={item.key}
                   onClick={() => handleTerminalPanelKey(item.key)}
@@ -645,15 +676,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                   title={item.key}
                 >
                   {item.label}
-                </button>
-              ))}
-              {TERMINAL_FUNCTION_KEYS.map(fnKey => (
-                <button
-                  key={fnKey}
-                  onClick={() => handleTerminalPanelKey(fnKey)}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
-                >
-                  {fnKey}
                 </button>
               ))}
               <button

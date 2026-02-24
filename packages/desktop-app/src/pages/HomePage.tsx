@@ -14,6 +14,7 @@ import type { ApiAgent } from '@/types/api';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+import { runAgentScenario } from '@/utils/scenarios';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -112,6 +113,11 @@ const AgentCard = memo(function AgentCard({
           icon={<MessageSquare size={14} />}
           scenarios={scenarios}
           onLaunchDefault={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
+          onLaunchScenario={
+            onLaunchScenario
+              ? scenario => onLaunchScenario(agent.id, scenario, launchOptions, 'text')
+              : undefined
+          }
           singleButtonClassName="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
           containerClassName="w-full"
           buttonClassName="inline-flex w-full items-center justify-center gap-2 rounded-l-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
@@ -551,6 +557,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionModel(preferredModelRef.current);
       }
 
+      const scenarioSessionId = `scenario-${Date.now().toString(36)}-${Math.random()
+        .toString(36)
+        .slice(2, 8)}`;
+
       setPendingScenarioLaunch({
         scenario,
         agentId,
@@ -559,7 +569,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       });
       if (mode === 'voice') {
         const selectedAgent = agents.find(a => a.id === agentId);
-        enableWindowedOverlay(agentId, null, 'voice', {
+        enableWindowedOverlay(agentId, scenarioSessionId, 'voice', {
           agentName: selectedAgent?.name,
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
@@ -568,7 +578,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         });
       } else {
         const selectedAgent = agents.find(a => a.id === agentId);
-        enableWindowedOverlay(agentId, null, 'text', {
+        enableWindowedOverlay(agentId, scenarioSessionId, 'text', {
           agentName: selectedAgent?.name,
           introductionPhrases: selectedAgent?.introductionPhrases,
           examplePhraseTagFilter: sessionExampleTagFilter,
@@ -583,6 +593,17 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setSessionInitialMessage(`Run the "${scenario.name}" scenario`);
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
+
+      try {
+        await runAgentScenario({
+          scenario,
+          agentId,
+          sessionId: scenarioSessionId,
+          context: sessionContext,
+        });
+      } catch (error) {
+        console.error('❌ [HomePage] Failed to launch scenario tool:', error);
+      }
     },
     [
       agents,

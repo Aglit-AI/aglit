@@ -214,6 +214,9 @@ const navigateTo = async (
       ...(input.windowId ? { windowId: input.windowId } : {}),
       ...(input.browserType ? { browserType: input.browserType } : {}),
       ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+      openInBackground: true,
+      background: true,
+      active: false,
     },
     reason,
   });
@@ -603,6 +606,26 @@ const ACTION_REASONS: Record<string, string> = {
   view_incidents: 'View Datadog incidents',
   search_logs: 'Search Datadog logs',
 };
+
+const VIEW_AFTER_ACTIONS: ReadonlySet<DatadogAction> = new Set<DatadogAction>([
+  'create_error_rate_dashboard',
+  'create_error_rate_dashboard_api',
+  'create_monitor',
+  'view_dashboards',
+  'view_slos',
+  'view_alarms',
+  'view_monitors',
+  'view_alerts',
+  'view_logs',
+  'view_apm',
+  'view_infrastructure',
+  'view_incidents',
+  'open_api_keys',
+  'open_application_keys',
+  'search_logs',
+  'create_api_key',
+  'create_application_key',
+]);
 
 let lastAction: DatadogAction = 'open';
 
@@ -1085,7 +1108,8 @@ const run = async () => {
     }
   }
 
-  const view = input.returnView ? await captureView(nav.appId, 'Capture Datadog view') : undefined;
+  const shouldCaptureView = input.returnView || VIEW_AFTER_ACTIONS.has(input.action);
+  const view = shouldCaptureView ? await captureView(nav.appId, 'Capture Datadog view') : undefined;
   data.logs = logs;
   data.elapsedMs = Date.now() - startedAt;
   logs.push(`Completed action in ${String(data.elapsedMs)}ms.`);

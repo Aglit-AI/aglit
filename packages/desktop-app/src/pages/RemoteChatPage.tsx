@@ -34,6 +34,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
+import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
 import type { ApiAgent } from '../types/api';
 import {
@@ -78,11 +79,8 @@ interface RemoteChatConfigPayload {
   activeSessionId?: string | null;
   /** Default mode for remote chat: true = voice/avatar, false = text chat */
   defaultVoiceMode?: boolean;
+  scenarios?: AgentScenario[];
 }
-
-const SCENARIO_ID_ALIASES: Record<string, string> = {
-  'dev-open-yahoo-top-news': 'lucas-intro-showcase',
-};
 
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
@@ -91,10 +89,6 @@ const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   const trimmed = scenarioId.trim();
   if (!trimmed) {
     return [];
-  }
-  const aliasId = SCENARIO_ID_ALIASES[trimmed];
-  if (aliasId && aliasId !== trimmed) {
-    return Array.from(new Set([trimmed, aliasId]));
   }
   return [trimmed];
 };
@@ -618,6 +612,7 @@ export function RemoteChatPage() {
   const validationInFlightRef = useRef(false);
   const validationLastStartedAtRef = useRef(0);
   const activeSessions = useSessionStreamingStore(state => state.activeSessions);
+  const appendConversationMessage = useSessionConversationStore(state => state.appendMessage);
   const sessionStatusRef = useRef<Record<string, string | undefined>>({});
   const [forkSessionId, setForkSessionId] = useState<string | null>(null);
   const hasExplicitForkParamRef = useRef(false);
@@ -663,6 +658,7 @@ export function RemoteChatPage() {
   const previousErrorRef = useRef<string | null>(null);
   const lastTrackedTwoFactorLengthRef = useRef(0);
   const lastTrackedSessionIdRef = useRef<string | null>(null);
+  const scenarioSessionInitInFlightRef = useRef(false);
 
   const launchPendingScenario = useCallback(
     async (sessionId: string | null) => {
@@ -674,7 +670,11 @@ export function RemoteChatPage() {
         return;
       }
 
-      const { scenario, resolvedId } = findScenarioById(agent, requestedScenarioId);
+      const scenarioSourceAgent =
+        Array.isArray(persistedSnapshotConfig?.scenarios) && persistedSnapshotConfig.scenarios.length > 0
+          ? ({ id: agent?.id ?? agentId ?? 'root-agent', scenarios: persistedSnapshotConfig.scenarios } as ApiAgent)
+          : agent;
+      const { scenario, resolvedId } = findScenarioById(scenarioSourceAgent, requestedScenarioId);
       if (!scenario) {
         const availableScenarios = Array.isArray(agent?.scenarios)
           ? agent.scenarios
@@ -701,6 +701,48 @@ export function RemoteChatPage() {
 
       pendingScenarioIdRef.current = null;
 
+      try {
+        const chatApi = getChatAPI();
+        await chatApi.updateChatTitle(scenario.name, sessionId);
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to update scenario session title:', {
+          sessionId,
+          scenarioId: scenario.id,
+          title: scenario.name,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
+      try {
+        const chatApi = getChatAPI();
+        const launchMessageTemplate =
+          typeof (scenario as any).createChatMessage === 'string'
+            ? (scenario as any).createChatMessage.trim()
+            : '';
+        const launchMessage =
+          launchMessageTemplate.length > 0
+            ? launchMessageTemplate.replace(/\{scenarioName\}/g, scenario.name)
+            : `Start scenario: "${scenario.name}"`;
+        appendConversationMessage(sessionId, {
+          role: 'user',
+          content: launchMessage,
+          timestamp: new Date(),
+          clientMessageId: `scenario-launch-${sessionId}-${Date.now().toString(36)}`,
+          status: 'sent',
+        });
+        await chatApi.sendMessage(
+          launchMessage,
+          agent?.id || agentId || undefined,
+          sessionId
+        );
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to append scenario launch user message:', {
+          sessionId,
+          scenarioId: scenario.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
       console.log('[RemoteChatPage] Running pending scenario', {
         scenarioId: scenario.id,
         scenarioName: scenario.name,
@@ -723,7 +765,7 @@ export function RemoteChatPage() {
         });
       }
     },
-    [agent, agentId, sessionContextParam]
+    [agent, agentId, sessionContextParam, persistedSnapshotConfig, appendConversationMessage]
   );
 
   const trackRemoteEvent = useCallback(
@@ -2868,14 +2910,14 @@ export function RemoteChatPage() {
       // follow-up message to create a new session (because handleStream checks if
       // existingSessionId === forkedFromSessionId and creates a new session if true).
 
+      sessionIdParamRef.current = trimmed;
+      void launchPendingScenario(trimmed);
+
       if (!didUpdate) {
         return;
       }
 
       explicitSessionIdsRef.current.add(trimmed);
-      sessionIdParamRef.current = trimmed;
-
-      void launchPendingScenario(trimmed);
 
       if (typeof window === 'undefined') {
         return;
@@ -2906,6 +2948,66 @@ export function RemoteChatPage() {
     }
     void launchPendingScenario(sessionIdParamRef.current);
   }, [agent, launchPendingScenario]);
+
+  useEffect(() => {
+    if (!agentId || !isAuthenticated) {
+      return;
+    }
+    if (!pendingScenarioIdRef.current) {
+      return;
+    }
+    if (sessionIdParamRef.current) {
+      return;
+    }
+    if (scenarioSessionInitInFlightRef.current) {
+      return;
+    }
+
+    scenarioSessionInitInFlightRef.current = true;
+    void (async () => {
+      try {
+        console.log('[RemoteChatPage] Initializing session for pending scenario', {
+          agentId,
+          scenarioId: pendingScenarioIdRef.current,
+        });
+        const chatApi = getChatAPI();
+        const initResult = await chatApi.initSession({
+          agentId,
+          context: sessionContextParam ?? undefined,
+          userInitiated: true,
+          focus: false,
+        });
+        const nextSessionId =
+          initResult && typeof initResult.sessionId === 'string'
+            ? initResult.sessionId.trim()
+            : '';
+        console.log('[RemoteChatPage] Scenario session init result', {
+          agentId,
+          scenarioId: pendingScenarioIdRef.current,
+          hasSessionId: !!nextSessionId,
+          sessionId: nextSessionId || null,
+          success: (initResult as any)?.success ?? null,
+        });
+        if (nextSessionId) {
+          handleSessionIdChange(nextSessionId);
+        } else {
+          console.warn('[RemoteChatPage] Scenario session init returned no sessionId', {
+            agentId,
+            scenarioId: pendingScenarioIdRef.current,
+            initResult,
+          });
+        }
+      } catch (error) {
+        console.warn('[RemoteChatPage] Failed to initialize session for pending scenario', {
+          agentId,
+          scenarioId: pendingScenarioIdRef.current,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      } finally {
+        scenarioSessionInitInFlightRef.current = false;
+      }
+    })();
+  }, [agentId, handleSessionIdChange, isAuthenticated, sessionContextParam]);
 
   useEffect(() => {
     if (!persistedSnapshotConfig) {

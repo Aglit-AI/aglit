@@ -7477,6 +7477,29 @@ export function useChatDialogController({
         }
       }
 
+      if (event.type === 'remote_desktop_webrtc_request') {
+        const eventData = (event as Record<string, any>)?.data ?? event;
+        if (eventData?.webrtcSessionId && eventData?.streamId) {
+          window.dispatchEvent(
+            new CustomEvent(`aglit-session-event-${trackedSessionId}`, {
+              detail: {
+                type: 'remote_desktop_webrtc_request',
+                data: eventData,
+              },
+            })
+          );
+          window.dispatchEvent(
+            new CustomEvent('aglit-remote-desktop-webrtc-request', {
+              detail: {
+                type: 'remote_desktop_webrtc_request',
+                data: eventData,
+                sessionId: trackedSessionId,
+              },
+            })
+          );
+        }
+      }
+
       // Handle live stream expand event - dispatch to UI component
       if (event.type === 'live_stream_expand') {
         const eventData = event as Record<string, any>;

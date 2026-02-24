@@ -201,14 +201,11 @@ const normalizeAgentScenarios = (
       typeof entry.description === 'string' ? entry.description.trim() : undefined;
     const toolId =
       typeof (entry as any).toolId === 'string' ? (entry as any).toolId.trim() : undefined;
-    const entryPoint =
-      typeof (entry as any).entryPoint === 'string' && (entry as any).entryPoint.trim().length > 0
-        ? (entry as any).entryPoint.trim()
+    const createChatMessage =
+      typeof (entry as any).createChatMessage === 'string' &&
+      (entry as any).createChatMessage.trim().length > 0
+        ? (entry as any).createChatMessage.trim()
         : undefined;
-    const isVisibleInDropdown =
-      typeof (entry as any).isVisibleInDropdown === 'boolean'
-        ? (entry as any).isVisibleInDropdown
-        : true;
     const variables =
       entry &&
       typeof (entry as any).variables === 'object' &&
@@ -225,8 +222,7 @@ const normalizeAgentScenarios = (
       name,
       ...(description ? { description } : {}),
       ...(toolId ? { toolId } : {}),
-      ...(entryPoint ? { entryPoint } : {}),
-      isVisibleInDropdown,
+      ...(createChatMessage ? ({ createChatMessage } as any) : {}),
       ...(variables ? { variables } : {}),
     });
   }

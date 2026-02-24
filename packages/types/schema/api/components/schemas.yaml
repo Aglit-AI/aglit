@@ -591,15 +591,12 @@ components:
           type: string
         description:
           type: string
-        isVisibleInDropdown:
-          type: boolean
-          description: When false, hide from scenario dropdowns in chat/speak buttons
         toolId:
           type: string
           description: Backing custom tool ID to execute for this scenario.
-        entryPoint:
+        createChatMessage:
           type: string
-          description: Relative path to the scenario entry script (default main.ts).
+          description: Optional user message to inject when launching this scenario.
         variables:
           type: object
           additionalProperties:

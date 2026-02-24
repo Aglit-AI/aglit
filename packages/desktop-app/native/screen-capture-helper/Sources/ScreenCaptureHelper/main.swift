@@ -168,12 +168,6 @@ final class FrameCollector: NSObject, SCStreamOutput {
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
 
-        // Skip black frames - wait for a frame with actual content
-        // This handles the case where the window hasn't rendered yet during navigation
-        if isLikelyBlackFrame(imageBuffer) {
-            return // Wait for next frame, don't consume the continuation
-        }
-
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
 
@@ -261,7 +255,7 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
     private let ciContext = CIContext(options: nil)
 
     func nextFrame(timeoutMs: Int) async throws -> CapturePayload {
-        if let payload = queue.sync(execute: { dequeueLatestPayload() }) {
+        if let payload = queue.sync(execute: { latestPayload }) {
             return payload
         }
 
@@ -325,12 +319,6 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
         }
     }
 
-    private func dequeueLatestPayload() -> CapturePayload? {
-        let payload = latestPayload
-        latestPayload = nil
-        return payload
-    }
-
     private func convert(sampleBuffer: CMSampleBuffer) -> CapturePayload? {
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return nil
@@ -338,12 +326,6 @@ final class StreamFrameCollector: NSObject, SCStreamOutput {
 
         CVPixelBufferLockBaseAddress(imageBuffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(imageBuffer, .readOnly) }
-
-        // Skip black frames - these occur when the window hasn't rendered content yet
-        // (e.g., during browser navigation before the GPU compositor paints the new page)
-        if isLikelyBlackFrame(imageBuffer) {
-            return nil
-        }
 
         let ciImage = CIImage(cvPixelBuffer: imageBuffer)
         let rect = CGRect(origin: .zero, size: ciImage.extent.size)
@@ -772,9 +754,8 @@ final class ScreenCaptureHelper {
         configuration.width = command.width ?? 1280
         configuration.height = command.height ?? 720
         configuration.showsCursor = true
-        // Match the ~2 FPS capture cadence used by the Node-side service so the helper
-        // doesn't render unnecessary frames while idle or between consumer polls.
-        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 2)
+        // Keep stream sessions responsive for interactive remote desktop.
+        configuration.minimumFrameInterval = CMTime(value: 1, timescale: 30)
 
         let filterResult = try buildContentFilter(command: command, content: content)
         let collector = StreamFrameCollector()

@@ -3147,42 +3147,52 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   );
 
   // Direct tool execution via AgentManagementService - no localhost HTTP proxy
-  // This is more secure than exposing REST endpoints on localhost
+  // This is more secure than exposing REST endpoints on localhost.
+  // Support both:
+  // - /agents/:agentId/tools/execute (canonical)
+  // - /:agentId/tools/execute (SDK compatibility in some embedded runtimes)
+  const handleDirectToolExecution = async (req: RemoteAccessRequest, res: Response) => {
+    try {
+      const { agentId } = req.params ?? {};
+
+      if (!agentId) {
+        return res.status(400).json({
+          success: false,
+          error: 'agentId is required',
+        });
+      }
+
+      console.log(`🔧 [UserChat] Direct tool execution for agent: ${agentId}`, {
+        routePath: req.path,
+      });
+
+      // Resolve AgentManagementService and execute tool directly
+      const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
+
+      // The executeAgentTool method reads agentId from req.params and body from req.body
+      // It handles streaming responses and all tool execution logic internally
+      return agentManagementSvc.executeAgentTool(req as any, res);
+    } catch (error: any) {
+      console.error('❌ [UserChat] Failed to execute tool:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to execute tool',
+      });
+    }
+  };
+
   apiRouter.post(
     '/agents/:agentId/tools/execute',
     userChatSecurity,
     requireTwoFactorSession,
-    withMetrics(
-      'POST /agents/:agentId/tools/execute',
-      async (req: RemoteAccessRequest, res: Response) => {
-        try {
-          const { agentId } = req.params ?? {};
+    withMetrics('POST /agents/:agentId/tools/execute', handleDirectToolExecution)
+  );
 
-          if (!agentId) {
-            return res.status(400).json({
-              success: false,
-              error: 'agentId is required',
-            });
-          }
-
-          console.log(`🔧 [UserChat] Direct tool execution for agent: ${agentId}`);
-
-          // Resolve AgentManagementService and execute tool directly
-          const agentManagementSvc =
-            container.resolve<AgentManagementService>('AgentManagementService');
-
-          // The executeAgentTool method reads agentId from req.params and body from req.body
-          // It handles streaming responses and all tool execution logic internally
-          return agentManagementSvc.executeAgentTool(req as any, res);
-        } catch (error: any) {
-          console.error('❌ [UserChat] Failed to execute tool:', error);
-          res.status(500).json({
-            success: false,
-            error: error?.message || 'Failed to execute tool',
-          });
-        }
-      }
-    )
+  apiRouter.post(
+    '/:agentId/tools/execute',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics('POST /:agentId/tools/execute', handleDirectToolExecution)
   );
 
   // Proxy session-live-streams to main server - provides real-time session stream data

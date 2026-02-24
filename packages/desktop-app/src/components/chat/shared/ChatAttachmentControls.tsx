@@ -3,7 +3,8 @@ import { useTypedTranslation } from '@/i18n';
 import type { ChangeEvent, ReactNode, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, X } from 'lucide-react';
+import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
+import { Camera, Mic, Monitor, Paperclip, PencilLine, Upload, Video, X } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useToast } from '../../../hooks/useToast';
@@ -12,6 +13,7 @@ import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
+import { VideoCaptureDialog, type CapturedVideoClip } from '../VideoCaptureDialog';
 import {
   SKETCH_APP_ID,
   SKETCH_APP_NAME,
@@ -23,6 +25,7 @@ import {
   buildAttachmentFromCameraCapture,
   buildAttachmentFromFile,
   buildAttachmentFromScreenshot,
+  buildAttachmentFromVideoCapture,
   formatFileSize,
 } from './chatInputAttachmentUtils';
 
@@ -34,6 +37,7 @@ export interface AttachmentProps {
   onSelectAppClick?: () => void;
   onSelectCameraClick?: () => void;
   onSelectAudioClick?: () => void;
+  onSelectVideoClick?: () => void;
   onSelectSketchClick?: () => void;
   onAttachmentRemove?: () => void;
 }
@@ -47,6 +51,7 @@ interface ChatAttachmentControlsProps {
   allowAppCapture?: boolean;
   allowCameraCapture?: boolean;
   allowAudioCapture?: boolean;
+  allowVideoCapture?: boolean;
   allowSketchCapture?: boolean;
   showAttachmentSummary?: boolean;
   renderTrailing?: ReactNode;
@@ -54,15 +59,17 @@ interface ChatAttachmentControlsProps {
 
 const resolveAttachmentSelectionType = (
   attachment: Partial<{ appId: string; mimeType: string }>
-): 'file' | 'image' | 'camera' | 'audio' | 'sketch' => {
+): 'file' | 'image' | 'camera' | 'audio' | 'video' | 'sketch' => {
   const appId = typeof attachment.appId === 'string' ? attachment.appId.trim().toLowerCase() : '';
   if (appId === SKETCH_APP_ID) return 'sketch';
   if (appId === 'camera') return 'camera';
   if (appId === 'microphone') return 'audio';
+  if (appId === 'camera-video') return 'video';
   const mimeType =
     typeof attachment.mimeType === 'string' ? attachment.mimeType.trim().toLowerCase() : '';
   if (mimeType.startsWith('image/')) return 'image';
   if (mimeType.startsWith('audio/')) return 'audio';
+  if (mimeType.startsWith('video/')) return 'video';
   return 'file';
 };
 
@@ -75,6 +82,7 @@ export function ChatAttachmentControls({
   allowAppCapture = true,
   allowCameraCapture = true,
   allowAudioCapture = true,
+  allowVideoCapture = true,
   allowSketchCapture = true,
   showAttachmentSummary = true,
   renderTrailing,
@@ -85,6 +93,7 @@ export function ChatAttachmentControls({
   const [appPickerOpen, setAppPickerOpen] = useState(false);
   const [cameraCaptureOpen, setCameraCaptureOpen] = useState(false);
   const [audioCaptureOpen, setAudioCaptureOpen] = useState(false);
+  const [videoCaptureOpen, setVideoCaptureOpen] = useState(false);
   const attachmentMenuRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -96,6 +105,89 @@ export function ChatAttachmentControls({
       session_id: sessionId,
       ...params,
     });
+  };
+  const trackInputTypeUsed = (
+    inputType: 'file' | 'image' | 'camera' | 'audio' | 'video' | 'sketch',
+    source: string
+  ) => {
+    trackAttachmentEvent('chat_input_type_used', {
+      input_type: inputType,
+      source,
+    });
+  };
+  const openLocalAttachmentLiveStream = (
+    attachment: {
+      name?: string;
+      mimeType?: string;
+      previewUrl?: string | null;
+      appIcon?: string | null;
+    },
+    inputType: 'camera' | 'audio' | 'video',
+    appName: string
+  ) => {
+    const normalizedSessionId = sessionId.trim();
+    if (!normalizedSessionId) {
+      return;
+    }
+    const previewPath =
+      typeof attachment.previewUrl === 'string' && attachment.previewUrl.trim().length > 0
+        ? attachment.previewUrl
+        : null;
+    if (!previewPath) {
+      return;
+    }
+
+    const now = Date.now();
+    const streamId = `${inputType}-attachment-${now.toString(36)}`;
+    const displayName =
+      typeof attachment.name === 'string' && attachment.name.trim().length > 0
+        ? attachment.name.trim()
+        : `${inputType}-capture`;
+    const mimeType =
+      typeof attachment.mimeType === 'string' && attachment.mimeType.trim().length > 0
+        ? attachment.mimeType.trim()
+        : inputType === 'audio'
+          ? 'audio/webm'
+          : inputType === 'video'
+            ? 'video/webm'
+            : 'image/png';
+
+    useLiveStreamStore.getState().updateStream(normalizedSessionId, {
+      streamId,
+      appId: WELL_KNOWN_APP_IDS.FILE,
+      appName,
+      appIcon: attachment.appIcon ?? null,
+      windowId: displayName,
+      windowName: displayName,
+      sessionId: normalizedSessionId,
+      agentId: 'local',
+      timestamp: now,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      frames: [
+        {
+          type: 'file',
+          operation: 'create',
+          summary: `${appName} capture attached`,
+          after: previewPath,
+          timestamp: now,
+          metadata: {
+            mimeType,
+            filePath: previewPath,
+            source: 'chat_attachment_capture',
+            inputType,
+          },
+        },
+      ],
+      annotations: [],
+    });
+
+    window.dispatchEvent(
+      new CustomEvent(`aglit-session-event-${normalizedSessionId}`, {
+        detail: { type: 'live_stream_expand', streamId },
+      })
+    );
   };
 
   const attachedInput = useMemo(() => {
@@ -153,10 +245,12 @@ export function ChatAttachmentControls({
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'file_upload',
-      attachment_type: resolveAttachmentSelectionType(result.attachment),
+      attachment_type: attachmentType,
     });
+    trackInputTypeUsed(attachmentType, 'file_upload');
     event.target.value = '';
   };
 
@@ -170,10 +264,12 @@ export function ChatAttachmentControls({
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'app_capture',
-      attachment_type: resolveAttachmentSelectionType(result.attachment),
+      attachment_type: attachmentType,
     });
+    trackInputTypeUsed(attachmentType, 'app_capture');
     setAppPickerOpen(false);
   };
 
@@ -187,11 +283,14 @@ export function ChatAttachmentControls({
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'camera_capture',
-      attachment_type: resolveAttachmentSelectionType(result.attachment),
+      attachment_type: attachmentType,
     });
+    trackInputTypeUsed(attachmentType, 'camera_capture');
     trackAttachmentEvent('chat_camera_capture_completed');
+    openLocalAttachmentLiveStream(result.attachment, 'camera', 'Camera');
     setCameraCaptureOpen(false);
   };
 
@@ -205,11 +304,34 @@ export function ChatAttachmentControls({
       return;
     }
     setPendingAttachment(sessionId, result.attachment);
+    const attachmentType = resolveAttachmentSelectionType(result.attachment);
     trackAttachmentEvent('chat_attachment_selected', {
       source: 'audio_capture',
-      attachment_type: resolveAttachmentSelectionType(result.attachment),
+      attachment_type: attachmentType,
     });
+    trackInputTypeUsed(attachmentType, 'audio_capture');
+    openLocalAttachmentLiveStream(result.attachment, 'audio', 'Microphone');
     setAudioCaptureOpen(false);
+  };
+
+  const handleVideoCapturedInternal = (clip: CapturedVideoClip) => {
+    const result = buildAttachmentFromVideoCapture(clip);
+    if ('error' in result) {
+      trackAttachmentEvent('chat_attachment_failed', {
+        source: 'video_capture',
+      });
+      showError(result.error ?? 'Attachment error');
+      return;
+    }
+    setPendingAttachment(sessionId, result.attachment);
+    const attachmentType = resolveAttachmentSelectionType(result.attachment);
+    trackAttachmentEvent('chat_attachment_selected', {
+      source: 'video_capture',
+      attachment_type: attachmentType,
+    });
+    trackInputTypeUsed(attachmentType, 'video_capture');
+    openLocalAttachmentLiveStream(result.attachment, 'video', 'Video');
+    setVideoCaptureOpen(false);
   };
 
   const defaultAttachment: AttachmentProps = useMemo(
@@ -220,6 +342,7 @@ export function ChatAttachmentControls({
       onSelectAppClick: () => setAppPickerOpen(true),
       onSelectCameraClick: () => setCameraCaptureOpen(true),
       onSelectAudioClick: () => setAudioCaptureOpen(true),
+      onSelectVideoClick: () => setVideoCaptureOpen(true),
       onAttachmentRemove: () => clearPendingAttachment(sessionId),
     }),
     [clearPendingAttachment, sessionId]
@@ -232,12 +355,15 @@ export function ChatAttachmentControls({
     allowCameraCapture && Boolean(resolvedAttachment?.onSelectCameraClick ?? true);
   const hasAudioCaptureOption =
     allowAudioCapture && Boolean(resolvedAttachment?.onSelectAudioClick ?? true);
+  const hasVideoCaptureOption =
+    allowVideoCapture && Boolean(resolvedAttachment?.onSelectVideoClick ?? true);
   const hasSketchCaptureOption =
     allowSketchCapture && Boolean(resolvedAttachment?.onSelectSketchClick ?? true);
   const hasAttachmentMenuOptions =
     hasAppCaptureOption ||
     hasCameraCaptureOption ||
     hasAudioCaptureOption ||
+    hasVideoCaptureOption ||
     hasSketchCaptureOption;
 
   const handleAttachmentButtonClick = () => {
@@ -300,6 +426,16 @@ export function ChatAttachmentControls({
     }
   };
 
+  const handleSelectVideoClick = () => {
+    setAttachmentMenuOpen(false);
+    trackAttachmentEvent('chat_attachment_picker_selected', { picker: 'video_capture' });
+    if (resolvedAttachment?.onSelectVideoClick) {
+      resolvedAttachment.onSelectVideoClick();
+    } else {
+      setVideoCaptureOpen(true);
+    }
+  };
+
   const handleSelectSketchClick = () => {
     setAttachmentMenuOpen(false);
     trackAttachmentEvent('chat_sketch_opened', { source: 'attachment_menu' });
@@ -340,6 +476,7 @@ export function ChatAttachmentControls({
         detail: { type: 'live_stream_expand', streamId },
       })
     );
+    trackInputTypeUsed('sketch', 'attachment_menu');
     showInfo('Sketch opened. Draw, then click "Attach Sketch" in the stream header.');
   };
 
@@ -403,6 +540,16 @@ export function ChatAttachmentControls({
                 >
                   <Mic size={16} className="text-sky-300" />
                   {t('chat.captureAudio')}
+                </button>
+              ) : null}
+              {hasVideoCaptureOption ? (
+                <button
+                  type="button"
+                  onClick={handleSelectVideoClick}
+                  className="flex w-full items-center gap-3 px-4 py-2.5 text-sm text-slate-200 transition-colors hover:bg-slate-700/80 hover:text-white"
+                >
+                  <Video size={16} className="text-sky-300" />
+                  {t('chat.captureVideo')}
                 </button>
               ) : null}
               {hasSketchCaptureOption ? (
@@ -485,6 +632,11 @@ export function ChatAttachmentControls({
         isOpen={audioCaptureOpen}
         onClose={() => setAudioCaptureOpen(false)}
         onAudioCaptured={handleAudioCapturedInternal}
+      />
+      <VideoCaptureDialog
+        isOpen={videoCaptureOpen}
+        onClose={() => setVideoCaptureOpen(false)}
+        onVideoCaptured={handleVideoCapturedInternal}
       />
     </>
   );

@@ -8,7 +8,10 @@ import { FileStorageManager } from '../core/file-storage-manager';
 import { PathManager } from '../../utils/path-manager';
 import { ensureToolDirectory, resolveToolDirectory } from '../tool/shared/tool-filesystem';
 
-type ScenarioRecord = AgentScenario & { variables?: Record<string, string> };
+type ScenarioRecord = AgentScenario & {
+  variables?: Record<string, string>;
+  createChatMessage?: string;
+};
 
 const DATABASE_NAME = 'agent-scenarios';
 const DEFAULT_SCENARIO_TOOL_IDS = [
@@ -189,10 +192,6 @@ export class AgentScenarioService {
     if (!id || !name) {
       return null;
     }
-    const isVisibleInDropdown =
-      typeof (record as any).isVisibleInDropdown === 'boolean'
-        ? (record as any).isVisibleInDropdown
-        : true;
     const description =
       typeof scenario.description === 'string' && scenario.description.trim().length > 0
         ? scenario.description.trim()
@@ -201,9 +200,9 @@ export class AgentScenarioService {
       typeof record.toolId === 'string' && record.toolId.trim().length > 0
         ? record.toolId.trim()
         : undefined;
-    const entryPoint =
-      typeof record.entryPoint === 'string' && record.entryPoint.trim().length > 0
-        ? record.entryPoint.trim()
+    const createChatMessage =
+      typeof record.createChatMessage === 'string' && record.createChatMessage.trim().length > 0
+        ? record.createChatMessage.trim()
         : undefined;
     const variables =
       record.variables && typeof record.variables === 'object' && !Array.isArray(record.variables)
@@ -220,9 +219,8 @@ export class AgentScenarioService {
       name,
       ...(description ? { description } : {}),
       ...(toolId ? { toolId } : {}),
-      ...(entryPoint ? { entryPoint } : {}),
+      ...(createChatMessage ? ({ createChatMessage } as any) : {}),
       ...(variables ? { variables } : {}),
-      isVisibleInDropdown,
     };
   }
 

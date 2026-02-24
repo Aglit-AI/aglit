@@ -1,6 +1,7 @@
 import type { CapturedScreenshot } from '../AppPickerDialog';
 import type { CapturedAudioClip } from '../AudioCaptureDialog';
 import type { CapturedCameraPhoto } from '../CameraCaptureDialog';
+import type { CapturedVideoClip } from '../VideoCaptureDialog';
 import {
   SKETCH_APP_ICON,
   SKETCH_APP_ID,
@@ -200,6 +201,48 @@ const buildAttachmentFromAudioCapture = (clip: CapturedAudioClip) => {
   return { attachment } as const;
 };
 
+const buildAttachmentFromVideoCapture = (clip: CapturedVideoClip) => {
+  const file = clip.file;
+
+  if (!(file instanceof File)) {
+    return { error: 'Video capture failed: invalid file.' } as const;
+  }
+
+  if (file.size > MAX_ATTACHMENT_BYTES) {
+    return {
+      error: `Video clip is too large (${formatFileSize(file.size)}). Maximum size is ${formatFileSize(MAX_ATTACHMENT_BYTES)}.`,
+    } as const;
+  }
+
+  const previewUrl = URL.createObjectURL(file);
+  const trimmedName =
+    typeof file.name === 'string' && file.name.trim().length > 0 ? file.name.trim() : null;
+  const name = trimmedName ?? 'video-capture';
+
+  const normalizedDeviceLabel =
+    typeof clip.deviceLabel === 'string' && clip.deviceLabel.trim().length > 0
+      ? clip.deviceLabel.trim()
+      : undefined;
+  const normalizedDeviceId =
+    typeof clip.deviceId === 'string' && clip.deviceId.trim().length > 0
+      ? clip.deviceId.trim()
+      : undefined;
+
+  const attachment = {
+    file,
+    previewUrl,
+    name,
+    mimeType: file.type || 'video/webm',
+    size: file.size,
+    appId: 'camera-video',
+    appName: 'Video',
+    ...(normalizedDeviceId ? { windowId: normalizedDeviceId } : {}),
+    ...(normalizedDeviceLabel ? { windowName: normalizedDeviceLabel } : {}),
+  };
+
+  return { attachment } as const;
+};
+
 const buildAttachmentFromSketch = (
   file: File,
   options?: {
@@ -244,5 +287,6 @@ export {
   buildAttachmentFromScreenshot,
   buildAttachmentFromCameraCapture,
   buildAttachmentFromAudioCapture,
+  buildAttachmentFromVideoCapture,
   buildAttachmentFromSketch,
 };

@@ -231,10 +231,9 @@ components:
         toolId:
           type: string
           maxLength: 64
-        entryPoint:
+        createChatMessage:
           type: string
-          maxLength: 128
-          default: 'main.ts'
+          maxLength: 1024
         version:
           type: string
           maxLength: 64
@@ -747,6 +746,24 @@ paths:
                 properties:
                   success:
                     type: boolean
+
+  # ---------------------------------------------------------------------------
+  # Remote Desktop WebRTC Signaling
+  # ---------------------------------------------------------------------------
+  /chats/{sessionId}/remote-desktop/webrtc/sessions:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1offer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1answer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1ice'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
 
   # ---------------------------------------------------------------------------
   # Terminal Sessions (SSE streams for terminal output)

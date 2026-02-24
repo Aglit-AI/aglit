@@ -83,9 +83,6 @@ export async function runAgentScenario({
   if (normalizedContext) {
     env.CONTEXT = normalizedContext;
   }
-  if (scenario.entryPoint) {
-    env.ENTRY_POINT = scenario.entryPoint;
-  }
 
   Object.entries(mergedVariables).forEach(([key, value]) => {
     if (value === undefined || value === null) {
@@ -100,10 +97,6 @@ export async function runAgentScenario({
 
   if (normalizedContext) {
     args.context = normalizedContext;
-  }
-
-  if (scenario.entryPoint && !args.entryPoint) {
-    args.entryPoint = scenario.entryPoint;
   }
 
   if (Object.keys(env).length > 0) {

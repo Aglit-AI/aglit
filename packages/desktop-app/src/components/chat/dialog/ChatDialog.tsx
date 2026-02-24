@@ -84,6 +84,7 @@ import {
   RemoteCameraProvider,
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
+import { RemoteDesktopWebRtcHostProvider } from '../RemoteDesktopWebRtcHost';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
@@ -246,7 +247,7 @@ const resolveSketchCanvasId = (
 
 const resolveAttachmentAnalyticsType = (
   attachment: Pick<AttachmentPayload, 'appId' | 'mimeType'>
-): 'file' | 'image' | 'camera' | 'audio' | 'sketch' => {
+): 'file' | 'image' | 'camera' | 'audio' | 'video' | 'sketch' => {
   if (isSketchAttachmentPayload(attachment)) {
     return 'sketch';
   }
@@ -257,12 +258,18 @@ const resolveAttachmentAnalyticsType = (
   if (appId === 'microphone') {
     return 'audio';
   }
+  if (appId === 'camera-video') {
+    return 'video';
+  }
   const mimeType = normalizeNonEmptyString(attachment.mimeType)?.toLowerCase();
   if (mimeType?.startsWith('image/')) {
     return 'image';
   }
   if (mimeType?.startsWith('audio/')) {
     return 'audio';
+  }
+  if (mimeType?.startsWith('video/')) {
+    return 'video';
   }
   return 'file';
 };
@@ -608,6 +615,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     allowAppCapture,
     allowCameraCapture,
     allowAudioCapture,
+    allowVideoCapture,
     allowSketchCapture,
   } = props;
   const isPublicLayout = layout === 'public';
@@ -617,6 +625,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const resolvedAllowAppCapture = allowAppCapture ?? true;
   const resolvedAllowCameraCapture = allowCameraCapture ?? true;
   const resolvedAllowAudioCapture = allowAudioCapture ?? true;
+  const resolvedAllowVideoCapture = allowVideoCapture ?? true;
   const resolvedAllowSketchCapture = allowSketchCapture ?? true;
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -5175,6 +5184,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           display: 1,
           visionMode: 'skip',
           fast: true,
+          ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
         },
         agentId: agentId ?? undefined,
         sessionId: targetSessionId,
@@ -5209,6 +5219,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     sessionIdForStreams,
     showInfo,
+    isPublicLayout,
   ]);
 
   const handleOpenTerminal = useCallback(async () => {
@@ -6075,6 +6086,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowAppCapture={resolvedAllowAppCapture}
           allowCameraCapture={resolvedAllowCameraCapture}
           allowAudioCapture={resolvedAllowAudioCapture}
+          allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
           isLoadingOverride={loading || hydratingSession}
           suggestions={{
@@ -6661,42 +6673,44 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } as const;
 
   if (!isOpen) {
-    return null;
+    return <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null} />;
   }
 
   if (isPublicLayout) {
     return (
-      <RemoteCameraProvider {...remoteCameraProviderProps}>
-        <>
-          {dialogContent}
-          {renameDialog}
-          {deleteDialog}
-          {approvalDialog}
-          {approvalDialogReminder}
-          {assistantReasoningDialog}
-          {reasoningToolDialog}
-          {providerQuotaDialogElement}
-          {providerReloginDialogElement}
-          {autopilotConfirmDialog}
-          {settingsDialogPortal}
-          {computerStreamDialog}
-          {terminalStreamDialog}
-          {/* Tool execution dialog from todo Done pill */}
-          {todoSelectedExecution && (
-            <ToolDetailDialog
-              execution={todoSelectedExecution}
-              onClose={() => {
-                setTodoSelectedExecution(null);
-              }}
-              liveStreams={liveStreams}
-              resolveStreamById={timelineStreamResolver ?? undefined}
-              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-            />
-          )}
-          {rejectReasonDialog}
-          {expandedStreamDialog}
-        </>
-      </RemoteCameraProvider>
+      <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
+        <RemoteCameraProvider {...remoteCameraProviderProps}>
+          <>
+            {dialogContent}
+            {renameDialog}
+            {deleteDialog}
+            {approvalDialog}
+            {approvalDialogReminder}
+            {assistantReasoningDialog}
+            {reasoningToolDialog}
+            {providerQuotaDialogElement}
+            {providerReloginDialogElement}
+            {autopilotConfirmDialog}
+            {settingsDialogPortal}
+            {computerStreamDialog}
+            {terminalStreamDialog}
+            {/* Tool execution dialog from todo Done pill */}
+            {todoSelectedExecution && (
+              <ToolDetailDialog
+                execution={todoSelectedExecution}
+                onClose={() => {
+                  setTodoSelectedExecution(null);
+                }}
+                liveStreams={liveStreams}
+                resolveStreamById={timelineStreamResolver ?? undefined}
+                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+              />
+            )}
+            {rejectReasonDialog}
+            {expandedStreamDialog}
+          </>
+        </RemoteCameraProvider>
+      </RemoteDesktopWebRtcHostProvider>
     );
   }
 
@@ -6704,17 +6718,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Used by the Electron overlay window (chat or speak mode)
   if (windowed) {
     return (
-      <RemoteCameraProvider {...remoteCameraProviderProps}>
-        <div
-          className="relative w-full h-full flex flex-col overflow-hidden"
-          style={{
-            background:
-              'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
-            borderRadius: '16px',
-            border: '1px solid rgba(148, 163, 184, 0.2)',
-            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-          }}
-        >
+      <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
+        <RemoteCameraProvider {...remoteCameraProviderProps}>
+          <div
+            className="relative w-full h-full flex flex-col overflow-hidden"
+            style={{
+              background:
+                'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
+              borderRadius: '16px',
+              border: '1px solid rgba(148, 163, 184, 0.2)',
+              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+            }}
+          >
           {/* Compact Header / Drag Region */}
           <div
             className="drag-region flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
@@ -6849,58 +6864,61 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             agentId={agentId}
             agentName={resolvedAgentName}
           />
-        </div>
-      </RemoteCameraProvider>
+          </div>
+        </RemoteCameraProvider>
+      </RemoteDesktopWebRtcHostProvider>
     );
   }
 
   // When avatar overlay is active, hide the main dialog but keep session management running
   // The overlay window handles all UI, this component just manages the session
   return (
-    <RemoteCameraProvider {...remoteCameraProviderProps}>
-      <>
-        {!avatarOverlayActive && !windowed && (
-          <Dialog
-            isOpen={isOpen}
-            onClose={resetAndClose}
-            maxWidth="4xl"
-            showCloseButton
-            headerContent={null}
-            zIndex={99999}
-            variant="default"
-            contentClassName="p-0"
-            overlayPaddingClassName="px-12 sm:px-16 py-12"
-            className=""
-          >
-            {mainPanel}
-          </Dialog>
-        )}
+    <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
+      <RemoteCameraProvider {...remoteCameraProviderProps}>
+        <>
+          {!avatarOverlayActive && !windowed && (
+            <Dialog
+              isOpen={isOpen}
+              onClose={resetAndClose}
+              maxWidth="4xl"
+              showCloseButton
+              headerContent={null}
+              zIndex={99999}
+              variant="default"
+              contentClassName="p-0"
+              overlayPaddingClassName="px-12 sm:px-16 py-12"
+              className=""
+            >
+              {mainPanel}
+            </Dialog>
+          )}
 
-        {renameDialog}
-        {deleteDialog}
-        {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
-        {!avatarOverlayActive && approvalDialog}
-        {!avatarOverlayActive && approvalDialogReminder}
-        {assistantReasoningDialog}
-        {reasoningToolDialog}
-        {!avatarOverlayActive && providerQuotaDialogElement}
-        {!avatarOverlayActive && providerReloginDialogElement}
-        {!avatarOverlayActive && autopilotConfirmDialog}
-        {/* Tool execution dialog from todo Done pill */}
-        {todoSelectedExecution && (
-          <ToolDetailDialog
-            execution={todoSelectedExecution}
-            onClose={() => {
-              setTodoSelectedExecution(null);
-            }}
-            liveStreams={liveStreams}
-            resolveStreamById={timelineStreamResolver ?? undefined}
-            resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-          />
-        )}
-        {!avatarOverlayActive && rejectReasonDialog}
-        {expandedStreamDialog}
-      </>
-    </RemoteCameraProvider>
+          {renameDialog}
+          {deleteDialog}
+          {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
+          {!avatarOverlayActive && approvalDialog}
+          {!avatarOverlayActive && approvalDialogReminder}
+          {assistantReasoningDialog}
+          {reasoningToolDialog}
+          {!avatarOverlayActive && providerQuotaDialogElement}
+          {!avatarOverlayActive && providerReloginDialogElement}
+          {!avatarOverlayActive && autopilotConfirmDialog}
+          {/* Tool execution dialog from todo Done pill */}
+          {todoSelectedExecution && (
+            <ToolDetailDialog
+              execution={todoSelectedExecution}
+              onClose={() => {
+                setTodoSelectedExecution(null);
+              }}
+              liveStreams={liveStreams}
+              resolveStreamById={timelineStreamResolver ?? undefined}
+              resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+            />
+          )}
+          {!avatarOverlayActive && rejectReasonDialog}
+          {expandedStreamDialog}
+        </>
+      </RemoteCameraProvider>
+    </RemoteDesktopWebRtcHostProvider>
   );
 });

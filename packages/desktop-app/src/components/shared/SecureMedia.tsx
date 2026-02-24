@@ -782,14 +782,10 @@ export interface SecureImageProps extends Omit<ImgHTMLAttributes<HTMLImageElemen
  * Use this instead of <img> for any images loaded from the API in remote chat mode.
  * In non-remote mode, it behaves exactly like a regular <img> tag.
  */
-export const SecureImage = memo(function SecureImage({
-  src,
-  assetId,
-  fallback,
-  onSignedUrlReady,
-  alt = '',
-  ...props
-}: SecureImageProps) {
+const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function SecureImage(
+  { src, assetId, fallback, onSignedUrlReady, alt = '', ...props }: SecureImageProps,
+  ref
+) {
   const [dataSrc, setDataSrc] = useState<string | undefined>(undefined);
   const mountedRef = useRef(true);
   const currentUrlRef = useRef<string | undefined>(undefined);
@@ -865,8 +861,10 @@ export const SecureImage = memo(function SecureImage({
     return fallback ? <>{fallback}</> : null;
   }
 
-  return <img src={displaySrc} alt={alt} {...props} />;
+  return <img ref={ref} src={displaySrc} alt={alt} {...props} />;
 });
+
+export const SecureImage = memo(SecureImageInner);
 
 // ============================================================================
 // SecureVideo

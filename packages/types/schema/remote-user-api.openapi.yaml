@@ -286,6 +286,21 @@ paths:
   /chats/{sessionId}/remote-camera/stop:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-camera~1stop'
 
+  /chats/{sessionId}/remote-desktop/webrtc/sessions:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/offer:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1offer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/answer:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1answer'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/ice:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1ice'
+
+  /chats/{sessionId}/remote-desktop/webrtc/sessions/{webrtcSessionId}/events:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1remote-desktop~1webrtc~1sessions~1%7BwebrtcSessionId%7D~1events'
+
   # Terminal and browser asset paths with nested directories
   /session-assets/{agentId}/{sessionId}/terminal-assets/{filename}:
     get:

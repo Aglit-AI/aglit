@@ -7344,18 +7344,14 @@ export class AgentManagementService {
           typeof entry.description === 'string' && entry.description.trim().length > 0
             ? entry.description.trim()
             : undefined;
-        const isVisibleInDropdown =
-          typeof (entry as any).isVisibleInDropdown === 'boolean'
-            ? (entry as any).isVisibleInDropdown
-            : undefined;
         const toolId =
           typeof (entry as any).toolId === 'string' && (entry as any).toolId.trim().length > 0
             ? (entry as any).toolId.trim()
             : undefined;
-        const entryPoint =
-          typeof (entry as any).entryPoint === 'string' &&
-          (entry as any).entryPoint.trim().length > 0
-            ? (entry as any).entryPoint.trim()
+        const createChatMessage =
+          typeof (entry as any).createChatMessage === 'string' &&
+          (entry as any).createChatMessage.trim().length > 0
+            ? (entry as any).createChatMessage.trim()
             : undefined;
         const variables =
           (entry as any).variables &&
@@ -7372,9 +7368,8 @@ export class AgentManagementService {
           name,
           ...(description ? { description } : {}),
           ...(toolId ? { toolId } : {}),
-          ...(entryPoint ? { entryPoint } : {}),
+          ...(createChatMessage ? ({ createChatMessage } as any) : {}),
           ...(variables ? { variables } : {}),
-          ...(isVisibleInDropdown !== undefined ? { isVisibleInDropdown } : {}),
         });
       });
       return normalized;
@@ -7393,9 +7388,6 @@ export class AgentManagementService {
       const existing = mergedMap.get(s.id);
       if (existing) {
         const merged: AgentScenario = { ...existing, ...s };
-        if ((s as any).isVisibleInDropdown === undefined) {
-          (merged as any).isVisibleInDropdown = (existing as any).isVisibleInDropdown;
-        }
         mergedMap.set(s.id, merged);
       } else {
         mergedMap.set(s.id, s);

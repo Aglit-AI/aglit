@@ -65,6 +65,8 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
     'query_metrics_api',
     'list_api_keys',
     'list_application_keys',
+    'open_api_keys',
+    'open_application_keys',
     'create_api_key',
     'create_application_key',
     'create_monitor',

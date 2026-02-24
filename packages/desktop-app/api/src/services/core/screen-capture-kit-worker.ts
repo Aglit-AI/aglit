@@ -122,6 +122,8 @@ export class ScreenCaptureKitWorker {
   private helperStartMs: number | null = null;
   private helperReadyLogged = false;
   private isDisposing = false;
+  private captureQueue: Promise<void> = Promise.resolve();
+  private restartPromise: Promise<void> | null = null;
 
   private resolveHelperPath(): string {
     if (this.helperPath && fs.existsSync(this.helperPath)) {
@@ -212,72 +214,82 @@ export class ScreenCaptureKitWorker {
   }
 
   async capture(request: ScreenCaptureKitCaptureRequest): Promise<ScreenCaptureKitCaptureResult> {
-    if (process.platform !== 'darwin') {
-      throw new Error('ScreenCaptureKit is only available on macOS');
-    }
-
-    await this.ensureProcess();
-    debugLog('Capture request', {
-      target: request.target,
-      windowNumber: request.windowNumber,
-      displayId: request.displayId,
-      width: request.width,
-      height: request.height,
-    });
-
-    const requestId = randomUUID();
-    const payload = JSON.stringify({
-      type: 'capture',
-      requestId,
-      target: request.target,
-      windowNumber: request.windowNumber,
-      displayId: request.displayId,
-      width: request.width,
-      height: request.height,
-      timeoutMs: request.timeoutMs,
-      sessionKey: request.sessionKey,
-      keepAlive: request.keepAlive ?? false,
-    });
-
-    return new Promise<ScreenCaptureKitCaptureResult>((resolve, reject) => {
-      const child = this.child;
-      if (!child || !child.stdin || child.killed) {
-        reject(new Error('Screen capture helper unavailable'));
-        return;
+    const runCapture = async (): Promise<ScreenCaptureKitCaptureResult> => {
+      if (process.platform !== 'darwin') {
+        throw new Error('ScreenCaptureKit is only available on macOS');
       }
 
-      const startMs = Date.now();
-      // Increase tolerance for slow capture; live streams were timing out at 5-7s
-      const timeoutMs = Math.max(15000, (request.timeoutMs ?? 5000) + 10000);
-      const timer = setTimeout(() => {
-        console.warn(
-          '[ScreenCaptureKitWorker] Capture timed out',
-          JSON.stringify({
+      await this.ensureProcess();
+      debugLog('Capture request', {
+        target: request.target,
+        windowNumber: request.windowNumber,
+        displayId: request.displayId,
+        width: request.width,
+        height: request.height,
+      });
+
+      const requestId = randomUUID();
+      const payload = JSON.stringify({
+        type: 'capture',
+        requestId,
+        target: request.target,
+        windowNumber: request.windowNumber,
+        displayId: request.displayId,
+        width: request.width,
+        height: request.height,
+        timeoutMs: request.timeoutMs,
+        sessionKey: request.sessionKey,
+        keepAlive: request.keepAlive ?? false,
+      });
+
+      return new Promise<ScreenCaptureKitCaptureResult>((resolve, reject) => {
+        const child = this.child;
+        if (!child || !child.stdin || child.killed) {
+          reject(new Error('Screen capture helper unavailable'));
+          return;
+        }
+
+        const startMs = Date.now();
+        // Keep capture responsive for live streams while allowing moderate helper jitter.
+        const requestedTimeoutMs = request.timeoutMs ?? 5000;
+        const timeoutMs = Math.max(4000, Math.min(10000, requestedTimeoutMs + 1500));
+        const timer = setTimeout(() => {
+          console.warn(
+            '[ScreenCaptureKitWorker] Capture timed out',
+            JSON.stringify({
+              requestId,
+              target: request.target,
+              windowNumber: request.windowNumber,
+              displayId: request.displayId,
+              timeoutMs,
+              pendingRequests: this.pendingRequests.size,
+              helperPid: this.child?.pid ?? null,
+            })
+          );
+          this.rejectPendingRequest(requestId, this.buildTimeoutError('capture'));
+          void this.scheduleRestartAfterTimeout();
+        }, timeoutMs);
+        timer.unref?.();
+
+        this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer, startMs });
+
+        try {
+          child.stdin.write(`${payload}\n`);
+        } catch (error) {
+          this.rejectPendingRequest(
             requestId,
-            target: request.target,
-            windowNumber: request.windowNumber,
-            displayId: request.displayId,
-            timeoutMs,
-            pendingRequests: this.pendingRequests.size,
-            helperPid: this.child?.pid ?? null,
-          })
-        );
-        this.rejectPendingRequest(requestId, this.buildTimeoutError('capture'));
-        void this.scheduleRestartAfterTimeout();
-      }, timeoutMs);
-      timer.unref?.();
+            error instanceof Error ? error : new Error(String(error))
+          );
+        }
+      });
+    };
 
-      this.pendingRequests.set(requestId, { kind: 'capture', resolve, reject, timer, startMs });
-
-      try {
-        child.stdin.write(`${payload}\n`);
-      } catch (error) {
-        this.rejectPendingRequest(
-          requestId,
-          error instanceof Error ? error : new Error(String(error))
-        );
-      }
-    });
+    const next = this.captureQueue.then(runCapture, runCapture);
+    this.captureQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
   }
 
   async release(sessionKey: string): Promise<void> {
@@ -705,13 +717,21 @@ export class ScreenCaptureKitWorker {
     if (!this.child || this.isDisposing) {
       return;
     }
-    try {
-      debugLog('Restarting helper after timeout');
-      await this.killOrphanHelpers();
-      await this.dispose();
-    } catch {
-      // Ignore dispose failures; next capture will try to respawn.
+    if (this.restartPromise) {
+      return this.restartPromise;
     }
+    this.restartPromise = (async () => {
+      try {
+        debugLog('Restarting helper after timeout');
+        await this.killOrphanHelpers();
+        await this.dispose();
+      } catch {
+        // Ignore dispose failures; next capture will try to respawn.
+      } finally {
+        this.restartPromise = null;
+      }
+    })();
+    return this.restartPromise;
   }
 
   private handleProcessExit(processError?: Error): void {

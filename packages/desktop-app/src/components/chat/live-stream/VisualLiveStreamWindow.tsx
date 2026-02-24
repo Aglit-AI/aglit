@@ -22,13 +22,13 @@ import log from 'electron-log/renderer';
 import { AppWindow, Keyboard, Loader2 } from 'lucide-react';
 
 import { isRemoteUserChat } from '../../../config/api';
+import { apiClient } from '../../../api/api-client';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { signUrl } from '../../../utils/requestSigning';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
-import { selectVisualFrameSrc } from './frameSrcSelection';
 import type { LiveStreamInteractionMode, VisualStreamWindowProps } from './live-stream-props';
 import {
   PREVIEW_HEADER_HEIGHT,
@@ -270,6 +270,10 @@ type RemoteAppWindowTarget = {
   isFrontmost: boolean;
 };
 
+const WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS = 5000;
+const WEBRTC_HANDSHAKE_TIMEOUT_MS = 1800;
+const webRtcAttemptByStream = new Map<string, number>();
+
 const isImageHighlightingAnnotation = (
   annotation: ToolAnnotation | null
 ): annotation is ImageHighlightingAnnotation => {
@@ -451,10 +455,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const [appsError, setAppsError] = useState<string | null>(null);
   const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
   const [typeInput, setTypeInput] = useState('');
+  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [switchingStream, setSwitchingStream] = useState(false);
-  const [frameFallbackTriggered, setFrameFallbackTriggered] = useState(false);
+  const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
+  const [webRtcConnected, setWebRtcConnected] = useState(false);
+  const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
   const zoomRef = useRef(1);
   const availableStreamsRef = useRef<LiveStream[]>(availableVisualStreams ?? []);
+  const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
+  const webRtcPollTimerRef = useRef<number | null>(null);
+  const webRtcSessionIdRef = useRef<string | null>(null);
+  const webRtcSinceRef = useRef(0);
+  const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
+  const webRtcConnectTimeoutRef = useRef<number | null>(null);
   useEffect(() => {
     availableStreamsRef.current = availableVisualStreams ?? [];
   }, [availableVisualStreams]);
@@ -775,15 +788,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       });
   }, [rawFrameSrc]);
 
-  const desiredFrameSrc = useMemo(
-    () =>
-      selectVisualFrameSrc({
-        rawFrameSrc,
-        signedUrl: signedFrameSrc,
-        isRemoteUserChat: isRemoteUserChat(),
-      }),
-    [rawFrameSrc, signedFrameSrc]
-  );
+  const desiredFrameSrc = useMemo(() => rawFrameSrc ?? undefined, [rawFrameSrc]);
   const [retryBump, setRetryBump] = useState(0);
   const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
     src: '',
@@ -912,67 +917,203 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const footerText = useMemo(() => formatFooterText(footerAnnotation), [footerAnnotation]);
 
   const isRunning = status === 'running';
-  const hasContent = frameSrc != null;
+  const shouldTryWebRtc =
+    isRemoteUserChat() && Boolean(sessionId) && Boolean(streamId) && isRunning;
+  const shouldUseWebRtcTransport =
+    shouldTryWebRtc && (streamType === 'desktop' || streamType === 'app');
+  const showWebRtcVideo = shouldUseWebRtcTransport && webRtcConnected && webRtcRemoteStream != null;
+  const hasContent = showWebRtcVideo || frameSrc != null;
   const hasAnnotations = annotations && annotations.length > 0;
 
-  useEffect(() => {
-    setFrameFallbackTriggered(false);
-  }, [streamId]);
+  const stopWebRtcViewer = useCallback(() => {
+    if (webRtcPollTimerRef.current != null) {
+      window.clearTimeout(webRtcPollTimerRef.current);
+      webRtcPollTimerRef.current = null;
+    }
+    if (webRtcConnectTimeoutRef.current != null) {
+      window.clearTimeout(webRtcConnectTimeoutRef.current);
+      webRtcConnectTimeoutRef.current = null;
+    }
+    webRtcSessionIdRef.current = null;
+    webRtcSinceRef.current = 0;
+    try {
+      webRtcPeerRef.current?.close();
+    } catch {
+      // ignore
+    }
+    webRtcPeerRef.current = null;
+    setWebRtcBootstrapping(false);
+    setWebRtcConnected(false);
+    setWebRtcRemoteStream(null);
+  }, []);
 
   useEffect(() => {
-    if (frameFallbackTriggered) {
+    const video = webRtcVideoRef.current;
+    if (!video) {
       return;
     }
-    if (!isRunning || hasContent) {
+    if (showWebRtcVideo && webRtcRemoteStream) {
+      video.srcObject = webRtcRemoteStream;
+      void video.play().catch(() => {
+        // ignore autoplay race
+      });
       return;
     }
-    if (!sessionId || !agentId) {
-      return;
-    }
-    if (streamType !== 'desktop') {
-      return;
-    }
+    video.srcObject = null;
+  }, [showWebRtcVideo, webRtcRemoteStream]);
 
-    const timeout = window.setTimeout(() => {
-      if (frameFallbackTriggered) {
-        return;
+  const startWebRtcViewer = useCallback(async () => {
+    if (!shouldUseWebRtcTransport || !sessionId || !streamId) {
+      return;
+    }
+    const now = Date.now();
+    const lastAttempt = webRtcAttemptByStream.get(streamId) ?? 0;
+    if (now - lastAttempt < WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS) {
+      return;
+    }
+    webRtcAttemptByStream.set(streamId, now);
+
+    stopWebRtcViewer();
+    setWebRtcBootstrapping(true);
+    const sessionPath = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
+
+    try {
+      const createPayload = { streamId };
+      const createBody = await apiClient.call<{ sessionId?: string }>({
+        method: 'POST',
+        path: sessionPath,
+        body: createPayload,
+      });
+      const webrtcSessionId =
+        typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
+      if (!webrtcSessionId) {
+        throw new Error('viewer session id missing');
       }
-      setFrameFallbackTriggered(true);
-      void p1_desktopTools
-        .desktop(
-          {
-            action: 'view',
-            appId: 'desktop',
-            ...(desktopDisplayId != null ? { display: desktopDisplayId } : {}),
-            visionMode: 'skip',
-            fast: true,
-            streamTransport: 'frames',
-          } as any,
-          'UI: fallback desktop frame refresh when low-latency stream has no frame',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-          }
-        )
-        .catch(error => {
-          console.warn('[VisualLiveStreamWindow] Desktop frame fallback refresh failed:', error);
-        });
-    }, 3500);
+      webRtcSessionIdRef.current = webrtcSessionId;
 
+      const peer = new RTCPeerConnection({
+        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+      });
+      webRtcPeerRef.current = peer;
+
+      peer.ontrack = event => {
+        const [stream] = event.streams;
+        if (!stream) {
+          return;
+        }
+        if (webRtcConnectTimeoutRef.current != null) {
+          window.clearTimeout(webRtcConnectTimeoutRef.current);
+          webRtcConnectTimeoutRef.current = null;
+        }
+        setWebRtcRemoteStream(stream);
+        setWebRtcConnected(true);
+        setWebRtcBootstrapping(false);
+      };
+
+      peer.onicecandidate = event => {
+        if (!event.candidate || !webRtcSessionIdRef.current) {
+          return;
+        }
+        const payload = {
+          from: 'viewer',
+          candidate: event.candidate.toJSON(),
+        };
+        void (async () => {
+          try {
+            await apiClient.call({
+              method: 'POST',
+              path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current!)}/ice`,
+              body: payload,
+            });
+          } catch (error) {
+            console.warn('[VisualLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
+          }
+        })();
+      };
+
+      const offer = await peer.createOffer({
+        offerToReceiveVideo: true,
+        offerToReceiveAudio: false,
+      });
+      await peer.setLocalDescription(offer);
+
+      const offerPayload = {
+        from: 'viewer',
+        sdp: offer.sdp,
+      };
+      await apiClient.call({
+        method: 'POST',
+        path: `${sessionPath}/${encodeURIComponent(webrtcSessionId)}/offer`,
+        body: offerPayload,
+      });
+      webRtcConnectTimeoutRef.current = window.setTimeout(() => {
+        if (!webRtcConnected) {
+          setWebRtcBootstrapping(false);
+          console.warn('[VisualLiveStreamWindow] WebRTC handshake is taking longer than expected');
+        }
+      }, WEBRTC_HANDSHAKE_TIMEOUT_MS);
+
+      webRtcSinceRef.current = 0;
+      const pollEvents = async (): Promise<void> => {
+        if (!webRtcSessionIdRef.current || !webRtcPeerRef.current) {
+          return;
+        }
+        try {
+          const payload = await apiClient.call<{ events?: unknown[] }>({
+            method: 'GET',
+            path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`,
+          });
+          const events = Array.isArray(payload?.events) ? payload.events : [];
+          for (const signalEvent of events) {
+            const ts =
+              typeof (signalEvent as any)?.timestamp === 'number'
+                ? (signalEvent as any).timestamp
+                : webRtcSinceRef.current;
+            webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
+
+            if (
+              (signalEvent as any)?.type === 'answer' &&
+              (signalEvent as any)?.payload?.sdp &&
+              !peer.currentRemoteDescription
+            ) {
+              await peer.setRemoteDescription({
+                type: 'answer',
+                sdp: String((signalEvent as any).payload.sdp),
+              });
+            } else if ((signalEvent as any)?.type === 'ice' && (signalEvent as any)?.payload?.candidate) {
+              await peer.addIceCandidate((signalEvent as any).payload.candidate).catch(() => {
+                // ignore race while remote description is being set
+              });
+            }
+          }
+        } catch (error) {
+          console.warn('[VisualLiveStreamWindow] WebRTC event polling failed:', error);
+        } finally {
+          if (webRtcPeerRef.current && webRtcSessionIdRef.current) {
+            webRtcPollTimerRef.current = window.setTimeout(() => {
+              void pollEvents();
+            }, 250);
+          }
+        }
+      };
+      void pollEvents();
+    } catch (error) {
+      console.warn('[VisualLiveStreamWindow] Failed to start WebRTC viewer:', error);
+      setWebRtcBootstrapping(false);
+      stopWebRtcViewer();
+    }
+  }, [sessionId, shouldUseWebRtcTransport, stopWebRtcViewer, streamId]);
+
+  useEffect(() => {
+    if (!shouldUseWebRtcTransport) {
+      stopWebRtcViewer();
+      return;
+    }
+    void startWebRtcViewer();
     return () => {
-      window.clearTimeout(timeout);
+      stopWebRtcViewer();
     };
-  }, [
-    agentId,
-    desktopDisplayId,
-    frameFallbackTriggered,
-    hasContent,
-    isRunning,
-    sessionId,
-    streamType,
-  ]);
+  }, [shouldUseWebRtcTransport, startWebRtcViewer, stopWebRtcViewer, streamId]);
 
   useEffect(() => {
     if (!streamId) return;
@@ -1418,22 +1559,55 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!value || !interaction.isReady) {
       return;
     }
+    if (pendingModifier) {
+      if (value.length === 1) {
+        void interaction.key({
+          key: value,
+          reason: 'User type from live stream key panel',
+          modifiers: {
+            command: pendingModifier === 'command' || undefined,
+            option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+            control: pendingModifier === 'control' || undefined,
+            shift: pendingModifier === 'shift' || undefined,
+          },
+        });
+      } else {
+        void interaction.type({
+          text: value,
+          reason: `User type from live stream key panel (${pendingModifier})`,
+        });
+      }
+      setTypeInput('');
+      setPendingModifier(null);
+      return;
+    }
     void interaction.type({
       text: value,
       reason: 'User type from live stream key panel',
     });
     setTypeInput('');
-  }, [interaction, typeInput]);
+  }, [interaction, pendingModifier, typeInput]);
 
   const handleFixedKey = useCallback(
     (key: string) => {
       if (!interaction.isReady) return;
+      if (['command', 'control', 'option', 'alt', 'shift', 'fn'].includes(key)) {
+        setPendingModifier(key);
+        return;
+      }
       void interaction.key({
         key,
         reason: 'User fixed key from live stream key panel',
+        modifiers: {
+          command: pendingModifier === 'command' || undefined,
+          option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+          control: pendingModifier === 'control' || undefined,
+          shift: pendingModifier === 'shift' || undefined,
+        },
       });
+      setPendingModifier(null);
     },
-    [interaction]
+    [interaction, pendingModifier]
   );
 
   const windowIdsMatch = useCallback(
@@ -1492,8 +1666,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     setAppsError(null);
     try {
       const result = await p1_desktopTools.desktop(
-        { action: 'list' },
-        'UI: List desktop apps from stream header',
+        {
+          action: 'list',
+        } as any,
+        'UI: List running desktop apps for stream switcher',
         {
           agentId: agentId ?? undefined,
           sessionId: sessionId ?? undefined,
@@ -1501,31 +1677,36 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           userInitiated: true,
         }
       );
-      if (!result.success || !result.data) {
-        throw new Error(result.error || 'Failed to load applications');
+      if ((result as any)?.isError || (result as any)?.success === false) {
+        throw new Error((result as any)?.error || 'Failed to list applications');
       }
-      const apps =
-        (
-          result.data as {
-            apps?: {
-              appId?: string;
-              appName?: string;
-              windows?: { windowId?: string; title?: string }[];
-            }[];
-          }
-        ).apps ?? [];
+      const apps = ((result as any)?.data?.apps ?? (result as any)?.apps ?? []) as Array<{
+        appId?: string;
+        appName?: string;
+        name?: string;
+        frontmost?: boolean;
+        icon?: string | null;
+        windows?: Array<{
+          windowId?: string | number;
+          id?: string | number;
+          title?: string;
+          isFrontmost?: boolean;
+        }>;
+      }>;
       const normalized = apps
-        .filter(app => app?.appId || app?.appName)
+        .filter(app => app?.appId || app?.appName || app?.name)
         .map(app => ({
-          name: app.appName || app.appId || 'Unknown App',
-          appId: app.appId || app.appName || 'unknown',
-          frontmost: false,
-          windows: (app.windows || []).map(window => ({
-            id: window.windowId || '',
-            title: window.title || '',
-            isFrontmost: false,
-          })),
-          icon: null,
+          name: app.appName || app.name || app.appId || 'Unknown App',
+          appId: app.appId || app.appName || app.name || 'unknown',
+          frontmost: Boolean(app.frontmost),
+          windows: (app.windows || [])
+            .map(window => ({
+              id: String(window.windowId ?? window.id ?? ''),
+              title: window.title || '',
+              isFrontmost: Boolean(window.isFrontmost),
+            }))
+            .filter(window => window.id.length > 0),
+          icon: app.icon ?? null,
         }))
         .filter(app => app.windows.length > 0);
       setRemoteApps(normalized);
@@ -1765,6 +1946,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
     return fixedDesktopModifierKeyRows(platform);
   }, []);
+  const modifierPanelRows = useMemo(() => keyPanelRows.filter(item => item.key !== 'escape'), [keyPanelRows]);
+  const pendingModifierLabel = useMemo(() => {
+    if (!pendingModifier) return null;
+    return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
+  }, [keyPanelRows, pendingModifier]);
+  const sendPreviewLabel = useMemo(() => {
+    if (!pendingModifierLabel) return 'Send';
+    return `Send ${pendingModifierLabel}+${typeInput || '...'}`;
+  }, [pendingModifierLabel, typeInput]);
   const appWindowTargets = useMemo<RemoteAppWindowTarget[]>(() => {
     return remoteApps.flatMap(app =>
       app.windows.map(window => ({
@@ -1849,7 +2039,29 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         </button>
         {showTypePanel ? (
           <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+            <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
+              <button
+                onClick={() => handleFixedKey('escape')}
+                className="rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+              >
+                Esc
+              </button>
+              {FUNCTION_KEYS.map(fnKey => (
+                <button
+                  key={fnKey}
+                  onClick={() => handleFixedKey(fnKey.toLowerCase())}
+                  className="rounded border border-slate-700 bg-slate-800 px-0.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+                >
+                  {fnKey}
+                </button>
+              ))}
+            </div>
             <div className="flex gap-2">
+              {pendingModifierLabel ? (
+                <span className="inline-flex items-center rounded border border-sky-500/60 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100">
+                  {pendingModifierLabel}+
+                </span>
+              ) : null}
               <input
                 value={typeInput}
                 onChange={e => setTypeInput(e.target.value)}
@@ -1859,34 +2071,29 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     handleTypeSubmit();
                   }
                 }}
-                placeholder="Type text..."
+                placeholder={pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type text...'}
                 className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
               />
               <button
                 onClick={handleTypeSubmit}
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
               >
-                Send
+                {sendPreviewLabel}
               </button>
             </div>
-            <div className="mt-2 flex flex-wrap gap-1">
-              {keyPanelRows.map(item => (
+            <div className="mt-2 grid grid-cols-5 gap-1">
+              {modifierPanelRows.map(item => (
                 <button
                   key={item.key}
                   onClick={() => handleFixedKey(item.key)}
-                  className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+                  className={`rounded border px-2 py-1 text-[11px] ${
+                    pendingModifier === item.key
+                      ? 'border-sky-500 bg-sky-600/20 text-sky-100'
+                      : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                  }`}
                   title={item.key}
                 >
                   {item.label}
-                </button>
-              ))}
-              {FUNCTION_KEYS.map(fnKey => (
-                <button
-                  key={fnKey}
-                  onClick={() => handleFixedKey(fnKey.toLowerCase())}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
-                >
-                  {fnKey}
                 </button>
               ))}
             </div>
@@ -1900,7 +2107,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   // Preview: rounded-xl, Full: rounded-xl to align with dialog container radius
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
-    : 'flex flex-col overflow-hidden rounded-xl border border-slate-800/70 max-h-[85vh]';
+    : 'flex flex-col overflow-visible rounded-xl border border-slate-800/70 max-h-[85vh]';
 
   const imageAnnotationOverlays = useMemo<ImageAnnotationOverlay[]>(() => {
     if (!isImageHighlightingAnnotation(currentAction)) {
@@ -2061,71 +2268,83 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <>
             {/* Main image display */}
             <div className="relative flex h-full w-full items-center justify-center p-2">
-              <img
-                ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                src={frameSrc}
-                alt={title}
-                className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
-                draggable={false}
-                onLoad={e => {
-                  handleImageLoad(e);
-                  const target = e.currentTarget as HTMLImageElement;
-                  logLiveStream('info', '[LiveStream] Image loaded', {
-                    streamId,
-                    sessionId,
-                    src: frameSrc?.slice(0, 200),
-                    currentSrc: target.currentSrc?.slice(0, 200),
-                    naturalWidth: target.naturalWidth,
-                    naturalHeight: target.naturalHeight,
-                  });
-                  console.log(
-                    `[VisualLiveStreamWindow] Image loaded ${JSON.stringify({
+              {showWebRtcVideo ? (
+                <video
+                  ref={webRtcVideoRef}
+                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
+                  style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                  muted
+                  playsInline
+                  autoPlay
+                />
+              ) : (
+                <SecureImage
+                  ref={mediaElementRef as React.RefObject<HTMLImageElement>}
+                  src={frameSrc}
+                  assetId={selectedFrame?.path}
+                  alt={title}
+                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
+                  style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                  draggable={false}
+                  onLoad={e => {
+                    handleImageLoad(e);
+                    const target = e.currentTarget as HTMLImageElement;
+                    logLiveStream('info', '[LiveStream] Image loaded', {
                       streamId,
                       sessionId,
-                      src: frameSrc?.slice(0, 120),
-                      currentSrc: target.currentSrc?.slice(0, 120),
+                      src: frameSrc?.slice(0, 200),
+                      currentSrc: target.currentSrc?.slice(0, 200),
                       naturalWidth: target.naturalWidth,
                       naturalHeight: target.naturalHeight,
-                    })}`
-                  );
-                }}
-                onError={e => {
-                  const target = e.currentTarget as HTMLImageElement;
-                  logLiveStream('error', '[LiveStream] Image load error', {
-                    streamId,
-                    sessionId,
-                    src: frameSrc?.slice(0, 200),
-                    currentSrc: target.currentSrc?.slice(0, 200),
-                    complete: target.complete,
-                    naturalWidth: target.naturalWidth,
-                    naturalHeight: target.naturalHeight,
-                    apiBaseUrl:
-                      typeof window !== 'undefined'
-                        ? ((window as any).__API_BASE_URL__ ?? null)
-                        : null,
-                  });
-                  console.error('[VisualLiveStreamWindow] Image load error:', {
-                    src: frameSrc?.slice(0, 80),
-                    currentSrc: target.currentSrc?.slice(0, 80),
-                    complete: target.complete,
-                    naturalWidth: target.naturalWidth,
-                    naturalHeight: target.naturalHeight,
-                  });
-                  const retryState = retryStateRef.current;
-                  if (
-                    desiredFrameSrc &&
-                    retryState.src === desiredFrameSrc &&
-                    !retryState.retried
-                  ) {
-                    retryState.retried = true;
-                    retryState.timeoutId = window.setTimeout(() => {
-                      retryState.timeoutId = null;
-                      setRetryBump(prev => prev + 1);
-                    }, 2000);
-                  }
-                }}
-              />
+                    });
+                    console.log(
+                      `[VisualLiveStreamWindow] Image loaded ${JSON.stringify({
+                        streamId,
+                        sessionId,
+                        src: frameSrc?.slice(0, 120),
+                        currentSrc: target.currentSrc?.slice(0, 120),
+                        naturalWidth: target.naturalWidth,
+                        naturalHeight: target.naturalHeight,
+                      })}`
+                    );
+                  }}
+                  onError={e => {
+                    const target = e.currentTarget as HTMLImageElement;
+                    logLiveStream('error', '[LiveStream] Image load error', {
+                      streamId,
+                      sessionId,
+                      src: frameSrc?.slice(0, 200),
+                      currentSrc: target.currentSrc?.slice(0, 200),
+                      complete: target.complete,
+                      naturalWidth: target.naturalWidth,
+                      naturalHeight: target.naturalHeight,
+                      apiBaseUrl:
+                        typeof window !== 'undefined'
+                          ? ((window as any).__API_BASE_URL__ ?? null)
+                          : null,
+                    });
+                    console.error('[VisualLiveStreamWindow] Image load error:', {
+                      src: frameSrc?.slice(0, 80),
+                      currentSrc: target.currentSrc?.slice(0, 80),
+                      complete: target.complete,
+                      naturalWidth: target.naturalWidth,
+                      naturalHeight: target.naturalHeight,
+                    });
+                    const retryState = retryStateRef.current;
+                    if (
+                      desiredFrameSrc &&
+                      retryState.src === desiredFrameSrc &&
+                      !retryState.retried
+                    ) {
+                      retryState.retried = true;
+                      retryState.timeoutId = window.setTimeout(() => {
+                        retryState.timeoutId = null;
+                        setRetryBump(prev => prev + 1);
+                      }, 2000);
+                    }
+                  }}
+                />
+              )}
               {framePending ? (
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
                   <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
@@ -2134,7 +2353,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                 </div>
               ) : null}
-              {imageAnnotationOverlays.map(box => {
+              {!showWebRtcVideo &&
+                imageAnnotationOverlays.map(box => {
                 const borderColor = toRgba(box.color, 0.85);
                 const fillColor = toRgba(box.color, 0.22);
                 return (
@@ -2173,9 +2393,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     </div>
                   </div>
                 );
-              })}
+                })}
               {/* Click location indicator - only show in full variant */}
-              {clickIndicator && !isPreview && (
+              {!showWebRtcVideo && clickIndicator && !isPreview && (
                 <div
                   className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
                   style={{
@@ -2213,7 +2433,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           </div>
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">
-            <Loader2 className="h-8 w-8 animate-spin text-slate-400" />
+            <div className="flex items-center gap-2 text-slate-400">
+              <Loader2 className="h-8 w-8 animate-spin" />
+              {webRtcBootstrapping ? <span className="text-xs">Connecting live stream…</span> : null}
+            </div>
           </div>
         ) : (
           <div className="flex h-full items-center justify-center px-4 text-center text-sm text-slate-400">

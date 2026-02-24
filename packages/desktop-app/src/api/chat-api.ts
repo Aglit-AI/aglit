@@ -329,18 +329,8 @@ const parseResponsePayload = async (
       return await decryptPayload(parsed as EncryptedPayloadEnvelope);
     } catch (decryptError) {
       console.warn('[ChatAPI] Failed to decrypt response:', decryptError);
-      // Dispatch event to trigger re-auth flow
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('remoteSessionAuthRequired', {
-            detail: { source: 'chat-api', reason: 'no_encryption_key' },
-          })
-        );
-      }
-      // Throw an error that triggers re-auth
-      const error = new Error('Encryption key missing or invalid - please re-authenticate');
-      (error as any).status = 401;
-      (error as any).body = { reason: 'no_encryption_key' };
+      const error = new Error('Failed to decrypt encrypted response');
+      (error as any).code = 'encrypted_response_decrypt_failed';
       throw error;
     }
   }
@@ -526,11 +516,32 @@ const makeRequest = async <T>(
     setDesktopDirectUrl(proxiedOrigin);
   }
 
-  const parsedBody = await parseResponsePayload(
-    response,
-    context === 'user-remote',
-    publicAuthSessionId
-  );
+  let parsedBody: any;
+  try {
+    parsedBody = await parseResponsePayload(response, context === 'user-remote', publicAuthSessionId);
+  } catch (parseError) {
+    const parseErrorCode =
+      parseError && typeof parseError === 'object' && 'code' in parseError
+        ? (parseError as any).code
+        : null;
+    if (
+      context === 'user-remote' &&
+      response.status === 401 &&
+      parseErrorCode === 'encrypted_response_decrypt_failed' &&
+      typeof window !== 'undefined'
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('remoteSessionAuthRequired', {
+          detail: { source: 'chat-api', reason: 'no_encryption_key' },
+        })
+      );
+      const authError = new Error('Encryption key missing or invalid - please re-authenticate');
+      (authError as any).status = 401;
+      (authError as any).body = { reason: 'no_encryption_key' };
+      throw authError;
+    }
+    throw parseError;
+  }
 
   if (!response.ok) {
     const topLevelMessage = typeof parsedBody?.message === 'string' ? parsedBody.message : null;
@@ -552,8 +563,9 @@ const makeRequest = async <T>(
     // Check if the error message contains an encrypted payload (key mismatch)
     const messageToCheck = typeof errorMessage === 'string' ? errorMessage : '';
     if (
-      messageToCheck.includes('_aglitEncrypted') ||
-      messageToCheck.includes('"algorithm":"AES-256-GCM"')
+      response.status === 401 &&
+      (messageToCheck.includes('_aglitEncrypted') ||
+        messageToCheck.includes('"algorithm":"AES-256-GCM"'))
     ) {
       console.warn('[ChatAPI] Error contains encrypted payload - encryption keys out of sync');
       // Dispatch event to trigger re-auth flow

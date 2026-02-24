@@ -1132,7 +1132,7 @@ export class DesktopService {
       this.streamLastActivity.set(key, Date.now());
 
       // Set faster capture interval for interactive mode
-      const intervalMs = params.intervalMs ?? 250; // 4 FPS for interactive mode
+      const intervalMs = Math.max(100, params.intervalMs ?? 100); // clamp to avoid capture pipeline overload
       this.streamCaptureIntervals.set(key, intervalMs);
 
       // Refresh app metadata if needed
@@ -1828,8 +1828,11 @@ export class DesktopService {
 
     // Check for inactivity timeout
     const lastActivity = this.streamLastActivity.get(key);
+    const skipInactivityTimeout =
+      params.streamType === 'desktop' || params.streamType === 'app';
     if (
       !isAlwaysOn &&
+      !skipInactivityTimeout &&
       lastActivity &&
       Number.isFinite(DesktopService.STREAM_INACTIVITY_TIMEOUT_MS)
     ) {

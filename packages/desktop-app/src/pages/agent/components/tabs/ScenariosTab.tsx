@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { AgentScenario } from '@aglit-ai/types';
-import { Check, Plus, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 
 import { GradientButton } from '../../../../components/GradientButton';
 import type { ChatUIMode } from '../../../../components/chat/dialog/types';
@@ -131,7 +131,7 @@ export function ScenariosTab({
 
   const handleDraftScenarioChange = (
     index: number,
-    field: 'id' | 'name' | 'description' | 'toolId' | 'entryPoint' | 'isVisibleInDropdown',
+    field: 'id' | 'name' | 'description' | 'toolId' | 'createChatMessage',
     value: string | boolean
   ) => {
     setScenarioDraft(prev =>
@@ -155,7 +155,6 @@ export function ScenariosTab({
         name: 'New scenario',
         description: '',
         toolId: '',
-        isVisibleInDropdown: true,
       } as AgentScenario,
     ]);
   };
@@ -176,12 +175,10 @@ export function ScenariosTab({
           typeof entry.description === 'string' ? entry.description.trim() : undefined;
         const toolId =
           typeof (entry as any).toolId === 'string' ? (entry as any).toolId.trim() : '';
-        const entryPoint =
-          typeof (entry as any).entryPoint === 'string' ? (entry as any).entryPoint.trim() : '';
-        const isVisibleInDropdown =
-          typeof (entry as any).isVisibleInDropdown === 'boolean'
-            ? (entry as any).isVisibleInDropdown
-            : true;
+        const createChatMessage =
+          typeof (entry as any).createChatMessage === 'string'
+            ? (entry as any).createChatMessage.trim()
+            : '';
         if (!id || !name) {
           return null;
         }
@@ -190,8 +187,7 @@ export function ScenariosTab({
           name,
           ...(description ? { description } : {}),
           ...(toolId ? { toolId } : {}),
-          ...(entryPoint ? { entryPoint } : {}),
-          isVisibleInDropdown,
+          ...(createChatMessage ? ({ createChatMessage } as any) : {}),
         } as AgentScenario;
       })
       .filter((entry): entry is AgentScenario => Boolean(entry));
@@ -423,13 +419,11 @@ export function ScenariosTab({
                 <tr>
                   <th className="px-3 py-2 text-left w-[360px]">Scenario</th>
                   <th className="px-3 py-2 text-left w-[240px]">Context</th>
-                  <th className="px-3 py-2 text-center w-[90px]">Visible</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 dark:divide-slate-700">
                 {paginatedScenarios.map(scenario => {
                   const contextEntries = getScenarioEntries(scenario);
-                  const showInDropdown = (scenario as any).isVisibleInDropdown !== false;
 
                   return (
                     <tr key={scenario.id} className="align-top">
@@ -531,18 +525,6 @@ export function ScenariosTab({
                             </p>
                           </div>
                         </div>
-                      </td>
-                      <td className="px-3 py-3 w-[90px] align-top text-center">
-                        {showInDropdown ? (
-                          <div className="inline-flex items-center justify-center rounded-full bg-sky-100 px-2 py-2 dark:bg-sky-900/60">
-                            <Check
-                              className="h-4 w-4 text-sky-700 dark:text-sky-200"
-                              aria-label="Visible in dropdown"
-                            />
-                          </div>
-                        ) : (
-                          <span className="text-xs text-slate-500 dark:text-slate-400">Hidden</span>
-                        )}
                       </td>
                     </tr>
                   );

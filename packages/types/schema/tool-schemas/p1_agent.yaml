@@ -46,15 +46,12 @@ p1_agent:
           description:
             type: string
             description: "Scenario summary shown in UI."
-          isVisibleInDropdown:
-            type: boolean
-            description: "When false, hide from scenario dropdowns."
           toolId:
             type: string
             description: "Backing custom tool ID to execute."
-          entryPoint:
+          createChatMessage:
             type: string
-            description: "Relative entry script path."
+            description: "Optional user message to inject when launching this scenario."
           variables:
             type: object
             additionalProperties:

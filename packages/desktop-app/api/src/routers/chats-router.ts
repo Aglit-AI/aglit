@@ -31,6 +31,7 @@ import { SessionTodoService } from '../services/chat/session-todo-service';
 import { BrowserService } from '../services/core/browser/browser-automation-service';
 import { WindowRecordingService } from '../services/core/window/window-recording-service';
 import { DesktopService } from '../services/core/desktop-automation-service';
+import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { TerminalService } from '../services/core/terminal/terminal-automation-service';
 import { LiveStreamControllerService } from '../services/live-stream/live-stream-controller-service';
@@ -122,6 +123,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     deps.storageManager || container.resolve<FileStorageManager>('StorageManager');
   const toolApprovalService = deps.toolApprovalService || container.resolve(PausedToolService);
   const remoteCameraService = container.resolve(RemoteCameraService);
+  const remoteDesktopWebRtcService = container.resolve(RemoteDesktopWebRtcService);
   const toolsProviderService =
     deps.toolsProviderService ||
     (() => {
@@ -693,8 +695,24 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         ) => {
           if (eventSessionId !== sessionId || res.writableEnded) return;
 
-          // Only forward session_stop/session_finalized from global events
-          // (other events come through the stream subscription)
+          const activeSession = findActiveSession();
+          if (!activeSession) {
+            currentStreamId = null;
+            sessionEventSubscriber(event);
+            return;
+          }
+
+          // Session still active; keep following the active stream id if it rotated.
+          if (currentStreamId !== activeSession.streamId) {
+            if (currentStreamId) {
+              removeSubscriber(currentStreamId, sessionEventSubscriber);
+            }
+            currentStreamId = activeSession.streamId;
+            addSubscriber(currentStreamId, sessionEventSubscriber);
+          }
+
+          // When active, only forward lifecycle events from the global bus.
+          // Stream payloads arrive through the stream subscription above.
           if (event.type === 'session_stop' || event.type === 'session_finalized') {
             sessionEventSubscriber(event);
           }
@@ -1197,6 +1215,135 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const createRemoteDesktopWebRtcSessionHandler = async (req: Request, res: Response) => {
+    try {
+      const { sessionId } = req.params;
+      const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
+      if (!sessionId || !streamId) {
+        return res
+          .status(400)
+          .json({ success: false, error: 'sessionId and streamId are required' });
+      }
+
+      const session = remoteDesktopWebRtcService.createSession(sessionId, streamId);
+      emitEventToSession(sessionId, {
+        type: 'remote_desktop_webrtc_request',
+        sessionId,
+        data: {
+          streamId,
+          webrtcSessionId: session.sessionId,
+          chatSessionId: sessionId,
+        },
+        timestamp: new Date().toISOString(),
+      });
+      return res.json({
+        success: true,
+        sessionId: session.sessionId,
+        chatSessionId: session.chatSessionId,
+        streamId: session.streamId,
+        createdAt: session.createdAt,
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to create WebRTC session:', error);
+      return res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to create WebRTC session',
+      });
+    }
+  };
+
+  const listRemoteDesktopWebRtcSessionsHandler = async (req: Request, res: Response) => {
+    const { sessionId } = req.params;
+    const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+    if (!sessionId) {
+      return res.status(400).json({ success: false, error: 'sessionId is required' });
+    }
+    const sessions = remoteDesktopWebRtcService.listSessionsForChat(
+      sessionId,
+      Number.isFinite(since) ? since : 0
+    );
+    return res.json({ success: true, sessions });
+  };
+
+  const submitRemoteDesktopWebRtcOfferHandler = async (req: Request, res: Response) => {
+    const { sessionId, webrtcSessionId } = req.params;
+    const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
+    const from = req.body?.from === 'host' ? 'host' : 'viewer';
+    if (!sessionId || !webrtcSessionId || !sdp) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+    }
+
+    const session = remoteDesktopWebRtcService.setOffer(webrtcSessionId, from, sdp);
+    if (!session || session.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
+  };
+
+  const submitRemoteDesktopWebRtcAnswerHandler = async (req: Request, res: Response) => {
+    const { sessionId, webrtcSessionId } = req.params;
+    const sdp = typeof req.body?.sdp === 'string' ? req.body.sdp : '';
+    const from = req.body?.from === 'viewer' ? 'viewer' : 'host';
+    if (!sessionId || !webrtcSessionId || !sdp) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'sessionId, webrtcSessionId, and sdp are required' });
+    }
+
+    const session = remoteDesktopWebRtcService.setAnswer(webrtcSessionId, from, sdp);
+    if (!session || session.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
+  };
+
+  const submitRemoteDesktopWebRtcIceHandler = async (req: Request, res: Response) => {
+    const { sessionId, webrtcSessionId } = req.params;
+    const from = req.body?.from === 'host' ? 'host' : 'viewer';
+    const candidate = req.body?.candidate;
+    if (!sessionId || !webrtcSessionId || candidate === undefined) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId, webrtcSessionId, and candidate are required',
+      });
+    }
+
+    const session = remoteDesktopWebRtcService.addIceCandidate(webrtcSessionId, from, candidate);
+    if (!session || session.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    return res.json({ success: true, sessionId: session.sessionId, updatedAt: session.updatedAt });
+  };
+
+  const getRemoteDesktopWebRtcEventsHandler = async (req: Request, res: Response) => {
+    const { sessionId, webrtcSessionId } = req.params;
+    const since = Number.parseInt(String(req.query?.since ?? '0'), 10);
+    const role = req.query?.role === 'host' ? 'host' : 'viewer';
+    if (!sessionId || !webrtcSessionId) {
+      return res
+        .status(400)
+        .json({ success: false, error: 'sessionId and webrtcSessionId are required' });
+    }
+
+    const result = remoteDesktopWebRtcService.getEventsSince(
+      webrtcSessionId,
+      Number.isFinite(since) ? since : 0,
+      role
+    );
+    if (!result || result.session.chatSessionId !== sessionId) {
+      return res.status(404).json({ success: false, error: 'WebRTC session not found' });
+    }
+    return res.json({
+      success: true,
+      sessionId: result.session.sessionId,
+      streamId: result.session.streamId,
+      events: result.events,
+      updatedAt: result.session.updatedAt,
+    });
+  };
+
   baseRouter.registerRoutes([
     {
       path: '/:sessionId/remote-camera/start',
@@ -1212,6 +1359,36 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/remote-camera/stop',
       method: 'POST',
       handler: stopRemoteCameraHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions',
+      method: 'POST',
+      handler: createRemoteDesktopWebRtcSessionHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions',
+      method: 'GET',
+      handler: listRemoteDesktopWebRtcSessionsHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/offer',
+      method: 'POST',
+      handler: submitRemoteDesktopWebRtcOfferHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/answer',
+      method: 'POST',
+      handler: submitRemoteDesktopWebRtcAnswerHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/ice',
+      method: 'POST',
+      handler: submitRemoteDesktopWebRtcIceHandler,
+    },
+    {
+      path: '/:sessionId/remote-desktop/webrtc/sessions/:webrtcSessionId/events',
+      method: 'GET',
+      handler: getRemoteDesktopWebRtcEventsHandler,
     },
   ]);
 

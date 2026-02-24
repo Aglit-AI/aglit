@@ -135,6 +135,10 @@ export type ChatDialogProps = {
    */
   allowAudioCapture?: boolean;
   /**
+   * When false, hide the "record video" option in the attachment menu.
+   */
+  allowVideoCapture?: boolean;
+  /**
    * When false, hide the "sketch" option in the attachment menu.
    */
   allowSketchCapture?: boolean;

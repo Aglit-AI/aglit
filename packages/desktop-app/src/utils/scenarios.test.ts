@@ -13,7 +13,6 @@ describe('runAgentScenario', () => {
     id: 'scenario-1',
     name: 'Demo Scenario',
     toolId: 'custom:demo',
-    entryPoint: 'main.ts',
     variables: { foo: 'bar' },
   };
 
@@ -43,12 +42,10 @@ describe('runAgentScenario', () => {
           extra: '1',
           __userInitiated: true,
           context: '{"name":"Pat"}',
-          entryPoint: 'main.ts',
           env: {
             foo: 'override',
             extra: '1',
             CONTEXT: '{"name":"Pat"}',
-            ENTRY_POINT: 'main.ts',
           },
         },
       })
