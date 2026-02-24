@@ -130,10 +130,7 @@ export class LocalTunnelProvider implements TunnelProvider {
 
     let nodeExecutable: string;
     try {
-      nodeExecutable =
-        process.platform === 'win32'
-          ? PathManager.getNodeExecutablePathShort()
-          : PathManager.getNodeExecutablePath();
+      nodeExecutable = PathManager.getNodeExecutablePath();
     } catch (error) {
       this.logger?.error?.(
         `[LocalTunnel] Failed to resolve Node runtime: ${error instanceof Error ? error.message : error}`

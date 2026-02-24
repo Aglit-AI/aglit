@@ -283,9 +283,7 @@ export class CodeTool extends BaseTool {
 
   private getNodeExecutablePath(): string {
     try {
-      return process.platform === 'win32'
-        ? PathManager.getNodeExecutablePathShort()
-        : PathManager.getNodeExecutablePath();
+      return PathManager.getNodeExecutablePath();
     } catch {
       return process.execPath;
     }

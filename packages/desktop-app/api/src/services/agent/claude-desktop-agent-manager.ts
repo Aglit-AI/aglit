@@ -284,10 +284,7 @@ export class ClaudeDesktopAgentManager {
 
     for (const [agentId, serverInfo] of this.mcpServers) {
       const serverConfig = {
-        command:
-          process.platform === 'win32'
-            ? PathManager.getNodeExecutablePathShort()
-            : PathManager.getNodeExecutablePath(),
+        command: PathManager.getNodeExecutablePath(),
         args: [
           PathManager.getMCPStandalonePath(), // Use absolute path instead of relative
           '--agent-id',

@@ -34,12 +34,6 @@ const CODEX_IPV4_HOST = '127.0.0.1';
 const CODEX_PROXY_TTL_MS = 10 * 60 * 1000;
 const SETUP_AUTH_DEBUG_TTL_MS = 5 * 60 * 1000;
 
-const resolveRuntimeNodeExecutable = (): string => {
-  return process.platform === 'win32'
-    ? PathManager.getNodeExecutablePathShort()
-    : PathManager.getNodeExecutablePath();
-};
-
 let codexIpv6Proxy: http.Server | null = null;
 let codexIpv6ProxyTimer: NodeJS.Timeout | null = null;
 
@@ -441,7 +435,7 @@ function resolveInstallerScript(scriptName: string): string | null {
 
 function resolveBundledNodeExecutable(): string | null {
   try {
-    return resolveRuntimeNodeExecutable();
+    return PathManager.getNodeExecutablePath();
   } catch {
     return null;
   }
@@ -487,7 +481,7 @@ async function checkSystemDependency(
   DEFAULT_BIN_CANDIDATES.forEach(candidate => appendPath(candidate));
 
   try {
-    const nodeRuntimeDir = path.dirname(resolveRuntimeNodeExecutable());
+    const nodeRuntimeDir = path.dirname(PathManager.getNodeExecutablePath());
     appendPath(nodeRuntimeDir);
   } catch (error) {
     console.warn(
@@ -596,7 +590,7 @@ function ensureBootstrapScript(): string {
   const scriptPath = path.join(setupDir, 'bootstrap-deps.sh');
   let nodeExecutable: string | null = null;
   try {
-    nodeExecutable = resolveRuntimeNodeExecutable();
+    nodeExecutable = PathManager.getNodeExecutablePath();
   } catch (error) {
     console.warn('[WARN] [Setup] Failed to resolve bundled node executable:', error);
   }
@@ -810,7 +804,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       }
 
       // Run installer in background
-      const nodeExecutable = resolveRuntimeNodeExecutable();
+      const nodeExecutable = PathManager.getNodeExecutablePath();
       const child = spawn(
         nodeExecutable,
         [installerPath],
@@ -849,7 +843,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const bootstrapPath = buildPathEnv(
         [
           path.join(PathManager.getUserDataPath(), 'bin'),
-          path.dirname(resolveRuntimeNodeExecutable()),
+          path.dirname(PathManager.getNodeExecutablePath()),
         ],
         process.env.PATH ?? process.env.Path
       );
@@ -945,7 +939,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
 
       // Run installations in background (sequentially to avoid password prompt conflicts)
       (async () => {
-        const nodeExecutable = resolveRuntimeNodeExecutable();
+        const nodeExecutable = PathManager.getNodeExecutablePath();
 
         for (const dep of missingDeps) {
           const depState = state.dependencies.find(d => d.id === dep.id);
@@ -1266,7 +1260,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
         requestedMode,
       });
 
-      const nodeExecutable = resolveRuntimeNodeExecutable();
+      const nodeExecutable = PathManager.getNodeExecutablePath();
       const nodeBinaryDir = path.dirname(nodeExecutable);
       const wrapWithNode = (cliPath: string): string[] => [nodeExecutable, cliPath];
       const resolveCodexBinary = (

@@ -1985,8 +1985,9 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         // In packaged builds (and many macOS GUI launches), PATH won't include Homebrew/nvm,
         // so `node` may be missing even when it exists on the system. Always use the bundled
         // Node runtime to make custom tools reliable in production.
-        const nodeExecutable = PathManager.getNodeExecutablePathShort();
-        shellCommand = `${escapeArg(nodeExecutable)} ${escapeArg(normalizedRelativePath)}`;
+        shellCommand = `${escapeArg(PathManager.getNodeExecutablePath())} ${escapeArg(
+          normalizedRelativePath
+        )}`;
         break;
       case 'typescript':
       case 'ts': {
