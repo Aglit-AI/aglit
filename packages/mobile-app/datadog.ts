@@ -1,5 +1,4 @@
 import { Platform } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
 
 const EMAIL_PATTERN = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 const UUID_PATTERN =
@@ -34,7 +33,6 @@ const shouldEnable = (): boolean => {
 };
 
 let initialized = false;
-let cachedAccessToken: string | null = null;
 
 const getConfig = () => {
   if (!shouldEnable()) {
@@ -50,7 +48,7 @@ const getConfig = () => {
     'production'
   ).trim();
   return {
-    url: `${apiBaseUrl}/users/me/telemetry`,
+    url: `${apiBaseUrl}/telemetry`,
     service: service || 'aglit-mobile-app',
     env: env || 'production',
   };
@@ -60,25 +58,8 @@ export const initMobileDatadog = (): void => {
   initialized = true;
 };
 
-export const setMobileTelemetryAccessToken = (token: string | null | undefined): void => {
-  cachedAccessToken = typeof token === 'string' && token.trim().length > 0 ? token.trim() : null;
-};
-
-const getBearerAccessToken = async (): Promise<string | null> => {
-  if (cachedAccessToken) {
-    return cachedAccessToken.startsWith('Bearer ')
-      ? cachedAccessToken
-      : `Bearer ${cachedAccessToken}`;
-  }
-  try {
-    const storedToken = await SecureStore.getItemAsync('accessToken');
-    if (!storedToken || storedToken.trim().length === 0) {
-      return null;
-    }
-    return storedToken.startsWith('Bearer ') ? storedToken : `Bearer ${storedToken}`;
-  } catch {
-    return null;
-  }
+export const setMobileTelemetryAccessToken = (_token: string | null | undefined): void => {
+  void _token;
 };
 
 export const trackMobileError = async (error: unknown, isFatal = false): Promise<void> => {
@@ -99,11 +80,6 @@ export const trackMobileError = async (error: unknown, isFatal = false): Promise
     `platform:${Platform.OS}`,
     `fatal:${isFatal ? 'true' : 'false'}`,
   ];
-
-  const authToken = await getBearerAccessToken();
-  if (!authToken) {
-    return;
-  }
 
   try {
     const payload = {
@@ -137,7 +113,6 @@ export const trackMobileError = async (error: unknown, isFatal = false): Promise
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: authToken,
       },
       body: JSON.stringify(payload),
     });

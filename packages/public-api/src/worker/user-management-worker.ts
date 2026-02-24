@@ -27,6 +27,8 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { AuthorizationService } from '../services/authorization-service';
 import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
 import { sendDatadogMetrics } from '../core/datadog-metrics';
+import type { DatadogLogsEnv } from '../core/datadog-logs';
+import { sendDatadogLogs } from '../core/datadog-logs';
 import {
   redactDatadogAttributes,
   redactDatadogTag,
@@ -72,7 +74,7 @@ type Variables = {
   sessionCsrfToken?: string | null;
 };
 
-interface Env extends DatadogMetricsEnv {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   AGENT_STORE: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
@@ -2927,8 +2929,8 @@ app.put('/me', requireAuth, async c => {
   }
 });
 
-// POST /me/telemetry - Ingest desktop telemetry (metrics + error logs)
-app.post('/me/telemetry', requireAuth, async c => {
+// POST /telemetry - Ingest telemetry (metrics + error logs)
+app.post('/telemetry', async c => {
   try {
     const body = (await c.req.json()) as {
       source?: string;
@@ -2950,6 +2952,19 @@ app.post('/me/telemetry', requireAuth, async c => {
 
     if (metrics.length > 0) {
       await sendDatadogMetrics(c.env, metrics as DatadogMetricInput[]);
+    }
+
+    if (errorLogs.length > 0) {
+      const datadogLogs = errorLogs.map(log => ({
+        message: log.message,
+        level: 'error' as const,
+        tags: (log.tags ?? []).concat([`source:${source}`]),
+        attributes: {
+          ...log.attributes,
+          telemetry_source: source,
+        },
+      }));
+      await sendDatadogLogs(c.env, datadogLogs);
     }
 
     for (const log of errorLogs) {
