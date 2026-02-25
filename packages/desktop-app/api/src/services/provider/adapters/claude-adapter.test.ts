@@ -41,6 +41,10 @@ const createContext = (overrides: Partial<any> = {}) => {
   return context;
 };
 
+beforeEach(() => {
+  delete (globalThis as any).__claudeAdapterCache__;
+});
+
 describe('ClaudeAdapter auth error detection', () => {
   it('emits provider_error with status=401 when an auth-expired error is observed', () => {
     const adapter = new ClaudeAdapter();
@@ -192,5 +196,177 @@ describe('ClaudeAdapter config project resolution', () => {
 
     expect(config.projects?.[path.resolve(hostHomeDir)]).toBeDefined();
     expect(config.projects?.[sessionPath]).toBeUndefined();
+  });
+});
+
+describe('ClaudeAdapter keychain sync safety', () => {
+  it('does not overwrite usable local credentials with keychain credentials', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-credentials-'));
+    const configDir = path.join(tempRoot, 'config');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+
+    const credentialsPath = path.join(configDir, '.credentials.json');
+    const localCredentials = {
+      claudeAiOauth: {
+        accessToken: 'local-fresh-access-token',
+        refreshToken: 'local-refresh-token',
+      },
+    };
+    fs.writeFileSync(credentialsPath, JSON.stringify(localCredentials), 'utf8');
+
+    const keychainSpy = jest
+      .spyOn(adapter as any, 'getKeychainCredentials')
+      .mockReturnValue(
+        JSON.stringify({
+          claudeAiOauth: {
+            accessToken: 'stale-keychain-token',
+            expiresAt: Date.now() - 60_000,
+          },
+        })
+      );
+
+    adapter.writeConfigToHost({
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: tempRoot,
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        AGLIT_WORKING_DIRECTORY: workingDirectory,
+        SERVER_PORT: '49217',
+      },
+    });
+
+    const after = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
+    expect(after?.claudeAiOauth?.accessToken).toBe('local-fresh-access-token');
+    expect(keychainSpy).not.toHaveBeenCalled();
+  });
+
+  it('forces fresh keychain fetch when local credentials are expired', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-credentials-'));
+    const configDir = path.join(tempRoot, 'config');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-2');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+
+    const credentialsPath = path.join(configDir, '.credentials.json');
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'expired-local-token',
+          expiresAt: Date.now() - 60_000,
+        },
+      }),
+      'utf8'
+    );
+
+    const keychainSpy = jest
+      .spyOn(adapter as any, 'getKeychainCredentials')
+      .mockReturnValue(null);
+
+    adapter.writeConfigToHost({
+      agentId: 'root-agent',
+      sessionId: 'session-2',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: tempRoot,
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        AGLIT_WORKING_DIRECTORY: workingDirectory,
+        SERVER_PORT: '49217',
+      },
+    });
+
+    expect(keychainSpy).toHaveBeenCalledWith({ forceRefresh: true });
+  });
+
+  it('repairs corrupted local credentials after auth failure once OAuth refreshes keychain', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-credentials-'));
+    const configDir = path.join(tempRoot, 'config');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-3');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+
+    const credentialsPath = path.join(configDir, '.credentials.json');
+    fs.writeFileSync(
+      credentialsPath,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'corrupted-local-token',
+          refreshToken: 'corrupted-local-refresh',
+          expiresAt: Date.now() + 60 * 60 * 1000,
+        },
+      }),
+      'utf8'
+    );
+
+    const authContext = createContext({ sessionId: 'session-3' });
+    adapter.handleInvocationStart?.({ prompt: '' }, authContext);
+    adapter.handleInvocationEvent?.(
+      {
+        type: 'assistant',
+        message: {
+          content: [
+            {
+              type: 'text',
+              text: 'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"OAuth token has expired. Please run /login"}}',
+            },
+          ],
+        },
+      },
+      authContext
+    );
+    const exitResult = adapter.handleProcessExit(authContext);
+    expect(exitResult?.providerEvent?.type).toBe('provider_error');
+    expect((exitResult?.providerEvent?.details as any)?.status).toBe(401);
+
+    const keychainSpy = jest
+      .spyOn(adapter as any, 'getKeychainCredentials')
+      .mockReturnValue(
+        JSON.stringify({
+          claudeAiOauth: {
+            accessToken: 'fresh-token-after-oauth',
+            refreshToken: 'fresh-refresh-after-oauth',
+            expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+          },
+        })
+      );
+
+    adapter.writeConfigToHost({
+      agentId: 'root-agent',
+      sessionId: 'session-3',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: tempRoot,
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        AGLIT_WORKING_DIRECTORY: workingDirectory,
+        SERVER_PORT: '49217',
+      },
+    });
+
+    expect(keychainSpy).toHaveBeenCalledWith({ forceRefresh: true });
+    const after = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
+    expect(after?.claudeAiOauth?.accessToken).toBe('fresh-token-after-oauth');
+    expect(after?.claudeAiOauth?.refreshToken).toBe('fresh-refresh-after-oauth');
   });
 });

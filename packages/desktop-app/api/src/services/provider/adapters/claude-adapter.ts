@@ -45,11 +45,22 @@ interface ClaudeAdapterGlobalCache {
   cliPath: string | null;
   keychain: { json: string; fetchedAt: number } | null;
   initialized: boolean;
+  forceCredentialResync: boolean;
+}
+interface ClaudeCredentialMetadata {
+  hasToken: boolean;
+  expiresAtMs: number | null;
+  isExpired: boolean | null;
 }
 const GLOBAL_CACHE_KEY = '__claudeAdapterCache__';
 function getGlobalCache(): ClaudeAdapterGlobalCache {
   if (!(globalThis as any)[GLOBAL_CACHE_KEY]) {
-    (globalThis as any)[GLOBAL_CACHE_KEY] = { cliPath: null, keychain: null, initialized: false };
+    (globalThis as any)[GLOBAL_CACHE_KEY] = {
+      cliPath: null,
+      keychain: null,
+      initialized: false,
+      forceCredentialResync: false,
+    };
   }
   return (globalThis as any)[GLOBAL_CACHE_KEY];
 }
@@ -124,6 +135,7 @@ export class ClaudeAdapter implements ProviderAdapter {
 
   // TTL for keychain cache
   private static readonly KEYCHAIN_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+  private static readonly CREDENTIAL_EXPIRY_SKEW_MS = 30 * 1000; // 30 seconds
 
   /**
    * Lazy-load the CLI path with global caching that survives HMR
@@ -145,18 +157,25 @@ export class ClaudeAdapter implements ProviderAdapter {
    * Get keychain credentials with global caching that survives HMR.
    * Returns cached value if within TTL, otherwise fetches fresh from Keychain.
    */
-  private getKeychainCredentials(): string | null {
+  private getKeychainCredentials(options?: { forceRefresh?: boolean }): string | null {
     const now = Date.now();
     const cache = getGlobalCache();
+    const forceRefresh = options?.forceRefresh === true;
 
     // Return cached if valid
-    if (cache.keychain && now - cache.keychain.fetchedAt < ClaudeAdapter.KEYCHAIN_CACHE_TTL_MS) {
+    if (
+      !forceRefresh &&
+      cache.keychain &&
+      now - cache.keychain.fetchedAt < ClaudeAdapter.KEYCHAIN_CACHE_TTL_MS
+    ) {
       console.log(
         `⏱️ [ClaudeAdapter] Keychain cache HIT (age: ${now - cache.keychain.fetchedAt}ms)`
       );
       return cache.keychain.json;
     }
-    console.log(`⏱️ [ClaudeAdapter] Keychain cache MISS - fetching from Keychain`);
+    console.log(
+      `⏱️ [ClaudeAdapter] Keychain cache ${forceRefresh ? 'BYPASS' : 'MISS'} - fetching from Keychain`
+    );
 
     // Fetch from Keychain
     try {
@@ -174,6 +193,117 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     return null;
+  }
+
+  private invalidateKeychainCache(reason: string): void {
+    const cache = getGlobalCache();
+    cache.keychain = null;
+    verboseLog(`[ClaudeAdapter] Invalidated keychain cache (${reason})`);
+  }
+
+  private markCredentialResyncNeeded(reason: string): void {
+    const cache = getGlobalCache();
+    cache.forceCredentialResync = true;
+    verboseLog(`[ClaudeAdapter] Marked credential resync as needed (${reason})`);
+  }
+
+  private consumeCredentialResyncFlag(): boolean {
+    const cache = getGlobalCache();
+    const shouldResync = cache.forceCredentialResync === true;
+    if (shouldResync) {
+      cache.forceCredentialResync = false;
+    }
+    return shouldResync;
+  }
+
+  private hasCredentialToken(payload: unknown): boolean {
+    if (!payload || typeof payload !== 'object') {
+      return false;
+    }
+    const candidate = payload as Record<string, unknown>;
+    const tokenFields = [
+      candidate.accessToken,
+      candidate.access_token,
+      candidate.refreshToken,
+      candidate.refresh_token,
+      candidate.id_token,
+      candidate.idToken,
+      candidate.token,
+    ];
+    return tokenFields.some(value => typeof value === 'string' && value.trim().length > 0);
+  }
+
+  private normalizeCredentialExpiry(raw: unknown): number | null {
+    if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+      return raw >= 1_000_000_000_000 ? raw : raw * 1000;
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        return null;
+      }
+      if (/^\d+$/.test(trimmed)) {
+        return this.normalizeCredentialExpiry(Number(trimmed));
+      }
+      const parsedDate = Date.parse(trimmed);
+      if (Number.isFinite(parsedDate)) {
+        return parsedDate;
+      }
+    }
+    return null;
+  }
+
+  private getCredentialMetadata(content: string): ClaudeCredentialMetadata {
+    try {
+      const parsed = JSON.parse(content);
+      if (!parsed || typeof parsed !== 'object') {
+        return { hasToken: false, expiresAtMs: null, isExpired: null };
+      }
+
+      const parsedObj = parsed as Record<string, unknown>;
+      const candidatePayloads: Array<Record<string, unknown>> = [];
+      for (const candidate of [
+        parsedObj.claudeAiOauth,
+        parsedObj.oauth,
+        parsedObj.auth,
+        parsedObj,
+      ]) {
+        if (candidate && typeof candidate === 'object') {
+          candidatePayloads.push(candidate as Record<string, unknown>);
+        }
+      }
+
+      let credentialPayload: Record<string, unknown> | null = null;
+      for (const candidate of candidatePayloads) {
+        if (this.hasCredentialToken(candidate)) {
+          credentialPayload = candidate;
+          break;
+        }
+      }
+
+      if (!credentialPayload) {
+        return { hasToken: false, expiresAtMs: null, isExpired: null };
+      }
+
+      const rawExpiry =
+        credentialPayload.expiresAt ??
+        credentialPayload.expires_at ??
+        parsedObj.expiresAt ??
+        parsedObj.expires_at;
+      const expiresAtMs = this.normalizeCredentialExpiry(rawExpiry);
+      const isExpired =
+        expiresAtMs === null
+          ? null
+          : expiresAtMs <= Date.now() + ClaudeAdapter.CREDENTIAL_EXPIRY_SKEW_MS;
+
+      return {
+        hasToken: true,
+        expiresAtMs,
+        isExpired,
+      };
+    } catch {
+      return { hasToken: false, expiresAtMs: null, isExpired: null };
+    }
   }
 
   // Claude context window limits (conservative character estimates)
@@ -810,94 +940,115 @@ export class ClaudeAdapter implements ProviderAdapter {
         `[ClaudeAdapter] Updated Claude config at ${configPath} for session ${params.sessionId}`
       );
 
-      // Copy OAuth credentials from macOS Keychain to .credentials.json
-      // Uses cached keychain lookup to avoid 500ms+ penalty on every request
+      // Keep .credentials.json synchronized with Keychain when local credentials are
+      // missing or explicitly expired. Never overwrite a usable local credential blob.
       const endKeychainSync = timeStart('keychainCredentialsSync');
       try {
         const { exec } = require('child_process');
         const username = os.userInfo().username;
-
-        const extractExpiry = (content: string): number | null => {
-          try {
-            const parsed = JSON.parse(content);
-            const expiresAt = parsed?.claudeAiOauth?.expiresAt;
-            return typeof expiresAt === 'number' ? expiresAt : null;
-          } catch {
-            return null;
-          }
+        const credentialsPath = path.join(configDir, '.credentials.json');
+        const credentialsPathExists = fs.existsSync(credentialsPath);
+        let existingMetadata: ClaudeCredentialMetadata = {
+          hasToken: false,
+          expiresAtMs: null,
+          isExpired: null,
         };
 
-        // Get credentials from cache (fast) or Keychain (slow, ~500ms)
-        const credentialsJson = this.getKeychainCredentials();
+        if (credentialsPathExists) {
+          try {
+            const existingContent = fs.readFileSync(credentialsPath, 'utf8');
+            existingMetadata = this.getCredentialMetadata(existingContent);
+          } catch (readError) {
+            console.warn(
+              `⚠️ [ClaudeAdapter] Failed to read existing credentials at ${credentialsPath}:`,
+              readError
+            );
+          }
+        }
 
-        if (credentialsJson) {
-          const credentialsPath = path.join(configDir, '.credentials.json');
-          const keychainExpiry = extractExpiry(credentialsJson);
+        const forceCredentialResync = this.consumeCredentialResyncFlag();
+        if (forceCredentialResync) {
+          console.log(
+            `ℹ️ [ClaudeAdapter] Forcing one-time credential resync from Keychain after auth failure`
+          );
+        }
 
-          const credentialsPathExists = fs.existsSync(credentialsPath);
-          let existingExpiry: number | null = null;
-          if (credentialsPathExists) {
-            try {
-              const existingContent = fs.readFileSync(credentialsPath, 'utf8');
-              existingExpiry = extractExpiry(existingContent);
-            } catch (readError) {
-              console.warn(
-                `⚠️ [ClaudeAdapter] Failed to read existing credentials at ${credentialsPath}:`,
-                readError
+        const existingAppearsUsable =
+          !forceCredentialResync &&
+          existingMetadata.hasToken &&
+          existingMetadata.isExpired !== true;
+        if (existingAppearsUsable) {
+          console.log(
+            `ℹ️ [ClaudeAdapter] Keeping existing credentials in ${credentialsPath}; skipping keychain sync`
+          );
+        } else {
+          // When local credentials are missing/expired, bypass cache to avoid stale token loops
+          // right after relogin.
+          const credentialsJson = this.getKeychainCredentials({
+            forceRefresh: true,
+          });
+          if (credentialsJson) {
+            const keychainMetadata = this.getCredentialMetadata(credentialsJson);
+            const keychainLooksUsable =
+              keychainMetadata.hasToken && keychainMetadata.isExpired !== true;
+
+            let shouldOverwrite = false;
+            if (forceCredentialResync) {
+              shouldOverwrite = keychainLooksUsable;
+            } else if (!existingMetadata.hasToken) {
+              shouldOverwrite = keychainMetadata.hasToken;
+            } else if (existingMetadata.isExpired === true) {
+              if (keychainLooksUsable) {
+                shouldOverwrite = true;
+              } else if (
+                keychainMetadata.expiresAtMs !== null &&
+                existingMetadata.expiresAtMs !== null &&
+                keychainMetadata.expiresAtMs > existingMetadata.expiresAtMs
+              ) {
+                shouldOverwrite = true;
+              }
+            }
+
+            if (shouldOverwrite) {
+              fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
+              console.log(
+                `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
+              );
+            } else {
+              console.log(
+                `ℹ️ [ClaudeAdapter] Skipped Keychain overwrite for ${credentialsPath}; existing credentials remain source of truth`
               );
             }
-          }
 
-          // Prefer whichever credential blob has the furthest expiration so we don't overwrite
-          // freshly refreshed CLI tokens with stale Keychain copies.
-          let shouldOverwrite = false;
+            // Claude Code creates per-project hashed keychain entries like
+            // "Claude Code-credentials-f8564f9b". Update them only when we accepted a
+            // fresh main keychain credential to avoid propagating stale entries.
+            if (shouldOverwrite && keychainLooksUsable) {
+              const updateHashedEntriesAsync = () => {
+                const dumpCmd = `security dump-keychain 2>/dev/null | grep -B5 '"Claude Code-credentials-' | grep 'svce' | grep -o '"Claude Code-credentials-[a-f0-9]*"' | tr -d '"' | sort -u || true`;
+                exec(dumpCmd, { encoding: 'utf8' }, (error: Error | null, stdout: string) => {
+                  if (error) {
+                    verboseLog(`[ClaudeAdapter] Async keychain dump failed:`, error);
+                    return;
+                  }
+                  const hashedServices = stdout
+                    .trim()
+                    .split('\n')
+                    .filter((s: string) => s.startsWith('Claude Code-credentials-'));
 
-          if (!credentialsPathExists) {
-            shouldOverwrite = true;
-          } else if (keychainExpiry === null) {
-            shouldOverwrite = existingExpiry === null;
-          } else if (existingExpiry === null || keychainExpiry > existingExpiry) {
-            shouldOverwrite = true;
-          }
-
-          if (shouldOverwrite) {
-            fs.writeFileSync(credentialsPath, credentialsJson, { mode: 0o600 });
-            console.log(
-              `✅ [ClaudeAdapter] Copied OAuth credentials from Keychain to ${credentialsPath}`
-            );
-          } else {
-            console.log(
-              `ℹ️ [ClaudeAdapter] Skipped Keychain credentials; existing ${credentialsPath} appears newer`
-            );
-          }
-
-          // Claude Code creates per-project hashed keychain entries like "Claude Code-credentials-f8564f9b"
-          // that don't get refreshed when the main token refreshes. These can become stale.
-          // We update all hashed entries with fresh credentials from the main entry.
-          // RUN THIS ASYNCHRONOUSLY to avoid blocking startup (dump-keychain is slow ~1-2s)
-          const updateHashedEntriesAsync = () => {
-            const dumpCmd = `security dump-keychain 2>/dev/null | grep -B5 '"Claude Code-credentials-' | grep 'svce' | grep -o '"Claude Code-credentials-[a-f0-9]*"' | tr -d '"' | sort -u || true`;
-            exec(dumpCmd, { encoding: 'utf8' }, (error: Error | null, stdout: string) => {
-              if (error) {
-                verboseLog(`[ClaudeAdapter] Async keychain dump failed:`, error);
-                return;
-              }
-              const hashedServices = stdout
-                .trim()
-                .split('\n')
-                .filter((s: string) => s.startsWith('Claude Code-credentials-'));
-
-              for (const serviceName of hashedServices) {
-                const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
-                exec(updateCmd, { stdio: 'pipe' }, () => {
-                  verboseLog(`✅ [ClaudeAdapter] Async updated keychain entry: ${serviceName}`);
+                  for (const serviceName of hashedServices) {
+                    const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
+                    exec(updateCmd, { stdio: 'pipe' }, () => {
+                      verboseLog(`✅ [ClaudeAdapter] Async updated keychain entry: ${serviceName}`);
+                    });
+                  }
                 });
-              }
-            });
-          };
+              };
 
-          // Fire and forget - don't wait for this
-          setImmediate(updateHashedEntriesAsync);
+              // Fire and forget - don't wait for this
+              setImmediate(updateHashedEntriesAsync);
+            }
+          }
         }
       } catch (error) {
         console.warn(`⚠️ [ClaudeAdapter] Failed to copy credentials from Keychain:`, error);
@@ -1320,6 +1471,10 @@ export class ClaudeAdapter implements ProviderAdapter {
     this.authErrorHints.delete(context.sessionId);
     if (captured && !context.exitSignal) {
       const status = captured.status;
+      if (status === 401) {
+        this.invalidateKeychainCache('claude-auth-401');
+        this.markCredentialResyncNeeded('claude-auth-401');
+      }
       const guidance =
         status === 401
           ? '⚠️ Claude authentication expired (token expired). Please log in again to continue.'
