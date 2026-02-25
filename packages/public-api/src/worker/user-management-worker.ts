@@ -2771,10 +2771,11 @@ app.post('/refresh-token', async c => {
       }
 
       let resolvedAppleClientId: string | undefined;
+      let appleUser: User | null = null;
 
       if (userEmail) {
         try {
-          const appleUser = await userService.getUserByEmail(userEmail);
+          appleUser = await userService.getUserByEmail(userEmail);
           if (appleUser?.appleSignInClientId) {
             resolvedAppleClientId = appleUser.appleSignInClientId;
           }
@@ -2786,40 +2787,108 @@ app.post('/refresh-token', async c => {
         }
       }
 
-      const appleClientIdForRefresh =
-        resolvedAppleClientId ||
-        c.env.APPLE_CLIENT_ID ||
-        c.env.APPLE_BUNDLE_ID ||
-        getAppleMobileBundleId(c.env);
+      const appleClientIdCandidates = Array.from(
+        new Set(
+          [
+            resolvedAppleClientId,
+            c.env.APPLE_CLIENT_ID,
+            c.env.APPLE_BUNDLE_ID,
+            getAppleMobileBundleId(c.env),
+          ].filter((id): id is string => Boolean(id && id.trim()))
+        )
+      );
+
+      if (appleClientIdCandidates.length === 0) {
+        console.error('❌ [Hono] No Apple client IDs configured for token refresh');
+        return c.json(
+          {
+            error: 'Service Unavailable',
+            message: 'Apple Sign In refresh not configured',
+          },
+          503
+        );
+      }
 
       if (resolvedAppleClientId) {
         console.log('🍎 [Hono] Using stored Apple client ID for refresh', {
           userEmail,
-          appleClientIdForRefresh,
+          appleClientIdForRefresh: resolvedAppleClientId,
         });
       }
 
-      // Generate Apple client secret
-      const clientSecret = await authService.generateAppleClientSecret(
-        c.env.APPLE_TEAM_ID,
-        appleClientIdForRefresh,
-        c.env.APPLE_KEY_ID,
-        c.env.APPLE_PRIVATE_KEY
-      );
+      let successfulAppleClientId: string | undefined;
+      for (const appleClientIdForRefresh of appleClientIdCandidates) {
+        try {
+          // Generate Apple client secret
+          const clientSecret = await authService.generateAppleClientSecret(
+            c.env.APPLE_TEAM_ID,
+            appleClientIdForRefresh,
+            c.env.APPLE_KEY_ID,
+            c.env.APPLE_PRIVATE_KEY
+          );
 
-      // Refresh Apple token
-      const appleResult = await authService.refreshAppleToken(
-        refreshToken,
-        appleClientIdForRefresh,
-        clientSecret
-      );
+          // Refresh Apple token
+          const appleResult = await authService.refreshAppleToken(
+            refreshToken,
+            appleClientIdForRefresh,
+            clientSecret
+          );
 
-      if (appleResult) {
-        result = {
-          accessToken: appleResult.accessToken,
-          expiresIn: appleResult.expiresIn,
-          // Apple doesn't return a new refresh token on refresh
-        };
+          if (!appleResult) {
+            continue;
+          }
+
+          successfulAppleClientId = appleClientIdForRefresh;
+          result = {
+            accessToken: appleResult.accessToken,
+            expiresIn: appleResult.expiresIn,
+            // Apple doesn't return a new refresh token on refresh
+          };
+          break;
+        } catch (refreshAttemptError) {
+          console.warn('⚠️ [Hono] Apple refresh attempt failed unexpectedly', {
+            appleClientIdForRefresh,
+            error:
+              refreshAttemptError instanceof Error
+                ? refreshAttemptError.message
+                : String(refreshAttemptError),
+          });
+        }
+      }
+
+      if (
+        result &&
+        appleUser &&
+        successfulAppleClientId &&
+        appleUser.appleSignInClientId !== successfulAppleClientId &&
+        appleUser.provider === 'apple' &&
+        typeof appleUser.appleRefreshToken === 'string' &&
+        appleUser.appleRefreshToken === refreshToken
+      ) {
+        try {
+          await userService.updateUser(appleUser.id, {
+            appleSignInClientId: successfulAppleClientId,
+          });
+          console.log('✅ [Hono] Updated stored Apple client ID after successful refresh', {
+            userEmail: appleUser.email,
+            appleSignInClientId: successfulAppleClientId,
+          });
+        } catch (persistClientIdError) {
+          console.warn('⚠️ [Hono] Failed to persist Apple client ID after refresh', {
+            userEmail: appleUser.email,
+            error:
+              persistClientIdError instanceof Error
+                ? persistClientIdError.message
+                : String(persistClientIdError),
+          });
+        }
+      } else if (result && appleUser && successfulAppleClientId) {
+        console.warn(
+          '⚠️ [Hono] Skipping Apple client ID persistence because refresh token could not be bound to user',
+          {
+            userEmail: appleUser.email,
+          }
+        );
       }
     } else {
       // Google token refresh (default)

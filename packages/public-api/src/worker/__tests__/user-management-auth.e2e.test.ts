@@ -619,6 +619,134 @@ describe('User management auth routes', () => {
     );
   });
 
+  it('falls back to alternate Apple client IDs and persists the successful match', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:apple_legacy',
+      JSON.stringify({
+        id: 'apple_legacy',
+        userId: 'public-apple-legacy',
+        email: 'legacy-apple@example.com',
+        firstName: 'Legacy',
+        lastName: 'User',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'apple',
+        appleRefreshToken: 'apple-refresh',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('legacy-apple@example.com', 'apple_legacy');
+
+    mockAuthService.generateAppleClientSecret
+      .mockResolvedValueOnce('client-secret-web')
+      .mockResolvedValueOnce('client-secret-mobile');
+    (mockAuthService.refreshAppleToken as any).mockResolvedValueOnce(null).mockResolvedValueOnce({
+      accessToken: 'apple-access-fallback',
+      expiresIn: 900,
+    });
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          refreshToken: 'apple-refresh',
+          provider: 'apple',
+          userEmail: 'legacy-apple@example.com',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { accessToken?: string; success?: boolean };
+    expect(payload.accessToken).toBe('apple-access-fallback');
+    expect(payload.success).toBe(true);
+
+    expect(mockAuthService.generateAppleClientSecret).toHaveBeenNthCalledWith(
+      1,
+      'apple-team',
+      'apple-client',
+      'apple-key',
+      'apple-private'
+    );
+    expect(mockAuthService.generateAppleClientSecret).toHaveBeenNthCalledWith(
+      2,
+      'apple-team',
+      'ai.aglit.mobile',
+      'apple-key',
+      'apple-private'
+    );
+    expect(mockAuthService.refreshAppleToken).toHaveBeenNthCalledWith(
+      1,
+      'apple-refresh',
+      'apple-client',
+      'client-secret-web'
+    );
+    expect(mockAuthService.refreshAppleToken).toHaveBeenNthCalledWith(
+      2,
+      'apple-refresh',
+      'ai.aglit.mobile',
+      'client-secret-mobile'
+    );
+
+    const updatedUser = await env.USER_REGISTRY.get('user:apple_legacy', 'json');
+    expect(updatedUser?.appleSignInClientId).toBe('ai.aglit.mobile');
+  });
+
+  it('does not persist Apple client ID when refresh token does not match the user record', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:apple_no_bind',
+      JSON.stringify({
+        id: 'apple_no_bind',
+        userId: 'public-apple-no-bind',
+        email: 'nobind-apple@example.com',
+        firstName: 'No',
+        lastName: 'Bind',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'apple',
+        appleRefreshToken: 'different-refresh-token',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('nobind-apple@example.com', 'apple_no_bind');
+
+    mockAuthService.generateAppleClientSecret
+      .mockResolvedValueOnce('client-secret-web')
+      .mockResolvedValueOnce('client-secret-mobile');
+    (mockAuthService.refreshAppleToken as any).mockResolvedValueOnce(null).mockResolvedValueOnce({
+      accessToken: 'apple-access-fallback',
+      expiresIn: 900,
+    });
+
+    const response = await app.request(
+      '/refresh-token',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          refreshToken: 'apple-refresh',
+          provider: 'apple',
+          userEmail: 'nobind-apple@example.com',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+
+    const updatedUser = await env.USER_REGISTRY.get('user:apple_no_bind', 'json');
+    expect(updatedUser?.appleSignInClientId).toBeUndefined();
+  });
+
   it('rejects push sends without authentication', async () => {
     const response = await app.request(
       '/me/push/send',
