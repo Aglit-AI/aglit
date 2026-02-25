@@ -129,6 +129,9 @@ module.exports = [
       'dist/',
       'dist-electron/',
       'node_modules/',
+      // Generated/minified custom-tool SDK bundles (not source-authored)
+      'packages/web-tools/src/tools/custom_*/shared/sdk/*.js',
+      'packages/app-tools/src/tools/custom_*/shared/sdk/*.js',
       '**/*.config.js',
       '**/*.config.ts',
       '**/build/',
