@@ -33,7 +33,7 @@ p1_task:
             description: Type.
           frequency:
             type: string
-            enum: [ once, daily, weekly, monthly, custom ]
+            enum: [ once, hourly, daily, weekly, monthly, custom ]
             description: Frequency.
           startDate:
             type: string

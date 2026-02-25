@@ -50,6 +50,7 @@ import {
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { usePageStore } from '../../stores/pageStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
 import { ToolBuilderService } from '../tools/tool-builder-service';
@@ -117,6 +118,7 @@ interface TaskRunsTabProps {
 }
 
 const DEFAULT_TIME = '09:00';
+const HOURLY_CRON_EXPRESSION = '0 * * * *';
 
 const WEEKDAY_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 0, label: 'Sun' },
@@ -420,8 +422,12 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     return [form.timezone];
   }, [form.timezone]);
 
+  const isHourlyPreset =
+    form.frequency === 'custom' && (form.cronExpression ?? '').trim() === HOURLY_CRON_EXPRESSION;
+  const selectedFrequency: TimeBasedTaskFrequency = isHourlyPreset ? 'hourly' : form.frequency;
   const showWeeklyControls = form.frequency === 'weekly';
-  const showCronField = form.frequency === 'custom';
+  const showCronField = form.frequency === 'custom' && !isHourlyPreset;
+  const showTimeAndTimezone = form.frequency !== 'custom' || isHourlyPreset;
   const webhookUrl = webhookConfig?.webhookUrl ?? null;
   const webhookDocsUrl =
     webhookUrl ?? 'https://{subdomain}.aglit.ai/remote-access/webhooks/{eventType}';
@@ -438,11 +444,28 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
               Frequency
             </label>
             <select
-              value={form.frequency}
-              onChange={e => onChange({ frequency: e.target.value as TimeBasedTaskFrequency })}
+              value={selectedFrequency}
+              onChange={e => {
+                const next = e.target.value as TimeBasedTaskFrequency;
+                if (next === 'hourly') {
+                  onChange({
+                    frequency: 'hourly',
+                  });
+                  return;
+                }
+                if (next === 'custom') {
+                  onChange({
+                    frequency: 'custom',
+                    cronExpression: isHourlyPreset ? '' : form.cronExpression,
+                  });
+                  return;
+                }
+                onChange({ frequency: next });
+              }}
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             >
               <option value="once">One time</option>
+              <option value="hourly">Every hour</option>
               <option value="daily">Every day</option>
               <option value="weekly">Every week</option>
               <option value="monthly">Every month</option>
@@ -462,7 +485,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             />
           </div>
 
-          {form.frequency !== 'custom' && (
+          {showTimeAndTimezone && (
             <>
               <div>
                 <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
@@ -495,6 +518,12 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </>
           )}
         </div>
+
+        {isHourlyPreset && (
+          <p className="text-xs text-slate-500">
+            Runs at minute 0 of every hour from the selected start date/time.
+          </p>
+        )}
 
         {showWeeklyControls && (
           <div className="pt-2">
@@ -913,6 +942,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   const [tools, setTools] = useState<ActionToolOption[]>([]);
   const [toolSearch, setToolSearch] = useState('');
   const [toolsStatus, setToolsStatus] = useState<'idle' | 'loading' | 'error'>('idle');
+  const [showOptionalParams, setShowOptionalParams] = useState(false);
 
   const loadTools = useCallback(async () => {
     setToolsStatus('loading');
@@ -984,6 +1014,10 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     return tools.filter(tool => tool.displayName.toLowerCase().includes(query));
   }, [toolSearch, tools]);
 
+  useEffect(() => {
+    setShowOptionalParams(false);
+  }, [selectedToolId]);
+
   const handleToolChange = (toolId: string) => {
     const nextTool = tools.find(tool => tool.id === toolId) ?? null;
     const nextArgs = buildDefaultToolArgs(toolId, nextTool?.inputSchema ?? null);
@@ -1025,6 +1059,10 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
 
   const inputSchema = selectedTool?.inputSchema ?? null;
   const flattenedParams = inputSchema ? flattenSchema(inputSchema) : [];
+  const hasOptionalParams = flattenedParams.some(param => !param.required);
+  const visibleParams = showOptionalParams
+    ? flattenedParams
+    : flattenedParams.filter(param => param.required);
 
   return (
     <div className="space-y-6 py-8">
@@ -1127,10 +1165,19 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
               <p className="mt-2 text-sm text-rose-300">Failed to load tools.</p>
             ) : flattenedParams.length === 0 ? (
               <p className="mt-2 text-sm text-slate-400">No input parameters.</p>
+            ) : visibleParams.length === 0 ? (
+              <div className="mt-2 rounded-xl border border-slate-800/60 bg-slate-950/50 px-3 py-2 text-xs text-slate-400">
+                All parameters are optional.
+              </div>
             ) : (
               <div className="mt-2 space-y-3">
-                {flattenedParams.map(param => {
+                {visibleParams.map(param => {
                   const inputValue = readNestedValue(selectedArgs, param.key);
+                  const enumValues = Array.isArray(param.schema?.enum)
+                    ? (param.schema.enum.filter((value: unknown) =>
+                        ['string', 'number', 'boolean'].includes(typeof value)
+                      ) as Array<string | number | boolean>)
+                    : [];
                   const isBoolean = param.schema.type === 'boolean';
                   const isNumber = param.schema.type === 'number';
                   return (
@@ -1139,7 +1186,28 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                         {param.key}
                         {param.required ? ' *' : ''}
                       </label>
-                      {isBoolean ? (
+                      {enumValues.length > 0 ? (
+                        <select
+                          value={String(
+                            inputValue === '' || inputValue === undefined || inputValue === null
+                              ? enumValues[0]
+                              : inputValue
+                          )}
+                          onChange={event => {
+                            const nextValue =
+                              enumValues.find(option => String(option) === event.target.value) ??
+                              event.target.value;
+                            handleArgChange(param.key, nextValue);
+                          }}
+                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
+                        >
+                          {enumValues.map(option => (
+                            <option key={`${param.key}-${String(option)}`} value={String(option)}>
+                              {String(option)}
+                            </option>
+                          ))}
+                        </select>
+                      ) : isBoolean ? (
                         <select
                           value={String(Boolean(inputValue))}
                           onChange={event =>
@@ -1172,6 +1240,15 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                 })}
               </div>
             )}
+            {hasOptionalParams ? (
+              <button
+                type="button"
+                onClick={() => setShowOptionalParams(current => !current)}
+                className="mt-3 inline-flex items-center rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
+              >
+                {showOptionalParams ? 'Show required only' : 'Show more parameters'}
+              </button>
+            ) : null}
             <p className="mt-3 text-xs text-slate-500">
               Use webhook data in inputs with templates like{' '}
               <code>{'{{results.webhook.payload.url}}'}</code>.
@@ -1494,6 +1571,8 @@ export function TasksPage() {
   const deleteTaskMutation = useDeleteTask();
   const recordRunMutation = useRecordTaskRun();
   const toast = useToast();
+  const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
+  const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1520,6 +1599,18 @@ export function TasksPage() {
       setSelectedTaskId(null);
     }
   }, [tasks, selectedTaskId]);
+
+  useEffect(() => {
+    const request = pendingTaskNavigation;
+    if (!request) {
+      return;
+    }
+    const exists = tasks.some(task => task.id === request.taskId);
+    if (exists) {
+      setSelectedTaskId(request.taskId);
+      consumeTaskNavigation();
+    }
+  }, [consumeTaskNavigation, pendingTaskNavigation, tasks]);
 
   const currentTask = useMemo(
     () => tasks.find(task => task.id === selectedTaskId) || null,

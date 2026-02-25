@@ -185,6 +185,17 @@ interface ElectronAPI {
       hideLiveStreams?: boolean;
     }) => void
   ) => () => void;
+  onDeepLinkNavigate?: (
+    callback: (data: {
+      view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+      sourceUrl?: string;
+      searchQuery?: string;
+      agentId?: string;
+      taskId?: string;
+      containerProfileId?: string;
+      browserProfileId?: string;
+    }) => void
+  ) => () => void;
 
   // Generic event listener
   on?: (channel: string, callback: (...args: any[]) => void) => void;

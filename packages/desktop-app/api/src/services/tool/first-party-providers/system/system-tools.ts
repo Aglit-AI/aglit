@@ -33,6 +33,13 @@ import {
   isAnySessionAssetUri,
   stripAnySessionAssetScheme,
 } from '../../../../config/app-scheme';
+import {
+  AGLIT_DEEP_LINK_SCHEME,
+  buildSystemDeepLink,
+  isSystemDeepLinkPatternId,
+  listSystemDeepLinkPatterns,
+  type SystemDeepLinkBuildResult,
+} from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
 import { ensureSyntheticPtyProofImage } from '../terminal/terminal-proof-image-service';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
@@ -692,6 +699,10 @@ export class SystemToolsProvider {
           }
           case 'computer_metrics':
             return this.handleComputerMetrics();
+          case 'list_deep_links':
+            return this.handleListDeepLinks();
+          case 'open_deep_link':
+            return this.handleOpenDeepLink(args);
           // Convenience aliases: LLMs frequently guess these are top-level p1_system actions.
           // Route them to the desktop_session tool instead of failing with "Unknown action".
           case 'running_applications':
@@ -1121,6 +1132,108 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private handleListDeepLinks(): CallToolResult {
+    const patterns = listSystemDeepLinkPatterns();
+    const payload = {
+      action: 'list_deep_links',
+      success: true,
+      count: patterns.length,
+      patterns,
+      disallowsCreatingNewChat: true,
+    };
+    return {
+      content: [{ type: 'text', text: JSON.stringify(payload) }],
+      isError: false,
+      _meta: payload,
+    };
+  }
+
+  private async handleOpenDeepLink(args: Record<string, any>): Promise<CallToolResult> {
+    const patternIdCandidate = args?.patternId ?? args?.pattern_id ?? args?.id;
+    if (!isSystemDeepLinkPatternId(patternIdCandidate)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: 'open_deep_link requires a valid patternId. Use list_deep_links to inspect allowed patterns.',
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const nestedParams =
+      args?.params && typeof args.params === 'object' && !Array.isArray(args.params)
+        ? ({ ...(args.params as Record<string, unknown>) } as Record<string, unknown>)
+        : {};
+    const mergedParams: Record<string, unknown> = { ...nestedParams };
+    for (const [key, value] of Object.entries(args ?? {})) {
+      if (
+        key === 'action' ||
+        key === 'patternId' ||
+        key === 'pattern_id' ||
+        key === 'id' ||
+        key === 'params'
+      ) {
+        continue;
+      }
+      if (!(key in mergedParams)) {
+        mergedParams[key] = value;
+      }
+    }
+
+    let built: SystemDeepLinkBuildResult;
+    try {
+      built = buildSystemDeepLink({
+        patternId: patternIdCandidate,
+        params: mergedParams,
+        scheme: AGLIT_DEEP_LINK_SCHEME,
+      });
+    } catch (error) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: `Failed to build deep link for pattern '${patternIdCandidate}': ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          },
+        ],
+        isError: true,
+      };
+    }
+
+    const primaryOpen = await this.desktopService.openUrl(built.url);
+    const openedUrl = built.url;
+    const openError = primaryOpen.error;
+    const opened = primaryOpen.success === true;
+    const payload = {
+      action: 'open_deep_link',
+      success: opened,
+      patternId: patternIdCandidate,
+      url: openedUrl,
+      opened,
+      normalizedParams: built.normalizedParams,
+      scheme: AGLIT_DEEP_LINK_SCHEME,
+      disallowsCreatingNewChat: true,
+      ...(openError ? { error: openError } : {}),
+    };
+
+    if (!opened) {
+      return {
+        content: [{ type: 'text', text: JSON.stringify(payload) }],
+        isError: true,
+        _meta: payload,
+      };
+    }
+
+    return {
+      content: [{ type: 'text', text: JSON.stringify(payload) }],
+      isError: false,
+      _meta: payload,
+    };
   }
 
   /**

@@ -4,7 +4,7 @@
  */
 export type TaskStatus = 'draft' | 'active' | 'paused';
 
-export type TimeBasedTaskFrequency = 'once' | 'daily' | 'weekly' | 'monthly' | 'custom';
+export type TimeBasedTaskFrequency = 'once' | 'hourly' | 'daily' | 'weekly' | 'monthly' | 'custom';
 
 export interface TimeBasedTrigger {
   /** The type of trigger. Only 'time' is currently supported. */

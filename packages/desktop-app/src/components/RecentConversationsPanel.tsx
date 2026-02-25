@@ -651,6 +651,11 @@ interface RecentConversationsPanelProps {
   hideHeader?: boolean;
 }
 
+type ConversationSearchDeepLinkEventDetail = {
+  query?: string;
+  agentId?: string;
+};
+
 export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   onConversationClick,
   title,
@@ -1232,16 +1237,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   */
 
   // Search functionality
-  const handleSearchChange = React.useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const query = e.target.value;
-    setSearchQuery(query);
-
-    // Clear previous debounce
-    if (searchDebounceRef.current) {
-      clearTimeout(searchDebounceRef.current);
-    }
-
-    if (!query.trim()) {
+  const runConversationSearch = React.useCallback(async (queryInput: string) => {
+    const query = queryInput.trim();
+    if (!query) {
       setSearchResults([]);
       setShowSearchResults(false);
       setIsSearching(false);
@@ -1249,28 +1247,51 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     setIsSearching(true);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_chat',
+        args: { action: 'search', query, limit: 20 },
+        x_aglit_ai_tool_reason: 'UI: Search conversations',
+      });
 
-    searchDebounceRef.current = setTimeout(async () => {
-      try {
-        const result = await executeTool({
-          toolName: 'p1_chat',
-          args: { action: 'search', query, limit: 20 },
-          x_aglit_ai_tool_reason: 'UI: Search conversations',
-        });
-
-        if (result?.success && result.data?.results) {
-          setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
-          setShowSearchResults(true);
-        } else {
-          setSearchResults([]);
-        }
-      } catch {
+      if (result?.success && result.data?.results) {
+        setSearchResults(result.data.results as unknown as ConversationSearchResult[]);
+        setShowSearchResults(true);
+      } else {
         setSearchResults([]);
-      } finally {
-        setIsSearching(false);
+        setShowSearchResults(true);
       }
-    }, 300);
+    } catch {
+      setSearchResults([]);
+      setShowSearchResults(true);
+    } finally {
+      setIsSearching(false);
+    }
   }, []);
+
+  const handleSearchChange = React.useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const query = e.target.value;
+      setSearchQuery(query);
+
+      // Clear previous debounce
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+
+      if (!query.trim()) {
+        setSearchResults([]);
+        setShowSearchResults(false);
+        setIsSearching(false);
+        return;
+      }
+
+      searchDebounceRef.current = setTimeout(() => {
+        void runConversationSearch(query);
+      }, 300);
+    },
+    [runConversationSearch]
+  );
 
   const clearSearch = React.useCallback(() => {
     setSearchQuery('');
@@ -1290,6 +1311,27 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
     };
   }, []);
+
+  React.useEffect(() => {
+    const handleConversationSearchEvent = (event: Event) => {
+      const detail = (event as CustomEvent<ConversationSearchDeepLinkEventDetail>).detail;
+      const query = typeof detail?.query === 'string' ? detail.query.trim() : '';
+      if (!query) {
+        return;
+      }
+      setSearchQuery(query);
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+        searchDebounceRef.current = null;
+      }
+      void runConversationSearch(query);
+    };
+
+    window.addEventListener('aglit:conversation-search', handleConversationSearchEvent);
+    return () => {
+      window.removeEventListener('aglit:conversation-search', handleConversationSearchEvent);
+    };
+  }, [runConversationSearch]);
 
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {

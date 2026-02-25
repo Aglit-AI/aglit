@@ -82,13 +82,24 @@ type DeepLinkOpenChatPayload = {
   skipIntroPhrase?: boolean;
   hideLiveStreams?: boolean;
 };
+type DeepLinkNavigatePayload = {
+  view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+  sourceUrl?: string;
+  searchQuery?: string;
+  agentId?: string;
+  taskId?: string;
+  containerProfileId?: string;
+  browserProfileId?: string;
+};
 
 // Deep link events can arrive before React has registered listeners (App.tsx useEffect).
 // Buffer the latest event in preload and deliver it to the first subscriber.
 let pendingAgentImport: DeepLinkAgentImportPayload | null = null;
 let pendingOpenChat: DeepLinkOpenChatPayload | null = null;
+let pendingNavigate: DeepLinkNavigatePayload | null = null;
 const agentImportListeners = new Set<(data: DeepLinkAgentImportPayload) => void>();
 const openChatListeners = new Set<(data: DeepLinkOpenChatPayload) => void>();
+const navigateListeners = new Set<(data: DeepLinkNavigatePayload) => void>();
 
 ipcRenderer.on('deep-link-agent-import', (_event, data: DeepLinkAgentImportPayload) => {
   pendingAgentImport = data;
@@ -115,6 +126,20 @@ ipcRenderer.on('deep-link-open-chat', (_event, data: DeepLinkOpenChatPayload) =>
       }
     }
     pendingOpenChat = null;
+  }
+});
+
+ipcRenderer.on('deep-link-navigate', (_event, data: DeepLinkNavigatePayload) => {
+  pendingNavigate = data;
+  if (navigateListeners.size > 0) {
+    for (const cb of navigateListeners) {
+      try {
+        cb(data);
+      } catch (error) {
+        console.warn('⚠️ [Preload] deep-link-navigate listener error:', error);
+      }
+    }
+    pendingNavigate = null;
   }
 });
 
@@ -609,6 +634,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
       queueMicrotask(() => callback(data));
     }
     return () => openChatListeners.delete(callback);
+  },
+  onDeepLinkNavigate: (callback: (data: DeepLinkNavigatePayload) => void): (() => void) => {
+    navigateListeners.add(callback);
+    if (pendingNavigate) {
+      const data = pendingNavigate;
+      pendingNavigate = null;
+      queueMicrotask(() => callback(data));
+    }
+    return () => navigateListeners.delete(callback);
   },
 });
 

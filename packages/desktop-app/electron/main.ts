@@ -6985,100 +6985,225 @@ async function handleDeepLink(url: string): Promise<void> {
       return !!mainWindow && !mainWindow.isDestroyed();
     };
 
-    // Handle chat open deep link: aglit-ai://chats/{sessionId}
-    // URL could be aglit-ai://chats/<sessionId> or aglit-ai:///chats/<sessionId>
-    const chatMatch =
-      parsed.pathname.match(/^\/?chats\/([^/]+)\/?$/) ||
-      parsed.pathname.match(/^\/?chat\/([^/]+)\/?$/) ||
-      ((parsed.host === 'chats' || parsed.host === 'chat') &&
-        parsed.pathname.match(/^\/?([^/]+)\/?$/)) ||
-      null;
-    if (parsed.host === 'chats' || parsed.host === 'chat' || chatMatch) {
-      const rawSessionId =
-        chatMatch && Array.isArray(chatMatch)
-          ? chatMatch[1]
-          : parsed.pathname.split('/').filter(Boolean)[1] || '';
-      let sessionId = (rawSessionId || '').trim();
+    const decodeSegment = (value: string): string => {
       try {
-        sessionId = decodeURIComponent(sessionId).trim();
+        return decodeURIComponent(value);
       } catch {
-        // Keep raw value if it wasn't valid URI encoding.
+        return value;
       }
+    };
+
+    const normalizeResource = (value: string): string => value.trim().toLowerCase();
+
+    const pathSegments = parsed.pathname
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeSegment(segment));
+    const normalizedHost = normalizeResource(parsed.host || '');
+
+    const matchResourcePath = (resource: string): string[] | null => {
+      const normalizedResource = normalizeResource(resource);
+      if (normalizedHost === normalizedResource) {
+        return pathSegments;
+      }
+      if (pathSegments.length > 0 && normalizeResource(pathSegments[0]) === normalizedResource) {
+        return pathSegments.slice(1);
+      }
+      return null;
+    };
+
+    const focusWindowAndSend = async (channel: string, payload: any): Promise<void> => {
+      if (await ensureMainWindowForDeepLink()) {
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        mainWindow.focus();
+        sendToRendererWhenReady(channel, payload);
+      }
+    };
+
+    const navigateToView = async (payload: {
+      view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+      sourceUrl?: string;
+      searchQuery?: string;
+      agentId?: string;
+      taskId?: string;
+      containerProfileId?: string;
+      browserProfileId?: string;
+    }): Promise<void> => {
+      await focusWindowAndSend('deep-link-navigate', payload);
+    };
+
+    const openSession = async (sessionIdRaw: string): Promise<void> => {
+      const sessionId = decodeSegment((sessionIdRaw || '').trim());
+      if (!sessionId) {
+        console.warn('⚠️ [DeepLink] session deep link missing sessionId:', url);
+        return;
+      }
+
       const explicitAgentId = parsed.searchParams.get('agentId')?.trim() || null;
-      const agentId = explicitAgentId || (sessionId ? resolveAgentIdForSessionId(sessionId) : null);
+      const agentId = explicitAgentId || resolveAgentIdForSessionId(sessionId);
       const modeParam = parsed.searchParams.get('mode')?.trim().toLowerCase();
       const mode = modeParam === 'voice' ? 'voice' : 'text';
       const skipIntroPhrase =
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === '1' ||
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === 'true';
-      if (!sessionId) {
-        console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
-        return;
-      }
+
       if (!agentId) {
-        console.warn('⚠️ [DeepLink] chat deep link could not resolve agentId for sessionId:', {
+        console.warn('⚠️ [DeepLink] Session deep link could not resolve agentId:', {
           sessionId,
           url,
         });
-        if (await ensureMainWindowForDeepLink()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.focus();
-          sendToRendererWhenReady('deep-link-open-chat', {
-            sessionId,
-            agentId: '',
-            mode,
-            skipIntroPhrase,
-          });
-        }
+        await focusWindowAndSend('deep-link-open-chat', {
+          sessionId,
+          agentId: '',
+          mode,
+          skipIntroPhrase,
+        });
         return;
       }
 
       console.log(
-        `💬 [DeepLink] Open chat requested - sessionId: ${sessionId}, agentId: ${agentId}`
+        `💬 [DeepLink] Open session requested - sessionId: ${sessionId}, agentId: ${agentId}`
       );
-      if (await ensureMainWindowForDeepLink()) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.focus();
-        sendToRendererWhenReady('deep-link-open-chat', {
-          sessionId,
-          agentId,
-          mode,
-          skipIntroPhrase,
-        });
+      await focusWindowAndSend('deep-link-open-chat', {
+        sessionId,
+        agentId,
+        mode,
+        skipIntroPhrase,
+      });
+    };
+
+    const resolveSearchQuery = (segments: string[]): string => {
+      const fromQuery =
+        parsed.searchParams.get('q')?.trim() || parsed.searchParams.get('query')?.trim();
+      if (fromQuery) {
+        return fromQuery;
       }
+      if (segments.length > 1) {
+        return decodeSegment(segments.slice(1).join('/')).trim();
+      }
+      return '';
+    };
+
+    const sessionSegments = matchResourcePath('sessions');
+    if (sessionSegments) {
+      if (sessionSegments.length === 0) {
+        await navigateToView({ view: 'chat', sourceUrl: url });
+        return;
+      }
+      if (normalizeResource(sessionSegments[0]) === 'search') {
+        const query = resolveSearchQuery(sessionSegments);
+        if (!query) {
+          console.warn('⚠️ [DeepLink] sessions/search deep link missing query parameter:', url);
+        }
+        await navigateToView({
+          view: 'chat',
+          sourceUrl: url,
+          searchQuery: query || undefined,
+          agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+        });
+        return;
+      }
+      await openSession(sessionSegments[0]);
       return;
     }
 
-    // Handle agent import: aglit-ai://agents/{agentId}
-    // URL could be aglit-ai://agents/xxx or aglit-ai:///agents/xxx
-    const agentMatch =
-      parsed.pathname.match(/^\/?agents\/([^/]+)\/?$/) ||
-      (parsed.host === 'agents' && parsed.pathname.match(/^\/?([^/]+)\/?$/));
-    if (parsed.host === 'agents' || agentMatch) {
-      let agentId: string | null = null;
-
-      if (agentMatch) {
-        agentId = agentMatch[1];
-      } else if (parsed.host === 'agents') {
-        // aglit-ai://agents/xxx format (host is 'agents')
-        const parts = parsed.pathname.split('/').filter(Boolean);
-        if (parts.length >= 1) {
-          agentId = parts[0];
-        }
-      }
-
-      if (agentId) {
-        console.log(`🤖 [DeepLink] Agent import requested - agentId: ${agentId}`);
-
-        // Focus main window and navigate to agent import
-        if (await ensureMainWindowForDeepLink()) {
-          if (mainWindow.isMinimized()) mainWindow.restore();
-          mainWindow.focus();
-          // Send event to renderer to handle agent import
-          mainWindow.webContents.send('deep-link-agent-import', { agentId });
-        }
+    const chatSegments = matchResourcePath('chats') || matchResourcePath('chat');
+    if (chatSegments) {
+      if (chatSegments.length === 0) {
+        await navigateToView({ view: 'chat', sourceUrl: url });
         return;
       }
+      if (normalizeResource(chatSegments[0]) === 'search') {
+        const query = resolveSearchQuery(chatSegments);
+        if (!query) {
+          console.warn('⚠️ [DeepLink] chats/search deep link missing query parameter:', url);
+        }
+        await navigateToView({
+          view: 'chat',
+          sourceUrl: url,
+          searchQuery: query || undefined,
+          agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+        });
+        return;
+      }
+      await openSession(chatSegments[0]);
+      return;
+    }
+
+    const tasksSegments = matchResourcePath('tasks');
+    if (tasksSegments) {
+      const taskId = tasksSegments[0]?.trim();
+      await navigateToView({
+        view: 'tasks',
+        sourceUrl: url,
+        ...(taskId ? { taskId: decodeSegment(taskId) } : {}),
+      });
+      return;
+    }
+
+    const containerProfilesSegments = matchResourcePath('container-profiles');
+    if (containerProfilesSegments) {
+      const containerProfileId = containerProfilesSegments[0]?.trim();
+      await navigateToView({
+        view: 'container',
+        sourceUrl: url,
+        ...(containerProfileId ? { containerProfileId: decodeSegment(containerProfileId) } : {}),
+      });
+      return;
+    }
+
+    const browserProfilesSegments =
+      matchResourcePath('browser-profiles') || matchResourcePath('browser-profiless');
+    if (browserProfilesSegments) {
+      const browserProfileId = browserProfilesSegments[0]?.trim();
+      await navigateToView({
+        view: 'browser',
+        sourceUrl: url,
+        ...(browserProfileId ? { browserProfileId: decodeSegment(browserProfileId) } : {}),
+      });
+      return;
+    }
+
+    const navigateSegments = matchResourcePath('navigate');
+    if (navigateSegments && navigateSegments.length > 0) {
+      const viewSegment = normalizeResource(navigateSegments[0]);
+      if (
+        viewSegment === 'home' ||
+        viewSegment === 'agents' ||
+        viewSegment === 'tasks' ||
+        viewSegment === 'chat' ||
+        viewSegment === 'container' ||
+        viewSegment === 'browser'
+      ) {
+        await navigateToView({
+          view: viewSegment,
+          sourceUrl: url,
+          ...(viewSegment === 'chat'
+            ? {
+                searchQuery: parsed.searchParams.get('q')?.trim() || undefined,
+                agentId: parsed.searchParams.get('agentId')?.trim() || undefined,
+              }
+            : {}),
+        });
+        return;
+      }
+      console.warn('⚠️ [DeepLink] Unsupported navigate view segment:', { viewSegment, url });
+      return;
+    }
+
+    // Handle agent deep links.
+    // - aglit-ai://agents/{agentId} => import flow
+    // - aglit-ai://agents or aglit-ai:///agents => navigate to Agents page
+    const agentSegments = matchResourcePath('agents');
+    if (agentSegments) {
+      const agentId = agentSegments[0]?.trim() ? decodeSegment(agentSegments[0].trim()) : null;
+      if (agentId) {
+        console.log(`🤖 [DeepLink] Agent import requested - agentId: ${agentId}`);
+        await focusWindowAndSend('deep-link-agent-import', { agentId });
+        return;
+      }
+      await navigateToView({ view: 'agents', sourceUrl: url });
+      return;
     }
 
     // Handle OAuth callback: aglit-ai://oauth/apple/callback?apple_id_token=...

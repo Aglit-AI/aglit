@@ -430,6 +430,44 @@ function computeNextRunForDaily(trigger: TimeBasedTrigger, from: Date): Date | n
   );
 }
 
+function computeNextRunForHourly(trigger: TimeBasedTrigger, from: Date): Date | null {
+  const at = parseTimeOfDay(trigger.timeOfDay);
+  if (!at) {
+    return null;
+  }
+
+  const parts = getZonedDateParts(from, trigger.timezone);
+  let candidate = zonedDateTimeToUtc(
+    parts.year,
+    parts.month,
+    parts.day,
+    parts.hour,
+    at.minute,
+    trigger.timezone
+  );
+
+  const earliest = computeEarliestTriggerTime(trigger);
+  if (earliest && candidate < earliest) {
+    candidate = earliest;
+  }
+
+  if (candidate > from) {
+    return candidate;
+  }
+
+  // Move forward one hour in the target timezone.
+  const nextHourBase = new Date(candidate.getTime() + 60 * 60 * 1000);
+  const nextParts = getZonedDateParts(nextHourBase, trigger.timezone);
+  return zonedDateTimeToUtc(
+    nextParts.year,
+    nextParts.month,
+    nextParts.day,
+    nextParts.hour,
+    at.minute,
+    trigger.timezone
+  );
+}
+
 function computeNextRunForWeekly(trigger: TimeBasedTrigger, from: Date): Date | null {
   if (!trigger.daysOfWeek || trigger.daysOfWeek.length === 0) {
     return null;
@@ -547,6 +585,8 @@ function computeNextRunAt(trigger: TimeBasedTrigger, from: Date): Date | null {
       }
       return earliest > from ? earliest : null;
     }
+    case 'hourly':
+      return computeNextRunForHourly(trigger, from);
     case 'daily':
       return computeNextRunForDaily(trigger, from);
     case 'weekly':

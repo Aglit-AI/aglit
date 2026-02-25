@@ -49,6 +49,7 @@ import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { useAgentStore } from './stores/agentStore';
 import { View, usePageStore } from './stores/pageStore';
+import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { useTvStore } from './stores/tvStore';
@@ -347,6 +348,7 @@ export default function App() {
   const subscription = useUserContext(state => state.subscription);
 
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
+  const requestTaskNavigation = usePageStore(state => state.requestTaskNavigation);
 
   useEffect(() => {
     if (!isDesktop || !window.electronAPI?.invoke) return;
@@ -664,6 +666,86 @@ export default function App() {
 
     return cleanup;
   }, [isDesktop, isOverlayWindow]);
+
+  useEffect(() => {
+    if (!isDesktop || isOverlayWindow) return;
+
+    const electronAPI = (window as any).electronAPI as
+      | {
+          onDeepLinkNavigate?: (
+            callback: (data: {
+              view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+              sourceUrl?: string;
+              searchQuery?: string;
+              agentId?: string;
+              taskId?: string;
+              containerProfileId?: string;
+              browserProfileId?: string;
+            }) => void
+          ) => () => void;
+        }
+      | undefined;
+    if (!electronAPI?.onDeepLinkNavigate) return;
+
+    const cleanup = electronAPI.onDeepLinkNavigate(data => {
+      const view = data?.view;
+      if (!view) {
+        return;
+      }
+
+      if (view === 'tasks') {
+        if (typeof data.taskId === 'string' && data.taskId.trim()) {
+          requestTaskNavigation(data.taskId.trim());
+        }
+        setCurrentView('tasks');
+        return;
+      }
+
+      if (view === 'browser') {
+        if (typeof data.browserProfileId === 'string' && data.browserProfileId.trim()) {
+          useProfileNavigationStore.getState().requestNavigation({
+            type: 'browser',
+            profileId: data.browserProfileId.trim(),
+            createdAt: Date.now(),
+          });
+        }
+        setCurrentView('browser');
+        return;
+      }
+
+      if (view === 'container') {
+        if (typeof data.containerProfileId === 'string' && data.containerProfileId.trim()) {
+          useProfileNavigationStore.getState().requestNavigation({
+            type: 'container',
+            profileId: data.containerProfileId.trim(),
+            createdAt: Date.now(),
+          });
+        }
+        setCurrentView('container');
+        return;
+      }
+
+      if (view === 'chat') {
+        setCurrentView('chat');
+        const query = typeof data.searchQuery === 'string' ? data.searchQuery.trim() : '';
+        if (query) {
+          window.dispatchEvent(
+            new CustomEvent('aglit:conversation-search', {
+              detail: {
+                query,
+                agentId: typeof data.agentId === 'string' ? data.agentId.trim() : undefined,
+              },
+            })
+          );
+        }
+        return;
+      }
+
+      setCurrentView(view);
+    });
+
+    return cleanup;
+  }, [isDesktop, isOverlayWindow, requestTaskNavigation, setCurrentView]);
 
   useEffect(() => {
     if (!isDesktop) return;
