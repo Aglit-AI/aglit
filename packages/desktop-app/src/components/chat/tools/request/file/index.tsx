@@ -215,7 +215,7 @@ export const FileImageAnalyzeRequest = memo(({ args }: ToolRequestProps) => {
 });
 FileImageAnalyzeRequest.displayName = 'FileImageAnalyzeRequest';
 
-// p1_file_image_to_text
+// p1_file action=image_to_text
 export const FileImageToTextRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;

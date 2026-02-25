@@ -717,6 +717,12 @@ export class AgentManagementService {
       return null;
     }
 
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : null;
+    if (toolId === 'p1_file' && action === 'image_to_text') {
+      // OCR can pay a one-time vision-worker cold start cost; avoid premature deferred responses.
+      return Math.max(Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS), 45) * 1000;
+    }
+
     return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
   }
 

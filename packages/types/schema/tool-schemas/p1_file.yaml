@@ -17,6 +17,7 @@ p1_file:
     - view
     - search
     - annotate
+    - image_to_text
     - session_write
   inputSchema:
     type: object
@@ -28,13 +29,14 @@ p1_file:
           write,
           update,
           delete,
+          image_to_text,
           annotate,
           search,
           open,
           session_write,
           revert
         ]
-        description: "The file operation to perform."
+        description: "The file operation to perform. Use image_to_text ONLY when you are not a multimodal model; native multimodal image understanding is usually higher quality."
       file_path:
         type: string
         description: "Path to the file."
@@ -63,6 +65,10 @@ p1_file:
         type: string
         enum: [ replace, delete, insert_after ]
         description: "For update - how to apply."
+      # Image to text specific
+      downscaleWidth:
+        type: number
+        description: "For image_to_text - target width for downscaling (null disables downscaling)."
       # Annotate specific
       assetPath:
         type: string
@@ -162,6 +168,27 @@ p1_file:
       linesModified:
         type: integer
         description: "For update - lines modified."
+      # Image to text output
+      text:
+        type: string
+        description: "For image_to_text - extracted text."
+      elements:
+        type: array
+        description: "For image_to_text - OCR/label elements."
+      elementCount:
+        type: integer
+        description: "For image_to_text - number of elements."
+      size:
+        type: array
+        description: "For image_to_text - image size [width, height]."
+        items:
+          type: integer
+      indexPath:
+        type: string
+        description: "For image_to_text - path to index.json."
+      indexUri:
+        type: string
+        description: "For image_to_text - session asset uri for index.json."
       # Annotate output
       annotatedAssetPath:
         type: string

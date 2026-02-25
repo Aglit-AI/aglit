@@ -327,7 +327,7 @@ export const FileImageAnalyzeResponse = memo(
 );
 FileImageAnalyzeResponse.displayName = 'FileImageAnalyzeResponse';
 
-// p1_file_image_to_text
+// p1_file action=image_to_text
 export const FileImageToTextResponse = memo(
   ({ args, isError, result, _meta }: ToolResponseProps) => {
     const { t } = useTypedTranslation();

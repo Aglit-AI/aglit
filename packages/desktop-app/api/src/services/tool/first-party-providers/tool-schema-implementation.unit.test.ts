@@ -212,7 +212,6 @@ describe('First-party tool schema coverage', () => {
 
       // Legacy file tools - not yet consolidated to schema
       'p1_file_image_analyze',
-      'p1_file_image_to_text',
       'p1_file_session_write',
 
       // Legacy model management tools - not yet consolidated to schema

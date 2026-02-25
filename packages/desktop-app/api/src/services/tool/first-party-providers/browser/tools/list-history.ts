@@ -11,11 +11,11 @@ export class ListHistoryTool extends BaseBrowserTool {
   }
 
   get id(): string {
-    return 'p1_browser_list_history';
+    return 'p1_browser';
   }
 
   get name(): string {
-    return 'p1_browser_list_history';
+    return 'p1_browser';
   }
 
   get shortDescription(): string {
@@ -44,9 +44,7 @@ export class ListHistoryTool extends BaseBrowserTool {
         : typeof args.limit === 'string' && args.limit.trim().length > 0
           ? Math.floor(Number(args.limit))
           : 20;
-    const limit = Number.isFinite(requestedLimit)
-      ? Math.max(1, Math.min(200, requestedLimit))
-      : 20;
+    const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(200, requestedLimit)) : 20;
     const activeOnly = args.activeOnly === true;
 
     const providedProfileId =
@@ -81,7 +79,9 @@ export class ListHistoryTool extends BaseBrowserTool {
     }
 
     const allSessions = await this.browserService.getSessionsForProfile(resolvedProfileId);
-    const filteredSessions = activeOnly ? allSessions.filter(session => session.isActive) : allSessions;
+    const filteredSessions = activeOnly
+      ? allSessions.filter(session => session.isActive)
+      : allSessions;
     const sessions = filteredSessions.slice(0, limit);
 
     const summary =

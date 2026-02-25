@@ -24,14 +24,6 @@ export class ImageToTextTool {
   private storageManager = new FileStorageManager();
   private screenVisionService?: ScreenVisionService;
 
-  get name(): string {
-    return 'p1_file_image_to_text';
-  }
-
-  get id(): string {
-    return 'p1_file_image_to_text';
-  }
-
   private validateArgs(args: any): asserts args is ImageToTextArgs {
     if (!args || typeof args !== 'object') {
       throw new Error('Arguments must be an object.');
