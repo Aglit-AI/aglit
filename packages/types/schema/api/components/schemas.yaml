@@ -1994,7 +1994,7 @@ components:
           enum: [time]
         frequency:
           type: string
-          enum: [once, daily, weekly, monthly, custom]
+          enum: [once, hourly, daily, weekly, monthly, custom]
         startDate:
           type: string
         timeOfDay:
@@ -2277,6 +2277,8 @@ components:
         biometricToolApprovalEnabled:
           type: boolean
         speakReasoningEnabled:
+          type: boolean
+        voiceBasedApprovalsEnabled:
           type: boolean
         notifications:
           type: object

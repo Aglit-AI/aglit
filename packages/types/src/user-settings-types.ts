@@ -26,5 +26,6 @@ export interface UpdateUserSettingsRequest {
   showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;
   speakReasoningEnabled?: boolean;
+  voiceBasedApprovalsEnabled?: boolean;
   providerSettings?: NullableProviderModelSettings;
 }

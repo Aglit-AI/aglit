@@ -337,6 +337,8 @@ export interface VoiceWebSocketConfig {
   disableWakeWord?: boolean;
   /** Whether to speak reasoning text aloud via TTS (default: false) */
   speakReasoningEnabled?: boolean;
+  /** Whether pending tool approvals can be resolved by voice (default: false) */
+  voiceBasedApprovalsEnabled?: boolean;
 }
 
 /** Speaker segment from transcription */
@@ -1529,6 +1531,7 @@ class VoiceWebSocketService {
           ttsSpeed,
           summonedViaWakeWord,
           speakReasoningEnabled: msg.speakReasoningEnabled === true,
+          voiceBasedApprovalsEnabled: msg.voiceBasedApprovalsEnabled === true,
         };
         session.activeChatSessionId =
           (typeof session.config.activeSessionId === 'string' &&
@@ -6976,6 +6979,28 @@ class VoiceWebSocketService {
     const normalizedText = (text || '').trim();
     if (!normalizedText) {
       return false;
+    }
+
+    if (session.config.voiceBasedApprovalsEnabled !== true) {
+      const errorMessage = 'Voice-based approvals are disabled. Enable them in Accessibility.';
+      const spokenResponse = '${action:typing} Voice approvals are off. Use the approval buttons.';
+
+      this.sendJson(session.ws, {
+        type: 'voice_approval_result',
+        sessionId: chatSessionId,
+        agentId: session.config.activeAgentId || session.config.agentId || undefined,
+        action: 'reject',
+        success: false,
+        errorMessage,
+        spokenResponse,
+        originalTranscription: normalizedText,
+        timestamp: Date.now(),
+      });
+
+      if (/[a-z0-9]/i.test(spokenResponse.replace(/\$\{action:[^}]+\}/g, ''))) {
+        void this.speakFiller(session, spokenResponse, session.config.language || 'en');
+      }
+      return true;
     }
 
     const wakeWordRequired = session.wakeWordEnabled && session.wakeWords.length > 0;

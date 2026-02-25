@@ -241,6 +241,7 @@ const buildConfigPayload = (
     ttsVoice: isWakeWordSummonListener ? undefined : (primarySub.ttsVoice ?? DEFAULT_TTS_VOICE),
     ttsSpeed: isWakeWordSummonListener ? undefined : (primarySub.ttsSpeed ?? DEFAULT_TTS_SPEED),
     speakReasoningEnabled: useProviderSettingsStore.getState().speakReasoningEnabled,
+    voiceBasedApprovalsEnabled: useProviderSettingsStore.getState().voiceBasedApprovalsEnabled,
   };
 };
 

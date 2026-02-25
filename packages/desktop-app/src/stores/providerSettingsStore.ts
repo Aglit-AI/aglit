@@ -65,6 +65,9 @@ interface ProviderSettingsState {
   // Speak reasoning aloud via TTS (default: false)
   speakReasoningEnabled: boolean;
 
+  // Voice-based tool approvals in voice mode (default: false)
+  voiceBasedApprovalsEnabled: boolean;
+
   // Preferred UI mode (text or voice) - persisted preference
   preferredUIMode: 'text' | 'voice';
 
@@ -111,6 +114,9 @@ interface ProviderSettingsState {
   /** Update speak reasoning setting */
   setSpeakReasoningEnabled: (enabled: boolean) => Promise<void>;
 
+  /** Update voice-based approvals setting */
+  setVoiceBasedApprovalsEnabled: (enabled: boolean) => Promise<void>;
+
   /** Update preferred UI mode setting */
   setPreferredUIMode: (mode: 'text' | 'voice') => Promise<void>;
 }
@@ -133,6 +139,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'setShowEnterpriseExtensionSetup',
       'setBiometricToolApprovalEnabled',
       'setSpeakReasoningEnabled',
+      'setVoiceBasedApprovalsEnabled',
       'setPreferredUIMode',
       'isLoading',
       'error',
@@ -192,6 +199,9 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
     // Speak reasoning - default off
     speakReasoningEnabled: false,
 
+    // Voice-based approvals - default off
+    voiceBasedApprovalsEnabled: false,
+
     // Preferred UI mode - default to voice mode
     preferredUIMode: 'voice',
 
@@ -247,6 +257,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           showEnterpriseExtensionSetup: (settings as any).showEnterpriseExtensionSetup ?? false,
           biometricToolApprovalEnabled: (settings as any).biometricToolApprovalEnabled !== false,
           speakReasoningEnabled: (settings as any).speakReasoningEnabled === true,
+          voiceBasedApprovalsEnabled: (settings as any).voiceBasedApprovalsEnabled === true,
           // Preferred UI mode setting (migrate old values)
           preferredUIMode: (() => {
             const stored = (settings as any).preferredUIMode ?? (settings as any).preferredChatMode;
@@ -485,6 +496,21 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       } catch (err) {
         console.error('[ProviderSettingsStore] Failed to update speak reasoning setting:', err);
         set({ speakReasoningEnabled: !enabled });
+      }
+    },
+
+    setVoiceBasedApprovalsEnabled: async (enabled: boolean) => {
+      try {
+        set({ voiceBasedApprovalsEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          voiceBasedApprovalsEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save voice-based approvals setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update voice-based approvals:', err);
+        set({ voiceBasedApprovalsEnabled: !enabled });
       }
     },
 

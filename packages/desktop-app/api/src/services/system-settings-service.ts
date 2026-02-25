@@ -93,6 +93,11 @@ export interface SystemSettings {
    * Default: false
    */
   speakReasoningEnabled?: boolean;
+  /**
+   * When enabled, pending tool approvals can be approved/rejected by voice.
+   * Default: false
+   */
+  voiceBasedApprovalsEnabled?: boolean;
   runInVirtualMachine?: boolean;
   vmExecutionConfig?: VmExecutionConfig | null;
   /** ISO timestamp of when the app was first installed (set once, never overwritten). */
@@ -379,6 +384,15 @@ export class SystemSettingsService {
     return setting === true;
   }
 
+  /**
+   * Check if voice-based approvals are enabled.
+   * Default: false
+   */
+  async isVoiceBasedApprovalsEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('voiceBasedApprovalsEnabled');
+    return setting === true;
+  }
+
   private sanitizeUpdates(updates: Partial<SystemSettings>): Partial<SystemSettings> {
     const result: Partial<SystemSettings> = { ...updates };
 
@@ -540,6 +554,11 @@ export class SystemSettingsService {
       result.speakReasoningEnabled = typeof val === 'boolean' ? val : undefined;
     }
 
+    if ('voiceBasedApprovalsEnabled' in updates) {
+      const val = updates.voiceBasedApprovalsEnabled;
+      result.voiceBasedApprovalsEnabled = typeof val === 'boolean' ? val : undefined;
+    }
+
     if ('runInVirtualMachine' in result) {
       if (typeof result.runInVirtualMachine === 'boolean') {
         result.runInVirtualMachine = result.runInVirtualMachine === true;
@@ -622,6 +641,14 @@ export class SystemSettingsService {
         result.speakReasoningEnabled = result.speakReasoningEnabled === true;
       } else {
         result.speakReasoningEnabled = undefined;
+      }
+    }
+
+    if ('voiceBasedApprovalsEnabled' in result) {
+      if (typeof result.voiceBasedApprovalsEnabled === 'boolean') {
+        result.voiceBasedApprovalsEnabled = result.voiceBasedApprovalsEnabled === true;
+      } else {
+        result.voiceBasedApprovalsEnabled = undefined;
       }
     }
 

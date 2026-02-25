@@ -1601,6 +1601,8 @@ export function createSystemRouter(
         const biometricToolApprovalEnabled =
           await systemSettingsService.isBiometricToolApprovalEnabled();
         const speakReasoningEnabled = await systemSettingsService.isSpeakReasoningEnabled();
+        const voiceBasedApprovalsEnabled =
+          await systemSettingsService.isVoiceBasedApprovalsEnabled();
         const providerSettings = systemSettings.providerSettings ?? {};
 
         // Get user and return their LLM provider setting and remote access setting
@@ -1644,6 +1646,7 @@ export function createSystemRouter(
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
+              voiceBasedApprovalsEnabled,
               createdAt: user.createdAt,
               updatedAt: user.updatedAt,
             },
@@ -1664,6 +1667,7 @@ export function createSystemRouter(
               showEnterpriseExtensionSetup,
               biometricToolApprovalEnabled,
               speakReasoningEnabled,
+              voiceBasedApprovalsEnabled,
             },
           } as any);
         }
@@ -1692,6 +1696,7 @@ export function createSystemRouter(
           showEnterpriseExtensionSetup,
           biometricToolApprovalEnabled,
           speakReasoningEnabled,
+          voiceBasedApprovalsEnabled,
           providerSettings,
         } = req.body as UpdateUserSettingsRequest;
 
@@ -1787,6 +1792,9 @@ export function createSystemRouter(
         if (typeof speakReasoningEnabled === 'boolean') {
           settingsUpdate.speakReasoningEnabled = speakReasoningEnabled;
         }
+        if (typeof voiceBasedApprovalsEnabled === 'boolean') {
+          settingsUpdate.voiceBasedApprovalsEnabled = voiceBasedApprovalsEnabled;
+        }
         if (Object.keys(settingsUpdate).length > 0) {
           await systemSettingsService.updateSettings(settingsUpdate);
         }
@@ -1828,6 +1836,7 @@ export function createSystemRouter(
             showEnterpriseExtensionSetup: systemSettings.showEnterpriseExtensionSetup ?? false,
             biometricToolApprovalEnabled: systemSettings.biometricToolApprovalEnabled !== false,
             speakReasoningEnabled: systemSettings.speakReasoningEnabled === true,
+            voiceBasedApprovalsEnabled: systemSettings.voiceBasedApprovalsEnabled === true,
             enableAnywhereAccess: finalRemoteAccessSetting,
             updatedAt: user.updatedAt,
             publicUrl,

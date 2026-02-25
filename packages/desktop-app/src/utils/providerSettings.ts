@@ -24,6 +24,7 @@ type ProviderSettings = ProviderModelSettings & {
   showEnterpriseExtensionSetup?: boolean;
   biometricToolApprovalEnabled?: boolean;
   speakReasoningEnabled?: boolean;
+  voiceBasedApprovalsEnabled?: boolean;
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
@@ -169,6 +170,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
       const showEnterpriseExtensionSetup = response.settings.showEnterpriseExtensionSetup === true;
       const biometricToolApprovalEnabled = response.settings.biometricToolApprovalEnabled !== false;
       const speakReasoningEnabled = response.settings.speakReasoningEnabled === true;
+      const voiceBasedApprovalsEnabled = response.settings.voiceBasedApprovalsEnabled === true;
 
       return {
         chatProvider: normalized,
@@ -187,6 +189,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         showEnterpriseExtensionSetup,
         biometricToolApprovalEnabled,
         speakReasoningEnabled,
+        voiceBasedApprovalsEnabled,
       };
     }
   } catch (error) {
@@ -208,5 +211,6 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     showEnterpriseExtensionSetup: false,
     biometricToolApprovalEnabled: true,
     speakReasoningEnabled: false,
+    voiceBasedApprovalsEnabled: false,
   };
 }

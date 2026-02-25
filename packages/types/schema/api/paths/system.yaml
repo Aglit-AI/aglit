@@ -315,6 +315,8 @@
                         type: boolean
                       speakReasoningEnabled:
                         type: boolean
+                      voiceBasedApprovalsEnabled:
+                        type: boolean
                       createdAt:
                         type: string
                       updatedAt:
@@ -375,6 +377,8 @@
                       biometricToolApprovalEnabled:
                         type: boolean
                       speakReasoningEnabled:
+                        type: boolean
+                      voiceBasedApprovalsEnabled:
                         type: boolean
                       updatedAt:
                         type: string

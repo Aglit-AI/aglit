@@ -99,6 +99,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     setBiometricToolApprovalEnabled,
     speakReasoningEnabled,
     setSpeakReasoningEnabled,
+    voiceBasedApprovalsEnabled,
+    setVoiceBasedApprovalsEnabled,
     ttsModel,
   } = useProviderSettingsStore();
 
@@ -1079,6 +1081,39 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
                           speakReasoningEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Voice-Based Approvals Card */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
+                      <Mic size={16} className="text-cyan-400" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Voice-Based Approvals</p>
+                      <p className="text-[11px] text-slate-400">
+                        Allow spoken approve or reject commands for pending tools
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-slate-400">
+                      Enable voice approval commands in voice mode
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVoiceBasedApprovalsEnabled(!voiceBasedApprovalsEnabled)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                        voiceBasedApprovalsEnabled ? 'bg-cyan-500' : 'bg-slate-600/50'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                          voiceBasedApprovalsEnabled ? 'translate-x-4' : 'translate-x-0.5'
                         }`}
                       />
                     </button>
