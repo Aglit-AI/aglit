@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { UpdateInfo, UpdateProgress } from '../components/UpdateNotification';
+import analyticsService from '../analytics';
 
 interface UpdateNotification {
   id: string;
@@ -18,8 +19,28 @@ interface UpdateStatus {
   isRequired?: boolean;
 }
 
+interface UseAutoUpdaterOptions {
+  emitAnalytics?: boolean;
+  analyticsSource?: string;
+}
+
+interface UpdaterCommandResult {
+  success: boolean;
+  error?: string;
+}
+
 const createUpdateNotificationId = (): string =>
   `update-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+
+const normalizeAnalyticsError = (error: unknown): string => {
+  if (typeof error === 'string') {
+    return error.slice(0, 200);
+  }
+  if (error instanceof Error) {
+    return error.message.slice(0, 200);
+  }
+  return 'Unknown error';
+};
 
 const createInitialDownloadProgress = (): UpdateProgress => ({
   bytesPerSecond: 0,
@@ -39,7 +60,8 @@ const UPDATE_NOTIFICATION_DEDUPE_GROUPS: Record<
   error: [],
 };
 
-export const useAutoUpdater = () => {
+export const useAutoUpdater = (options: UseAutoUpdaterOptions = {}) => {
+  const { emitAnalytics = false, analyticsSource = 'unknown' } = options;
   const [notifications, setNotifications] = useState<UpdateNotification[]>([]);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>({
     isChecking: false,
@@ -69,27 +91,62 @@ export const useAutoUpdater = () => {
     setNotifications([]);
   }, []);
 
+  const trackUpdateEvent = useCallback(
+    (eventName: string, data?: Record<string, unknown>) => {
+      if (!emitAnalytics) {
+        return;
+      }
+      analyticsService.trackEvent(eventName, {
+        source: analyticsSource,
+        ...data,
+      });
+    },
+    [emitAnalytics, analyticsSource]
+  );
+
   // API methods
   const checkForUpdates = useCallback(async () => {
+    trackUpdateEvent('app_update_check_requested');
+
     if (!isElectron) {
       console.warn('Auto-updater only available in Electron context');
+      trackUpdateEvent('app_update_check_request_failed', {
+        reason: 'not_electron_context',
+      });
       return { success: false, error: 'Not available in web context' };
     }
 
     try {
-      return await window.electronAPI.updater.checkForUpdates();
+      const result = (await window.electronAPI.updater.checkForUpdates()) as UpdaterCommandResult;
+      if (!result.success) {
+        trackUpdateEvent('app_update_check_request_failed', {
+          error: normalizeAnalyticsError(result.error),
+        });
+      }
+      return result;
     } catch (error) {
       console.error('Failed to check for updates:', error);
+      trackUpdateEvent('app_update_check_request_failed', {
+        error: normalizeAnalyticsError(error),
+      });
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: normalizeAnalyticsError(error),
       };
     }
-  }, [isElectron]);
+  }, [isElectron, trackUpdateEvent]);
 
   const downloadUpdate = useCallback(async () => {
+    trackUpdateEvent('app_update_download_requested', {
+      current_known_version: updateStatus.version,
+      is_required: updateStatus.isRequired ? 1 : 0,
+    });
+
     if (!isElectron) {
       console.warn('Auto-updater only available in Electron context');
+      trackUpdateEvent('app_update_download_request_failed', {
+        reason: 'not_electron_context',
+      });
       return { success: false, error: 'Not available in web context' };
     }
 
@@ -125,40 +182,63 @@ export const useAutoUpdater = () => {
     });
 
     try {
-      return await window.electronAPI.updater.downloadUpdate();
+      const result = (await window.electronAPI.updater.downloadUpdate()) as UpdaterCommandResult;
+      if (!result.success) {
+        trackUpdateEvent('app_update_download_request_failed', {
+          error: normalizeAnalyticsError(result.error),
+        });
+      }
+      return result;
     } catch (error) {
       console.error('Failed to download update:', error);
       setUpdateStatus(prev => ({ ...prev, isDownloading: false }));
+      trackUpdateEvent('app_update_download_request_failed', {
+        error: normalizeAnalyticsError(error),
+      });
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: normalizeAnalyticsError(error),
       };
     }
-  }, [isElectron]);
+  }, [isElectron, trackUpdateEvent, updateStatus.isRequired, updateStatus.version]);
 
   const installUpdate = useCallback(async () => {
     console.log('[useAutoUpdater] installUpdate called, isElectron:', isElectron);
+    trackUpdateEvent('app_update_install_requested', {
+      current_known_version: updateStatus.version,
+    });
 
     // Double-check electronAPI availability at call time
     const electronAPI = typeof window !== 'undefined' ? window.electronAPI : null;
     if (!electronAPI || !electronAPI.updater) {
       console.error('[useAutoUpdater] electronAPI or updater not available at call time');
+      trackUpdateEvent('app_update_install_request_failed', {
+        reason: 'electron_api_unavailable',
+      });
       return { success: false, error: 'Electron API not available' };
     }
 
     try {
       console.log('[useAutoUpdater] Calling window.electronAPI.updater.installUpdate()...');
-      const result = await electronAPI.updater.installUpdate();
+      const result = (await electronAPI.updater.installUpdate()) as UpdaterCommandResult;
       console.log('[useAutoUpdater] installUpdate result:', result);
+      if (!result.success) {
+        trackUpdateEvent('app_update_install_request_failed', {
+          error: normalizeAnalyticsError(result.error),
+        });
+      }
       return result;
     } catch (error) {
       console.error('[useAutoUpdater] Failed to install update:', error);
+      trackUpdateEvent('app_update_install_request_failed', {
+        error: normalizeAnalyticsError(error),
+      });
       return {
         success: false,
-        error: error instanceof Error ? error.message : 'Unknown error',
+        error: normalizeAnalyticsError(error),
       };
     }
-  }, [isElectron]);
+  }, [isElectron, trackUpdateEvent, updateStatus.version]);
 
   const getStatus = useCallback(async () => {
     if (!isElectron) {
@@ -195,6 +275,7 @@ export const useAutoUpdater = () => {
           type: 'checking',
         });
         setUpdateStatus(prev => ({ ...prev, isChecking: true }));
+        trackUpdateEvent('app_update_checking');
       })
     );
 
@@ -211,6 +292,10 @@ export const useAutoUpdater = () => {
           version: updateInfo.version,
           isRequired: updateInfo.isRequired,
         }));
+        trackUpdateEvent('app_update_available', {
+          version: updateInfo.version,
+          is_required: updateInfo.isRequired ? 1 : 0,
+        });
       })
     );
 
@@ -233,6 +318,7 @@ export const useAutoUpdater = () => {
           )
         );
         // Don't show notification for "no update available" to avoid spam
+        trackUpdateEvent('app_update_not_available');
       })
     );
 
@@ -294,6 +380,10 @@ export const useAutoUpdater = () => {
           updateDownloaded: true,
           isDownloading: false,
         }));
+        trackUpdateEvent('app_update_downloaded', {
+          version: updateInfo.version,
+          is_required: updateInfo.isRequired ? 1 : 0,
+        });
       })
     );
 
@@ -310,6 +400,9 @@ export const useAutoUpdater = () => {
           isDownloading: false,
           updateDownloaded: false,
         }));
+        trackUpdateEvent('app_update_error', {
+          error: normalizeAnalyticsError(error.message),
+        });
       })
     );
 
@@ -323,7 +416,7 @@ export const useAutoUpdater = () => {
         }
       });
     };
-  }, [isElectron, addNotification]);
+  }, [isElectron, addNotification, trackUpdateEvent]);
 
   // Get initial status
   useEffect(() => {

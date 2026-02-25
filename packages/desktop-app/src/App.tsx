@@ -315,7 +315,7 @@ export default function App() {
     removeNotification: removeUpdateNotification,
     downloadUpdate,
     installUpdate,
-  } = useAutoUpdater();
+  } = useAutoUpdater({ emitAnalytics: true, analyticsSource: 'app_shell' });
 
   const [challengeQueue, setChallengeQueue] = useState<RemoteTwoFactorChallenge[]>([]);
   const [activeChallenge, setActiveChallenge] = useState<RemoteTwoFactorChallenge | null>(null);
@@ -658,7 +658,7 @@ export default function App() {
         await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
           skipMinimize: true,
           skipIntroPhrase: data?.skipIntroPhrase === true,
-          hideLiveStreams: data?.hideLiveStreams === true,
+          hideLiveStreams: data?.hideLiveStreams !== false,
         });
       } catch (error) {
         console.warn('[App] Failed to open chat deep link:', error);
