@@ -392,6 +392,16 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       }
     }
 
+    const resolvedWindowInfo = await this.resolveOpenedWindows({
+      appId,
+      appName: identifier,
+      cachedWindows: options.cachedWindows,
+      timeoutMs: launchConfirmed ? 2000 : 800,
+    });
+    const resolvedWindows = resolvedWindowInfo.windows;
+    const topWindow = resolvedWindowInfo.topWindow;
+    const topWindowId = topWindow?.id !== undefined ? String(topWindow.id) : undefined;
+
     const contentLines: string[] = [
       `✅ App opened: ${identifier}${activateApp && frontmost === true ? ' (active)' : ''}`,
       'ℹ️ Note: Some apps might take a while to fully open.',
@@ -418,6 +428,13 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         ? '🎥 **App live stream enabled** - You can now see the application window in real-time.'
         : '🎥 Provide a bundle identifier to enable live streaming for this application.'
     );
+    if (topWindowId) {
+      contentLines.push(`🪟 Window ID: ${topWindowId}`);
+    } else if (launchConfirmed) {
+      contentLines.push(
+        '⚠️ No windowId detected yet. Run `p1_desktop` action=`list` to resolve windowId before click/type.'
+      );
+    }
 
     if (message) {
       contentLines.push(message);
@@ -454,28 +471,14 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       });
     }
 
-    // Get window IDs for the output
-    let windowIds: string[] = [];
-    let topWindowId: string | undefined;
-
-    if (options.cachedWindows && options.cachedWindows.length > 0) {
-      windowIds = options.cachedWindows
-        .map(w => w.id)
-        .filter((id): id is number => id != null)
-        .map(id => String(id));
-      topWindowId = windowIds[0];
-    } else if (appId) {
-      try {
-        const windows = await this.desktopService.getWindows(appId);
-        windowIds = windows
-          .map(w => w.id)
-          .filter((id): id is number => id != null)
-          .map(id => String(id));
-        topWindowId = windowIds[0];
-      } catch {
-        // Ignore errors - window IDs are optional
-      }
-    }
+    const windowIds = resolvedWindows
+      .map(w => w.id)
+      .filter((id): id is number => id != null)
+      .map(id => String(id));
+    const topWindowPid =
+      typeof topWindow?.ownerProcessId === 'number' && Number.isFinite(topWindow.ownerProcessId)
+        ? topWindow.ownerProcessId
+        : undefined;
 
     // Fetch app memories for this agent
     let appMemories: EntityMemory[] = [];
@@ -493,8 +496,11 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
       _meta: {
         success: true,
         appId: appId || undefined,
+        appName: identifier,
         windowIds,
         windowId: topWindowId,
+        windowTitle: topWindow?.title ?? undefined,
+        pid: topWindowPid,
         message: message ?? undefined,
         frontmost,
         launchConfirmed,
@@ -502,6 +508,66 @@ export class DesktopOpenApplicationTool extends BaseDesktopTool {
         memories: appMemories.length > 0 ? appMemories : undefined,
       },
     };
+  }
+
+  private async resolveOpenedWindows(options: {
+    appId: string | null;
+    appName: string | null;
+    cachedWindows?: DesktopWindow[] | null;
+    timeoutMs?: number;
+  }): Promise<{ windows: DesktopWindow[]; topWindow: DesktopWindow | null }> {
+    const normalizeName = (value: string): string =>
+      value
+        .trim()
+        .toLowerCase()
+        .replace(/\.app$/i, '')
+        .replace(/\.exe$/i, '');
+    const targetAppName = options.appName ? normalizeName(options.appName) : '';
+    const deadline = Date.now() + Math.max(100, options.timeoutMs ?? 1200);
+
+    const pickTopWindow = (windows: DesktopWindow[]): DesktopWindow | null => {
+      if (!windows.length) return null;
+      const frontmost = windows.find(win => win.isFrontmost);
+      if (frontmost) return frontmost;
+      const sortedByZ = [...windows].sort((a, b) => {
+        const aZ = typeof a.zOrderIndex === 'number' ? a.zOrderIndex : Number.MAX_SAFE_INTEGER;
+        const bZ = typeof b.zOrderIndex === 'number' ? b.zOrderIndex : Number.MAX_SAFE_INTEGER;
+        return aZ - bZ;
+      });
+      return sortedByZ[0] ?? windows[0] ?? null;
+    };
+
+    const collectWindows = async (): Promise<DesktopWindow[]> => {
+      if (Array.isArray(options.cachedWindows) && options.cachedWindows.length > 0) {
+        return options.cachedWindows;
+      }
+      if (options.appId) {
+        const direct = await this.desktopService.getWindows(options.appId).catch(() => []);
+        if (direct.length > 0) {
+          return direct;
+        }
+      }
+      const allWindows = await this.desktopService.getWindows().catch(() => []);
+      if (!targetAppName) {
+        return allWindows;
+      }
+      return allWindows.filter(win => {
+        const owner = typeof win.ownerName === 'string' ? normalizeName(win.ownerName) : '';
+        const appId = typeof win.appId === 'string' ? win.appId.toLowerCase() : '';
+        if (options.appId && appId && appId === options.appId.toLowerCase()) {
+          return true;
+        }
+        return owner === targetAppName;
+      });
+    };
+
+    while (true) {
+      const windows = await collectWindows();
+      if (windows.length > 0 || Date.now() >= deadline) {
+        return { windows, topWindow: pickTopWindow(windows) };
+      }
+      await wait(140);
+    }
   }
 
   private async pollForApplicationWindows(options: {

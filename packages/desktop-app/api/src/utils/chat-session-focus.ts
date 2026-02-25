@@ -28,14 +28,12 @@ export const buildChatSessionDeepLink = ({
   sessionId,
   mode = 'text',
   skipIntroPhrase = false,
-  hideLiveStreams = false,
   scheme = APP_SCHEME,
 }: {
   agentId: string;
   sessionId: string;
   mode?: 'text' | 'voice';
   skipIntroPhrase?: boolean;
-  hideLiveStreams?: boolean;
   scheme?: string;
 }): string => {
   const queryParams: Record<string, string> = {
@@ -44,9 +42,6 @@ export const buildChatSessionDeepLink = ({
   };
   if (skipIntroPhrase) {
     queryParams.skipIntroPhrase = '1';
-  }
-  if (hideLiveStreams) {
-    queryParams.hideLiveStreams = '1';
   }
   const query = new URLSearchParams(queryParams).toString();
   return `${scheme}://chats/${encodeURIComponent(sessionId)}?${query}`;
@@ -65,7 +60,6 @@ export const openChatSessionDeepLink = async ({
   focusRequested,
   mode = 'text',
   skipIntroPhrase = false,
-  hideLiveStreams = false,
 }: {
   desktopService: DesktopService | undefined;
   agentId: string;
@@ -73,7 +67,6 @@ export const openChatSessionDeepLink = async ({
   focusRequested: boolean;
   mode?: 'text' | 'voice';
   skipIntroPhrase?: boolean;
-  hideLiveStreams?: boolean;
 }): Promise<OpenChatSessionResult> => {
   if (!focusRequested) {
     return {
@@ -97,7 +90,6 @@ export const openChatSessionDeepLink = async ({
     sessionId,
     mode,
     skipIntroPhrase,
-    hideLiveStreams,
     scheme: APP_SCHEME,
   });
   const openResult = await desktopService.openUrl(deepLinkUrl);
@@ -116,7 +108,6 @@ export const openChatSessionDeepLink = async ({
       sessionId,
       mode,
       skipIntroPhrase,
-      hideLiveStreams,
       scheme: alternateScheme,
     });
     const alternateOpenResult = await desktopService.openUrl(alternateDeepLinkUrl);

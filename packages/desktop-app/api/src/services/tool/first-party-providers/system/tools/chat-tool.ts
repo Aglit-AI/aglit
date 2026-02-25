@@ -99,7 +99,10 @@ import { writeSessionConfigFile } from '../../../../chat/session-config-utils';
 import { SystemSettingsService } from '../../../../system-settings-service';
 import { writeWavFile } from '../../../../voice/voice-stt-service';
 import { PathManager } from '../../../../../utils/path-manager';
-import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../../../../utils/chat-session-focus';
+import {
+  openChatSessionDeepLink,
+  parseSessionFocusFlag,
+} from '../../../../../utils/chat-session-focus';
 import { loadConversationHistory, formatConversationHistory } from './chat-history-service';
 import { resolveVoiceAndLanguage, synthesizeToFile } from './kokoro-bridge';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
@@ -1070,7 +1073,6 @@ export class ChatTool extends ChatInvocationTool {
       focusRequested: true,
       mode,
       skipIntroPhrase: true,
-      hideLiveStreams: true,
     });
     if (!result.opened) {
       console.warn('⚠️ [ChatTool] Failed to focus/open chat session deep link:', {
