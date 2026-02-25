@@ -738,13 +738,52 @@ function removeReleaseDir(releaseDir) {
   fs.renameSync(releaseDir, fallbackDir);
 }
 
+function getWindowsReleaseProcessRoots(releaseDir) {
+  if (process.platform !== 'win32') {
+    return [];
+  }
+
+  const roots = new Set();
+  const addRoot = candidate => {
+    if (!candidate) {
+      return;
+    }
+    const normalized = path.resolve(candidate).toLowerCase().replace(/\//g, '\\');
+    if (normalized) {
+      roots.add(normalized);
+    }
+  };
+
+  addRoot(releaseDir);
+  addRoot(path.join(REPO_ROOT, 'release'));
+
+  try {
+    const repoEntries = fs.readdirSync(REPO_ROOT, { withFileTypes: true });
+    for (const entry of repoEntries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+      if (!entry.name.startsWith('release-staging-')) {
+        continue;
+      }
+      addRoot(path.join(REPO_ROOT, entry.name));
+    }
+  } catch {}
+
+  return Array.from(roots);
+}
+
 function stopWindowsReleaseAglitProcesses(releaseDir) {
   if (process.platform !== 'win32') {
     return;
   }
 
-  const normalizedReleaseDir = path.resolve(releaseDir).toLowerCase().replace(/\//g, '\\');
-  const escapedReleaseDir = normalizedReleaseDir.replace(/'/g, "''");
+  const releaseRoots = getWindowsReleaseProcessRoots(releaseDir);
+  if (releaseRoots.length === 0) {
+    return;
+  }
+
+  const releaseRootList = releaseRoots.map(root => `'${root.replace(/'/g, "''")}'`).join(', ');
 
   try {
     const result = spawnSync(
@@ -755,14 +794,22 @@ function stopWindowsReleaseAglitProcesses(releaseDir) {
         'Bypass',
         '-Command',
         [
-          `$releaseRoot = '${escapedReleaseDir}'`,
+          `$releaseRoots = @(${releaseRootList})`,
           '$killed = @()',
           '$targets = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
           "  $name = if ($_.Name) { $_.Name } else { '' }",
           "  if ($name -notlike 'Aglit AI*.exe' -and $name -notlike 'Aglit.AI-*.exe') { return $false }",
           "  $exePath = if ($_.ExecutablePath) { $_.ExecutablePath.ToLowerInvariant().Replace('/', '\\') } else { '' }",
           "  $cmdLine = if ($_.CommandLine) { $_.CommandLine.ToLowerInvariant().Replace('/', '\\') } else { '' }",
-          '  (($exePath -and $exePath.Contains($releaseRoot)) -or ($cmdLine -and $cmdLine.Contains($releaseRoot)))',
+          '  $matches = $false',
+          '  foreach ($root in $releaseRoots) {',
+          '    if (-not $root) { continue }',
+          '    if (($exePath -and $exePath.Contains($root)) -or ($cmdLine -and $cmdLine.Contains($root))) {',
+          '      $matches = $true',
+          '      break',
+          '    }',
+          '  }',
+          '  $matches',
           '}',
           'foreach ($target in $targets) {',
           '  try {',
@@ -785,7 +832,7 @@ function stopWindowsReleaseAglitProcesses(releaseDir) {
       .map(value => value.trim())
       .filter(Boolean);
     if (killed.length > 0) {
-      log(`Stopped canary/unpacked app processes for release cleanup: ${killed.join(', ')}`);
+      log(`Stopped release-scoped app processes for Windows deploy cleanup: ${killed.join(', ')}`);
     }
   } catch (error) {
     log(`⚠️ Failed to stop release-scoped app processes: ${error?.message || String(error)}`);
@@ -1667,8 +1714,9 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
 
   // Clean release directory
   let releaseDir = getReleaseDir();
-  if (process.platform === 'win32' && process.env.AGLIT_DEPLOY_KILL_APP === '1') {
-    // Best-effort: stop only canary/unpacked app instances under the release dir.
+  if (process.platform === 'win32') {
+    // Best-effort: stop stale unpacked/release-staging app instances that can lock artifacts
+    // and later block in-app updater handoff.
     stopWindowsReleaseAglitProcesses(releaseDir);
   }
   try {
@@ -1864,8 +1912,16 @@ async function runPackagedSmokeTests({ version }) {
   }
 
   log('Running packaged production smoke tests (prod-deps + prod-canary)...');
-  run('pnpm run smoke:prod-release', { env, stdio: 'inherit' });
-  success('Packaged production smoke tests passed');
+  try {
+    run('pnpm run smoke:prod-release', { env, stdio: 'inherit' });
+    success('Packaged production smoke tests passed');
+  } finally {
+    if (process.platform === 'win32') {
+      // Smoke runs launch unpacked app binaries; ensure they never linger into normal
+      // installed-app update flows.
+      stopWindowsReleaseAglitProcesses(releaseDir);
+    }
+  }
 }
 
 function resolveAppBuilderPath() {
