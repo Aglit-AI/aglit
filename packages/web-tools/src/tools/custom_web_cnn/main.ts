@@ -43,7 +43,8 @@ const parseBoolean = (value: unknown): boolean | undefined => {
 
 const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
-  return message.toLowerCase().includes('timed out');
+  const normalized = message.toLowerCase();
+  return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
 type NormalizedInput = CnnToolInput & {

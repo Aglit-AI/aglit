@@ -84,7 +84,8 @@ const parseNumber = (value: unknown): number | undefined => {
 
 const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
-  return message.toLowerCase().includes('timed out');
+  const normalized = message.toLowerCase();
+  return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
 const MESHY_LOGIN_HINT =
