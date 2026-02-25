@@ -22,13 +22,13 @@ const toolIdMapping = {
   'open_browser': 'p1_browser_open_browser',
   'close_browser': 'p1_desktop_app',
   'execute_javascript': 'p1_browser_execute_javascript',
-  'snapshot': 'p1_desktop_window',
+  'snapshot': 'p1_desktop',
   'list_tabs': 'p1_browser_list_tabs',
   'open_tab': 'p1_browser_open_tab',
   'close_tab': 'p1_browser_close_tab',
   'switch_tab': 'p1_browser_switch_tab',
-  'start_recording': 'p1_desktop_window',
-  'stop_recording': 'p1_desktop_window',
+  'start_recording': 'p1_desktop',
+  'stop_recording': 'p1_desktop',
   'focus_browser': 'p1_desktop_app',
 
   // Terminal tools

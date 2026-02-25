@@ -2045,7 +2045,7 @@ export class LiveStreamControllerService implements LiveStreamController {
     if (normalizedAppId && normalizedAppId !== WELL_KNOWN_APP_IDS.DESKTOP) {
       return 'p1_office';
     }
-    return 'p1_desktop_window';
+    return 'p1_desktop';
   }
 
   private extractLatestVisualFrame(stream: LiveStream | null | undefined): VisualFrame | null {

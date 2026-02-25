@@ -120,13 +120,13 @@ setTimeout(() => {
 
     // Wait for tools list, then try calling a tool
     setTimeout(() => {
-      console.log('\n📤 Sending tools/call request (p1_desktop_window get_displays)...\n');
+      console.log('\n📤 Sending tools/call request (p1_desktop get_displays)...\n');
       const callToolRequest = {
         jsonrpc: '2.0',
         id: messageId++,
         method: 'tools/call',
         params: {
-          name: 'p1_desktop_window',
+          name: 'p1_desktop',
           arguments: { action: 'get_displays', appId: 'desktop' },
         },
       };

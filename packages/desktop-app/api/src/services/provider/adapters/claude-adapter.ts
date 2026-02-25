@@ -559,16 +559,69 @@ export class ClaudeAdapter implements ProviderAdapter {
     return process.env.CLAUDE_CONFIG_DIR || PathManager.getClaudeConfigDir();
   }
 
+  private findGitRoot(startPath: string): string | null {
+    let current = path.resolve(startPath);
+
+    while (true) {
+      const gitPath = path.join(current, '.git');
+      if (fs.existsSync(gitPath)) {
+        return current;
+      }
+
+      const parent = path.dirname(current);
+      if (parent === current) {
+        break;
+      }
+      current = parent;
+    }
+
+    return null;
+  }
+
+  private resolveClaudeProjectPath(params: {
+    projectPath: string;
+    hostHomeDir?: string;
+    env?: Record<string, string | undefined>;
+  }): string {
+    const candidateWorkingDirectory =
+      params.env?.AGLIT_WORKING_DIRECTORY && params.env.AGLIT_WORKING_DIRECTORY.trim().length > 0
+        ? params.env.AGLIT_WORKING_DIRECTORY
+        : params.projectPath;
+    const normalizedWorkingDirectory = path.resolve(candidateWorkingDirectory);
+    const gitRoot = this.findGitRoot(normalizedWorkingDirectory);
+    if (gitRoot) {
+      return gitRoot;
+    }
+
+    // Claude treats non-repo directories as part of the user's home-level project.
+    const fallbackHome =
+      params.hostHomeDir ||
+      params.env?.HOME ||
+      process.env.HOME ||
+      process.env.USERPROFILE ||
+      os.homedir();
+    return path.resolve(fallbackHome);
+  }
+
   buildConfig(params: ConfigParams): object {
     const endBuildConfigTiming = timeStart('buildConfig (internal)');
     const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
+    const projectConfigPath = this.resolveClaudeProjectPath({
+      projectPath: params.projectPath,
+      hostHomeDir: params.hostHomeDir,
+      env: params.env,
+    });
     const endReadExisting = timeStart('readExistingConfig');
     const existingConfig = this.readExistingConfig(configDir);
     endReadExisting();
     const projects = existingConfig.projects ?? {};
 
-    const projectEntry = projects[params.projectPath] ?? {
+    if (projectConfigPath !== params.projectPath && projects[params.projectPath]) {
+      delete projects[params.projectPath];
+    }
+
+    const projectEntry = projects[projectConfigPath] ?? {
       mcpServers: {},
       hasTrustDialogAccepted: true,
       bypassPermissionsModeAccepted: true,
@@ -660,7 +713,7 @@ export class ClaudeAdapter implements ProviderAdapter {
     disable('disabledMcpServers');
     disable('disabledMcpjsonServers');
 
-    projects[params.projectPath] = projectEntry;
+    projects[projectConfigPath] = projectEntry;
 
     endBuildConfigTiming();
     return {
@@ -737,6 +790,7 @@ export class ClaudeAdapter implements ProviderAdapter {
         sessionId: params.sessionId,
         commandPath: params.mcpStandalonePath,
         projectPath: params.sessionPath,
+        hostHomeDir: params.hostHomeDir,
         env: params.env,
       });
       endBuildConfig();
@@ -886,6 +940,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       CLAUDE_SESSION_ID: context.sessionId,
       CLAUDE_CODE_DEBUG_LOGS_DIR: debugLogPath,
       CLAUDE_CONFIG_DIR: PathManager.getClaudeConfigDir(),
+      AGLIT_WORKING_DIRECTORY: context.workingDirectory,
       // Pass the server port so MCP stdio server connects to the right backend
       SERVER_PORT: serverPort,
       // Note: We intentionally do NOT set MCP_TIMEOUT or MCP_TOOL_TIMEOUT here.

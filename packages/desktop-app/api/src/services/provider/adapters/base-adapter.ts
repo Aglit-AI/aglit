@@ -33,6 +33,7 @@ export interface ConfigParams {
   sessionId: string;
   commandPath: string;
   projectPath: string;
+  hostHomeDir?: string;
   env?: Record<string, string | undefined>;
 }
 

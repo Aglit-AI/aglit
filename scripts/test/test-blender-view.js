@@ -9,7 +9,7 @@ const payload = {
   id: 1,
   method: 'tools/execute',
   params: {
-    name: 'p1_desktop_window',
+    name: 'p1_desktop',
     arguments: {
       action: 'view',
       appId: 'org.blenderfoundation.blender',
@@ -39,7 +39,7 @@ const options = {
   }
 };
 
-console.log(`Testing p1_desktop_window (view) on Blender (Session: ${SESSION_ID})...`);
+console.log(`Testing p1_desktop (view) on Blender (Session: ${SESSION_ID})...`);
 const start = performance.now();
 
 const req = http.request(options, (res) => {

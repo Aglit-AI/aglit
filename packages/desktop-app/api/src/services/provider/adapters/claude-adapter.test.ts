@@ -1,6 +1,25 @@
 /// <reference types="jest" />
 
-import { ClaudeAdapter } from './claude-adapter';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { ReadableStream as NodeReadableStream } from 'stream/web';
+import {
+  MessageChannel as WorkerMessageChannel,
+  MessagePort as WorkerMessagePort,
+} from 'worker_threads';
+
+if (typeof (globalThis as any).ReadableStream === 'undefined') {
+  (globalThis as any).ReadableStream = NodeReadableStream as any;
+}
+if (typeof (globalThis as any).MessagePort === 'undefined') {
+  (globalThis as any).MessagePort = WorkerMessagePort as any;
+}
+if (typeof (globalThis as any).MessageChannel === 'undefined') {
+  (globalThis as any).MessageChannel = WorkerMessageChannel as any;
+}
+
+const { ClaudeAdapter } = require('./claude-adapter');
 
 const createContext = (overrides: Partial<any> = {}) => {
   const context: any = {
@@ -110,5 +129,68 @@ describe('ClaudeAdapter auth error detection', () => {
     const result = adapter.handleProcessExit(context);
     expect(result?.providerEvent?.type).toBe('provider_error');
     expect((result?.providerEvent?.details as any)?.status).toBe(401);
+  });
+});
+
+describe('ClaudeAdapter config project resolution', () => {
+  it('uses git root as the Claude project key when working directory is inside a repo', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-git-'));
+    const repoRoot = path.join(tempRoot, 'repo');
+    const workingDirectory = path.join(repoRoot, 'nested', 'workspace');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const configDir = path.join(tempRoot, 'config');
+
+    fs.mkdirSync(path.join(repoRoot, '.git'), { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(configDir, { recursive: true });
+
+    const env = {
+      CLAUDE_CONFIG_DIR: configDir,
+      AGLIT_WORKING_DIRECTORY: workingDirectory,
+      SERVER_PORT: '49217',
+    };
+    const config = adapter.buildConfig({
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: sessionPath,
+      hostHomeDir: '/Users/fallback-home',
+      env,
+    }) as any;
+
+    expect(config.projects?.[repoRoot]).toBeDefined();
+    expect(config.projects?.[sessionPath]).toBeUndefined();
+  });
+
+  it('falls back to host home as Claude project key for non-repo working directories', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-home-'));
+    const workingDirectory = path.join(tempRoot, 'non-repo', 'workspace');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-2');
+    const configDir = path.join(tempRoot, 'config');
+    const hostHomeDir = path.join(tempRoot, 'home');
+
+    fs.mkdirSync(workingDirectory, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(hostHomeDir, { recursive: true });
+
+    const config = adapter.buildConfig({
+      agentId: 'root-agent',
+      sessionId: 'session-2',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: sessionPath,
+      hostHomeDir,
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        AGLIT_WORKING_DIRECTORY: workingDirectory,
+        SERVER_PORT: '49217',
+      },
+    }) as any;
+
+    expect(config.projects?.[path.resolve(hostHomeDir)]).toBeDefined();
+    expect(config.projects?.[sessionPath]).toBeUndefined();
   });
 });

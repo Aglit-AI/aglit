@@ -95,7 +95,7 @@ async function runTests() {
 
     // Test 2: View application windows
     console.log('\n📍 TEST 2: View FreeCAD Windows');
-    const viewResult = await sendMCPRequest('p1_desktop_window', {
+    const viewResult = await sendMCPRequest('p1_desktop', {
       action: 'view',
       appId: 'org.freecad.FreeCAD'
     });
@@ -123,7 +123,7 @@ async function runTests() {
       // Test 3: Move window on-screen if it's off-screen
       if (parseInt(x) < 0) {
         console.log('\n📍 TEST 3: Move Window On-Screen');
-        await sendMCPRequest('p1_desktop_window', {
+        await sendMCPRequest('p1_desktop', {
           action: 'update_bounds',
           appId: 'org.freecad.FreeCAD',
           windowId: windowId,
@@ -135,7 +135,7 @@ async function runTests() {
 
         // Verify window moved
         console.log('\n📍 Verify window moved:');
-        await sendMCPRequest('p1_desktop_window', {
+        await sendMCPRequest('p1_desktop', {
           action: 'view',
           appId: 'org.freecad.FreeCAD'
         });
@@ -144,7 +144,7 @@ async function runTests() {
 
     // Test 4: Get menu structure
     console.log('\n📍 TEST 4: Get Menu Structure');
-    await sendMCPRequest('p1_desktop_window', {
+    await sendMCPRequest('p1_desktop', {
       action: 'get_menu',
       appId: 'org.freecad.FreeCAD',
       maxDepth: 2
@@ -152,7 +152,7 @@ async function runTests() {
 
     // Test 5: Select File > Open menu item
     console.log('\n📍 TEST 5: Select File > Open Menu');
-    await sendMCPRequest('p1_desktop_window', {
+    await sendMCPRequest('p1_desktop', {
       action: 'select_menu',
       appId: 'org.freecad.FreeCAD',
       menuPath: ['File', 'Open...']

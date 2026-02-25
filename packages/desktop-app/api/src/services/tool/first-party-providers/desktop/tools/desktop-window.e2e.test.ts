@@ -1,5 +1,5 @@
 /**
- * E2E tests for Desktop Window Tool (p1_desktop_window list/get_displays)
+ * E2E tests for Desktop tool window actions (p1_desktop list/get_displays)
  *
  * Prerequisites:
  *   - Dev server running locally (pnpm run dev)
@@ -26,7 +26,7 @@ const TEST_APP = (() => {
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
+describe('Desktop Window Tool (p1_desktop) E2E', () => {
   let harness: TestHarness;
   let serverAvailable = false;
   let agentId: string | null = null;
@@ -43,9 +43,7 @@ describe('Desktop Window Tool (p1_desktop_window) E2E', () => {
       timeout: TOOL_TIMEOUT_MS,
     });
     if (!result.success) {
-      throw new Error(
-        `Desktop tool failed (${args.action}): ${result.error || result.response}`
-      );
+      throw new Error(`Desktop tool failed (${args.action}): ${result.error || result.response}`);
     }
     return result;
   };

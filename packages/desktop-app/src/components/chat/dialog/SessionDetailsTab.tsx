@@ -7,7 +7,6 @@ import {
   PROVIDER_MODELS,
   getProviderLogoFile,
   getProviderModels,
-  getVisionModels,
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
@@ -16,10 +15,7 @@ import { Bot, ChevronDown } from 'lucide-react';
 import analyticsService from '../../../analytics';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
-import {
-  getDefaultModelForProvider,
-  getDefaultVisionModelForProvider,
-} from '../../../utils/providerSettings';
+import { getDefaultModelForProvider } from '../../../utils/providerSettings';
 import { stripPastedTags } from '../PastedContentInput';
 
 export interface SessionConfigSummary {
@@ -162,10 +158,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     sessionProviderSettings?.chatProvider ?? null
   );
   const [chatModel, setChatModel] = useState(sessionProviderSettings?.chatModel ?? '');
-  const [visionProvider, setVisionProvider] = useState<Provider | null>(
-    sessionProviderSettings?.visionProvider ?? null
-  );
-  const [visionModel, setVisionModel] = useState(sessionProviderSettings?.visionModel ?? '');
   const [providerDirty, setProviderDirty] = useState(false);
   const [providerSaving, setProviderSaving] = useState(false);
   const [providerError, setProviderError] = useState<string | null>(null);
@@ -174,8 +166,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     if (providerDirty) return;
     setChatProvider(sessionProviderSettings?.chatProvider ?? null);
     setChatModel(sessionProviderSettings?.chatModel ?? '');
-    setVisionProvider(sessionProviderSettings?.visionProvider ?? null);
-    setVisionModel(sessionProviderSettings?.visionModel ?? '');
   }, [providerDirty, sessionProviderSettings]);
 
   const availableProviders = useMemo(() => Object.keys(PROVIDER_MODELS) as Provider[], []);
@@ -184,11 +174,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     () => getProviderModels(chatProvider).map(model => model.id),
     [chatProvider]
   );
-  const visionModelSuggestions = useMemo(
-    () => getVisionModels(visionProvider).map(model => model.id),
-    [visionProvider]
-  );
-
   const handleChatProviderChange = (value: string) => {
     const nextProvider = (value || null) as Provider | null;
     analyticsService.trackEvent('chat_provider_selector_changed', {
@@ -208,25 +193,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     }
   };
 
-  const handleVisionProviderChange = (value: string) => {
-    const nextProvider = (value || null) as Provider | null;
-    analyticsService.trackEvent('chat_provider_selector_changed', {
-      session_id: displaySessionId,
-      target: 'vision_provider',
-      value: nextProvider ?? '',
-    });
-    setVisionProvider(nextProvider);
-    setProviderDirty(true);
-    setProviderError(null);
-    if (!visionModel.trim()) {
-      const fallback =
-        getDefaultVisionModelForProvider(nextProvider ?? undefined) ?? visionModelSuggestions[0];
-      if (fallback) {
-        setVisionModel(fallback);
-      }
-    }
-  };
-
   const handleChatModelBlur = useCallback(() => {
     const value = chatModel.trim();
     analyticsService.trackEvent('chat_provider_model_changed', {
@@ -236,23 +202,14 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     });
   }, [chatModel, displaySessionId]);
 
-  const handleVisionModelBlur = useCallback(() => {
-    const value = visionModel.trim();
-    analyticsService.trackEvent('chat_provider_model_changed', {
-      session_id: displaySessionId,
-      target: 'vision_model',
-      value: value || undefined,
-    });
-  }, [displaySessionId, visionModel]);
-
   const handleProviderSave = async () => {
     if (!onProviderSettingsChange) return;
     analyticsService.trackEvent('chat_provider_settings_save_clicked', {
       session_id: displaySessionId,
       chat_provider: chatProvider ?? undefined,
       chat_model: chatModel.trim() || undefined,
-      vision_provider: visionProvider ?? undefined,
-      vision_model: visionModel.trim() || undefined,
+      vision_provider: sessionProviderSettings?.visionProvider ?? undefined,
+      vision_model: sessionProviderSettings?.visionModel ?? undefined,
     });
     setProviderSaving(true);
     setProviderError(null);
@@ -260,8 +217,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       await onProviderSettingsChange({
         chatProvider: chatProvider ?? undefined,
         chatModel: chatModel.trim() || undefined,
-        visionProvider: visionProvider ?? undefined,
-        visionModel: visionModel.trim() || undefined,
+        // Preserve existing vision settings when hidden in the session dialog.
+        visionProvider: sessionProviderSettings?.visionProvider ?? undefined,
+        visionModel: sessionProviderSettings?.visionModel ?? undefined,
       });
       analyticsService.trackEvent('chat_provider_settings_save_succeeded', {
         session_id: displaySessionId,
@@ -333,9 +291,8 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             )}
           </div>
         </div>
-        {/* Chat AI / Vision AI columns */}
-        <div className="grid grid-cols-2 gap-3 px-3 py-2 border-b border-slate-800/50">
-          {/* Chat AI column */}
+        {/* Chat AI row */}
+        <div className="px-3 py-2 border-b border-slate-800/50">
           <div className="space-y-1.5">
             <span className="text-[11px] sm:text-xs text-slate-400">Chat AI</span>
             <div className="flex items-center gap-1.5">
@@ -388,64 +345,6 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             {chatProvider && chatModelSuggestions.length > 0 ? (
               <datalist id={`chat-model-options-${chatProvider}`}>
                 {chatModelSuggestions.map((model: string) => (
-                  <option key={model} value={model} />
-                ))}
-              </datalist>
-            ) : null}
-          </div>
-          {/* Vision AI column */}
-          <div className="space-y-1.5">
-            <span className="text-[11px] sm:text-xs text-slate-400">Vision AI</span>
-            <div className="flex items-center gap-1.5">
-              {(() => {
-                const iconProvider =
-                  visionProvider ??
-                  sessionConfigSummary.visionProviderRaw ??
-                  normalizeProviderInput(sessionConfigSummary.visionProvider ?? undefined);
-                if (!iconProvider) {
-                  return null;
-                }
-                return (
-                  <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
-                    <img
-                      src={getAssetPath(getProviderLogoFile(iconProvider))}
-                      alt=""
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
-                );
-              })()}
-              <select
-                value={visionProvider ?? ''}
-                onChange={event => handleVisionProviderChange(event.target.value)}
-                disabled={providerSettingsDisabled}
-                className="flex-1 min-w-0 appearance-none rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60 cursor-pointer"
-              >
-                <option value="">{sessionConfigSummary.visionProvider ?? 'Default'}</option>
-                {availableProviders.map((provider: Provider) => (
-                  <option key={provider} value={provider}>
-                    {providerDisplayLabel(provider)}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <input
-              type="text"
-              value={visionModel}
-              onChange={event => {
-                setVisionModel(event.target.value);
-                setProviderDirty(true);
-                setProviderError(null);
-              }}
-              onBlur={handleVisionModelBlur}
-              disabled={providerSettingsDisabled || !visionProvider}
-              placeholder={sessionConfigSummary.visionModel ?? 'Model'}
-              list={visionProvider ? `vision-model-options-${visionProvider}` : undefined}
-              className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
-            />
-            {visionProvider && visionModelSuggestions.length > 0 ? (
-              <datalist id={`vision-model-options-${visionProvider}`}>
-                {visionModelSuggestions.map((model: string) => (
                   <option key={model} value={model} />
                 ))}
               </datalist>
