@@ -2107,7 +2107,7 @@ function getHostProviderAuthResetPaths(providerId) {
     return [];
   }
   if (normalizedProvider === 'gemini') {
-    return [path.join(homeDir, '.gemini')];
+    return [];
   }
   if (normalizedProvider === 'claude') {
     return [path.join(homeDir, '.claude'), path.join(homeDir, '.claude.json')];
@@ -5277,8 +5277,6 @@ async function runProviderOauthAndHelloViaChatCanary({
       }`
     );
 
-    await runProviderHelloCanary({ agentId, providerId, smokeUserData });
-
     if (requireProviderLogin) {
       const loginCompletionTimeoutMs = getEnvTimeoutMs(
         'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
@@ -5309,6 +5307,8 @@ async function runProviderOauthAndHelloViaChatCanary({
         ok(`provider OAuth chat canary confirmed completed ${providerId} login`);
       }
     }
+
+    await runProviderHelloCanary({ agentId, providerId, smokeUserData });
   }
 }
 

@@ -31,7 +31,7 @@ describe('GeminiAdapter auth selection safeguards', () => {
     jest.restoreAllMocks();
   });
 
-  it('clears stale oauth-personal selection when oauth artifacts are missing', () => {
+  it('keeps oauth-personal selection when oauth artifacts are missing', () => {
     const adapter = new GeminiAdapter() as any;
     const configDir = makeTempDir('gemini-adapter-session-');
     const settingsPath = path.join(configDir, 'settings.json');
@@ -50,7 +50,7 @@ describe('GeminiAdapter auth selection safeguards', () => {
     adapter.enablePreviewFeatures(configDir);
 
     const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
-    expect(settings?.security?.auth?.selectedType).toBeUndefined();
+    expect(settings?.security?.auth?.selectedType).toBe('oauth-personal');
 
     fs.rmSync(configDir, { recursive: true, force: true });
   });
@@ -79,7 +79,7 @@ describe('GeminiAdapter auth selection safeguards', () => {
     fs.rmSync(configDir, { recursive: true, force: true });
   });
 
-  it('does not force oauth-personal in host settings when oauth artifacts are missing', () => {
+  it('pins oauth-personal in host settings when oauth artifacts are missing', () => {
     const adapter = new GeminiAdapter();
     const hostConfigDir = makeTempDir('gemini-adapter-host-');
     const sessionPath = makeTempDir('gemini-adapter-runtime-session-');
@@ -107,7 +107,7 @@ describe('GeminiAdapter auth selection safeguards', () => {
     });
 
     const settings = JSON.parse(fs.readFileSync(hostSettingsPath, 'utf8'));
-    expect(settings?.security?.auth?.selectedType).toBeUndefined();
+    expect(settings?.security?.auth?.selectedType).toBe('oauth-personal');
 
     fs.rmSync(sessionPath, { recursive: true, force: true });
     fs.rmSync(hostConfigDir, { recursive: true, force: true });
