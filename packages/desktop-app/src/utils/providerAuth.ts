@@ -1,4 +1,5 @@
 import type { Provider } from '@aglit-ai/types';
+import providerAuthSequences from '../../shared/provider-auth-sequences.json';
 
 export type ProviderAuthMode = 'login' | 'relogin';
 
@@ -15,26 +16,18 @@ export const getProviderUpgradeUrl = (provider?: Provider | null): string | null
   return PROVIDER_UPGRADE_URLS[provider] ?? null;
 };
 
-const LOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  // Send two blank lines first so terminals at an idle prompt register input.
-  claude: ['', '', '', '/login', ''],
-  codex: ['/login', 'login'],
-  gemini: ['', '/auth', ''],
-  qwen: ['', '', '/auth', ''],
-};
+type ProviderAuthSequenceTable = Record<ProviderAuthMode, Partial<Record<Provider, string[]>>>;
 
-const RELOGIN_COMMANDS: Partial<Record<Provider, string[]>> = {
-  // Keep the same sequence unless the CLI supports an explicit logout command.
-  claude: ['', '', '', '/login', ''],
-  codex: ['/logout', '', '/login', 'login'],
-  gemini: ['', '/auth', ''],
-  qwen: ['', '', '/auth', ''],
-};
+const DEFAULT_AUTH_SEQUENCE = [''];
+
+const AUTH_SEQUENCES = providerAuthSequences as ProviderAuthSequenceTable;
 
 export const buildProviderAuthSequence = (provider: Provider, mode: ProviderAuthMode): string[] => {
-  const commands = mode === 'relogin' ? RELOGIN_COMMANDS : LOGIN_COMMANDS;
-  const sequence = commands[provider] ?? [];
-  return ['', ...sequence];
+  const sequence = AUTH_SEQUENCES[mode]?.[provider];
+  if (Array.isArray(sequence) && sequence.length > 0) {
+    return [...sequence];
+  }
+  return [...DEFAULT_AUTH_SEQUENCE];
 };
 
 export type ProviderCliStatusSnapshot = {

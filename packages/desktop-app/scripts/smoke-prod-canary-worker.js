@@ -58,6 +58,33 @@ const http = require('http');
 const { spawn, spawnSync } = require('child_process');
 const WebSocket = require('ws');
 const { createLocalClient, executeTool, closeLocalSdkIpcConnections } = require('@aglit-ai/sdk');
+
+const FALLBACK_PROVIDER_AUTH_SEQUENCES = {
+  login: {
+    claude: ['', '', '', '', '/login', ''],
+    codex: ['', '/login', 'login'],
+    gemini: ['', '', '/auth', ''],
+    qwen: ['', '', '', '/auth', ''],
+  },
+  relogin: {
+    claude: ['', '', '', '', '/login', ''],
+    codex: ['', '/logout', '', '/login', 'login'],
+    gemini: ['', '', '/auth', ''],
+    qwen: ['', '', '', '/auth', ''],
+  },
+};
+
+const PROVIDER_AUTH_SEQUENCES = (() => {
+  try {
+    return require('../shared/provider-auth-sequences.json');
+  } catch (error) {
+    console.warn(
+      `[smoke-prod-canary-worker] WARN: failed to load shared provider auth sequences (${error && error.message ? error.message : String(error)}); using fallback`
+    );
+    return FALLBACK_PROVIDER_AUTH_SEQUENCES;
+  }
+})();
+
 const NATIVE_HOST_MANIFEST_NAMES = [
   'com.aglit.ai.chrome_bridge.dev.json',
   'com.aglit.ai.chrome_bridge.prod.json',
@@ -1979,22 +2006,31 @@ async function waitForSetupTerminalStreamMatch({ host, port, windowId, timeoutMs
   });
 }
 
-async function sendProviderOAuthKickoffSequence({ local, windowId, providerId }) {
+function resolveProviderOAuthKickoffCommands(providerId, mode) {
+  const normalizedProvider = normalizeOAuthProviderId(providerId);
+  const sequenceMode = mode === 'relogin' ? 'relogin' : 'login';
+  const sharedModeConfig =
+    PROVIDER_AUTH_SEQUENCES && typeof PROVIDER_AUTH_SEQUENCES === 'object'
+      ? PROVIDER_AUTH_SEQUENCES[sequenceMode]
+      : null;
+  const sequence =
+    sharedModeConfig &&
+    typeof sharedModeConfig === 'object' &&
+    Array.isArray(sharedModeConfig[normalizedProvider])
+      ? sharedModeConfig[normalizedProvider]
+      : null;
+  if (Array.isArray(sequence) && sequence.length > 0) {
+    return sequence;
+  }
+  return [''];
+}
+
+async function sendProviderOAuthKickoffSequence({ local, windowId, providerId, mode }) {
   const normalizedProvider = normalizeOAuthProviderId(providerId);
   const isGeminiLike = normalizedProvider === 'google' || normalizedProvider === 'gemini';
   const isClaudeLike = normalizedProvider === 'anthropic' || normalizedProvider === 'claude';
-  const isCodexLike = normalizedProvider === 'openai' || normalizedProvider === 'codex';
-  const isQwenLike = normalizedProvider === 'qwen';
   const lineBreak = isClaudeLike ? '\r' : process.platform === 'win32' ? '\r\n' : '\r';
-  const commands = isGeminiLike
-    ? ['', '/auth', '']
-    : isQwenLike
-      ? ['', '', '/auth', 'auth', '']
-      : isClaudeLike
-        ? ['', '', '', '/login', '']
-        : isCodexLike
-          ? ['/login', 'login']
-          : ['/auth'];
+  const commands = resolveProviderOAuthKickoffCommands(providerId, mode);
   const baseDelayMs = process.platform === 'win32' ? 260 : 180;
   const stepDelayMs = process.platform === 'win32' ? 420 : 300;
 
@@ -3605,7 +3641,7 @@ async function runProviderOAuthLaunchCanary({
 
   const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand || readyPhaseHasGeminiAuthPrompt;
   if (allowManualKickoff && !authSequenceAlreadyTriggered) {
-    await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+    await sendProviderOAuthKickoffSequence({ local, windowId, providerId, mode: requestedMode });
   }
 
   const shellContextErrorPattern = isClaudeProvider
@@ -3667,7 +3703,12 @@ async function runProviderOAuthLaunchCanary({
     if (allowManualKickoff && !authSequenceAlreadyTriggered) {
       resendTimer = setTimeout(
         () => {
-          sendProviderOAuthKickoffSequence({ local, windowId, providerId }).catch(() => {});
+          sendProviderOAuthKickoffSequence({
+            local,
+            windowId,
+            providerId,
+            mode: requestedMode,
+          }).catch(() => {});
         },
         Math.floor(timeoutMs / 2)
       );
@@ -3732,7 +3773,12 @@ async function runProviderOAuthLaunchCanary({
           Date.now() >= deadline - Math.floor(timeoutMs / 2)
         ) {
           resentAuthSequence = true;
-          await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+          await sendProviderOAuthKickoffSequence({
+            local,
+            windowId,
+            providerId,
+            mode: requestedMode,
+          });
         }
       } catch {
         // Retry until timeout.
@@ -3893,7 +3939,12 @@ async function runProviderOAuthLaunchCanary({
         ok(
           `provider OAuth canary detected stale OAuth page for ${providerId}; requesting a fresh OAuth launch and retrying once`
         );
-        await sendProviderOAuthKickoffSequence({ local, windowId, providerId });
+        await sendProviderOAuthKickoffSequence({
+          local,
+          windowId,
+          providerId,
+          mode: requestedMode,
+        });
 
         let refreshedMatchedUrl = '';
         try {
