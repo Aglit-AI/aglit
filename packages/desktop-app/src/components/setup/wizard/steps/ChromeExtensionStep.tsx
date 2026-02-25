@@ -25,7 +25,7 @@ export function ChromeExtensionStep({
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-lg font-semibold text-slate-100">Chrome extension</p>
+          <p className="text-lg font-semibold text-slate-100">Browser extension</p>
           <p className="mt-1 text-slate-300">
             Complete these two steps, then use Verify setup or continue below.
           </p>
@@ -47,13 +47,13 @@ export function ChromeExtensionStep({
         }`}
       >
         {isReady
-          ? 'Chrome extension setup looks complete.'
-          : statusNote || 'Chrome extension setup is incomplete.'}
+          ? 'Browser extension setup looks complete.'
+          : statusNote || 'Browser extension setup is incomplete.'}
       </div>
 
       <div className="space-y-3">
         <div>
-          <p className="text-sm font-semibold text-slate-100">1. Download Chrome extension</p>
+          <p className="text-sm font-semibold text-slate-100">1. Download browser extension</p>
           <p className="mt-1 text-xs text-slate-300">Install from the Chrome Web Store.</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button
@@ -112,7 +112,7 @@ export function ChromeExtensionStep({
             <div className="mt-2 overflow-auto rounded-md border border-slate-700/70">
               <img
                 src="/chrome-extension-user-scripts.png"
-                alt="Chrome extension details page with Allow user scripts toggle"
+                alt="Browser extension details page with Allow user scripts toggle"
                 className="max-h-[240px] w-full object-contain bg-slate-900"
               />
             </div>

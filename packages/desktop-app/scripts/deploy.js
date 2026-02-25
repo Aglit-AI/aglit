@@ -2858,6 +2858,8 @@ async function runPackagedSmokeTests({ version }) {
     : '';
 
   const env = { ...process.env };
+  // Allow smoke canary app launches to run alongside an already-open prod app.
+  env.AGLIT_ALLOW_MULTIPLE_INSTANCES = (process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES || '1').trim();
   if (runtimeAssetBaseUrl) {
     env.AGLIT_RUNTIME_ASSET_BASE_URL = runtimeAssetBaseUrl;
   }

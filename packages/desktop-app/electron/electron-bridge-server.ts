@@ -9,6 +9,7 @@
  * - POST /bridge/notification - Show native notification
  * - POST /bridge/dialog - Show native dialog
  * - POST /bridge/focus - Focus the app window
+ * - POST /bridge/open-chat - Open a chat session in the running app window
  * - POST /bridge/touch-id - Request Touch ID authentication
  * - GET /bridge/app-info - Get app version, paths, etc.
  * - POST /bridge/updater/check - Check for updates
@@ -29,6 +30,14 @@ export interface ElectronBridgeOptions {
   host?: string;
   mainWindow?: BrowserWindow | null;
   autoUpdaterService?: any; // AutoUpdaterService instance
+  openChatSession?: (args: {
+    sessionId: string;
+    agentId?: string;
+    mode?: 'text' | 'voice';
+    skipIntroPhrase?: boolean;
+    hideLiveStreams?: boolean;
+    focus?: boolean;
+  }) => Promise<void>;
 }
 
 export interface ElectronBridgeServer {
@@ -53,6 +62,7 @@ export async function startElectronBridgeServer(
 
   let mainWindow = options.mainWindow || null;
   let autoUpdaterService = options.autoUpdaterService || null;
+  const openChatSession = options.openChatSession;
   const executeJsBridgeEnabled =
     !app.isPackaged || (process.env.AGLIT_ENABLE_EXECUTE_JS_BRIDGE || '').trim() === '1';
   const executeJsBridgeToken = (process.env.AGLIT_ELECTRON_BRIDGE_TOKEN || '').trim();
@@ -199,6 +209,86 @@ export async function startElectronBridgeServer(
       res.status(500).json({
         success: false,
         error: error.message,
+      });
+    }
+  });
+
+  // Open a chat session in the running app window without re-launching a second app process.
+  bridgeApp.post('/bridge/open-chat', async (req: Request, res: Response) => {
+    const normalizeBoolean = (value: unknown): boolean => {
+      if (typeof value === 'boolean') {
+        return value;
+      }
+      const normalized = String(value ?? '')
+        .trim()
+        .toLowerCase();
+      return normalized === '1' || normalized === 'true' || normalized === 'yes';
+    };
+
+    try {
+      const sessionId = String(req.body?.sessionId ?? '').trim();
+      if (!sessionId) {
+        return res.status(400).json({
+          success: false,
+          error: 'sessionId is required',
+        });
+      }
+
+      const agentId = String(req.body?.agentId ?? '').trim();
+      const mode =
+        String(req.body?.mode ?? '')
+          .trim()
+          .toLowerCase() === 'text'
+          ? 'text'
+          : 'voice';
+      const skipIntroPhrase = normalizeBoolean(req.body?.skipIntroPhrase);
+      const hideLiveStreams = normalizeBoolean(req.body?.hideLiveStreams);
+      const shouldFocus = req.body?.focus === undefined ? true : normalizeBoolean(req.body?.focus);
+
+      if (openChatSession) {
+        await openChatSession({
+          sessionId,
+          agentId: agentId || undefined,
+          mode,
+          skipIntroPhrase,
+          hideLiveStreams,
+          focus: shouldFocus,
+        });
+        return res.json({ success: true });
+      }
+
+      const targetWindow =
+        mainWindow && !mainWindow.isDestroyed()
+          ? mainWindow
+          : BrowserWindow.getAllWindows().find(win => !win.isDestroyed()) || null;
+      if (!targetWindow) {
+        return res.status(503).json({
+          success: false,
+          error: 'No app window available',
+        });
+      }
+
+      if (shouldFocus) {
+        if (targetWindow.isMinimized()) {
+          targetWindow.restore();
+        }
+        targetWindow.show();
+        targetWindow.focus();
+      }
+
+      targetWindow.webContents.send('deep-link-open-chat', {
+        sessionId,
+        agentId: agentId || '',
+        mode,
+        skipIntroPhrase,
+        hideLiveStreams,
+      });
+
+      return res.json({ success: true });
+    } catch (error: any) {
+      return res.status(500).json({
+        success: false,
+        error: error?.message || String(error),
       });
     }
   });

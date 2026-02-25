@@ -1,5 +1,6 @@
 export type UnifiedSetupStepKey =
   | 'provider-selection'
+  | 'desktop-permissions'
   | 'chrome-extension'
   | 'chrome-js-fallback'
   | 'smart-summons'

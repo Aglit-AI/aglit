@@ -21,8 +21,8 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { AppWindow, Keyboard, Loader2 } from 'lucide-react';
 
-import { isRemoteUserChat } from '../../../config/api';
 import { apiClient } from '../../../api/api-client';
+import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
 import { signUrl } from '../../../utils/requestSigning';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -878,6 +878,30 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     value: currentFrame,
     isPending: framePending,
   } = useBufferedImageSwap(retryingFrameSrc, selectedFrame);
+  const [showFramePendingOverlay, setShowFramePendingOverlay] = useState(false);
+  const framePendingOverlayTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (framePendingOverlayTimerRef.current != null) {
+      window.clearTimeout(framePendingOverlayTimerRef.current);
+      framePendingOverlayTimerRef.current = null;
+    }
+    if (!framePending) {
+      setShowFramePendingOverlay(false);
+      return;
+    }
+    // Avoid flashing a short-lived pending label when frames decode quickly.
+    framePendingOverlayTimerRef.current = window.setTimeout(() => {
+      setShowFramePendingOverlay(true);
+      framePendingOverlayTimerRef.current = null;
+    }, 450);
+    return () => {
+      if (framePendingOverlayTimerRef.current != null) {
+        window.clearTimeout(framePendingOverlayTimerRef.current);
+        framePendingOverlayTimerRef.current = null;
+      }
+    };
+  }, [framePending]);
 
   // Get current action for the selected frame
   const currentAction = useMemo(() => {
@@ -1080,7 +1104,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 type: 'answer',
                 sdp: String((signalEvent as any).payload.sdp),
               });
-            } else if ((signalEvent as any)?.type === 'ice' && (signalEvent as any)?.payload?.candidate) {
+            } else if (
+              (signalEvent as any)?.type === 'ice' &&
+              (signalEvent as any)?.payload?.candidate
+            ) {
               await peer.addIceCandidate((signalEvent as any).payload.candidate).catch(() => {
                 // ignore race while remote description is being set
               });
@@ -1946,7 +1973,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     const platform: 'mac' | 'windows' = isMacPlatform() ? 'mac' : 'windows';
     return fixedDesktopModifierKeyRows(platform);
   }, []);
-  const modifierPanelRows = useMemo(() => keyPanelRows.filter(item => item.key !== 'escape'), [keyPanelRows]);
+  const modifierPanelRows = useMemo(
+    () => keyPanelRows.filter(item => item.key !== 'escape'),
+    [keyPanelRows]
+  );
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
     return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
@@ -2272,7 +2302,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 <video
                   ref={webRtcVideoRef}
                   className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                  style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                  style={
+                    zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
+                  }
                   muted
                   playsInline
                   autoPlay
@@ -2284,7 +2316,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   assetId={selectedFrame?.path}
                   alt={title}
                   className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                  style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                  style={
+                    zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
+                  }
                   draggable={false}
                   onLoad={e => {
                     handleImageLoad(e);
@@ -2345,54 +2379,53 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   }}
                 />
               )}
-              {framePending ? (
+              {showFramePendingOverlay ? (
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
-                  <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
+                  <div className="flex items-center rounded-md border border-slate-700/70 bg-slate-900/85 px-2 py-2 text-xs text-slate-200">
                     <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
-                    <span>Decoding frame…</span>
                   </div>
                 </div>
               ) : null}
               {!showWebRtcVideo &&
                 imageAnnotationOverlays.map(box => {
-                const borderColor = toRgba(box.color, 0.85);
-                const fillColor = toRgba(box.color, 0.22);
-                return (
-                  <div
-                    key={box.id}
-                    className="absolute pointer-events-none z-20"
-                    style={{
-                      left: box.left,
-                      top: box.top,
-                      width: box.width,
-                      height: box.height,
-                    }}
-                  >
+                  const borderColor = toRgba(box.color, 0.85);
+                  const fillColor = toRgba(box.color, 0.22);
+                  return (
                     <div
-                      className="absolute inset-0 rounded-md border-2"
+                      key={box.id}
+                      className="absolute pointer-events-none z-20"
                       style={{
-                        borderColor,
+                        left: box.left,
+                        top: box.top,
+                        width: box.width,
+                        height: box.height,
                       }}
                     >
                       <div
-                        className="absolute inset-0 rounded-md animate-pulse"
+                        className="absolute inset-0 rounded-md border-2"
                         style={{
-                          backgroundColor: fillColor,
+                          borderColor,
                         }}
-                      />
+                      >
+                        <div
+                          className="absolute inset-0 rounded-md animate-pulse"
+                          style={{
+                            backgroundColor: fillColor,
+                          }}
+                        />
+                      </div>
+                      <div
+                        className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                        title={box.label}
+                        style={{
+                          backgroundColor: borderColor,
+                          color: '#0f172a',
+                        }}
+                      >
+                        {box.label}
+                      </div>
                     </div>
-                    <div
-                      className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                      title={box.label}
-                      style={{
-                        backgroundColor: borderColor,
-                        color: '#0f172a',
-                      }}
-                    >
-                      {box.label}
-                    </div>
-                  </div>
-                );
+                  );
                 })}
               {/* Click location indicator - only show in full variant */}
               {!showWebRtcVideo && clickIndicator && !isPreview && (
@@ -2435,7 +2468,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <div className="flex h-full w-full items-center justify-center">
             <div className="flex items-center gap-2 text-slate-400">
               <Loader2 className="h-8 w-8 animate-spin" />
-              {webRtcBootstrapping ? <span className="text-xs">Connecting live stream…</span> : null}
+              {webRtcBootstrapping ? (
+                <span className="text-xs">Connecting live stream…</span>
+              ) : null}
             </div>
           </div>
         ) : (

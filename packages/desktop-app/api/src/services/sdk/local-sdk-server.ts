@@ -37,6 +37,16 @@ const IPC_CONFIG_NAME = 'sdk-ipc.json';
 const IPC_TOKEN_NAME = 'sdk-token.json';
 const XPC_ENDPOINT_NAME = 'sdk-xpc.endpoint';
 const HANDSHAKE_TYPE = 'handshake';
+const MAX_SOCKET_BUFFER_BYTES =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_MAX_BUFFER_BYTES || '', 10) || 2 * 1024 * 1024;
+const MAX_IPC_LINE_BYTES =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_MAX_LINE_BYTES || '', 10) || 512 * 1024;
+const HANDSHAKE_TIMEOUT_MS =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_HANDSHAKE_TIMEOUT_MS || '', 10) || 10_000;
+const SOCKET_IDLE_TIMEOUT_MS =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_IDLE_TIMEOUT_MS || '', 10) || 120_000;
+const MAX_IN_FLIGHT_REQUESTS =
+  Number.parseInt(process.env.AGLIT_SDK_IPC_MAX_IN_FLIGHT || '', 10) || 8;
 
 const resolveIpcDir = (): string =>
   process.env.AGLIT_SDK_IPC_DIR?.trim() || path.join(PathManager.getUserDataPath(), IPC_DIR_NAME);
@@ -76,7 +86,10 @@ const isXpcOnly = (): boolean => {
 
 const ensureIpcDir = (dirPath: string): void => {
   try {
-    fs.mkdirSync(dirPath, { recursive: true });
+    fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(dirPath, 0o700);
+    }
   } catch (error) {
     console.warn('⚠️ [LocalSDK] Failed to create IPC directory:', error);
   }
@@ -296,6 +309,19 @@ const sendPayload = (socket: net.Socket, payload: Record<string, unknown>): void
   socket.write(`${JSON.stringify(payload)}\n`);
 };
 
+const tokensMatch = (provided: string, expected: string): boolean => {
+  const providedBuf = Buffer.from(String(provided || ''), 'utf8');
+  const expectedBuf = Buffer.from(String(expected || ''), 'utf8');
+  if (providedBuf.length !== expectedBuf.length) {
+    return false;
+  }
+  try {
+    return crypto.timingSafeEqual(providedBuf, expectedBuf);
+  } catch {
+    return false;
+  }
+};
+
 export type LocalSdkServerHandle = {
   server: net.Server;
   config: LocalSdkIpcConfig;
@@ -315,12 +341,37 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
 
   server.on('connection', socket => {
     socket.setEncoding('utf8');
-    // Use array for O(n) buffer building instead of O(n²) string concatenation
-    const chunks: string[] = [];
+    let buffer = '';
     let authenticated = false;
     // Handshake must complete before processing requests, but after that requests run concurrently
     let handshakeComplete = false;
     const pendingBeforeHandshake: string[] = [];
+    const pendingRequestLines: string[] = [];
+    let inFlightRequests = 0;
+    const handshakeTimer = setTimeout(() => {
+      if (!authenticated) {
+        sendPayload(socket, { type: HANDSHAKE_TYPE, ok: false, error: 'handshake_timeout' });
+        socket.destroy();
+      }
+    }, HANDSHAKE_TIMEOUT_MS);
+    handshakeTimer.unref?.();
+    socket.setTimeout(SOCKET_IDLE_TIMEOUT_MS, () => {
+      socket.destroy();
+    });
+
+    const processRequestQueue = () => {
+      while (inFlightRequests < MAX_IN_FLIGHT_REQUESTS && pendingRequestLines.length > 0) {
+        const line = pendingRequestLines.shift();
+        if (!line) {
+          continue;
+        }
+        inFlightRequests += 1;
+        void handleLine(line).finally(() => {
+          inFlightRequests = Math.max(0, inFlightRequests - 1);
+          processRequestQueue();
+        });
+      }
+    };
 
     const handleLine = async (line: string) => {
       if (!line.trim()) {
@@ -337,19 +388,21 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
 
       if (!authenticated) {
         const token = typeof message?.token === 'string' ? message.token : '';
-        if (message?.type !== HANDSHAKE_TYPE || token !== config.token) {
+        if (message?.type !== HANDSHAKE_TYPE || !tokensMatch(token, config.token || '')) {
           sendPayload(socket, { type: HANDSHAKE_TYPE, ok: false, error: 'unauthorized' });
           socket.destroy();
           return;
         }
         authenticated = true;
+        clearTimeout(handshakeTimer);
         handshakeComplete = true;
         sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION });
-        // Process any requests that arrived during handshake - concurrently
+        // Process any requests that arrived during handshake.
         for (const pendingLine of pendingBeforeHandshake) {
-          handleLine(pendingLine); // Fire and forget - concurrent execution
+          pendingRequestLines.push(pendingLine);
         }
         pendingBeforeHandshake.length = 0;
+        processRequestQueue();
         return;
       }
 
@@ -379,29 +432,36 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
     };
 
     socket.on('data', (chunk: string) => {
-      chunks.push(chunk);
-      // Only split when we have a newline
-      const combined = chunks.join('');
-      const lines = combined.split('\n');
-      // Keep incomplete line for next chunk
-      const incomplete = lines.pop() ?? '';
-      chunks.length = 0;
-      if (incomplete) {
-        chunks.push(incomplete);
+      buffer += chunk;
+      if (buffer.length > MAX_SOCKET_BUFFER_BYTES) {
+        sendPayload(socket, { ok: false, error: 'payload_too_large' });
+        socket.destroy();
+        return;
       }
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
       for (const line of lines) {
+        if (line.length > MAX_IPC_LINE_BYTES) {
+          sendPayload(socket, { ok: false, error: 'line_too_large' });
+          socket.destroy();
+          return;
+        }
         if (!handshakeComplete) {
           // Queue requests until handshake completes (handshake itself is first)
           if (!authenticated) {
-            handleLine(line); // This is the handshake request
+            void handleLine(line); // This is the handshake request
           } else {
             pendingBeforeHandshake.push(line);
           }
         } else {
-          // After handshake, process requests concurrently - fire and forget
-          handleLine(line);
+          pendingRequestLines.push(line);
+          processRequestQueue();
         }
       }
+    });
+
+    socket.on('close', () => {
+      clearTimeout(handshakeTimer);
     });
 
     socket.on('error', error => {
@@ -409,7 +469,26 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
     });
   });
 
+  let didRetryStaleSocketBind = false;
   server.on('error', error => {
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (config.transport === 'unix' && code === 'EADDRINUSE' && !didRetryStaleSocketBind) {
+      didRetryStaleSocketBind = true;
+      try {
+        if (fs.existsSync(endpoint)) {
+          fs.unlinkSync(endpoint);
+        }
+        server.listen(endpoint, () => {
+          writeSocketPermissions(endpoint);
+          console.log(
+            `🔐 [LocalSDK] IPC server listening on ${endpoint} (after stale socket retry)`
+          );
+        });
+        return;
+      } catch (retryError) {
+        console.error('❌ [LocalSDK] IPC stale-socket retry failed:', retryError);
+      }
+    }
     console.error('❌ [LocalSDK] IPC server error:', error);
   });
 

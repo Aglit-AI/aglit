@@ -64,6 +64,7 @@ async function main() {
   let agentId = typeof args.agentId === 'string' ? args.agentId.trim() : '';
   let sessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
   let mode = args.mode === 'text' ? 'text' : 'voice';
+  const skipIntroPhrase = String(args.skipIntroPhrase || '').trim() === '1';
 
   if (typeof args.deepLink === 'string' && args.deepLink.trim()) {
     const parsed = parseDeepLink(args.deepLink.trim());
@@ -112,13 +113,43 @@ async function main() {
     process.exit(1);
   }
 
+  const openChatPayload = {
+    agentId,
+    sessionId,
+    mode,
+    skipIntroPhrase,
+    focus: true,
+  };
+
+  const { res: openChatRes } = await tryFetch('/bridge/open-chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(openChatPayload),
+  });
+
+  const openChatBody = await openChatRes.text();
+  if (openChatRes.ok) {
+    try {
+      const json = JSON.parse(openChatBody);
+      console.log(JSON.stringify(json, null, 2));
+    } catch {
+      console.log(openChatBody);
+    }
+    return;
+  }
+
+  // Backward compatibility for older dev builds without /bridge/open-chat.
+  if (openChatRes.status !== 404) {
+    console.error(`Bridge request failed (${openChatRes.status}): ${openChatBody}`);
+    process.exit(1);
+  }
+
   const code = `
     const api = window.electronAPI;
     if (!api?.avatarMode?.enable) throw new Error('electronAPI.avatarMode.enable not available');
     const result = await api.avatarMode.enable(${JSON.stringify(agentId)}, ${JSON.stringify(
       sessionId
     )}, ${JSON.stringify(mode)}, { skipMinimize: true });
-    // Bring the app to the foreground; otherwise the overlay can be created behind other windows.
     if (typeof api.focusApp === 'function') {
       try { await api.focusApp(); } catch {}
     }

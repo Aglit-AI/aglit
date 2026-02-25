@@ -98,10 +98,17 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
   return (
     <header
-      className={`flex-none border-b border-slate-800/60 ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
+      className={`relative flex-none border-b border-slate-800/60 ${headerBackgroundClass} transition-all duration-300 ${headerPadding} ${headerHeightClass} ${safeAreaClass}`.trim()}
       data-chat-dialog-header="true"
       style={dragStyle}
     >
+      {isWindowed ? (
+        <div
+          className="absolute inset-x-0 top-0 h-2 cursor-grab active:cursor-grabbing"
+          style={dragStyle}
+          aria-hidden="true"
+        />
+      ) : null}
       <div className="flex w-full items-center justify-between gap-4">
         <div className={`flex items-center ${headerContentGap} min-w-0 flex-1`}>
           {showBackButton ? (

@@ -9,6 +9,7 @@ declare module '*?raw' {
 
 declare global {
   interface ElectronAPI {
+    platform?: string;
     invoke?: (channel: string, ...args: any[]) => Promise<any>;
     sendChatMessage: (args: {
       messages: { role: 'user' | 'assistant' | 'system'; content: string }[];
@@ -125,6 +126,19 @@ declare global {
       tab?: string
     ) => Promise<{ success: boolean; message?: string; error?: string }>;
     onOpenSettings?: (callback: (data: { tab?: string }) => void) => (() => void) | void;
+    getMacOSPermissionsStatus?: () => Promise<{
+      supported: boolean;
+      screenRecording: 'not-determined' | 'granted' | 'denied' | 'restricted';
+      accessibility: 'granted' | 'denied' | 'unknown';
+    }>;
+    requestMacOSPermission?: (permission: 'screen-recording' | 'accessibility') => Promise<{
+      supported: boolean;
+      permission: 'screen-recording' | 'accessibility';
+      granted: boolean;
+      openedSettings: boolean;
+      status: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+      error?: string;
+    }>;
     quit: () => Promise<{ success: boolean }>;
   }
 

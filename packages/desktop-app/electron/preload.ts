@@ -328,6 +328,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('showNotification', args),
   focusApp: () => ipcRenderer.invoke('app:focus'),
   openSettings: (tab?: string) => ipcRenderer.invoke('app:open-settings', { tab }),
+  getMacOSPermissionsStatus: () => ipcRenderer.invoke('app:macos-permissions-status'),
+  requestMacOSPermission: (permission: 'screen-recording' | 'accessibility') =>
+    ipcRenderer.invoke('app:macos-permissions-request', { permission }),
 
   // Auto-updater API
   updater: {

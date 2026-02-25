@@ -326,57 +326,45 @@ async function waitForKokoroHelperReady({ helperPath, metalDir, modelDir, timeou
   });
 }
 
-function getVenvPythonPath({ smokeUserData, venvName }) {
+function getVenvRootCandidates({ smokeUserData, extractVenvsModule }) {
+  const candidates = [];
+  const seen = new Set();
+
+  const addCandidate = candidate => {
+    if (!candidate || typeof candidate !== 'string') return;
+    const resolved = path.resolve(candidate);
+    if (seen.has(resolved)) return;
+    seen.add(resolved);
+    candidates.push(resolved);
+  };
+
+  if (extractVenvsModule && typeof extractVenvsModule.getVenvDestPath === 'function') {
+    try {
+      addCandidate(extractVenvsModule.getVenvDestPath());
+    } catch {
+      // ignore and continue with fallback candidates
+    }
+  }
+
+  addCandidate(path.join(smokeUserData, 'python-venvs', process.platform));
+  addCandidate(path.join(smokeUserData, 'python-venvs', 'prod', process.platform));
+  addCandidate(path.join(smokeUserData, 'python-venvs', 'canary', process.platform));
+  return candidates;
+}
+
+function getVenvPythonCandidates({ venvRootCandidates, venvName }) {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
-  const normalizeChannel = value => {
-    const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
-    if (!trimmed) return null;
-    if (trimmed === 'development') return 'dev';
-    if (trimmed === 'production' || trimmed === 'stable' || trimmed === 'latest') return 'prod';
-    if (trimmed === 'beta' || trimmed === 'alpha' || trimmed === 'preview') return 'canary';
-    return trimmed.replace(/[^a-z0-9_-]/g, '');
+  return venvRootCandidates.map(root => path.join(root, venvName, binDir, pythonBin));
+}
+
+function resolveVenvPythonPath({ venvRootCandidates, venvName }) {
+  const pythonCandidates = getVenvPythonCandidates({ venvRootCandidates, venvName });
+  const existing = pythonCandidates.find(fileExists);
+  return {
+    pythonPath: existing || pythonCandidates[0],
+    pythonCandidates,
   };
-
-  const channelCandidates = [];
-  const pushChannel = value => {
-    const normalized = normalizeChannel(value);
-    if (normalized && !channelCandidates.includes(normalized)) {
-      channelCandidates.push(normalized);
-    }
-  };
-
-  pushChannel(process.env.AGLIT_RUNTIME_CHANNEL);
-  pushChannel(process.env.AGLIT_UPDATE_CHANNEL);
-  pushChannel('prod');
-  pushChannel('canary');
-  pushChannel('dev');
-
-  const legacyPath = path.join(
-    smokeUserData,
-    'python-venvs',
-    process.platform,
-    venvName,
-    binDir,
-    pythonBin
-  );
-  const candidates = [
-    ...channelCandidates.map(channel =>
-      path.join(
-        smokeUserData,
-        'python-venvs',
-        channel,
-        process.platform,
-        venvName,
-        binDir,
-        pythonBin
-      )
-    ),
-    legacyPath,
-  ];
-
-  const resolved = candidates.find(candidate => fileExists(candidate));
-  return resolved || candidates[0] || legacyPath;
 }
 
 function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome, cwd }) {
@@ -689,15 +677,24 @@ async function main() {
     fail(`extract-bundled-venvs missing at ${extractScript}`);
   }
 
+  let extractVenvsModule = null;
   try {
-    const extractVenvs = require(extractScript);
-    if (typeof extractVenvs.main !== 'function') {
+    extractVenvsModule = require(extractScript);
+    if (typeof extractVenvsModule.main !== 'function') {
       fail(`extract-bundled-venvs does not export main(): ${extractScript}`);
     }
-    await extractVenvs.main();
+    await extractVenvsModule.main();
     ok('bundled python venv extraction completed');
   } catch (error) {
     fail(`venv extraction failed: ${error && error.stack ? error.stack : String(error)}`);
+  }
+
+  const venvRootCandidates = getVenvRootCandidates({
+    smokeUserData,
+    extractVenvsModule,
+  });
+  if (venvRootCandidates.length === 0) {
+    fail('unable to resolve extracted venv root candidates');
   }
 
   const bundledPythonHomeCandidate = path.join(resourcesRoot, 'python-standalone', 'python');
@@ -711,7 +708,11 @@ async function main() {
     process.env.PYTHONHOME = bundledPythonHome;
   }
 
-  const whisperPython = getVenvPythonPath({ smokeUserData, venvName: 'whisper' });
+  const whisperPythonResolution = resolveVenvPythonPath({
+    venvRootCandidates,
+    venvName: 'whisper',
+  });
+  const whisperPython = whisperPythonResolution.pythonPath;
   const whisperScript = path.resolve(
     runtimeRoot,
     'dist-electron',
@@ -720,7 +721,9 @@ async function main() {
     'whisper_server.py'
   );
   if (!fileExists(whisperPython)) {
-    fail(`whisper python missing after extraction at ${whisperPython}`);
+    fail(
+      `whisper python missing after extraction. Checked:\n${whisperPythonResolution.pythonCandidates.map(candidate => `  - ${candidate}`).join('\n')}`
+    );
   }
   if (!fileExists(whisperScript)) {
     fail(`whisper_server.py missing at ${whisperScript}`);
@@ -761,7 +764,16 @@ async function main() {
   ok('whisper server reached ready');
 
   if (process.platform !== 'darwin') {
-    const kokoroPython = getVenvPythonPath({ smokeUserData, venvName: 'kokoro-tts' });
+    const kokoroPythonResolution = resolveVenvPythonPath({
+      venvRootCandidates,
+      venvName: 'kokoro-tts',
+    });
+    const kokoroPython = kokoroPythonResolution.pythonPath;
+    if (!fileExists(kokoroPython)) {
+      fail(
+        `kokoro python missing after extraction. Checked:\n${kokoroPythonResolution.pythonCandidates.map(candidate => `  - ${candidate}`).join('\n')}`
+      );
+    }
     runPythonImportProbe({
       pythonPath: kokoroPython,
       moduleName: 'kokoro_onnx',

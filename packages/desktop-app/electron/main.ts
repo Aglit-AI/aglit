@@ -2831,6 +2831,122 @@ const activeProviderInvocationStreams = new Map<
   }
 >();
 
+type SetupPermissionKind = 'screen-recording' | 'accessibility';
+type SetupScreenRecordingStatus = 'not-determined' | 'granted' | 'denied' | 'restricted';
+type SetupAccessibilityStatus = 'granted' | 'denied' | 'unknown';
+
+const getMacOSSetupPermissionStatus = async (): Promise<{
+  supported: boolean;
+  screenRecording: SetupScreenRecordingStatus;
+  accessibility: SetupAccessibilityStatus;
+}> => {
+  const supported = process.platform === 'darwin' && Boolean(systemPreferences);
+  if (!supported) {
+    return {
+      supported: false,
+      screenRecording: 'not-determined',
+      accessibility: 'unknown',
+    };
+  }
+
+  return {
+    supported: true,
+    screenRecording: PermissionManager.getScreenRecordingStatus(systemPreferences),
+    accessibility: await PermissionManager.checkAccessibilityStatus(),
+  };
+};
+
+const requestMacOSSetupPermission = async (
+  permission: SetupPermissionKind
+): Promise<{
+  supported: boolean;
+  permission: SetupPermissionKind;
+  granted: boolean;
+  openedSettings: boolean;
+  status: SetupScreenRecordingStatus | SetupAccessibilityStatus;
+  error?: string;
+}> => {
+  const supported = process.platform === 'darwin' && Boolean(systemPreferences);
+  if (!supported) {
+    return {
+      supported: false,
+      permission,
+      granted: false,
+      openedSettings: false,
+      status: permission === 'screen-recording' ? 'not-determined' : 'unknown',
+      error: 'macOS permissions are only available in the desktop app on macOS.',
+    };
+  }
+
+  try {
+    if (permission === 'screen-recording') {
+      const initialStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
+      if (initialStatus === 'granted') {
+        return {
+          supported: true,
+          permission,
+          granted: true,
+          openedSettings: false,
+          status: initialStatus,
+        };
+      }
+
+      const requestResult =
+        await PermissionManager.requestScreenRecordingPermission(systemPreferences);
+      let nextStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
+      let openedSettings = false;
+
+      if (!requestResult.granted) {
+        const { shell } = require('electron');
+        openedSettings = await PermissionManager.openScreenRecordingSettings(shell);
+        nextStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
+      }
+
+      return {
+        supported: true,
+        permission,
+        granted: nextStatus === 'granted',
+        openedSettings,
+        status: nextStatus,
+        ...(requestResult.error ? { error: requestResult.error } : {}),
+      };
+    }
+
+    const initialStatus = await PermissionManager.checkAccessibilityStatus();
+    if (initialStatus === 'granted') {
+      return {
+        supported: true,
+        permission,
+        granted: true,
+        openedSettings: false,
+        status: initialStatus,
+      };
+    }
+
+    const { shell } = require('electron');
+    const openedSettings = await PermissionManager.openAccessibilitySettings(shell);
+    const nextStatus = await PermissionManager.checkAccessibilityStatus();
+
+    return {
+      supported: true,
+      permission,
+      granted: nextStatus === 'granted',
+      openedSettings,
+      status: nextStatus,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      supported: true,
+      permission,
+      granted: false,
+      openedSettings: false,
+      status: permission === 'screen-recording' ? 'not-determined' : 'unknown',
+      error: message,
+    };
+  }
+};
+
 /**
  * Register app-level IPC handlers (version, focus, quit).
  * These are mode-agnostic and should be registered for all app modes.
@@ -2892,6 +3008,40 @@ const registerAppLevelIpcHandlers = () => {
         console.error('❌ Main process: Failed to open settings', error);
         return { success: false, error: error instanceof Error ? error.message : 'Unknown error' };
       }
+    }
+  );
+
+  ipcMain.removeHandler('app:macos-permissions-status');
+  ipcMain.handle('app:macos-permissions-status', async () => {
+    try {
+      return await getMacOSSetupPermissionStatus();
+    } catch (error) {
+      console.warn('⚠️ [Permissions] Failed to get setup permission status:', error);
+      return {
+        supported: false,
+        screenRecording: 'not-determined' as const,
+        accessibility: 'unknown' as const,
+      };
+    }
+  });
+
+  ipcMain.removeHandler('app:macos-permissions-request');
+  ipcMain.handle(
+    'app:macos-permissions-request',
+    async (_event: IpcMainInvokeEvent, args?: { permission?: SetupPermissionKind }) => {
+      const permission = args?.permission;
+      if (permission !== 'screen-recording' && permission !== 'accessibility') {
+        return {
+          supported: process.platform === 'darwin' && Boolean(systemPreferences),
+          permission: permission ?? 'screen-recording',
+          granted: false,
+          openedSettings: false,
+          status: 'unknown',
+          error: 'Unknown permission type.',
+        };
+      }
+
+      return await requestMacOSSetupPermission(permission);
     }
   );
 
@@ -6605,48 +6755,7 @@ if (shouldStartElectronApp) {
         }
       })();
 
-      // Run permission checks in background (non-blocking)
-      if (process.platform === 'darwin' && systemPreferences) {
-        (async () => {
-          try {
-            let appVersion = 'unknown';
-            try {
-              const packageJsonPath = path.join(__dirname, '..', '..', '..', 'package.json');
-              const packageJson = require(packageJsonPath);
-              appVersion = packageJson.version || app.getVersion();
-            } catch (error) {
-              appVersion = app.getVersion();
-            }
-
-            const currentStatus = PermissionManager.getScreenRecordingStatus(systemPreferences);
-            if (currentStatus !== 'granted') {
-              const result =
-                await PermissionManager.requestScreenRecordingPermission(systemPreferences);
-              if (result.granted) {
-                PermissionManager.recordPrompt(appVersion, true, false);
-              } else {
-                const { shell } = require('electron');
-                if (PermissionManager.shouldPromptForScreenRecording(appVersion, currentStatus)) {
-                  await PermissionManager.openScreenRecordingSettings(shell);
-                  PermissionManager.recordPrompt(appVersion, false, false);
-                }
-              }
-            }
-          } catch (error) {
-            console.warn('⚠️ [Permissions] Failed to check screen-recording access:', error);
-          }
-
-          try {
-            const accessibilityStatus = await PermissionManager.checkAccessibilityStatus();
-            if (accessibilityStatus !== 'granted') {
-              const { shell } = require('electron');
-              await PermissionManager.openAccessibilitySettings(shell);
-            }
-          } catch (error) {
-            console.warn('⚠️ [Permissions] Failed to check accessibility access:', error);
-          }
-        })();
-      }
+      // Permission prompts are initiated from Unified Setup > Desktop permissions.
 
       // Dependencies managed through Settings → Dependencies dialog
       setupExternalUrlHandlers();
@@ -6704,14 +6813,12 @@ if (shouldStartElectronApp) {
               agentId,
               mode,
               skipIntroPhrase,
-              hideLiveStreams,
               focus,
             }: {
               sessionId: string;
               agentId?: string;
               mode?: 'text' | 'voice';
               skipIntroPhrase?: boolean;
-              hideLiveStreams?: boolean;
               focus?: boolean;
             }) => {
               const params = new URLSearchParams();
@@ -6722,8 +6829,6 @@ if (shouldStartElectronApp) {
               if (skipIntroPhrase) {
                 params.set('skipIntroPhrase', '1');
               }
-              // Default to hiding stream previews for chat deep links unless explicitly disabled.
-              params.set('hideLiveStreams', hideLiveStreams === false ? '0' : '1');
               if (focus === false) {
                 params.set('focus', '0');
               }
@@ -6906,14 +7011,6 @@ async function handleDeepLink(url: string): Promise<void> {
       const skipIntroPhrase =
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === '1' ||
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === 'true';
-      const hideLiveStreamsParam = parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase();
-      const hideLiveStreams =
-        typeof hideLiveStreamsParam === 'string' && hideLiveStreamsParam.length > 0
-          ? hideLiveStreamsParam === '1' ||
-            hideLiveStreamsParam === 'true' ||
-            hideLiveStreamsParam === 'yes' ||
-            hideLiveStreamsParam === 'on'
-          : true;
       if (!sessionId) {
         console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
         return;
@@ -6931,7 +7028,6 @@ async function handleDeepLink(url: string): Promise<void> {
             agentId: '',
             mode,
             skipIntroPhrase,
-            hideLiveStreams,
           });
         }
         return;
@@ -6948,7 +7044,6 @@ async function handleDeepLink(url: string): Promise<void> {
           agentId,
           mode,
           skipIntroPhrase,
-          hideLiveStreams,
         });
       }
       return;

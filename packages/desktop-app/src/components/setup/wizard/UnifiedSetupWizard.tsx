@@ -25,6 +25,10 @@ import {
 import { AnywhereAccessMobileStep } from './steps/AnywhereAccessMobileStep';
 import { ChromeExtensionStep } from './steps/ChromeExtensionStep';
 import { ChromeJsFallbackStep } from './steps/ChromeJsFallbackStep';
+import {
+  type DesktopPermissionStatus,
+  DesktopPermissionsStep,
+} from './steps/DesktopPermissionsStep';
 import { EnterpriseExtensionMaintenanceStep } from './steps/EnterpriseExtensionMaintenanceStep';
 import { GeminiQuickStartStep } from './steps/GeminiQuickStartStep';
 import { ProviderSelectionStep } from './steps/ProviderSelectionStep';
@@ -47,6 +51,14 @@ type OpenSetupWizardOptions = {
   step?: UnifiedSetupStepKey;
 };
 
+type MacOSPermissionsStatus = {
+  supported: boolean;
+  accessibility: DesktopPermissionStatus;
+  screenRecording: DesktopPermissionStatus;
+};
+
+type SetupPermissionKind = 'screen-recording' | 'accessibility';
+
 const CHROME_EXTENSION_STORE_URL =
   'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
 const CHROME_EXTENSION_STORE_ID = 'bbobmchijgohbkajmidhccpdgmdfinno';
@@ -54,6 +66,28 @@ const IOS_APP_STORE_URL = 'https://apps.apple.com/us/app/aglit-ai/id6754395814';
 const ANDROID_PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=ai.aglit.mobile';
 const SETUP_PROVIDER_ORDER: Provider[] = ['gemini', 'codex', 'claude', 'qwen', 'ollama'];
 const CLI_AUTH_PROVIDERS: Provider[] = ['gemini', 'codex', 'claude', 'qwen'];
+const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
+  supported: false,
+  accessibility: 'unknown',
+  screenRecording: 'unknown',
+};
+
+function normalizePermissionStatus(value: unknown): DesktopPermissionStatus {
+  if (
+    value === 'not-determined' ||
+    value === 'granted' ||
+    value === 'denied' ||
+    value === 'restricted' ||
+    value === 'unknown'
+  ) {
+    return value;
+  }
+  return 'unknown';
+}
+
+function areDesktopPermissionsGranted(status: MacOSPermissionsStatus): boolean {
+  return status.accessibility === 'granted' && status.screenRecording === 'granted';
+}
 
 export function UnifiedSetupWizard({
   initialSetupChecked,
@@ -63,6 +97,7 @@ export function UnifiedSetupWizard({
 }: UnifiedSetupWizardProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [currentStepKey, setCurrentStepKey] = useState<UnifiedSetupStepKey>('provider-selection');
+  const isMac = typeof window !== 'undefined' && window.electronAPI?.platform === 'darwin';
 
   const chatProviderSetting = providerSettingsStore(state => state.chatProvider);
   const [selectedProvider, setSelectedProvider] = useState<Provider>(
@@ -82,6 +117,17 @@ export function UnifiedSetupWizard({
     jsAccessEnabled: true,
   });
   const [chromeJsPolling, setChromeJsPolling] = useState(false);
+  const [desktopPermissionsStatus, setDesktopPermissionsStatus] = useState<MacOSPermissionsStatus>(
+    DEFAULT_MACOS_PERMISSIONS_STATUS
+  );
+  const [desktopPermissionPending, setDesktopPermissionPending] = useState<{
+    accessibility: boolean;
+    'screen-recording': boolean;
+  }>({
+    accessibility: false,
+    'screen-recording': false,
+  });
+  const [desktopPermissionMessage, setDesktopPermissionMessage] = useState<string | null>(null);
 
   const [smartSummonsSkipped, setSmartSummonsSkipped] = useState(false);
   const [anywhereAccessMobileSkipped, setAnywhereAccessMobileSkipped] = useState(false);
@@ -99,6 +145,7 @@ export function UnifiedSetupWizard({
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
   const geminiAutoLaunchAttemptedRef = useRef(false);
+  const permissionReopenInFlightRef = useRef(false);
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
@@ -321,12 +368,69 @@ export function UnifiedSetupWizard({
     }
   }, [chromeJsStatus]);
 
+  const refreshDesktopPermissionsStatus = useCallback(async (): Promise<MacOSPermissionsStatus> => {
+    if (!isMac) {
+      setDesktopPermissionsStatus(DEFAULT_MACOS_PERMISSIONS_STATUS);
+      return DEFAULT_MACOS_PERMISSIONS_STATUS;
+    }
+
+    try {
+      const response = await window.electronAPI?.getMacOSPermissionsStatus?.();
+      const nextStatus: MacOSPermissionsStatus = {
+        supported: Boolean(response?.supported),
+        accessibility: normalizePermissionStatus(response?.accessibility),
+        screenRecording: normalizePermissionStatus(response?.screenRecording),
+      };
+      setDesktopPermissionsStatus(nextStatus);
+      return nextStatus;
+    } catch (error) {
+      console.warn('[UnifiedSetupWizard] Failed to refresh macOS permissions status:', error);
+      const fallback: MacOSPermissionsStatus = {
+        supported: true,
+        accessibility: 'unknown',
+        screenRecording: 'unknown',
+      };
+      setDesktopPermissionsStatus(fallback);
+      return fallback;
+    }
+  }, [isMac]);
+
+  const requestDesktopPermission = useCallback(
+    async (permission: SetupPermissionKind) => {
+      if (!isMac || !window.electronAPI?.requestMacOSPermission) {
+        return;
+      }
+      setDesktopPermissionMessage(null);
+      setDesktopPermissionPending(previous => ({ ...previous, [permission]: true }));
+      try {
+        const result = await window.electronAPI.requestMacOSPermission(permission);
+        if (result?.error) {
+          setDesktopPermissionMessage(result.error);
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Unable to request permission. Please try again.';
+        setDesktopPermissionMessage(message);
+      } finally {
+        setDesktopPermissionPending(previous => ({ ...previous, [permission]: false }));
+        await refreshDesktopPermissionsStatus();
+      }
+    },
+    [isMac, refreshDesktopPermissionsStatus]
+  );
+
   const refreshSetupStatuses = useCallback(async () => {
-    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus] = await Promise.all([
-      checkGeminiReady(),
-      refreshChromeExtensionStatus(),
-      fetchProviderSetupStatus(),
-    ]);
+    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus, nextDesktopPermissions] =
+      await Promise.all([
+        checkGeminiReady(),
+        refreshChromeExtensionStatus(),
+        fetchProviderSetupStatus(),
+        isMac
+          ? refreshDesktopPermissionsStatus()
+          : Promise.resolve(DEFAULT_MACOS_PERMISSIONS_STATUS),
+      ]);
     const nextChromeJs = showChromeJsFallbackStep ? await checkChromeJsStatus() : chromeJsStatus;
     const nextProviderConfigured = Boolean(nextProviderSetupStatus.providerSettings?.chatProvider);
     setProviderConfigured(nextProviderConfigured);
@@ -334,6 +438,7 @@ export function UnifiedSetupWizard({
     return {
       providerConfigured: nextProviderConfigured,
       geminiReady: nextGeminiReady,
+      desktopPermissionsReady: !isMac || areDesktopPermissionsGranted(nextDesktopPermissions),
       chromeNeedsSetup:
         !showChromeJsFallbackStep && shouldShowChromeExtensionSetup(nextChromeStatus),
       chromeJsReady: !showChromeJsFallbackStep || Boolean(nextChromeJs?.jsAccessEnabled),
@@ -342,6 +447,8 @@ export function UnifiedSetupWizard({
     checkChromeJsStatus,
     checkGeminiReady,
     chromeJsStatus,
+    isMac,
+    refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
     shouldShowChromeExtensionSetup,
     showChromeJsFallbackStep,
@@ -365,12 +472,21 @@ export function UnifiedSetupWizard({
         label: 'LLM provider',
         description: `Choose and connect your primary chat provider (${selectedProviderLabel}).`,
       },
-      {
-        key: 'chrome-extension',
-        label: 'Chrome extension',
-        description: 'Install and enable user scripts.',
-      },
     ];
+
+    if (isMac) {
+      result.push({
+        key: 'desktop-permissions',
+        label: 'Desktop permissions',
+        description: 'Grant Accessibility and Screen Recording on macOS.',
+      });
+    }
+
+    result.push({
+      key: 'chrome-extension',
+      label: 'Browser extension',
+      description: 'Install and enable user scripts.',
+    });
 
     if (!isWindows && showChromeJsFallbackStep) {
       result.push({
@@ -404,11 +520,22 @@ export function UnifiedSetupWizard({
     }
 
     return result;
-  }, [isWindows, selectedProviderLabel, showChromeJsFallbackStep, showEnterpriseExtensionSetup]);
+  }, [
+    isMac,
+    isWindows,
+    selectedProviderLabel,
+    showChromeJsFallbackStep,
+    showEnterpriseExtensionSetup,
+  ]);
 
   const isChromeExtensionReady = useMemo(
     () => showChromeJsFallbackStep || !shouldShowChromeExtensionSetup(chromeExtensionStatus),
     [chromeExtensionStatus, shouldShowChromeExtensionSetup, showChromeJsFallbackStep]
+  );
+
+  const isDesktopPermissionsReady = useMemo(
+    () => !isMac || areDesktopPermissionsGranted(desktopPermissionsStatus),
+    [desktopPermissionsStatus, isMac]
   );
 
   const isChromeJsReady = useMemo(
@@ -425,6 +552,9 @@ export function UnifiedSetupWizard({
 
     if (geminiReady) {
       completed.add('provider-selection');
+    }
+    if (isDesktopPermissionsReady) {
+      completed.add('desktop-permissions');
     }
     if (isChromeExtensionReady) {
       completed.add('chrome-extension');
@@ -446,6 +576,7 @@ export function UnifiedSetupWizard({
   }, [
     geminiReady,
     isAnywhereAccessMobileReady,
+    isDesktopPermissionsReady,
     isChromeExtensionReady,
     isChromeJsReady,
     isEnterpriseStepReady,
@@ -465,18 +596,23 @@ export function UnifiedSetupWizard({
     (status?: {
       providerConfigured: boolean;
       geminiReady: boolean;
+      desktopPermissionsReady: boolean;
       chromeNeedsSetup: boolean;
       chromeJsReady: boolean;
     }): UnifiedSetupStepKey | null => {
       const source = status ?? {
         providerConfigured,
         geminiReady,
+        desktopPermissionsReady: isDesktopPermissionsReady,
         chromeNeedsSetup: !isChromeExtensionReady,
         chromeJsReady: isChromeJsReady,
       };
 
       if (!source.geminiReady) {
         return 'provider-selection';
+      }
+      if (!source.desktopPermissionsReady && isMac) {
+        return 'desktop-permissions';
       }
       if (source.chromeNeedsSetup) {
         return 'chrome-extension';
@@ -486,7 +622,15 @@ export function UnifiedSetupWizard({
       }
       return null;
     },
-    [geminiReady, isChromeExtensionReady, isChromeJsReady, isWindows, showChromeJsFallbackStep]
+    [
+      geminiReady,
+      isChromeExtensionReady,
+      isChromeJsReady,
+      isDesktopPermissionsReady,
+      isMac,
+      isWindows,
+      showChromeJsFallbackStep,
+    ]
   );
 
   const openWizard = useCallback(
@@ -584,6 +728,49 @@ export function UnifiedSetupWizard({
   ]);
 
   useEffect(() => {
+    if (skipSetupFlag || !isMac || !initialSetupChecked || !dependencyInstallChecked) {
+      return;
+    }
+
+    const checkAndReopenIfNeeded = async () => {
+      if (isOpen || permissionReopenInFlightRef.current) {
+        return;
+      }
+      permissionReopenInFlightRef.current = true;
+      try {
+        const status = await refreshDesktopPermissionsStatus();
+        if (!areDesktopPermissionsGranted(status)) {
+          setCurrentStepKey('desktop-permissions');
+          setIsOpen(true);
+        }
+      } finally {
+        permissionReopenInFlightRef.current = false;
+      }
+    };
+
+    const handleWindowFocus = () => {
+      void checkAndReopenIfNeeded();
+    };
+
+    window.addEventListener('focus', handleWindowFocus);
+    const timer = setInterval(() => {
+      void checkAndReopenIfNeeded();
+    }, 45000);
+
+    return () => {
+      window.removeEventListener('focus', handleWindowFocus);
+      clearInterval(timer);
+    };
+  }, [
+    dependencyInstallChecked,
+    initialSetupChecked,
+    isMac,
+    isOpen,
+    refreshDesktopPermissionsStatus,
+    skipSetupFlag,
+  ]);
+
+  useEffect(() => {
     if (steps.some(step => step.key === currentStepKey)) {
       return;
     }
@@ -635,12 +822,20 @@ export function UnifiedSetupWizard({
         void refreshChromeExtensionStatus();
       } else if (currentStepKey === 'provider-selection') {
         void checkGeminiReady();
+      } else if (currentStepKey === 'desktop-permissions') {
+        void refreshDesktopPermissionsStatus();
       }
     };
 
     window.addEventListener('focus', refreshOnFocus);
     return () => window.removeEventListener('focus', refreshOnFocus);
-  }, [checkGeminiReady, currentStepKey, isOpen, refreshChromeExtensionStatus]);
+  }, [
+    checkGeminiReady,
+    currentStepKey,
+    isOpen,
+    refreshChromeExtensionStatus,
+    refreshDesktopPermissionsStatus,
+  ]);
 
   const handleStartGeminiQuickStart = useCallback(
     async (options?: { manual?: boolean }) => {
@@ -904,6 +1099,16 @@ export function UnifiedSetupWizard({
         }
       }
 
+      if (currentStepKey === 'desktop-permissions') {
+        const status = await refreshDesktopPermissionsStatus();
+        if (!areDesktopPermissionsGranted(status)) {
+          setNextValidationMessage(
+            'Grant Accessibility and Screen Recording in macOS before continuing.'
+          );
+          return;
+        }
+      }
+
       if (currentStepKey === 'chrome-extension' && !showChromeJsFallbackStep) {
         const status = await refreshChromeExtensionStatus();
         const blocker = getChromeExtensionSetupBlocker(status);
@@ -913,7 +1118,9 @@ export function UnifiedSetupWizard({
             status?.connected === false &&
             status?.nativeHostManifestExists !== false;
           if (!isSoftConnectionBlocker) {
-            setNextValidationMessage(`Finish Chrome extension setup before continuing. ${blocker}`);
+            setNextValidationMessage(
+              `Finish browser extension setup before continuing. ${blocker}`
+            );
             return;
           }
         }
@@ -960,6 +1167,7 @@ export function UnifiedSetupWizard({
     getChromeExtensionSetupBlocker,
     isLastStep,
     primeGeminiProviderDefaults,
+    refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
     resetProviderAuthFlow,
     selectedProviderLabel,
@@ -999,6 +1207,26 @@ export function UnifiedSetupWizard({
               }}
             />
           </div>
+        );
+      case 'desktop-permissions':
+        return (
+          <DesktopPermissionsStep
+            accessibilityStatus={desktopPermissionsStatus.accessibility}
+            screenRecordingStatus={desktopPermissionsStatus.screenRecording}
+            accessibilityPending={desktopPermissionPending.accessibility}
+            screenRecordingPending={desktopPermissionPending['screen-recording']}
+            statusMessage={desktopPermissionMessage}
+            onRequestAccessibility={() => {
+              void requestDesktopPermission('accessibility');
+            }}
+            onRequestScreenRecording={() => {
+              void requestDesktopPermission('screen-recording');
+            }}
+            onRefreshStatus={() => {
+              setDesktopPermissionMessage(null);
+              void refreshDesktopPermissionsStatus();
+            }}
+          />
         );
       case 'chrome-extension':
         return (
@@ -1105,6 +1333,10 @@ export function UnifiedSetupWizard({
     chromeJsStatus.chromeInstalled,
     chromeJsStatus.jsAccessEnabled,
     currentStepKey,
+    desktopPermissionMessage,
+    desktopPermissionPending,
+    desktopPermissionsStatus.accessibility,
+    desktopPermissionsStatus.screenRecording,
     geminiErrorMessage,
     geminiLaunching,
     geminiReady,
@@ -1127,7 +1359,9 @@ export function UnifiedSetupWizard({
     providerAuthError,
     providerAuthStatus,
     providerOptions,
+    refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
+    requestDesktopPermission,
     resetProviderAuthFlow,
     selectedProvider,
     selectedProviderRequiresCliAuth,

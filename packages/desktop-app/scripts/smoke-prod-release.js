@@ -62,12 +62,21 @@ function main() {
   const overrideUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
   const smokeUserData = overrideUserData
     ? path.resolve(overrideUserData)
-    : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-release-userdata-'));
+    : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-canary-userdata-'));
   ensureDir(smokeUserData);
   ok(`using smoke userData: ${smokeUserData}`);
 
   const env = {
     ...process.env,
+    AGLIT_ALLOW_MULTIPLE_INSTANCES: (process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES || '1').trim(),
+    AGLIT_RUNTIME_CHANNEL: (process.env.AGLIT_RUNTIME_CHANNEL || 'canary').trim(),
+    AGLIT_UPDATE_CHANNEL: (process.env.AGLIT_UPDATE_CHANNEL || 'canary').trim(),
+    ELECTRON_BRIDGE_PORT: (process.env.ELECTRON_BRIDGE_PORT || '49221').trim(),
+    AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: (
+      process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT ||
+      process.env.ELECTRON_BRIDGE_PORT ||
+      '49221'
+    ).trim(),
     AGLIT_SMOKE_USER_DATA_PATH: smokeUserData,
     AGLIT_SMOKE_OAUTH_PROVIDERS: (
       process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude,codex'
@@ -88,25 +97,12 @@ function main() {
     AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE: (
       process.env.AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE || '1'
     ).trim(),
-    AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE: (
-      process.env.AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE || '1'
-    ).trim(),
-    AGLIT_SMOKE_OAUTH_AUTO_COMPLETE: (process.env.AGLIT_SMOKE_OAUTH_AUTO_COMPLETE || '1').trim(),
     AGLIT_SMOKE_SKIP_OAUTH_CANARY: (process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '0').trim(),
-    AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK: (
-      process.env.AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK || '0'
-    ).trim(),
-    AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS: (
-      process.env.AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS || ''
-    ).trim(),
     AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY: (
       process.env.AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY || '1'
     ).trim(),
     AGLIT_SMOKE_SETUP_CHAT_PROVIDER: (process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim(),
     AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS: (process.env.AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS || '').trim(),
-    AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
-      process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
-    ).trim(),
     AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
       process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
     ).trim(),

@@ -116,6 +116,98 @@ function fileExists(p) {
   }
 }
 
+function readLatestStartupProfilePid(userDataPath) {
+  if (!userDataPath || typeof userDataPath !== 'string') {
+    return null;
+  }
+  const startupProfilePath = path.join(userDataPath, 'logs', 'startup-profile.jsonl');
+  if (!fileExists(startupProfilePath)) {
+    return null;
+  }
+  try {
+    const content = fs.readFileSync(startupProfilePath, 'utf8');
+    const lines = content
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      try {
+        const parsed = JSON.parse(lines[index]);
+        const pid = Number(parsed && parsed.pid);
+        if (Number.isFinite(pid) && pid > 0) {
+          return pid;
+        }
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+function parseJsonObjectSafe(text) {
+  if (typeof text !== 'string') {
+    return null;
+  }
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData }) {
+  const hints = {
+    appId: 'ai.aglit.desktop',
+    pid: readLatestStartupProfilePid(smokeUserData),
+    windowId: '',
+  };
+  try {
+    const response = await executeTool({
+      agentId,
+      timeoutMs: 45_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-canary-app-hints-${Date.now()}`,
+        params: {
+          name: 'p1_desktop',
+          arguments: {
+            action: 'view',
+            appId: hints.appId,
+            includeMemories: false,
+            includeScriptingInfo: false,
+            x_aglit_ai_tool_reason: 'Smoke: resolve canary app target hints',
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    const result = extractCallToolResult(response);
+    if (!result || result.isError) {
+      return hints;
+    }
+    const parsed = parseJsonObjectSafe(extractJsonText(result));
+    if (!parsed) {
+      return hints;
+    }
+    const availableWindows = Array.isArray(parsed.availableWindows) ? parsed.availableWindows : [];
+    const windows = Array.isArray(parsed.windows) ? parsed.windows : [];
+    const candidateWindowId =
+      (availableWindows[0] && String(availableWindows[0].id || '').trim()) ||
+      (windows[0] && String(windows[0].windowId || '').trim()) ||
+      '';
+    if (candidateWindowId) {
+      hints.windowId = candidateWindowId;
+    }
+  } catch {
+    // Best-effort only; prompt can still run without window hints.
+  }
+  return hints;
+}
+
 function normalizePathForComparison(candidatePath) {
   if (!candidatePath || typeof candidatePath !== 'string') {
     return '';
@@ -598,6 +690,41 @@ async function awaitWithTimeout(promise, timeoutMs, label) {
       clearTimeout(timer);
     }
   }
+}
+
+async function waitForIpcHealth(local, timeoutMs) {
+  const totalTimeoutMs = Math.max(5_000, Number(timeoutMs) || 120_000);
+  const deadline = Date.now() + totalTimeoutMs;
+  let attempt = 0;
+  let lastError = null;
+
+  while (Date.now() < deadline) {
+    attempt += 1;
+    const remainingMs = Math.max(1_000, deadline - Date.now());
+    const attemptTimeoutMs = Math.min(10_000, remainingMs);
+    try {
+      await awaitWithTimeout(
+        local.GET('/system/health'),
+        attemptTimeoutMs,
+        `IPC GET /system/health attempt ${attempt}`
+      );
+      return;
+    } catch (error) {
+      lastError = error;
+      if (Date.now() >= deadline) {
+        break;
+      }
+      await sleep(Math.min(2_000, Math.max(300, Math.floor(remainingMs / 10))));
+    }
+  }
+
+  const reason =
+    lastError instanceof Error
+      ? lastError.message
+      : lastError
+        ? String(lastError)
+        : 'unknown error';
+  throw new Error(`IPC GET /system/health timed out after ${totalTimeoutMs}ms (${reason})`);
 }
 
 function extractToolIdsFromListPayload(payload) {
@@ -5164,7 +5291,56 @@ async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
 }
 
 async function openWindowedChatSession({ agentId, sessionId }) {
-  // Open a windowed voice chat via the OS deep link handler.
+  // Prefer opening the chat in the already-running canary app via Electron bridge.
+  const requireBridgeOpenRaw = (process.env.AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN || '').trim();
+  const requireBridgeOpen =
+    requireBridgeOpenRaw.length > 0
+      ? requireBridgeOpenRaw === '1'
+      : (process.env.AGLIT_SMOKE_OAUTH_CANARY_ONLY || '').trim() === '1';
+  const bridgePort = Number.parseInt(
+    (
+      process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT ||
+      process.env.ELECTRON_BRIDGE_PORT ||
+      '49221'
+    ).trim(),
+    10
+  );
+  if (Number.isFinite(bridgePort) && bridgePort > 0) {
+    const openViaBridgeScript = path.join(__dirname, 'open-chat-session.js');
+    const bridgeResult = spawnSync(
+      process.execPath,
+      [
+        openViaBridgeScript,
+        '--agentId',
+        agentId,
+        '--sessionId',
+        sessionId,
+        '--mode',
+        'voice',
+        '--bridgePort',
+        String(bridgePort),
+      ],
+      { encoding: 'utf8' }
+    );
+    if (!bridgeResult.error && bridgeResult.status === 0) {
+      ok(`windowed chat opened via electron bridge on port ${bridgePort} for session ${sessionId}`);
+      await new Promise(r => setTimeout(r, 1500));
+      return;
+    }
+    const bridgeError = bridgeResult.error
+      ? bridgeResult.error.message
+      : `exit=${bridgeResult.status}, stderr=${String(bridgeResult.stderr || '').trim()}`;
+    console.warn(
+      `[smoke-prod-canary-worker] WARN: bridge open failed for session ${sessionId}; falling back to deep link (${bridgeError})`
+    );
+    if (requireBridgeOpen) {
+      fail(
+        `could not open windowed chat session ${sessionId} via electron bridge on port ${bridgePort}: ${bridgeError}`
+      );
+    }
+  }
+
+  // Fallback: open a windowed voice chat via the OS deep link handler.
   // Derive the packaged .app path from AGLIT_SMOKE_APP_RESOURCES_ROOT when available so we
   // target the freshly built release binary instead of whatever is in /Applications.
   const params = new URLSearchParams({
@@ -5179,14 +5355,28 @@ async function openWindowedChatSession({ agentId, sessionId }) {
   if (process.platform === 'darwin') {
     openCmd = 'open';
     const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+    const appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
+    let appPath = '';
     if (resourcesRoot) {
-      // e.g. "release/mac-arm64/Aglit AI.app/Contents/Resources" → "release/mac-arm64/Aglit AI.app"
-      const appPath = path.resolve(resourcesRoot.replace(/\/Contents\/Resources\/?$/, ''));
+      // e.g. ".../Aglit AI.app/Contents/Resources" -> ".../Aglit AI.app"
+      appPath = path.resolve(resourcesRoot.replace(/\/Contents\/Resources\/?$/, ''));
+    } else if (appExecPath) {
+      // e.g. ".../Aglit AI.app/Contents/MacOS/Aglit AI" -> ".../Aglit AI.app"
+      appPath = path.resolve(appExecPath.replace(/\/Contents\/MacOS\/[^/]+$/, ''));
+    }
+    if (appPath) {
       ok(`targeting packaged app: ${appPath}`);
       openArgs = ['-a', appPath, url];
     } else {
-      // No explicit path — fall back to URL scheme (uses whatever app is registered for aglit-ai://)
-      openArgs = [url];
+      const defaultInstalledAppPath = '/Applications/Aglit AI.app';
+      if (fileExists(defaultInstalledAppPath)) {
+        appPath = defaultInstalledAppPath;
+        ok(`targeting installed app: ${appPath}`);
+        openArgs = ['-a', appPath, url];
+      } else {
+        // Last-resort fallback to URL scheme handler.
+        openArgs = [url];
+      }
     }
   } else if (process.platform === 'win32') {
     openCmd = 'powershell.exe';
@@ -5216,20 +5406,41 @@ async function openWindowedChatSession({ agentId, sessionId }) {
     );
   }
   ok(`windowed chat opened for session ${sessionId}`);
+  if (process.platform === 'darwin') {
+    try {
+      spawnSync('osascript', ['-e', 'tell application "Aglit AI" to activate'], {
+        stdio: 'ignore',
+      });
+    } catch {}
+  } else if (process.platform === 'win32') {
+    try {
+      spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy',
+          'Bypass',
+          '-Command',
+          "$wshell = New-Object -ComObject WScript.Shell; $null = $wshell.AppActivate('Aglit AI')",
+        ],
+        { stdio: 'ignore' }
+      );
+    } catch {}
+  }
   // Give the window a moment to appear before sending messages.
   await new Promise(r => setTimeout(r, 1500));
 }
 
 /**
- * Sends a clear OAuth+tool-use smoke prompt to the running prod app via windowed chat.
+ * Sends a strict OAuth+chat-response smoke prompt to the running prod app via windowed chat.
  *
  * The agent is instructed to:
  * - If resetFirst=true: first logout Claude via the app UI, then re-login via browser automation.
  * - Otherwise: verify the provider is already working.
- * - Use p1_browser CDP automation to drive the OAuth flow if needed.
- * - Respond with exactly "test passed" as the final message when done.
- *
- * Fails if the agent response does not contain "test passed".
+ * - Use the canary app chat composer (not provider web chat) to send "hello".
+ * - Populate/update a spreadsheet row with deep-link evidence.
+ * - Return strict completion markers so the worker can verify success deterministically.
  */
 async function runSingleProviderSmokeCanary({
   agentId,
@@ -5237,8 +5448,30 @@ async function runSingleProviderSmokeCanary({
   providerId,
   resetFirst,
   timeoutMs,
+  smokeUserData,
 }) {
   const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+  const canarySessionScope =
+    smokeUserData && typeof smokeUserData === 'string'
+      ? ` (canary userData: ${smokeUserData})`
+      : '';
+  const marker = `SMOKE_PROVIDER_OAUTH_LLM_${providerId.toUpperCase()}_${Date.now()}`;
+  const responseMarker = `SMOKE_PROVIDER_RESPONSE_LLM_${providerId.toUpperCase()}_${Date.now()}`;
+  const spreadsheetMarker = `SMOKE_PROVIDER_SPREADSHEET_LLM_${providerId.toUpperCase()}_${Date.now()}`;
+  const spreadsheetFileName = 'smoke_canary_results.csv';
+  const deepLinkSchema = 'aglit-ai://chats/{sessionId}?agentId={agentId}&mode={mode}';
+  const deepLinkValue = `aglit-ai://chats/${encodeURIComponent(
+    sessionId
+  )}?agentId=${encodeURIComponent(agentId)}&mode=voice`;
+  const expectedSpreadsheetRow = `${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}`;
+  const targetHints = await resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData });
+  const targetHintLine = [
+    `appId=${targetHints.appId}`,
+    targetHints.pid ? `pid=${targetHints.pid}` : null,
+    targetHints.windowId ? `windowId=${targetHints.windowId}` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   // Enable autopilot (auto-approve all tool calls) for this smoke session via p1_chat set_agent_mode.
   const agentModeResponse = await executeTool({
@@ -5277,11 +5510,20 @@ async function runSingleProviderSmokeCanary({
     : `If ${providerLabel} is not yet logged in, complete the OAuth flow now using the Aglit AI p1_browser tool with CDP automation: open System Setup > Providers > ${providerLabel}, click Connect, and handle the browser OAuth authorization.`;
 
   const prompt = [
-    `Smoke test task: verify that ${providerLabel} is fully set up and working in this Aglit AI app.`,
+    `Smoke test task: verify that ${providerLabel} is fully set up and working in this canary Aglit AI app.`,
+    `Important scope: complete this only in the currently opened canary chat session ${sessionId}${canarySessionScope}. Do not use or rely on any existing production app window or production session data.`,
+    `Canary target hints (must be used for app targeting): ${targetHintLine}.`,
+    'If you need desktop targeting, use those hints and stay on that Aglit AI app context.',
     resetPreamble,
-    `Once ${providerLabel} is connected, switch the active chat provider to ${providerLabel} and execute exactly one tool call to confirm the provider works (for example, open a browser tab or run a short terminal command).`,
-    `When you have confirmed ${providerLabel} is working, your FINAL response must be exactly these two words and nothing else after them:`,
-    `test passed`,
+    `Once ${providerLabel} is connected, in this same chat session set provider to ${providerLabel} and send exactly one message: "hello".`,
+    `After hello succeeds, create/update a spreadsheet file named ${spreadsheetFileName}.`,
+    `Spreadsheet must contain headers: test_case,status,deep_link_schema,deep_link`,
+    `Append exactly this row: ${expectedSpreadsheetRow}`,
+    'Do not use provider web chat for the hello message; only the canary app chat composer is allowed.',
+    'Then reply with exactly three lines:',
+    marker,
+    `${responseMarker}: <one short excerpt from the provider chat response>`,
+    `${spreadsheetMarker}: ${spreadsheetFileName}|${expectedSpreadsheetRow}`,
   ].join(' ');
 
   const response = await executeTool({
@@ -5298,6 +5540,8 @@ async function runSingleProviderSmokeCanary({
           session_id: sessionId,
           message: prompt,
           await_response: true,
+          focus: true,
+          mode: 'voice',
           x_aglit_ai_tool_reason: `Smoke: ${providerLabel} OAuth+tool-use canary`,
         },
       },
@@ -5318,12 +5562,146 @@ async function runSingleProviderSmokeCanary({
     );
   }
 
-  const rawOutput = extractJsonText(result).trim();
-  if (!rawOutput.toLowerCase().includes('test passed')) {
+  const resultMeta = result && typeof result._meta === 'object' ? result._meta : null;
+  const resultSessionId =
+    resultMeta && typeof resultMeta.sessionId === 'string' ? resultMeta.sessionId.trim() : '';
+  if (resultSessionId && resultSessionId !== sessionId) {
     throw new Error(
-      `${providerLabel} smoke canary did not respond with "test passed". output="${rawOutput.slice(0, 600)}"`
+      `${providerLabel} smoke canary drifted to a different session (expected=${sessionId}, actual=${resultSessionId})`
     );
   }
+
+  let rawOutput = extractJsonText(result).trim();
+  if (
+    !rawOutput.includes(marker) ||
+    !rawOutput.includes(responseMarker) ||
+    !rawOutput.includes(spreadsheetMarker)
+  ) {
+    const followUpResponse = await executeTool({
+      agentId,
+      timeoutMs,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-oauth-followup-${providerId}-${Date.now()}`,
+        params: {
+          name: 'p1_chat',
+          arguments: {
+            action: 'send_message',
+            agent_id: agentId,
+            session_id: sessionId,
+            message: `If ${providerLabel} OAuth is complete and you received a ${providerLabel} chat response, reply with exactly three lines: ${marker}, ${responseMarker}: <response excerpt>, and ${spreadsheetMarker}: ${spreadsheetFileName}|${expectedSpreadsheetRow}.`,
+            await_response: true,
+            focus: true,
+            mode: 'voice',
+            x_aglit_ai_tool_reason: `Smoke: enforce OAuth completion marker for ${providerLabel}`,
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    const followUpInitialResult = extractCallToolResult(followUpResponse);
+    const followUpResult = await resolveDeferredToolResultIfNeeded({
+      callToolResult: followUpInitialResult,
+      timeoutMs,
+    });
+    if (!followUpResult || followUpResult.isError) {
+      const detail = followUpResult ? extractJsonText(followUpResult) : '';
+      throw new Error(
+        `${providerLabel} smoke canary follow-up failed${detail ? `: ${detail.slice(0, 700)}` : ''}`
+      );
+    }
+    rawOutput = extractJsonText(followUpResult).trim();
+  }
+
+  if (
+    !rawOutput.includes(marker) ||
+    !rawOutput.includes(responseMarker) ||
+    !rawOutput.includes(spreadsheetMarker)
+  ) {
+    throw new Error(
+      `${providerLabel} smoke canary missing completion markers (required: ${marker}, ${responseMarker}, ${spreadsheetMarker}). output="${rawOutput.slice(0, 900)}"`
+    );
+  }
+}
+
+async function runCreateChatSimpleQaCanary({ agentId, sessionId, timeoutMs }) {
+  const marker = `SMOKE_CREATE_CHAT_QA_PASS_${Date.now()}`;
+
+  const agentModeResponse = await executeTool({
+    agentId,
+    timeoutMs: 30_000,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-create-chat-qa-mode-${Date.now()}`,
+      params: {
+        name: 'p1_chat',
+        arguments: {
+          action: 'set_agent_mode',
+          agent_id: agentId,
+          session_id: sessionId,
+          autoApproveTools: true,
+          x_aglit_ai_tool_reason: 'Smoke: enable autopilot for create-chat QA canary',
+        },
+      },
+      context: { agentId, sessionId },
+    },
+  });
+  const agentModeResult = extractCallToolResult(agentModeResponse);
+  if (!agentModeResult || agentModeResult.isError) {
+    const detail = agentModeResult ? extractJsonText(agentModeResult) : '';
+    throw new Error(
+      `create-chat QA canary failed to enable autopilot${detail ? `: ${detail.slice(0, 300)}` : ''}`
+    );
+  }
+
+  const prompt = [
+    `Create-chat QA canary for session ${sessionId}.`,
+    'Stay in this exact chat session only.',
+    'Do not open browser tabs, do not run OAuth/setup flows, and do not switch sessions.',
+    `Reply with exactly one line and nothing else: ${marker}`,
+  ].join(' ');
+
+  const response = await executeTool({
+    agentId,
+    timeoutMs,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-create-chat-qa-${Date.now()}`,
+      params: {
+        name: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: agentId,
+          session_id: sessionId,
+          message: prompt,
+          await_response: true,
+          focus: true,
+          mode: 'voice',
+          x_aglit_ai_tool_reason: 'Smoke: create-chat QA canary simple instruction',
+        },
+      },
+      context: { agentId, sessionId },
+    },
+  });
+
+  const initialResult = extractCallToolResult(response);
+  const result = await resolveDeferredToolResultIfNeeded({
+    callToolResult: initialResult,
+    timeoutMs,
+  });
+  if (!result || result.isError) {
+    const detail = result ? extractJsonText(result) : '';
+    throw new Error(`create-chat QA canary failed${detail ? `: ${detail.slice(0, 700)}` : ''}`);
+  }
+
+  const output = extractJsonText(result).trim();
+  if (!output.includes(marker)) {
+    throw new Error(
+      `create-chat QA canary did not return marker ${marker}. output="${output.slice(0, 900)}"`
+    );
+  }
+
+  ok(`create-chat QA canary passed for session ${sessionId}`);
 }
 
 async function runProviderOauthAndHelloViaChatCanary({
@@ -5378,15 +5756,27 @@ async function runProviderOauthAndHelloViaChatCanary({
     const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
     const marker = `SMOKE_PROVIDER_OAUTH_LLM_${providerId.toUpperCase()}_${Date.now()}`;
     const responseMarker = `SMOKE_PROVIDER_RESPONSE_LLM_${providerId.toUpperCase()}_${Date.now()}`;
+    const spreadsheetMarker = `SMOKE_PROVIDER_SPREADSHEET_LLM_${providerId.toUpperCase()}_${Date.now()}`;
+    const spreadsheetFileName = 'smoke_canary_results.csv';
+    const deepLinkSchema = 'aglit-ai://chats/{sessionId}?agentId={agentId}&mode={mode}';
+    const sessionIdForSpreadsheet = resolvedSessionId || baseSessionId;
+    const deepLinkValue = `aglit-ai://chats/${encodeURIComponent(
+      sessionIdForSpreadsheet
+    )}?agentId=${encodeURIComponent(agentId)}&mode=voice`;
     const prompt = [
-      `Complete ${providerLabel} OAuth setup in this canary app right now.`,
-      'Open System Setup -> Provider selection for this provider, then click the provider connect action.',
-      'When browser auth opens, click "Continue with Google", choose account, then click "Authorize" or "Allow".',
-      'Return to the app and verify the provider shows connected/ready before continuing.',
-      `After OAuth completes, set chat provider to ${providerLabel} in the app and send one chat message: "hello".`,
-      `Then reply with exactly two lines:`,
+      `Run a strict ${providerLabel} OAuth regression in this canary app session.`,
+      'Execution contract (follow all steps exactly):',
+      `1) Stay in this same chat session only (session id: ${sessionIdForSpreadsheet}). Do not create/switch chats.`,
+      `2) Complete ${providerLabel} OAuth if needed from the app setup flow and return to this same session.`,
+      `3) In this same session, set provider to ${providerLabel} and send exactly one message: "hello".`,
+      `4) After hello succeeds, create/update a spreadsheet file named ${spreadsheetFileName}.`,
+      `5) The spreadsheet must contain headers: test_case,status,deep_link_schema,deep_link`,
+      `6) Append one row for this provider: ${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}`,
+      '7) Do not use provider web chat for the hello message; only the canary app chat composer is allowed.',
+      `Then reply with exactly three lines:`,
       marker,
       `${responseMarker}: <one short excerpt from the provider chat response>`,
+      `${spreadsheetMarker}: <spreadsheet path>|<row value written>`,
     ].join(' ');
     const args = {
       action: 'send_message',
@@ -5394,6 +5784,8 @@ async function runProviderOauthAndHelloViaChatCanary({
       ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
       message: prompt,
       await_response: true,
+      focus: true,
+      mode: 'voice',
       x_aglit_ai_tool_reason: `Smoke: use setup chat to complete ${providerLabel} OAuth E2E`,
     };
     if (controllerProvider) {
@@ -5432,7 +5824,11 @@ async function runProviderOauthAndHelloViaChatCanary({
       resolvedSessionId = meta.sessionId.trim();
     }
 
-    if (!outputText.includes(marker) || !outputText.includes(responseMarker)) {
+    if (
+      !outputText.includes(marker) ||
+      !outputText.includes(responseMarker) ||
+      !outputText.includes(spreadsheetMarker)
+    ) {
       const followUpResponse = await executeTool({
         agentId,
         timeoutMs,
@@ -5446,8 +5842,10 @@ async function runProviderOauthAndHelloViaChatCanary({
               agent_id: agentId,
               ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
               ...(controllerProvider ? { provider: controllerProvider } : {}),
-              message: `If ${providerLabel} OAuth is complete and you received a ${providerLabel} chat response, reply with exactly two lines: ${marker} and ${responseMarker}: <response excerpt>.`,
+              message: `If ${providerLabel} OAuth is complete and you received a ${providerLabel} chat response, reply with exactly three lines: ${marker}, ${responseMarker}: <response excerpt>, and ${spreadsheetMarker}: ${spreadsheetFileName}|${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}.`,
               await_response: true,
+              focus: true,
+              mode: 'voice',
               x_aglit_ai_tool_reason: `Smoke: enforce OAuth completion marker for ${providerLabel}`,
             },
           },
@@ -5479,12 +5877,13 @@ async function runProviderOauthAndHelloViaChatCanary({
       }
     }
 
-    if (!outputText.includes(marker) || !outputText.includes(responseMarker)) {
+    if (
+      !outputText.includes(marker) ||
+      !outputText.includes(responseMarker) ||
+      !outputText.includes(spreadsheetMarker)
+    ) {
       throw new Error(
-        `provider OAuth chat canary missing completion markers for ${providerId}. output="${outputText.slice(
-          0,
-          900
-        )}"`
+        `provider OAuth chat canary missing completion markers for ${providerId} (required: ${marker}, ${responseMarker}, ${spreadsheetMarker}). output="${outputText.slice(0, 900)}"`
       );
     }
     ok(
@@ -6274,11 +6673,7 @@ async function main() {
 
   // Health check over IPC (verifies request routing without relying on loopback ports).
   ok('starting IPC health check');
-  await awaitWithTimeout(
-    local.GET('/system/health'),
-    getEnvTimeoutMs('AGLIT_SMOKE_IPC_HEALTH_TIMEOUT_MS', 120_000),
-    'IPC GET /system/health'
-  );
+  await waitForIpcHealth(local, getEnvTimeoutMs('AGLIT_SMOKE_IPC_HEALTH_TIMEOUT_MS', 120_000));
   ok('IPC GET /system/health ok');
   ok('starting server endpoint discovery');
   const discoveredEndpoint = await discoverServerEndpoint({
@@ -6308,6 +6703,25 @@ async function main() {
   const geminiChatCanaryOnly =
     (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
   const securityCanaryOnly = (process.env.AGLIT_SMOKE_SECURITY_CANARY_ONLY || '').trim() === '1';
+  const createChatQaOnly = (process.env.AGLIT_SMOKE_CREATE_CHAT_QA_ONLY || '').trim() === '1';
+
+  if (createChatQaOnly) {
+    const createChatSessionId = `smoke-create-chat-qa-${Date.now()}`;
+    const createChatTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_CREATE_CHAT_QA_TIMEOUT_MS', 180_000);
+    ok(`[CreateChatQA] opening windowed chat session ${createChatSessionId}`);
+    await openWindowedChatSession({ agentId, sessionId: createChatSessionId });
+    ok('[CreateChatQA] sending strict simple-instruction canary prompt');
+    await runCreateChatSimpleQaCanary({
+      agentId,
+      sessionId: createChatSessionId,
+      timeoutMs: createChatTimeoutMs,
+    });
+    ok('PASS');
+    try {
+      closeLocalSdkIpcConnections();
+    } catch {}
+    process.exit(0);
+  }
 
   // OAuth-only mode: connect to the running prod app, pop open windowed chats in autopilot,
   // and validate provider OAuth login + tool use via clear "test passed" E2E prompts.
@@ -6325,36 +6739,37 @@ async function main() {
     }
 
     const oauthTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
-
-    // --- Gemini: verify it is connected and can do tool use ---
-    const geminiSessionId = `smoke-oauth-gemini-${Date.now()}`;
-    ok(`[Gemini] opening windowed chat session ${geminiSessionId} in autopilot`);
-    await openWindowedChatSession({ agentId, sessionId: geminiSessionId });
-    ok('[Gemini] sending OAuth+tool-use smoke canary prompt');
-    await runSingleProviderSmokeCanary({
-      agentId,
-      sessionId: geminiSessionId,
-      providerId: 'gemini',
-      resetFirst: false,
-      timeoutMs: oauthTimeoutMs,
-    });
-    ok('[Gemini] canary: test passed');
-
-    // --- Claude: logout (reset) then re-login and verify tool use ---
-    const claudeSessionId = `smoke-oauth-claude-${Date.now()}`;
-    ok(
-      `[Claude] opening windowed chat session ${claudeSessionId} in autopilot (will reset credentials)`
+    const oauthOnlyProviders = parseProviderIdList(
+      process.env.AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS,
+      process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude'
     );
-    await openWindowedChatSession({ agentId, sessionId: claudeSessionId });
-    ok('[Claude] sending reset+OAuth+tool-use smoke canary prompt');
-    await runSingleProviderSmokeCanary({
-      agentId,
-      sessionId: claudeSessionId,
-      providerId: 'claude',
-      resetFirst: true,
-      timeoutMs: oauthTimeoutMs,
-    });
-    ok('[Claude] canary: test passed');
+    if (oauthOnlyProviders.length === 0) {
+      fail(
+        'OAuth-only canary requires at least one provider (set AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS or AGLIT_SMOKE_OAUTH_PROVIDERS)'
+      );
+    }
+
+    for (const providerId of oauthOnlyProviders) {
+      const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+      const providerSessionId = `smoke-oauth-${providerId}-${Date.now()}`;
+      const resetFirst = providerId === 'claude';
+      const resetNote = resetFirst ? ' (will reset credentials)' : '';
+
+      ok(
+        `[${providerLabel}] opening windowed chat session ${providerSessionId} in autopilot${resetNote}`
+      );
+      await openWindowedChatSession({ agentId, sessionId: providerSessionId });
+      ok(`[${providerLabel}] sending OAuth+tool-use smoke canary prompt`);
+      await runSingleProviderSmokeCanary({
+        agentId,
+        sessionId: providerSessionId,
+        providerId,
+        resetFirst,
+        timeoutMs: oauthTimeoutMs,
+        smokeUserData,
+      });
+      ok(`[${providerLabel}] canary: test passed`);
+    }
 
     ok('PASS');
     try {

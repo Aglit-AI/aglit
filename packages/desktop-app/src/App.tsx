@@ -621,7 +621,6 @@ export default function App() {
               agentId: string;
               mode?: 'text' | 'voice';
               skipIntroPhrase?: boolean;
-              hideLiveStreams?: boolean;
             }) => void
           ) => () => void;
           avatarMode?: {
@@ -632,7 +631,6 @@ export default function App() {
               options?: {
                 skipMinimize?: boolean;
                 skipIntroPhrase?: boolean;
-                hideLiveStreams?: boolean;
               }
             ) => Promise<{ success: boolean; error?: string }>;
           };
@@ -658,7 +656,6 @@ export default function App() {
         await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
           skipMinimize: true,
           skipIntroPhrase: data?.skipIntroPhrase === true,
-          hideLiveStreams: data?.hideLiveStreams !== false,
         });
       } catch (error) {
         console.warn('[App] Failed to open chat deep link:', error);

@@ -8,6 +8,7 @@ import { inject, singleton } from 'tsyringe';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
+import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../../../../../config/app-scheme';
 
 import { ConversationSearchService } from '../../../../chat/conversation-search-service';
 import { ChatHistoryService } from '../../../../chat/chat-history-service';
@@ -187,6 +188,202 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
   return undefined;
 };
 
+const decodeUriComponentSafe = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const resolveSessionPathBaseRoot = (sessionPath: string): string | undefined => {
+  const normalized = path.resolve(sessionPath).replace(/\\/g, '/');
+  const match = normalized.match(/^(.*)\/agents\/[^/]+\/sessions\/[^/]+$/);
+  return match?.[1];
+};
+
+const resolvePreviewCandidateToLocalPath = (
+  rawPath: string,
+  sessionPath: string
+): string | undefined => {
+  const trimmed = rawPath.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  if (trimmed.startsWith('/session-assets/')) {
+    const sessionAssetsMatch = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (!sessionAssetsMatch) {
+      return undefined;
+    }
+    const [, encodedAgentId, encodedSessionId, encodedRest] = sessionAssetsMatch;
+    const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+    if (!baseRoot) {
+      return undefined;
+    }
+    const restSegments = encodedRest
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeUriComponentSafe(segment));
+    return path.join(
+      baseRoot,
+      'agents',
+      decodeUriComponentSafe(encodedAgentId),
+      'sessions',
+      decodeUriComponentSafe(encodedSessionId),
+      ...restSegments
+    );
+  }
+
+  if (isAnySessionAssetUri(trimmed)) {
+    const stripped = stripAnySessionAssetScheme(trimmed);
+    if (!stripped) {
+      return undefined;
+    }
+    const uriMatch = stripped.match(/^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+    if (!uriMatch) {
+      return undefined;
+    }
+    const [, encodedAgentId, encodedSessionId, encodedRest] = uriMatch;
+    const baseRoot = resolveSessionPathBaseRoot(sessionPath);
+    if (!baseRoot) {
+      return undefined;
+    }
+    const restSegments = encodedRest
+      .split('/')
+      .filter(Boolean)
+      .map(segment => decodeUriComponentSafe(segment));
+    return path.join(
+      baseRoot,
+      'agents',
+      decodeUriComponentSafe(encodedAgentId),
+      'sessions',
+      decodeUriComponentSafe(encodedSessionId),
+      ...restSegments
+    );
+  }
+
+  if (path.isAbsolute(trimmed)) {
+    return trimmed;
+  }
+
+  if (!trimmed.startsWith('/')) {
+    return path.join(sessionPath, trimmed.replace(/^\.?\/*/, ''));
+  }
+
+  return undefined;
+};
+
+const pathExistsAsFile = async (filePath: string): Promise<boolean> => {
+  try {
+    const stats = await fsPromises.stat(filePath);
+    return stats.isFile();
+  } catch {
+    return false;
+  }
+};
+
+const resolveValidatedPreviewFramePath = async (
+  rawPath: string | undefined,
+  sessionPath: string
+): Promise<string | undefined> => {
+  if (!isRenderablePreviewFramePath(rawPath)) {
+    return undefined;
+  }
+  const trimmed = rawPath?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (/^data:image\//i.test(trimmed) || /^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const localPath = resolvePreviewCandidateToLocalPath(trimmed, sessionPath);
+  if (!localPath) {
+    return undefined;
+  }
+  if (!(await pathExistsAsFile(localPath))) {
+    return undefined;
+  }
+  return trimmed;
+};
+
+const resolvePreviewFramePathFromAppScreenshotManifest = async (
+  sessionPath: string
+): Promise<string | undefined> => {
+  const appsDir = path.join(sessionPath, 'apps');
+  const latestScreenshotManifestPath = path.join(appsDir, 'latest-screenshot.json');
+  const latestScreenshotsManifestPath = path.join(appsDir, 'latest-screenshots.json');
+
+  const readManifestScreenshotPath = async (manifestPath: string): Promise<string | undefined> => {
+    try {
+      const raw = await fsPromises.readFile(manifestPath, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const screenshotPath = pickNonEmptyString(parsed?.screenshotPath);
+      if (!screenshotPath) {
+        return undefined;
+      }
+      return (await resolveValidatedPreviewFramePath(screenshotPath, sessionPath)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const directManifestCandidate = await readManifestScreenshotPath(latestScreenshotManifestPath);
+  if (directManifestCandidate) {
+    return directManifestCandidate;
+  }
+
+  try {
+    const raw = await fsPromises.readFile(latestScreenshotsManifestPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const windows =
+      parsed?.windows && typeof parsed.windows === 'object'
+        ? (parsed.windows as Record<string, unknown>)
+        : null;
+    if (!windows) {
+      return undefined;
+    }
+
+    let bestPath: string | undefined;
+    let bestTs = Number.NEGATIVE_INFINITY;
+    for (const value of Object.values(windows)) {
+      if (!value || typeof value !== 'object') {
+        continue;
+      }
+      const record = value as Record<string, unknown>;
+      const screenshotPath = pickNonEmptyString(record.screenshotPath);
+      if (!screenshotPath) {
+        continue;
+      }
+      const normalizedPath = await resolveValidatedPreviewFramePath(screenshotPath, sessionPath);
+      if (!normalizedPath) {
+        continue;
+      }
+      const ts = (() => {
+        const timestamp = record.timestamp;
+        if (typeof timestamp === 'number' && Number.isFinite(timestamp)) {
+          return timestamp;
+        }
+        if (typeof timestamp === 'string') {
+          const parsedTs = Date.parse(timestamp);
+          if (Number.isFinite(parsedTs)) {
+            return parsedTs;
+          }
+        }
+        return Number.NEGATIVE_INFINITY;
+      })();
+      if (ts >= bestTs) {
+        bestTs = ts;
+        bestPath = normalizedPath;
+      }
+    }
+    return bestPath;
+  } catch {
+    return undefined;
+  }
+};
+
 const isRenderablePreviewFramePath = (value?: string | null): boolean => {
   if (typeof value !== 'string') {
     return false;
@@ -300,13 +497,16 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
       continue;
     }
     if (!latestFramePath && metadata.framePath) {
-      latestFramePath = metadata.framePath;
+      latestFramePath = await resolveValidatedPreviewFramePath(metadata.framePath, sessionPath);
     }
     if (!metadata.isRespondToUser) {
       continue;
     }
     if (!latestRespondFramePath && metadata.framePath) {
-      latestRespondFramePath = metadata.framePath;
+      latestRespondFramePath = await resolveValidatedPreviewFramePath(
+        metadata.framePath,
+        sessionPath
+      );
     }
     if (!respondToUserProofExecutionId && metadata.respondToUserProofExecutionId) {
       respondToUserProofExecutionId = metadata.respondToUserProofExecutionId;
@@ -323,7 +523,13 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
     if (proofFileName) {
       const proofMetadata = await parseToolUseFile(proofFileName);
       if (proofMetadata?.framePath) {
-        return proofMetadata.framePath;
+        const validatedProofPath = await resolveValidatedPreviewFramePath(
+          proofMetadata.framePath,
+          sessionPath
+        );
+        if (validatedProofPath) {
+          return validatedProofPath;
+        }
       }
     }
   }
@@ -333,7 +539,15 @@ const resolveSummaryPreviewFramePath = async (sessionPath: string): Promise<stri
   }
 
   const liveStreamPreview = await resolvePreviewFramePathFromLiveStreamEvents(sessionPath);
-  return liveStreamPreview ?? undefined;
+  const validatedLiveStreamPreview = await resolveValidatedPreviewFramePath(
+    liveStreamPreview,
+    sessionPath
+  );
+  if (validatedLiveStreamPreview) {
+    return validatedLiveStreamPreview;
+  }
+
+  return await resolvePreviewFramePathFromAppScreenshotManifest(sessionPath);
 };
 
 const resolvePreviewFramePathFromLiveStreamEvents = async (

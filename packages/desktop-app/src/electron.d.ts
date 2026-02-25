@@ -2,6 +2,7 @@
 import type { Message as _Message } from '@aglit-ai/types';
 
 interface ElectronAPI {
+  platform?: string;
   invoke?: (channel: string, ...args: any[]) => Promise<any>;
   chat: (args: {
     provider: 'openai' | 'anthropic' | 'ollama';
@@ -100,6 +101,19 @@ interface ElectronAPI {
   }) => Promise<{ success: boolean; message?: string; error?: string }>;
   focusApp: () => Promise<{ success: boolean; message?: string; error?: string }>;
   openSettings?: (tab?: string) => Promise<{ success: boolean; message?: string; error?: string }>;
+  getMacOSPermissionsStatus?: () => Promise<{
+    supported: boolean;
+    screenRecording: 'not-determined' | 'granted' | 'denied' | 'restricted';
+    accessibility: 'granted' | 'denied' | 'unknown';
+  }>;
+  requestMacOSPermission?: (permission: 'screen-recording' | 'accessibility') => Promise<{
+    supported: boolean;
+    permission: 'screen-recording' | 'accessibility';
+    granted: boolean;
+    openedSettings: boolean;
+    status: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    error?: string;
+  }>;
 
   // Auto-updater API
   updater: {
