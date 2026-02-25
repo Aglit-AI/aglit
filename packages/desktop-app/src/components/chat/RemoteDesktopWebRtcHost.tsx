@@ -8,6 +8,9 @@ type RemoteDesktopWebRtcRequest = {
   chatSessionId?: string;
 };
 
+const PENDING_WEBRTC_POLL_INTERVAL_MS = 220;
+const PENDING_WEBRTC_POLL_WINDOW_MS = 30_000;
+
 export function RemoteDesktopWebRtcHostProvider({
   sessionId,
   children,
@@ -22,6 +25,9 @@ export function RemoteDesktopWebRtcHostProvider({
   const sinceRef = useRef(0);
   const discoverySinceRef = useRef(0);
   const lastHandledRequestRef = useRef<string | null>(null);
+  const pendingSessionPollTimerRef = useRef<number | null>(null);
+  const pendingSessionPollWindowEndsAtRef = useRef(0);
+  const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -45,6 +51,14 @@ export function RemoteDesktopWebRtcHostProvider({
       mediaStreamRef.current = null;
     }
     sinceRef.current = 0;
+  }, []);
+
+  const stopPendingSessionPolling = useCallback(() => {
+    if (pendingSessionPollTimerRef.current != null) {
+      window.clearTimeout(pendingSessionPollTimerRef.current);
+      pendingSessionPollTimerRef.current = null;
+    }
+    pendingSessionPollWindowEndsAtRef.current = 0;
   }, []);
 
   const startHostForRequest = useCallback(
@@ -200,6 +214,76 @@ export function RemoteDesktopWebRtcHostProvider({
     [cleanupPeer]
   );
 
+  const pollPendingSessions = useCallback(async () => {
+    if (isRemoteUserChat()) {
+      stopPendingSessionPolling();
+      return;
+    }
+    const windowEndsAt = pendingSessionPollWindowEndsAtRef.current;
+    if (windowEndsAt <= 0 || Date.now() >= windowEndsAt) {
+      stopPendingSessionPolling();
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        getApiUrl(`/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`),
+        {
+          method: 'GET',
+          headers: getRemoteUserAuthHeaders(),
+        }
+      );
+      if (response.ok) {
+        const payload = await response.json();
+        const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
+        for (const sessionRecord of sessions) {
+          const createdAt =
+            typeof sessionRecord?.createdAt === 'number' ? sessionRecord.createdAt : 0;
+          discoverySinceRef.current = Math.max(discoverySinceRef.current, createdAt);
+          const sessionKey = String(sessionRecord?.sessionId ?? '');
+          if (!sessionKey || seenPendingSessionIdsRef.current.has(sessionKey)) {
+            continue;
+          }
+          seenPendingSessionIdsRef.current.add(sessionKey);
+          const request: RemoteDesktopWebRtcRequest = {
+            streamId: String(sessionRecord?.streamId ?? ''),
+            webrtcSessionId: sessionKey,
+            chatSessionId: String(sessionRecord?.chatSessionId ?? ''),
+          };
+          if (request.streamId && request.webrtcSessionId) {
+            void startHostForRequest(request);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('[RemoteDesktopWebRtcHost] Failed polling pending sessions:', error);
+    } finally {
+      pendingSessionPollTimerRef.current = null;
+      const nextWindowEndsAt = pendingSessionPollWindowEndsAtRef.current;
+      if (nextWindowEndsAt > 0 && Date.now() < nextWindowEndsAt) {
+        pendingSessionPollTimerRef.current = window.setTimeout(() => {
+          void pollPendingSessions();
+        }, PENDING_WEBRTC_POLL_INTERVAL_MS);
+      } else {
+        stopPendingSessionPolling();
+      }
+    }
+  }, [startHostForRequest, stopPendingSessionPolling]);
+
+  const requestPendingSessionPolling = useCallback(() => {
+    if (isRemoteUserChat()) {
+      return;
+    }
+    const nextWindowEndsAt = Date.now() + PENDING_WEBRTC_POLL_WINDOW_MS;
+    pendingSessionPollWindowEndsAtRef.current = Math.max(
+      pendingSessionPollWindowEndsAtRef.current,
+      nextWindowEndsAt
+    );
+    if (pendingSessionPollTimerRef.current == null) {
+      void pollPendingSessions();
+    }
+  }, [pollPendingSessions]);
+
   useEffect(() => {
     const handleSessionEvent = (event: CustomEvent<{ type: string; data?: unknown }>) => {
       if (event.detail?.type !== 'remote_desktop_webrtc_request') {
@@ -209,6 +293,7 @@ export function RemoteDesktopWebRtcHostProvider({
       if (!data?.webrtcSessionId || !data?.streamId) {
         return;
       }
+      requestPendingSessionPolling();
       void startHostForRequest(data);
     };
 
@@ -223,7 +308,7 @@ export function RemoteDesktopWebRtcHostProvider({
         window.removeEventListener(sessionEventName as any, handleSessionEvent as any);
       }
     };
-  }, [sessionId, startHostForRequest]);
+  }, [requestPendingSessionPolling, sessionId, startHostForRequest]);
 
   useEffect(() => {
     const handleGlobal = (
@@ -242,6 +327,7 @@ export function RemoteDesktopWebRtcHostProvider({
       if (!data?.webrtcSessionId || !data?.streamId) {
         return;
       }
+      requestPendingSessionPolling();
       void startHostForRequest(data);
     };
 
@@ -249,70 +335,14 @@ export function RemoteDesktopWebRtcHostProvider({
     return () => {
       window.removeEventListener('aglit-remote-desktop-webrtc-request' as any, handleGlobal as any);
     };
-  }, [startHostForRequest]);
+  }, [requestPendingSessionPolling, startHostForRequest]);
 
   useEffect(() => {
     return () => {
       cleanupPeer();
+      stopPendingSessionPolling();
     };
-  }, [cleanupPeer]);
-
-  useEffect(() => {
-    if (isRemoteUserChat()) {
-      return;
-    }
-    let cancelled = false;
-    const seenSessionIds = new Set<string>();
-    const pollPendingSessions = async () => {
-      if (cancelled) {
-        return;
-      }
-      try {
-        const response = await fetch(
-          getApiUrl(`/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`),
-          {
-            method: 'GET',
-            headers: getRemoteUserAuthHeaders(),
-          }
-        );
-        if (response.ok) {
-          const payload = await response.json();
-          const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
-          for (const sessionRecord of sessions) {
-            const createdAt =
-              typeof sessionRecord?.createdAt === 'number' ? sessionRecord.createdAt : 0;
-            discoverySinceRef.current = Math.max(discoverySinceRef.current, createdAt);
-            const sessionKey = String(sessionRecord?.sessionId ?? '');
-            if (!sessionKey || seenSessionIds.has(sessionKey)) {
-              continue;
-            }
-            seenSessionIds.add(sessionKey);
-            const request: RemoteDesktopWebRtcRequest = {
-              streamId: String(sessionRecord?.streamId ?? ''),
-              webrtcSessionId: sessionKey,
-              chatSessionId: String(sessionRecord?.chatSessionId ?? ''),
-            };
-            if (request.streamId && request.webrtcSessionId) {
-              void startHostForRequest(request);
-            }
-          }
-        }
-      } catch (error) {
-        console.warn('[RemoteDesktopWebRtcHost] Failed polling pending sessions:', error);
-      } finally {
-        if (!cancelled) {
-          window.setTimeout(() => {
-            void pollPendingSessions();
-          }, 220);
-        }
-      }
-    };
-
-    void pollPendingSessions();
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId, startHostForRequest]);
+  }, [cleanupPeer, stopPendingSessionPolling]);
 
   return <>{children}</>;
 }

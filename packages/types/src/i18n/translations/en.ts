@@ -596,11 +596,11 @@ export const en = {
     },
     voice: {
       fillers: [
-        'One moment.',
-        'Let me check.',
-        'Give me a second.',
-        'Okay, one sec.',
-        'Checking now.',
+        'One moment...',
+        'Let me check...',
+        'Give me a second...',
+        'Okay, one sec...',
+        'Checking now...',
       ],
     },
     mobile: {

@@ -365,6 +365,24 @@ const TEXT_CHAT_SLOW_FILLER_VARIATIONS = [
   'Almost done, thanks for waiting.',
 ] as const;
 
+const normalizeTextChatFillerPhrase = (phrase: string): string => {
+  const trimmed = phrase.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (trimmed.endsWith('...')) {
+    return trimmed;
+  }
+  const withoutTerminalPunctuation = trimmed.replace(/[.!?]+$/, '').trim();
+  if (!withoutTerminalPunctuation) {
+    return '...';
+  }
+  return `${withoutTerminalPunctuation}...`;
+};
+
+const areEquivalentTextChatFillerPhrases = (left: string, right: string): boolean =>
+  normalizeTextChatFillerPhrase(left) === normalizeTextChatFillerPhrase(right);
+
 type QueuedTodoSnapshot = {
   items: SessionTodoItem[];
   pendingCount: number;
@@ -2295,7 +2313,7 @@ export function useChatDialogController({
     if (!marker) {
       return false;
     }
-    return value.trim() === marker.trim();
+    return areEquivalentTextChatFillerPhrases(value, marker);
   }, []);
 
   // Filler phrase timers for slow text responses.
@@ -2970,8 +2988,8 @@ export function useChatDialogController({
         const normalizedPrev = isSyntheticFillerOutput(prev) ? '' : prev;
         const next = updater(normalizedPrev);
         if (next !== prev && syntheticFillerTextRef.current) {
-          const marker = syntheticFillerTextRef.current.trim();
-          if (next.trim() !== marker) {
+          const marker = syntheticFillerTextRef.current;
+          if (!areEquivalentTextChatFillerPhrases(next, marker)) {
             syntheticFillerTextRef.current = null;
           }
         }
@@ -3612,12 +3630,15 @@ export function useChatDialogController({
     const configured = Array.isArray(resolvedApiAgent?.fillerPhrases)
       ? resolvedApiAgent.fillerPhrases
           .filter((value): value is string => typeof value === 'string')
-          .map(value => value.trim())
+          .map(value => normalizeTextChatFillerPhrase(value))
           .filter(value => value.length > 0)
       : [];
 
     // Always keep a robust fallback set for slow/stalled text turns.
-    return Array.from(new Set([...configured, ...TEXT_CHAT_SLOW_FILLER_VARIATIONS]));
+    const fallback = TEXT_CHAT_SLOW_FILLER_VARIATIONS.map(value =>
+      normalizeTextChatFillerPhrase(value)
+    ).filter(value => value.length > 0);
+    return Array.from(new Set([...configured, ...fallback]));
   }, [resolvedApiAgent?.fillerPhrases]);
 
   const applySnapshotsToLiveStreamStore = useCallback(
