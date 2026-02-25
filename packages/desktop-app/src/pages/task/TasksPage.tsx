@@ -909,6 +909,94 @@ const flattenSchema = (
   return flattened;
 };
 
+const isValueProvidedForSchema = (value: unknown, schema?: any): boolean => {
+  if (value === null || value === undefined) {
+    return false;
+  }
+  if (typeof value === 'string') {
+    return value.trim().length > 0;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+  if (typeof value === 'boolean') {
+    return true;
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  if (typeof value === 'object') {
+    return Object.keys(value as Record<string, unknown>).length > 0;
+  }
+  if (schema?.type === 'boolean') {
+    return typeof value === 'boolean';
+  }
+  return true;
+};
+
+const actionMatchesVariant = (variant: any, action: unknown): boolean => {
+  const actionSchema = variant?.properties?.action;
+  if (!actionSchema || !action) {
+    return true;
+  }
+  const actionText = String(action);
+  if (typeof actionSchema.const === 'string') {
+    return actionSchema.const === actionText;
+  }
+  if (Array.isArray(actionSchema.enum)) {
+    return actionSchema.enum.includes(actionText);
+  }
+  return true;
+};
+
+const resolveActionSpecificSchema = (
+  schema: any,
+  args: Record<string, any>
+): { properties?: Record<string, any>; required?: string[] } | null => {
+  if (!schema || typeof schema !== 'object') {
+    return null;
+  }
+  const variants = Array.isArray(schema.oneOf) ? schema.oneOf : null;
+  if (!variants || variants.length === 0) {
+    return schema;
+  }
+
+  const actionValue = args.action;
+  const eligibleVariants = variants.filter((variant: any) =>
+    actionMatchesVariant(variant, actionValue)
+  );
+  const candidates = eligibleVariants.length > 0 ? eligibleVariants : variants;
+
+  let bestVariant: any = candidates[0];
+  let bestScore = Number.NEGATIVE_INFINITY;
+  for (const variant of candidates) {
+    const requiredKeys = Array.isArray(variant?.required) ? variant.required : [];
+    let satisfiedRequired = 0;
+    let missingRequired = 0;
+    for (const key of requiredKeys) {
+      const provided = isValueProvidedForSchema(args[key], variant?.properties?.[key]);
+      if (provided) {
+        satisfiedRequired += 1;
+      } else {
+        missingRequired += 1;
+      }
+    }
+    const optionalMatches = Object.keys(variant?.properties ?? {}).reduce((count, key) => {
+      if (requiredKeys.includes(key)) {
+        return count;
+      }
+      return isValueProvidedForSchema(args[key], variant?.properties?.[key]) ? count + 1 : count;
+    }, 0);
+    const score = satisfiedRequired * 10 + optionalMatches - missingRequired * 20;
+    if (score > bestScore) {
+      bestScore = score;
+      bestVariant = variant;
+    }
+  }
+
+  return bestVariant ?? schema;
+};
+
 const updateNestedValue = (value: Record<string, any>, path: string, nextValue: any) => {
   const next = { ...value };
   const segments = path.split('.');
@@ -1058,7 +1146,10 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   };
 
   const inputSchema = selectedTool?.inputSchema ?? null;
-  const flattenedParams = inputSchema ? flattenSchema(inputSchema) : [];
+  const resolvedInputSchema = inputSchema
+    ? resolveActionSpecificSchema(inputSchema, selectedArgs)
+    : null;
+  const flattenedParams = resolvedInputSchema ? flattenSchema(resolvedInputSchema) : [];
   const hasOptionalParams = flattenedParams.some(param => !param.required);
   const visibleParams = showOptionalParams
     ? flattenedParams
