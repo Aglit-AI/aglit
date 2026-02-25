@@ -6,6 +6,15 @@ type TouchIdResult = {
 
 const TOUCH_ID_CHANNEL = 'app:require-touch-id';
 const WEBAUTHN_CREDENTIAL_ID_KEY = 'aglit.webauthn.platformCredentialId';
+const WINDOWS_HELLO_AVAILABILITY_TTL_MS = 5 * 60_000;
+
+let cachedCredentialId: ArrayBuffer | null | undefined;
+let cachedWindowsHelloAvailability:
+  | {
+      value: boolean;
+      expiresAt: number;
+    }
+  | undefined;
 
 const isMobileEmbedClient = (): boolean => {
   if (typeof window === 'undefined') {
@@ -80,13 +89,19 @@ const fromBase64Url = (value: string): ArrayBuffer => {
 };
 
 const getStoredCredentialId = (): ArrayBuffer | null => {
+  if (cachedCredentialId !== undefined) {
+    return cachedCredentialId;
+  }
   try {
     const stored = localStorage.getItem(WEBAUTHN_CREDENTIAL_ID_KEY);
     if (!stored) {
+      cachedCredentialId = null;
       return null;
     }
-    return fromBase64Url(stored);
+    cachedCredentialId = fromBase64Url(stored);
+    return cachedCredentialId;
   } catch {
+    cachedCredentialId = null;
     return null;
   }
 };
@@ -94,8 +109,10 @@ const getStoredCredentialId = (): ArrayBuffer | null => {
 const storeCredentialId = (rawId: ArrayBuffer) => {
   try {
     localStorage.setItem(WEBAUTHN_CREDENTIAL_ID_KEY, toBase64Url(rawId));
+    cachedCredentialId = rawId;
   } catch {
     // Ignore storage errors; we'll re-register next time.
+    cachedCredentialId = null;
   }
 };
 
@@ -117,14 +134,44 @@ const getRelyingPartyId = (): string | undefined => {
   return hostname;
 };
 
-const ensurePlatformCredential = async (): Promise<ArrayBuffer | null> => {
+const isWindowsHelloAvailable = async (): Promise<boolean> => {
+  const now = Date.now();
+  if (cachedWindowsHelloAvailability && cachedWindowsHelloAvailability.expiresAt > now) {
+    return cachedWindowsHelloAvailability.value;
+  }
+
+  try {
+    const available =
+      typeof (window as any).PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable ===
+        'function' &&
+      (await (window as any).PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
+    cachedWindowsHelloAvailability = {
+      value: Boolean(available),
+      expiresAt: now + WINDOWS_HELLO_AVAILABILITY_TTL_MS,
+    };
+    return Boolean(available);
+  } catch {
+    cachedWindowsHelloAvailability = {
+      value: false,
+      expiresAt: now + WINDOWS_HELLO_AVAILABILITY_TTL_MS,
+    };
+    return false;
+  }
+};
+
+type EnsurePlatformCredentialResult = {
+  credentialId: ArrayBuffer | null;
+  createdNow: boolean;
+};
+
+const ensurePlatformCredential = async (): Promise<EnsurePlatformCredentialResult> => {
   if (!supportsWebAuthn()) {
-    return null;
+    return { credentialId: null, createdNow: false };
   }
 
   const existing = getStoredCredentialId();
   if (existing) {
-    return existing;
+    return { credentialId: existing, createdNow: false };
   }
 
   const rpId = getRelyingPartyId();
@@ -154,14 +201,14 @@ const ensurePlatformCredential = async (): Promise<ArrayBuffer | null> => {
     })) as PublicKeyCredential | null;
 
     if (!credential) {
-      return null;
+      return { credentialId: null, createdNow: false };
     }
 
     storeCredentialId(credential.rawId);
-    return credential.rawId;
+    return { credentialId: credential.rawId, createdNow: true };
   } catch (error) {
     console.warn('[TouchId] Windows Hello registration failed:', error);
-    return null;
+    return { credentialId: null, createdNow: false };
   }
 };
 
@@ -174,19 +221,8 @@ const requireWindowsHello = async (): Promise<TouchIdResult> => {
     };
   }
 
-  try {
-    const available =
-      typeof (window as any).PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable ===
-        'function' &&
-      (await (window as any).PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable());
-    if (!available) {
-      return {
-        success: false,
-        supported: false,
-        error: 'Windows Hello is not available.',
-      };
-    }
-  } catch {
+  const available = await isWindowsHelloAvailable();
+  if (!available) {
     return {
       success: false,
       supported: false,
@@ -194,9 +230,15 @@ const requireWindowsHello = async (): Promise<TouchIdResult> => {
     };
   }
 
-  const credentialId = await ensurePlatformCredential();
+  const { credentialId, createdNow } = await ensurePlatformCredential();
   if (!credentialId) {
     return { success: false, supported: true, error: 'Windows Hello setup failed.' };
+  }
+
+  // First-run registration already required user verification. Skip an immediate second
+  // assertion challenge so the initial prompt flow feels responsive.
+  if (createdNow) {
+    return { success: true, supported: true };
   }
 
   try {
