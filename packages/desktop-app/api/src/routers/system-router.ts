@@ -24,6 +24,7 @@ import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
 import { clearPrewarmSessions } from '../services/chat/prewarm-session-service';
 import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
+import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { OAuthStorageHelper, UnifiedOAuthStorage } from '../services/core/oauth-storage-schema';
 import {
@@ -500,6 +501,7 @@ export function createSystemRouter(
     prefix: 'system',
   });
   const routeRegistry = RouteRegistry.getInstance();
+  const computerMetricsService = container.resolve(ComputerMetricsService);
 
   const router = Router();
 
@@ -1143,6 +1145,29 @@ export function createSystemRouter(
     path: '/health',
     method: 'GET',
     handler: healthHandler,
+  });
+
+  const computerMetricsHandler = async (_req: Request, res: Response) => {
+    try {
+      const metrics = computerMetricsService.getMetrics();
+      res.json({
+        success: true,
+        ...metrics,
+      });
+    } catch (error) {
+      console.error('❌ [System] Failed to collect computer metrics:', error);
+      res.status(500).json({
+        success: false,
+        error: 'Failed to collect computer metrics',
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/computer-metrics',
+    method: 'GET',
+    handler: computerMetricsHandler,
+    vmProxy: false,
   });
 
   const getCliAuthStatusHandler = createTypedHandler<'/system/cli-auth-status', 'get'>(

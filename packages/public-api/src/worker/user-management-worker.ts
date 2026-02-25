@@ -5527,6 +5527,113 @@ app.get('/me/provider-models', requireAuth, async c => {
   }
 });
 
+/**
+ * GET /me/computer-metrics
+ * Proxy request to user's desktop /api/users/me/computer-metrics endpoint
+ *
+ * Retrieves system + app usage metrics from the connected desktop app.
+ */
+app.get('/me/computer-metrics', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser');
+    const userId = authenticatedUser?.id;
+    const oauthEmail = authenticatedUser?.email;
+
+    console.log(`🔍 [Proxy] Computer metrics GET: userId=${userId}, email=${oauthEmail}`);
+
+    if (!userId || !oauthEmail) {
+      console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'Missing authentication data',
+        },
+        403
+      );
+    }
+
+    const tunnelRecord = await loadUserTunnelRecord(c, userId);
+
+    if (!tunnelRecord) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message:
+            'No remote access tunnel registered. Please enable remote access in desktop app.',
+        },
+        404
+      );
+    }
+
+    const baseHeaders = {
+      Authorization: c.req.header('Authorization') || '',
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/plain, */*',
+      'cf-access-authenticated-user-email': oauthEmail,
+      'x-cloudflare-oauth-email': oauthEmail,
+      'x-aglit-user-email': oauthEmail,
+      'x-aglit-user-id': userId,
+      'x-aglit-auth-mode': 'oauth',
+    };
+
+    const proxyResult = await proxyDesktopWithRetries(c, userId, tunnelRecord, tunnelUrl => ({
+      url: buildTunnelPath(tunnelUrl, '/api/users/me/computer-metrics', c.env),
+      init: {
+        method: 'GET',
+        headers: baseHeaders,
+      },
+    }));
+
+    if (!proxyResult.ok) {
+      if (proxyResult.reason === 'missing') {
+        return c.json(
+          {
+            error: 'Not Found',
+            message:
+              'No remote access tunnel registered. Please enable remote access in desktop app.',
+          },
+          404
+        );
+      }
+
+      if (proxyResult.reason === 'disabled') {
+        return c.json(
+          {
+            error: 'Forbidden',
+            message: 'Remote access is disabled',
+          },
+          403
+        );
+      }
+
+      console.error(
+        `❌ [Proxy] Failed to retrieve computer metrics from desktop tunnel for user ${userId}:`,
+        proxyResult.details
+      );
+
+      return c.json(
+        {
+          error: 'Service Unavailable',
+          message:
+            'Desktop tunnel is temporarily unavailable while reconnecting. Please retry shortly.',
+        },
+        502
+      );
+    }
+
+    return c.json(proxyResult.data, toStatusCode(proxyResult.status));
+  } catch (error) {
+    console.error('Computer metrics GET proxy error:', error);
+    return c.json(
+      {
+        error: 'Internal Server Error',
+        message: error instanceof Error ? error.message : 'Failed to proxy request',
+      },
+      500
+    );
+  }
+});
+
 // =============================================================================
 // PUSH NOTIFICATION DEVICE REGISTRATION (KV STORAGE)
 // =============================================================================

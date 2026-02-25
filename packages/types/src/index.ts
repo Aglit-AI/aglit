@@ -175,6 +175,9 @@ export * from './message-types';
 
 // Network types removed – prefer local definitions in consumers
 
+// Computer metrics types
+export * from './computer-metrics-types';
+
 // i18n exports (translations, language utilities)
 export * from './i18n';
 

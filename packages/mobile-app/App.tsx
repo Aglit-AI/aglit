@@ -45,9 +45,12 @@ import {
   type BuilderShortcutKey,
   type ChatModeParam,
   type ChatUIMode,
+  type ComputerMetricsSnapshot,
+  type ComputerMetricsToolResult,
   ConversationSearchResult,
   type CreateUserWithOAuthRequest,
   HOME_PAGE_COPY,
+  PROVIDER_MODELS,
   type Provider,
   type ProviderModelInfo,
   type RootAgentContextId,
@@ -75,10 +78,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Container,
+  Cpu,
   Globe,
+  HardDrive,
+  Hash,
   LogOut,
   MessageSquare,
   Search,
+  Server,
   Settings,
   Sparkles as SparklesIcon,
   User,
@@ -597,6 +604,28 @@ type RemoteSessionRecord = {
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
   return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
+};
+
+const formatMetricPercent = (value: number | null | undefined): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '--';
+
+const formatMetricBytes = (value: number | null | undefined): string => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return '--';
+  }
+  if (value === 0) {
+    return '0 B';
+  }
+
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = value;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+  const digits = size >= 100 ? 0 : size >= 10 ? 1 : 2;
+  return `${size.toFixed(digits)} ${units[unitIndex]}`;
 };
 
 const parseCompositeAgentId = (agentId: string): { agentId: string; deviceId: string | null } => {
@@ -1977,6 +2006,8 @@ export default function App(): React.JSX.Element {
   );
   const [providerSettingsLoading, setProviderSettingsLoading] = useState(false);
   const [providerSettingsError, setProviderSettingsError] = useState<string | null>(null);
+  const [computerMetrics, setComputerMetrics] = useState<ComputerMetricsSnapshot | null>(null);
+  const [computerMetricsLoading, setComputerMetricsLoading] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
@@ -2481,9 +2512,12 @@ export default function App(): React.JSX.Element {
         if (modelsData.success && modelsData.models) {
           setProviderModels(modelsData.models);
         }
+      } else {
+        setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
       }
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
+      setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
       setProviderSettingsError('Unable to load settings');
     } finally {
       setProviderSettingsLoading(false);
@@ -3058,7 +3092,9 @@ export default function App(): React.JSX.Element {
                 return headers;
               };
               const approvalUrl = appendRemoteAccessDeviceId(
-                `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(resolvedAgent.agentId)}/tools/execute`,
+                `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+                  resolvedAgent.baseAgentId
+                )}/tools/execute`,
                 resolvedAgent.deviceId
               );
               const approvalPayload = {
@@ -3610,6 +3646,40 @@ export default function App(): React.JSX.Element {
                     </View>
                   </>
                 ) : null}
+              </View>
+
+              <View style={styles.providerSettingsSection}>
+                <View style={styles.providerSettingsHeader}>
+                  <Hash size={16} color="#38bdf8" strokeWidth={2.2} />
+                  <Text style={styles.providerSettingsTitle}>Computer Metrics</Text>
+                  {computerMetricsLoading && !computerMetrics ? (
+                    <Text style={styles.providerLoadingText}>{t('common.status.loading')}</Text>
+                  ) : null}
+                </View>
+                <Text style={styles.providerMetricsSubtitle}>
+                  Total usage vs Aglit usage on your connected computer.
+                </Text>
+                <View style={styles.metricsColumn}>
+                  {computerMetricCards.map(metric => {
+                    const Icon = metric.icon;
+                    return (
+                      <View key={metric.key} style={styles.metricsCard}>
+                        <View style={styles.metricsCardHeader}>
+                          <Icon size={15} color="#7dd3fc" strokeWidth={2.2} />
+                          <Text style={styles.metricsCardTitle}>{metric.title}</Text>
+                        </View>
+                        <View style={styles.metricsRow}>
+                          <Text style={styles.metricsLabel}>Total</Text>
+                          <Text style={styles.metricsValue}>{metric.total}</Text>
+                        </View>
+                        <View style={styles.metricsRow}>
+                          <Text style={styles.metricsLabel}>Aglit</Text>
+                          <Text style={styles.metricsValueAglit}>{metric.aglit}</Text>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </View>
               </View>
 
               {SHOW_PROVIDER_SHORTCUTS ? (
@@ -4545,6 +4615,224 @@ export default function App(): React.JSX.Element {
     }
     await refreshInFlightRef.current;
   }, []);
+
+  const fetchComputerMetricsSnapshot =
+    useCallback(async (): Promise<ComputerMetricsSnapshot | null> => {
+      const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+      const toolUrl = appendRemoteAccessDeviceId(
+        `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+          resolvedAgent.baseAgentId
+        )}/tools/execute`,
+        resolvedAgent.deviceId
+      );
+      const requestPayload = {
+        params: {
+          name: 'p1_system',
+          arguments: {
+            action: 'computer_metrics',
+            x_aglit_ai_tool_reason: 'UI: Fetch mobile provider sidebar computer metrics snapshot',
+          },
+        },
+      };
+
+      const toSnapshot = (
+        result: ComputerMetricsToolResult | ComputerMetricsSnapshot | null | undefined
+      ): ComputerMetricsSnapshot | null => {
+        if (!result || typeof result !== 'object') {
+          return null;
+        }
+        if (
+          typeof (result as ComputerMetricsSnapshot).capturedAt === 'string' &&
+          typeof (result as ComputerMetricsSnapshot).system === 'object' &&
+          typeof (result as ComputerMetricsSnapshot).aglit === 'object'
+        ) {
+          const snapshot = result as ComputerMetricsSnapshot;
+          return {
+            capturedAt: snapshot.capturedAt,
+            system: snapshot.system,
+            aglit: snapshot.aglit,
+          };
+        }
+        return null;
+      };
+
+      const parseToolResponse = (payload: unknown): ComputerMetricsSnapshot | null => {
+        const record =
+          payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : null;
+        const resultRecord =
+          record?.result && typeof record.result === 'object'
+            ? (record.result as Record<string, unknown>)
+            : null;
+        const metaRecord =
+          resultRecord?._meta && typeof resultRecord._meta === 'object'
+            ? (resultRecord._meta as Record<string, unknown>)
+            : null;
+        const metaResult = metaRecord?.result as ComputerMetricsToolResult | undefined;
+        const directMeta = metaRecord as ComputerMetricsToolResult | null;
+        const directResult = resultRecord as ComputerMetricsToolResult | null;
+
+        const contentArray = Array.isArray(resultRecord?.content)
+          ? (resultRecord?.content as Array<Record<string, unknown>>)
+          : [];
+        const firstText = contentArray.find(
+          item => item && item.type === 'text' && typeof item.text === 'string'
+        ) as { text?: string } | undefined;
+        const fromText = (() => {
+          if (!firstText?.text) {
+            return null;
+          }
+          try {
+            return JSON.parse(firstText.text) as ComputerMetricsToolResult;
+          } catch {
+            return null;
+          }
+        })();
+
+        const candidates = [metaResult, directMeta, directResult, fromText];
+        for (const candidate of candidates) {
+          const snapshot = toSnapshot(
+            candidate as ComputerMetricsToolResult | ComputerMetricsSnapshot
+          );
+          if (snapshot) {
+            return snapshot;
+          }
+        }
+        return null;
+      };
+
+      const executeOnce = async (): Promise<Response> => {
+        const token = accessTokenRef.current;
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        const signedRequest = buildSignedRequest('POST', requestPayload, {
+          encrypt: true,
+        });
+        const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+        const headers = {
+          ...signedRequest.headers,
+          Authorization: signedRequest.headers.Authorization || bearerToken,
+          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
+        };
+        return fetch(toolUrl, {
+          method: 'POST',
+          headers,
+          body: signedRequest.body,
+        });
+      };
+
+      let response = await executeOnce();
+      if (response.status === 401) {
+        await refreshAccessTokenSafely();
+        response = await executeOnce();
+      }
+      let parsedToolSnapshot: ComputerMetricsSnapshot | null = null;
+      if (response.ok) {
+        const raw = await response.json();
+        const payload = decryptResponseData<unknown>(raw);
+        parsedToolSnapshot = parseToolResponse(payload);
+      } else {
+        console.warn('[computer-metrics] tool execution failed, trying fallback endpoint', {
+          status: response.status,
+        });
+      }
+      if (parsedToolSnapshot) {
+        return parsedToolSnapshot;
+      }
+
+      // Fallback path for environments where tool metadata is stripped in transit
+      // or when the remote 2FA route is unavailable.
+      const fallbackResponse = await fetchWithRetry(
+        `${API_BASE_URL}/users/me/computer-metrics`,
+        () => {
+          const token = accessTokenRef.current;
+          const bearerToken = token
+            ? token.startsWith('Bearer ')
+              ? token
+              : `Bearer ${token}`
+            : '';
+          return {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(bearerToken ? { Authorization: bearerToken } : {}),
+            },
+          };
+        },
+        {
+          attempts: 2,
+          retryDelayMs: 400,
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+      if (!fallbackResponse.ok) {
+        return null;
+      }
+      const fallbackPayload = (await fallbackResponse.json()) as {
+        success?: boolean;
+        capturedAt?: string;
+        system?: ComputerMetricsSnapshot['system'];
+        aglit?: ComputerMetricsSnapshot['aglit'];
+      };
+      if (fallbackPayload?.success !== true) {
+        return null;
+      }
+      return toSnapshot(fallbackPayload as ComputerMetricsSnapshot);
+    }, [
+      appendRemoteAccessDeviceId,
+      buildSignedRequest,
+      decryptResponseData,
+      refreshAccessTokenSafely,
+    ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!hasSession) {
+      setComputerMetrics(null);
+      setComputerMetricsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+    if (!showAccountDrawer) {
+      setComputerMetricsLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const refreshMetrics = async (initialLoad = false) => {
+      if (initialLoad) {
+        setComputerMetricsLoading(true);
+      }
+      try {
+        const nextSnapshot = await fetchComputerMetricsSnapshot();
+        if (!cancelled && nextSnapshot) {
+          setComputerMetrics(nextSnapshot);
+        }
+      } catch {
+        // Keep the last successful snapshot if a poll fails.
+      } finally {
+        if (initialLoad && !cancelled) {
+          setComputerMetricsLoading(false);
+        }
+      }
+    };
+
+    void refreshMetrics(true);
+    const interval = setInterval(() => {
+      void refreshMetrics(false);
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [activeRemoteDeviceId, fetchComputerMetricsSnapshot, hasSession, showAccountDrawer]);
 
   // State for pre-fetched HTML content (for faster loading like web app)
   const [chatHtmlContent, setChatHtmlContent] = useState<string | null>(null);
@@ -7041,13 +7329,10 @@ true;
         {
           onRetry: async (_, res) => {
             if (res?.status === 401) {
-              const refreshed = await refreshAccessTokenSafely();
-              if (!refreshed) {
-                throw new Error('Session expired');
-              }
+              await refreshAccessTokenSafely();
             }
           },
-          maxRetries: 1,
+          attempts: 1,
           retryDelayMs: 400,
         }
       );
@@ -7104,13 +7389,10 @@ true;
         {
           onRetry: async (_, res) => {
             if (res?.status === 401) {
-              const refreshed = await refreshAccessTokenSafely();
-              if (!refreshed) {
-                throw new Error('Session expired');
-              }
+              await refreshAccessTokenSafely();
             }
           },
-          maxRetries: 1,
+          attempts: 1,
           retryDelayMs: 400,
         }
       );
@@ -9580,6 +9862,45 @@ true;
     return Math.max(120, Math.min(computed, maxCardSize));
   }, [windowWidth]);
 
+  const computerMetricCards = useMemo(
+    () => [
+      {
+        key: 'cpu',
+        title: 'CPU',
+        icon: Cpu,
+        total: formatMetricPercent(computerMetrics?.system.cpuPercent),
+        aglit: formatMetricPercent(computerMetrics?.aglit.cpuPercent),
+      },
+      {
+        key: 'memory',
+        title: 'Memory',
+        icon: Server,
+        total:
+          typeof computerMetrics?.system.memoryUsedBytes === 'number' &&
+          typeof computerMetrics?.system.memoryTotalBytes === 'number'
+            ? `${formatMetricBytes(computerMetrics.system.memoryUsedBytes)} / ${formatMetricBytes(
+                computerMetrics.system.memoryTotalBytes
+              )}`
+            : '--',
+        aglit: formatMetricBytes(computerMetrics?.aglit.memoryUsedBytes),
+      },
+      {
+        key: 'disk',
+        title: 'Disk',
+        icon: HardDrive,
+        total:
+          typeof computerMetrics?.system.diskUsedBytes === 'number' &&
+          typeof computerMetrics?.system.diskTotalBytes === 'number'
+            ? `${formatMetricBytes(computerMetrics.system.diskUsedBytes)} / ${formatMetricBytes(
+                computerMetrics.system.diskTotalBytes
+              )}`
+            : '--',
+        aglit: formatMetricBytes(computerMetrics?.aglit.diskUsedBytes),
+      },
+    ],
+    [computerMetrics]
+  );
+
   const assistantPulseScale = useMemo(
     () =>
       assistantPulse.interpolate({
@@ -11977,6 +12298,13 @@ const styles = StyleSheet.create({
     marginTop: 12,
     marginBottom: 4,
   },
+  providerMetricsSubtitle: {
+    color: '#94a3b8',
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: -2,
+    marginBottom: 2,
+  },
   providerFieldLabel: {
     color: '#cbd5e1',
     fontSize: 12,
@@ -12247,6 +12575,55 @@ const styles = StyleSheet.create({
   buildButtonSurfaceDisabled: {
     backgroundColor: 'rgba(11,18,37,0.9)',
     borderColor: 'rgba(56,189,248,0.12)',
+  },
+  metricsColumn: {
+    gap: 10,
+  },
+  metricsCard: {
+    width: '100%',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(51,65,85,0.85)',
+    backgroundColor: 'rgba(2,6,23,0.8)',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    gap: 7,
+  },
+  metricsCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metricsCardTitle: {
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  metricsLabel: {
+    color: '#64748b',
+    fontSize: 11,
+  },
+  metricsValue: {
+    color: '#e2e8f0',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  metricsValueAglit: {
+    color: '#bae6fd',
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  metricsLoadingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingTop: 2,
   },
   agentsMessage: {
     flexDirection: 'row',

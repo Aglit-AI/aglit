@@ -47,6 +47,7 @@ import {
 import { AgentManagementService } from './services/agent/agent-management-service.js';
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
+import { ComputerMetricsService } from './services/core/computer-metrics-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -669,7 +670,7 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       const { providerSettings } = req.body || {};
 
       if (providerSettings && typeof providerSettings === 'object') {
-        const validProviders = ['claude', 'codex', 'gemini', 'qwen'];
+        const validProviders = ['claude', 'codex', 'gemini', 'qwen', 'ollama'];
         const { chatProvider, visionProvider } = providerSettings as Record<string, any>;
         if (
           (chatProvider !== undefined &&
@@ -718,6 +719,23 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         success: false,
         error: 'failed_to_get_models',
         message: error instanceof Error ? error.message : 'Failed to get provider models',
+      });
+    }
+  });
+
+  app.get('/api/users/me/computer-metrics', ensureAnywhereAccessEnabled, async (_req, res) => {
+    try {
+      const computerMetricsService = container.resolve(ComputerMetricsService);
+      res.json({
+        success: true,
+        ...computerMetricsService.getMetrics(),
+      });
+    } catch (error) {
+      console.error('❌ [RemoteAccess] Failed to get computer metrics:', error);
+      res.status(500).json({
+        success: false,
+        error: 'failed_to_get_computer_metrics',
+        message: error instanceof Error ? error.message : 'Failed to get computer metrics',
       });
     }
   });

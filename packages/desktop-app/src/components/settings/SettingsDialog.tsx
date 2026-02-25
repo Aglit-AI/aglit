@@ -55,6 +55,7 @@ import { getAssetPath } from '../../utils/assets';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { Dialog } from '../Dialog';
 import { UpgradePlanDialog } from '../UpgradePlanDialog';
+import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { AuthProviderButtons } from '../shared/AuthProviderButtons';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
@@ -1229,6 +1230,10 @@ export const SettingsDialog = memo(function SettingsDialog({
             {/* System Tab */}
             {settingsTab === 'system' && (
               <div className="grid grid-cols-2 gap-3">
+                <div className="col-span-2 rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <ComputerMetricsCards containerClassName="mb-0" />
+                </div>
+
                 {/* App Version & Updates */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">

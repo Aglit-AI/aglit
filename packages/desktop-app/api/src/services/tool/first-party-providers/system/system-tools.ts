@@ -11,6 +11,7 @@ import * as path from 'path';
 import {
   AppMemoryUpdate,
   CallToolResult,
+  ComputerMetricsToolResult,
   EntityMemory,
   ExtendedJSONSchema,
   GlobalMemoryOperation,
@@ -88,6 +89,7 @@ import { LiveStreamControllerService } from '../../../live-stream/live-stream-co
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
 import { AudioRecordingService } from '../../../core/audio-recording-service';
+import { ComputerMetricsService } from '../../../core/computer-metrics-service';
 import * as appMemoryService from '../../../memory/app-memory-service';
 import * as websiteMemoryService from '../../../memory/website-memory-service';
 import { ApiKeyService } from '../../../auth/api-key-service';
@@ -402,6 +404,8 @@ export class SystemToolsProvider {
     private readonly desktopAppProfileService: DesktopAppProfileService,
     @inject(WindowRecordingService)
     private readonly windowRecordingService: WindowRecordingService,
+    @inject(ComputerMetricsService)
+    private readonly computerMetricsService: ComputerMetricsService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
     @inject(SystemSettingsService) private readonly systemSettingsService: SystemSettingsService,
     @inject(delay(() => AgentLearningService))
@@ -686,6 +690,8 @@ export class SystemToolsProvider {
               context
             );
           }
+          case 'computer_metrics':
+            return this.handleComputerMetrics();
           // Convenience aliases: LLMs frequently guess these are top-level p1_system actions.
           // Route them to the desktop_session tool instead of failing with "Unknown action".
           case 'running_applications':
@@ -1094,6 +1100,27 @@ export class SystemToolsProvider {
       properties?: Record<string, unknown>;
       required?: string[];
     };
+  }
+
+  private handleComputerMetrics(): CallToolResult {
+    try {
+      const snapshot = this.computerMetricsService.getMetrics();
+      const result: ComputerMetricsToolResult = {
+        action: 'computer_metrics',
+        success: true,
+        ...snapshot,
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(result) }],
+        _meta: { result },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      return {
+        content: [{ type: 'text', text: `Failed to collect computer metrics: ${message}` }],
+        isError: true,
+      };
+    }
   }
 
   /**

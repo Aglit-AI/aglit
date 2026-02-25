@@ -82,6 +82,15 @@ function normalizeHeaderValue(value?: string | string[]): string | null {
   return trimmed ? trimmed : null;
 }
 
+function normalizeAgentId(value: string): string {
+  const trimmed = value.trim();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex === trimmed.length - 1) {
+    return trimmed;
+  }
+  return trimmed.slice(0, atIndex);
+}
+
 function extractRemoteUserEmail(req: SubdomainRequest): string | null {
   for (const header of REMOTE_USER_EMAIL_HEADERS) {
     const raw = normalizeHeaderValue(req.headers?.[header]);
@@ -309,9 +318,21 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const queryAgentId = Array.isArray(rawQueryAgentId) ? rawQueryAgentId[0] : rawQueryAgentId;
         const paramAgentId = req.params?.agentId;
         if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
-          agentId = queryAgentId.trim();
+          agentId = normalizeAgentId(queryAgentId);
+          if (
+            (req.query as Record<string, unknown> | undefined) &&
+            agentId !== queryAgentId.trim()
+          ) {
+            (req.query as Record<string, unknown>).agentId = agentId;
+          }
         } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
-          agentId = paramAgentId.trim();
+          agentId = normalizeAgentId(paramAgentId);
+          if (
+            (req.params as Record<string, unknown> | undefined) &&
+            agentId !== paramAgentId.trim()
+          ) {
+            (req.params as Record<string, unknown>).agentId = agentId;
+          }
         } else if (allowUserChatWithoutAgent) {
           agentId = null;
         } else {
@@ -331,12 +352,24 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         const queryAgentId = req.query?.agentId;
         const paramAgentId = req.params?.agentId;
         if (typeof queryAgentId === 'string' && queryAgentId.trim()) {
-          agentId = queryAgentId.trim();
+          agentId = normalizeAgentId(queryAgentId);
+          if (
+            (req.query as Record<string, unknown> | undefined) &&
+            agentId !== queryAgentId.trim()
+          ) {
+            (req.query as Record<string, unknown>).agentId = agentId;
+          }
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from query param: ${agentId}`
           );
         } else if (typeof paramAgentId === 'string' && paramAgentId.trim()) {
-          agentId = paramAgentId.trim();
+          agentId = normalizeAgentId(paramAgentId);
+          if (
+            (req.params as Record<string, unknown> | undefined) &&
+            agentId !== paramAgentId.trim()
+          ) {
+            (req.params as Record<string, unknown>).agentId = agentId;
+          }
           console.log(
             `✅ [RemoteAccessSec] [${requestId}] Using agentId from route param: ${agentId}`
           );

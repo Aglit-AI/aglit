@@ -1,0 +1,140 @@
+import { executeTool } from '@/hooks/useToolsAPI';
+
+import React from 'react';
+
+import type { ComputerMetricsToolResult } from '@aglit-ai/types';
+import { Cpu, HardDrive, Server } from 'lucide-react';
+
+const formatPercent = (value: number | null | undefined): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '--';
+
+const formatBytes = (value: number | null | undefined): string => {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return '--';
+  }
+  if (value === 0) {
+    return '0 B';
+  }
+
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let size = value;
+  let unitIndex = 0;
+  while (size >= 1024 && unitIndex < units.length - 1) {
+    size /= 1024;
+    unitIndex += 1;
+  }
+
+  const digits = size >= 100 ? 0 : size >= 10 ? 1 : 2;
+  return `${size.toFixed(digits)} ${units[unitIndex]}`;
+};
+
+type MetricCardProps = {
+  title: string;
+  totalValue: string;
+  aglitValue: string;
+  icon: React.ComponentType<{ className?: string }>;
+};
+
+const MetricCard = ({ title, totalValue, aglitValue, icon: Icon }: MetricCardProps) => (
+  <article className="min-w-[180px] flex-1 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-3">
+    <div className="flex items-center gap-2">
+      <Icon className="h-3.5 w-3.5 text-sky-300" />
+      <h3 className="text-xs font-semibold text-slate-100">{title}</h3>
+    </div>
+    <div className="mt-2 space-y-1">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="text-slate-500">Total</span>
+        <span className="font-medium text-slate-200">{totalValue}</span>
+      </div>
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <span className="text-slate-500">Aglit</span>
+        <span className="font-medium text-sky-200">{aglitValue}</span>
+      </div>
+    </div>
+  </article>
+);
+
+export function HomeComputerMetricsCard() {
+  return <ComputerMetricsCards />;
+}
+
+type ComputerMetricsCardsProps = {
+  containerClassName?: string;
+};
+
+export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMetricsCardsProps) {
+  const [metrics, setMetrics] = React.useState<ComputerMetricsToolResult | null>(null);
+
+  React.useEffect(() => {
+    let cancelled = false;
+
+    const fetchComputerMetrics = async () => {
+      try {
+        const response = await executeTool({
+          toolName: 'p1_system',
+          args: { action: 'computer_metrics' } as any,
+          x_aglit_ai_tool_reason: 'UI: Fetch home computer metrics card snapshot',
+        });
+
+        if (!cancelled && response.success && response.data) {
+          setMetrics(response.data as ComputerMetricsToolResult);
+        }
+      } catch {
+        // Ignore transient failures; card keeps the last successful snapshot.
+      }
+    };
+
+    void fetchComputerMetrics();
+    const interval = window.setInterval(() => {
+      void fetchComputerMetrics();
+    }, 5000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+    };
+  }, []);
+
+  const memoryTotal =
+    typeof metrics?.system.memoryUsedBytes === 'number' &&
+    typeof metrics?.system.memoryTotalBytes === 'number'
+      ? `${formatBytes(metrics.system.memoryUsedBytes)} / ${formatBytes(metrics.system.memoryTotalBytes)}`
+      : '--';
+
+  const diskTotal =
+    typeof metrics?.system.diskUsedBytes === 'number' &&
+    typeof metrics?.system.diskTotalBytes === 'number'
+      ? `${formatBytes(metrics.system.diskUsedBytes)} / ${formatBytes(metrics.system.diskTotalBytes)}`
+      : '--';
+
+  return (
+    <section className={containerClassName}>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-slate-50">Computer Metrics</h2>
+          <p className="text-xs text-slate-400">Live total usage vs how much Aglit is consuming.</p>
+        </div>
+      </div>
+      <div className="flex gap-3 overflow-x-auto pb-1 md:overflow-visible">
+        <MetricCard
+          title="CPU Utilization"
+          icon={Cpu}
+          totalValue={formatPercent(metrics?.system.cpuPercent)}
+          aglitValue={formatPercent(metrics?.aglit.cpuPercent)}
+        />
+        <MetricCard
+          title="Memory"
+          icon={Server}
+          totalValue={memoryTotal}
+          aglitValue={formatBytes(metrics?.aglit.memoryUsedBytes)}
+        />
+        <MetricCard
+          title="Disk Usage"
+          icon={HardDrive}
+          totalValue={diskTotal}
+          aglitValue={formatBytes(metrics?.aglit.diskUsedBytes)}
+        />
+      </div>
+    </section>
+  );
+}

@@ -26,6 +26,7 @@ import {
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ChatHistoryService } from '../services/chat/chat-history-service.js';
 import { ConversationSearchService } from '../services/chat/conversation-search-service.js';
+import { ComputerMetricsService } from '../services/core/computer-metrics-service.js';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service.js';
 import { RemoteAccessService } from '../services/remote/remote-access-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
@@ -80,8 +81,7 @@ const isUnsignedSessionAssetSafeRequest = (req: Request, isSafeMethod: boolean):
   }
   const requestPath = req.path || '';
   return (
-    requestPath.startsWith('/session-assets/') ||
-    requestPath.startsWith('/session-live-streams/')
+    requestPath.startsWith('/session-assets/') || requestPath.startsWith('/session-live-streams/')
   );
 };
 
@@ -103,6 +103,15 @@ const pickNonEmptyString = (...candidates: unknown[]): string | undefined => {
     }
   }
   return undefined;
+};
+
+const normalizeAgentIdForRouting = (rawAgentId: string): string => {
+  const trimmed = rawAgentId.trim();
+  const atIndex = trimmed.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex === trimmed.length - 1) {
+    return trimmed;
+  }
+  return trimmed.slice(0, atIndex);
 };
 
 const RECENT_PREVIEW_TEXT_LIMIT = 160;
@@ -3161,6 +3170,30 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
+  apiRouter.get(
+    '/system/computer-metrics',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'GET /system/computer-metrics',
+      async (_req: RemoteAccessRequest, res: Response) => {
+        try {
+          const metricsService = container.resolve(ComputerMetricsService);
+          res.json({
+            success: true,
+            ...metricsService.getMetrics(),
+          });
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to load computer metrics:', error);
+          res.status(500).json({
+            success: false,
+            error: 'Failed to load computer metrics',
+          });
+        }
+      }
+    )
+  );
+
   // Direct tool execution via AgentManagementService - no localhost HTTP proxy
   // This is more secure than exposing REST endpoints on localhost.
   // Support both:
@@ -3168,7 +3201,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
   // - /:agentId/tools/execute (SDK compatibility in some embedded runtimes)
   const handleDirectToolExecution = async (req: RemoteAccessRequest, res: Response) => {
     try {
-      const { agentId } = req.params ?? {};
+      const rawAgentId = typeof req.params?.agentId === 'string' ? req.params.agentId : '';
+      const agentId = normalizeAgentIdForRouting(rawAgentId);
 
       if (!agentId) {
         return res.status(400).json({
@@ -3181,8 +3215,16 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         routePath: req.path,
       });
 
+      if (agentId !== rawAgentId) {
+        req.params = {
+          ...(req.params ?? {}),
+          agentId,
+        };
+      }
+
       // Resolve AgentManagementService and execute tool directly
-      const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
+      const agentManagementSvc =
+        container.resolve<AgentManagementService>('AgentManagementService');
 
       // The executeAgentTool method reads agentId from req.params and body from req.body
       // It handles streaming responses and all tool execution logic internally
