@@ -560,6 +560,20 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       if (authSequenceSentRef.current) {
         return;
       }
+      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
+      if (reason === 'output' && slowerProvider && firstOutputAtRef.current) {
+        const elapsed = Date.now() - firstOutputAtRef.current;
+        const delayTarget = 2000;
+        if (elapsed < delayTarget) {
+          if (!authSequenceDelayTimerRef.current) {
+            authSequenceDelayTimerRef.current = setTimeout(() => {
+              authSequenceDelayTimerRef.current = null;
+              sendAuthSequence('output');
+            }, delayTarget - elapsed);
+          }
+          return;
+        }
+      }
       authSequenceSentRef.current = true;
       clearAuthSequenceTimer();
 
@@ -582,23 +596,6 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           lineBreak: isWindows ? '\\r\\n' : '\\n',
         })}`
       );
-      const slowerProvider = authState.provider === 'gemini' || authState.provider === 'claude';
-      if (
-        reason === 'output' &&
-        slowerProvider &&
-        firstOutputAtRef.current &&
-        !authSequenceDelayTimerRef.current
-      ) {
-        const elapsed = Date.now() - firstOutputAtRef.current;
-        const delayTarget = 2000;
-        if (elapsed < delayTarget) {
-          authSequenceDelayTimerRef.current = setTimeout(() => {
-            authSequenceDelayTimerRef.current = null;
-            sendAuthSequence('output');
-          }, delayTarget - elapsed);
-          return;
-        }
-      }
 
       const baseDelay = reason === 'output' ? 200 : slowerProvider ? 1200 : 700;
       const stepDelay =
