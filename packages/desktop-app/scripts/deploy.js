@@ -1710,6 +1710,9 @@ async function packageInstallers({ noSign = false, version = '' } = {}) {
   }
   if (platform === 'darwin') {
     validateMacReleaseArtifacts(releaseDir, version);
+    if (!noSign) {
+      verifyMacCodeSigning(releaseDir);
+    }
   }
 
   success('Installers packaged successfully');
@@ -1949,6 +1952,47 @@ function validateMacReleaseArtifacts(releaseDir, version) {
       error(`Missing macOS updater artifact: ${filePath}`);
       process.exit(1);
     }
+  }
+}
+
+function verifyMacCodeSigning(releaseDir) {
+  const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  const appPath = path.join(releaseDir, `mac-${arch}`, 'Aglit AI.app');
+  if (!fs.existsSync(appPath)) {
+    error(`Mac app bundle not found for signature verification: ${appPath}`);
+    process.exit(1);
+  }
+
+  const args = ['--display', '--verbose=5', appPath];
+  const result = spawnSync('codesign', args, {
+    encoding: 'utf8',
+    cwd: process.cwd(),
+    env: process.env,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+
+  const output = `${result.stdout || ''}${result.stderr || ''}`;
+  if (result.status !== 0) {
+    error('Failed to run codesign verification on packaged app.');
+    if (output) {
+      log(output.trim());
+    }
+    process.exit(1);
+  }
+
+  if (/Signature=adhoc/i.test(output)) {
+    error('Packaged mac app is ad-hoc signed. This build must be rejected.');
+    process.exit(1);
+  }
+
+  if (/TeamIdentifier=not set/.test(output)) {
+    error('Packaged mac app has no TeamIdentifier. This build must be rejected.');
+    process.exit(1);
+  }
+
+  if (!/TeamIdentifier=/.test(output)) {
+    error('Packaged mac app is missing signature metadata. This build must be rejected.');
+    process.exit(1);
   }
 }
 
