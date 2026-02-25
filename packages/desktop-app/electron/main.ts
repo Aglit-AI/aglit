@@ -763,6 +763,12 @@ const cleanupStaleStartupListeners = async (): Promise<void> => {
   if (process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP === '1') {
     return;
   }
+  if (shouldUseStartupPortIsolation()) {
+    console.log(
+      'ℹ️ [Startup] Skipping stale listener cleanup because multi-instance/canary port isolation is enabled.'
+    );
+    return;
+  }
 
   const ports = [
     parsePortFromEnv('SERVER_PORT', DEFAULT_SERVER_PORT),
@@ -2254,6 +2260,7 @@ let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
 let stopAllSessionsInFlight = false;
 let quitForUpdateInProgress = false;
+let gracefulQuitRequestedFromSignal = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
 const MAX_TRAY_SESSION_MENU_ITEMS = 6;
 const TRAY_VISIBLE_AGENT_CACHE_TTL_MS = 30000;
@@ -3056,7 +3063,43 @@ global.createBrowserViewFromTool = async function(url: string, userProfilePath?:
 // Detect if we're running as MCP server for Claude Desktop
 // When Claude Desktop runs this, it expects stdio MCP only, no Express server
 const isElectronContext = !!app; // Electron app object is available
-const allowMultipleInstances = parseBoolEnv(process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES, false);
+const runtimeChannelForSingleInstance = (process.env.AGLIT_RUNTIME_CHANNEL || '')
+  .trim()
+  .toLowerCase();
+const allowMultipleInstancesDefault =
+  runtimeChannelForSingleInstance === 'canary' ||
+  (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
+const allowMultipleInstances = parseBoolEnv(
+  process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES,
+  allowMultipleInstancesDefault
+);
+const shouldUseStartupPortIsolation = (): boolean =>
+  allowMultipleInstances ||
+  runtimeChannelForSingleInstance === 'canary' ||
+  (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase().includes('canary');
+
+const applyStartupPortIsolationDefaults = (): void => {
+  if (!shouldUseStartupPortIsolation()) {
+    return;
+  }
+  if (!(process.env.SERVER_PORT || '').trim()) {
+    process.env.SERVER_PORT = '49217';
+  }
+  if (!(process.env.REMOTE_ACCESS_SERVER_PORT || '').trim()) {
+    process.env.REMOTE_ACCESS_SERVER_PORT = '49218';
+  }
+  if (!(process.env.REMOTE_CHAT_PORT || '').trim()) {
+    process.env.REMOTE_CHAT_PORT = '49219';
+  }
+  if (!(process.env.REMOTE_WEBHOOK_PORT || '').trim()) {
+    process.env.REMOTE_WEBHOOK_PORT = '49220';
+  }
+  if (!(process.env.ELECTRON_BRIDGE_PORT || '').trim()) {
+    process.env.ELECTRON_BRIDGE_PORT = '49221';
+  }
+};
+applyStartupPortIsolationDefaults();
+
 const shouldEnforceSingleInstance =
   isElectronContext && !!app && app.isPackaged && !isDevModeEarly() && !allowMultipleInstances;
 const hasSingleInstanceLock = shouldEnforceSingleInstance ? app.requestSingleInstanceLock() : true;
@@ -4800,13 +4843,13 @@ async function initializeServices() {
       let port = Number.parseInt(process.env.SERVER_PORT || `${DEFAULT_SERVER_PORT}`, 10);
       const host = process.env.SERVER_HOST || '127.0.0.1'; // Default to loopback; override via SERVER_HOST if needed
 
-      if (isDev) {
+      if (isDev || shouldUseStartupPortIsolation()) {
         const explicitPort = process.env.SERVER_PORT;
         if (!explicitPort || Number.parseInt(explicitPort, 10) === DEFAULT_SERVER_PORT) {
           const availablePort = await findAvailablePort(port, host);
           if (availablePort !== port) {
             console.warn(
-              `⚠️ [DevServer] Port ${port} is in use. Automatically switching to ${availablePort}.`
+              `⚠️ [Server] Port ${port} is in use. Automatically switching to ${availablePort}.`
             );
             port = availablePort;
             process.env.SERVER_PORT = String(port);
@@ -6656,6 +6699,40 @@ if (shouldStartElectronApp) {
             host: '127.0.0.1',
             mainWindow,
             autoUpdaterService,
+            openChatSession: async ({
+              sessionId,
+              agentId,
+              mode,
+              skipIntroPhrase,
+              hideLiveStreams,
+              focus,
+            }: {
+              sessionId: string;
+              agentId?: string;
+              mode?: 'text' | 'voice';
+              skipIntroPhrase?: boolean;
+              hideLiveStreams?: boolean;
+              focus?: boolean;
+            }) => {
+              const params = new URLSearchParams();
+              if (agentId && agentId.trim()) {
+                params.set('agentId', agentId.trim());
+              }
+              params.set('mode', mode === 'text' ? 'text' : 'voice');
+              if (skipIntroPhrase) {
+                params.set('skipIntroPhrase', '1');
+              }
+              // Default to hiding stream previews for chat deep links unless explicitly disabled.
+              params.set('hideLiveStreams', hideLiveStreams === false ? '0' : '1');
+              if (focus === false) {
+                params.set('focus', '0');
+              }
+              const query = params.toString();
+              const deepLinkUrl = `${APP_SCHEME}://chats/${encodeURIComponent(sessionId)}${
+                query ? `?${query}` : ''
+              }`;
+              await handleDeepLink(deepLinkUrl);
+            },
           });
           console.log(
             `✅ Electron bridge server running on port ${electronBridgeServer?.port ?? 'unknown'}`
@@ -6829,9 +6906,14 @@ async function handleDeepLink(url: string): Promise<void> {
       const skipIntroPhrase =
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === '1' ||
         parsed.searchParams.get('skipIntroPhrase')?.trim().toLowerCase() === 'true';
+      const hideLiveStreamsParam = parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase();
       const hideLiveStreams =
-        parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === '1' ||
-        parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === 'true';
+        typeof hideLiveStreamsParam === 'string' && hideLiveStreamsParam.length > 0
+          ? hideLiveStreamsParam === '1' ||
+            hideLiveStreamsParam === 'true' ||
+            hideLiveStreamsParam === 'yes' ||
+            hideLiveStreamsParam === 'on'
+          : true;
       if (!sessionId) {
         console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
         return;
@@ -7063,6 +7145,32 @@ if (shouldStartElectronApp) {
     (app as any).isInstallingUpdate = true;
   });
 
+  const requestGracefulQuitFromSignal = (signal: NodeJS.Signals): void => {
+    if (gracefulQuitRequestedFromSignal) {
+      return;
+    }
+    gracefulQuitRequestedFromSignal = true;
+    console.warn(`🛑 [DesktopApp] Received ${signal}; requesting graceful app quit`);
+    try {
+      (app as any).isQuitting = true;
+      if (typeof app?.quit === 'function') {
+        app.quit();
+      } else if (typeof app?.exit === 'function') {
+        app.exit(0);
+      }
+    } catch (error) {
+      console.warn(`⚠️ [DesktopApp] Graceful quit request failed after ${signal}:`, error);
+      try {
+        app?.exit?.(0);
+      } catch {
+        // Ignore process-exit fallback errors.
+      }
+    }
+  };
+
+  process.on('SIGTERM', () => requestGracefulQuitFromSignal('SIGTERM'));
+  process.on('SIGINT', () => requestGracefulQuitFromSignal('SIGINT'));
+
   app.on('before-quit', async () => {
     // Mark app as quitting so window close handler doesn't prevent quit
     (app as any).isQuitting = true;
@@ -7090,6 +7198,33 @@ if (shouldStartElectronApp) {
         expressApp = null;
       }
 
+      const hasWindowRecordingService =
+        container.isRegistered('WindowRecordingService') ||
+        container.isRegistered(WindowRecordingService);
+      if (hasWindowRecordingService) {
+        try {
+          const windowRecordingService = container.isRegistered('WindowRecordingService')
+            ? container.resolve<WindowRecordingService>('WindowRecordingService')
+            : container.resolve(WindowRecordingService);
+          if (typeof windowRecordingService.shutdown === 'function') {
+            const shutdownPromise = windowRecordingService.shutdown();
+            if (isUpdaterQuit || isInstallingUpdate) {
+              await Promise.race([
+                shutdownPromise,
+                new Promise(resolve => {
+                  const timeout = setTimeout(resolve, 1500);
+                  timeout.unref?.();
+                }),
+              ]);
+            } else {
+              await shutdownPromise;
+            }
+          }
+        } catch (error) {
+          console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
+        }
+      }
+
       // Kill all active provider invocations (gemini, codex, claude, etc.)
       try {
         killAllProviderInvocations(isUpdaterQuit ? 'SIGKILL' : 'SIGTERM');
@@ -7107,22 +7242,6 @@ if (shouldStartElectronApp) {
         await killOrphanChildProcesses();
       } catch (error) {
         console.warn('⚠️ [DesktopApp] Failed to kill orphan child processes:', error);
-      }
-
-      const hasWindowRecordingService =
-        container.isRegistered('WindowRecordingService') ||
-        container.isRegistered(WindowRecordingService);
-      if (hasWindowRecordingService) {
-        try {
-          const windowRecordingService = container.isRegistered('WindowRecordingService')
-            ? container.resolve<WindowRecordingService>('WindowRecordingService')
-            : container.resolve(WindowRecordingService);
-          if (typeof windowRecordingService.shutdown === 'function') {
-            await windowRecordingService.shutdown();
-          }
-        } catch (error) {
-          console.warn('⚠️ [DesktopApp] Failed to shutdown WindowRecordingService:', error);
-        }
       }
     } catch (error) {
       // Ignore cleanup errors on exit

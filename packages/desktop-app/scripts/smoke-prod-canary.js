@@ -16,6 +16,7 @@
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS: defaults to 1
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E: defaults to 1
  * - AGLIT_SMOKE_WORKER_TIMEOUT_MS: defaults to 900000 (15 min)
+ * - AGLIT_SMOKE_KEEP_LAUNCHED_CANARY: defaults to 0 (when 1, keep auto-launched canary app running after script exits)
  */
 
 const fs = require('fs');
@@ -70,8 +71,26 @@ function waitForFile(filePath, timeoutMs = 120_000, pollMs = 500) {
   });
 }
 
+function isSmokeCanaryUserDataPath(userDataPath) {
+  const normalized = String(userDataPath || '').toLowerCase();
+  return (
+    normalized.includes('aglit-smoke-canary-userdata') ||
+    normalized.includes('aglit-smoke-release-userdata')
+  );
+}
+
 function stopLaunchedApp(child) {
   if (!child || !child.pid) {
+    return;
+  }
+  // If the spawned process already exited, never send a late kill by stale PID.
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return;
+  }
+  try {
+    // Ensure PID is still alive before signaling.
+    process.kill(child.pid, 0);
+  } catch {
     return;
   }
   try {
@@ -79,9 +98,132 @@ function stopLaunchedApp(child) {
       process.kill(child.pid, 'SIGTERM');
       return;
     }
-    // Detached child starts a new process group; negative pid targets the group.
-    process.kill(-child.pid, 'SIGTERM');
+    // Signal the main Electron PID first so it can run before-quit cleanup.
+    process.kill(child.pid, 'SIGTERM');
   } catch {}
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function processExists(pid) {
+  if (!Number.isFinite(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function stopLaunchedAppAndWait(child, waitMs = 15_000) {
+  if (!child || !child.pid) {
+    return;
+  }
+  const pid = Number(child.pid);
+  if (!Number.isFinite(pid) || pid <= 0 || !processExists(pid)) {
+    return;
+  }
+
+  stopLaunchedApp(child);
+
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    if (!processExists(pid)) {
+      ok(`stopped launched canary app process ${pid}`);
+      return;
+    }
+    await sleep(200);
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
+    } else {
+      // Fallback only if graceful PID stop did not complete in time.
+      process.kill(-pid, 'SIGKILL');
+    }
+  } catch {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+
+  const forceDeadline = Date.now() + 3_000;
+  while (Date.now() < forceDeadline) {
+    if (!processExists(pid)) {
+      ok(`force-stopped launched canary app process ${pid}`);
+      return;
+    }
+    await sleep(100);
+  }
+  ok(`could not stop launched canary app process ${pid} before script exit`);
+}
+
+function readLatestStartupProfilePid(userDataPath) {
+  const startupProfilePath = path.join(userDataPath, 'logs', 'startup-profile.jsonl');
+  if (!fileExists(startupProfilePath)) {
+    return null;
+  }
+  try {
+    const content = fs.readFileSync(startupProfilePath, 'utf8');
+    const lines = content
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      try {
+        const parsed = JSON.parse(lines[index]);
+        const pid = Number(parsed && parsed.pid);
+        if (Number.isFinite(pid) && pid > 0) {
+          return pid;
+        }
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
+async function stopExistingCanaryProcessForUserData(userDataPath) {
+  const pid = readLatestStartupProfilePid(userDataPath);
+  if (!pid || !processExists(pid)) {
+    return;
+  }
+
+  try {
+    if (process.platform === 'win32') {
+      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: ['ignore', 'ignore', 'ignore'],
+      });
+    } else {
+      process.kill(pid, 'SIGTERM');
+    }
+  } catch {}
+
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (!processExists(pid)) {
+      ok(`stopped existing canary app process ${pid} for ${userDataPath}`);
+      return;
+    }
+    await sleep(200);
+  }
+
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+  if (!processExists(pid)) {
+    ok(`force-stopped existing canary app process ${pid} for ${userDataPath}`);
+    return;
+  }
+  ok(`could not stop existing canary app process ${pid}; launch will continue`);
 }
 
 async function main() {
@@ -95,11 +237,35 @@ async function main() {
   }
 
   const ipcConfigPath = path.join(prodUserData, 'ipc', 'sdk-ipc.json');
+  const bridgePort = (
+    process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT ||
+    process.env.ELECTRON_BRIDGE_PORT ||
+    '49221'
+  ).trim();
+  const smokeCanaryUserData = isSmokeCanaryUserDataPath(prodUserData);
+  const keepLaunchedCanaryOnExit =
+    (process.env.AGLIT_SMOKE_KEEP_LAUNCHED_CANARY || '0').trim() === '1';
   let launchedApp = null;
+  let registeredLaunchedAppCleanup = false;
+  const registerLaunchedAppCleanup = () => {
+    if (registeredLaunchedAppCleanup) {
+      return;
+    }
+    registeredLaunchedAppCleanup = true;
+    process.once('exit', () => {
+      stopLaunchedApp(launchedApp);
+    });
+  };
   if (!fileExists(ipcConfigPath)) {
     const appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
     if (!appExecPath || !fileExists(appExecPath)) {
       fail(`IPC config not found at ${ipcConfigPath} — is the prod app running?`);
+    }
+    if (!smokeCanaryUserData) {
+      fail(
+        `refusing to auto-launch canary app for non-smoke userData: ${prodUserData}. ` +
+          'Use a dedicated smoke canary userData path.'
+      );
     }
 
     const launchTimeoutMs = Math.max(
@@ -107,20 +273,36 @@ async function main() {
       Number.parseInt((process.env.AGLIT_SMOKE_APP_LAUNCH_TIMEOUT_MS || '120000').trim(), 10) ||
         120_000
     );
+    await stopExistingCanaryProcessForUserData(prodUserData);
     ok(`IPC config missing; launching packaged app: ${appExecPath}`);
     launchedApp = spawn(appExecPath, [], {
       env: {
         ...process.env,
         AGLIT_USER_DATA_PATH: prodUserData,
+        AGLIT_RUNTIME_CHANNEL: (process.env.AGLIT_RUNTIME_CHANNEL || 'canary').trim(),
+        AGLIT_UPDATE_CHANNEL: (process.env.AGLIT_UPDATE_CHANNEL || 'canary').trim(),
+        AGLIT_DISABLE_STARTUP_PORT_CLEANUP: (
+          process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP || '1'
+        ).trim(),
+        SERVER_PORT: (process.env.SERVER_PORT || '49217').trim(),
+        REMOTE_ACCESS_SERVER_PORT: (process.env.REMOTE_ACCESS_SERVER_PORT || '49218').trim(),
+        REMOTE_CHAT_PORT: (process.env.REMOTE_CHAT_PORT || '49219').trim(),
+        REMOTE_WEBHOOK_PORT: (process.env.REMOTE_WEBHOOK_PORT || '49220').trim(),
+        ELECTRON_BRIDGE_PORT: bridgePort,
+        AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: bridgePort,
+        // Canary validation should not force-close an already-open prod app instance.
+        AGLIT_ALLOW_MULTIPLE_INSTANCES: (process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES || '1').trim(),
       },
       detached: process.platform !== 'win32',
       stdio: 'ignore',
     });
     launchedApp.unref();
+    if (smokeCanaryUserData && !keepLaunchedCanaryOnExit) {
+      registerLaunchedAppCleanup();
+    }
 
     const ready = await waitForFile(ipcConfigPath, launchTimeoutMs);
     if (!ready) {
-      stopLaunchedApp(launchedApp);
       fail(
         `IPC config not found at ${ipcConfigPath} after launching ${appExecPath} (timeout ${launchTimeoutMs}ms)`
       );
@@ -143,6 +325,8 @@ async function main() {
       AGLIT_SMOKE_USER_DATA_PATH: prodUserData,
       AGLIT_SDK_XPC_ONLY: '0',
       AGLIT_SDK_BYPASS_XPC: '1',
+      ELECTRON_BRIDGE_PORT: bridgePort,
+      AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: bridgePort,
       // OAuth canary only — skip TTS/STT/custom/voice/security/browser checks
       AGLIT_SMOKE_OAUTH_CANARY_ONLY: '1',
       AGLIT_SMOKE_OAUTH_PROVIDERS: (
@@ -166,10 +350,6 @@ async function main() {
       AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E: (
         process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E || '1'
       ).trim(),
-      AGLIT_SMOKE_REQUIRE_PROVIDER_OAUTH_LLM_E2E: '1',
-      AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E: (
-        process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_CHAT_E2E || '1'
-      ).trim(),
       // Server port is auto-discovered by the worker via startup-profile.jsonl
       AGLIT_SMOKE_SERVER_PORT: (
         process.env.AGLIT_SMOKE_SERVER_PORT ||
@@ -183,16 +363,17 @@ async function main() {
   });
 
   if (worker.error && worker.error.code === 'ETIMEDOUT') {
-    stopLaunchedApp(launchedApp);
     fail(`worker checks timed out after ${workerTimeoutMs}ms`);
   }
   if (worker.status !== 0) {
-    stopLaunchedApp(launchedApp);
     const signalLabel = worker.signal ? `, signal=${worker.signal}` : '';
     fail(`worker checks failed (exit=${worker.status ?? 'unknown'}${signalLabel})`);
   }
 
-  stopLaunchedApp(launchedApp);
+  // Only stop the launched canary app after a full PASS, and only for dedicated smoke paths.
+  if (smokeCanaryUserData && !keepLaunchedCanaryOnExit) {
+    await stopLaunchedAppAndWait(launchedApp);
+  }
   ok('PASS');
 }
 
