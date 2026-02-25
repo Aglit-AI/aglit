@@ -914,40 +914,6 @@ export function createSystemRouter(
       }
     }
 
-    // Legacy fallback: ~/.gemini
-    const legacyDir = path.join(os.homedir(), '.gemini');
-    const legacyOauthPath = path.join(legacyDir, 'oauth_creds.json');
-    if (fs.existsSync(legacyOauthPath)) {
-      try {
-        const raw = fs.readFileSync(legacyOauthPath, 'utf8');
-        const parsed = raw ? JSON.parse(raw) : null;
-        const tokenLike =
-          (parsed as any)?.refresh_token ||
-          (parsed as any)?.access_token ||
-          (parsed as any)?.token ||
-          (parsed as any)?.id_token;
-        if (tokenLike) {
-          fs.mkdirSync(geminiConfigDir, { recursive: true });
-          fs.copyFileSync(legacyOauthPath, oauthPath);
-          const legacyAccounts = path.join(legacyDir, 'google_accounts.json');
-          const nextAccounts = path.join(geminiConfigDir, 'google_accounts.json');
-          if (fs.existsSync(legacyAccounts) && !fs.existsSync(nextAccounts)) {
-            fs.copyFileSync(legacyAccounts, nextAccounts);
-          }
-          const legacySettings = path.join(legacyDir, 'settings.json');
-          const nextSettings = path.join(geminiConfigDir, 'settings.json');
-          if (fs.existsSync(legacySettings) && !fs.existsSync(nextSettings)) {
-            fs.copyFileSync(legacySettings, nextSettings);
-          }
-          ensureGeminiSettings(geminiConfigDir);
-          evidencePaths.push(`oauth_creds.json in ${geminiConfigDir} (migrated)`);
-          return { hasCredentials: true, evidencePaths };
-        }
-      } catch (error) {
-        console.warn('⚠️ [System] Failed to migrate Gemini credentials:', error);
-      }
-    }
-
     return { hasCredentials: false, evidencePaths };
   };
 

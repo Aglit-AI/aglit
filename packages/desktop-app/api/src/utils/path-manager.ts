@@ -268,14 +268,11 @@ export class PathManager {
 
   /**
    * Get the Gemini CLI config directory used by the app.
-   * On macOS, keep legacy ~/.gemini for compatibility with existing Gemini logins.
-   * On other platforms, keep config under userData/.gemini to match Gemini CLI defaults.
+   * Always keep config under userData/.gemini so desktop runtime behavior
+   * is consistent across macOS/Windows/Linux and does not depend on ~/.gemini.
    */
   static getGeminiConfigDir(): string {
-    const configDir =
-      process.platform === 'darwin'
-        ? path.join(os.homedir(), '.gemini')
-        : path.join(this.getUserDataPath(), '.gemini');
+    const configDir = path.join(this.getUserDataPath(), '.gemini');
     try {
       if (!fs.existsSync(configDir)) {
         fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });

@@ -660,8 +660,11 @@ async function main() {
     AGLIT_DISABLE_GOOGLE_ANALYTICS: '1',
     // Canary should never emit Cloudflare Web Analytics traffic.
     AGLIT_DISABLE_CLOUDFLARE_ANALYTICS: '1',
-    // Prevent single-instance enforcement from killing this smoke run if a user has the app open.
-    AGLIT_ALLOW_MULTIPLE_INSTANCES: '1',
+    // Keep smoke deterministic by default: deep-link OAuth callbacks must route
+    // into the existing instance instead of spawning competing app servers.
+    // Set AGLIT_SMOKE_ALLOW_MULTIPLE_INSTANCES=1 only when explicitly needed.
+    AGLIT_ALLOW_MULTIPLE_INSTANCES:
+      (process.env.AGLIT_SMOKE_ALLOW_MULTIPLE_INSTANCES || '').trim() === '1' ? '1' : '0',
     // Never kill other running instances during smoke startup (including the user's production app).
     AGLIT_DISABLE_STARTUP_PORT_CLEANUP: '1',
     // Avoid binding remote-access ports during smoke tests.

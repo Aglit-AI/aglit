@@ -1359,9 +1359,7 @@ export class GeminiAdapter implements ProviderAdapter {
       const current = settings.general?.previewFeatures;
       const hasPreview = current === true;
       const authSelected = settings?.security?.auth?.selectedType;
-      const hasOauthArtifacts = this.hasOauthArtifacts(configDir);
-      const shouldSetAuth = !authSelected && hasOauthArtifacts;
-      const shouldClearStaleAuth = authSelected === 'oauth-personal' && !hasOauthArtifacts;
+      const shouldSetAuth = authSelected !== 'oauth-personal';
       let settingsUpdated = false;
 
       if (!hasPreview) {
@@ -1380,10 +1378,6 @@ export class GeminiAdapter implements ProviderAdapter {
             selectedType: 'oauth-personal',
           },
         };
-        settingsUpdated = true;
-      }
-
-      if (shouldClearStaleAuth && this.clearOauthSelectedType(settings)) {
         settingsUpdated = true;
       }
 
@@ -1472,9 +1466,7 @@ export class GeminiAdapter implements ProviderAdapter {
         settings = JSON.parse(fs.readFileSync(hostSettingsPath, 'utf8'));
       }
       let changed = false;
-      const hostHasOauthArtifacts = this.hasOauthArtifacts(hostConfigDir);
-      const selectedType = settings?.security?.auth?.selectedType;
-      if (!selectedType && hostHasOauthArtifacts) {
+      if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
         settings.security = {
           ...(settings.security ?? {}),
           auth: {
@@ -1483,8 +1475,6 @@ export class GeminiAdapter implements ProviderAdapter {
           },
         };
         changed = true;
-      } else if (selectedType === 'oauth-personal' && !hostHasOauthArtifacts) {
-        changed = this.clearOauthSelectedType(settings) || changed;
       }
 
       // Keep runtime deterministic: never let Gemini self-update inside bundled app sessions.
@@ -1511,43 +1501,6 @@ export class GeminiAdapter implements ProviderAdapter {
     }
 
     return env;
-  }
-
-  private hasOauthArtifacts(configDir: string): boolean {
-    const oauthFiles = ['oauth_creds.json', 'google_accounts.json'];
-    return oauthFiles.some(fileName => fs.existsSync(path.join(configDir, fileName)));
-  }
-
-  private clearOauthSelectedType(settings: Record<string, any>): boolean {
-    if (settings?.security?.auth?.selectedType !== 'oauth-personal') {
-      return false;
-    }
-
-    const nextAuth =
-      settings.security?.auth && typeof settings.security.auth === 'object'
-        ? { ...settings.security.auth }
-        : {};
-    delete nextAuth.selectedType;
-
-    if (Object.keys(nextAuth).length > 0) {
-      settings.security = {
-        ...(settings.security ?? {}),
-        auth: nextAuth,
-      };
-      return true;
-    }
-
-    const nextSecurity =
-      settings.security && typeof settings.security === 'object' ? { ...settings.security } : null;
-    if (nextSecurity) {
-      delete nextSecurity.auth;
-      if (Object.keys(nextSecurity).length > 0) {
-        settings.security = nextSecurity;
-      } else {
-        delete settings.security;
-      }
-    }
-    return true;
   }
 
   prepareSession(
