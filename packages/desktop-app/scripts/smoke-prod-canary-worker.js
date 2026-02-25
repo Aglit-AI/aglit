@@ -5189,8 +5189,16 @@ async function openWindowedChatSession({ agentId, sessionId }) {
       openArgs = [url];
     }
   } else if (process.platform === 'win32') {
-    openCmd = 'cmd';
-    openArgs = ['/c', 'start', '', url];
+    openCmd = 'powershell.exe';
+    const escapedUrl = url.replace(/'/g, "''");
+    openArgs = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-Command',
+      `Start-Process '${escapedUrl}'`,
+    ];
   } else {
     openCmd = 'xdg-open';
     openArgs = [url];
