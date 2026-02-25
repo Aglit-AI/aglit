@@ -14,7 +14,7 @@
  */
 
 const DEFAULT_HOST = process.env.ELECTRON_BRIDGE_HOST || '127.0.0.1';
-const DEFAULT_PORT = Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '49221', 10);
+const DEFAULT_PORT = Number.parseInt(process.env.ELECTRON_BRIDGE_PORT || '49121', 10);
 
 function parseArgs(argv) {
   const args = {};

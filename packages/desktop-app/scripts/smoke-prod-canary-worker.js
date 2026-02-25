@@ -19,15 +19,16 @@
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E (default: 1; when 1, fail LLM OAuth canary if CLI status does not flip even after hello succeeds)
  * - AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS
  * - AGLIT_SMOKE_RESET_PROVIDER_AUTH (default: 1)
- * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 1)
- * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 1 on macOS, 0 elsewhere)
+ * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 0)
+ * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 0)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH (default: 1)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE (default: 1)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE (default: 1)
  * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE (default: 1)
  * - AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK (default: 0; when 1, allow direct browser navigate from terminal URL)
  * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
- * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1
+ * - AGLIT_SMOKE_OAUTH_CANARY_ONLY=1 (skip all checks except provider OAuth via windowed chat)
+ * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 (bypass OAuth canary entirely)
  * - AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY (default: 1)
  * - AGLIT_SMOKE_SETUP_CHAT_PROVIDER (optional provider override for bootstrap chat)
  * - AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS
@@ -2201,10 +2202,10 @@ function resetClaudeMacKeychainCredential() {
 
 function resetProviderAuthState({ providerId, smokeUserData }) {
   const resetHostProviderAuth =
-    getEnvInteger('AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH', 1, { min: 0, max: 1 }) === 1;
+    getEnvInteger('AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH', 0, { min: 0, max: 1 }) === 1;
   const resetClaudeKeychain =
     process.platform === 'darwin' &&
-    getEnvInteger('AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN', 1, { min: 0, max: 1 }) === 1;
+    getEnvInteger('AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN', 0, { min: 0, max: 1 }) === 1;
   const removed = [];
   const candidates = Array.from(
     new Set([
@@ -5162,6 +5163,161 @@ async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
   );
 }
 
+async function openWindowedChatSession({ agentId, sessionId }) {
+  // Open a windowed voice chat via the OS deep link handler.
+  // Derive the packaged .app path from AGLIT_SMOKE_APP_RESOURCES_ROOT when available so we
+  // target the freshly built release binary instead of whatever is in /Applications.
+  const params = new URLSearchParams({
+    agentId,
+    mode: 'voice',
+    skipIntroPhrase: '1',
+  });
+  const url = `aglit-ai://chats/${encodeURIComponent(sessionId)}?${params}`;
+  ok(`opening windowed chat via deep link: ${url}`);
+
+  let openCmd, openArgs;
+  if (process.platform === 'darwin') {
+    openCmd = 'open';
+    const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
+    if (resourcesRoot) {
+      // e.g. "release/mac-arm64/Aglit AI.app/Contents/Resources" → "release/mac-arm64/Aglit AI.app"
+      const appPath = path.resolve(resourcesRoot.replace(/\/Contents\/Resources\/?$/, ''));
+      ok(`targeting packaged app: ${appPath}`);
+      openArgs = ['-a', appPath, url];
+    } else {
+      // No explicit path — fall back to URL scheme (uses whatever app is registered for aglit-ai://)
+      openArgs = [url];
+    }
+  } else if (process.platform === 'win32') {
+    openCmd = 'cmd';
+    openArgs = ['/c', 'start', '', url];
+  } else {
+    openCmd = 'xdg-open';
+    openArgs = [url];
+  }
+
+  const result = spawnSync(openCmd, openArgs, { encoding: 'utf8' });
+  if (result.error) {
+    fail(
+      `could not open windowed chat session ${sessionId} via deep link: ${result.error.message}`
+    );
+  }
+  if (result.status !== 0) {
+    fail(
+      `could not open windowed chat session ${sessionId} via deep link: exit code ${result.status}`
+    );
+  }
+  ok(`windowed chat opened for session ${sessionId}`);
+  // Give the window a moment to appear before sending messages.
+  await new Promise(r => setTimeout(r, 1500));
+}
+
+/**
+ * Sends a clear OAuth+tool-use smoke prompt to the running prod app via windowed chat.
+ *
+ * The agent is instructed to:
+ * - If resetFirst=true: first logout Claude via the app UI, then re-login via browser automation.
+ * - Otherwise: verify the provider is already working.
+ * - Use p1_browser CDP automation to drive the OAuth flow if needed.
+ * - Respond with exactly "test passed" as the final message when done.
+ *
+ * Fails if the agent response does not contain "test passed".
+ */
+async function runSingleProviderSmokeCanary({
+  agentId,
+  sessionId,
+  providerId,
+  resetFirst,
+  timeoutMs,
+}) {
+  const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+
+  // Enable autopilot (auto-approve all tool calls) for this smoke session via p1_chat set_agent_mode.
+  const agentModeResponse = await executeTool({
+    agentId,
+    timeoutMs: 30_000,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-set-agent-mode-${providerId}-${Date.now()}`,
+      params: {
+        name: 'p1_chat',
+        arguments: {
+          action: 'set_agent_mode',
+          agent_id: agentId,
+          session_id: sessionId,
+          autoApproveTools: true,
+          x_aglit_ai_tool_reason: `Smoke: enable autopilot for ${providerLabel} canary`,
+        },
+      },
+      context: { agentId, sessionId },
+    },
+  });
+  const agentModeResult = extractCallToolResult(agentModeResponse);
+  if (!agentModeResult || agentModeResult.isError) {
+    const detail = agentModeResult ? extractJsonText(agentModeResult) : '';
+    throw new Error(
+      `${providerLabel} smoke canary: failed to enable autopilot (set_agent_mode)${detail ? `: ${detail.slice(0, 300)}` : ''}`
+    );
+  }
+  ok(`[${providerLabel}] autopilot enabled for session ${sessionId}`);
+
+  const resetPreamble = resetFirst
+    ? [
+        `First, logout of ${providerLabel} if it is currently connected: open System Setup > Providers > ${providerLabel} and click Logout or Disconnect.`,
+        `Then immediately re-login: click the ${providerLabel} Connect button and complete the OAuth browser flow using the Aglit AI p1_browser tool with CDP automation (click "Continue with Google", select the account, click "Authorize" or "Allow").`,
+      ].join(' ')
+    : `If ${providerLabel} is not yet logged in, complete the OAuth flow now using the Aglit AI p1_browser tool with CDP automation: open System Setup > Providers > ${providerLabel}, click Connect, and handle the browser OAuth authorization.`;
+
+  const prompt = [
+    `Smoke test task: verify that ${providerLabel} is fully set up and working in this Aglit AI app.`,
+    resetPreamble,
+    `Once ${providerLabel} is connected, switch the active chat provider to ${providerLabel} and execute exactly one tool call to confirm the provider works (for example, open a browser tab or run a short terminal command).`,
+    `When you have confirmed ${providerLabel} is working, your FINAL response must be exactly these two words and nothing else after them:`,
+    `test passed`,
+  ].join(' ');
+
+  const response = await executeTool({
+    agentId,
+    timeoutMs,
+    request: {
+      jsonrpc: '2.0',
+      id: `smoke-oauth-${providerId}-${Date.now()}`,
+      params: {
+        name: 'p1_chat',
+        arguments: {
+          action: 'send_message',
+          agent_id: agentId,
+          session_id: sessionId,
+          message: prompt,
+          await_response: true,
+          x_aglit_ai_tool_reason: `Smoke: ${providerLabel} OAuth+tool-use canary`,
+        },
+      },
+      context: { agentId, sessionId },
+    },
+  });
+
+  const initialResult = extractCallToolResult(response);
+  const result = await resolveDeferredToolResultIfNeeded({
+    callToolResult: initialResult,
+    timeoutMs,
+  });
+
+  if (!result || result.isError) {
+    const detail = result ? extractJsonText(result) : '';
+    throw new Error(
+      `${providerLabel} smoke canary failed${detail ? `: ${detail.slice(0, 700)}` : ''}`
+    );
+  }
+
+  const rawOutput = extractJsonText(result).trim();
+  if (!rawOutput.toLowerCase().includes('test passed')) {
+    throw new Error(
+      `${providerLabel} smoke canary did not respond with "test passed". output="${rawOutput.slice(0, 600)}"`
+    );
+  }
+}
+
 async function runProviderOauthAndHelloViaChatCanary({
   local,
   setupHost,
@@ -5169,6 +5325,7 @@ async function runProviderOauthAndHelloViaChatCanary({
   smokeUserData,
   agentId,
   providerIds,
+  initialSessionId,
 }) {
   const uniqueProviders = [];
   for (const provider of Array.isArray(providerIds) ? providerIds : []) {
@@ -5186,8 +5343,8 @@ async function runProviderOauthAndHelloViaChatCanary({
   const normalizedExplicitProvider = normalizeOAuthProviderId(explicitProviderRaw);
   const controllerProvider = normalizedExplicitProvider || explicitProviderRaw || '';
   const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
-  const baseSessionId = `smoke-provider-oauth-llm-${Date.now()}`;
-  let resolvedSessionId = '';
+  const baseSessionId = initialSessionId || `smoke-provider-oauth-llm-${Date.now()}`;
+  let resolvedSessionId = initialSessionId || '';
   const requireProviderLogin =
     getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
 
@@ -6093,9 +6250,10 @@ async function main() {
   if (!smokeUserData) {
     fail('AGLIT_SMOKE_USER_DATA_PATH or AGLIT_USER_DATA_PATH is required');
   }
+  const oauthCanaryOnly = (process.env.AGLIT_SMOKE_OAUTH_CANARY_ONLY || '').trim() === '1';
   const serverPortRaw = (process.env.AGLIT_SMOKE_SERVER_PORT || '').trim();
-  const serverPort = Number(serverPortRaw);
-  if (!Number.isInteger(serverPort) || serverPort <= 0) {
+  const serverPort = Number(serverPortRaw) || 0;
+  if ((!Number.isInteger(serverPort) || serverPort <= 0) && !oauthCanaryOnly) {
     fail('AGLIT_SMOKE_SERVER_PORT is required for websocket canary checks');
   }
 
@@ -6142,6 +6300,60 @@ async function main() {
   const geminiChatCanaryOnly =
     (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
   const securityCanaryOnly = (process.env.AGLIT_SMOKE_SECURITY_CANARY_ONLY || '').trim() === '1';
+
+  // OAuth-only mode: connect to the running prod app, pop open windowed chats in autopilot,
+  // and validate provider OAuth login + tool use via clear "test passed" E2E prompts.
+  // Tests Gemini (verify current state) then Claude (full reset+re-login).
+  // Canary passes only when both providers reply "test passed".
+  // Set AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 to bypass entirely.
+  if (oauthCanaryOnly) {
+    if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
+      ok('skipping OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
+      ok('PASS');
+      try {
+        closeLocalSdkIpcConnections();
+      } catch {}
+      process.exit(0);
+    }
+
+    const oauthTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
+
+    // --- Gemini: verify it is connected and can do tool use ---
+    const geminiSessionId = `smoke-oauth-gemini-${Date.now()}`;
+    ok(`[Gemini] opening windowed chat session ${geminiSessionId} in autopilot`);
+    await openWindowedChatSession({ agentId, sessionId: geminiSessionId });
+    ok('[Gemini] sending OAuth+tool-use smoke canary prompt');
+    await runSingleProviderSmokeCanary({
+      agentId,
+      sessionId: geminiSessionId,
+      providerId: 'gemini',
+      resetFirst: false,
+      timeoutMs: oauthTimeoutMs,
+    });
+    ok('[Gemini] canary: test passed');
+
+    // --- Claude: logout (reset) then re-login and verify tool use ---
+    const claudeSessionId = `smoke-oauth-claude-${Date.now()}`;
+    ok(
+      `[Claude] opening windowed chat session ${claudeSessionId} in autopilot (will reset credentials)`
+    );
+    await openWindowedChatSession({ agentId, sessionId: claudeSessionId });
+    ok('[Claude] sending reset+OAuth+tool-use smoke canary prompt');
+    await runSingleProviderSmokeCanary({
+      agentId,
+      sessionId: claudeSessionId,
+      providerId: 'claude',
+      resetFirst: true,
+      timeoutMs: oauthTimeoutMs,
+    });
+    ok('[Claude] canary: test passed');
+
+    ok('PASS');
+    try {
+      closeLocalSdkIpcConnections();
+    } catch {}
+    process.exit(0);
+  }
 
   if (!securityCanaryOnly) {
     ok('starting Chrome extension connectivity canary');

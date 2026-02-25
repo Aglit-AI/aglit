@@ -20,8 +20,9 @@ import express, { type Express, type Request, type Response } from 'express';
 import http from 'http';
 import { app, BrowserWindow, Notification, dialog, shell, systemPreferences } from 'electron';
 
-// Use 49120 to avoid conflict with Remote Access Server (49118) and Remote Chat Server (49119)
-const DEFAULT_BRIDGE_PORT = 49120;
+// Use 49121 to avoid conflict with Remote Access Server (49118), Remote Chat Server (49119),
+// and Remote Webhook Server (49120).
+const DEFAULT_BRIDGE_PORT = 49121;
 
 export interface ElectronBridgeOptions {
   port?: number;

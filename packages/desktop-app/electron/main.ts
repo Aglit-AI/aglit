@@ -6679,7 +6679,6 @@ async function handleDeepLink(url: string): Promise<void> {
       const hideLiveStreams =
         parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === '1' ||
         parsed.searchParams.get('hideLiveStreams')?.trim().toLowerCase() === 'true';
-
       if (!sessionId) {
         console.warn('⚠️ [DeepLink] chat deep link missing sessionId:', url);
         return;

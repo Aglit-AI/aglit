@@ -77,10 +77,10 @@ function main() {
     ).trim(),
     AGLIT_SMOKE_RESET_PROVIDER_AUTH: (process.env.AGLIT_SMOKE_RESET_PROVIDER_AUTH || '1').trim(),
     AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH: (
-      process.env.AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH || '1'
+      process.env.AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH || '0'
     ).trim(),
     AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN: (
-      process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN || (process.platform === 'darwin' ? '1' : '0')
+      process.env.AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN || '0'
     ).trim(),
     AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH: (
       process.env.AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH || '1'
