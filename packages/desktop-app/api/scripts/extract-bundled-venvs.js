@@ -21,6 +21,8 @@ const { spawn, spawnSync } = require('child_process');
 
 const MAX_REDIRECTS = 5;
 const EXTRACT_VISION_VENV_ON_STARTUP = process.env.AGLIT_EXTRACT_VISION_VENV_ON_STARTUP === '1';
+const DEFAULT_RUNTIME_ASSET_TAG = 'models';
+let cachedAppPackageMetadata = null;
 
 /**
  * Get the app installation path (where bundled resources live)
@@ -103,6 +105,41 @@ function getUserDataPath() {
   return path.join(os.homedir(), '.config', appName);
 }
 
+function getRuntimeChannel() {
+  const explicit = normalizeOptionalString(process.env.AGLIT_RUNTIME_CHANNEL);
+  if (explicit) {
+    const normalized = explicit.toLowerCase();
+    if (normalized === 'development') return 'dev';
+    if (normalized === 'production' || normalized === 'stable' || normalized === 'latest')
+      return 'prod';
+    if (normalized === 'beta' || normalized === 'alpha' || normalized === 'preview')
+      return 'canary';
+    return normalized.replace(/[^a-z0-9_-]/g, '');
+  }
+
+  const isDevMode =
+    process.env.NODE_ENV === 'development' ||
+    (process.resourcesPath && process.resourcesPath.includes('node_modules'));
+  if (isDevMode) {
+    return 'dev';
+  }
+
+  const updateChannel = normalizeOptionalString(process.env.AGLIT_UPDATE_CHANNEL);
+  if (updateChannel) {
+    const normalized = updateChannel.toLowerCase();
+    if (!['latest', 'stable', 'prod', 'production', 'default'].includes(normalized)) {
+      return 'canary';
+    }
+  }
+
+  const userDataPath = (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase();
+  if (userDataPath.includes('canary')) {
+    return 'canary';
+  }
+
+  return 'prod';
+}
+
 /**
  * Get the path where venvs should be extracted to.
  * Always extract to userData (writable, persists across updates, per-OS isolation).
@@ -116,7 +153,23 @@ function getVenvDestPath() {
     return path.resolve(resolved);
   }
 
-  return path.join(getUserDataPath(), 'python-venvs', process.platform);
+  return path.join(getUserDataPath(), 'python-venvs', getRuntimeChannel(), process.platform);
+}
+
+function getRuntimeToolsRoot() {
+  const override = normalizeOptionalString(process.env.AGLIT_RUNTIME_TOOLS_ROOT);
+  if (override) {
+    const resolved = override.startsWith('~/')
+      ? path.join(os.homedir(), override.slice(2))
+      : override;
+    return path.resolve(resolved);
+  }
+  return path.join(
+    getUserDataPath(),
+    'runtime-tools',
+    getRuntimeChannel(),
+    `${process.platform}-${process.arch}`
+  );
 }
 
 function log(msg) {
@@ -127,13 +180,17 @@ function warn(msg) {
   console.warn(`[extract-venvs] ${msg}`);
 }
 
-function getAppVersion() {
-  const envVersion =
-    process.env.AGLIT_RUNTIME_ASSET_VERSION ||
-    process.env.AGLIT_APP_VERSION ||
-    process.env.npm_package_version;
-  if (envVersion && String(envVersion).trim()) {
-    return String(envVersion).trim();
+function normalizeOptionalString(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function getAppPackageMetadata() {
+  if (cachedAppPackageMetadata) {
+    return cachedAppPackageMetadata;
   }
 
   const appPath = getAppInstallationPath();
@@ -149,32 +206,110 @@ function getAppVersion() {
       }
       const raw = fs.readFileSync(candidate, 'utf8');
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.version) {
-        return String(parsed.version);
+      if (parsed && typeof parsed === 'object') {
+        cachedAppPackageMetadata = parsed;
+        return cachedAppPackageMetadata;
       }
     } catch {
       // continue
     }
   }
+  cachedAppPackageMetadata = {};
+  return cachedAppPackageMetadata;
+}
+
+function getRuntimeAssetConfig() {
+  const metadata = getAppPackageMetadata();
+  const raw =
+    metadata && typeof metadata.runtimeAssets === 'object' ? metadata.runtimeAssets : null;
+  if (!raw) {
+    return { repo: null, tag: null, version: null };
+  }
+  const platformConfig =
+    (raw && typeof raw[process.platform] === 'object' && raw[process.platform]) ||
+    (raw && typeof raw.default === 'object' && raw.default) ||
+    null;
+  if (!platformConfig) {
+    return { repo: null, tag: null, version: null };
+  }
+  return {
+    repo: normalizeOptionalString(platformConfig.repo),
+    tag: normalizeOptionalString(platformConfig.tag),
+    version: normalizeOptionalString(platformConfig.version),
+  };
+}
+
+function getAppVersion() {
+  const envVersion =
+    process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+    process.env.AGLIT_APP_VERSION ||
+    process.env.npm_package_version;
+  if (envVersion && String(envVersion).trim()) {
+    return String(envVersion).trim();
+  }
+
+  const metadata = getAppPackageMetadata();
+  if (metadata && metadata.version) {
+    return String(metadata.version);
+  }
   return null;
 }
 
 function resolveReleaseRepo() {
-  const override =
+  const runtimeOverride =
+    (process.platform === 'darwin' && process.env.AGLIT_RUNTIME_ASSET_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RUNTIME_ASSET_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RUNTIME_ASSET_REPO_LINUX) ||
+    process.env.AGLIT_RUNTIME_ASSET_REPO;
+  if (runtimeOverride && String(runtimeOverride).trim()) {
+    return String(runtimeOverride).trim();
+  }
+
+  const releaseOverride =
     (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
     (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
     (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX) ||
     process.env.AGLIT_RELEASE_REPO;
-  if (override && String(override).trim()) {
-    return String(override).trim();
+  if (releaseOverride && String(releaseOverride).trim()) {
+    return String(releaseOverride).trim();
+  }
+
+  const configuredRepo = getRuntimeAssetConfig().repo;
+  if (configuredRepo) {
+    return configuredRepo;
   }
   if (process.platform === 'darwin') {
-    return 'Aglit-AI/desktop-app-release-mac';
+    return 'Aglit-AI/desktop-app-release-mac-models';
   }
   if (process.platform === 'win32') {
-    return 'Aglit-AI/desktop-app-release-win';
+    return 'Aglit-AI/desktop-app-release-win-models';
   }
-  return 'Aglit-AI/desktop-app-release-linux';
+  return 'Aglit-AI/desktop-app-release-linux-models';
+}
+
+function resolveRuntimeAssetTag() {
+  const explicitTag = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_TAG || process.env.AGLIT_RUNTIME_ASSET_TAG
+  );
+  if (explicitTag) {
+    return explicitTag;
+  }
+
+  const configuredRuntimeAssets = getRuntimeAssetConfig();
+  const configuredTag = configuredRuntimeAssets.tag || configuredRuntimeAssets.version;
+  if (configuredTag) {
+    return configuredTag;
+  }
+
+  const explicitVersion = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_VERSION ||
+      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+      process.env.AGLIT_APP_VERSION
+  );
+  if (explicitVersion) {
+    return explicitVersion.startsWith('v') ? explicitVersion : `v${explicitVersion}`;
+  }
+  return DEFAULT_RUNTIME_ASSET_TAG;
 }
 
 function resolveRuntimeAssetBaseUrl() {
@@ -203,9 +338,12 @@ function resolveRuntimeAssetBaseUrl() {
         continue;
       }
       try {
-        const hasAnyArchive = ['stt.tar.gz', 'tts.tar.gz', 'home-assistant.tar.gz'].some(name =>
-          fs.existsSync(path.join(candidate, name))
-        );
+        const hasAnyArchive = [
+          'stt.tar.gz',
+          'tts.tar.gz',
+          'home-assistant.tar.gz',
+          'vision.tar.gz',
+        ].some(name => fs.existsSync(path.join(candidate, name)));
         if (!hasAnyArchive) {
           continue;
         }
@@ -218,12 +356,12 @@ function resolveRuntimeAssetBaseUrl() {
     // Fall through to GitHub release URL resolution.
   }
 
-  const version = getAppVersion();
-  if (!version) {
+  const tag = resolveRuntimeAssetTag();
+  if (!tag) {
     return null;
   }
   const repo = resolveReleaseRepo();
-  return `https://github.com/${repo}/releases/download/v${version}`;
+  return `https://github.com/${repo}/releases/download/${tag}`;
 }
 
 function downloadFile(url, destination, depth = 0) {
@@ -428,7 +566,7 @@ function getBundledPythonPath() {
   const appPath = getAppInstallationPath();
   // Packaged-like layout uses `<Resources>/python-standalone/...`.
   // Repo layout during local execution uses `<repo>/resources/python-standalone/...`.
-  const candidateRoots = [appPath, path.join(appPath, 'resources')];
+  const candidateRoots = [getRuntimeToolsRoot(), appPath, path.join(appPath, 'resources')];
   for (const root of candidateRoots) {
     const candidate =
       process.platform === 'win32'
@@ -953,14 +1091,19 @@ async function extractVenvAsync(archivePath, destDir, venvName, options = {}) {
 
 async function main() {
   const appPath = getAppInstallationPath();
+  const runtimeToolsRoot = getRuntimeToolsRoot();
+  const runtimeToolsBundlePath = path.join(runtimeToolsRoot, 'python-venvs', process.platform);
+  const runtimeToolsManifestPath = path.join(runtimeToolsBundlePath, 'manifest.json');
   // Prefer canonical Resources-style layout first, then dev repo layout.
+  const hasRuntimeToolsBundleLayout = fs.existsSync(runtimeToolsManifestPath);
   const hasCanonicalBundleLayout = fs.existsSync(
     path.join(appPath, 'python-venvs', process.platform, 'manifest.json')
   );
-  const bundleBasePath = hasCanonicalBundleLayout
-    ? path.join(appPath, 'python-venvs')
-    : path.join(appPath, 'resources', 'python-venvs');
-  const bundlePath = path.join(bundleBasePath, process.platform);
+  const bundlePath = hasRuntimeToolsBundleLayout
+    ? runtimeToolsBundlePath
+    : hasCanonicalBundleLayout
+      ? path.join(appPath, 'python-venvs', process.platform)
+      : path.join(appPath, 'resources', 'python-venvs', process.platform);
   const manifestPath = path.join(bundlePath, 'manifest.json');
   const baseUrl = resolveRuntimeAssetBaseUrl();
   const assetVersion = getAppVersion() || 'unknown';
@@ -991,6 +1134,7 @@ async function main() {
   const cacheDir = path.join(
     getUserDataPath(),
     'python-venvs-cache',
+    getRuntimeChannel(),
     process.platform,
     assetVersion
   );

@@ -73,6 +73,104 @@ function getUserDataPathEarly(): string {
   }
 }
 
+function getRuntimeChannelEarly(): string {
+  const explicit = (process.env.AGLIT_RUNTIME_CHANNEL || '').trim().toLowerCase();
+  if (explicit) {
+    if (explicit === 'development') return 'dev';
+    if (explicit === 'production' || explicit === 'stable' || explicit === 'latest') return 'prod';
+    if (explicit === 'beta' || explicit === 'alpha' || explicit === 'preview') return 'canary';
+    return explicit.replace(/[^a-z0-9_-]/g, '');
+  }
+  if (isDevModeEarly()) {
+    return 'dev';
+  }
+  const updateChannel = (process.env.AGLIT_UPDATE_CHANNEL || '').trim().toLowerCase();
+  if (
+    updateChannel &&
+    !['latest', 'stable', 'prod', 'production', 'default'].includes(updateChannel)
+  ) {
+    return 'canary';
+  }
+  const userDataPath = (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase();
+  if (userDataPath.includes('canary')) {
+    return 'canary';
+  }
+  return 'prod';
+}
+
+function getDefaultRuntimeToolsRootEarly(): string {
+  const override = (process.env.AGLIT_RUNTIME_TOOLS_ROOT || '').trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  return path.join(
+    getUserDataPathEarly(),
+    'runtime-tools',
+    getRuntimeChannelEarly(),
+    `${process.platform}-${process.arch}`
+  );
+}
+
+function getDefaultRuntimeModelsRootEarly(): string {
+  const override = (process.env.AGLIT_RUNTIME_MODELS_ROOT || '').trim();
+  if (override) {
+    return path.resolve(override);
+  }
+  return path.join(
+    getUserDataPathEarly(),
+    'models',
+    'bundled-runtime',
+    getRuntimeChannelEarly(),
+    `${process.platform}-${process.arch}`
+  );
+}
+
+function configureRuntimeNodePath(logLabel: string): void {
+  try {
+    const nodePathEntries = new Set<string>();
+    const runtimeToolsRoot = (process.env.AGLIT_RUNTIME_TOOLS_ROOT || '').trim();
+    const effectiveRuntimeToolsRoot = runtimeToolsRoot || getDefaultRuntimeToolsRootEarly();
+    if (effectiveRuntimeToolsRoot) {
+      const runtimeToolsNodeModules = path.join(effectiveRuntimeToolsRoot, 'node_modules');
+      if (fs.existsSync(runtimeToolsNodeModules)) {
+        nodePathEntries.add(path.resolve(runtimeToolsNodeModules));
+      }
+    }
+    const runtimeRoot = (process.env.AGLIT_RUNTIME_ROOT || '').trim();
+    if (runtimeRoot) {
+      const runtimeNodeModules = path.join(runtimeRoot, 'node_modules');
+      if (fs.existsSync(runtimeNodeModules)) {
+        nodePathEntries.add(path.resolve(runtimeNodeModules));
+      }
+    }
+    if (process.env.NODE_PATH) {
+      for (const value of process.env.NODE_PATH.split(path.delimiter)) {
+        const trimmed = value.trim();
+        if (trimmed) {
+          nodePathEntries.add(trimmed);
+        }
+      }
+    }
+    const resolvedEntries = Array.from(nodePathEntries);
+    if (resolvedEntries.length === 0) {
+      return;
+    }
+    process.env.NODE_PATH = resolvedEntries.join(path.delimiter);
+    const moduleAny = require('module') as any;
+    if (moduleAny && moduleAny.Module && typeof moduleAny.Module._initPaths === 'function') {
+      moduleAny.Module._initPaths();
+    }
+    console.log(
+      `✅ [Runtime] NODE_PATH configured (${resolvedEntries.length} entries) during ${logLabel}`
+    );
+  } catch (error) {
+    console.warn(
+      `⚠️ [Runtime] Failed to configure NODE_PATH during ${logLabel}:`,
+      error instanceof Error ? error.message : error
+    );
+  }
+}
+
 const STARTUP_PROFILE_PATH = path.join(getUserDataPathEarly(), 'logs', 'startup-profile.jsonl');
 
 function appendStartupProfile(event: string, extra?: Record<string, unknown>): void {
@@ -1645,6 +1743,32 @@ const isDev = (() => {
 const runtimeMode = isDev ? 'development' : 'bundled';
 setRuntimeMode(runtimeMode);
 
+const resolveRuntimeChannel = (): string => {
+  const explicit = (process.env.AGLIT_RUNTIME_CHANNEL || '').trim().toLowerCase();
+  if (explicit) {
+    if (['dev', 'development'].includes(explicit)) return 'dev';
+    if (['prod', 'production', 'stable', 'latest'].includes(explicit)) return 'prod';
+    if (['canary', 'beta', 'alpha', 'preview', 'nightly'].includes(explicit)) return 'canary';
+    return explicit.replace(/[^a-z0-9_-]/g, '');
+  }
+
+  if (isDev) {
+    return 'dev';
+  }
+
+  const updateChannel = (process.env.AGLIT_UPDATE_CHANNEL || '').trim().toLowerCase();
+  if (
+    updateChannel &&
+    !['latest', 'stable', 'prod', 'production', 'default'].includes(updateChannel)
+  ) {
+    return 'canary';
+  }
+
+  return 'prod';
+};
+
+process.env.AGLIT_RUNTIME_CHANNEL = resolveRuntimeChannel();
+
 const getElectronAppId = (): string =>
   process.env.ELECTRON_APP_ID?.trim() ||
   (runtimeMode === 'development' ? 'ai.aglit.desktop.dev' : 'ai.aglit.desktop');
@@ -2965,29 +3089,30 @@ async function ensureRuntime(stage: 'electron' | 'node') {
 
     const installers: InstallerEntry[] = [];
 
-    // On Windows, copying a bundled Node runtime into userData can take tens of seconds and
-    // blocks the first window from opening. The app already resolves a usable bundled Node
-    // runtime via PathManager, so skip this installer on win32.
-    if (process.platform !== 'win32') {
-      try {
-        const { ensureNodeRuntime } = require('../scripts/install-node-runtime.js') as {
-          ensureNodeRuntime?: (options?: Record<string, unknown>) => Promise<boolean>;
-        };
-        if (typeof ensureNodeRuntime === 'function') {
-          installers.push({
-            name: 'Node runtime',
-            installer: () => ensureNodeRuntime({ logPrefix: `[NodeRuntime:${stage}]` }),
-          });
-        } else {
-          console.warn(`⚠️  Node runtime installer export missing during ${stage} startup`);
-        }
-      } catch (error) {
-        console.warn(
-          `⚠️  Failed to load Node runtime installer during ${stage} startup:`,
-          error instanceof Error ? error.message : error
-        );
+    // Runtime tools are bundled in the primary desktop artifact by default.
+    // Keep startup runtime installer focused on model assets only.
+
+    try {
+      const { ensureRuntimeModels } = require('../scripts/ensure-runtime-models.js') as {
+        ensureRuntimeModels?: (options?: Record<string, unknown>) => Promise<boolean>;
+      };
+      if (typeof ensureRuntimeModels === 'function') {
+        installers.push({
+          name: 'Runtime models',
+          installer: () => ensureRuntimeModels({ logPrefix: `[RuntimeModels:${stage}]` }),
+        });
+      } else {
+        console.warn(`⚠️  Runtime models installer export missing during ${stage} startup`);
       }
+    } catch (error) {
+      console.warn(
+        `⚠️  Failed to load runtime models installer during ${stage} startup:`,
+        error instanceof Error ? error.message : error
+      );
     }
+
+    // Node runtime is now shipped in the packaged runtime bundle
+    // (dist-electron/runtime/node), so there is no separate installer step here.
 
     if (installers.length === 0) {
       console.warn(`⚠️  No runtime installers available during ${stage} startup`);
@@ -3010,6 +3135,8 @@ async function ensureRuntime(stage: 'electron' | 'node') {
         );
       }
     }
+
+    configureRuntimeNodePath(`ensureRuntime:${stage}`);
 
     return overallSuccess;
   })();
@@ -4570,6 +4697,32 @@ async function initializeServices() {
           },
         })
       );
+
+      // Serve avatar models from userData/runtime assets first.
+      // This keeps dist/models out of notarized payload while preserving /models/* URLs.
+      const userModelsRoot = path.join(getUserDataPathEarly(), 'models');
+      const runtimeModelsRoot = (() => {
+        const override = (process.env.AGLIT_RUNTIME_MODELS_ROOT || '').trim();
+        return override ? path.resolve(override) : getDefaultRuntimeModelsRootEarly();
+      })();
+      const modelServeRoots = Array.from(new Set([userModelsRoot, runtimeModelsRoot]));
+      for (const modelRoot of modelServeRoots) {
+        if (!modelRoot || !fs.existsSync(modelRoot)) {
+          continue;
+        }
+        console.log(`📁 [MODELS] Serving /models from: ${modelRoot}`);
+        expressApp.use(
+          '/models',
+          express.static(modelRoot, {
+            maxAge: '1h',
+            setHeaders: (res: any) => {
+              res.set('Access-Control-Allow-Origin', '*');
+              res.set('Access-Control-Allow-Methods', 'GET');
+              res.set('Access-Control-Allow-Headers', 'Content-Type');
+            },
+          })
+        );
+      }
 
       // Serve built frontend assets statically (images, CSS, JS)
       // Always serve static files - needed for published chat pages even in dev mode

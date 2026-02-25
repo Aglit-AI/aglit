@@ -6,9 +6,14 @@
  */
 
 const { execSync, spawn, spawnSync } = require('child_process');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const {
+  DEFAULT_PROVIDER_ENTRY_PACKAGES,
+  collectProviderRuntimeDependencyClosure,
+} = require('./utils/provider-runtime-deps');
 
 // Configuration
 const DEFAULT_RELEASE_REPOS = {
@@ -16,6 +21,29 @@ const DEFAULT_RELEASE_REPOS = {
   win32: 'Aglit-AI/desktop-app-release-win',
   linux: 'Aglit-AI/desktop-app-release-linux',
 };
+const DEFAULT_RUNTIME_ASSET_REPOS = {
+  darwin: 'Aglit-AI/desktop-app-release-mac-models',
+  win32: 'Aglit-AI/desktop-app-release-win-models',
+  linux: 'Aglit-AI/desktop-app-release-linux-models',
+};
+const DEFAULT_RUNTIME_ASSET_TAG = 'models';
+const RUNTIME_ASSET_MANIFEST_NAME = 'runtime-assets-manifest.json';
+const DEFAULT_RUNTIME_TOOL_REPOS = {
+  darwin: 'Aglit-AI/desktop-app-release-mac-runtime',
+  win32: 'Aglit-AI/desktop-app-release-win-runtime',
+  linux: 'Aglit-AI/desktop-app-release-linux-runtime',
+};
+const DEFAULT_RUNTIME_TOOL_TAG = 'runtime';
+const RUNTIME_TOOL_MANIFEST_NAME = 'runtime-tools-manifest.json';
+const DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME = 'dist-models.tar.gz';
+const RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES = [
+  '@xenova/transformers',
+  'onnxruntime-node',
+  'onnxruntime-web',
+  '@mediapipe/camera_utils',
+  '@mediapipe/drawing_utils',
+  '@mediapipe/holistic',
+];
 
 const resolveReleaseRepo = () => {
   const platform = process.platform;
@@ -35,10 +63,13 @@ const resolveReleaseRepo = () => {
 
 const RELEASE_REPO = resolveReleaseRepo();
 const PACKAGE_JSON_PATH = path.join(__dirname, '..', 'package.json');
+const DESKTOP_APP_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
 const GITHUB_RELEASE_ASSET_MAX_BYTES = 2 * 1024 * 1024 * 1024;
 const DEPLOY_LOCK_DIR = path.join(REPO_ROOT, '.deploy-locks');
 const DEPLOY_LOCK_PATH = path.join(DEPLOY_LOCK_DIR, `desktop-app-deploy-${process.platform}.lock`);
+const DEPLOY_STATE_DIR = path.join(REPO_ROOT, '.deploy-state');
+const SKIP_POSTDEPLOY_MARKER_PATH = path.join(DEPLOY_STATE_DIR, 'skip-postdeploy.json');
 const DEFAULT_DEPLOY_LOCK_STALE_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ASYNC_COMMAND_TIMEOUT_MS = 0;
 const DEFAULT_RELEASE_UPLOAD_TIMEOUT_MS = 60 * 60 * 1000;
@@ -63,6 +94,7 @@ let FILE_LOGGING_DISABLED = false;
 let DEPLOY_LOCK_HELD = false;
 let DEPLOY_LOCK_HEARTBEAT_TIMER = null;
 let DEPLOY_LOCK_SIGNAL_HANDLERS_REGISTERED = false;
+let DESKTOP_PACKAGE_JSON_CACHE = null;
 
 function setFallbackDeployLogDir(reason) {
   // Keep it deterministic and inside the repo so it's writable in restricted environments.
@@ -164,6 +196,30 @@ function releaseDeployLock() {
     }
   } catch {}
   DEPLOY_LOCK_HELD = false;
+}
+
+function clearSkipPostdeployMarker() {
+  try {
+    fs.rmSync(SKIP_POSTDEPLOY_MARKER_PATH, { force: true });
+  } catch {}
+}
+
+function writeSkipPostdeployMarker(reason = '') {
+  try {
+    fs.mkdirSync(DEPLOY_STATE_DIR, { recursive: true });
+    fs.writeFileSync(
+      SKIP_POSTDEPLOY_MARKER_PATH,
+      JSON.stringify(
+        {
+          reason: normalizeOptionalString(reason) || 'runtime-assets-only',
+          createdAt: new Date().toISOString(),
+        },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+  } catch {}
 }
 
 function startDeployLockHeartbeat() {
@@ -337,6 +393,173 @@ function log(message) {
 
 function quote(value) {
   return `"${String(value).replace(/"/g, '\\"')}"`;
+}
+
+function normalizeOptionalString(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function readDesktopPackageJson() {
+  if (DESKTOP_PACKAGE_JSON_CACHE) {
+    return DESKTOP_PACKAGE_JSON_CACHE;
+  }
+  try {
+    const parsed = JSON.parse(fs.readFileSync(PACKAGE_JSON_PATH, 'utf8'));
+    DESKTOP_PACKAGE_JSON_CACHE = parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    DESKTOP_PACKAGE_JSON_CACHE = {};
+  }
+  return DESKTOP_PACKAGE_JSON_CACHE;
+}
+
+function readRuntimeAssetConfig(platform = process.platform) {
+  const pkg = readDesktopPackageJson();
+  const raw = pkg && typeof pkg.runtimeAssets === 'object' ? pkg.runtimeAssets : null;
+  if (!raw) {
+    return { repo: null, tag: null, version: null };
+  }
+  const platformConfig =
+    (raw && typeof raw[platform] === 'object' && raw[platform]) ||
+    (raw && typeof raw.default === 'object' && raw.default) ||
+    null;
+  if (!platformConfig) {
+    return { repo: null, tag: null, version: null };
+  }
+  return {
+    repo: normalizeOptionalString(platformConfig.repo),
+    tag: normalizeOptionalString(platformConfig.tag),
+    version: normalizeOptionalString(platformConfig.version),
+  };
+}
+
+function readRuntimeToolConfig(platform = process.platform) {
+  const pkg = readDesktopPackageJson();
+  const raw = pkg && typeof pkg.runtimeTools === 'object' ? pkg.runtimeTools : null;
+  if (!raw) {
+    return { repo: null, tag: null, version: null };
+  }
+  const platformConfig =
+    (raw && typeof raw[platform] === 'object' && raw[platform]) ||
+    (raw && typeof raw.default === 'object' && raw.default) ||
+    null;
+  if (!platformConfig) {
+    return { repo: null, tag: null, version: null };
+  }
+  return {
+    repo: normalizeOptionalString(platformConfig.repo),
+    tag: normalizeOptionalString(platformConfig.tag),
+    version: normalizeOptionalString(platformConfig.version),
+  };
+}
+
+function normalizeVersionTag(value) {
+  const normalized = normalizeOptionalString(value);
+  if (!normalized) {
+    return null;
+  }
+  return normalized.startsWith('v') ? normalized : `v${normalized}`;
+}
+
+function resolveRuntimeAssetReleaseRepo() {
+  const platform = process.platform;
+  const platformOverride =
+    (platform === 'darwin' && process.env.AGLIT_RUNTIME_ASSET_REPO_MAC) ||
+    (platform === 'win32' && process.env.AGLIT_RUNTIME_ASSET_REPO_WIN) ||
+    (platform === 'linux' && process.env.AGLIT_RUNTIME_ASSET_REPO_LINUX);
+  const runtimeOverride = normalizeOptionalString(
+    platformOverride || process.env.AGLIT_RUNTIME_ASSET_REPO
+  );
+  if (runtimeOverride) {
+    return runtimeOverride;
+  }
+
+  const configured = readRuntimeAssetConfig(platform).repo;
+  if (configured) {
+    return configured;
+  }
+  return DEFAULT_RUNTIME_ASSET_REPOS[platform] || RELEASE_REPO;
+}
+
+function resolveRuntimeAssetReleaseTag(version) {
+  const explicitTag = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_TAG || process.env.AGLIT_RUNTIME_ASSET_TAG
+  );
+  if (explicitTag) {
+    return explicitTag;
+  }
+
+  const configuredRuntimeAssets = readRuntimeAssetConfig(process.platform);
+  const configuredTag = configuredRuntimeAssets.tag || configuredRuntimeAssets.version;
+  if (configuredTag) {
+    return configuredTag;
+  }
+
+  const versionTag = normalizeVersionTag(
+    process.env.AGLIT_MODEL_ASSET_VERSION ||
+      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+      process.env.AGLIT_APP_VERSION
+  );
+  return versionTag || DEFAULT_RUNTIME_ASSET_TAG;
+}
+
+function resolveRuntimeAssetReleaseTarget(version) {
+  return {
+    repo: resolveRuntimeAssetReleaseRepo(),
+    tagName: resolveRuntimeAssetReleaseTag(version),
+  };
+}
+
+function resolveRuntimeToolReleaseRepo() {
+  const platform = process.platform;
+  const platformOverride =
+    (platform === 'darwin' && process.env.AGLIT_RUNTIME_TOOLS_REPO_MAC) ||
+    (platform === 'win32' && process.env.AGLIT_RUNTIME_TOOLS_REPO_WIN) ||
+    (platform === 'linux' && process.env.AGLIT_RUNTIME_TOOLS_REPO_LINUX);
+  const runtimeOverride = normalizeOptionalString(
+    platformOverride || process.env.AGLIT_RUNTIME_TOOLS_REPO
+  );
+  if (runtimeOverride) {
+    return runtimeOverride;
+  }
+
+  const configured = readRuntimeToolConfig(platform).repo;
+  if (configured) {
+    return configured;
+  }
+  return DEFAULT_RUNTIME_TOOL_REPOS[platform] || RELEASE_REPO;
+}
+
+function resolveRuntimeToolReleaseTag(version) {
+  const explicitTag = normalizeOptionalString(
+    process.env.AGLIT_RUNTIME_TOOLS_TAG || process.env.AGLIT_RUNTIME_TOOL_TAG
+  );
+  if (explicitTag) {
+    return explicitTag;
+  }
+
+  const configuredRuntimeTools = readRuntimeToolConfig(process.platform);
+  const configuredTag = configuredRuntimeTools.tag || configuredRuntimeTools.version;
+  if (configuredTag) {
+    return configuredTag;
+  }
+
+  const versionTag = normalizeVersionTag(
+    process.env.AGLIT_RUNTIME_TOOLS_VERSION ||
+      process.env.AGLIT_RUNTIME_TOOL_VERSION ||
+      process.env.AGLIT_APP_VERSION
+  );
+  return versionTag || DEFAULT_RUNTIME_TOOL_TAG;
+}
+
+function resolveRuntimeToolReleaseTarget(version) {
+  return {
+    repo: resolveRuntimeToolReleaseRepo(),
+    tagName: resolveRuntimeToolReleaseTag(version),
+  };
 }
 
 function tryRun(command, options = {}) {
@@ -643,12 +866,83 @@ function parseReleaseUploadTimeoutMs() {
   return Math.min(raw, 4 * 60 * 60 * 1000);
 }
 
-async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label } = {}) {
+function getReleaseAssetNames(tagName, repo) {
+  try {
+    const raw = execSync(
+      `gh release view ${quote(tagName)} --repo ${quote(repo)} --json assets --jq '.assets[].name'`,
+      {
+        stdio: 'pipe',
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env: process.env,
+        maxBuffer: 50 * 1024 * 1024,
+      }
+    );
+    return new Set(
+      String(raw || '')
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean)
+    );
+  } catch {
+    return new Set();
+  }
+}
+
+function getReleaseMetadata(tagName, repo) {
+  try {
+    const raw = execSync(
+      `gh release view ${quote(tagName)} --repo ${quote(repo)} --json isDraft,url`,
+      {
+        stdio: 'pipe',
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env: process.env,
+        maxBuffer: 50 * 1024 * 1024,
+      }
+    );
+    const parsed = JSON.parse(String(raw || '{}'));
+    return {
+      exists: true,
+      isDraft: Boolean(parsed?.isDraft),
+      url: normalizeOptionalString(parsed?.url) || null,
+    };
+  } catch {
+    return {
+      exists: false,
+      isDraft: false,
+      url: null,
+    };
+  }
+}
+
+function ensureReleaseExists({ tagName, repo, title, notesPath, draft = true }) {
+  const metadata = getReleaseMetadata(tagName, repo);
+  const commonArgs = `--repo ${quote(repo)} --title ${quote(title)} --notes-file ${quote(notesPath)}`;
+  if (metadata.exists) {
+    run(`gh release edit ${quote(tagName)} ${commonArgs}`, { stdio: 'inherit' });
+    return metadata;
+  }
+
+  const draftFlag = draft ? '--draft' : '';
+  run(`gh release create ${quote(tagName)} ${commonArgs} ${draftFlag}`, { stdio: 'inherit' });
+  return {
+    exists: false,
+    isDraft: draft,
+    url: `https://github.com/${repo}/releases/tag/${tagName}`,
+  };
+}
+
+async function uploadAssetsInParallel(
+  tagName,
+  assetPaths,
+  { concurrency, label, repo = RELEASE_REPO, clobber = true, skipExisting = false } = {}
+) {
   if (!Array.isArray(assetPaths) || assetPaths.length === 0) {
     return;
   }
 
-  const uploadablePaths = assetPaths.filter(assetPath => {
+  let uploadablePaths = assetPaths.filter(assetPath => {
     try {
       if (!fs.existsSync(assetPath)) {
         log(`Skipping missing asset: ${assetPath}`);
@@ -670,6 +964,18 @@ async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label 
       return false;
     }
   });
+
+  if (skipExisting && uploadablePaths.length > 0) {
+    const existingNames = getReleaseAssetNames(tagName, repo);
+    uploadablePaths = uploadablePaths.filter(assetPath => {
+      const name = path.basename(assetPath);
+      if (existingNames.has(name)) {
+        log(`Skipping existing ${label || 'asset'} ${name} in ${repo}/${tagName}`);
+        return false;
+      }
+      return true;
+    });
+  }
 
   if (uploadablePaths.length === 0) {
     return;
@@ -694,8 +1000,9 @@ async function uploadAssetsInParallel(tagName, assetPaths, { concurrency, label 
       } else {
         log(`Uploading ${name}...`);
       }
+      const clobberArg = clobber ? ' --clobber' : '';
       await runAsync(
-        `gh release upload ${tagName} "${assetPath}" --repo ${RELEASE_REPO} --clobber`,
+        `gh release upload ${quote(tagName)} ${quote(assetPath)} --repo ${quote(repo)}${clobberArg}`,
         {
           stdio: 'inherit',
           timeoutMs: uploadTimeoutMs,
@@ -965,6 +1272,95 @@ function collectVenvManifestPaths() {
     .filter(manifestPath => fs.existsSync(manifestPath));
 }
 
+let cachedRuntimeModelsArchiveMapping = null;
+let runtimeModelsArchiveCleanupRegistered = false;
+
+function resolveRuntimeModelsArchiveName() {
+  const override = normalizeOptionalString(process.env.AGLIT_RUNTIME_MODELS_ARCHIVE_NAME);
+  if (override) {
+    return override;
+  }
+  return DEFAULT_RUNTIME_MODELS_ARCHIVE_NAME;
+}
+
+function resolveRuntimeModelsSourceDir() {
+  const candidates = [
+    path.join(__dirname, '..', 'dist', 'models'),
+    path.join(__dirname, '..', 'public', 'models'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      const entries = fs.readdirSync(candidate);
+      if (entries.length > 0) {
+        return candidate;
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null;
+}
+
+function getRuntimeModelsArchiveMapping() {
+  if (
+    cachedRuntimeModelsArchiveMapping?.source &&
+    fs.existsSync(cachedRuntimeModelsArchiveMapping.source)
+  ) {
+    return cachedRuntimeModelsArchiveMapping;
+  }
+
+  const sourceDir = resolveRuntimeModelsSourceDir();
+  if (!sourceDir) {
+    log('⚠️  dist/models not found; skipping runtime models archive staging.');
+    return null;
+  }
+
+  const archiveName = resolveRuntimeModelsArchiveName();
+  const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-models-'));
+  const archivePath = path.join(tempRoot, archiveName);
+  const tarExecutable = resolveTarExecutable();
+  const result = spawnSync(tarExecutable, ['-czf', archivePath, '-C', sourceDir, '.'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: process.env,
+  });
+
+  if (result.status !== 0 || !fs.existsSync(archivePath)) {
+    warn(
+      `Failed to stage runtime dist/models archive from ${sourceDir}: ${
+        (result.stderr || result.stdout || '').trim() || 'tar failed'
+      }`
+    );
+    try {
+      fs.rmSync(tempRoot, { recursive: true, force: true });
+    } catch {}
+    return null;
+  }
+
+  if (!runtimeModelsArchiveCleanupRegistered) {
+    runtimeModelsArchiveCleanupRegistered = true;
+    process.once('exit', () => {
+      try {
+        if (cachedRuntimeModelsArchiveMapping?.source) {
+          fs.rmSync(path.dirname(cachedRuntimeModelsArchiveMapping.source), {
+            recursive: true,
+            force: true,
+          });
+        }
+      } catch {}
+    });
+  }
+
+  cachedRuntimeModelsArchiveMapping = {
+    source: archivePath,
+    name: archiveName,
+  };
+  return cachedRuntimeModelsArchiveMapping;
+}
+
 function collectRuntimeAssetMappings() {
   const mappings = [];
   const venvRoot = path.join(__dirname, '..', 'resources', 'python-venvs', process.platform);
@@ -1070,6 +1466,102 @@ function collectRuntimeAssetMappings() {
     }
   }
 
+  // Include lightweight vision model assets when present so runtime setup can
+  // fetch them from the same release channel instead of third-party URLs.
+  const visionModelRoot = path.join(__dirname, '..', 'resources', 'vision', 'models');
+  const optionalRuntimeFiles = [
+    {
+      name: 'yolov8n.pt',
+      candidates: [path.join(visionModelRoot, 'yolov8n.pt')],
+      minBytes: 1024 * 1024,
+    },
+    {
+      name: 'mobilenetv2-7.onnx',
+      candidates: [path.join(visionModelRoot, 'mobilenetv2-7.onnx')],
+      minBytes: 1024 * 1024,
+    },
+    {
+      name: 'imagenet-simple-labels.json',
+      candidates: [path.join(visionModelRoot, 'imagenet-simple-labels.json')],
+      minBytes: 1024,
+    },
+    {
+      name: 'voices-v1.0.bin',
+      candidates: [
+        path.join(__dirname, '..', 'resources', 'assets', 'kokoro', 'voices-v1.0.bin'),
+        path.join(__dirname, '..', 'api', 'assets', 'kokoro', 'voices-v1.0.bin'),
+      ],
+      minBytes: 1024 * 1024,
+    },
+  ];
+
+  const resolveHomePath = input => {
+    if (!input) return input;
+    if (input === '~') return os.homedir();
+    if (input.startsWith('~/')) return path.join(os.homedir(), input.slice(2));
+    return input;
+  };
+
+  const runtimeModelDirOverride = resolveHomePath(process.env.AGLIT_KOKORO_ONNX_MODEL_SOURCE);
+  const prodUserData =
+    resolveHomePath(process.env.AGLIT_USER_DATA_PATH) ||
+    (process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI')
+      : process.platform === 'win32'
+        ? path.join(
+            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+            'Aglit AI'
+          )
+        : path.join(os.homedir(), '.config', 'Aglit AI'));
+  const devUserData =
+    process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI (Dev)')
+      : process.platform === 'win32'
+        ? path.join(
+            process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'),
+            'Aglit AI (Dev)'
+          )
+        : path.join(os.homedir(), '.config', 'Aglit AI (Dev)');
+
+  const runtimeKokoroCandidates = [
+    runtimeModelDirOverride,
+    path.join(prodUserData, 'python-venvs', process.platform, 'kokoro-tts', 'models'),
+    path.join(devUserData, 'python-venvs', process.platform, 'kokoro-tts', 'models'),
+    path.join(__dirname, '..', 'resources', 'assets', 'kokoro'),
+    path.join(__dirname, '..', 'api', 'assets', 'kokoro'),
+  ].filter(Boolean);
+
+  optionalRuntimeFiles.push({
+    name: 'kokoro-v1.0.onnx',
+    candidates: runtimeKokoroCandidates.map(dir => path.join(dir, 'kokoro-v1.0.onnx')),
+    minBytes: 50 * 1024 * 1024,
+  });
+
+  const mappedNames = new Set(mappings.map(item => item.name));
+  for (const entry of optionalRuntimeFiles) {
+    if (mappedNames.has(entry.name)) {
+      continue;
+    }
+    const source = entry.candidates.find(candidate => {
+      try {
+        return fs.existsSync(candidate) && fs.statSync(candidate).size >= entry.minBytes;
+      } catch {
+        return false;
+      }
+    });
+    if (!source) {
+      continue;
+    }
+    mappings.push({ source, name: entry.name });
+    mappedNames.add(entry.name);
+  }
+
+  const runtimeModelsArchive = getRuntimeModelsArchiveMapping();
+  if (runtimeModelsArchive && !mappedNames.has(runtimeModelsArchive.name)) {
+    mappings.push(runtimeModelsArchive);
+    mappedNames.add(runtimeModelsArchive.name);
+  }
+
   return mappings;
 }
 
@@ -1093,6 +1585,509 @@ function stageRuntimeAssets(releaseDir, mappings) {
     staged.push(targetPath);
   }
   return staged;
+}
+
+function computeFileSha256(filePath) {
+  const hash = crypto.createHash('sha256');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const buffer = Buffer.alloc(1024 * 1024);
+    while (true) {
+      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, null);
+      if (bytesRead <= 0) {
+        break;
+      }
+      hash.update(bytesRead === buffer.length ? buffer : buffer.slice(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
+}
+
+function buildRuntimeAssetManifest(assetPaths) {
+  const assets = assetPaths
+    .map(assetPath => {
+      const stat = fs.statSync(assetPath);
+      return {
+        name: path.basename(assetPath),
+        size: stat.size,
+        sha256: computeFileSha256(assetPath),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  return {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    assets,
+  };
+}
+
+function writeRuntimeAssetManifest(releaseDir, manifest) {
+  const runtimeDir = path.join(releaseDir, 'runtime-assets');
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const manifestPath = path.join(runtimeDir, RUNTIME_ASSET_MANIFEST_NAME);
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return manifestPath;
+}
+
+function readRuntimeAssetManifestFromRelease(tagName, repo) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-assets-'));
+  const manifestPath = path.join(tempDir, RUNTIME_ASSET_MANIFEST_NAME);
+  try {
+    execSync(
+      `gh release download ${quote(tagName)} --repo ${quote(repo)} --pattern ${quote(
+        RUNTIME_ASSET_MANIFEST_NAME
+      )} --dir ${quote(tempDir)} --clobber`,
+      {
+        stdio: 'pipe',
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env: process.env,
+        maxBuffer: 50 * 1024 * 1024,
+      }
+    );
+    if (!fs.existsSync(manifestPath)) {
+      return null;
+    }
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function diffRuntimeAssetManifests(localManifest, remoteManifest) {
+  const localAssets = Array.isArray(localManifest?.assets) ? localManifest.assets : [];
+  const remoteAssets = Array.isArray(remoteManifest?.assets) ? remoteManifest.assets : [];
+  const remoteByName = new Map();
+  for (const entry of remoteAssets) {
+    if (!entry || typeof entry.name !== 'string' || typeof entry.sha256 !== 'string') {
+      continue;
+    }
+    remoteByName.set(entry.name, entry.sha256);
+  }
+
+  const changedNames = new Set();
+  for (const entry of localAssets) {
+    if (!entry || typeof entry.name !== 'string' || typeof entry.sha256 !== 'string') {
+      continue;
+    }
+    if (remoteByName.get(entry.name) !== entry.sha256) {
+      changedNames.add(entry.name);
+    }
+  }
+
+  for (const remoteEntry of remoteAssets) {
+    if (!remoteEntry || typeof remoteEntry.name !== 'string') {
+      continue;
+    }
+    const stillPresent = localAssets.some(
+      localEntry =>
+        localEntry && typeof localEntry.name === 'string' && localEntry.name === remoteEntry.name
+    );
+    if (!stillPresent) {
+      changedNames.add(remoteEntry.name);
+    }
+  }
+
+  return {
+    hasChanges: changedNames.size > 0,
+    changedNames,
+  };
+}
+
+function resolveTarExecutable() {
+  if (process.platform !== 'win32') {
+    return 'tar';
+  }
+  const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const candidates = [
+    process.env.AGLIT_TAR_PATH,
+    path.join(systemRoot, 'System32', 'tar.exe'),
+    path.join(systemRoot, 'System32', 'bsdtar.exe'),
+    'tar.exe',
+    'tar',
+  ].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (!candidate.includes('\\') && !candidate.includes('/')) {
+      return candidate;
+    }
+    try {
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    } catch {
+      // Continue to next candidate.
+    }
+  }
+  return 'tar';
+}
+
+function getRuntimeToolsArchiveName() {
+  return `runtime-tools-${process.platform}-${process.arch}.tar.gz`;
+}
+
+function getPackageVersionFromRootNodeModules(packageName) {
+  try {
+    const packageJsonPath = path.join(
+      REPO_ROOT,
+      'node_modules',
+      ...packageName.split('/'),
+      'package.json'
+    );
+    if (!fs.existsSync(packageJsonPath)) {
+      return null;
+    }
+    const parsed = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    return typeof parsed.version === 'string' ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function hashPathMetadata(rootPath) {
+  const hash = crypto.createHash('sha256');
+
+  const walk = (absolutePath, relativePath = '') => {
+    const stat = fs.statSync(absolutePath);
+    if (stat.isDirectory()) {
+      hash.update(`d:${relativePath}\n`);
+      const entries = fs.readdirSync(absolutePath).sort();
+      for (const entry of entries) {
+        const childAbs = path.join(absolutePath, entry);
+        const childRel = relativePath ? path.join(relativePath, entry) : entry;
+        walk(childAbs, childRel);
+      }
+      return;
+    }
+    hash.update(`f:${relativePath}:${stat.size}:${Math.round(stat.mtimeMs)}\n`);
+  };
+
+  walk(rootPath);
+  return hash.digest('hex');
+}
+
+function resolveRuntimePythonStandaloneRoot() {
+  return path.join(DESKTOP_APP_DIR, 'resources', 'python-standalone');
+}
+
+function resolveRuntimeVenvManifestPath() {
+  return path.join(DESKTOP_APP_DIR, 'resources', 'python-venvs', process.platform, 'manifest.json');
+}
+
+function collectRuntimeToolDependencyState() {
+  const rootNodeModules = path.join(REPO_ROOT, 'node_modules');
+  const runtimeToolEntryPackages = Array.from(
+    new Set([...DEFAULT_PROVIDER_ENTRY_PACKAGES, ...RUNTIME_TOOL_EXTRA_ENTRY_PACKAGES])
+  );
+  const providerClosure = collectProviderRuntimeDependencyClosure({
+    nodeModulesRoot: rootNodeModules,
+    entryPackages: runtimeToolEntryPackages,
+  });
+
+  const toleratedMissingProviderDeps = new Set(['is-stream']);
+  const nonToleratedMissingDeps = providerClosure.missing.filter(
+    depName => !toleratedMissingProviderDeps.has(depName)
+  );
+  if (nonToleratedMissingDeps.length > 0) {
+    throw new Error(
+      `Runtime tool dependency closure incomplete in root node_modules:\n${nonToleratedMissingDeps.join('\n')}`
+    );
+  }
+
+  const packageVersions = providerClosure.packages
+    .map(name => ({
+      name,
+      version: getPackageVersionFromRootNodeModules(name),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const pythonStandaloneRoot = resolveRuntimePythonStandaloneRoot();
+  if (!fs.existsSync(pythonStandaloneRoot)) {
+    throw new Error(`Runtime python-standalone not found: ${pythonStandaloneRoot}`);
+  }
+  const pythonStandaloneDigest = hashPathMetadata(pythonStandaloneRoot);
+
+  const venvManifestPath = resolveRuntimeVenvManifestPath();
+  if (!fs.existsSync(venvManifestPath)) {
+    throw new Error(`Runtime python venv manifest missing: ${venvManifestPath}`);
+  }
+  const venvManifestRaw = fs.readFileSync(venvManifestPath, 'utf8');
+  const venvManifestDigest = crypto.createHash('sha256').update(venvManifestRaw).digest('hex');
+
+  const fingerprintPayload = JSON.stringify(
+    {
+      platform: process.platform,
+      arch: process.arch,
+      packageVersions,
+      pythonStandaloneDigest,
+      venvManifestDigest,
+    },
+    null,
+    2
+  );
+  const fingerprint = crypto.createHash('sha256').update(fingerprintPayload).digest('hex');
+
+  return {
+    packages: providerClosure.packages,
+    packageVersions,
+    python: {
+      standaloneRoot: pythonStandaloneRoot,
+      standaloneDigest: pythonStandaloneDigest,
+      venvManifestPath,
+      venvManifestDigest,
+    },
+    fingerprint,
+  };
+}
+
+function copyRuntimeToolPackageIntoStaging({ packageName, stagingNodeModulesRoot }) {
+  const sourcePath = path.join(REPO_ROOT, 'node_modules', ...packageName.split('/'));
+  const destinationPath = path.join(stagingNodeModulesRoot, ...packageName.split('/'));
+
+  if (!fs.existsSync(sourcePath)) {
+    throw new Error(`Missing runtime tool package in root node_modules: ${packageName}`);
+  }
+
+  fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
+  try {
+    fs.cpSync(sourcePath, destinationPath, {
+      recursive: true,
+      dereference: true,
+      force: true,
+      errorOnExist: false,
+    });
+    return;
+  } catch (error) {
+    if (error?.code !== 'ENOENT') {
+      throw error;
+    }
+  }
+
+  fs.cpSync(sourcePath, destinationPath, {
+    recursive: true,
+    dereference: false,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
+function ensureStagedCloudflaredBinary({ stagingNodeModulesRoot }) {
+  const cloudflaredRoot = path.join(stagingNodeModulesRoot, 'cloudflared');
+  if (!fs.existsSync(cloudflaredRoot)) {
+    throw new Error(`cloudflared package missing in runtime tool staging: ${cloudflaredRoot}`);
+  }
+
+  const binaryName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared';
+  const binaryPath = path.join(cloudflaredRoot, 'bin', binaryName);
+  if (fs.existsSync(binaryPath)) {
+    return;
+  }
+
+  const installerCliPath = path.join(cloudflaredRoot, 'lib', 'cloudflared.js');
+  if (!fs.existsSync(installerCliPath)) {
+    throw new Error(`cloudflared installer missing at ${installerCliPath}`);
+  }
+
+  const requestedVersion = (process.env.CLOUDFLARED_VERSION || '').trim() || 'latest';
+  const installResult = spawnSync('node', [installerCliPath, 'bin', 'install', requestedVersion], {
+    cwd: cloudflaredRoot,
+    env: {
+      ...process.env,
+      CLOUDFLARED_BIN: binaryPath,
+    },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (installResult.status !== 0 || !fs.existsSync(binaryPath)) {
+    throw new Error(
+      `Failed to install cloudflared binary for runtime tools archive.\n` +
+        `stdout:\n${(installResult.stdout || '').trim()}\n` +
+        `stderr:\n${(installResult.stderr || '').trim()}`
+    );
+  }
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(binaryPath, 0o755);
+    } catch {}
+  }
+}
+
+function copyRuntimePythonStandaloneIntoStaging({ standaloneRoot, stagingRoot }) {
+  const destination = path.join(stagingRoot, 'python-standalone');
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.cpSync(standaloneRoot, destination, {
+    recursive: true,
+    dereference: true,
+    force: true,
+    errorOnExist: false,
+  });
+}
+
+function copyRuntimeVenvManifestIntoStaging({ venvManifestPath, stagingRoot }) {
+  const destination = path.join(stagingRoot, 'python-venvs', process.platform, 'manifest.json');
+  fs.mkdirSync(path.dirname(destination), { recursive: true });
+  fs.copyFileSync(venvManifestPath, destination);
+}
+
+function buildRuntimeToolManifest({ archivePath, fingerprint, packageVersions, runtimePython }) {
+  const archiveName = path.basename(archivePath);
+  const size = fs.statSync(archivePath).size;
+  const sha256 = computeFileSha256(archivePath);
+  return {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    platform: process.platform,
+    arch: process.arch,
+    fingerprint,
+    packageCount: packageVersions.length,
+    packages: packageVersions,
+    runtimePython:
+      runtimePython && typeof runtimePython === 'object'
+        ? {
+            standaloneDigest: runtimePython.standaloneDigest,
+            venvManifestDigest: runtimePython.venvManifestDigest,
+          }
+        : undefined,
+    archive: {
+      name: archiveName,
+      size,
+      sha256,
+    },
+    assets: [
+      {
+        name: archiveName,
+        size,
+        sha256,
+      },
+    ],
+  };
+}
+
+function writeRuntimeToolManifest(releaseDir, manifest) {
+  const runtimeDir = path.join(releaseDir, 'runtime-tools');
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const manifestPath = path.join(runtimeDir, RUNTIME_TOOL_MANIFEST_NAME);
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  return manifestPath;
+}
+
+function readRuntimeToolManifestFromRelease(tagName, repo) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-tools-'));
+  const manifestPath = path.join(tempDir, RUNTIME_TOOL_MANIFEST_NAME);
+  try {
+    execSync(
+      `gh release download ${quote(tagName)} --repo ${quote(repo)} --pattern ${quote(
+        RUNTIME_TOOL_MANIFEST_NAME
+      )} --dir ${quote(tempDir)} --clobber`,
+      {
+        stdio: 'pipe',
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        env: process.env,
+        maxBuffer: 50 * 1024 * 1024,
+      }
+    );
+    if (!fs.existsSync(manifestPath)) {
+      return null;
+    }
+    return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  } catch {
+    return null;
+  } finally {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
+function stageRuntimeToolsBundle(releaseDir, { forceRebuild = false } = {}) {
+  const runtimeDir = path.join(releaseDir, 'runtime-tools');
+  const archivePath = path.join(runtimeDir, getRuntimeToolsArchiveName());
+  const manifestPath = path.join(runtimeDir, RUNTIME_TOOL_MANIFEST_NAME);
+  const dependencyState = collectRuntimeToolDependencyState();
+
+  if (!forceRebuild && fs.existsSync(manifestPath) && fs.existsSync(archivePath)) {
+    try {
+      const existingManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      if (
+        existingManifest &&
+        typeof existingManifest === 'object' &&
+        existingManifest.fingerprint === dependencyState.fingerprint
+      ) {
+        return {
+          archivePath,
+          manifestPath,
+          manifest: existingManifest,
+          fingerprint: dependencyState.fingerprint,
+          packageCount: dependencyState.packages.length,
+        };
+      }
+    } catch {
+      // rebuild below
+    }
+  }
+
+  fs.mkdirSync(runtimeDir, { recursive: true });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-runtime-tools-stage-'));
+  const stagingRoot = path.join(tempDir, 'runtime-tools');
+  const stagingNodeModulesRoot = path.join(stagingRoot, 'node_modules');
+  fs.mkdirSync(stagingNodeModulesRoot, { recursive: true });
+
+  try {
+    for (const packageName of dependencyState.packages) {
+      copyRuntimeToolPackageIntoStaging({ packageName, stagingNodeModulesRoot });
+    }
+    ensureStagedCloudflaredBinary({ stagingNodeModulesRoot });
+    copyRuntimePythonStandaloneIntoStaging({
+      standaloneRoot: dependencyState.python.standaloneRoot,
+      stagingRoot,
+    });
+    copyRuntimeVenvManifestIntoStaging({
+      venvManifestPath: dependencyState.python.venvManifestPath,
+      stagingRoot,
+    });
+
+    const tarExecutable = resolveTarExecutable();
+    const tarResult = spawnSync(tarExecutable, ['-czf', archivePath, '-C', stagingRoot, '.'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+    if (tarResult.status !== 0 || !fs.existsSync(archivePath)) {
+      throw new Error(
+        `Failed to build runtime tools archive.\n` +
+          `stdout:\n${(tarResult.stdout || '').trim()}\n` +
+          `stderr:\n${(tarResult.stderr || '').trim()}`
+      );
+    }
+
+    const manifest = buildRuntimeToolManifest({
+      archivePath,
+      fingerprint: dependencyState.fingerprint,
+      packageVersions: dependencyState.packageVersions,
+      runtimePython: dependencyState.python,
+    });
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+
+    return {
+      archivePath,
+      manifestPath,
+      manifest,
+      fingerprint: dependencyState.fingerprint,
+      packageCount: dependencyState.packages.length,
+    };
+  } finally {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {}
+  }
 }
 
 function assertRequiredRuntimeAssets(mappings) {
@@ -2204,6 +3199,7 @@ Automated release created from manual deployment.
   }
 
   // Upload installer files
+  const deferredPublishes = [];
   if (fs.existsSync(releaseDir)) {
     const files = fs.readdirSync(releaseDir);
     const installerFiles = files.filter(file => {
@@ -2234,21 +3230,91 @@ Automated release created from manual deployment.
     await uploadAssetsInParallel(tagName, installerPaths, {
       concurrency: uploadConcurrency,
       label: 'installer',
+      repo: RELEASE_REPO,
+      clobber: true,
     });
 
     const runtimeMappings = collectRuntimeAssetMappings();
     assertRequiredRuntimeAssets(runtimeMappings);
     const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
-    await uploadAssetsInParallel(tagName, stagedRuntimeAssets, {
-      concurrency: uploadConcurrency,
-      label: 'runtime asset',
-    });
+    const localRuntimeManifest = buildRuntimeAssetManifest(stagedRuntimeAssets);
+    const localRuntimeManifestPath = writeRuntimeAssetManifest(releaseDir, localRuntimeManifest);
+    const runtimeTarget = resolveRuntimeAssetReleaseTarget(version);
+    const runtimeUsesPrimaryRelease =
+      runtimeTarget.repo === RELEASE_REPO && runtimeTarget.tagName === tagName;
+    let runtimeAssetUploadPaths = stagedRuntimeAssets;
+    const runtimeAssetUploadTag = runtimeUsesPrimaryRelease ? tagName : runtimeTarget.tagName;
+    const runtimeAssetUploadRepo = runtimeUsesPrimaryRelease ? RELEASE_REPO : runtimeTarget.repo;
+    let runtimeAssetReleaseMetadata = null;
+
+    if (!runtimeUsesPrimaryRelease) {
+      const runtimeReleaseName = `Desktop Runtime Assets ${runtimeTarget.tagName}`;
+      runtimeAssetReleaseMetadata = ensureReleaseExists({
+        tagName: runtimeTarget.tagName,
+        repo: runtimeTarget.repo,
+        title: runtimeReleaseName,
+        notesPath: resolvedNotesPath,
+        draft: true,
+      });
+      if (runtimeAssetReleaseMetadata.isDraft) {
+        deferredPublishes.push({
+          tagName: runtimeTarget.tagName,
+          repo: runtimeTarget.repo,
+        });
+      }
+
+      if (runtimeAssetReleaseMetadata.exists) {
+        const remoteRuntimeManifest = readRuntimeAssetManifestFromRelease(
+          runtimeTarget.tagName,
+          runtimeTarget.repo
+        );
+        const runtimeDiff = diffRuntimeAssetManifests(localRuntimeManifest, remoteRuntimeManifest);
+        if (!runtimeDiff.hasChanges) {
+          log(
+            `Runtime assets unchanged in ${runtimeTarget.repo}/${runtimeTarget.tagName}; skipping upload.`
+          );
+          runtimeAssetUploadPaths = [];
+        } else {
+          runtimeAssetUploadPaths = stagedRuntimeAssets.filter(assetPath =>
+            runtimeDiff.changedNames.has(path.basename(assetPath))
+          );
+          runtimeAssetUploadPaths.push(localRuntimeManifestPath);
+          log(
+            `Runtime assets changed (${runtimeAssetUploadPaths.length - 1} file(s)); uploading updates.`
+          );
+        }
+      } else {
+        runtimeAssetUploadPaths = [...stagedRuntimeAssets, localRuntimeManifestPath];
+      }
+    }
+
+    if (runtimeAssetUploadPaths.length > 0) {
+      await uploadAssetsInParallel(runtimeAssetUploadTag, runtimeAssetUploadPaths, {
+        concurrency: uploadConcurrency,
+        label: 'runtime asset',
+        repo: runtimeAssetUploadRepo,
+        clobber: true,
+      });
+    }
+
+    log('Skipping runtime tool archive upload (runtime tools are bundled with the desktop app).');
   }
 
   if (publish) {
     // GitHub draft releases use an "untagged-..." prefix in download URLs.
     // Runtime assets are version-addressed, so publish after upload.
     run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
+    for (const deferred of deferredPublishes) {
+      if (!deferred?.tagName || !deferred?.repo) {
+        continue;
+      }
+      run(
+        `gh release edit ${quote(deferred.tagName)} --draft=false --repo ${quote(deferred.repo)}`,
+        {
+          stdio: 'inherit',
+        }
+      );
+    }
     success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
   } else {
     log(`Release assets uploaded to draft ${tagName}; publish deferred until smoke checks finish.`);
@@ -2259,6 +3325,8 @@ Automated release created from manual deployment.
     version,
     url: `https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`,
     published: publish,
+    repo: RELEASE_REPO,
+    deferredPublishes,
   };
 }
 
@@ -2288,12 +3356,171 @@ function commitAndPush(version) {
   success('Version committed and pushed');
 }
 
-function publishGitHubRelease(tagName) {
+function publishGitHubRelease(tagName, repo = RELEASE_REPO) {
   if (!tagName) {
     throw new Error('Missing release tag name for publish step');
   }
-  run(`gh release edit ${tagName} --draft=false --repo ${RELEASE_REPO}`, { stdio: 'inherit' });
-  success(`GitHub release created: https://github.com/${RELEASE_REPO}/releases/tag/${tagName}`);
+  run(`gh release edit ${quote(tagName)} --draft=false --repo ${quote(repo)}`, {
+    stdio: 'inherit',
+  });
+  success(`GitHub release created: https://github.com/${repo}/releases/tag/${tagName}`);
+}
+
+function generateRuntimeAssetReleaseNotes(version) {
+  const releaseDir = getReleaseDir();
+  fs.mkdirSync(releaseDir, { recursive: true });
+  const notesPath = path.join(releaseDir, 'runtime-assets-release-notes.md');
+  const notes = [
+    `## Desktop Runtime Assets (${process.platform})`,
+    '',
+    `- Version reference: ${version || 'unknown'}`,
+    `- Build date: ${new Date().toISOString()}`,
+    '',
+    'Runtime model/dependency archives used by packaged desktop builds.',
+  ].join('\n');
+  fs.writeFileSync(notesPath, `${notes}\n`, 'utf8');
+  return notesPath;
+}
+
+async function uploadRuntimeAssetsRelease({ version, publish = true } = {}) {
+  const releaseDir = getReleaseDir();
+  fs.mkdirSync(releaseDir, { recursive: true });
+  const runtimeMappings = collectRuntimeAssetMappings();
+  if (runtimeMappings.length === 0) {
+    throw new Error('No runtime assets were discovered for upload.');
+  }
+
+  assertRequiredRuntimeAssets(runtimeMappings);
+  const stagedRuntimeAssets = stageRuntimeAssets(releaseDir, runtimeMappings);
+  const localRuntimeManifest = buildRuntimeAssetManifest(stagedRuntimeAssets);
+  const localRuntimeManifestPath = writeRuntimeAssetManifest(releaseDir, localRuntimeManifest);
+  const runtimeTarget = resolveRuntimeAssetReleaseTarget(version);
+  const runtimeReleaseName = `Desktop Runtime Assets ${runtimeTarget.tagName}`;
+  const notesPath = generateRuntimeAssetReleaseNotes(version);
+
+  const runtimeReleaseMetadata = ensureReleaseExists({
+    tagName: runtimeTarget.tagName,
+    repo: runtimeTarget.repo,
+    title: runtimeReleaseName,
+    notesPath,
+    draft: true,
+  });
+
+  let uploadPaths = [...stagedRuntimeAssets, localRuntimeManifestPath];
+  if (runtimeReleaseMetadata.exists) {
+    const remoteRuntimeManifest = readRuntimeAssetManifestFromRelease(
+      runtimeTarget.tagName,
+      runtimeTarget.repo
+    );
+    const runtimeDiff = diffRuntimeAssetManifests(localRuntimeManifest, remoteRuntimeManifest);
+    if (!runtimeDiff.hasChanges) {
+      log(
+        `Runtime assets unchanged in ${runtimeTarget.repo}/${runtimeTarget.tagName}; skipping upload.`
+      );
+      uploadPaths = [];
+    } else {
+      uploadPaths = stagedRuntimeAssets.filter(assetPath =>
+        runtimeDiff.changedNames.has(path.basename(assetPath))
+      );
+      uploadPaths.push(localRuntimeManifestPath);
+      log(`Runtime assets changed (${uploadPaths.length - 1} file(s)); uploading updates.`);
+    }
+  }
+
+  if (uploadPaths.length > 0) {
+    await uploadAssetsInParallel(runtimeTarget.tagName, uploadPaths, {
+      concurrency: parseUploadConcurrency(),
+      label: 'runtime asset',
+      repo: runtimeTarget.repo,
+      clobber: true,
+    });
+  }
+
+  if (publish && runtimeReleaseMetadata.isDraft) {
+    publishGitHubRelease(runtimeTarget.tagName, runtimeTarget.repo);
+  }
+
+  return {
+    version,
+    tagName: runtimeTarget.tagName,
+    repo: runtimeTarget.repo,
+    uploadedCount: uploadPaths.length,
+    published: publish,
+    url: `https://github.com/${runtimeTarget.repo}/releases/tag/${runtimeTarget.tagName}`,
+  };
+}
+
+function generateRuntimeToolReleaseNotes(version) {
+  const releaseDir = getReleaseDir();
+  fs.mkdirSync(releaseDir, { recursive: true });
+  const notesPath = path.join(releaseDir, 'runtime-tools-release-notes.md');
+  const notes = [
+    `## Desktop Runtime Tools (${process.platform}/${process.arch})`,
+    '',
+    `- Version reference: ${version || 'unknown'}`,
+    `- Build date: ${new Date().toISOString()}`,
+    '',
+    'Provider CLI, cloudflared, python-standalone, and venv manifest dependencies used by desktop app at startup.',
+  ].join('\n');
+  fs.writeFileSync(notesPath, `${notes}\n`, 'utf8');
+  return notesPath;
+}
+
+async function uploadRuntimeToolsRelease({ version, publish = true } = {}) {
+  const releaseDir = getReleaseDir();
+  fs.mkdirSync(releaseDir, { recursive: true });
+  const runtimeToolBundle = stageRuntimeToolsBundle(releaseDir, { forceRebuild: true });
+  const runtimeToolTarget = resolveRuntimeToolReleaseTarget(version);
+  const runtimeToolReleaseName = `Desktop Runtime Tools ${runtimeToolTarget.tagName}`;
+  const notesPath = generateRuntimeToolReleaseNotes(version);
+
+  const runtimeToolReleaseMetadata = ensureReleaseExists({
+    tagName: runtimeToolTarget.tagName,
+    repo: runtimeToolTarget.repo,
+    title: runtimeToolReleaseName,
+    notesPath,
+    draft: true,
+  });
+
+  let uploadPaths = [runtimeToolBundle.archivePath, runtimeToolBundle.manifestPath];
+  if (runtimeToolReleaseMetadata.exists) {
+    const remoteRuntimeToolManifest = readRuntimeToolManifestFromRelease(
+      runtimeToolTarget.tagName,
+      runtimeToolTarget.repo
+    );
+    const localFingerprint = normalizeOptionalString(runtimeToolBundle.manifest?.fingerprint);
+    const remoteFingerprint = normalizeOptionalString(remoteRuntimeToolManifest?.fingerprint);
+    if (localFingerprint && remoteFingerprint && localFingerprint === remoteFingerprint) {
+      log(
+        `Runtime tools unchanged in ${runtimeToolTarget.repo}/${runtimeToolTarget.tagName}; skipping upload.`
+      );
+      uploadPaths = [];
+    } else {
+      log(`Runtime tools changed; uploading updates.`);
+    }
+  }
+
+  if (uploadPaths.length > 0) {
+    await uploadAssetsInParallel(runtimeToolTarget.tagName, uploadPaths, {
+      concurrency: parseUploadConcurrency(),
+      label: 'runtime tool',
+      repo: runtimeToolTarget.repo,
+      clobber: true,
+    });
+  }
+
+  if (publish && runtimeToolReleaseMetadata.isDraft) {
+    publishGitHubRelease(runtimeToolTarget.tagName, runtimeToolTarget.repo);
+  }
+
+  return {
+    version,
+    tagName: runtimeToolTarget.tagName,
+    repo: runtimeToolTarget.repo,
+    uploadedCount: uploadPaths.length,
+    published: publish,
+    url: `https://github.com/${runtimeToolTarget.repo}/releases/tag/${runtimeToolTarget.tagName}`,
+  };
 }
 
 function showHelp() {
@@ -2310,6 +3537,8 @@ Version Types:
 		Options:
 		  --dry-run, -n   - Show what would happen without making changes
 		  --build-only    - Build + package locally; skip GitHub release and git pushes
+		  --runtime-assets-only, --models-only
+		                  - Upload runtime/model assets only (skip app packaging + notarization + git)
 		  --sign          - With --build-only, force codesign + notarization (slower)
 		  --no-sign       - Skip codesign + notarization (fast local build)
 		  --force-unlock  - Remove stale deploy lock before starting
@@ -2327,6 +3556,7 @@ Version Types:
 	  pnpm run deploy --dry-run          # Test without changes
 	  pnpm run deploy minor --dry-run    # Test minor bump
 	  pnpm run deploy --required         # Required update release
+	  pnpm run deploy --models-only      # Publish runtime/model assets only
 
 This command will:
 1. Run lint and type checks (ESLint + TypeScript for frontend and API)
@@ -2353,6 +3583,15 @@ async function main() {
   const securityScanOnly = args.includes('--security-scan');
   const isDryRun = args.includes('--dry-run') || args.includes('-n');
   const buildOnly = args.includes('--build-only') || args.includes('--local-only');
+  const runtimeAssetsOnly =
+    args.includes('--runtime-assets-only') || args.includes('--models-only');
+  const runtimeToolsOnly = args.includes('--runtime-tools-only');
+  if (runtimeToolsOnly) {
+    error(
+      '--runtime-tools-only is disabled. Runtime tools are bundled in the main desktop app artifact.'
+    );
+    process.exit(1);
+  }
   let noSign = args.includes('--no-sign');
   const isRequired = args.includes('--required');
   const noBump = args.includes('--no-bump');
@@ -2408,6 +3647,11 @@ async function main() {
 
   log('Starting deployment...');
   log(`Version bump type: ${versionType}`);
+  if (runtimeAssetsOnly) {
+    log(
+      '📦 RUNTIME-ASSETS-ONLY MODE - Will upload runtime/model assets only; skipping app packaging/notarization and git pushes'
+    );
+  }
   if (noBump) {
     log('Keeping current version (--no-bump)');
   }
@@ -2430,7 +3674,7 @@ async function main() {
     process.exit(1);
   }
 
-  if (!buildOnly) {
+  if (!buildOnly || runtimeAssetsOnly) {
     // Check if gh CLI is available
     try {
       run('gh --version', { silent: true });
@@ -2449,12 +3693,37 @@ async function main() {
   try {
     registerDeployLockSignalHandlers();
     acquireDeployLock({ forceUnlock });
+    clearSkipPostdeployMarker();
 
-    const branch = getCurrentBranch();
-    if (!noPull) {
-      syncWithOrigin(branch);
+    if (!runtimeAssetsOnly) {
+      const branch = getCurrentBranch();
+      if (!noPull) {
+        syncWithOrigin(branch);
+      } else {
+        log('Skipping git sync (--no-pull).');
+      }
     } else {
-      log('Skipping git sync (--no-pull).');
+      log('Skipping git sync in runtime-only mode.');
+    }
+
+    if (runtimeAssetsOnly) {
+      const currentVersion = getCurrentVersion();
+      if (isDryRun) {
+        log(`Would upload runtime/model assets only for version reference ${currentVersion}.`);
+        log('Would skip app packaging, notarization, installer release creation, and git pushes.');
+        success('Dry run completed - no changes made');
+        return;
+      }
+
+      const runtimeResult = await uploadRuntimeAssetsRelease({
+        version: currentVersion,
+        publish: true,
+      });
+      writeSkipPostdeployMarker('runtime-assets-only');
+      success(
+        `Runtime assets deploy complete (${runtimeResult.uploadedCount} uploaded): ${runtimeResult.url}`
+      );
+      return;
     }
 
     if (isDryRun) {
@@ -2554,7 +3823,19 @@ async function main() {
       throw new Error(parallelErrors.join(' | '));
     }
 
-    publishGitHubRelease(releaseUploadResult.value.tagName);
+    publishGitHubRelease(releaseUploadResult.value.tagName, releaseUploadResult.value.repo);
+    for (const deferred of releaseUploadResult.value.deferredPublishes || []) {
+      if (!deferred || !deferred.tagName || !deferred.repo) {
+        continue;
+      }
+      if (
+        deferred.tagName === releaseUploadResult.value.tagName &&
+        deferred.repo === releaseUploadResult.value.repo
+      ) {
+        continue;
+      }
+      publishGitHubRelease(deferred.tagName, deferred.repo);
+    }
 
     // 5. Commit and push
     if (noBump) {

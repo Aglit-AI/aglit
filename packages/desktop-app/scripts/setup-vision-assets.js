@@ -37,7 +37,169 @@ function getUserDataPath() {
   return path.join(os.homedir(), '.config', appName);
 }
 
+function getRuntimeChannel() {
+  const explicit = normalizeOptionalString(process.env.AGLIT_RUNTIME_CHANNEL);
+  if (explicit) {
+    const normalized = explicit.toLowerCase();
+    if (normalized === 'development') return 'dev';
+    if (normalized === 'production' || normalized === 'stable' || normalized === 'latest')
+      return 'prod';
+    if (normalized === 'beta' || normalized === 'alpha' || normalized === 'preview')
+      return 'canary';
+    return normalized.replace(/[^a-z0-9_-]/g, '');
+  }
+
+  const isDevMode =
+    process.env.NODE_ENV === 'development' ||
+    (process.resourcesPath && process.resourcesPath.includes('node_modules'));
+  if (isDevMode) {
+    return 'dev';
+  }
+
+  const updateChannel = normalizeOptionalString(process.env.AGLIT_UPDATE_CHANNEL);
+  if (updateChannel) {
+    const normalized = updateChannel.toLowerCase();
+    if (!['latest', 'stable', 'prod', 'production', 'default'].includes(normalized)) {
+      return 'canary';
+    }
+  }
+
+  const userDataPath = (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase();
+  if (userDataPath.includes('canary')) {
+    return 'canary';
+  }
+
+  return 'prod';
+}
+
+function getRuntimeToolsRoot() {
+  const override = normalizeOptionalString(process.env.AGLIT_RUNTIME_TOOLS_ROOT);
+  if (override) {
+    if (override.startsWith('~/')) {
+      return path.join(os.homedir(), override.slice(2));
+    }
+    if (override.startsWith('~')) {
+      return path.join(os.homedir(), override.slice(1));
+    }
+    return path.resolve(override);
+  }
+  return path.join(
+    getUserDataPath(),
+    'runtime-tools',
+    getRuntimeChannel(),
+    `${process.platform}-${process.arch}`
+  );
+}
+
 const ROOT = path.resolve(__dirname, '..');
+const DEFAULT_RUNTIME_ASSET_TAG = 'models';
+
+function normalizeOptionalString(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function getRuntimeAssetConfig() {
+  const packageJsonPath = path.join(getAppDirectory(), 'package.json');
+  try {
+    const parsed = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+    const runtimeAssets =
+      parsed && typeof parsed.runtimeAssets === 'object' ? parsed.runtimeAssets : null;
+    if (!runtimeAssets) {
+      return { repo: null, tag: null, version: null };
+    }
+    const platformConfig = runtimeAssets[process.platform] || runtimeAssets.default || null;
+    if (!platformConfig || typeof platformConfig !== 'object') {
+      return { repo: null, tag: null, version: null };
+    }
+    return {
+      repo: normalizeOptionalString(platformConfig.repo),
+      tag: normalizeOptionalString(platformConfig.tag),
+      version: normalizeOptionalString(platformConfig.version),
+    };
+  } catch {
+    return { repo: null, tag: null, version: null };
+  }
+}
+
+function resolveRuntimeAssetRepo() {
+  const runtimeOverride =
+    (process.platform === 'darwin' && process.env.AGLIT_RUNTIME_ASSET_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RUNTIME_ASSET_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RUNTIME_ASSET_REPO_LINUX) ||
+    process.env.AGLIT_RUNTIME_ASSET_REPO;
+  if (runtimeOverride && String(runtimeOverride).trim()) {
+    return String(runtimeOverride).trim();
+  }
+
+  const releaseOverride =
+    (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX) ||
+    process.env.AGLIT_RELEASE_REPO;
+  if (releaseOverride && String(releaseOverride).trim()) {
+    return String(releaseOverride).trim();
+  }
+
+  const configuredRepo = getRuntimeAssetConfig().repo;
+  if (configuredRepo) {
+    return configuredRepo;
+  }
+
+  if (process.platform === 'darwin') {
+    return 'Aglit-AI/desktop-app-release-mac-models';
+  }
+  if (process.platform === 'win32') {
+    return 'Aglit-AI/desktop-app-release-win-models';
+  }
+  return 'Aglit-AI/desktop-app-release-linux-models';
+}
+
+function resolveRuntimeAssetTag() {
+  const explicitTag = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_TAG || process.env.AGLIT_RUNTIME_ASSET_TAG
+  );
+  if (explicitTag) {
+    return explicitTag;
+  }
+
+  const configuredRuntimeAssets = getRuntimeAssetConfig();
+  const configuredTag = configuredRuntimeAssets.tag || configuredRuntimeAssets.version;
+  if (configuredTag) {
+    return configuredTag;
+  }
+
+  const versionHint = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_VERSION ||
+      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+      process.env.AGLIT_APP_VERSION
+  );
+  if (versionHint) {
+    return versionHint.startsWith('v') ? versionHint : `v${versionHint}`;
+  }
+
+  return DEFAULT_RUNTIME_ASSET_TAG;
+}
+
+function resolveRuntimeAssetBaseUrl() {
+  const override =
+    process.env.AGLIT_RUNTIME_ASSET_BASE_URL ||
+    process.env.AGLIT_VENV_ASSET_BASE_URL ||
+    process.env.AGLIT_RUNTIME_ASSETS_URL;
+  if (override && String(override).trim()) {
+    return String(override).trim().replace(/\/+$/, '');
+  }
+
+  const repo = resolveRuntimeAssetRepo();
+  const tag = resolveRuntimeAssetTag();
+  if (!repo || !tag) {
+    return null;
+  }
+  return `https://github.com/${repo}/releases/download/${tag}`;
+}
 
 function resolveVisionPaths() {
   const candidates = [
@@ -64,18 +226,25 @@ function resolveVisionPaths() {
 
 const { visionDir, requirementsPath } = resolveVisionPaths();
 const defaultModelName = 'yolov8n.pt';
+const runtimeAssetBaseUrl = resolveRuntimeAssetBaseUrl();
 const defaultModelUrl =
   process.env.AGLIT_VISION_MODEL_URL ||
-  'https://github.com/ultralytics/assets/releases/download/v0.0.0/yolov8n.pt';
+  (runtimeAssetBaseUrl ? `${runtimeAssetBaseUrl}/yolov8n.pt` : null);
 const defaultImageModelName = 'mobilenetv2-7.onnx';
 const defaultImageLabelsName = 'imagenet-simple-labels.json';
 const defaultImageModelUrl =
   process.env.AGLIT_VISION_IMAGE_MODEL_URL ||
-  'https://github.com/onnx/models/raw/main/validated/vision/classification/mobilenet/model/mobilenetv2-7.onnx';
+  (runtimeAssetBaseUrl ? `${runtimeAssetBaseUrl}/mobilenetv2-7.onnx` : null);
 const defaultImageLabelsUrl =
   process.env.AGLIT_VISION_IMAGE_LABELS_URL ||
-  'https://raw.githubusercontent.com/anishathalye/imagenet-simple-labels/master/imagenet-simple-labels.json';
-const venvDir = path.join(getUserDataPath(), 'python-venvs', process.platform, 'vision');
+  (runtimeAssetBaseUrl ? `${runtimeAssetBaseUrl}/imagenet-simple-labels.json` : null);
+const venvDir = path.join(
+  getUserDataPath(),
+  'python-venvs',
+  getRuntimeChannel(),
+  process.platform,
+  'vision'
+);
 const venvModelsDir = path.join(venvDir, 'models');
 const defaultModelPath = path.join(venvModelsDir, defaultModelName);
 const defaultImageModelPath = path.join(venvModelsDir, defaultImageModelName);
@@ -141,7 +310,9 @@ function resolvePythonExec(prefix) {
 
 function getBundledPythonHome() {
   const appRoot = getAppDirectory();
+  const runtimeToolsRoot = getRuntimeToolsRoot();
   const candidates = [
+    runtimeToolsRoot ? path.join(runtimeToolsRoot, 'python-standalone', 'python') : null,
     // Packaged app extraResources root
     process.resourcesPath ? path.join(process.resourcesPath, 'python-standalone', 'python') : null,
     // Dev source layout (scripts from packages/desktop-app/scripts)
@@ -437,6 +608,13 @@ async function downloadModelIfNeeded(prefix) {
   fs.mkdirSync(targetDir, { recursive: true });
 
   const downloadUrl = process.env.AGLIT_VISION_MODEL_URL || defaultModelUrl;
+  if (!downloadUrl) {
+    warn(
+      'No vision model URL configured. Set AGLIT_VISION_MODEL_URL or runtime asset base variables.',
+      prefix
+    );
+    return false;
+  }
   log(`Downloading YOLO model from ${downloadUrl}`, prefix);
 
   const success = await downloadFileWithRedirect(downloadUrl, modelPath, prefix);
@@ -456,13 +634,22 @@ async function downloadImageAssetsIfNeeded(prefix) {
   if (!isUsableModel(modelPath)) {
     const targetDir = modelPath === defaultImageModelPath ? venvModelsDir : path.dirname(modelPath);
     fs.mkdirSync(targetDir, { recursive: true });
-    log(`Downloading image classifier model from ${defaultImageModelUrl}`, prefix);
-    const downloaded = await downloadFileWithRedirect(defaultImageModelUrl, modelPath, prefix);
-    if (!downloaded || !isUsableModel(modelPath)) {
-      warn('Image classifier model download failed; image analysis may be unavailable.', prefix);
+    const imageModelUrl = process.env.AGLIT_VISION_IMAGE_MODEL_URL || defaultImageModelUrl;
+    if (!imageModelUrl) {
+      warn(
+        'No image model URL configured. Set AGLIT_VISION_IMAGE_MODEL_URL or runtime asset base variables.',
+        prefix
+      );
       ok = false;
     } else {
-      log(`Image model stored at ${modelPath}`, prefix);
+      log(`Downloading image classifier model from ${imageModelUrl}`, prefix);
+      const downloaded = await downloadFileWithRedirect(imageModelUrl, modelPath, prefix);
+      if (!downloaded || !isUsableModel(modelPath)) {
+        warn('Image classifier model download failed; image analysis may be unavailable.', prefix);
+        ok = false;
+      } else {
+        log(`Image model stored at ${modelPath}`, prefix);
+      }
     }
   }
 
@@ -470,13 +657,22 @@ async function downloadImageAssetsIfNeeded(prefix) {
     const targetDir =
       labelsPath === defaultImageLabelsPath ? venvModelsDir : path.dirname(labelsPath);
     fs.mkdirSync(targetDir, { recursive: true });
-    log(`Downloading ImageNet labels from ${defaultImageLabelsUrl}`, prefix);
-    const downloaded = await downloadFileWithRedirect(defaultImageLabelsUrl, labelsPath, prefix);
-    if (!downloaded || !isUsableAsset(labelsPath)) {
-      warn('Image labels download failed; image analysis labels may be unavailable.', prefix);
+    const labelsUrl = process.env.AGLIT_VISION_IMAGE_LABELS_URL || defaultImageLabelsUrl;
+    if (!labelsUrl) {
+      warn(
+        'No ImageNet labels URL configured. Set AGLIT_VISION_IMAGE_LABELS_URL or runtime asset base variables.',
+        prefix
+      );
       ok = false;
     } else {
-      log(`Image labels stored at ${labelsPath}`, prefix);
+      log(`Downloading ImageNet labels from ${labelsUrl}`, prefix);
+      const downloaded = await downloadFileWithRedirect(labelsUrl, labelsPath, prefix);
+      if (!downloaded || !isUsableAsset(labelsPath)) {
+        warn('Image labels download failed; image analysis labels may be unavailable.', prefix);
+        ok = false;
+      } else {
+        log(`Image labels stored at ${labelsPath}`, prefix);
+      }
     }
   }
 

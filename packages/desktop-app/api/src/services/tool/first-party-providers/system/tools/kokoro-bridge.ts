@@ -29,6 +29,152 @@ function getVenvPython(): string {
 function getModelDir(): string {
   return path.join(getVenvDir(), 'models');
 }
+
+const DEFAULT_RUNTIME_ASSET_TAG = 'models';
+let cachedRuntimePackageMetadata: Record<string, unknown> | null = null;
+
+function normalizeOptionalString(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function getRuntimePackageMetadata(): Record<string, unknown> {
+  if (cachedRuntimePackageMetadata) {
+    return cachedRuntimePackageMetadata;
+  }
+  const appPath = PathManager.getAppInstallationPath();
+  const candidates = [
+    path.join(appPath, 'app.asar', 'package.json'),
+    path.join(appPath, 'package.json'),
+    path.join(appPath, '..', 'package.json'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      if (!fs.existsSync(candidate)) {
+        continue;
+      }
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        cachedRuntimePackageMetadata = parsed;
+        return cachedRuntimePackageMetadata;
+      }
+    } catch {
+      // keep searching
+    }
+  }
+  cachedRuntimePackageMetadata = {};
+  return cachedRuntimePackageMetadata;
+}
+
+function getRuntimeAssetConfig(): {
+  repo: string | null;
+  tag: string | null;
+  version: string | null;
+} {
+  const metadata = getRuntimePackageMetadata();
+  const runtimeAssets =
+    metadata && typeof metadata.runtimeAssets === 'object'
+      ? (metadata.runtimeAssets as Record<string, unknown>)
+      : null;
+  if (!runtimeAssets) {
+    return { repo: null, tag: null, version: null };
+  }
+  const platformConfig =
+    (runtimeAssets[process.platform] as Record<string, unknown> | undefined) ||
+    (runtimeAssets.default as Record<string, unknown> | undefined) ||
+    null;
+  if (!platformConfig || typeof platformConfig !== 'object') {
+    return { repo: null, tag: null, version: null };
+  }
+  return {
+    repo: normalizeOptionalString(platformConfig.repo),
+    tag: normalizeOptionalString(platformConfig.tag),
+    version: normalizeOptionalString(platformConfig.version),
+  };
+}
+
+function resolveRuntimeAssetRepo(): string {
+  const runtimeOverride =
+    (process.platform === 'darwin' && process.env.AGLIT_RUNTIME_ASSET_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RUNTIME_ASSET_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RUNTIME_ASSET_REPO_LINUX) ||
+    process.env.AGLIT_RUNTIME_ASSET_REPO;
+  if (runtimeOverride && String(runtimeOverride).trim()) {
+    return String(runtimeOverride).trim();
+  }
+
+  const releaseOverride =
+    (process.platform === 'darwin' && process.env.AGLIT_RELEASE_REPO_MAC) ||
+    (process.platform === 'win32' && process.env.AGLIT_RELEASE_REPO_WIN) ||
+    (process.platform === 'linux' && process.env.AGLIT_RELEASE_REPO_LINUX) ||
+    process.env.AGLIT_RELEASE_REPO;
+  if (releaseOverride && String(releaseOverride).trim()) {
+    return String(releaseOverride).trim();
+  }
+
+  const configured = getRuntimeAssetConfig().repo;
+  if (configured) {
+    return configured;
+  }
+  if (process.platform === 'darwin') {
+    return 'Aglit-AI/desktop-app-release-mac-models';
+  }
+  if (process.platform === 'win32') {
+    return 'Aglit-AI/desktop-app-release-win-models';
+  }
+  return 'Aglit-AI/desktop-app-release-linux-models';
+}
+
+function resolveRuntimeAssetTag(): string {
+  const explicitTag = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_TAG || process.env.AGLIT_RUNTIME_ASSET_TAG
+  );
+  if (explicitTag) {
+    return explicitTag;
+  }
+  const configuredRuntimeAssets = getRuntimeAssetConfig();
+  const configured = configuredRuntimeAssets.tag || configuredRuntimeAssets.version;
+  if (configured) {
+    return configured;
+  }
+  const explicitVersion = normalizeOptionalString(
+    process.env.AGLIT_MODEL_ASSET_VERSION ||
+      process.env.AGLIT_RUNTIME_ASSET_VERSION ||
+      process.env.AGLIT_APP_VERSION
+  );
+  if (explicitVersion) {
+    return explicitVersion.startsWith('v') ? explicitVersion : `v${explicitVersion}`;
+  }
+  return DEFAULT_RUNTIME_ASSET_TAG;
+}
+
+function resolveRuntimeAssetBaseUrl(): string | null {
+  const override =
+    process.env.AGLIT_RUNTIME_ASSET_BASE_URL ||
+    process.env.AGLIT_RUNTIME_ASSETS_URL ||
+    process.env.AGLIT_VENV_ASSET_BASE_URL;
+  if (override && String(override).trim()) {
+    return String(override).trim().replace(/\/+$/, '');
+  }
+
+  const repo = resolveRuntimeAssetRepo();
+  const tag = resolveRuntimeAssetTag();
+  if (!repo || !tag) {
+    return null;
+  }
+  return `https://github.com/${repo}/releases/download/${tag}`;
+}
+
+function resolveKokoroOnnxAssetUrl(assetName: string): string | null {
+  const base = resolveRuntimeAssetBaseUrl();
+  if (!base) {
+    return null;
+  }
+  return `${base}/${assetName}`;
+}
 function getKokoroPidDir(): string {
   return path.join(PathManager.getUserDataPath(), 'runtime');
 }
@@ -1802,7 +1948,12 @@ async function downloadKokoroModels(): Promise<void> {
   if (isFileTooSmall(modelPath, MIN_MODEL_BYTES)) {
     console.log('📥 Downloading Kokoro model (kokoro-v1.0.onnx)...');
     const modelUrl =
-      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx';
+      process.env.AGLIT_KOKORO_ONNX_MODEL_URL || resolveKokoroOnnxAssetUrl('kokoro-v1.0.onnx');
+    if (!modelUrl) {
+      throw new Error(
+        'No Kokoro ONNX model URL configured. Set AGLIT_KOKORO_ONNX_MODEL_URL or runtime asset base env.'
+      );
+    }
     const tempModelPath = `${modelPath}.download`;
     try {
       if (fs.existsSync(tempModelPath)) {
@@ -1873,10 +2024,14 @@ async function downloadKokoroModels(): Promise<void> {
       return;
     }
     console.log('📥 Downloading Kokoro voices (voices-v1.0.bin)...');
-    const voicesUrls = [
-      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin',
-      'https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files/voices-v1.0.bin',
-    ];
+    const configuredVoicesUrl =
+      process.env.AGLIT_KOKORO_ONNX_VOICES_URL || resolveKokoroOnnxAssetUrl('voices-v1.0.bin');
+    const voicesUrls = configuredVoicesUrl ? [configuredVoicesUrl] : [];
+    if (voicesUrls.length === 0) {
+      throw new Error(
+        'No Kokoro ONNX voices URL configured. Set AGLIT_KOKORO_ONNX_VOICES_URL or runtime asset base env.'
+      );
+    }
     let downloaded = false;
     let lastError = '';
     for (const voicesUrl of voicesUrls) {

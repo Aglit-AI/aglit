@@ -1,6 +1,30 @@
 const path = require('path');
 const baseConfig = require('./package.json').build || {};
 const { collectProviderRuntimeDependencyClosure } = require('./scripts/utils/provider-runtime-deps');
+const EXTERNAL_RUNTIME_PROVIDER_PACKAGES = [
+  '@google/gemini-cli',
+  '@google/gemini-cli-core',
+  '@anthropic-ai/claude-code',
+  '@openai/codex',
+  '@qwen-code/qwen-code',
+  'cloudflared',
+];
+const EXTERNAL_RUNTIME_VISION_PACKAGES = [
+  '@xenova/transformers',
+  'onnxruntime-node',
+  'onnxruntime-web',
+  '@mediapipe/camera_utils',
+  '@mediapipe/drawing_utils',
+  '@mediapipe/holistic',
+];
+const EXTERNAL_RUNTIME_TOOL_PACKAGES = [
+  ...EXTERNAL_RUNTIME_PROVIDER_PACKAGES,
+  ...EXTERNAL_RUNTIME_VISION_PACKAGES,
+];
+// Bundle runtime tools/python by default. Set to "0" to externalize.
+const shouldBundleRuntimeTools = (process.env.AGLIT_BUNDLE_RUNTIME_TOOLS || '').trim() !== '0';
+const shouldBundleRuntimePython = (process.env.AGLIT_BUNDLE_RUNTIME_PYTHON || '').trim() !== '0';
+const shouldBundleDistModels = (process.env.AGLIT_BUNDLE_DIST_MODELS || '').trim() === '1';
 
 const config = {
   ...baseConfig,
@@ -10,37 +34,106 @@ const config = {
 };
 
 const rootNodeModulesPath = path.resolve(__dirname, '..', '..', 'node_modules');
-try {
-  const providerClosure = collectProviderRuntimeDependencyClosure({
-    nodeModulesRoot: rootNodeModulesPath,
-  });
-  if (providerClosure.missing.length > 0) {
+if (shouldBundleRuntimeTools) {
+  try {
+    const providerClosure = collectProviderRuntimeDependencyClosure({
+      nodeModulesRoot: rootNodeModulesPath,
+    });
+    if (providerClosure.missing.length > 0) {
+      console.warn(
+        `[electron-builder] Provider dependency closure has missing packages: ${providerClosure.missing.join(', ')}`
+      );
+    }
+
+    const providerUnpackPatterns = providerClosure.packages.map(
+      packageName => `node_modules/${packageName}/**`
+    );
+
+    if (!Array.isArray(config.asarUnpack)) {
+      config.asarUnpack = [];
+    }
+
+    for (const pattern of providerUnpackPatterns) {
+      if (!config.asarUnpack.includes(pattern)) {
+        config.asarUnpack.push(pattern);
+      }
+    }
+
+    console.log(
+      `[electron-builder] Added ${providerUnpackPatterns.length} provider runtime packages to asarUnpack`
+    );
+  } catch (error) {
     console.warn(
-      `[electron-builder] Provider dependency closure has missing packages: ${providerClosure.missing.join(', ')}`
+      `[electron-builder] Failed to calculate provider runtime dependency closure: ${error.message}`
     );
   }
-
-  const providerUnpackPatterns = providerClosure.packages.map(
-    packageName => `node_modules/${packageName}/**`
-  );
-
-  if (!Array.isArray(config.asarUnpack)) {
-    config.asarUnpack = [];
+} else {
+  if (!Array.isArray(config.files)) {
+    config.files = [];
   }
+  for (const packageName of EXTERNAL_RUNTIME_TOOL_PACKAGES) {
+    const directExcludePattern = `!node_modules/${packageName}/**`;
+    if (!config.files.includes(directExcludePattern)) {
+      config.files.push(directExcludePattern);
+    }
 
-  for (const pattern of providerUnpackPatterns) {
-    if (!config.asarUnpack.includes(pattern)) {
-      config.asarUnpack.push(pattern);
+    // pnpm store path for scoped packages: @scope/name -> @scope+name@x.y.z/node_modules/@scope/name/**
+    const pnpmName = packageName.replace(/\//g, '+');
+    const pnpmExcludePattern = `!node_modules/.pnpm/${pnpmName}@*/node_modules/${packageName}/**`;
+    if (!config.files.includes(pnpmExcludePattern)) {
+      config.files.push(pnpmExcludePattern);
+    }
+
+    // Defensive pattern when pnpm attaches peer suffixes in store directory names.
+    const pnpmWildcardPattern = `!node_modules/.pnpm/**/node_modules/${packageName}/**`;
+    if (!config.files.includes(pnpmWildcardPattern)) {
+      config.files.push(pnpmWildcardPattern);
+    }
+
+    // Extra defensive glob to catch nested or rewritten node_modules layouts.
+    const deepExcludePattern = `!**/node_modules/${packageName}/**`;
+    if (!config.files.includes(deepExcludePattern)) {
+      config.files.push(deepExcludePattern);
     }
   }
 
+  if (Array.isArray(config.asarUnpack)) {
+    config.asarUnpack = config.asarUnpack.filter(pattern => {
+      const normalizedPattern = String(pattern || '').replace(/\\/g, '/');
+      return !EXTERNAL_RUNTIME_TOOL_PACKAGES.some(packageName => {
+        const packagePrefix = `node_modules/${packageName}/`;
+        return (
+          normalizedPattern === `node_modules/${packageName}/**` ||
+          normalizedPattern.startsWith(packagePrefix)
+        );
+      });
+    });
+  }
+
   console.log(
-    `[electron-builder] Added ${providerUnpackPatterns.length} provider runtime packages to asarUnpack`
+    `[electron-builder] Runtime tools externalized (${EXTERNAL_RUNTIME_TOOL_PACKAGES.length} package roots excluded)`
   );
-} catch (error) {
-  console.warn(
-    `[electron-builder] Failed to calculate provider runtime dependency closure: ${error.message}`
-  );
+}
+
+if (!shouldBundleRuntimePython && Array.isArray(config.extraResources)) {
+  config.extraResources = config.extraResources.filter(entry => {
+    const from = typeof entry?.from === 'string' ? entry.from : '';
+    return from !== 'resources/python-venvs' && from !== 'resources/python-standalone-packaged';
+  });
+  console.log('[electron-builder] Runtime Python externalized (python-standalone + python-venvs manifest excluded)');
+}
+
+if (!shouldBundleDistModels) {
+  if (!Array.isArray(config.files)) {
+    config.files = [];
+  }
+  const distModelExcludes = ['!dist/models/**'];
+  for (const pattern of distModelExcludes) {
+    if (!config.files.includes(pattern)) {
+      config.files.push(pattern);
+    }
+  }
+  console.log('[electron-builder] dist/models externalized (runtime models archive expected)');
 }
 
 if (Array.isArray(config.asarUnpack)) {
