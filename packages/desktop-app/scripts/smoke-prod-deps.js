@@ -329,7 +329,54 @@ async function waitForKokoroHelperReady({ helperPath, metalDir, modelDir, timeou
 function getVenvPythonPath({ smokeUserData, venvName }) {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
   const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
-  return path.join(smokeUserData, 'python-venvs', process.platform, venvName, binDir, pythonBin);
+  const normalizeChannel = value => {
+    const trimmed = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    if (!trimmed) return null;
+    if (trimmed === 'development') return 'dev';
+    if (trimmed === 'production' || trimmed === 'stable' || trimmed === 'latest') return 'prod';
+    if (trimmed === 'beta' || trimmed === 'alpha' || trimmed === 'preview') return 'canary';
+    return trimmed.replace(/[^a-z0-9_-]/g, '');
+  };
+
+  const channelCandidates = [];
+  const pushChannel = value => {
+    const normalized = normalizeChannel(value);
+    if (normalized && !channelCandidates.includes(normalized)) {
+      channelCandidates.push(normalized);
+    }
+  };
+
+  pushChannel(process.env.AGLIT_RUNTIME_CHANNEL);
+  pushChannel(process.env.AGLIT_UPDATE_CHANNEL);
+  pushChannel('prod');
+  pushChannel('canary');
+  pushChannel('dev');
+
+  const legacyPath = path.join(
+    smokeUserData,
+    'python-venvs',
+    process.platform,
+    venvName,
+    binDir,
+    pythonBin
+  );
+  const candidates = [
+    ...channelCandidates.map(channel =>
+      path.join(
+        smokeUserData,
+        'python-venvs',
+        channel,
+        process.platform,
+        venvName,
+        binDir,
+        pythonBin
+      )
+    ),
+    legacyPath,
+  ];
+
+  const resolved = candidates.find(candidate => fileExists(candidate));
+  return resolved || candidates[0] || legacyPath;
 }
 
 function runPythonImportProbe({ pythonPath, moduleName, bundledPythonHome, cwd }) {
