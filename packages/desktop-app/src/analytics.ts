@@ -8,6 +8,7 @@ const GA_SCRIPT_ID = 'aglit-ga-script';
 const MOBILE_ANALYTICS_PLATFORMS = new Set(['ios', 'android']);
 const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
 const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
+const UNKNOWN_TELEMETRY_VALUE = 'unknown';
 
 type AnalyticsPlatform = 'web' | 'ios' | 'android';
 
@@ -53,6 +54,9 @@ class AnalyticsService {
   private configuredMeasurementIds = new Set<string>();
   private readonly isDev = Boolean(import.meta.env?.DEV);
   private readonly gaSessionId = Math.floor(Date.now() / 1000);
+  private readonly desktopOs = this.resolveDesktopOs();
+  private desktopAppVersionId = UNKNOWN_TELEMETRY_VALUE;
+  private desktopAppVersionLookupStarted = false;
 
   constructor() {
     this.init();
@@ -62,6 +66,7 @@ class AnalyticsService {
     this.isEnabled = this.shouldEnable();
     this.isGoogleAnalyticsEnabled = this.shouldEnableGoogleAnalytics();
     this.isCloudflareAnalyticsEnabled = this.shouldEnableCloudflareAnalytics();
+    this.ensureDesktopAppVersion();
     this.setupCustomLocation();
     if (this.isGoogleAnalyticsEnabled) {
       this.resetInvalidGaSessionState();
@@ -120,10 +125,7 @@ class AnalyticsService {
     if (typeof disableFlag === 'string') {
       const normalized = disableFlag.trim().toLowerCase();
       return (
-        normalized === '1' ||
-        normalized === 'true' ||
-        normalized === 'yes' ||
-        normalized === 'on'
+        normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on'
       );
     }
     return false;
@@ -134,6 +136,68 @@ class AnalyticsService {
       return false;
     }
     return window.__AGLIT_ANALYTICS_FORWARD_ONLY__ === true;
+  }
+
+  private normalizeTelemetryValue(
+    value: unknown,
+    fallback = UNKNOWN_TELEMETRY_VALUE,
+    maxLength = 80
+  ): string {
+    if (typeof value === 'string') {
+      const normalized = value.trim();
+      return normalized.length > 0 ? normalized.slice(0, maxLength) : fallback;
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value).slice(0, maxLength);
+    }
+    return fallback;
+  }
+
+  private resolveDesktopOs(): string {
+    if (typeof window === 'undefined') {
+      return UNKNOWN_TELEMETRY_VALUE;
+    }
+
+    const electronPlatform = (window as any).electronAPI?.platform;
+    if (typeof electronPlatform === 'string' && electronPlatform.trim().length > 0) {
+      return this.normalizeTelemetryValue(electronPlatform.toLowerCase());
+    }
+
+    const uaDataPlatform = (navigator as any)?.userAgentData?.platform;
+    if (typeof uaDataPlatform === 'string' && uaDataPlatform.trim().length > 0) {
+      return this.normalizeTelemetryValue(uaDataPlatform.toLowerCase());
+    }
+
+    return this.normalizeTelemetryValue(
+      (navigator.platform || navigator.userAgent || '').toLowerCase()
+    );
+  }
+
+  private ensureDesktopAppVersion() {
+    if (typeof window === 'undefined' || this.desktopAppVersionLookupStarted) {
+      return;
+    }
+
+    const getAppVersion = (window as any).electronAPI?.getAppVersion;
+    if (typeof getAppVersion !== 'function') {
+      return;
+    }
+
+    this.desktopAppVersionLookupStarted = true;
+    try {
+      const appVersionResult = getAppVersion();
+      if (appVersionResult && typeof (appVersionResult as Promise<unknown>).then === 'function') {
+        void (appVersionResult as Promise<unknown>)
+          .then(appVersion => {
+            this.desktopAppVersionId = this.normalizeTelemetryValue(appVersion);
+          })
+          .catch(() => undefined);
+        return;
+      }
+      this.desktopAppVersionId = this.normalizeTelemetryValue(appVersionResult);
+    } catch {
+      // Ignore and keep unknown fallback.
+    }
   }
 
   private resolveAnalyticsPlatform(): AnalyticsPlatform {
@@ -365,6 +429,8 @@ class AnalyticsService {
       analytics_platform: platform,
       analytics_surface: surface,
       is_mobile_embed: MOBILE_ANALYTICS_PLATFORMS.has(platform) ? 1 : 0,
+      desktop_os: this.desktopOs,
+      desktop_app_version_id: this.desktopAppVersionId,
       // Force valid GA4 session controls to avoid silent drops from invalid sid values.
       session_id: this.gaSessionId,
       session_number: 1,

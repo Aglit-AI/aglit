@@ -769,6 +769,60 @@ type ActionToolOption = {
 };
 
 const DEFAULT_TASK_TOOL_ID = 'p1_chat';
+const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+
+type TaskExecutionMetadata = {
+  openWindowedChat: boolean;
+  autoApproveTools: boolean;
+};
+
+const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
+  openWindowedChat: true,
+  autoApproveTools: false,
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value);
+
+const getTaskExecutionMetadata = (node?: ToolActionNode | null): TaskExecutionMetadata => {
+  if (!node) {
+    return { ...DEFAULT_TASK_EXECUTION_METADATA };
+  }
+
+  const metadata = isRecord(node.config?.metadata) ? node.config.metadata : {};
+  const raw = metadata[TASK_EXECUTION_METADATA_KEY];
+  if (!isRecord(raw)) {
+    return { ...DEFAULT_TASK_EXECUTION_METADATA };
+  }
+
+  return {
+    openWindowedChat:
+      typeof raw['openWindowedChat'] === 'boolean'
+        ? raw['openWindowedChat']
+        : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat,
+    autoApproveTools:
+      typeof raw['autoApproveTools'] === 'boolean'
+        ? raw['autoApproveTools']
+        : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools,
+  };
+};
+
+const withTaskExecutionMetadata = (
+  node: ToolActionNode,
+  taskExecution: TaskExecutionMetadata
+): ToolActionNode => {
+  const metadata = isRecord(node.config?.metadata) ? node.config.metadata : {};
+  return {
+    ...node,
+    config: {
+      ...node.config,
+      metadata: {
+        ...metadata,
+        [TASK_EXECUTION_METADATA_KEY]: taskExecution,
+      },
+    } as ToolActionConfig,
+  };
+};
 
 const buildDefaultToolArgs = (toolId: string, schema?: Record<string, any> | null) => {
   if (toolId === 'p1_chat') {
@@ -913,22 +967,16 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
     }
     const defaultTool = tools.find(tool => tool.id === DEFAULT_TASK_TOOL_ID) ?? null;
     const args = buildDefaultToolArgs(DEFAULT_TASK_TOOL_ID, defaultTool?.inputSchema ?? null);
-    const nextNode: ToolActionNode = {
-      id: generateNodeId('call-tool'),
-      type: 'call-tool',
-      label: 'Run tool',
-      description: 'Invoke a tool when the task triggers.',
-      config: {
-        toolId: DEFAULT_TASK_TOOL_ID,
-        arguments: args,
-      } as ToolActionConfig,
-    };
+    const nextNode = createDefaultToolNode(DEFAULT_TASK_TOOL_ID);
+    nextNode.config.arguments = args;
     onChange({ tool: nextNode });
   }, [toolNode, onChange, tools]);
 
   const selectedToolId = toolNode?.config?.toolId ?? DEFAULT_TASK_TOOL_ID;
   const selectedTool = tools.find(tool => tool.id === selectedToolId) ?? null;
   const selectedArgs = (toolNode?.config?.arguments as Record<string, any>) ?? {};
+  const taskExecution = useMemo(() => getTaskExecutionMetadata(toolNode), [toolNode]);
+  const isChatToolSelected = selectedToolId === 'p1_chat';
 
   const filteredTools = useMemo(() => {
     const query = toolSearch.trim().toLowerCase();
@@ -939,6 +987,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   const handleToolChange = (toolId: string) => {
     const nextTool = tools.find(tool => tool.id === toolId) ?? null;
     const nextArgs = buildDefaultToolArgs(toolId, nextTool?.inputSchema ?? null);
+    const nextExecution = getTaskExecutionMetadata(toolNode);
     const nextNode: ToolActionNode = {
       id: toolNode?.id ?? generateNodeId('call-tool'),
       type: 'call-tool',
@@ -949,7 +998,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
         arguments: nextArgs,
       } as ToolActionConfig,
     };
-    onChange({ tool: nextNode });
+    onChange({ tool: withTaskExecutionMetadata(nextNode, nextExecution) });
   };
 
   const handleArgChange = (key: string, value: any) => {
@@ -962,6 +1011,15 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
         arguments: nextArgs,
       } as ToolActionConfig,
     };
+    onChange({ tool: nextNode });
+  };
+
+  const handleTaskExecutionChange = (updates: Partial<TaskExecutionMetadata>) => {
+    if (!toolNode) return;
+    const nextNode = withTaskExecutionMetadata(toolNode, {
+      ...taskExecution,
+      ...updates,
+    });
     onChange({ tool: nextNode });
   };
 
@@ -1016,6 +1074,55 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
               Tool inputs
             </label>
+            <div className="mt-3 rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Task execution preferences
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Applies to <code>p1_chat</code> when <code>action=send_message</code>.
+              </p>
+              <div className="mt-3 space-y-3">
+                <label className="flex items-start justify-between gap-3 text-sm text-slate-200">
+                  <div>
+                    <p className="font-medium text-slate-100">Open windowed chat</p>
+                    <p className="text-xs text-slate-500">
+                      Open/focus the task chat session window when the task runs.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={taskExecution.openWindowedChat}
+                    onChange={event =>
+                      handleTaskExecutionChange({ openWindowedChat: event.target.checked })
+                    }
+                    disabled={!isChatToolSelected}
+                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-400 disabled:opacity-50"
+                  />
+                </label>
+                <label className="flex items-start justify-between gap-3 text-sm text-slate-200">
+                  <div>
+                    <p className="font-medium text-slate-100">Autopilot (auto-approve tools)</p>
+                    <p className="text-xs text-slate-500">
+                      When off, the task chat run requires approvals.
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={taskExecution.autoApproveTools}
+                    onChange={event =>
+                      handleTaskExecutionChange({ autoApproveTools: event.target.checked })
+                    }
+                    disabled={!isChatToolSelected}
+                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-400 disabled:opacity-50"
+                  />
+                </label>
+              </div>
+              {!isChatToolSelected ? (
+                <p className="mt-3 text-xs text-slate-500">
+                  Select <code>p1_chat</code> to configure chat execution behavior.
+                </p>
+              ) : null}
+            </div>
             {toolsStatus === 'error' ? (
               <p className="mt-2 text-sm text-rose-300">Failed to load tools.</p>
             ) : flattenedParams.length === 0 ? (
@@ -1083,7 +1190,7 @@ function normalizeDays(days?: number[]): number[] | undefined {
 }
 
 function createDefaultToolNode(toolId: string = DEFAULT_TASK_TOOL_ID): ToolActionNode {
-  return {
+  const node: ToolActionNode = {
     id: generateNodeId('call-tool'),
     type: 'call-tool',
     label: 'Run tool',
@@ -1093,6 +1200,7 @@ function createDefaultToolNode(toolId: string = DEFAULT_TASK_TOOL_ID): ToolActio
       arguments: buildDefaultToolArgs(toolId),
     } as ToolActionConfig,
   };
+  return withTaskExecutionMetadata(node, { ...DEFAULT_TASK_EXECUTION_METADATA });
 }
 
 function createDefaultWorkflowForm(): WorkflowFormState {

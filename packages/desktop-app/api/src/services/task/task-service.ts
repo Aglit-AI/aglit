@@ -13,19 +13,69 @@ import {
   UpdateTaskRequest,
   FirstPartyToolId,
 } from '@aglit-ai/types';
+import { FileStorageManager } from '../core/file-storage-manager';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
 };
-
-import { FileStorageManager } from '../core/file-storage-manager';
+const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+type TaskExecutionMetadata = {
+  openWindowedChat: boolean;
+  autoApproveTools: boolean;
+};
+const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
+  openWindowedChat: true,
+  autoApproveTools: false,
+};
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
 const RUN_KEY_PREFIX = 'run:';
 
 function ensureTaskId(id: string): TaskId {
   return id as TaskId;
+}
+
+function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
+  if (!value || typeof value !== 'object') {
+    return { ...DEFAULT_TASK_EXECUTION_METADATA };
+  }
+
+  const candidate = value as Partial<TaskExecutionMetadata>;
+  return {
+    openWindowedChat:
+      typeof candidate['openWindowedChat'] === 'boolean'
+        ? candidate['openWindowedChat']
+        : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat,
+    autoApproveTools:
+      typeof candidate['autoApproveTools'] === 'boolean'
+        ? candidate['autoApproveTools']
+        : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools,
+  };
+}
+
+function withDefaultTaskExecutionMetadata(sequence: CreateTaskRequest['sequence']) {
+  const toolNode = sequence?.tool;
+  if (!toolNode || !toolNode.config) {
+    return sequence;
+  }
+
+  const metadata = (toolNode.config.metadata ?? {}) as Record<string, unknown>;
+  return {
+    ...sequence,
+    tool: {
+      ...toolNode,
+      config: {
+        ...toolNode.config,
+        metadata: {
+          ...metadata,
+          [TASK_EXECUTION_METADATA_KEY]: toTaskExecutionMetadata(
+            metadata[TASK_EXECUTION_METADATA_KEY]
+          ),
+        },
+      },
+    },
+  };
 }
 
 @singleton()
@@ -104,6 +154,9 @@ export class TaskService {
             agent_id: 'root-agent',
             message: 'Describe the task that should be performed.',
           },
+          metadata: {
+            [TASK_EXECUTION_METADATA_KEY]: { ...DEFAULT_TASK_EXECUTION_METADATA },
+          },
         },
       },
     };
@@ -121,7 +174,9 @@ export class TaskService {
         payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
       status: payload.status ?? 'draft',
       trigger: payload.trigger ?? this.createDefaultTrigger(),
-      sequence: payload.sequence ?? this.createDefaultSequence(),
+      sequence: payload.sequence
+        ? withDefaultTaskExecutionMetadata(payload.sequence)
+        : this.createDefaultSequence(),
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,
@@ -154,7 +209,9 @@ export class TaskService {
             ? [...new Set(updates.categories)]
             : [],
       trigger: updates.trigger ?? existing.trigger,
-      sequence: updates.sequence ?? existing.sequence,
+      sequence: updates.sequence
+        ? withDefaultTaskExecutionMetadata(updates.sequence)
+        : existing.sequence,
       status: (updates.status ?? existing.status) as TaskStatus,
       updatedAt: now,
     };

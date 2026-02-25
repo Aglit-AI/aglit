@@ -1,6 +1,8 @@
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getManagementApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from './file-storage-manager';
+import fs from 'fs';
+import path from 'path';
 
 export type TelemetryMetricType = 'count' | 'gauge' | 'rate' | 'distribution';
 
@@ -25,11 +27,12 @@ interface TelemetryPayload {
 }
 
 class TelemetryProxyService {
+  private static readonly UNKNOWN_VALUE = 'unknown';
   private readonly storageManager = new FileStorageManager();
   private cachedAccessToken: string | null = null;
   private cachedTokenAt = 0;
   private readonly tokenCacheMs = 5 * 60 * 1000;
-  private readonly endpoint = `${getManagementApiBaseUrl()}/telemetry`;
+  private readonly endpoints = this.buildTelemetryEndpoints();
   private readonly flushIntervalMs = 30 * 1000;
   private readonly maxQueuedMetrics = 200;
   private readonly maxQueuedLogs = 200;
@@ -39,6 +42,101 @@ class TelemetryProxyService {
   private pendingLogs: TelemetryLogInput[] = [];
   private isFlushing = false;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastFailureLogAt = 0;
+  private readonly failureLogCooldownMs = 30 * 1000;
+  private readonly runtimeOs = this.normalizeTelemetryValue(process.platform, 40);
+  private readonly appVersionId = this.resolveAppVersionId();
+  private readonly contextTags = [
+    `os:${this.normalizeTagValue(this.runtimeOs)}`,
+    `app_version:${this.normalizeTagValue(this.appVersionId)}`,
+  ];
+
+  private buildTelemetryEndpoints(): string[] {
+    const baseUrl = getManagementApiBaseUrl().replace(/\/+$/, '');
+    return Array.from(new Set([`${baseUrl}/users/telemetry`, `${baseUrl}/telemetry`]));
+  }
+
+  private normalizeTelemetryValue(value: unknown, maxLength = 120): string {
+    if (typeof value === 'string') {
+      const normalized = value.trim();
+      if (normalized.length > 0) {
+        return normalized.slice(0, maxLength);
+      }
+    }
+    if (typeof value === 'number' || typeof value === 'boolean') {
+      return String(value).slice(0, maxLength);
+    }
+    return TelemetryProxyService.UNKNOWN_VALUE;
+  }
+
+  private normalizeTagValue(value: string): string {
+    const normalized = value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '_')
+      .slice(0, 80);
+    return normalized.length > 0 ? normalized : TelemetryProxyService.UNKNOWN_VALUE;
+  }
+
+  private resolveAppVersionId(): string {
+    const envCandidates = [process.env.AGLIT_APP_VERSION, process.env.npm_package_version];
+    for (const candidate of envCandidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        return this.normalizeTelemetryValue(candidate);
+      }
+    }
+
+    const packageJsonCandidates = new Set<string>([
+      path.join(process.cwd(), 'package.json'),
+      path.join(process.cwd(), 'packages', 'desktop-app', 'package.json'),
+      path.join(__dirname, '..', '..', '..', '..', '..', 'package.json'),
+      path.join(__dirname, '..', '..', '..', '..', '..', '..', 'package.json'),
+    ]);
+
+    for (const candidatePath of packageJsonCandidates) {
+      try {
+        if (!fs.existsSync(candidatePath)) {
+          continue;
+        }
+        const raw = fs.readFileSync(candidatePath, 'utf8');
+        const parsed = JSON.parse(raw) as { version?: unknown };
+        if (typeof parsed.version === 'string' && parsed.version.trim().length > 0) {
+          return this.normalizeTelemetryValue(parsed.version);
+        }
+      } catch {
+        // Try the next candidate path.
+      }
+    }
+
+    return TelemetryProxyService.UNKNOWN_VALUE;
+  }
+
+  private mergeTags(primary: string[] | undefined, extra: string[]): string[] {
+    const all = [...(Array.isArray(primary) ? primary : []), ...extra].filter(
+      (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
+    );
+    return Array.from(new Set(all));
+  }
+
+  private enrichMetric(metric: TelemetryMetricInput): TelemetryMetricInput {
+    return {
+      ...metric,
+      tags: this.mergeTags(metric.tags, this.contextTags),
+    };
+  }
+
+  private enrichLog(log: TelemetryLogInput): TelemetryLogInput {
+    return {
+      ...log,
+      tags: this.mergeTags(log.tags, this.contextTags),
+      attributes: {
+        ...(log.attributes ?? {}),
+        os: this.runtimeOs,
+        app_version: this.appVersionId,
+        desktop_app_version_id: this.appVersionId,
+      },
+    };
+  }
 
   private startFlushLoop(): void {
     if (this.flushTimer) {
@@ -88,13 +186,32 @@ class TelemetryProxyService {
     try {
       await this.sendImmediately(payload);
       return;
-    } catch {
+    } catch (error) {
       this.pendingMetrics = metrics.concat(this.pendingMetrics);
       this.pendingLogs = logs.concat(this.pendingLogs);
       this.trimPendingBuffers();
+      this.logFlushFailure(error, metrics.length, logs.length);
     } finally {
       this.isFlushing = false;
     }
+  }
+
+  private logFlushFailure(error: unknown, metricsCount: number, logsCount: number): void {
+    const now = Date.now();
+    if (now - this.lastFailureLogAt < this.failureLogCooldownMs) {
+      return;
+    }
+    this.lastFailureLogAt = now;
+
+    const message = error instanceof Error ? error.message : String(error);
+    console.error('[TelemetryProxy] Failed to flush telemetry', {
+      error: message,
+      endpoints: this.endpoints,
+      flushedMetrics: metricsCount,
+      flushedLogs: logsCount,
+      pendingMetrics: this.pendingMetrics.length,
+      pendingLogs: this.pendingLogs.length,
+    });
   }
 
   private async sendImmediately(payload: TelemetryPayload): Promise<void> {
@@ -104,20 +221,29 @@ class TelemetryProxyService {
       headers.Authorization = `Bearer ${token}`;
     }
 
+    const failures: string[] = [];
     try {
-      const response = await fetch(this.endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(payload),
-      });
+      for (const endpoint of this.endpoints) {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
 
-      if (!response.ok) {
-        throw new Error(`telemetry upload failed: ${response.status}`);
+        if (response.ok) {
+          return;
+        }
+        failures.push(`${endpoint} -> ${response.status}`);
       }
     } catch {
-      // Intentionally ignored to avoid blocking app behavior.
-      throw new Error('telemetry flush failed');
+      // Continue to uniform error path below.
     }
+
+    if (failures.length > 0) {
+      throw new Error(`telemetry upload failed: ${failures.join(', ')}`);
+    }
+    // Intentionally ignored to avoid blocking app behavior.
+    throw new Error('telemetry flush failed');
   }
 
   private async getAccessToken(): Promise<string | null> {
@@ -138,9 +264,13 @@ class TelemetryProxyService {
   async send(payload: TelemetryPayload): Promise<void> {
     this.startFlushLoop();
 
-    const metrics = Array.isArray(payload.metrics) ? payload.metrics : [];
+    const metrics = Array.isArray(payload.metrics)
+      ? payload.metrics.map(metric => this.enrichMetric(metric))
+      : [];
     const errorLogs = Array.isArray(payload.logs)
-      ? payload.logs.filter(log => (log.level ?? 'info') === 'error')
+      ? payload.logs
+          .filter(log => (log.level ?? 'info') === 'error')
+          .map(log => this.enrichLog(log))
       : [];
     if (metrics.length === 0 && errorLogs.length === 0) {
       return;

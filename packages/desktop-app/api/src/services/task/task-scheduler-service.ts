@@ -3,6 +3,7 @@ import { inject, singleton } from 'tsyringe';
 
 import {
   DEFAULT_WORKFLOW_CONTEXT_ENV,
+  FirstPartyToolId,
   Task,
   TaskActionNode,
   TaskRunDetail,
@@ -55,6 +56,18 @@ interface NodeExecutionResult {
   error?: Error;
 }
 
+const TOOL_IDS = {
+  chat: 'p1_chat' as const satisfies FirstPartyToolId,
+};
+const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+type TaskExecutionMetadata = {
+  openWindowedChat: boolean;
+  autoApproveTools: boolean;
+};
+const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
+  openWindowedChat: true,
+  autoApproveTools: false,
+};
 const MS_PER_MINUTE = 60_000;
 const CRON_FIELDS = 5;
 
@@ -360,7 +373,10 @@ function getTimeTrigger(triggers: TaskTrigger[] | null | undefined): TimeBasedTr
   return (match as TimeBasedTrigger) ?? null;
 }
 
-function matchesWebhookTrigger(triggers: TaskTrigger[] | null | undefined, event: WebhookEvent): boolean {
+function matchesWebhookTrigger(
+  triggers: TaskTrigger[] | null | undefined,
+  event: WebhookEvent
+): boolean {
   if (!Array.isArray(triggers)) {
     return false;
   }
@@ -548,6 +564,56 @@ function cloneContext(context: WorkflowContext): Record<string, unknown> {
   return JSON.parse(JSON.stringify(context));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
+  if (!isRecord(value)) {
+    return { ...DEFAULT_TASK_EXECUTION_METADATA };
+  }
+
+  const openWindowedChat =
+    typeof value['openWindowedChat'] === 'boolean'
+      ? value['openWindowedChat']
+      : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat;
+  const autoApproveTools =
+    typeof value['autoApproveTools'] === 'boolean'
+      ? value['autoApproveTools']
+      : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools;
+
+  return {
+    openWindowedChat,
+    autoApproveTools,
+  };
+}
+
+function getTaskExecutionMetadata(node: Extract<TaskActionNode, { type: 'call-tool' }>) {
+  const metadata = isRecord(node.config.metadata) ? node.config.metadata : null;
+  return toTaskExecutionMetadata(metadata?.[TASK_EXECUTION_METADATA_KEY]);
+}
+
+function isToolError(result: unknown): boolean {
+  if (!isRecord(result)) {
+    return false;
+  }
+  return result['is_error'] === true || result['isError'] === true;
+}
+
+function getSessionIdFromToolResult(result: unknown): string | null {
+  if (!isRecord(result)) {
+    return null;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  const raw = meta?.['sessionId'] ?? meta?.['session_id'];
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
@@ -615,9 +681,7 @@ export class TaskSchedulerService {
     }
 
     const matchingTasks = tasks.filter(
-      task =>
-        task.status === 'active' &&
-        matchesWebhookTrigger(task.trigger, event)
+      task => task.status === 'active' && matchesWebhookTrigger(task.trigger, event)
     );
 
     const matchedTaskIds: string[] = [];
@@ -846,34 +910,103 @@ export class TaskSchedulerService {
   }
 
   private async executeToolNode(
-    _task: Task,
+    task: Task,
     node: Extract<TaskActionNode, { type: 'call-tool' }>,
     context: WorkflowContext
   ): Promise<NodeExecutionResult> {
     const startedAt = new Date();
-    this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`);
+    this.ensureNotCancelled(task.id);
+    const taskExecution = getTaskExecutionMetadata(node);
+    const baseMetadata: Record<string, unknown> = {
+      stopOnError: node.config.stopOnError ?? false,
+      [TASK_EXECUTION_METADATA_KEY]: taskExecution,
+    };
+    this.appendLog(context, 'info', `Executing tool ${node.config.toolId}`, {
+      [TASK_EXECUTION_METADATA_KEY]: taskExecution,
+    });
 
     const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
-    const result = await this.toolsProviderService.executeTool(
-      node.config.toolId,
-      resolvedArgs as Record<string, any>
-    );
+    const toolArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
+    const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
+    const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
+
+    if (isChatSendMessage) {
+      toolArgs.focus = taskExecution.openWindowedChat;
+    }
+
+    const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs);
+    const resultIsError = isToolError(result);
+    let autopilotEnforcementError: string | null = null;
+    let autopilotSessionId: string | null = null;
+
+    if (!resultIsError && isChatSendMessage) {
+      const sessionId = getSessionIdFromToolResult(result);
+      autopilotSessionId = sessionId;
+
+      if (!sessionId) {
+        autopilotEnforcementError =
+          'Task chat execution did not return a session ID, so autopilot mode could not be enforced.';
+        this.appendLog(context, 'error', autopilotEnforcementError);
+      } else {
+        try {
+          const autopilotResult = await this.toolsProviderService.executeTool(TOOL_IDS.chat, {
+            action: 'set_agent_mode',
+            sessionId,
+            autoApproveTools: taskExecution.autoApproveTools,
+          });
+          const autopilotIsError = isToolError(autopilotResult);
+          if (autopilotIsError) {
+            autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}.`;
+            this.appendLog(context, 'error', autopilotEnforcementError, {
+              sessionId,
+              autoApproveTools: taskExecution.autoApproveTools,
+              result: autopilotResult,
+            });
+          } else {
+            this.appendLog(
+              context,
+              'info',
+              `Set chat autopilot for session ${sessionId} to ${taskExecution.autoApproveTools}.`,
+              { sessionId, autoApproveTools: taskExecution.autoApproveTools }
+            );
+          }
+        } catch (error) {
+          autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`;
+          this.appendLog(context, 'error', autopilotEnforcementError, {
+            sessionId,
+            autoApproveTools: taskExecution.autoApproveTools,
+          });
+        }
+      }
+    }
+
+    const nodeFailed = resultIsError || Boolean(autopilotEnforcementError);
 
     const finishedAt = new Date().toISOString();
     context.nodes[node.id] = {
       ...context.nodes[node.id],
       finishedAt,
-      status: result.is_error ? 'failed' : 'succeeded',
+      status: nodeFailed ? 'failed' : 'succeeded',
       result,
       metadata: {
-        stopOnError: node.config.stopOnError ?? false,
+        ...baseMetadata,
+        ...(isChatSendMessage
+          ? {
+              chatSessionId: autopilotSessionId,
+              chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
+            }
+          : {}),
       },
     };
 
     const resultKey = node.config.resultKey || node.id;
     context.results[resultKey] = result;
 
-    if (result.is_error && node.config.stopOnError) {
+    if (autopilotEnforcementError) {
+      return { status: 'failed', error: new Error(autopilotEnforcementError), result };
+    }
+
+    if (resultIsError && node.config.stopOnError) {
       this.appendLog(
         context,
         'error',
@@ -886,14 +1019,14 @@ export class TaskSchedulerService {
 
     this.appendLog(
       context,
-      result.is_error ? 'warn' : 'info',
+      resultIsError ? 'warn' : 'info',
       `Tool ${node.config.toolId} finished in ${Math.round(
         (Date.parse(finishedAt) - startedAt.getTime()) / 1000
       )}s`
     );
 
     return {
-      status: result.is_error ? 'failed' : 'succeeded',
+      status: resultIsError ? 'failed' : 'succeeded',
       result,
     };
   }
