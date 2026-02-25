@@ -40,8 +40,10 @@ jest.mock('../shared/SecureMedia', () => ({
 }));
 
 // Mock the stores used by useTextChatTimelineController
-const createSelectorMock = <T extends object>(state: T) => (selector?: (s: T) => any) =>
-  typeof selector === 'function' ? selector(state) : state;
+const createSelectorMock =
+  <T extends object>(state: T) =>
+  (selector?: (s: T) => any) =>
+    typeof selector === 'function' ? selector(state) : state;
 
 jest.mock('../../stores/liveStreamStore', () => ({
   useLiveStreamStore: (selector?: (state: any) => any) =>
@@ -226,6 +228,50 @@ describe('ChatTimeline', () => {
     });
 
     expect(host.textContent).toContain('AssistantReasoningTimeline');
+
+    await cleanup();
+  });
+
+  it('keeps the final assistant response visible when a later thought is present', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: "Hi! I'm here and ready to help. What would you like to do?",
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          messageType: 'message',
+        },
+        {
+          role: 'assistant',
+          content: "I'll greet you right away.",
+          timestamp: new Date('2026-02-25T16:52:30.488Z'),
+          messageType: 'thought',
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain(
+      "Hi! I'm here and ready to help. What would you like to do?"
+    );
+    expect(host.textContent).not.toContain("I'll greet you right away.");
 
     await cleanup();
   });

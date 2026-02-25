@@ -138,7 +138,7 @@ p1_system:
                   pattern: '^\\s*\\S+(\\s+\\S+){0,2}\\s*$'
       - type: object
         additionalProperties: false
-        required: [ action, finalMessage ]
+        required: [ action, finalMessage, followUpSuggestions ]
         properties:
           action:
             type: string
@@ -164,9 +164,12 @@ p1_system:
             description: "Score between 0-100."
           followUpSuggestions:
             type: array
+            minItems: 1
+            maxItems: 6
             items:
               type: string
-            description: "Optional follow-up phrases to display as."
+              minLength: 1
+            description: "Required follow-up phrases to display after respond_to_user."
           bugs:
             type: array
             description: "Bug reports array."

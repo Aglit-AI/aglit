@@ -66,6 +66,7 @@ import {
   setSessionHiddenUntilUserMessage,
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
+  wasSessionFinalized,
 } from '../chat/chat-orchestrator-service';
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
@@ -3440,6 +3441,9 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               if (!chunk) {
                 return;
               }
+              if (wasSessionFinalized(actualSessionId)) {
+                return;
+              }
               if (followUpLatencyMark && !followUpFirstTextLogged) {
                 followUpFirstTextLogged = true;
                 const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
@@ -3489,6 +3493,13 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                   messageType: 'thought', // LLM direct output is considered a "thought"
                   ...(options?.metadata ?? {}),
                 };
+                const normalizedMessageType =
+                  typeof metadata.messageType === 'string'
+                    ? metadata.messageType.trim().toLowerCase()
+                    : '';
+                if (wasSessionFinalized(actualSessionId) && normalizedMessageType !== 'message') {
+                  return;
+                }
 
                 const assistantLogEntry = {
                   role: 'assistant',

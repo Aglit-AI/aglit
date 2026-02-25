@@ -180,6 +180,22 @@ const parseToolTimestampFromFileName = (fileName: string | null | undefined): nu
   return Number.isFinite(ms) ? ms : null;
 };
 
+const isAssistantThoughtMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'assistant') {
+    return false;
+  }
+  if (message.messageType === 'thought') {
+    return true;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  return metadata?.isReasoning === true;
+};
+
 const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
 
 const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
@@ -326,14 +342,20 @@ export function buildTimelineItems(
         displayMessages.push(userMessage);
       }
       let lastAssistant: (typeof visibleMessages)[number] | null = null;
+      let lastAssistantResponse: (typeof visibleMessages)[number] | null = null;
       for (let i = userIndex + 1; i < windowEnd; i += 1) {
         const message = visibleMessages[i];
         if (!message || message.role !== 'assistant') {
           continue;
         }
         lastAssistant = message;
+        if (!isAssistantThoughtMessage(message)) {
+          lastAssistantResponse = message;
+        }
       }
-      if (lastAssistant) {
+      if (lastAssistantResponse) {
+        displayMessages.push(lastAssistantResponse);
+      } else if (lastAssistant) {
         displayMessages.push(lastAssistant);
       }
     });
