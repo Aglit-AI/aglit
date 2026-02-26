@@ -57,6 +57,8 @@ interface PrewarmHMRState {
   ensurePoolInflight: Set<string>;
   knownAwaitingByAgent: Map<string, Set<string>>;
   lastCreatedAtByAgent: Map<string, number>;
+  invocationAttemptsByAgent: Map<string, number[]>;
+  ipcFailureStateByAgent: Map<string, { consecutive: number; lastDetectedAt: number }>;
 }
 
 const PREWARM_HMR_KEY = '__aglit_prewarm_session_hmr_state__';
@@ -69,6 +71,8 @@ if (!prewarmGlobal[PREWARM_HMR_KEY]) {
     ensurePoolInflight: new Set<string>(),
     knownAwaitingByAgent: new Map<string, Set<string>>(),
     lastCreatedAtByAgent: new Map<string, number>(),
+    invocationAttemptsByAgent: new Map<string, number[]>(),
+    ipcFailureStateByAgent: new Map<string, { consecutive: number; lastDetectedAt: number }>(),
   };
 }
 
@@ -77,6 +81,41 @@ const PREWARM_INFLIGHT = prewarmHmrState.inflight;
 const PREWARM_BACKOFF = prewarmHmrState.backoff;
 const KNOWN_AWAITING = prewarmHmrState.knownAwaitingByAgent;
 const PREWARM_LAST_CREATED_AT = prewarmHmrState.lastCreatedAtByAgent;
+const PREWARM_INVOCATION_ATTEMPTS = prewarmHmrState.invocationAttemptsByAgent;
+const PREWARM_IPC_FAILURE_STATE = prewarmHmrState.ipcFailureStateByAgent;
+
+const PREWARM_MAX_BACKGROUND_INVOCATIONS = Math.max(
+  1,
+  Number.parseInt(process.env.AGLIT_PREWARM_MAX_BACKGROUND_INVOCATIONS ?? '4', 10) || 4
+);
+const PREWARM_BACKGROUND_INVOCATION_WINDOW_MS = Math.max(
+  30_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_BACKGROUND_INVOCATION_WINDOW_MS ?? '900000', 10) ||
+    900_000
+);
+const PREWARM_BACKGROUND_INVOCATION_COOLDOWN_MS = Math.max(
+  60_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_BACKGROUND_INVOCATION_COOLDOWN_MS ?? '1800000', 10) ||
+    1_800_000
+);
+const PREWARM_IPC_FAILURE_THRESHOLD = Math.max(
+  1,
+  Number.parseInt(process.env.AGLIT_PREWARM_IPC_FAILURE_THRESHOLD ?? '2', 10) || 2
+);
+const PREWARM_IPC_FAILURE_BACKOFF_MS = Math.max(
+  30_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_IPC_FAILURE_BACKOFF_MS ?? '300000', 10) || 300_000
+);
+const PREWARM_IPC_CIRCUIT_BREAKER_MS = Math.max(
+  60_000,
+  Number.parseInt(process.env.AGLIT_PREWARM_IPC_CIRCUIT_BREAKER_MS ?? '3600000', 10) || 3_600_000
+);
+const LOCAL_SDK_IPC_FAILURE_PATTERNS = [
+  /local sdk ipc connection closed/i,
+  /ipc connection appears to be closed/i,
+  /mcp server connection/i,
+  /connection issue with the system tools/i,
+];
 
 const registerKnownAwaiting = (agentId: string, sessionId: string): void => {
   if (!agentId || !sessionId) {
@@ -124,6 +163,93 @@ const getPrewarmBackoff = (agentId: string): { until: number; reason: string } |
 const setPrewarmBackoff = (agentId: string, reason: string, ms = PREWARM_BACKOFF_MS): void => {
   PREWARM_BACKOFF.set(agentId, { until: Date.now() + ms, reason });
   console.warn(`⚠️ [Prewarm] Backing off ${agentId} for ${ms}ms (${reason})`);
+};
+
+const pruneInvocationAttempts = (agentId: string, now = Date.now()): number[] => {
+  const attempts = PREWARM_INVOCATION_ATTEMPTS.get(agentId) ?? [];
+  const recent = attempts.filter(ts => now - ts <= PREWARM_BACKGROUND_INVOCATION_WINDOW_MS);
+  PREWARM_INVOCATION_ATTEMPTS.set(agentId, recent);
+  return recent;
+};
+
+const canConsumeBackgroundInvocationBudget = (agentId: string): boolean => {
+  const recent = pruneInvocationAttempts(agentId);
+  if (recent.length < PREWARM_MAX_BACKGROUND_INVOCATIONS) {
+    return true;
+  }
+  setPrewarmBackoff(
+    agentId,
+    `background invocation budget exhausted (${recent.length}/${PREWARM_MAX_BACKGROUND_INVOCATIONS} in ${Math.round(
+      PREWARM_BACKGROUND_INVOCATION_WINDOW_MS / 1000
+    )}s)`,
+    PREWARM_BACKGROUND_INVOCATION_COOLDOWN_MS
+  );
+  return false;
+};
+
+const recordBackgroundInvocationAttempt = (agentId: string): void => {
+  const now = Date.now();
+  const recent = pruneInvocationAttempts(agentId, now);
+  recent.push(now);
+  PREWARM_INVOCATION_ATTEMPTS.set(agentId, recent);
+};
+
+const resetIpcFailureState = (agentId: string): void => {
+  const existing = PREWARM_IPC_FAILURE_STATE.get(agentId);
+  if (existing && existing.consecutive > 0) {
+    console.log(`✅ [Prewarm] Cleared Local SDK IPC failure streak for ${agentId}`);
+  }
+  PREWARM_IPC_FAILURE_STATE.delete(agentId);
+};
+
+const registerIpcFailure = (agentId: string): void => {
+  const previous = PREWARM_IPC_FAILURE_STATE.get(agentId) ?? { consecutive: 0, lastDetectedAt: 0 };
+  const next = previous.consecutive + 1;
+  PREWARM_IPC_FAILURE_STATE.set(agentId, { consecutive: next, lastDetectedAt: Date.now() });
+  if (next >= PREWARM_IPC_FAILURE_THRESHOLD) {
+    setPrewarmBackoff(
+      agentId,
+      `Local SDK IPC unavailable (${next} consecutive prewarm failures; circuit open)`,
+      PREWARM_IPC_CIRCUIT_BREAKER_MS
+    );
+    return;
+  }
+  setPrewarmBackoff(
+    agentId,
+    `Local SDK IPC unavailable (${next}/${PREWARM_IPC_FAILURE_THRESHOLD})`,
+    PREWARM_IPC_FAILURE_BACKOFF_MS
+  );
+};
+
+const detectLocalSdkIpcFailure = async (
+  agentId: string,
+  sessionId: string,
+  storageManager: FileStorageManager
+): Promise<boolean> => {
+  try {
+    const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId], {
+      ensureParent: false,
+    });
+    const candidates = [
+      path.join(sessionPath, 'conversation.jsonl'),
+      path.join(sessionPath, 'terminal-assets', 'system.ansi'),
+      path.join(sessionPath, '.claude-debug', `${sessionId}.log`),
+    ];
+    for (const filePath of candidates) {
+      try {
+        const raw = await fs.readFile(filePath, 'utf-8');
+        const tail = raw.slice(-24_000);
+        if (LOCAL_SDK_IPC_FAILURE_PATTERNS.some(pattern => pattern.test(tail))) {
+          return true;
+        }
+      } catch {
+        // Ignore missing/unreadable artifacts.
+      }
+    }
+  } catch {
+    // Ignore path resolution failures.
+  }
+  return false;
 };
 
 const isProviderBusy = (provider: string, agentId?: string): boolean => {
@@ -746,6 +872,11 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
+    if (!canConsumeBackgroundInvocationBudget(agentId)) {
+      console.warn(`⚠️ [Prewarm] Skipping ${agentId} - background invocation budget exhausted`);
+      return null;
+    }
+
     const agent = await agentManagementService.getAgent(agentId);
     if (!agent) {
       console.warn(`⚠️ [Prewarm] Agent not found: ${agentId}`);
@@ -778,8 +909,15 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
+    recordBackgroundInvocationAttempt(agentId);
     const result = await startPrewarmInvocation(agent, sessionId);
     if (result === 'failed') {
+      const hadIpcFailure = await detectLocalSdkIpcFailure(agentId, sessionId, storageManager);
+      if (hadIpcFailure) {
+        console.warn(`⚠️ [Prewarm] Local SDK IPC failure detected during prewarm for ${agentId}`);
+        registerIpcFailure(agentId);
+        return null;
+      }
       console.warn(`⚠️ [Prewarm] Failed to invoke prewarm session for ${agentId}`);
       setPrewarmBackoff(agentId, 'prewarm invocation failed', PREWARM_ERROR_BACKOFF_MS);
       return null;
@@ -788,6 +926,7 @@ export async function createPrewarmSession(options: {
       return null;
     }
 
+    resetIpcFailureState(agentId);
     registerKnownAwaiting(agentId, sessionId);
     PREWARM_LAST_CREATED_AT.set(agentId, Date.now());
     console.log(`✅ [Prewarm] Created new prewarmed session for ${agentId} (${sessionId})`);
