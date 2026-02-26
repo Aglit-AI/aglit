@@ -481,6 +481,9 @@ async function main() {
       ...(targetAppPid ? { AGLIT_SMOKE_TARGET_APP_PID: String(targetAppPid) } : {}),
       AGLIT_SDK_XPC_ONLY: '0',
       AGLIT_SDK_BYPASS_XPC: '1',
+      AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN: (
+        process.env.AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN || (dedicatedTargetMode ? '0' : '1')
+      ).trim(),
       SERVER_PORT: (
         process.env.AGLIT_SMOKE_CONTROLLER_SERVER_PORT ||
         process.env.SERVER_PORT ||
