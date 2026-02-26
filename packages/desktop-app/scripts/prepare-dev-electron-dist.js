@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const resolveElectronPackagePath = () => {
@@ -118,9 +119,10 @@ function ensureDevRuntimeLayout(appName) {
   const runtimeNodeModulesPath = fs.existsSync(ROOT_NODE_MODULES)
     ? ROOT_NODE_MODULES
     : path.join(PACKAGE_DIR, 'node_modules');
+  const electronDistDir = resolveElectronDistDir({ packageDir: PACKAGE_DIR });
 
   const runtimeLinks = [
-    [path.join(PACKAGE_DIR, 'dist-electron'), path.join(unpackedRoot, 'dist-electron')],
+    [electronDistDir, path.join(unpackedRoot, 'dist-electron')],
     [runtimeNodeModulesPath, path.join(unpackedRoot, 'node_modules')],
   ];
 

@@ -17,6 +17,7 @@ node_modules
 credentials.json
 dist
 dist-electron
+dist-dev-electron
 packages/desktop-app/shared/desktop-app-profiles.d.ts
 packages/desktop-app/shared/desktop-app-profiles.js
 packages/desktop-app/shared/desktop-app-profiles.js.map

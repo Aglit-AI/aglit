@@ -1,15 +1,31 @@
+const fs = require('fs');
 const { spawn } = require('child_process');
 const path = require('path');
 const { prepareDevElectronDist } = require('./prepare-dev-electron-dist');
 const { prepareDevRuntimeEmulationRoot } = require('./prepare-dev-runtime-emulation');
+const { resolveElectronMainEntry } = require('./utils/electron-dist-paths');
 
-const args = process.argv.slice(2);
-if (args.length === 0) {
+const rawArgs = process.argv.slice(2);
+if (rawArgs.length === 0) {
   console.error('Usage: node scripts/launch-electron.js <main.js> [args...]');
   process.exit(1);
 }
 
 const env = { ...process.env };
+const packageDir = path.resolve(__dirname, '..');
+let resolvedMainEntry = rawArgs[0];
+if (env.AGLIT_ELECTRON_DIST_DIR) {
+  resolvedMainEntry = resolveElectronMainEntry({ packageDir });
+}
+if (!path.isAbsolute(resolvedMainEntry)) {
+  resolvedMainEntry = path.resolve(process.cwd(), resolvedMainEntry);
+}
+if (!fs.existsSync(resolvedMainEntry)) {
+  console.error(`❌ Electron main entry not found: ${resolvedMainEntry}`);
+  process.exit(1);
+}
+const args = [resolvedMainEntry, ...rawArgs.slice(1)];
+
 let electronBin = null;
 const isDevMode = env.NODE_ENV !== 'production';
 // Keep relaunch disabled in local dev to avoid restart loops when the frontend

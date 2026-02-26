@@ -44,6 +44,7 @@ const env = {
   Path: pathWithBins,
   NODE_ENV: process.env.NODE_ENV || 'development',
   AGLIT_DESKTOP_DIST_DIR: 'packages/desktop-app/dist-dev',
+  AGLIT_ELECTRON_DIST_DIR: process.env.AGLIT_ELECTRON_DIST_DIR || 'dist-dev-electron',
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
 

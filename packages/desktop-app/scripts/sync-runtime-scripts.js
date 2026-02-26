@@ -2,12 +2,12 @@
 
 const fs = require('fs');
 const path = require('path');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const packageDir = path.resolve(__dirname, '..');
 const projectRoot = path.resolve(__dirname, '..', '..', '..');
-const runtimeScriptsDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'scripts');
-
-const standaloneDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'standalone');
+const distDir = resolveElectronDistDir({ packageDir });
+const runtimeScriptsDir = path.join(distDir, 'desktop-app', 'scripts');
 
 const filesToCopy = [
   // Desktop app bundled helpers
@@ -54,7 +54,7 @@ const filesToCopy = [
   },
   {
     source: path.join(packageDir, 'electron', 'splash.html'),
-    target: path.join(packageDir, 'dist-electron', 'desktop-app', 'electron', 'splash.html'),
+    target: path.join(distDir, 'desktop-app', 'electron', 'splash.html'),
   },
   // API standalone MCP server (built by build-mcp-stdio-server.js, no need to copy)
   // Root-level utilities that runtime code requires at execution time

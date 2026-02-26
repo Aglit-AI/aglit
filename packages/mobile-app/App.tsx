@@ -7753,6 +7753,9 @@ true;
     (payload: unknown): Record<string, unknown> | null => {
       const toRecord = (value: unknown): Record<string, unknown> | null =>
         value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+      const hasMeaningfulKeys = (
+        value: Record<string, unknown> | null
+      ): value is Record<string, unknown> => Boolean(value && Object.keys(value).length > 0);
       const parseTextContent = (value: unknown): Record<string, unknown> | null => {
         if (!Array.isArray(value)) {
           return null;
@@ -7784,7 +7787,7 @@ true;
       const resultRecord = toRecord(topLevel.result);
       const metaRecord = toRecord(resultRecord?._meta);
       const metaResultRecord = toRecord(metaRecord?.result);
-      if (metaResultRecord) {
+      if (hasMeaningfulKeys(metaResultRecord)) {
         return metaResultRecord;
       }
 
@@ -7799,7 +7802,7 @@ true;
 
       const topMetaRecord = toRecord(topLevel._meta);
       const topMetaResultRecord = toRecord(topMetaRecord?.result);
-      if (topMetaResultRecord) {
+      if (hasMeaningfulKeys(topMetaResultRecord)) {
         return topMetaResultRecord;
       }
 
@@ -7823,6 +7826,18 @@ true;
         throw new Error('Sign in to run tasks.');
       }
 
+      const getBearerToken = async (): Promise<string> => {
+        let token = accessTokenRef.current;
+        if (!token) {
+          await refreshAccessTokenSafely();
+          token = accessTokenRef.current;
+        }
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      };
+
       const executeOnce = async (): Promise<Response> => {
         const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
         const taskToolUrl = appendRemoteAccessDeviceId(
@@ -7843,11 +7858,7 @@ true;
         const signedRequest = buildSignedRequest('POST', requestPayload, {
           encrypt: true,
         });
-        const token = accessTokenRef.current;
-        if (!token) {
-          throw new Error('Missing access token');
-        }
-        const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+        const bearerToken = await getBearerToken();
         const headers = {
           ...signedRequest.headers,
           Authorization: signedRequest.headers.Authorization || bearerToken,
@@ -7928,6 +7939,146 @@ true;
     }
   }, [executeTaskTool, hasSession, resetRemoteAccessCredentials]);
 
+  const extractTaskRunSessionId = useCallback((payload: Record<string, unknown>): string | null => {
+    const readString = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+    const isTaskSessionId = (value: string | null): value is string =>
+      Boolean(value && value.startsWith('task-'));
+    const readRecord = (value: unknown): Record<string, unknown> | null =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null;
+
+    const top = readRecord(payload);
+    if (!top) {
+      return null;
+    }
+    const run = readRecord(top.run);
+    const actionSnapshot = readRecord(top.actionSnapshot);
+    const triggerSnapshot = readRecord(top.triggerSnapshot);
+    const topMeta = readRecord(top._meta);
+
+    const directCandidates = [
+      readString(run?.sessionId),
+      readString(run?.session_id),
+      readString(run?.taskSessionId),
+      readString(run?.task_session_id),
+      readString(actionSnapshot?.sessionId),
+      readString(actionSnapshot?.session_id),
+      readString(triggerSnapshot?.sessionId),
+      readString(triggerSnapshot?.session_id),
+      readString(topMeta?.sessionId),
+      readString(topMeta?.session_id),
+      readString(top.sessionId),
+      readString(top.session_id),
+    ];
+    for (const candidate of directCandidates) {
+      if (isTaskSessionId(candidate)) {
+        return candidate;
+      }
+    }
+
+    const taskId =
+      readString(top.taskId) ??
+      readString(top.task_id) ??
+      readString(run?.taskId) ??
+      readString(run?.task_id);
+    const runId =
+      readString(top.runId) ??
+      readString(top.run_id) ??
+      readString(run?.runId) ??
+      readString(run?.run_id) ??
+      readString(run?.id);
+    if (taskId && runId) {
+      return `task-${taskId}-${runId}`;
+    }
+
+    // Last-resort walk: only accept task-prefixed session ids to avoid opening unrelated chats.
+    const seen = new Set<unknown>();
+    const walk = (value: unknown, depth: number): string | null => {
+      if (depth > 7 || value == null) {
+        return null;
+      }
+      const direct = readString(value);
+      if (isTaskSessionId(direct)) {
+        return direct;
+      }
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const nested = walk(item, depth + 1);
+          if (nested) {
+            return nested;
+          }
+        }
+        return null;
+      }
+      if (typeof value !== 'object') {
+        return null;
+      }
+      if (seen.has(value)) {
+        return null;
+      }
+      seen.add(value);
+
+      const record = value as Record<string, unknown>;
+      const nestedPriority = [
+        record.run,
+        record.actionSnapshot,
+        record.triggerSnapshot,
+        record._meta,
+        record.result,
+        record.metadata,
+      ];
+      for (const item of nestedPriority) {
+        const nested = walk(item, depth + 1);
+        if (nested) {
+          return nested;
+        }
+      }
+      for (const item of Object.values(record)) {
+        const nested = walk(item, depth + 1);
+        if (nested) {
+          return nested;
+        }
+      }
+      return null;
+    };
+
+    return walk(payload, 0);
+  }, []);
+
+  const extractTaskRunId = useCallback((payload: Record<string, unknown>): string | null => {
+    const readString = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+    const readRecord = (value: unknown): Record<string, unknown> | null =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null;
+
+    const top = readRecord(payload);
+    if (!top) {
+      return null;
+    }
+    const run = readRecord(top.run);
+    return (
+      readString(top.runId) ??
+      readString(top.run_id) ??
+      readString(run?.runId) ??
+      readString(run?.run_id) ??
+      readString(run?.id)
+    );
+  }, []);
+
   const runTaskFromHome = useCallback(
     async (task: TaskSummary) => {
       if (runningTaskId || isRestoringSession) {
@@ -7940,14 +8091,62 @@ true;
       });
 
       try {
-        await executeTaskTool(
-          { action: 'run', taskId: task.id, triggerSource: 'manual' },
+        const runResult = await executeTaskTool(
+          {
+            action: 'run',
+            taskId: task.id,
+            triggerSource: 'manual',
+            executionContext: {
+              suppressDesktopFocus: true,
+            },
+          },
           `UI: Launch task ${task.id} from mobile home`
         );
         logAppEvent('task_launch_completed', {
           source: 'mobile_home',
           task_id: task.id,
         });
+        let launchedSessionId = extractTaskRunSessionId(runResult);
+        const runId = extractTaskRunId(runResult);
+        if (!launchedSessionId && runId) {
+          const runDetailResult = await executeTaskTool(
+            {
+              action: 'get_run',
+              taskId: task.id,
+              runId,
+            },
+            `UI: Resolve session for task run ${task.id}/${runId}`
+          );
+          launchedSessionId = extractTaskRunSessionId(runDetailResult);
+        }
+        if (!launchedSessionId) {
+          const listRunsResult = await executeTaskTool(
+            {
+              action: 'list_runs',
+              taskId: task.id,
+            },
+            `UI: Resolve latest run session for task ${task.id}`
+          );
+          launchedSessionId = extractTaskRunSessionId(listRunsResult);
+        }
+        if (launchedSessionId) {
+          const taskName =
+            typeof task.name === 'string' && task.name.trim().length > 0
+              ? task.name.trim()
+              : 'Task Chat';
+          const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+          queueActiveChat({
+            agentId: resolvedAgent.agentId,
+            title: taskName,
+            sessionId: launchedSessionId,
+            mode: 'chat',
+          });
+          logAppEvent('task_launch_chat_opened', {
+            source: 'mobile_home',
+            task_id: task.id,
+            session_id_present: true,
+          });
+        }
       } catch (error) {
         console.error('Failed to run task from mobile home', error);
         logAppEvent('task_launch_failed', {
@@ -7964,7 +8163,16 @@ true;
         void loadTasks();
       }
     },
-    [executeTaskTool, isRestoringSession, loadTasks, logAppEvent, runningTaskId]
+    [
+      executeTaskTool,
+      extractTaskRunId,
+      extractTaskRunSessionId,
+      isRestoringSession,
+      loadTasks,
+      logAppEvent,
+      queueActiveChat,
+      runningTaskId,
+    ]
   );
 
   const deleteRemoteDevice = useCallback(
@@ -9882,19 +10090,13 @@ true;
     const name = activeDevice?.deviceName?.trim();
     return name && name.length > 0 ? name : null;
   }, [activeRemoteDeviceId, remoteDevices]);
-  const agentsSectionTitle = useMemo(() => {
-    const baseTitle = HOME_PAGE_COPY.agentsSection.title;
-    if (!canSwitchComputers) {
-      return baseTitle;
-    }
+  const currentComputerName = useMemo(() => {
     const fallbackName = remoteDevices[0]?.deviceName?.trim();
-    const deviceName =
-      activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null);
-    if (!deviceName) {
-      return baseTitle;
-    }
-    return `${baseTitle} (${deviceName})`;
-  }, [activeRemoteDeviceName, canSwitchComputers, remoteDevices]);
+    return (
+      activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null)
+    );
+  }, [activeRemoteDeviceName, remoteDevices]);
+  const agentsSectionTitle = HOME_PAGE_COPY.agentsSection.title;
 
   const tryReuseServerSessionForDevice = useCallback(
     async (deviceId: string): Promise<boolean> => {
@@ -11316,28 +11518,30 @@ true;
 
       <View style={styles.container}>
         {hasSession ? (
-          <View style={styles.topBar}>
-            <TouchableOpacity
-              style={styles.menuTrigger}
-              onPress={openNavDrawer}
-              accessibilityRole="button"
-              accessibilityLabel="Open chats"
-            >
-              <MessageSquare size={22} color="#e2e8f0" strokeWidth={2.2} />
-            </TouchableOpacity>
-            <View style={styles.topBarBrandWrapper}>
-              <LogoBadge variant="topbar" />
+          <>
+            <View style={styles.topBar}>
+              <TouchableOpacity
+                style={styles.menuTrigger}
+                onPress={openNavDrawer}
+                accessibilityRole="button"
+                accessibilityLabel="Open chats"
+              >
+                <MessageSquare size={22} color="#e2e8f0" strokeWidth={2.2} />
+              </TouchableOpacity>
+              <View style={styles.topBarBrandWrapper}>
+                <LogoBadge variant="topbar" />
+              </View>
+              <TouchableOpacity
+                style={[styles.accountTrigger, isRestoringSession && styles.menuTriggerDisabled]}
+                onPress={openAccountDrawer}
+                disabled={isRestoringSession}
+                accessibilityRole="button"
+                accessibilityLabel="Open account settings"
+              >
+                <UserCircle2 size={22} color="#e2e8f0" strokeWidth={2.2} />
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              style={[styles.accountTrigger, isRestoringSession && styles.menuTriggerDisabled]}
-              onPress={openAccountDrawer}
-              disabled={isRestoringSession}
-              accessibilityRole="button"
-              accessibilityLabel="Open account settings"
-            >
-              <UserCircle2 size={22} color="#e2e8f0" strokeWidth={2.2} />
-            </TouchableOpacity>
-          </View>
+          </>
         ) : (
           <View style={styles.topBarSpacer} />
         )}
@@ -11539,7 +11743,9 @@ true;
               </View>
 
               {homeTasks.length > 0 ? (
-                <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
+                <View
+                  style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}
+                >
                   <View style={styles.sectionHeader}>
                     <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
                     <View>
@@ -11548,46 +11754,64 @@ true;
                     </View>
                   </View>
 
-                  <View style={styles.homeTasksGrid}>
-                    {homeTasks.map(task => {
-                      const taskName =
-                        typeof task.name === 'string' && task.name.trim().length > 0
-                          ? task.name
-                          : 'Untitled Task';
-                      const isRunning = runningTaskId === task.id;
-                      const disableLaunch =
-                        isRestoringSession || tasksLoading || Boolean(runningTaskId);
-                      return (
-                        <View key={task.id} style={[styles.homeTaskCard, { width: taskCardWidth }]}>
-                          <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
-                            {taskName}
-                          </Text>
-                          <TouchableOpacity
-                            style={[
-                              styles.homeTaskRunButton,
-                              disableLaunch && styles.homeTaskRunButtonDisabled,
-                            ]}
-                            disabled={disableLaunch}
-                            onPress={() => void runTaskFromHome(task)}
-                            activeOpacity={0.85}
-                            accessibilityRole="button"
-                            accessibilityLabel={`Launch ${taskName}`}
-                            accessibilityHint="Run this task now"
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.homeTasksScroller}
+                    style={styles.homeTasksScrollView}
+                    accessibilityRole="scrollbar"
+                    accessibilityLabel="Your tasks"
+                  >
+                    <View style={styles.homeTasksRow}>
+                      {homeTasks.map(task => {
+                        const taskName =
+                          typeof task.name === 'string' && task.name.trim().length > 0
+                            ? task.name
+                            : 'Untitled Task';
+                        const isRunning = runningTaskId === task.id;
+                        const disableLaunch =
+                          isRestoringSession || tasksLoading || Boolean(runningTaskId);
+                        return (
+                          <View
+                            key={task.id}
+                            style={[styles.homeTaskCard, { width: taskCardWidth }]}
                           >
-                            {isRunning ? (
-                              <ActivityIndicator size="small" color="#bae6fd" />
-                            ) : (
-                              <Play size={14} color="#bae6fd" strokeWidth={2.3} />
-                            )}
-                          </TouchableOpacity>
-                        </View>
-                      );
-                    })}
-                  </View>
+                            <Text
+                              style={styles.homeTaskTitle}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                            >
+                              {taskName}
+                            </Text>
+                            <TouchableOpacity
+                              style={[
+                                styles.homeTaskRunButton,
+                                disableLaunch && styles.homeTaskRunButtonDisabled,
+                              ]}
+                              disabled={disableLaunch}
+                              onPress={() => void runTaskFromHome(task)}
+                              activeOpacity={0.85}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Launch ${taskName}`}
+                              accessibilityHint="Run this task now"
+                            >
+                              {isRunning ? (
+                                <ActivityIndicator size="small" color="#bae6fd" />
+                              ) : (
+                                <Play size={14} color="#bae6fd" strokeWidth={2.3} />
+                              )}
+                            </TouchableOpacity>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
                 </View>
               ) : null}
 
-              <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
+              <View
+                style={[styles.section, styles.homeAgentsSection, { maxWidth: sectionMaxWidth }]}
+              >
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
@@ -11595,16 +11819,6 @@ true;
                     <Text style={styles.sectionSubtitle}>
                       {HOME_PAGE_COPY.agentsSection.subtitle}
                     </Text>
-                    {canSwitchComputers ? (
-                      <TouchableOpacity
-                        onPress={() => {
-                          setDevicePickerMode('switch');
-                          setShowDevicePicker(true);
-                        }}
-                      >
-                        <Text style={styles.sectionSubtitleLink}>Tap to switch computers</Text>
-                      </TouchableOpacity>
-                    ) : null}
                   </View>
                 </View>
 
@@ -11723,11 +11937,13 @@ true;
                                           end={{ x: 1, y: 1 }}
                                           style={styles.agentLaunchGradient}
                                         >
-                                          <MessageSquare
-                                            size={16}
-                                            color="#f8fafc"
-                                            strokeWidth={2.2}
-                                          />
+                                          <View style={styles.agentLaunchIconSlot}>
+                                            <MessageSquare
+                                              size={16}
+                                              color="#f8fafc"
+                                              strokeWidth={2.2}
+                                            />
+                                          </View>
                                           <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
                                         </LinearGradient>
                                       </TouchableOpacity>
@@ -11753,11 +11969,13 @@ true;
                                           end={{ x: 1, y: 1 }}
                                           style={styles.agentLaunchGradient}
                                         >
-                                          <VoiceBarsIcon
-                                            size={16}
-                                            color="#f8fafc"
-                                            strokeWidth={2.2}
-                                          />
+                                          <View style={styles.agentLaunchIconSlot}>
+                                            <VoiceBarsIcon
+                                              size={16}
+                                              color="#f8fafc"
+                                              strokeWidth={2.2}
+                                            />
+                                          </View>
                                           <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
                                         </LinearGradient>
                                       </TouchableOpacity>
@@ -11796,6 +12014,31 @@ true;
                   </>
                 )}
               </View>
+
+              {currentComputerName || canSwitchComputers ? (
+                <View style={[styles.homeSelectedComputerRow, { maxWidth: sectionMaxWidth }]}>
+                  {currentComputerName ? (
+                    <View style={styles.homeSelectedComputerMeta}>
+                      <Cpu size={14} color="#94a3b8" strokeWidth={2.2} />
+                      <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
+                        Computer selected: {currentComputerName}
+                      </Text>
+                    </View>
+                  ) : null}
+                  {canSwitchComputers ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setDevicePickerMode('switch');
+                        setShowDevicePicker(true);
+                      }}
+                    >
+                      <Text style={styles.homeSelectedComputerSwitchLink}>
+                        Tap to switch computers
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
             </>
           ) : null}
         </ScrollView>
@@ -11911,7 +12154,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 24,
     paddingBottom: Platform.OS === 'android' ? 24 : 48,
-    gap: 20,
+    gap: 16,
   },
   sessionAlert: {
     flexDirection: 'row',
@@ -12486,8 +12729,15 @@ const styles = StyleSheet.create({
   section: {
     width: '100%',
     maxWidth: 400,
-    marginBottom: 20,
+    marginBottom: 14,
     gap: 12,
+  },
+  homeTasksSection: {
+    marginTop: -4,
+    marginBottom: 10,
+  },
+  homeAgentsSection: {
+    marginBottom: 8,
   },
   sectionSurface: {
     gap: 12,
@@ -12605,12 +12855,22 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(11,18,37,0.9)',
     borderColor: 'rgba(56,189,248,0.12)',
   },
-  homeTasksGrid: {
+  homeTasksScrollView: {
+    marginHorizontal: -4,
+  },
+  homeTasksScroller: {
+    paddingHorizontal: 4,
+    gap: 12,
+  },
+  homeTasksRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    flexWrap: 'nowrap',
+    justifyContent: 'flex-start',
+    alignItems: 'stretch',
+    gap: 12,
   },
   homeTaskCard: {
+    flexShrink: 0,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
@@ -12641,6 +12901,33 @@ const styles = StyleSheet.create({
   },
   homeTaskRunButtonDisabled: {
     opacity: 0.6,
+  },
+  homeSelectedComputerRow: {
+    width: '100%',
+    alignSelf: 'center',
+    marginTop: -2,
+    marginBottom: 4,
+    paddingHorizontal: 2,
+    alignItems: 'center',
+    gap: 4,
+  },
+  homeSelectedComputerMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    maxWidth: '100%',
+    gap: 6,
+  },
+  homeSelectedComputerLabel: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+    flexShrink: 1,
+  },
+  homeSelectedComputerSwitchLink: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    fontWeight: '600',
   },
   metricsColumn: {
     gap: 10,
@@ -13099,19 +13386,24 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'flex-start',
-    gap: 8,
+    justifyContent: 'center',
     paddingVertical: 12,
     paddingHorizontal: 18,
     borderRadius: 14,
     width: '100%',
     position: 'relative',
-    paddingRight: 18,
+  },
+  agentLaunchIconSlot: {
+    position: 'absolute',
+    left: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   agentLaunchButtonLabel: {
     color: '#f8fafc',
     fontWeight: '600',
     fontSize: 14,
+    textAlign: 'center',
   },
   agentsCarouselContainer: {
     marginHorizontal: -4,

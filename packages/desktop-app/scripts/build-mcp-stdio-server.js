@@ -3,14 +3,16 @@
 const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const packageDir = path.resolve(__dirname, '..');
 const apiDir = path.join(packageDir, 'api');
 const srcFile = path.join(apiDir, 'src', 'standalone', 'mcp-stdio-server.ts');
-const outDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'standalone');
+const distDir = resolveElectronDistDir({ packageDir });
+const outDir = path.join(distDir, 'desktop-app', 'standalone');
 const outFile = path.join(outDir, 'mcp-stdio-server.js');
 const schemaSrcDir = path.resolve(packageDir, '..', 'types', 'schema');
-const schemaOutDir = path.join(packageDir, 'dist-electron', 'types', 'schema');
+const schemaOutDir = path.join(distDir, 'types', 'schema');
 const sdkSrcEntry = path.resolve(packageDir, '..', 'sdk', 'src', 'index.ts');
 
 if (!fs.existsSync(srcFile)) {

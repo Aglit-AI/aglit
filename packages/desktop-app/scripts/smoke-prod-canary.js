@@ -119,6 +119,110 @@ function processExists(pid) {
   }
 }
 
+function listStaleSmokeMcpPids() {
+  try {
+    if (process.platform === 'win32') {
+      return [];
+    }
+    const ps = spawnSync('ps', ['-axo', 'pid=,args='], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (ps.status !== 0 || typeof ps.stdout !== 'string') {
+      return [];
+    }
+    const smokeSessionPattern =
+      /--session-id\s+(smoke-(?:oauth|provider-oauth-llm|prod-canary|create-chat-qa|provider-hello|provider-setup-bootstrap|browser-yahoo|security)-[^\s]+)/i;
+    return ps.stdout
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const match = line.match(/^(\d+)\s+(.+)$/);
+        if (!match) return null;
+        const pid = Number(match[1]);
+        const args = String(match[2] || '');
+        if (!Number.isFinite(pid) || pid <= 0) return null;
+        if (!args.includes('mcp-stdio-server.js')) return null;
+        const smokeSessionMatch = args.match(smokeSessionPattern);
+        if (!smokeSessionMatch) return null;
+        return {
+          pid,
+          sessionId: smokeSessionMatch[1],
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function removeStaleSmokeSessionDirs(userDataPath, { agentId = 'root-agent' } = {}) {
+  if (!userDataPath) {
+    return 0;
+  }
+  const sessionsRoot = path.join(userDataPath, 'agents', agentId, 'sessions');
+  if (!fileExists(sessionsRoot)) {
+    return 0;
+  }
+  const smokePattern =
+    /^smoke-(?:oauth|provider-oauth-llm|prod-canary|create-chat-qa|provider-hello|provider-setup-bootstrap|browser-yahoo|security)-/i;
+  let removed = 0;
+  try {
+    const entries = fs.readdirSync(sessionsRoot, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry || !entry.isDirectory() || !smokePattern.test(entry.name)) {
+        continue;
+      }
+      const target = path.join(sessionsRoot, entry.name);
+      try {
+        fs.rmSync(target, { recursive: true, force: true });
+        removed += 1;
+      } catch {}
+    }
+  } catch {
+    return removed;
+  }
+  return removed;
+}
+
+async function terminateStaleSmokeMcpProcesses() {
+  const staleEntries = listStaleSmokeMcpPids();
+  if (staleEntries.length === 0) {
+    return;
+  }
+  const stalePids = staleEntries.map(entry => entry.pid).filter(pid => processExists(pid));
+  if (stalePids.length === 0) {
+    return;
+  }
+  ok(
+    `terminating stale smoke MCP sessions: ${staleEntries
+      .map(entry => `${entry.sessionId}#${entry.pid}`)
+      .join(', ')}`
+  );
+  for (const pid of stalePids) {
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {}
+  }
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const remaining = stalePids.filter(pid => processExists(pid));
+    if (remaining.length === 0) {
+      return;
+    }
+    await sleep(150);
+  }
+  for (const pid of stalePids) {
+    if (!processExists(pid)) {
+      continue;
+    }
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  }
+}
+
 async function stopLaunchedAppAndWait(child, waitMs = 15_000) {
   if (!child || !child.pid) {
     return;
@@ -464,6 +568,21 @@ async function main() {
     }
   }
 
+  const removedControllerSessions = removeStaleSmokeSessionDirs(controllerUserData);
+  if (removedControllerSessions > 0) {
+    ok(
+      `removed ${removedControllerSessions} stale smoke session folder(s) from controller userData`
+    );
+  }
+  if (dedicatedTargetMode) {
+    const removedTargetSessions = removeStaleSmokeSessionDirs(targetUserData);
+    if (removedTargetSessions > 0) {
+      ok(`removed ${removedTargetSessions} stale smoke session folder(s) from target userData`);
+    }
+  }
+
+  await terminateStaleSmokeMcpProcesses();
+
   const workerPath = path.join(__dirname, 'smoke-prod-canary-worker.js');
   const workerTimeoutMs = Math.max(
     60_000,
@@ -473,16 +592,28 @@ async function main() {
   const worker = spawnSync(process.execPath, [workerPath], {
     env: {
       ...process.env,
+      AGLIT_SMOKE_DEDICATED_TARGET_MODE: dedicatedTargetMode ? '1' : '0',
       AGLIT_SDK_IPC_CONFIG_PATH: ipcConfigPath,
       AGLIT_SDK_IPC_DIR: path.join(controllerUserData, 'ipc'),
       AGLIT_USER_DATA_PATH: controllerUserData,
       AGLIT_SMOKE_USER_DATA_PATH: controllerUserData,
       ...(dedicatedTargetMode ? { AGLIT_SMOKE_TARGET_USER_DATA_PATH: targetUserData } : {}),
       ...(targetAppPid ? { AGLIT_SMOKE_TARGET_APP_PID: String(targetAppPid) } : {}),
+      // In dedicated target mode, keep chat control in the prod controller app.
+      ...(dedicatedTargetMode
+        ? {
+            AGLIT_SMOKE_APP_EXEC_PATH: '',
+            AGLIT_SMOKE_OPEN_DEFAULT_HANDLER: '1',
+            AGLIT_SMOKE_PREFER_BRIDGE_OPEN: (
+              process.env.AGLIT_SMOKE_FORCE_BRIDGE_OPEN || '0'
+            ).trim(),
+          }
+        : {}),
       AGLIT_SDK_XPC_ONLY: '0',
       AGLIT_SDK_BYPASS_XPC: '1',
-      AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN: (
-        process.env.AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN || (dedicatedTargetMode ? '0' : '1')
+      AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN: (dedicatedTargetMode
+        ? process.env.AGLIT_SMOKE_FORCE_BRIDGE_OPEN || '0'
+        : process.env.AGLIT_SMOKE_REQUIRE_BRIDGE_OPEN || '1'
       ).trim(),
       SERVER_PORT: (
         process.env.AGLIT_SMOKE_CONTROLLER_SERVER_PORT ||

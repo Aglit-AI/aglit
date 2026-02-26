@@ -2,11 +2,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { collectProviderRuntimeDependencyClosure } = require('./utils/provider-runtime-deps');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const PACKAGE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(PACKAGE_DIR, '..', '..');
 const ROOT_NODE_MODULES = path.join(REPO_ROOT, 'node_modules');
-const DIST_ELECTRON_DIR = path.join(PACKAGE_DIR, 'dist-electron');
+const DIST_ELECTRON_DIR = resolveElectronDistDir({ packageDir: PACKAGE_DIR });
 // Bump to invalidate cached dev runtime roots when the assembly logic changes.
 const RUNTIME_LAYOUT_VERSION = 7;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
@@ -136,7 +137,7 @@ function buildFingerprint({ providerPackages, distMainPath }) {
 function ensureRuntimeSourceReady() {
   if (!fs.existsSync(DIST_ELECTRON_DIR)) {
     throw new Error(
-      `dist-electron not found at ${DIST_ELECTRON_DIR}. Run pnpm --filter @aglit-ai/desktop-app run build:electron first.`
+      `Electron dist directory not found at ${DIST_ELECTRON_DIR}. Run pnpm --filter @aglit-ai/desktop-app run build:electron first.`
     );
   }
 }

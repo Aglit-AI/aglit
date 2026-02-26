@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import type {

@@ -56,6 +56,7 @@ export type TaskExecutionRuntimeOptions = {
     sessionId?: string;
     userHidden?: boolean;
     hiddenFromConversation?: boolean;
+    suppressDesktopFocus?: boolean;
   };
 };
 
@@ -1044,16 +1045,19 @@ export class TaskSchedulerService {
     const hadExplicitSessionId =
       Boolean(coerceOptionalString(toolArgs.sessionId)) ||
       Boolean(coerceOptionalString(toolArgs.session_id));
+    const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
+    const suppressDesktopFocus = runtimeExecutionContext.suppressDesktopFocus === true;
+    const openWindowedChat = suppressDesktopFocus ? false : taskExecution.openWindowedChat;
 
     if (isChatSendMessage) {
-      // New create-chat flows should always open the created chat window.
-      toolArgs.focus = hadExplicitSessionId ? taskExecution.openWindowedChat : true;
+      if (typeof toolArgs.focus !== 'boolean') {
+        toolArgs.focus = hadExplicitSessionId ? openWindowedChat : !suppressDesktopFocus;
+      }
       if (!hadExplicitSessionId) {
         toolArgs.sessionId = context.sessionId;
       }
     }
 
-    const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
     const executionContext = {
       id: `task:${task.id}:${context.runId}:${node.id}`,
       agentId:
@@ -1085,7 +1089,7 @@ export class TaskSchedulerService {
             action: 'send_message',
             agent_id: seedAgentId,
             sessionId: ensuredTaskSessionId,
-            focus: taskExecution.openWindowedChat,
+            focus: openWindowedChat,
             message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,
           },
           {

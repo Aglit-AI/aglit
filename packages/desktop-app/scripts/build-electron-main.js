@@ -4,10 +4,12 @@ const esbuild = require('esbuild');
 const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const packageDir = path.resolve(__dirname, '..');
 const electronDir = path.join(packageDir, 'electron');
-const outDir = path.join(packageDir, 'dist-electron', 'desktop-app', 'electron');
+const distDir = resolveElectronDistDir({ packageDir });
+const outDir = path.join(distDir, 'desktop-app', 'electron');
 
 const entryPoints = {
   main: path.join(electronDir, 'main.ts'),

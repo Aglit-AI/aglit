@@ -465,7 +465,10 @@ function cleanupDevPorts() {
     if (normalized.includes('run-dev-electron.js')) {
       return true;
     }
-    if (normalized.includes('dist-electron') && normalized.includes('electron')) {
+    if (
+      (normalized.includes('dist-electron') || normalized.includes('dist-dev-electron')) &&
+      normalized.includes('electron')
+    ) {
       return true;
     }
     if (
@@ -595,7 +598,16 @@ function cleanupDevPorts() {
     if (isWin) {
       execSync('taskkill /F /IM electron.exe', { stdio: 'ignore' });
     } else {
-      execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
+      try {
+        execSync('pkill -f "electron dist-electron"', { stdio: 'ignore' });
+      } catch {
+        // Ignore if no legacy dev process is running.
+      }
+      try {
+        execSync('pkill -f "electron dist-dev-electron"', { stdio: 'ignore' });
+      } catch {
+        // Ignore if no isolated dev process is running.
+      }
     }
     log('  ✓ Killed stale Electron dev processes', colors.green);
     killedAny = true;

@@ -17,7 +17,7 @@
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN (default: 1)
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS (default: 1; when 1, require CLI auth-status flip during OAuth stage)
  * - AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E (default: 1; when 1, fail LLM OAuth canary if CLI status does not flip even after hello succeeds)
- * - AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS
+ * - AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS (default: provider OAuth LLM timeout; set to 0 to use full provider timeout)
  * - AGLIT_SMOKE_RESET_PROVIDER_AUTH (default: 1)
  * - AGLIT_SMOKE_RESET_HOST_PROVIDER_AUTH (default: 0)
  * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 0)
@@ -170,10 +170,62 @@ async function resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData }
     pid: explicitTargetPid || readLatestStartupProfilePid(targetUserData),
     windowId: explicitTargetWindowId,
   };
-  if (explicitTargetPid > 0 || explicitTargetWindowId) {
+  if (explicitTargetWindowId) {
     return hints;
   }
   try {
+    const windowsResponse = await executeTool({
+      agentId,
+      timeoutMs: 45_000,
+      request: {
+        jsonrpc: '2.0',
+        id: `smoke-canary-app-windows-${Date.now()}`,
+        params: {
+          name: 'p1_system',
+          arguments: {
+            action: 'windows',
+            appId: hints.appId,
+            x_aglit_ai_tool_reason: 'Smoke: resolve canary app window by pid',
+          },
+        },
+        context: { agentId, sessionId },
+      },
+    });
+    const windowsResult = extractCallToolResult(windowsResponse);
+    const windowsMeta =
+      windowsResult && windowsResult._meta && typeof windowsResult._meta === 'object'
+        ? windowsResult._meta
+        : null;
+    const windowsPayload =
+      windowsMeta && windowsMeta.result && typeof windowsMeta.result === 'object'
+        ? windowsMeta.result
+        : null;
+    const windows = Array.isArray(windowsPayload && windowsPayload.windows)
+      ? windowsPayload.windows
+      : [];
+    const targetPid = parsePositiveInteger(hints.pid);
+    if (targetPid > 0 && windows.length > 0) {
+      const pidMatches = windows.filter(
+        entry => parsePositiveInteger(entry && entry.pid) === targetPid
+      );
+      const selected =
+        pidMatches.find(entry => entry && entry.isFrontmost === true) ||
+        pidMatches.find(entry => {
+          const bounds = entry && typeof entry.bounds === 'object' ? entry.bounds : null;
+          const width = Number(bounds && bounds.width);
+          const height = Number(bounds && bounds.height);
+          return Number.isFinite(width) && Number.isFinite(height) && width >= 500 && height >= 350;
+        }) ||
+        pidMatches[0];
+      if (selected) {
+        const selectedId = String(selected.id || selected.windowNumber || '').trim();
+        if (selectedId) {
+          hints.windowId = selectedId;
+          return hints;
+        }
+      }
+    }
+
     const response = await executeTool({
       agentId,
       timeoutMs: 45_000,
@@ -202,10 +254,10 @@ async function resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData }
       return hints;
     }
     const availableWindows = Array.isArray(parsed.availableWindows) ? parsed.availableWindows : [];
-    const windows = Array.isArray(parsed.windows) ? parsed.windows : [];
+    const parsedWindows = Array.isArray(parsed.windows) ? parsed.windows : [];
     const candidateWindowId =
       (availableWindows[0] && String(availableWindows[0].id || '').trim()) ||
-      (windows[0] && String(windows[0].windowId || '').trim()) ||
+      (parsedWindows[0] && String(parsedWindows[0].windowId || '').trim()) ||
       '';
     if (candidateWindowId) {
       hints.windowId = candidateWindowId;
@@ -782,6 +834,160 @@ function sleep(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+function listSmokeSessionIds(userDataPath, agentId) {
+  if (!userDataPath || !agentId) {
+    return [];
+  }
+  const sessionsRoot = path.join(userDataPath, 'agents', agentId, 'sessions');
+  if (!fileExists(sessionsRoot)) {
+    return [];
+  }
+  const smokePattern =
+    /^smoke-(?:oauth|provider-oauth-llm|prod-canary|create-chat-qa|provider-hello|provider-setup-bootstrap|browser-yahoo|security)-/i;
+  try {
+    return fs
+      .readdirSync(sessionsRoot, { withFileTypes: true })
+      .filter(entry => entry && entry.isDirectory())
+      .map(entry => entry.name)
+      .filter(name => smokePattern.test(name));
+  } catch {
+    return [];
+  }
+}
+
+function listActiveSmokeMcpSessionsFromProcesses() {
+  if (process.platform === 'win32') {
+    return [];
+  }
+  const smokePattern =
+    /--session-id\s+(smoke-(?:oauth|provider-oauth-llm|prod-canary|create-chat-qa|provider-hello|provider-setup-bootstrap|browser-yahoo|security)-[^\s]+)/i;
+  try {
+    const result = spawnSync('ps', ['-axo', 'pid=,args='], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    if (result.status !== 0 || typeof result.stdout !== 'string') {
+      return [];
+    }
+    return result.stdout
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const match = line.match(/^(\d+)\s+(.+)$/);
+        if (!match) return null;
+        const pid = Number(match[1]);
+        const args = String(match[2] || '');
+        if (!Number.isFinite(pid) || pid <= 0 || !args.includes('mcp-stdio-server.js')) {
+          return null;
+        }
+        const sessionMatch = args.match(smokePattern);
+        if (!sessionMatch) {
+          return null;
+        }
+        return {
+          pid,
+          sessionId: sessionMatch[1],
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+function isPidAlive(pid) {
+  if (!Number.isFinite(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function stopStaleSmokeSessions({ agentId, keepSessionIds = [] }) {
+  const userDataPath = (
+    process.env.AGLIT_SMOKE_USER_DATA_PATH ||
+    process.env.AGLIT_USER_DATA_PATH ||
+    ''
+  ).trim();
+  if (!userDataPath || !agentId) {
+    return;
+  }
+  const keep = new Set(
+    (Array.isArray(keepSessionIds) ? keepSessionIds : [])
+      .map(sessionId => String(sessionId || '').trim())
+      .filter(Boolean)
+  );
+  const processEntries = listActiveSmokeMcpSessionsFromProcesses();
+  const sessionIdsFromDisk = listSmokeSessionIds(userDataPath, agentId);
+  const staleSessionIds = Array.from(
+    new Set([...sessionIdsFromDisk, ...processEntries.map(entry => entry.sessionId)])
+  ).filter(sessionId => !keep.has(sessionId));
+  if (staleSessionIds.length === 0) {
+    return;
+  }
+  ok(
+    `stopping stale smoke sessions: ${staleSessionIds
+      .slice(0, 10)
+      .join(', ')}${staleSessionIds.length > 10 ? ' ...' : ''}`
+  );
+  for (const sessionId of staleSessionIds) {
+    try {
+      await executeTool({
+        agentId,
+        timeoutMs: 20_000,
+        request: {
+          jsonrpc: '2.0',
+          id: `smoke-stop-stale-session-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+          params: {
+            name: 'p1_system',
+            arguments: {
+              action: 'stop_session',
+              sessionId,
+              x_aglit_ai_tool_reason: 'Smoke: stop stale smoke session before new canary run',
+            },
+          },
+          context: { agentId, sessionId: `smoke-stop-${Date.now()}` },
+        },
+      });
+    } catch (error) {
+      console.warn(
+        `[smoke-prod-canary-worker] WARN: failed to stop stale smoke session ${sessionId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+  }
+  const stalePids = Array.from(
+    new Set(
+      processEntries
+        .filter(entry => staleSessionIds.includes(entry.sessionId))
+        .map(entry => Number(entry.pid))
+        .filter(pid => Number.isFinite(pid) && pid > 0)
+    )
+  );
+  if (stalePids.length > 0) {
+    for (const pid of stalePids) {
+      try {
+        process.kill(pid, 'SIGTERM');
+      } catch {}
+    }
+    await sleep(1200);
+    for (const pid of stalePids) {
+      if (!isPidAlive(pid)) {
+        continue;
+      }
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {}
+    }
+  }
+}
+
 function unwrapResponseBody(response) {
   if (!response || typeof response !== 'object') {
     return response;
@@ -809,6 +1015,15 @@ function getEnvTimeoutMs(name, fallbackMs) {
   const parsed = Number(raw);
   if (!Number.isFinite(parsed) || parsed <= 0) return fallbackMs;
   return Math.floor(parsed);
+}
+
+function resolveProviderLoginTimeoutMs(fallbackMs) {
+  const normalizedFallback = Math.max(60_000, Math.floor(fallbackMs));
+  const raw = String(process.env.AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS || '').trim();
+  if (!raw || raw === '0') {
+    return normalizedFallback;
+  }
+  return getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS', normalizedFallback);
 }
 
 function getEnvInteger(name, fallbackValue, { min = 0, max = Number.POSITIVE_INFINITY } = {}) {
@@ -3758,6 +3973,9 @@ async function openWindowedChatSession({ agentId, sessionId }) {
     requireBridgeOpenRaw.length > 0
       ? requireBridgeOpenRaw === '1'
       : (process.env.AGLIT_SMOKE_OAUTH_CANARY_ONLY || '').trim() === '1';
+  const preferBridgeOpenRaw = (process.env.AGLIT_SMOKE_PREFER_BRIDGE_OPEN || '').trim();
+  const preferBridgeOpen =
+    preferBridgeOpenRaw.length > 0 ? preferBridgeOpenRaw === '1' : requireBridgeOpen;
   const bridgePort = Number.parseInt(
     (
       process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT ||
@@ -3766,7 +3984,7 @@ async function openWindowedChatSession({ agentId, sessionId }) {
     ).trim(),
     10
   );
-  if (Number.isFinite(bridgePort) && bridgePort > 0) {
+  if (preferBridgeOpen && Number.isFinite(bridgePort) && bridgePort > 0) {
     const openViaBridgeScript = path.join(__dirname, 'open-chat-session.js');
     const bridgeOpenTimeoutMs = Math.max(
       5_000,
@@ -3847,20 +4065,24 @@ async function openWindowedChatSession({ agentId, sessionId }) {
   let openCmd, openArgs;
   if (process.platform === 'darwin') {
     openCmd = 'open';
+    const preferDefaultHandler =
+      (process.env.AGLIT_SMOKE_OPEN_DEFAULT_HANDLER || '').trim() === '1';
     const resourcesRoot = (process.env.AGLIT_SMOKE_APP_RESOURCES_ROOT || '').trim();
     const appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
     let appPath = '';
-    if (resourcesRoot) {
+    if (preferDefaultHandler) {
+      openArgs = [url];
+    } else if (resourcesRoot) {
       // e.g. ".../Aglit AI.app/Contents/Resources" -> ".../Aglit AI.app"
       appPath = path.resolve(resourcesRoot.replace(/\/Contents\/Resources\/?$/, ''));
     } else if (appExecPath) {
       // e.g. ".../Aglit AI.app/Contents/MacOS/Aglit AI" -> ".../Aglit AI.app"
       appPath = path.resolve(appExecPath.replace(/\/Contents\/MacOS\/[^/]+$/, ''));
     }
-    if (appPath) {
+    if (!openArgs && appPath) {
       ok(`targeting packaged app: ${appPath}`);
       openArgs = ['-a', appPath, url];
-    } else {
+    } else if (!openArgs) {
       const defaultInstalledAppPath = '/Applications/Aglit AI.app';
       if (fileExists(defaultInstalledAppPath)) {
         appPath = defaultInstalledAppPath;
@@ -3947,9 +4169,14 @@ async function runSingleProviderSmokeCanary({
   smokeUserData,
 }) {
   const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+  const targetUserDataForPrompt = (
+    process.env.AGLIT_SMOKE_TARGET_USER_DATA_PATH ||
+    smokeUserData ||
+    ''
+  ).trim();
   const canarySessionScope =
-    smokeUserData && typeof smokeUserData === 'string'
-      ? ` (canary userData: ${smokeUserData})`
+    targetUserDataForPrompt && typeof targetUserDataForPrompt === 'string'
+      ? ` (canary userData: ${targetUserDataForPrompt})`
       : '';
   const targetHints = await resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData });
   const explicitProviderRaw = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim();
@@ -4016,11 +4243,16 @@ async function runSingleProviderSmokeCanary({
       ].join(' ')
     : `If ${providerLabel} is not yet logged in, complete the OAuth flow now using the Aglit AI p1_browser tool with CDP automation: open System Setup > Providers > ${providerLabel}, click Connect, and handle the browser OAuth authorization.`;
 
+  const strictTargetingInstruction = targetHints.windowId
+    ? `Target only this app window for desktop actions: windowId=${targetHints.windowId}, pid=${targetHints.pid || 'unknown'}. Do not inspect or operate on any other Aglit window.`
+    : `Target only this app process for desktop actions: pid=${targetHints.pid || 'unknown'}. Resolve its matching window and avoid all other Aglit windows.`;
+
   const prompt = [
     `Smoke test task: verify that ${providerLabel} is fully set up and working in this canary Aglit AI app.`,
-    `Important scope: complete this only in the currently opened canary chat session ${sessionId}${canarySessionScope}. Do not use or rely on any existing production app window or production session data.`,
+    `Important scope: complete this only in the currently opened canary chat session ${sessionId}${canarySessionScope}.`,
     `Canary target hints (must be used for app targeting): ${targetHintLine}.`,
-    'If you need desktop targeting, use those hints and stay on that Aglit AI app context.',
+    strictTargetingInstruction,
+    'Do not call p1_avatar or p1_todo.',
     resetPreamble,
     `If the setup panel shows "Didn't launch? Click to retry", click retry and finish OAuth.`,
     `Wait until ${providerLabel} is visibly connected in setup before stopping.`,
@@ -4270,10 +4502,7 @@ async function runProviderOauthAndHelloViaChatCanary({
     );
 
     if (requireProviderLogin) {
-      const loginCompletionTimeoutMs = getEnvTimeoutMs(
-        'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
-        process.platform === 'win32' ? 180_000 : 120_000
-      );
+      const loginCompletionTimeoutMs = resolveProviderLoginTimeoutMs(timeoutMs);
       const loginResult = await waitForProviderLoginCompletion({
         local,
         setupHost,
@@ -5123,6 +5352,7 @@ async function main() {
         'OAuth-only canary requires at least one provider (set AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS or AGLIT_SMOKE_OAUTH_PROVIDERS)'
       );
     }
+    await stopStaleSmokeSessions({ agentId });
 
     for (const providerId of oauthOnlyProviders) {
       const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
@@ -5145,10 +5375,7 @@ async function main() {
         timeoutMs: oauthLlmTimeoutMs,
         smokeUserData,
       });
-      const loginCompletionTimeoutMs = getEnvTimeoutMs(
-        'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
-        process.platform === 'win32' ? 180_000 : 120_000
-      );
+      const loginCompletionTimeoutMs = resolveProviderLoginTimeoutMs(oauthLlmTimeoutMs);
       const loginResult = await waitForProviderLoginCompletion({
         local,
         setupHost: discoveredEndpoint.host,
