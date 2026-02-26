@@ -15,12 +15,10 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   type AggregatedBugReport,
-  ChatApiEndpoint,
   type Provider,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
-  requestChatApi,
 } from '@aglit-ai/types';
 import {
   AlertOctagon,
@@ -38,7 +36,6 @@ import {
   Globe,
   Mic,
   Speaker,
-  Square,
   Trash2,
 } from 'lucide-react';
 
@@ -49,7 +46,6 @@ import { useAuth } from '../../hooks/useAuth';
 import { useAutoUpdater } from '../../hooks/useAutoUpdater';
 import { useUserContext } from '../../hooks/useUser';
 import { useProviderSettingsStore } from '../../stores/providerSettingsStore';
-import { useSessionStreamingStore } from '../../stores/sessionStreamingStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { getAssetPath } from '../../utils/assets';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
@@ -152,11 +148,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
-  const [isStoppingAllSessions, setIsStoppingAllSessions] = useState(false);
-
-  // Active sessions from store
-  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
-  const activeSessionCount = useMemo(() => Object.keys(activeSessions).length, [activeSessions]);
+  const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
 
   // Language preference state
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
@@ -1385,70 +1377,60 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </button>
                 </div>
 
-                {/* Stop All Active Sessions */}
+                {/* Emergency Kill Switch */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
                     <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
-                      <Square size={16} className="text-red-300" />
+                      <AlertOctagon size={16} className="text-red-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Stop All Sessions</p>
+                      <p className="text-sm font-medium text-slate-100">Emergency Kill Switch</p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        {activeSessionCount === 0
-                          ? 'No active sessions'
-                          : `${activeSessionCount} active session${activeSessionCount === 1 ? '' : 's'}`}
+                        Immediately terminates Aglit AI and all child processes
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    disabled={activeSessionCount === 0 || isStoppingAllSessions}
+                    disabled={isActivatingEmergencyKillSwitch}
                     onClick={async () => {
-                      if (activeSessionCount === 0) return;
-                      setIsStoppingAllSessions(true);
+                      const confirmed = window.confirm(
+                        'This will immediately terminate Aglit AI and all related processes (sessions, cloudflare tunnels, node/python workers, and the app itself). Continue?'
+                      );
+                      if (!confirmed) return;
+
+                      setIsActivatingEmergencyKillSwitch(true);
                       try {
-                        const sessionIds = Object.keys(activeSessions);
-                        const apiUrl = getApiUrl();
-                        const failures: string[] = [];
+                        const response = await typedApi.call<{
+                          success?: boolean;
+                          error?: string;
+                          message?: string;
+                        }>({
+                          method: 'POST',
+                          path: '/system/emergency-kill-switch',
+                        });
 
-                        await Promise.all(
-                          sessionIds.map(async sessionId => {
-                            try {
-                              const response = await requestChatApi({
-                                baseUrl: apiUrl,
-                                endpoint: ChatApiEndpoint.STOP_CHAT,
-                                params: { sessionId },
-                              });
-                              if (!response.ok) {
-                                failures.push(sessionId);
-                              }
-                            } catch {
-                              failures.push(sessionId);
-                            }
-                          })
-                        );
-
-                        if (failures.length === 0) {
-                          alert(
-                            `Stopped ${sessionIds.length} session${sessionIds.length === 1 ? '' : 's'}.`
+                        if (!response?.success) {
+                          throw new Error(
+                            response?.error || 'Emergency kill switch request failed'
                           );
-                        } else if (failures.length < sessionIds.length) {
-                          alert(
-                            `Stopped ${sessionIds.length - failures.length} session(s). ${failures.length} failed.`
-                          );
-                        } else {
-                          alert('Failed to stop sessions. Check console for details.');
                         }
+
+                        alert('Emergency kill switch activated. Aglit AI will shut down now.');
                       } catch (error) {
-                        console.error('Failed to stop all sessions:', error);
-                        alert('Failed to stop sessions. Check console for details.');
+                        console.error('Failed to activate emergency kill switch:', error);
+                        alert(
+                          'Failed to activate emergency kill switch. Check console for details.'
+                        );
                       } finally {
-                        setIsStoppingAllSessions(false);
+                        setIsActivatingEmergencyKillSwitch(false);
                       }
                     }}
                     className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {isStoppingAllSessions ? 'Stopping...' : 'Stop All Sessions'}
+                    {isActivatingEmergencyKillSwitch
+                      ? 'Activating...'
+                      : 'Activate Emergency Kill Switch'}
                   </button>
                 </div>
 

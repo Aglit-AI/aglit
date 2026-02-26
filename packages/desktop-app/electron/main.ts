@@ -1,4 +1,4 @@
-import { exec, spawn, spawnSync } from 'child_process';
+import { exec, execSync, spawn, spawnSync } from 'child_process';
 import { randomBytes, randomInt, randomUUID } from 'crypto';
 import * as dotenv from 'dotenv';
 import dns from 'dns';
@@ -568,6 +568,184 @@ const killOrphanChildProcesses = async (
   } catch (error) {
     console.warn('⚠️ [DesktopApp] Failed to enumerate orphan processes:', error);
   }
+};
+
+const killCloudflaredProcesses = (): boolean => {
+  try {
+    if (process.platform === 'win32') {
+      void execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
+    } else {
+      void execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const listOtherAglitProcessPids = async (): Promise<number[]> => {
+  const pids = new Set<number>();
+
+  if (process.platform === 'win32') {
+    try {
+      const psCommand =
+        'Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress';
+      const { stdout } = await execAsync(`powershell -NoProfile -Command "${psCommand}"`);
+      const raw = (stdout || '').trim();
+      if (!raw) {
+        return [];
+      }
+
+      const parsed = JSON.parse(raw);
+      const entries = Array.isArray(parsed) ? parsed : [parsed];
+      for (const entry of entries) {
+        const pid = Number.parseInt(String(entry?.ProcessId ?? ''), 10);
+        const command = String(entry?.CommandLine ?? '');
+        if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+          continue;
+        }
+        if (!command) {
+          continue;
+        }
+        if (isLikelyAglitProcessCommand(command) || isAglitProcessCommand(command)) {
+          pids.add(pid);
+        }
+      }
+      return Array.from(pids);
+    } catch (error) {
+      console.warn('⚠️ [EmergencyKill] Failed to enumerate Windows processes:', error);
+      return [];
+    }
+  }
+
+  try {
+    const { stdout } = await execAsync('/bin/ps -ax -o pid=,command=');
+    const lines = (stdout || '')
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .filter(Boolean);
+
+    for (const line of lines) {
+      const match = line.match(/^(\d+)\s+(.*)$/);
+      if (!match) {
+        continue;
+      }
+      const [, pidStr, command] = match;
+      const pid = Number.parseInt(pidStr, 10);
+      if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+        continue;
+      }
+      if (isLikelyAglitProcessCommand(command) || isAglitProcessCommand(command)) {
+        pids.add(pid);
+      }
+    }
+  } catch (error) {
+    console.warn('⚠️ [EmergencyKill] Failed to enumerate POSIX processes:', error);
+  }
+
+  return Array.from(pids);
+};
+
+const terminateProcessTree = async (pid: number): Promise<void> => {
+  if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) {
+    return;
+  }
+
+  if (process.platform === 'win32') {
+    try {
+      await execAsync(`taskkill /PID ${pid} /T /F`);
+      return;
+    } catch {
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // Process may have already exited.
+      }
+      return;
+    }
+  }
+
+  try {
+    process.kill(-pid, 'SIGTERM');
+  } catch {
+    // Process group may not exist.
+  }
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    // Process may have already exited.
+  }
+
+  await new Promise(resolve => setTimeout(resolve, 200));
+
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    // Process group may already be terminated.
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // Process may already be terminated.
+  }
+};
+
+const emergencyKillAllAglitProcesses = async (): Promise<{
+  success: boolean;
+  emergency: boolean;
+  providerInvocationsKilled: number;
+  childProcessCleanupAttempted: boolean;
+  cloudflaredTerminationAttempted: boolean;
+  terminatedOtherAglitPids: number[];
+  selfTerminationScheduled: boolean;
+  message: string;
+}> => {
+  let providerInvocationsKilled = 0;
+  try {
+    providerInvocationsKilled = killAllProviderInvocations('SIGKILL');
+  } catch (error) {
+    console.warn('⚠️ [EmergencyKill] Failed to kill provider invocations:', error);
+  }
+
+  try {
+    await killOrphanChildProcesses('shutdown');
+  } catch (error) {
+    console.warn('⚠️ [EmergencyKill] Failed orphan child cleanup:', error);
+  }
+
+  const cloudflaredTerminationAttempted = killCloudflaredProcesses();
+
+  const terminatedOtherAglitPids: number[] = [];
+  const otherPids = await listOtherAglitProcessPids();
+  for (const pid of otherPids) {
+    try {
+      await terminateProcessTree(pid);
+      terminatedOtherAglitPids.push(pid);
+    } catch (error) {
+      console.warn(`⚠️ [EmergencyKill] Failed to terminate PID ${pid}:`, error);
+    }
+  }
+
+  const shutdownTimer = setTimeout(() => {
+    try {
+      app?.exit?.(1);
+    } catch (error) {
+      console.warn('⚠️ [EmergencyKill] app.exit failed:', error);
+    }
+    process.exit(1);
+  }, 800);
+  shutdownTimer.unref?.();
+
+  return {
+    success: true,
+    emergency: true,
+    providerInvocationsKilled,
+    childProcessCleanupAttempted: true,
+    cloudflaredTerminationAttempted,
+    terminatedOtherAglitPids,
+    selfTerminationScheduled: true,
+    message: 'Emergency kill switch activated. Aglit AI shutdown scheduled.',
+  };
 };
 
 const rotateLogWithRetention = (
@@ -2258,7 +2436,7 @@ let autoUpdaterService: AutoUpdaterService | null = null;
 let sleepBlockerId: number | null = null;
 let statusTray: any = null;
 let trayMenuUpdateTimer: NodeJS.Timeout | null = null;
-let stopAllSessionsInFlight = false;
+let emergencyKillSwitchInFlight = false;
 let quitForUpdateInProgress = false;
 let gracefulQuitRequestedFromSignal = false;
 const TRAY_REFRESH_INTERVAL_MS = 15000;
@@ -2662,17 +2840,17 @@ const refreshStatusTrayMenu = async () => {
 
   template.push({ type: 'separator' });
 
-  if (activeSessions.length > 0 || stopAllSessionsInFlight) {
-    template.push({
-      label: stopAllSessionsInFlight ? 'Stopping sessions...' : 'Stop All Sessions',
-      enabled: !stopAllSessionsInFlight,
-      click: () => {
-        void stopAllSessionsFromTray();
-      },
-    });
+  template.push({
+    label: emergencyKillSwitchInFlight
+      ? 'Activating emergency kill switch...'
+      : 'Emergency Kill Switch',
+    enabled: !emergencyKillSwitchInFlight,
+    click: () => {
+      void activateEmergencyKillSwitchFromTray();
+    },
+  });
 
-    template.push({ type: 'separator' });
-  }
+  template.push({ type: 'separator' });
 
   template.push({
     label: 'Show Aglit AI',
@@ -2718,73 +2896,34 @@ const destroyStatusTray = () => {
   }
 };
 
-const stopAllSessionsFromTray = async (): Promise<void> => {
-  if (stopAllSessionsInFlight) {
+const activateEmergencyKillSwitchFromTray = async (): Promise<void> => {
+  if (emergencyKillSwitchInFlight) {
     return;
   }
-  stopAllSessionsInFlight = true;
+  emergencyKillSwitchInFlight = true;
   await refreshStatusTrayMenu();
 
   try {
-    const activeSessions = getActiveSessionsForTray();
-    const uniqueSessionIds = Array.from(
-      new Set(
-        activeSessions
-          .map(session => session.sessionId)
-          .filter(
-            (sessionId): sessionId is string =>
-              typeof sessionId === 'string' && sessionId.length > 0
-          )
-      )
-    );
-
-    if (uniqueSessionIds.length === 0) {
-      showTrayNotification('Aglit AI', 'There are no active sessions to stop.');
-      return;
-    }
-
+    showTrayNotification('Aglit AI', 'Activating Emergency Kill Switch...');
     const fetch = await getFetch();
     const port = getServerPortNumber();
-    const failures: string[] = [];
+    const response = await fetch(`http://localhost:${port}/system/emergency-kill-switch`, {
+      method: 'POST',
+    });
+    if (!response.ok) {
+      const errorBody = await response.text().catch(() => '');
+      throw new Error(`HTTP ${response.status}${errorBody ? ` - ${errorBody}` : ''}`);
+    }
 
-    await Promise.all(
-      uniqueSessionIds.map(async sessionId => {
-        try {
-          const response = await fetch(
-            `http://localhost:${port}/chats/${encodeURIComponent(sessionId)}/stop`,
-            { method: 'POST' }
-          );
-          if (!response.ok) {
-            const errorBody = await response.text().catch(() => '');
-            throw new Error(
-              `HTTP ${response.status}${errorBody ? ` - ${errorBody.substring(0, 200)}` : ''}`
-            );
-          }
-        } catch (error) {
-          failures.push(sessionId);
-          console.warn(`⚠️ [Tray] Failed to stop session ${sessionId}:`, error);
-        }
-      })
-    );
-
-    if (failures.length === 0) {
-      showTrayNotification(
-        'Aglit AI',
-        `Stopped ${uniqueSessionIds.length} active session${uniqueSessionIds.length === 1 ? '' : 's'}.`
-      );
-    } else if (failures.length < uniqueSessionIds.length) {
-      showTrayNotification(
-        'Aglit AI',
-        `Partial success. ${uniqueSessionIds.length - failures.length} session(s) stopped, ${failures.length} failed.`
-      );
-    } else {
-      showTrayNotification('Aglit AI', 'Failed to stop active sessions. Check logs for details.');
+    const payload = await response.json().catch(() => ({}));
+    if (!payload?.success) {
+      throw new Error(payload?.error || 'Emergency kill switch failed');
     }
   } catch (error) {
-    console.error('❌ [Tray] Failed to stop sessions from tray:', error);
-    showTrayNotification('Aglit AI', 'Stopping sessions failed. See logs for details.');
+    console.error('❌ [Tray] Failed to activate emergency kill switch from tray:', error);
+    showTrayNotification('Aglit AI', 'Emergency Kill Switch failed. Check logs for details.');
   } finally {
-    stopAllSessionsInFlight = false;
+    emergencyKillSwitchInFlight = false;
     await refreshStatusTrayMenu();
   }
 };
@@ -4391,20 +4530,6 @@ async function initializeServices() {
         }
       };
 
-      // Emergency kill switch
-      const killCloudflaredProcesses = () => {
-        try {
-          const { execSync } = require('child_process');
-          if (process.platform === 'win32') {
-            execSync('taskkill /F /IM cloudflared.exe /T', { stdio: 'ignore' });
-          } else {
-            execSync('pkill -f "cloudflared"', { stdio: 'ignore' });
-          }
-        } catch {
-          // Ignore errors - process might not exist
-        }
-      };
-
       const emergencyKillRemoteMCP = async () => {
         console.log('🚨 EMERGENCY: Terminating all remote MCP access');
         const result = await disableRemoteMCP();
@@ -4413,6 +4538,24 @@ async function initializeServices() {
         killCloudflaredProcesses();
 
         return { ...result, emergency: true };
+      };
+
+      const emergencyKillSwitch = async () => {
+        console.log('🚨 EMERGENCY: Activating full Aglit kill switch');
+
+        let remoteMcpResult: Record<string, unknown> | null = null;
+        try {
+          remoteMcpResult = await disableRemoteMCP();
+        } catch (error) {
+          console.warn('⚠️ [EmergencyKill] Failed to disable remote MCP before kill:', error);
+        }
+
+        const result = await emergencyKillAllAglitProcesses();
+        return {
+          ...result,
+          remoteMcpDisabled: Boolean(remoteMcpResult?.success),
+          remoteMcp: remoteMcpResult ?? undefined,
+        };
       };
 
       // Connect remote MCP control functions to system router
@@ -4431,6 +4574,15 @@ async function initializeServices() {
         console.log('✅ Remote MCP control callbacks registered with system router');
       } else {
         console.warn('⚠️ System router does not support remote MCP callbacks');
+      }
+
+      if (typeof (systemRouter as any).setEmergencyKillSwitchCallbacks === 'function') {
+        (systemRouter as any).setEmergencyKillSwitchCallbacks({
+          activate: emergencyKillSwitch,
+        });
+        console.log('✅ Emergency kill switch callbacks registered with system router');
+      } else {
+        console.warn('⚠️ System router does not support emergency kill switch callbacks');
       }
 
       // 404 handler (removed verbose logging)

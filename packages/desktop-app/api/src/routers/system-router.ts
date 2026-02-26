@@ -2626,6 +2626,54 @@ export function createSystemRouter(
     handler: cleanupHandler,
   });
 
+  // Emergency kill switch endpoint
+  // Note: This callback is provided by the Electron main process.
+  let emergencyKillSwitchCallbacks: {
+    activate?: () => Promise<any>;
+  } = {};
+
+  (router as any).setEmergencyKillSwitchCallbacks = (
+    callbacks: typeof emergencyKillSwitchCallbacks
+  ) => {
+    emergencyKillSwitchCallbacks = callbacks;
+  };
+
+  const emergencyKillSwitchHandler = async (_req: Request, res: Response) => {
+    try {
+      console.log('🚨 [System] Emergency kill switch requested');
+
+      if (!emergencyKillSwitchCallbacks.activate) {
+        return res.status(503).json({
+          success: false,
+          error: 'Emergency kill switch not available',
+          timestamp: new Date().toISOString(),
+        });
+      }
+
+      const result = await emergencyKillSwitchCallbacks.activate();
+
+      res.json({
+        ...result,
+        emergency: true,
+        timestamp: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('❌ [System] Emergency kill switch failed:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Emergency kill switch failed',
+        emergency: true,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  };
+
+  baseRouter.registerRoute({
+    path: '/emergency-kill-switch',
+    method: 'POST',
+    handler: emergencyKillSwitchHandler,
+  });
+
   // Remote MCP Security Control Endpoints
   // Note: These will be connected to main process functions via callbacks
   let remoteMCPControlCallbacks: {

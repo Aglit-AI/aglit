@@ -1930,6 +1930,7 @@ export default function App(): React.JSX.Element {
   const [computerMetrics, setComputerMetrics] = useState<ComputerMetricsSnapshot | null>(null);
   const [computerMetricsLoading, setComputerMetricsLoading] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isEmergencyKillInFlight, setIsEmergencyKillInFlight] = useState(false);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
   const refreshingRef = useRef(false);
@@ -3755,6 +3756,20 @@ export default function App(): React.JSX.Element {
                 <View style={styles.dataSectionHeader}>
                   <Text style={styles.dataSectionTitle}>Data</Text>
                 </View>
+                <TouchableOpacity
+                  style={[
+                    styles.emergencyKillSwitchButton,
+                    isEmergencyKillInFlight && styles.deleteAccountButtonDisabled,
+                  ]}
+                  onPress={confirmEmergencyKillSwitch}
+                  disabled={isEmergencyKillInFlight}
+                >
+                  {isEmergencyKillInFlight ? (
+                    <ActivityIndicator size="small" color="#fee2e2" />
+                  ) : (
+                    <Text style={styles.emergencyKillSwitchButtonText}>Emergency Kill Switch</Text>
+                  )}
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={[
                     styles.deleteAccountButton,
@@ -8240,6 +8255,83 @@ true;
     logAppEvent,
   ]);
 
+  const performEmergencyKillSwitch = useCallback(async () => {
+    if (!hasSession || isEmergencyKillInFlight) {
+      return;
+    }
+
+    setIsEmergencyKillInFlight(true);
+    logAppEvent('emergency_kill_switch_started');
+
+    try {
+      const killUrl = appendRemoteAccessDeviceId(
+        `${REMOTE_ACCESS_API_URL}/system/emergency-kill-switch`
+      );
+      const response = await fetchWithRetry(
+        killUrl,
+        () => ({
+          method: 'POST',
+          headers: buildAuthHeaders(),
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      Alert.alert(
+        'Emergency Kill Switch Activated',
+        'Aglit AI is shutting down on your connected computer.'
+      );
+      logAppEvent('emergency_kill_switch_completed');
+    } catch (error) {
+      console.warn('Failed to activate emergency kill switch:', error);
+      Alert.alert(
+        'Emergency Kill Switch Failed',
+        'Unable to activate the emergency kill switch. Please try again.'
+      );
+      logAppEvent('emergency_kill_switch_failed', {
+        error_name: error instanceof Error ? error.name : 'unknown',
+      });
+    } finally {
+      setIsEmergencyKillInFlight(false);
+    }
+  }, [
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    hasSession,
+    isEmergencyKillInFlight,
+    logAppEvent,
+    refreshAccessTokenSafely,
+  ]);
+
+  const confirmEmergencyKillSwitch = useCallback(() => {
+    Alert.alert(
+      'Emergency Kill Switch',
+      'This will immediately terminate Aglit AI and all related child processes on your connected computer. Continue?',
+      [
+        {
+          text: 'Cancel',
+          style: 'cancel',
+        },
+        {
+          text: 'Activate',
+          style: 'destructive',
+          onPress: () => {
+            void performEmergencyKillSwitch();
+          },
+        },
+      ]
+    );
+  }, [performEmergencyKillSwitch]);
+
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
     if (!hasSession) {
@@ -12148,6 +12240,19 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(248,113,113,0.5)',
     backgroundColor: 'rgba(239,68,68,0.4)',
+  },
+  emergencyKillSwitchButton: {
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(248,113,113,0.85)',
+    backgroundColor: 'rgba(127,29,29,0.65)',
+  },
+  emergencyKillSwitchButtonText: {
+    color: '#fee2e2',
+    fontWeight: '700',
+    fontSize: 13,
   },
   deleteAccountButtonDisabled: {
     opacity: 0.6,

@@ -947,6 +947,60 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     }
   );
 
+  // Emergency kill switch for authenticated Anywhere Access users.
+  // This route intentionally sits before route-validation middleware so mobile clients can
+  // trigger the switch even though this endpoint is not part of chat-api.openapi.yaml.
+  app.post(
+    '/remote-access/user/api/system/emergency-kill-switch',
+    ensureAnywhereAccessEnabled,
+    userChatSecurity,
+    requireTwoFactorSession,
+    async (req, res) => {
+      try {
+        const targetUrls = [
+          `${getMainServerUrl()}/system/emergency-kill-switch`,
+          `${getMainServerUrl()}/api/system/emergency-kill-switch`,
+        ];
+
+        let response: globalThis.Response | null = null;
+        for (const targetUrl of targetUrls) {
+          const candidate = await fetch(targetUrl, {
+            method: 'POST',
+            headers: buildForwardHeaders(req),
+          });
+          if (candidate.status !== 404) {
+            response = candidate;
+            break;
+          }
+        }
+
+        if (!response) {
+          res.status(404).json({
+            success: false,
+            error: 'emergency_kill_route_not_found',
+          });
+          return;
+        }
+
+        res.status(response.status);
+        const contentType = response.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) {
+          res.json(await response.json());
+          return;
+        }
+
+        res.send(await response.text());
+      } catch (error) {
+        console.error('❌ [RemoteAccess] Emergency kill switch proxy failed:', error);
+        res.status(502).json({
+          success: false,
+          error: 'emergency_kill_proxy_failed',
+          message: error instanceof Error ? error.message : 'Emergency kill proxy failed',
+        });
+      }
+    }
+  );
+
   // User Chat API - with runtime route validation
   app.use(
     '/remote-access/user/api',
