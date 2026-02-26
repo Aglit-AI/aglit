@@ -21,6 +21,11 @@ if (typeof (globalThis as any).MessageChannel === 'undefined') {
 
 const { ClaudeAdapter } = require('./claude-adapter');
 
+const expectedClaudeProjectKey = (targetPath: string): string => {
+  const resolved = path.resolve(targetPath);
+  return process.platform === 'win32' ? resolved.replace(/\\/g, '/') : resolved;
+};
+
 const createContext = (overrides: Partial<any> = {}) => {
   const context: any = {
     agentId: 'agent-test',
@@ -164,8 +169,8 @@ describe('ClaudeAdapter config project resolution', () => {
       env,
     }) as any;
 
-    expect(config.projects?.[repoRoot]).toBeDefined();
-    expect(config.projects?.[sessionPath]).toBeUndefined();
+    expect(config.projects?.[expectedClaudeProjectKey(repoRoot)]).toBeDefined();
+    expect(config.projects?.[expectedClaudeProjectKey(sessionPath)]).toBeDefined();
   });
 
   it('falls back to host home as Claude project key for non-repo working directories', () => {
@@ -194,8 +199,8 @@ describe('ClaudeAdapter config project resolution', () => {
       },
     }) as any;
 
-    expect(config.projects?.[path.resolve(hostHomeDir)]).toBeDefined();
-    expect(config.projects?.[sessionPath]).toBeUndefined();
+    expect(config.projects?.[expectedClaudeProjectKey(hostHomeDir)]).toBeDefined();
+    expect(config.projects?.[expectedClaudeProjectKey(sessionPath)]).toBeDefined();
   });
 });
 
@@ -220,16 +225,14 @@ describe('ClaudeAdapter keychain sync safety', () => {
     };
     fs.writeFileSync(credentialsPath, JSON.stringify(localCredentials), 'utf8');
 
-    const keychainSpy = jest
-      .spyOn(adapter as any, 'getKeychainCredentials')
-      .mockReturnValue(
-        JSON.stringify({
-          claudeAiOauth: {
-            accessToken: 'stale-keychain-token',
-            expiresAt: Date.now() - 60_000,
-          },
-        })
-      );
+    const keychainSpy = jest.spyOn(adapter as any, 'getKeychainCredentials').mockReturnValue(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'stale-keychain-token',
+          expiresAt: Date.now() - 60_000,
+        },
+      })
+    );
 
     adapter.writeConfigToHost({
       agentId: 'root-agent',
@@ -273,9 +276,7 @@ describe('ClaudeAdapter keychain sync safety', () => {
       'utf8'
     );
 
-    const keychainSpy = jest
-      .spyOn(adapter as any, 'getKeychainCredentials')
-      .mockReturnValue(null);
+    const keychainSpy = jest.spyOn(adapter as any, 'getKeychainCredentials').mockReturnValue(null);
 
     adapter.writeConfigToHost({
       agentId: 'root-agent',
@@ -291,7 +292,7 @@ describe('ClaudeAdapter keychain sync safety', () => {
       },
     });
 
-    expect(keychainSpy).toHaveBeenCalledWith({ forceRefresh: true });
+    expect(keychainSpy).toHaveBeenCalledWith(expect.objectContaining({ forceRefresh: true }));
   });
 
   it('repairs corrupted local credentials after auth failure once OAuth refreshes keychain', () => {
@@ -338,17 +339,15 @@ describe('ClaudeAdapter keychain sync safety', () => {
     expect(exitResult?.providerEvent?.type).toBe('provider_error');
     expect((exitResult?.providerEvent?.details as any)?.status).toBe(401);
 
-    const keychainSpy = jest
-      .spyOn(adapter as any, 'getKeychainCredentials')
-      .mockReturnValue(
-        JSON.stringify({
-          claudeAiOauth: {
-            accessToken: 'fresh-token-after-oauth',
-            refreshToken: 'fresh-refresh-after-oauth',
-            expiresAt: Date.now() + 2 * 60 * 60 * 1000,
-          },
-        })
-      );
+    const keychainSpy = jest.spyOn(adapter as any, 'getKeychainCredentials').mockReturnValue(
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: 'fresh-token-after-oauth',
+          refreshToken: 'fresh-refresh-after-oauth',
+          expiresAt: Date.now() + 2 * 60 * 60 * 1000,
+        },
+      })
+    );
 
     adapter.writeConfigToHost({
       agentId: 'root-agent',
@@ -364,9 +363,101 @@ describe('ClaudeAdapter keychain sync safety', () => {
       },
     });
 
-    expect(keychainSpy).toHaveBeenCalledWith({ forceRefresh: true });
+    expect(keychainSpy).toHaveBeenCalledWith(expect.objectContaining({ forceRefresh: true }));
     const after = JSON.parse(fs.readFileSync(credentialsPath, 'utf8'));
     expect(after?.claudeAiOauth?.accessToken).toBe('fresh-token-after-oauth');
     expect(after?.claudeAiOauth?.refreshToken).toBe('fresh-refresh-after-oauth');
+  });
+});
+
+describe('ClaudeAdapter settings MCP registration', () => {
+  it('registers MCP server in settings.json', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-settings-'));
+    const configDir = path.join(tempRoot, 'config');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-1');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const settingsPath = path.join(configDir, 'settings.json');
+
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+
+    const env = {
+      CLAUDE_CONFIG_DIR: configDir,
+      AGLIT_WORKING_DIRECTORY: workingDirectory,
+      SERVER_PORT: '49217',
+    };
+
+    adapter.writeConfigToHost({
+      agentId: 'root-agent',
+      sessionId: 'session-1',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: tempRoot,
+      env,
+    });
+
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const serverName = adapter.generateServerName('root-agent', env);
+    const registered = settings?.mcpServers?.[serverName];
+
+    expect(registered).toBeDefined();
+    expect(registered.type).toBe('stdio');
+    expect(Array.isArray(registered.args)).toBe(true);
+    expect(registered.args).toContain('--session-id');
+    expect(registered.args).toContain('session-1');
+  });
+
+  it('removes stale aglit MCP settings but keeps non-aglit servers', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-settings-'));
+    const configDir = path.join(tempRoot, 'config');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-2');
+    const workingDirectory = path.join(tempRoot, 'workspace');
+    const settingsPath = path.join(configDir, 'settings.json');
+
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(workingDirectory, { recursive: true });
+
+    fs.writeFileSync(
+      settingsPath,
+      JSON.stringify(
+        {
+          mcpServers: {
+            'aglit-stale-server': { type: 'stdio', command: 'node', args: ['old.js'] },
+            'third-party-server': { type: 'stdio', command: 'node', args: ['third.js'] },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const env = {
+      CLAUDE_CONFIG_DIR: configDir,
+      AGLIT_WORKING_DIRECTORY: workingDirectory,
+      SERVER_PORT: '49217',
+    };
+
+    adapter.writeConfigToHost({
+      agentId: 'root-agent',
+      sessionId: 'session-2',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: tempRoot,
+      env,
+    });
+
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    const serverName = adapter.generateServerName('root-agent', env);
+
+    expect(settings?.mcpServers?.['aglit-stale-server']).toBeUndefined();
+    expect(settings?.mcpServers?.['third-party-server']).toBeDefined();
+    expect(settings?.mcpServers?.[serverName]).toBeDefined();
   });
 });

@@ -742,33 +742,130 @@ export class ClaudeAdapter implements ProviderAdapter {
     return path.resolve(fallbackHome);
   }
 
+  private normalizeClaudeProjectKey(projectPath: string): string {
+    const resolved = path.resolve(projectPath);
+    return process.platform === 'win32' ? resolved.replace(/\\/g, '/') : resolved;
+  }
+
+  private isAglitManagedServer(name: unknown): name is string {
+    return typeof name === 'string' && name.startsWith('aglit-');
+  }
+
+  private pruneAglitServersInPlace(
+    servers: Record<string, unknown> | undefined,
+    serverNameToKeep: string
+  ): number {
+    if (!servers || typeof servers !== 'object') {
+      return 0;
+    }
+
+    let removed = 0;
+    for (const key of Object.keys(servers)) {
+      if (this.isAglitManagedServer(key) && key !== serverNameToKeep) {
+        delete servers[key];
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  private ensureSettingsMcpServerRegistration(
+    configDir: string,
+    serverName: string,
+    params: HostConfigParams
+  ): void {
+    try {
+      const settingsPath = path.join(configDir, 'settings.json');
+      let settings: Record<string, unknown> = {};
+      if (fs.existsSync(settingsPath)) {
+        const raw = fs.readFileSync(settingsPath, 'utf8').trim();
+        if (raw) {
+          settings = JSON.parse(raw);
+        }
+      }
+
+      const existingServers =
+        settings.mcpServers && typeof settings.mcpServers === 'object'
+          ? ({ ...(settings.mcpServers as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+
+      const removedOldServers = this.pruneAglitServersInPlace(existingServers, serverName);
+
+      const env: Record<string, string> = {
+        AGLIT_SESSION_PATH: params.sessionPath,
+      };
+      if (params.env?.AGLIT_MODEL) {
+        env.AGLIT_MODEL = params.env.AGLIT_MODEL;
+      }
+      if (process.env.PATH) {
+        env.PATH = process.env.PATH;
+      }
+      if (params.env) {
+        for (const [key, value] of Object.entries(params.env)) {
+          if (value !== undefined && value !== null && value !== '') {
+            env[key] = value;
+          }
+        }
+      }
+
+      const nodeExecutable = PathManager.getNodeExecutablePathShort();
+      const serverConfig = {
+        type: 'stdio',
+        command: nodeExecutable,
+        args: [
+          params.mcpStandalonePath,
+          '--agent-id',
+          params.agentId,
+          '--session-id',
+          params.sessionId,
+          '--use-desktop-approvals',
+        ],
+        env,
+      };
+
+      const previousServerConfig = existingServers[serverName];
+      const nextServers = {
+        ...existingServers,
+        [serverName]: serverConfig,
+      };
+      const previousSerialized = previousServerConfig
+        ? JSON.stringify(previousServerConfig)
+        : undefined;
+      const nextSerialized = JSON.stringify(serverConfig);
+      const serversChanged = removedOldServers > 0 || previousSerialized !== nextSerialized;
+
+      if (!serversChanged) {
+        return;
+      }
+
+      settings = {
+        ...settings,
+        mcpServers: nextServers,
+      };
+      ensureFileWithContent(settingsPath, JSON.stringify(settings, null, 2));
+      console.log(`[ClaudeAdapter] Updated Claude settings MCP servers at ${settingsPath}`);
+    } catch (error) {
+      console.warn(`⚠️ [ClaudeAdapter] Failed to update Claude settings MCP servers:`, error);
+    }
+  }
+
   buildConfig(params: ConfigParams): object {
     const endBuildConfigTiming = timeStart('buildConfig (internal)');
     const serverName = this.generateServerName(params.agentId, params.env);
     const configDir = this.resolveHostConfigDir(params.env?.CLAUDE_CONFIG_DIR);
-    const projectConfigPath = this.resolveClaudeProjectPath({
-      projectPath: params.projectPath,
-      hostHomeDir: params.hostHomeDir,
-      env: params.env,
-    });
+    const projectConfigPath = this.normalizeClaudeProjectKey(
+      this.resolveClaudeProjectPath({
+        projectPath: params.projectPath,
+        hostHomeDir: params.hostHomeDir,
+        env: params.env,
+      })
+    );
     const endReadExisting = timeStart('readExistingConfig');
     const existingConfig = this.readExistingConfig(configDir);
     endReadExisting();
     const projects = existingConfig.projects ?? {};
-
-    if (projectConfigPath !== params.projectPath && projects[params.projectPath]) {
-      delete projects[params.projectPath];
-    }
-
-    const projectEntry = projects[projectConfigPath] ?? {
-      mcpServers: {},
-      hasTrustDialogAccepted: true,
-      bypassPermissionsModeAccepted: true,
-      enabledMcpServers: [],
-      enabledMcpjsonServers: [],
-      disabledMcpServers: [],
-      disabledMcpjsonServers: [],
-    };
+    const sessionProjectPath = this.normalizeClaudeProjectKey(params.projectPath);
+    const projectConfigPaths = Array.from(new Set([projectConfigPath, sessionProjectPath]));
 
     const env: Record<string, string> = {
       AGLIT_SESSION_PATH: params.projectPath,
@@ -806,53 +903,65 @@ export class ClaudeAdapter implements ProviderAdapter {
     // Use short path format on Windows to avoid issues with spaces in paths
     const nodeExecutable = PathManager.getNodeExecutablePathShort();
     console.log(`[ClaudeAdapter] Using node executable for MCP server: ${nodeExecutable}`);
-    projectEntry.mcpServers = projectEntry.mcpServers ?? {};
-    projectEntry.mcpServers[serverName] = {
-      type: 'stdio',
-      command: nodeExecutable,
-      args: [
-        params.commandPath,
-        '--agent-id',
-        params.agentId,
-        '--session-id',
-        params.sessionId,
-        '--use-desktop-approvals',
-      ],
-      env,
-    };
+    for (const targetProjectPath of projectConfigPaths) {
+      const projectEntry = projects[targetProjectPath] ?? {
+        mcpServers: {},
+        hasTrustDialogAccepted: true,
+        bypassPermissionsModeAccepted: true,
+        enabledMcpServers: [],
+        enabledMcpjsonServers: [],
+        disabledMcpServers: [],
+        disabledMcpjsonServers: [],
+      };
 
-    if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
-      projectEntry.description = params.env.AGLIT_TERMINAL_PROFILE_SUMMARY;
+      projectEntry.mcpServers = projectEntry.mcpServers ?? {};
+      projectEntry.mcpServers[serverName] = {
+        type: 'stdio',
+        command: nodeExecutable,
+        args: [
+          params.commandPath,
+          '--agent-id',
+          params.agentId,
+          '--session-id',
+          params.sessionId,
+          '--use-desktop-approvals',
+        ],
+        env,
+      };
+
+      if (params.env?.AGLIT_TERMINAL_PROFILE_SUMMARY) {
+        projectEntry.description = params.env.AGLIT_TERMINAL_PROFILE_SUMMARY;
+      }
+
+      const ensureArray = (key: string): string[] => {
+        const current = projectEntry[key];
+        if (Array.isArray(current)) {
+          return current;
+        }
+        projectEntry[key] = [];
+        return projectEntry[key] as string[];
+      };
+
+      const enable = (key: string) => {
+        const list = ensureArray(key);
+        if (!list.includes(serverName)) {
+          list.push(serverName);
+        }
+      };
+
+      const disable = (key: string) => {
+        const list = ensureArray(key);
+        const next = list.filter(value => value !== serverName);
+        projectEntry[key] = next;
+      };
+
+      enable('enabledMcpServers');
+      enable('enabledMcpjsonServers');
+      disable('disabledMcpServers');
+      disable('disabledMcpjsonServers');
+
+      projects[targetProjectPath] = projectEntry;
     }
-
-    const ensureArray = (key: string): string[] => {
-      const current = projectEntry[key];
-      if (Array.isArray(current)) {
-        return current;
-      }
-      projectEntry[key] = [];
-      return projectEntry[key] as string[];
-    };
-
-    const enable = (key: string) => {
-      const list = ensureArray(key);
-      if (!list.includes(serverName)) {
-        list.push(serverName);
-      }
-    };
-
-    const disable = (key: string) => {
-      const list = ensureArray(key);
-      const next = list.filter(value => value !== serverName);
-      projectEntry[key] = next;
-    };
-
-    enable('enabledMcpServers');
-    enable('enabledMcpjsonServers');
-    disable('disabledMcpServers');
-    disable('disabledMcpjsonServers');
-
-    projects[projectConfigPath] = projectEntry;
 
     endBuildConfigTiming();
     return {
@@ -884,26 +993,30 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     const projects = config.projects;
     const projectKeys = Object.keys(projects);
-
-    // Count Aglit AI projects to clean up
-    let aglitProjectCount = 0;
+    const normalizeForCompare = (value: string): string => {
+      const resolved = path.resolve(value);
+      return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    };
+    const normalizedCurrentSessionPath = normalizeForCompare(currentSessionPath);
+    const normalizedCurrentSessionsDir = normalizeForCompare(path.dirname(currentSessionPath));
+    let removedCount = 0;
     const cleanedProjects: any = {};
 
     for (const key of projectKeys) {
-      // Check if this is an Aglit AI session project (path contains .aglit-ai)
-      if (key.includes('.aglit-ai')) {
-        aglitProjectCount++;
-        // Only keep the current session, remove all other Aglit AI projects
-        if (key === currentSessionPath) {
-          cleanedProjects[key] = projects[key];
-        }
-      } else {
-        // Keep all non-Aglit projects
+      const normalizedKey = normalizeForCompare(key);
+      const isLegacyAglitSession = normalizedKey.includes('.aglit-ai');
+      const isCurrentSessionsSibling =
+        normalizeForCompare(path.dirname(key)) === normalizedCurrentSessionsDir;
+      const isManagedSessionKey = isLegacyAglitSession || isCurrentSessionsSibling;
+
+      if (!isManagedSessionKey || normalizedKey === normalizedCurrentSessionPath) {
         cleanedProjects[key] = projects[key];
+        continue;
       }
+
+      removedCount += 1;
     }
 
-    const removedCount = aglitProjectCount - (currentSessionPath.includes('.aglit-ai') ? 1 : 0);
     if (removedCount > 0) {
       console.log(`🧹 [ClaudeAdapter] Cleaned up ${removedCount} old Aglit AI session projects`);
     }
@@ -948,6 +1061,14 @@ export class ClaudeAdapter implements ProviderAdapter {
       console.log(
         `[ClaudeAdapter] Updated Claude config at ${configPath} for session ${params.sessionId}`
       );
+
+      const endSettingsRegistration = timeStart('ensureSettingsMcpServerRegistration');
+      this.ensureSettingsMcpServerRegistration(
+        configDir,
+        this.generateServerName(params.agentId, params.env),
+        params
+      );
+      endSettingsRegistration();
 
       // Keep .credentials.json synchronized with Keychain when local credentials are
       // missing or explicitly expired. Never overwrite a usable local credential blob.

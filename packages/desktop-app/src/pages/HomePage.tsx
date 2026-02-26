@@ -731,18 +731,23 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
             </div>
           ) : (
-            <div className="flex flex-nowrap gap-4 overflow-x-auto pb-1 pr-1">
-              {featuredAgents.map(agent => (
-                <div key={agent.id} className="min-w-[18rem] basis-[18rem] max-w-[18rem] shrink-0">
-                  <AgentCard
-                    agent={agent}
-                    onLaunchAgent={handleLaunchAgent}
-                    onNavigateToAgent={handleNavigateToAgent}
-                    examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
-                    defaultDescription={t('home.defaultAgentDescription')}
-                  />
-                </div>
-              ))}
+            <div className="overflow-x-auto pb-1 pr-1">
+              <div className="inline-flex min-w-max gap-4">
+                {featuredAgents.map(agent => (
+                  <div
+                    key={agent.id}
+                    className="min-w-[18rem] basis-[18rem] max-w-[18rem] shrink-0"
+                  >
+                    <AgentCard
+                      agent={agent}
+                      onLaunchAgent={handleLaunchAgent}
+                      onNavigateToAgent={handleNavigateToAgent}
+                      examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
+                      defaultDescription={t('home.defaultAgentDescription')}
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </section>
