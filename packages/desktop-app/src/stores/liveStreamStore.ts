@@ -123,9 +123,10 @@ function mergeFrames(
 
       default: {
         // Defensive fallback for any future frame variants.
-        const fallbackType = typeof (frame as { type?: string }).type === 'string'
-          ? (frame as { type?: string }).type
-          : 'unknown';
+        const fallbackType =
+          typeof (frame as { type?: string }).type === 'string'
+            ? (frame as { type?: string }).type
+            : 'unknown';
         return `${fallbackType}:${timestamp}:${path}`;
       }
     }
@@ -500,6 +501,18 @@ function getStreamSortScore(event: LiveStream): number {
   return score;
 }
 
+const shouldIgnoreLiveStreamEvent = (event: LiveStream): boolean => {
+  // Skip legacy chat "live stream" cards for create-chat/send-message flows.
+  if (event.appId === WELL_KNOWN_APP_IDS.CHAT) {
+    return true;
+  }
+  // Voice clips are persisted for debugging, but should not pollute stream UI.
+  if (typeof event.streamId === 'string' && event.streamId.startsWith('voice_clip_latest:')) {
+    return true;
+  }
+  return false;
+};
+
 // ============================================================================
 // Store
 // ============================================================================
@@ -522,8 +535,7 @@ export const useLiveStreamStore = create<LiveStreamState>()(
       if (event.appId === 'session' || (event as any).type === 'session_stop') {
         return;
       }
-      // Voice clips are persisted for debugging, but should not pollute the stream dock UI.
-      if (typeof event.streamId === 'string' && event.streamId.startsWith('voice_clip_latest:')) {
+      if (shouldIgnoreLiveStreamEvent(event)) {
         return;
       }
 
@@ -555,6 +567,9 @@ export const useLiveStreamStore = create<LiveStreamState>()(
     },
 
     updateStream: (sessionId, event, agentId) => {
+      if (shouldIgnoreLiveStreamEvent(event)) {
+        return;
+      }
       set(state => {
         const sessionStreams = state.streams[sessionId] || {};
         const existing = sessionStreams[event.streamId];
@@ -608,10 +623,7 @@ export const useLiveStreamStore = create<LiveStreamState>()(
         const nextSessionStreams: SessionStreamMap = { ...currentSessionStreams };
 
         for (const event of events) {
-          if (
-            typeof event.streamId === 'string' &&
-            event.streamId.startsWith('voice_clip_latest:')
-          ) {
+          if (shouldIgnoreLiveStreamEvent(event)) {
             continue;
           }
           const normalized: LiveStream = {
@@ -695,9 +707,9 @@ export const useLiveStreamStore = create<LiveStreamState>()(
       const sessionStreams = get().streams[sessionId];
       if (!sessionStreams) return [];
       // Sort by quality score: running streams first, then by title quality, then by recency
-      return Object.values(sessionStreams).sort(
-        (a, b) => getStreamSortScore(b) - getStreamSortScore(a)
-      );
+      return Object.values(sessionStreams)
+        .filter(event => !shouldIgnoreLiveStreamEvent(event))
+        .sort((a, b) => getStreamSortScore(b) - getStreamSortScore(a));
     },
 
     getStream: (sessionId, streamId) => {

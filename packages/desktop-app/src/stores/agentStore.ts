@@ -19,7 +19,6 @@ export type AvatarTraitItem = ApiAvatarTraitItem;
 
 type AgentAsset = NonNullable<ApiAgent['assets']>[number];
 type AgentExamplePhrase = NonNullable<ApiAgent['examplePhrases']>[number];
-type AgentScenario = NonNullable<ApiAgent['scenarios']>[number];
 type AgentSecurityConfig = NonNullable<ApiAgent['securityConfig']>;
 type BaseAgentToolContext = NonNullable<ApiAgent['toolIdToAgentSpecificToolContext']>[string];
 export type AgentToolContext = BaseAgentToolContext & ToolAgentToolContext;
@@ -172,64 +171,6 @@ const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAss
   return normalized;
 };
 
-const normalizeAgentScenarios = (
-  scenarios: AgentScenario[] | undefined | null
-): AgentScenario[] => {
-  if (!Array.isArray(scenarios)) {
-    return [];
-  }
-
-  const seen = new Set<string>();
-  const normalized: AgentScenario[] = [];
-
-  for (const entry of scenarios) {
-    if (!entry || typeof entry !== 'object') {
-      continue;
-    }
-
-    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
-    if (!id || !name) {
-      continue;
-    }
-    if (seen.has(id)) {
-      continue;
-    }
-    seen.add(id);
-
-    const description =
-      typeof entry.description === 'string' ? entry.description.trim() : undefined;
-    const toolId =
-      typeof (entry as any).toolId === 'string' ? (entry as any).toolId.trim() : undefined;
-    const createChatMessage =
-      typeof (entry as any).createChatMessage === 'string' &&
-      (entry as any).createChatMessage.trim().length > 0
-        ? (entry as any).createChatMessage.trim()
-        : undefined;
-    const variables =
-      entry &&
-      typeof (entry as any).variables === 'object' &&
-      !Array.isArray((entry as any).variables)
-        ? Object.fromEntries(
-            Object.entries((entry as any).variables as Record<string, unknown>).map(
-              ([key, value]) => [key, typeof value === 'string' ? value : String(value)]
-            )
-          )
-        : undefined;
-
-    normalized.push({
-      id,
-      name,
-      ...(description ? { description } : {}),
-      ...(toolId ? { toolId } : {}),
-      ...(createChatMessage ? ({ createChatMessage } as any) : {}),
-      ...(variables ? { variables } : {}),
-    });
-  }
-
-  return normalized;
-};
-
 const isRemoteChatEnv = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -356,7 +297,6 @@ const mapAgentConfigToAgent = (agent: ApiAgent): Agent => {
     assets: normalizeAgentAssets(agent.assets as AgentAsset[] | undefined),
     avatarEmotions: normalizeAvatarTraits((agent as { avatarEmotions?: unknown }).avatarEmotions),
     avatarActions: normalizeAvatarTraits((agent as { avatarActions?: unknown }).avatarActions),
-    scenarios: normalizeAgentScenarios(agent.scenarios as AgentScenario[] | undefined),
   };
 };
 
@@ -402,7 +342,6 @@ export const useAgentStore = create<AgentState>()(
         assets: [],
         avatarEmotions: [],
         avatarActions: [],
-        scenarios: [],
         scope,
       };
       set(state => ({ agents: [agent, ...state.agents], currentAgentId: id }));

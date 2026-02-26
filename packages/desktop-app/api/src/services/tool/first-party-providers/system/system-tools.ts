@@ -4210,6 +4210,7 @@ export class SystemToolsProvider {
   ): Promise<CallToolResult> {
     const streamId = args?.stream_id;
     const sessionId = context?.sessionId;
+    const agentId = context?.agentId;
 
     if (!sessionId) {
       return {
@@ -4224,6 +4225,14 @@ export class SystemToolsProvider {
       streamId: streamId || null,
       expanded: false,
     });
+
+    if (agentId && streamId && typeof streamId === 'string') {
+      this.desktopService.stopInteractiveCapture({
+        agentId,
+        sessionId,
+        streamId,
+      });
+    }
 
     return {
       content: [

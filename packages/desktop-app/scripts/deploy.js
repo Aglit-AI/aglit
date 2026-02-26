@@ -2284,34 +2284,40 @@ async function runChecks() {
     process.exit(1);
   }
 
-  // Run all checks in parallel for faster execution
-  log('Running lint and type checks in parallel...');
+  // Fail fast on the first lint/type error to avoid wasting deploy time.
+  log('Running lint and type checks (fail-fast)...');
   const desktopAppDir = path.join(__dirname, '..');
   const checks = [
-    runCheckAsync('ESLint (frontend)', 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet', {
-      cwd: desktopAppDir,
-    }),
-    runCheckAsync(
-      'ESLint (API)',
-      'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs',
-      { cwd: desktopAppDir }
-    ),
-    runCheckAsync('TypeScript (frontend)', 'pnpm exec tsc --noEmit', { cwd: desktopAppDir }),
-    runCheckAsync('TypeScript (electron/API)', 'pnpm exec tsc -p tsconfig.electron.json --noEmit', {
-      cwd: desktopAppDir,
-    }),
+    { name: 'TypeScript (frontend)', command: 'pnpm exec tsc --noEmit' },
+    {
+      name: 'TypeScript (electron/API)',
+      command: 'pnpm exec tsc -p tsconfig.electron.json --noEmit',
+    },
+    { name: 'ESLint (frontend)', command: 'pnpm exec eslint src --ext .ts,.tsx,.js,.jsx --quiet' },
+    {
+      name: 'ESLint (API)',
+      command:
+        'pnpm exec eslint api/src --ext .ts --quiet --no-config-lookup --config api/eslint.config.mjs',
+    },
   ];
 
-  try {
-    const results = await Promise.all(checks);
-    results.forEach(({ name, elapsed }) => {
+  for (const check of checks) {
+    try {
+      const { name, elapsed } = await runCheckAsync(check.name, check.command, {
+        cwd: desktopAppDir,
+      });
       success(`${name} passed (${elapsed}s)`);
-    });
-    success('All pre-build checks passed');
-  } catch (err) {
-    error(err.message);
-    process.exit(1);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      error(
+        `Fail-fast precheck stop: ${check.name} failed; skipping remaining checks and packaging.`
+      );
+      error(message);
+      process.exit(1);
+    }
   }
+
+  success('All pre-build checks passed');
 }
 
 function buildApp() {

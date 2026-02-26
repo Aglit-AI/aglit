@@ -97,6 +97,31 @@ const isToolHiddenFromConversation = (tool: ToolExecutionRecord | null | undefin
   return metadata?.hiddenFromConversation === true || metadata?.hidden_from_conversation === true;
 };
 
+const isChatSendMessageExecution = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool) {
+    return false;
+  }
+  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  if (normalizedToolId !== 'p1_chat') {
+    return false;
+  }
+  const toolArgs =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const action =
+    typeof toolArgs?.action === 'string'
+      ? toolArgs.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : '';
+  return action === 'send_message' || action === 'send_messages';
+};
+
 // ==================== Message Sanitization Helpers ====================
 
 /**
@@ -1227,6 +1252,9 @@ const sanitizeAssistantToolAssignments = (
     endTime: number
   ): ToolExecutionRecord[] => {
     const filtered = tools.filter(tool => {
+      if (isChatSendMessageExecution(tool)) {
+        return false;
+      }
       const hasExplicitTimestamp =
         tool?.timestamp instanceof Date ||
         typeof tool?.timestamp === 'string' ||

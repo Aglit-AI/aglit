@@ -7359,6 +7359,10 @@ export class AgentManagementService {
           (entry as any).createChatMessage.trim().length > 0
             ? (entry as any).createChatMessage.trim()
             : undefined;
+        const taskId =
+          typeof (entry as any).taskId === 'string' && (entry as any).taskId.trim().length > 0
+            ? (entry as any).taskId.trim()
+            : undefined;
         const variables =
           (entry as any).variables &&
           typeof (entry as any).variables === 'object' &&
@@ -7375,6 +7379,7 @@ export class AgentManagementService {
           ...(description ? { description } : {}),
           ...(toolId ? { toolId } : {}),
           ...(createChatMessage ? ({ createChatMessage } as any) : {}),
+          ...(taskId ? ({ taskId } as any) : {}),
           ...(variables ? { variables } : {}),
         });
       });

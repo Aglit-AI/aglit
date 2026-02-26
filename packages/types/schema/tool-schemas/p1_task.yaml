@@ -21,6 +21,7 @@ p1_task:
         oneOf:
           - $ref: '#/$defs/TimeBasedTrigger'
           - $ref: '#/$defs/WebhookTrigger'
+          - $ref: '#/$defs/ScenarioTrigger'
 
       TimeBasedTrigger:
         type: object
@@ -68,6 +69,23 @@ p1_task:
             type: string
             description: Event type.
 
+      ScenarioTrigger:
+        type: object
+        additionalProperties: false
+        required: [ type, scenarioId ]
+        properties:
+          type:
+            type: string
+            enum: [ scenario ]
+            description: Type.
+          scenarioId:
+            type: string
+            description: Stable scenario identifier mapped onto a task-backed automation.
+          initialInput:
+            type: object
+            additionalProperties: true
+            description: Optional default input payload injected when the scenario is launched.
+
       TaskSequenceGraph:
         type: object
         additionalProperties: false
@@ -75,7 +93,11 @@ p1_task:
         properties:
           tool:
             $ref: '#/$defs/ToolActionNode'
-            description: Tool.
+            description: >
+              Single task entry point. Use one of:
+              (1) create chat (`p1_chat` send_message),
+              (2) lambda inline (`p1_system` execute_app_js with lambda metadata),
+              (3) lambda entry path (`p1_system` execute_app_js with lambda metadata).
 
       TaskActionNode:
         $ref: '#/$defs/ToolActionNode'
@@ -118,7 +140,11 @@ p1_task:
                     description: Tool ID.
                   arguments:
                     type: object
-                    description: Arguments.
+                    description: >
+                      Arguments for the selected entry point.
+                      For lambda entry points, author automation logic with the Aglit SDK helper
+                      (`aglit.executeTool(...)`) and propagate `workflow.sessionId`
+                      (from `AGLIT_WORKFLOW_CONTEXT`) through child calls for auditing.
                   resultKey:
                     type: string
                     description: Result key.
@@ -273,6 +299,45 @@ p1_task:
             type: string
             description: "Task ID to retrieve."
 
+      RunInput:
+        type: object
+        additionalProperties: false
+        required: [ action, taskId ]
+        properties:
+          action:
+            type: string
+            const: run
+            description: Action to perform.
+          taskId:
+            type: string
+            description: "Task ID to execute immediately."
+          triggerSource:
+            type: string
+            enum: [ manual, scenario ]
+            description: "Execution source label for task run metadata."
+          agentId:
+            type: string
+            description: "Optional agent ID used for tool execution context."
+          sessionId:
+            type: string
+            description: "Optional session ID used for tool execution context."
+          provider:
+            type: string
+            description: "Optional provider override for tool execution context."
+          arguments:
+            type: object
+            additionalProperties: true
+            description: "Optional argument overrides merged into the task's tool arguments for this run."
+          executionContext:
+            type: object
+            additionalProperties: true
+            description: "Optional low-level tool execution context overrides."
+          eventType:
+            type: string
+            description: "Optional synthetic event type attached to the run."
+          eventPayload:
+            description: "Optional synthetic event payload attached to the run."
+
       CancelInput:
         type: object
         additionalProperties: false
@@ -385,6 +450,7 @@ p1_task:
       - $ref: '#/$defs/CloneInput'
       - $ref: '#/$defs/ListInput'
       - $ref: '#/$defs/GetInput'
+      - $ref: '#/$defs/RunInput'
       - $ref: '#/$defs/CancelInput'
       - $ref: '#/$defs/ListRunsInput'
       - $ref: '#/$defs/GetRunInput'
@@ -402,6 +468,7 @@ p1_task:
         clone: '#/$defs/CloneInput'
         list: '#/$defs/ListInput'
         get: '#/$defs/GetInput'
+        run: '#/$defs/RunInput'
         cancel: '#/$defs/CancelInput'
         list_runs: '#/$defs/ListRunsInput'
         get_run: '#/$defs/GetRunInput'
@@ -622,6 +689,29 @@ p1_task:
             description: Task.
         additionalProperties: false
 
+      RunOutput:
+        type: object
+        required: [ success, action, taskId, runId ]
+        properties:
+          action:
+            type: string
+            const: run
+            description: Action to perform.
+          success:
+            type: boolean
+            const: true
+            description: Success.
+          taskId:
+            type: string
+            description: Task ID.
+          runId:
+            type: string
+            description: Run ID.
+          run:
+            $ref: '#/$defs/TaskRunDef'
+            description: Run.
+        additionalProperties: false
+
       CancelOutput:
         type: object
         required: [ success, action ]
@@ -820,6 +910,7 @@ p1_task:
       - $ref: '#/$defs/CloneOutput'
       - $ref: '#/$defs/ListOutput'
       - $ref: '#/$defs/GetOutput'
+      - $ref: '#/$defs/RunOutput'
       - $ref: '#/$defs/CancelOutput'
       - $ref: '#/$defs/ListRunsOutput'
       - $ref: '#/$defs/GetRunOutput'

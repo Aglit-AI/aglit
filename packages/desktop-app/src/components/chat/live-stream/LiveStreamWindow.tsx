@@ -3,7 +3,6 @@ import { memo } from 'react';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
-import { ChatLiveStreamWindow } from './ChatLiveStreamWindow';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
 import { MusicLiveStreamWindow } from './MusicLiveStreamWindow';
@@ -28,7 +27,6 @@ export interface LiveStreamWindowProps extends LiveStreamWindowBaseProps {
  * stream-type-specific window based on the event's appId.
  *
  * - terminal → TerminalLiveStreamWindow
- * - chat → ChatLiveStreamWindow
  * - browser/desktop/app (appId) → VisualLiveStreamWindow
  * - file → FileLiveStreamWindow (handles all file types: code, images, PDFs, etc.)
  */
@@ -64,26 +62,6 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onClose={onClose}
           showControls={showControls}
           onInput={onTerminalInput}
-          className={className}
-          hideUserActionsFromAgent={hideUserActionsFromAgent}
-          startFrame={startFrame}
-          zIndex={zIndex}
-          compact={compact}
-          borderless={borderless}
-          onOpenStream={onOpenStream}
-          availableVisualStreams={availableVisualStreams}
-        />
-      );
-
-    case WELL_KNOWN_APP_IDS.CHAT:
-      return (
-        <ChatLiveStreamWindow
-          event={event}
-          fitPreviewToContent={fitPreviewToContent}
-          browserProfileId={browserProfileId}
-          variant={variant}
-          onClose={onClose}
-          showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
           startFrame={startFrame}

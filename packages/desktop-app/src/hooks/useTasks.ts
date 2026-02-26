@@ -38,6 +38,12 @@ export type TaskTrigger = ApiTaskTrigger;
 export type TaskSequenceGraph = ApiTaskSequenceGraph;
 export type TaskRunListResponse = { success: boolean; taskId: string; runs: TaskRun[] };
 export type CancelTaskResponse = { success: boolean; taskId: string; cancelled: boolean };
+export type RunTaskResponse = {
+  success: boolean;
+  taskId: string;
+  runId: string;
+  run?: TaskRunDetail;
+};
 export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
 
@@ -188,6 +194,46 @@ export function useCancelTask() {
     },
     onSuccess: (_response, taskId) => {
       queryClient.invalidateQueries({ queryKey: taskKeys.runs(taskId) });
+    },
+  });
+}
+
+export function useRunTask() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      taskId,
+      triggerSource,
+    }: {
+      taskId: string;
+      triggerSource?: 'manual' | 'scenario';
+    }): Promise<RunTaskResponse> => {
+      const result = await executeTool({
+        toolName: 'p1_task',
+        args: {
+          action: 'run',
+          taskId,
+          ...(triggerSource ? { triggerSource } : {}),
+        },
+        x_aglit_ai_tool_reason: 'UI: Run task now',
+      });
+      if (!result.success || !result.data?.runId) {
+        throw new Error(result.error || 'Failed to run task');
+      }
+      return {
+        success: true,
+        taskId,
+        runId: String(result.data.runId),
+        run: result.data.run
+          ? normalizeTaskRunDetail(result.data.run as ApiTaskRunDetail)
+          : undefined,
+      };
+    },
+    onSuccess: (_response, variables) => {
+      queryClient.invalidateQueries({ queryKey: taskKeys.runs(variables.taskId) });
+      queryClient.invalidateQueries({ queryKey: taskKeys.detail(variables.taskId) });
+      queryClient.invalidateQueries({ queryKey: taskKeys.list() });
     },
   });
 }

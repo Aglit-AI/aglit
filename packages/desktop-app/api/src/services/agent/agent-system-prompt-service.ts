@@ -830,6 +830,8 @@ export function buildSystemPromptWithAssets(
     'CREATE-CHAT DELEGATION: If the user explicitly asks for create-chat delegation, start a delegated repair run in ~/Projects/aglit-ai in a real (non-hidden) session and wait for completion. Use p1_chat send_message for this delegation and set focus=true by default so the delegated chat opens immediately. The delegated message must include concrete objective, acceptance criteria, and first execution step; do not send a generic greeting-only opener. In the delegated run, require: implement fix, rebuild touched package(s), run targeted tests, run one real validation, capture recording proof, and return artifact paths.';
   const rootDelegationFallbackGuidance =
     'DELEGATION FALLBACK: Treat delegated runs as successful only when the final delegated response includes changed files, exact commands run, explicit validation result, and artifact file paths. If any are missing (or no final respond_to_user), continue the fix directly in the current session instead of stopping at diagnosis.';
+  const rootTaskSessionPropagationGuidance =
+    'TASK SESSION PROPAGATION: For task-triggered automations, always propagate the provided task workflow session id (workflow.sessionId / AGLIT_WORKFLOW_CONTEXT.sessionId) through follow-up tool calls and SDK usage. Do not replace it with a new random id unless the task explicitly asks for a separate child session.';
   const rootPriorityOverrideGuidance = [
     'ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY):',
     '- For repo/tool bug fixes, prioritize direct code edits in ~/Projects/aglit-ai before ad-hoc manual work.',
@@ -852,6 +854,7 @@ export function buildSystemPromptWithAssets(
     '- When user asks for create-chat delegation, follow CREATE-CHAT DELEGATION exactly.',
     '- Avoid recursive delegation loops. Run one delegated repair at a time; if it stalls/repeats, switch to direct p1_code in the current session and finish.',
     '- Do not claim fixed without one successful rerun plus proof artifacts (video + key file paths).',
+    '- For task automations, keep using the generated task session id from workflow context for all related calls so auditing/tracking stays linked.',
   ].join('\n');
   const agentModeGuidance =
     autoApproveTools === true
@@ -889,6 +892,7 @@ export function buildSystemPromptWithAssets(
     parts.push(rootCustomWebToolRepairGuidance);
     parts.push(rootCreateChatDelegationGuidance);
     parts.push(rootDelegationFallbackGuidance);
+    parts.push(rootTaskSessionPropagationGuidance);
   }
   parts.push(appToolDiscoveryGuidance);
   if (isRootAgent) {

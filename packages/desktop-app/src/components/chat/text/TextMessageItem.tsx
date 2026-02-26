@@ -77,6 +77,31 @@ const isSameAssistantMessage = (
   return false;
 };
 
+const isChatSendMessageTool = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool) {
+    return false;
+  }
+  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  if (normalizedToolId !== 'p1_chat') {
+    return false;
+  }
+  const toolArgs =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const action =
+    typeof toolArgs?.action === 'string'
+      ? toolArgs.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : '';
+  return action === 'send_message' || action === 'send_messages';
+};
+
 const formatAttachmentUrl = (
   session: SessionConversation,
   attachment: SessionMessageAttachment
@@ -390,6 +415,9 @@ export const MessageItem = memo(function MessageItem({
     const seen = new Set<string>();
     return tools.filter((tool, toolIdx) => {
       if (!tool) {
+        return false;
+      }
+      if (isChatSendMessageTool(tool)) {
         return false;
       }
       const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');

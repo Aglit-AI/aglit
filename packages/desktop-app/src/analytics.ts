@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 /**
  * Custom Analytics Service for Electron App
  * Tracks page views and user interactions for desktop/mobile renderer surfaces.

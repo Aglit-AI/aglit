@@ -1,19 +1,36 @@
+import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { inject, singleton } from 'tsyringe';
+import { delay, inject, singleton } from 'tsyringe';
 
-import type { AgentScenario } from '@aglit-ai/types';
+import type { AgentScenario, CreateTaskRequest, Task } from '@aglit-ai/types';
 
 import { FileStorageManager } from '../core/file-storage-manager';
+import { TaskService } from '../task/task-service';
 import { PathManager } from '../../utils/path-manager';
 import { ensureToolDirectory, resolveToolDirectory } from '../tool/shared/tool-filesystem';
 
 type ScenarioRecord = AgentScenario & {
+  taskId?: string;
   variables?: Record<string, string>;
   createChatMessage?: string;
 };
 
-const DATABASE_NAME = 'agent-scenarios';
+type ScenarioTaskMetadata = {
+  agentId: string;
+  scenarioId: string;
+  name: string;
+  description?: string;
+  toolId?: string;
+  createChatMessage?: string;
+  variables?: Record<string, string>;
+};
+
+const LEGACY_DATABASE_NAME = 'agent-scenarios';
+const SCENARIO_TASK_CATEGORY = 'scenario';
+const SCENARIO_AGENT_CATEGORY_PREFIX = 'scenario-agent:';
+const SCENARIO_TASK_METADATA_KEY = 'scenarioConfig';
+const NOOP_TOOL_ID = 'p1_system';
 const DEFAULT_SCENARIO_TOOL_IDS = [
   'custom_scenario_avatar_motion_showcase',
   'custom_scenario_blockchain_walkthrough',
@@ -25,9 +42,11 @@ const DEFAULT_SCENARIO_TEMPLATE = '';
 
 @singleton()
 export class AgentScenarioService {
-  constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
-    // Ensure the bundled default scenario tool is present in the user data dir
-    // so executions don't 404 when the server starts fresh.
+  constructor(
+    @inject('StorageManager') private readonly storageManager: FileStorageManager,
+    @inject(delay(() => TaskService)) private readonly taskService: TaskService
+  ) {
+    // Ensure bundled scenario tools exist so scenario-backed tasks can execute on fresh installs.
     DEFAULT_SCENARIO_TOOL_IDS.forEach(toolId => {
       try {
         this.ensureBundledScenarioTool(toolId);
@@ -83,7 +102,6 @@ export class AgentScenarioService {
     const { toolPath } = resolvedDir
       ? { toolPath: resolvedDir }
       : ensureToolDirectory(toolId, 'scenario-defaults');
-    // Also ensure the tool exists in the encoded (base64url) layout that LocalToolsProvider expects.
     const toolsRoot = path.join(PathManager.getUserDataPath(), 'tools');
     const encodedFolder = Buffer.from(toolId).toString('base64url');
     const encodedToolPath = path.join(toolsRoot, encodedFolder);
@@ -99,7 +117,6 @@ export class AgentScenarioService {
       this.syncBundledScenarioFiles(toolId, toolPath) ||
       this.syncBundledScenarioFiles(toolId, encodedToolPath);
     if (synced) {
-      // Update tool-index.json to point at the encoded folder so other services can resolve it.
       try {
         const indexPath = path.join(toolsRoot, 'tool-index.json');
         const now = new Date().toISOString();
@@ -182,7 +199,7 @@ export class AgentScenarioService {
     }
   }
 
-  private normalizeScenario(scenario: AgentScenario | null | undefined): AgentScenario | null {
+  private normalizeScenario(scenario: AgentScenario | null | undefined): ScenarioRecord | null {
     if (!scenario || typeof scenario !== 'object') {
       return null;
     }
@@ -204,6 +221,10 @@ export class AgentScenarioService {
       typeof record.createChatMessage === 'string' && record.createChatMessage.trim().length > 0
         ? record.createChatMessage.trim()
         : undefined;
+    const taskId =
+      typeof record.taskId === 'string' && record.taskId.trim().length > 0
+        ? record.taskId.trim()
+        : undefined;
     const variables =
       record.variables && typeof record.variables === 'object' && !Array.isArray(record.variables)
         ? Object.fromEntries(
@@ -220,16 +241,17 @@ export class AgentScenarioService {
       ...(description ? { description } : {}),
       ...(toolId ? { toolId } : {}),
       ...(createChatMessage ? ({ createChatMessage } as any) : {}),
+      ...(taskId ? ({ taskId } as any) : {}),
       ...(variables ? { variables } : {}),
     };
   }
 
-  private normalizeList(scenarios: AgentScenario[] | null | undefined): AgentScenario[] {
+  private normalizeList(scenarios: AgentScenario[] | null | undefined): ScenarioRecord[] {
     if (!Array.isArray(scenarios)) {
       return [];
     }
     const seen = new Set<string>();
-    const normalized: AgentScenario[] = [];
+    const normalized: ScenarioRecord[] = [];
     scenarios.forEach(entry => {
       const normalizedEntry = this.normalizeScenario(entry);
       if (!normalizedEntry) {
@@ -244,26 +266,262 @@ export class AgentScenarioService {
     return normalized;
   }
 
-  private async save(agentId: string, scenarios: AgentScenario[]): Promise<void> {
-    await this.storageManager.put<AgentScenario[]>(DATABASE_NAME, agentId, scenarios);
+  private getScenarioAgentCategory(agentId: string): string {
+    return `${SCENARIO_AGENT_CATEGORY_PREFIX}${agentId}`;
+  }
+
+  private getAgentIdFromTask(task: Task): string | null {
+    const metadata = this.getScenarioMetadataFromTask(task);
+    if (metadata?.agentId) {
+      return metadata.agentId;
+    }
+
+    const categoryMatch = (task.categories ?? []).find(category =>
+      category.startsWith(SCENARIO_AGENT_CATEGORY_PREFIX)
+    );
+    if (!categoryMatch) {
+      return null;
+    }
+    const parsed = categoryMatch.slice(SCENARIO_AGENT_CATEGORY_PREFIX.length).trim();
+    return parsed.length > 0 ? parsed : null;
+  }
+
+  private getScenarioMetadataFromTask(task: Task): ScenarioTaskMetadata | null {
+    const metadata = (task.sequence?.tool as any)?.config?.metadata;
+    if (!metadata || typeof metadata !== 'object') {
+      return null;
+    }
+    const candidate = (metadata as Record<string, unknown>)[SCENARIO_TASK_METADATA_KEY];
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      return null;
+    }
+
+    const entry = candidate as Record<string, unknown>;
+    const agentId = typeof entry.agentId === 'string' ? entry.agentId.trim() : '';
+    const scenarioId = typeof entry.scenarioId === 'string' ? entry.scenarioId.trim() : '';
+    const name = typeof entry.name === 'string' ? entry.name.trim() : '';
+    if (!agentId || !scenarioId || !name) {
+      return null;
+    }
+
+    const description =
+      typeof entry.description === 'string' && entry.description.trim().length > 0
+        ? entry.description.trim()
+        : undefined;
+    const toolId =
+      typeof entry.toolId === 'string' && entry.toolId.trim().length > 0
+        ? entry.toolId.trim()
+        : undefined;
+    const createChatMessage =
+      typeof entry.createChatMessage === 'string' && entry.createChatMessage.trim().length > 0
+        ? entry.createChatMessage.trim()
+        : undefined;
+    const variables =
+      entry.variables && typeof entry.variables === 'object' && !Array.isArray(entry.variables)
+        ? Object.fromEntries(
+            Object.entries(entry.variables as Record<string, unknown>).map(([key, value]) => [
+              key,
+              typeof value === 'string' ? value : String(value),
+            ])
+          )
+        : undefined;
+
+    return {
+      agentId,
+      scenarioId,
+      name,
+      ...(description ? { description } : {}),
+      ...(toolId ? { toolId } : {}),
+      ...(createChatMessage ? { createChatMessage } : {}),
+      ...(variables ? { variables } : {}),
+    };
+  }
+
+  private parseScenarioFromTask(task: Task): { agentId: string; scenario: ScenarioRecord } | null {
+    const scenarioTrigger = Array.isArray(task.trigger)
+      ? (task.trigger.find(
+          trigger =>
+            trigger &&
+            typeof trigger === 'object' &&
+            (trigger as { type?: unknown }).type === 'scenario'
+        ) as { scenarioId?: unknown } | undefined)
+      : undefined;
+    const triggerScenarioId =
+      typeof scenarioTrigger?.scenarioId === 'string' ? scenarioTrigger.scenarioId.trim() : '';
+
+    const metadata = this.getScenarioMetadataFromTask(task);
+    const scenarioId = metadata?.scenarioId || triggerScenarioId;
+    if (!scenarioId) {
+      return null;
+    }
+
+    const agentId = metadata?.agentId || this.getAgentIdFromTask(task);
+    if (!agentId) {
+      return null;
+    }
+
+    const taskToolId = (task.sequence?.tool as any)?.config?.toolId;
+    const derivedToolId = metadata
+      ? metadata.toolId
+      : typeof taskToolId === 'string'
+        ? taskToolId
+        : undefined;
+    const scenario = this.normalizeScenario({
+      id: scenarioId,
+      name: metadata?.name || task.name || scenarioId,
+      description: metadata?.description || task.description || undefined,
+      toolId: derivedToolId,
+      createChatMessage: metadata?.createChatMessage,
+      variables: metadata?.variables,
+      taskId: task.id,
+    } as ScenarioRecord);
+
+    if (!scenario) {
+      return null;
+    }
+
+    if (scenario.toolId) {
+      this.ensureBundledScenarioTool(scenario.toolId);
+    }
+
+    return {
+      agentId,
+      scenario,
+    };
+  }
+
+  private buildScenarioTaskPayload(
+    agentId: string,
+    scenario: ScenarioRecord,
+    existingNodeId?: string
+  ): Pick<
+    CreateTaskRequest,
+    'name' | 'description' | 'categories' | 'status' | 'trigger' | 'sequence'
+  > {
+    const metadata: ScenarioTaskMetadata = {
+      agentId,
+      scenarioId: scenario.id,
+      name: scenario.name,
+      ...(scenario.description ? { description: scenario.description } : {}),
+      ...(scenario.toolId ? { toolId: scenario.toolId } : {}),
+      ...(scenario.createChatMessage ? { createChatMessage: scenario.createChatMessage } : {}),
+      ...(scenario.variables ? { variables: scenario.variables } : {}),
+    };
+
+    const toolId = scenario.toolId?.trim() || NOOP_TOOL_ID;
+    const argumentsPayload: Record<string, unknown> = scenario.toolId
+      ? {
+          ...(scenario.variables ?? {}),
+          ...(scenario.variables ? { env: { ...scenario.variables } } : {}),
+          __userInitiated: true,
+        }
+      : { action: 'wait', seconds: 0 };
+
+    const initialInput =
+      scenario.variables || scenario.createChatMessage
+        ? {
+            ...(scenario.variables ? { variables: scenario.variables } : {}),
+            ...(scenario.createChatMessage
+              ? { createChatMessage: scenario.createChatMessage }
+              : {}),
+          }
+        : undefined;
+
+    return {
+      name: scenario.name,
+      description: scenario.description,
+      categories: [SCENARIO_TASK_CATEGORY, this.getScenarioAgentCategory(agentId)],
+      status: 'active',
+      trigger: [
+        {
+          type: 'scenario',
+          scenarioId: scenario.id,
+          ...(initialInput ? { initialInput } : {}),
+        } as any,
+      ],
+      sequence: {
+        tool: {
+          id: existingNodeId || randomUUID(),
+          type: 'call-tool',
+          label: 'Run scenario',
+          description: 'Task-backed scenario execution',
+          config: {
+            toolId,
+            arguments: argumentsPayload,
+            metadata: {
+              [SCENARIO_TASK_METADATA_KEY]: metadata,
+            },
+          },
+        },
+      },
+    };
+  }
+
+  private async listScenarioTasksForAgent(
+    agentId: string
+  ): Promise<Array<{ task: Task; scenario: ScenarioRecord }>> {
+    const tasks = await this.taskService.listTasks();
+    const entries: Array<{ task: Task; scenario: ScenarioRecord }> = [];
+
+    for (const task of tasks) {
+      const parsed = this.parseScenarioFromTask(task);
+      if (!parsed || parsed.agentId !== agentId) {
+        continue;
+      }
+      entries.push({ task, scenario: parsed.scenario });
+    }
+
+    return entries;
+  }
+
+  private async readLegacyScenarios(agentId: string): Promise<ScenarioRecord[]> {
+    const stored = await this.storageManager.get<AgentScenario[]>(LEGACY_DATABASE_NAME, agentId);
+    return this.normalizeList(stored ?? []);
+  }
+
+  private async clearLegacyScenarios(agentId: string): Promise<void> {
+    try {
+      await this.storageManager.delete(LEGACY_DATABASE_NAME, agentId);
+    } catch {
+      // Ignore cleanup failures to avoid blocking scenario usage.
+    }
+  }
+
+  private async migrateLegacyScenariosIfNeeded(agentId: string): Promise<void> {
+    const existing = await this.listScenarioTasksForAgent(agentId);
+    if (existing.length > 0) {
+      return;
+    }
+
+    const legacy = await this.readLegacyScenarios(agentId);
+    if (legacy.length === 0) {
+      return;
+    }
+
+    await this.replaceAll(agentId, legacy, {
+      skipLegacyCleanup: true,
+      skipLegacyMigration: true,
+    });
+    await this.clearLegacyScenarios(agentId);
   }
 
   async list(agentId: string): Promise<AgentScenario[]> {
     if (!agentId) {
       return [];
     }
-    const stored = await this.storageManager.get<AgentScenario[]>(DATABASE_NAME, agentId);
-    stored?.forEach(scenario => {
-      if (scenario?.toolId) {
-        this.ensureBundledScenarioTool(scenario.toolId);
-      }
-    });
-    return this.normalizeList(stored);
+
+    await this.migrateLegacyScenariosIfNeeded(agentId);
+    const entries = await this.listScenarioTasksForAgent(agentId);
+    return this.normalizeList(entries.map(entry => entry.scenario));
   }
 
   async get(agentId: string, scenarioId: string): Promise<AgentScenario | null> {
+    const scenarioIdTrimmed = typeof scenarioId === 'string' ? scenarioId.trim() : '';
+    if (!scenarioIdTrimmed) {
+      return null;
+    }
     const scenarios = await this.list(agentId);
-    return scenarios.find(s => s.id === scenarioId) ?? null;
+    return scenarios.find(s => s.id === scenarioIdTrimmed) ?? null;
   }
 
   async upsert(agentId: string, scenario: AgentScenario): Promise<AgentScenario> {
@@ -274,31 +532,84 @@ export class AgentScenarioService {
     if (normalized.toolId) {
       this.ensureBundledScenarioTool(normalized.toolId);
     }
-    const scenarios = await this.list(agentId);
-    const without = scenarios.filter(entry => entry.id !== normalized.id);
-    const next = [...without, normalized];
-    await this.save(agentId, next);
-    return normalized;
+
+    await this.migrateLegacyScenariosIfNeeded(agentId);
+    const existingEntries = await this.listScenarioTasksForAgent(agentId);
+    const existing = existingEntries.find(entry => entry.scenario.id === normalized.id);
+
+    const payload = this.buildScenarioTaskPayload(
+      agentId,
+      normalized,
+      existing?.task.sequence?.tool?.id
+    );
+
+    const savedTask = existing
+      ? await this.taskService.updateTask(existing.task.id, payload)
+      : await this.taskService.createTask(payload);
+
+    await this.clearLegacyScenarios(agentId);
+    return { ...normalized, taskId: savedTask.id } as AgentScenario;
   }
 
-  async replaceAll(agentId: string, scenarios: AgentScenario[]): Promise<AgentScenario[]> {
+  async replaceAll(
+    agentId: string,
+    scenarios: AgentScenario[],
+    options?: { skipLegacyCleanup?: boolean; skipLegacyMigration?: boolean }
+  ): Promise<AgentScenario[]> {
     const normalized = this.normalizeList(scenarios);
     normalized.forEach(entry => {
       if (entry.toolId) {
         this.ensureBundledScenarioTool(entry.toolId);
       }
     });
-    await this.save(agentId, normalized);
-    return normalized;
+
+    if (!options?.skipLegacyMigration) {
+      await this.migrateLegacyScenariosIfNeeded(agentId);
+    }
+    const existingEntries = await this.listScenarioTasksForAgent(agentId);
+    const existingByScenarioId = new Map(existingEntries.map(entry => [entry.scenario.id, entry]));
+
+    const saved: ScenarioRecord[] = [];
+    for (const scenario of normalized) {
+      const existing = existingByScenarioId.get(scenario.id);
+      const payload = this.buildScenarioTaskPayload(
+        agentId,
+        scenario,
+        existing?.task.sequence?.tool?.id
+      );
+      const task = existing
+        ? await this.taskService.updateTask(existing.task.id, payload)
+        : await this.taskService.createTask(payload);
+      saved.push({ ...scenario, taskId: task.id });
+      existingByScenarioId.delete(scenario.id);
+    }
+
+    for (const stale of existingByScenarioId.values()) {
+      await this.taskService.deleteTask(stale.task.id);
+    }
+
+    if (!options?.skipLegacyCleanup) {
+      await this.clearLegacyScenarios(agentId);
+    }
+
+    return this.normalizeList(saved);
   }
 
   async delete(agentId: string, scenarioId: string): Promise<boolean> {
-    const scenarios = await this.list(agentId);
-    const filtered = scenarios.filter(entry => entry.id !== scenarioId);
-    if (filtered.length === scenarios.length) {
+    const scenarioIdTrimmed = typeof scenarioId === 'string' ? scenarioId.trim() : '';
+    if (!scenarioIdTrimmed) {
       return false;
     }
-    await this.save(agentId, filtered);
+
+    await this.migrateLegacyScenariosIfNeeded(agentId);
+    const existingEntries = await this.listScenarioTasksForAgent(agentId);
+    const existing = existingEntries.find(entry => entry.scenario.id === scenarioIdTrimmed);
+    if (!existing) {
+      return false;
+    }
+
+    await this.taskService.deleteTask(existing.task.id);
+    await this.clearLegacyScenarios(agentId);
     return true;
   }
 

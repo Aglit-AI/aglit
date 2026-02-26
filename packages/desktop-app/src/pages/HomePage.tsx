@@ -1,8 +1,9 @@
 import analyticsService from '@/analytics';
-import { ScenarioLaunchButton } from '@/components/ScenarioLaunchButton';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
+import { useRunTask, useTasks } from '@/hooks/useTasks';
+import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
@@ -14,12 +15,11 @@ import type { ApiAgent } from '@/types/api';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
-import { runAgentScenario } from '@/utils/scenarios';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { AgentScenario, normalizeExamplePhrase } from '@aglit-ai/types';
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type {
   AgentExamplePhrase,
   Provider,
@@ -35,6 +35,7 @@ import {
   Globe,
   Keyboard,
   MessageSquare,
+  PlayCircle,
   Smartphone,
   Sparkles,
   Wrench,
@@ -57,7 +58,6 @@ type LaunchOptions = {
 const AgentCard = memo(function AgentCard({
   agent,
   onLaunchAgent,
-  onLaunchScenario,
   onNavigateToAgent,
   examplePhraseTagFilter,
   defaultDescription,
@@ -66,12 +66,6 @@ const AgentCard = memo(function AgentCard({
   onLaunchAgent: (
     agentId: string,
     examplePhrase?: AgentExamplePhrase | string,
-    options?: LaunchOptions,
-    mode?: ChatUIMode
-  ) => void;
-  onLaunchScenario?: (
-    agentId: string,
-    scenario: AgentScenario,
     options?: LaunchOptions,
     mode?: ChatUIMode
   ) => void;
@@ -90,7 +84,6 @@ const AgentCard = memo(function AgentCard({
     }
     return { examplePhraseTagFilter };
   }, [examplePhraseTagFilter]);
-  const scenarios = useMemo<AgentScenario[]>(() => agent.scenarios ?? [], [agent.scenarios]);
 
   return (
     <article
@@ -108,36 +101,22 @@ const AgentCard = memo(function AgentCard({
         <p className="text-sm text-slate-300 line-clamp-3">{displayDescription}</p>
       </div>
       <div className="mt-5 grid grid-cols-2 gap-2">
-        <ScenarioLaunchButton
-          label="Chat"
-          icon={<MessageSquare size={14} />}
-          scenarios={scenarios}
-          onLaunchDefault={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
-          onLaunchScenario={
-            onLaunchScenario
-              ? scenario => onLaunchScenario(agent.id, scenario, launchOptions, 'text')
-              : undefined
-          }
-          singleButtonClassName="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-          containerClassName="w-full"
-          buttonClassName="inline-flex w-full items-center justify-center gap-2 rounded-l-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-          caretButtonClassName="inline-flex items-center justify-center rounded-r-xl border border-blue-400/40 border-l-0 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
-        />
-        <ScenarioLaunchButton
-          label="Speak"
-          icon={<VoiceBarsIcon className="h-3.5 w-3.5" />}
-          scenarios={scenarios}
-          onLaunchDefault={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
-          singleButtonClassName="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
-          onLaunchScenario={
-            onLaunchScenario
-              ? scenario => onLaunchScenario(agent.id, scenario, launchOptions, 'voice')
-              : undefined
-          }
-          containerClassName="w-full"
-          buttonClassName="inline-flex w-full items-center justify-center gap-2 rounded-l-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
-          caretButtonClassName="inline-flex items-center justify-center rounded-r-xl border border-slate-600/60 border-l-0 bg-slate-900/80 px-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
-        />
+        <button
+          type="button"
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+        >
+          <MessageSquare size={14} />
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
+          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
+        >
+          <VoiceBarsIcon className="h-3.5 w-3.5" />
+          Speak
+        </button>
       </div>
     </article>
   );
@@ -147,6 +126,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
+  const toast = useToast();
   const platformSource =
     (typeof window !== 'undefined' && (window as any).electronAPI?.platform) ||
     (typeof navigator !== 'undefined'
@@ -168,6 +148,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return context.defaultInitialMessage || 'Help me build a tool';
   }, []);
   const agents = useAgentStore(state => state.agents);
+  const { data: tasks = [] } = useTasks();
+  const runTaskMutation = useRunTask();
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const openSettings = useSettingsStore(state => state.openSettings);
   const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
@@ -209,16 +191,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const [, setSessionMode] = useState<ChatUIMode>('text');
   const [, setChatDialogKey] = useState(0);
   const [, setSessionInitialSession] = useState<SessionConversation | null>(null);
-  const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<string | string[] | null>(
     null
   );
-  const [, setPendingScenarioLaunch] = useState<{
-    scenario: AgentScenario;
-    agentId: string;
-    mode: ChatUIMode;
-    context: string | null;
-  } | null>(null);
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
@@ -230,9 +206,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       fallbackMessage?: string,
       additionalContext?: string | null
     ) => {
-      const { sessionContext, examplePhraseTagFilter, defaultInitialMessage } =
-        resolveRootAgentContext(contextId ?? null, additionalContext ?? null);
-      setSessionContext(sessionContext);
+      const { examplePhraseTagFilter, defaultInitialMessage } = resolveRootAgentContext(
+        contextId ?? null,
+        additionalContext ?? null
+      );
       setSessionExampleTagFilter(examplePhraseTagFilter ?? null);
       return defaultInitialMessage ?? fallbackMessage ?? '';
     },
@@ -416,6 +393,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       ),
     [AGLIT_ASSISTANT_ID, agents]
   );
+  const homeTasks = useMemo(() => {
+    const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
+    return [...tasks].sort((a, b) => {
+      const rankDiff = (statusRank[a.status] ?? 99) - (statusRank[b.status] ?? 99);
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      return (a.name || '').localeCompare(b.name || '');
+    });
+  }, [tasks]);
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -540,82 +527,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     ]
   );
 
-  const handleLaunchScenario = useCallback(
-    async (
-      agentId: string,
-      scenario: AgentScenario,
-      _options?: LaunchOptions,
-      mode: ChatUIMode = 'voice'
-    ) => {
-      try {
-        const { provider, model } = await fetchPreferredProvider();
-        setSessionProvider(provider);
-        setSessionModel(model);
-      } catch (error) {
-        console.error('❌ [HomePage] Failed to resolve preferred provider for scenario:', error);
-        setSessionProvider(preferredProviderRef.current);
-        setSessionModel(preferredModelRef.current);
-      }
-
-      const scenarioSessionId = `scenario-${Date.now().toString(36)}-${Math.random()
-        .toString(36)
-        .slice(2, 8)}`;
-
-      setPendingScenarioLaunch({
-        scenario,
-        agentId,
-        mode,
-        context: sessionContext,
-      });
-      if (mode === 'voice') {
-        const selectedAgent = agents.find(a => a.id === agentId);
-        enableWindowedOverlay(agentId, scenarioSessionId, 'voice', {
-          agentName: selectedAgent?.name,
-          introductionPhrases: selectedAgent?.introductionPhrases,
-          examplePhraseTagFilter: sessionExampleTagFilter,
-          skipMinimize: true,
-          agentConfig: selectedAgent,
-        });
-      } else {
-        const selectedAgent = agents.find(a => a.id === agentId);
-        enableWindowedOverlay(agentId, scenarioSessionId, 'text', {
-          agentName: selectedAgent?.name,
-          introductionPhrases: selectedAgent?.introductionPhrases,
-          examplePhraseTagFilter: sessionExampleTagFilter,
-          skipMinimize: true,
-          agentConfig: selectedAgent,
-        });
-      }
-      setSessionAgentId(agentId);
-      setSessionMode(mode);
-      setSessionInitialSession(null);
-      setSessionAutoLaunch(true);
-      setSessionInitialMessage(`Run the "${scenario.name}" scenario`);
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-
-      try {
-        await runAgentScenario({
-          scenario,
-          agentId,
-          sessionId: scenarioSessionId,
-          context: sessionContext,
-        });
-      } catch (error) {
-        console.error('❌ [HomePage] Failed to launch scenario tool:', error);
-      }
-    },
-    [
-      agents,
-      enableWindowedOverlay,
-      fetchPreferredProvider,
-      preferredModelRef,
-      preferredProviderRef,
-      sessionContext,
-      sessionExampleTagFilter,
-    ]
-  );
-
   const handleNavigateToAgent = useCallback(
     (agentId: string) => {
       setCurrentAgent(agentId);
@@ -624,8 +535,27 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     [setCurrentAgent, onNavigateToAgents]
   );
 
+  const handleLaunchTask = useCallback(
+    async (taskId: string, taskName: string) => {
+      if (runTaskMutation.isPending) {
+        return;
+      }
+      setRunningTaskId(taskId);
+      try {
+        await runTaskMutation.mutateAsync({ taskId, triggerSource: 'manual' });
+        toast.success(`Launched "${taskName}".`);
+      } catch (error) {
+        toast.error(`Failed to launch "${taskName}".`);
+        console.error('[HomePage] Failed to launch task:', error);
+      } finally {
+        setRunningTaskId(current => (current === taskId ? null : current));
+      }
+    },
+    [runTaskMutation, toast]
+  );
+
   return (
-    <div className="relative flex h-full flex-col overflow-y-auto bg-slate-950 text-slate-100">
+    <div className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto bg-slate-950 text-slate-100">
       {/* Background gradient matching web app */}
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
 
@@ -657,7 +587,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col justify-center max-w-4xl px-4 sm:px-6 py-8">
+      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col justify-start max-w-4xl px-4 pb-0 pt-6 sm:px-6">
         {/* Build Something New Section */}
         <section className="mb-8">
           <div className="flex items-center gap-2 mb-4">
@@ -735,6 +665,43 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </div>
         </section>
 
+        {homeTasks.length > 0 && (
+          <section className="mb-8">
+            <div className="mb-2 flex items-center gap-2">
+              <CalendarClock className="h-3.5 w-3.5 text-sky-400" />
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                Your Tasks
+              </h3>
+            </div>
+            <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 pr-1">
+              {homeTasks.map(task => {
+                const taskName = task.name?.trim() || 'Untitled Task';
+                const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
+                return (
+                  <div
+                    key={task.id}
+                    className="flex w-52 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2.5 py-1.5"
+                  >
+                    <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
+                      {taskName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleLaunchTask(task.id, taskName)}
+                      disabled={runTaskMutation.isPending}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                      aria-label={`Launch ${taskName}`}
+                      title={isRunning ? 'Launching…' : `Launch ${taskName}`}
+                    >
+                      <PlayCircle size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Your Agents Section */}
         <section>
           <div className="flex items-center gap-2 mb-4">
@@ -770,7 +737,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   key={agent.id}
                   agent={agent}
                   onLaunchAgent={handleLaunchAgent}
-                  onLaunchScenario={handleLaunchScenario}
                   onNavigateToAgent={handleNavigateToAgent}
                   examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
                   defaultDescription={t('home.defaultAgentDescription')}
@@ -778,25 +744,23 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               ))}
             </div>
           ) : (
-            <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {featuredAgents.map(agent => (
-                <div key={agent.id} className="w-72 flex-shrink-0">
-                  <AgentCard
-                    agent={agent}
-                    onLaunchAgent={handleLaunchAgent}
-                    onLaunchScenario={handleLaunchScenario}
-                    onNavigateToAgent={handleNavigateToAgent}
-                    examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
-                    defaultDescription={t('home.defaultAgentDescription')}
-                  />
-                </div>
+                <AgentCard
+                  key={agent.id}
+                  agent={agent}
+                  onLaunchAgent={handleLaunchAgent}
+                  onNavigateToAgent={handleNavigateToAgent}
+                  examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
+                  defaultDescription={t('home.defaultAgentDescription')}
+                />
               ))}
             </div>
           )}
         </section>
 
         {/* Anywhere Access Banner */}
-        <section className="mt-8 pt-6 border-t border-slate-800/50">
+        <section className="mt-8">
           <button
             type="button"
             onClick={() => openSettings()}

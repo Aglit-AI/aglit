@@ -40,7 +40,6 @@ import { WebView } from 'react-native-webview';
 import type { components } from '@aglit-ai/types';
 import {
   ActiveSessionSnapshot,
-  AgentScenario,
   BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   type ChatModeParam,
@@ -84,6 +83,7 @@ import {
   Hash,
   LogOut,
   MessageSquare,
+  Play,
   Search,
   Server,
   Settings,
@@ -1031,9 +1031,9 @@ type AuthPayload = {
   userEmail?: string | null;
 };
 
-type AgentSummary = components['schemas']['RemoteAgentSummary'] & {
-  scenarios?: AgentScenario[] | null;
-};
+type AgentSummary = components['schemas']['RemoteAgentSummary'] & {};
+
+type TaskSummary = components['schemas']['Task'];
 
 type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
   preview?: string | null;
@@ -1069,43 +1069,6 @@ type ActiveChatTarget = {
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
-  scenarioId?: string | null;
-};
-
-const normalizeVisibleScenarios = (scenarios?: AgentScenario[] | null): AgentScenario[] => {
-  if (!Array.isArray(scenarios)) {
-    return [];
-  }
-  const seen = new Set<string>();
-  const normalized: AgentScenario[] = [];
-  scenarios.forEach(entry => {
-    if (!entry || typeof entry.id !== 'string' || typeof entry.name !== 'string') {
-      return;
-    }
-    const id = entry.id.trim();
-    const name = entry.name.trim();
-    if (!id || !name || seen.has(id)) {
-      return;
-    }
-    seen.add(id);
-    normalized.push({
-      ...(entry as any),
-      id,
-      name,
-    });
-  });
-  return normalized;
-};
-
-const getScenarioDropdownOptions = (agent: AgentSummary): AgentScenario[] => {
-  return normalizeVisibleScenarios(agent.scenarios ?? []);
-};
-
-const DEV_SCENARIO_DEMO_AGENT: AgentSummary = {
-  id: ROOT_AGENT_ID,
-  name: ROOT_AGENT_NAME,
-  shortDescription: 'Try a local scenario example in development.',
-  description: 'Development-only demo agent for scenario UI checks.',
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -1372,7 +1335,6 @@ type ChatPathOptions = {
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
-  scenarioId?: string | null;
   deviceId?: string | null;
 };
 
@@ -1387,15 +1349,12 @@ const normalizeChatOptions = (sessionIdOrOptions?: string | ChatPathOptions): Ch
 };
 
 const appendContextParams = (params: URLSearchParams, options: ChatPathOptions) => {
-  const { context, examplePhraseFilter, mode, scenarioId } = options;
+  const { context, examplePhraseFilter, mode } = options;
   if (typeof context === 'string' && context.trim().length > 0) {
     params.set('context', context.trim());
   }
   if (isValidChatModeParam(mode)) {
     params.set('mode', mode);
-  }
-  if (typeof scenarioId === 'string' && scenarioId.trim()) {
-    params.set('scenarioId', scenarioId.trim());
   }
   if (!examplePhraseFilter) {
     return;
@@ -1845,44 +1804,7 @@ export default function App(): React.JSX.Element {
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
 
-  const isLocalDevelopment = (() => {
-    const environment = (process.env.EXPO_PUBLIC_ENVIRONMENT || '').toLowerCase();
-    if (environment === '' || environment === 'development' || environment === 'local') {
-      return true;
-    }
-    try {
-      const parsedApiHost = new URL(API_BASE_URL).hostname.toLowerCase();
-      if (
-        parsedApiHost === 'localhost' ||
-        parsedApiHost === '127.0.0.1' ||
-        parsedApiHost === '::1' ||
-        parsedApiHost === '10.0.2.2' ||
-        parsedApiHost.startsWith('10.') ||
-        parsedApiHost.startsWith('192.168.') ||
-        /^172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}$/.test(parsedApiHost)
-      ) {
-        return true;
-      }
-    } catch {
-      // ignore parse failures and use string matching fallback below
-    }
-
-    return (
-      API_BASE_URL.includes('localhost') ||
-      API_BASE_URL.includes('127.0.0.1') ||
-      API_BASE_URL.includes('10.0.0.') ||
-      API_BASE_URL.includes('10.0.2.2') ||
-      API_BASE_URL.includes('192.168.') ||
-      API_BASE_URL.includes('172.')
-    );
-  })();
-
-  const displayedAgents = useMemo<AgentSummary[]>(() => {
-    if (isLocalDevelopment && agents.length === 0) {
-      return [DEV_SCENARIO_DEMO_AGENT];
-    }
-    return agents;
-  }, [agents, isLocalDevelopment]);
+  const displayedAgents = useMemo<AgentSummary[]>(() => agents, [agents]);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -1896,6 +1818,9 @@ export default function App(): React.JSX.Element {
     Record<string, string>
   >({});
   const chatPreviewImageCacheRef = useRef<Record<string, string>>({});
+  const [tasks, setTasks] = useState<TaskSummary[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const previewDebug = useCallback((message: string, details?: Record<string, unknown>) => {
     if (!__DEV__) {
       return;
@@ -1980,10 +1905,6 @@ export default function App(): React.JSX.Element {
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
-  const [scenarioPickerTarget, setScenarioPickerTarget] = useState<{
-    agent: AgentSummary;
-    mode: ChatModeParam;
-  } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [showStopAllConfirm, setShowStopAllConfirm] = useState(false);
   const [isStoppingAll, setIsStoppingAll] = useState(false);
@@ -4855,7 +4776,6 @@ export default function App(): React.JSX.Element {
         const chatUrl = buildChatUrl(activeChat.agentId, {
           sessionId: activeChat.sessionId,
           context: activeChat.context,
-          scenarioId: activeChat.scenarioId,
           examplePhraseFilter: activeChat.examplePhraseFilter,
           mode: activeChat.mode ?? undefined,
           deviceId: activeRemoteDeviceId,
@@ -4895,7 +4815,6 @@ export default function App(): React.JSX.Element {
         const sanitized = sanitizeRemoteChatHtml(html, activeChat.agentId, {
           sessionId: activeChat.sessionId,
           context: activeChat.context,
-          scenarioId: activeChat.scenarioId,
           examplePhraseFilter: activeChat.examplePhraseFilter,
           mode: activeChat.mode ?? undefined,
           deviceId: activeRemoteDeviceId,
@@ -4940,7 +4859,6 @@ export default function App(): React.JSX.Element {
     const uri = buildChatUrl(activeChat.agentId, {
       sessionId: activeChat.sessionId,
       context: activeChat.context,
-      scenarioId: activeChat.scenarioId,
       examplePhraseFilter: activeChat.examplePhraseFilter,
       mode: activeChat.mode ?? undefined,
       deviceId: activeRemoteDeviceId,
@@ -6071,7 +5989,6 @@ true;
         chat_mode: target.mode ?? 'chat',
         has_session_id: Boolean(target.sessionId),
         has_context: Boolean(target.context),
-        has_scenario: Boolean(target.scenarioId),
       });
       setActiveChat(target);
     },
@@ -6233,6 +6150,7 @@ true;
       setChatsError(null);
       setAgents([]);
       setChats([]);
+      setTasks([]);
       closeChatModal();
       setInfoModal(null);
       setShowNavDrawer(false);
@@ -7309,132 +7227,6 @@ true;
     []
   );
 
-  const fetchVisibleScenariosForAgent = useCallback(
-    async (agentId: string): Promise<AgentScenario[]> => {
-      const { agentId: baseAgentId } = parseCompositeAgentId(agentId);
-      const chatConfigUrl = appendRemoteAccessDeviceId(
-        `${CHAT_HOST_URL}/remote-access/user/api/agents/${encodeURIComponent(baseAgentId)}/chat-config?agentId=${encodeURIComponent(baseAgentId)}`,
-        activeRemoteDeviceIdRef.current ?? null
-      );
-      const chatConfigResponse = await fetchWithRetry(
-        chatConfigUrl,
-        () => ({
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(),
-          },
-          credentials: 'include',
-        }),
-        {
-          onRetry: async (_, res) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-          attempts: 1,
-          retryDelayMs: 400,
-        }
-      );
-
-      if (__DEV__) {
-        console.log('[scenarios] chat-config fetch', {
-          agentId: baseAgentId,
-          status: chatConfigResponse.status,
-          ok: chatConfigResponse.ok,
-        });
-      }
-
-      if (chatConfigResponse.ok) {
-        const chatConfigRaw = await chatConfigResponse.json();
-        const chatConfigData = decryptResponseData<{
-          success?: boolean;
-          agent?: AgentSummary;
-        }>(chatConfigRaw);
-        const fromChatConfig = normalizeVisibleScenarios(chatConfigData?.agent?.scenarios);
-        if (__DEV__) {
-          console.log('[scenarios] chat-config payload', {
-            agentId: baseAgentId,
-            hasAgent: Boolean(chatConfigData?.agent),
-            rawKeys:
-              chatConfigRaw && typeof chatConfigRaw === 'object'
-                ? Object.keys(chatConfigRaw as Record<string, unknown>)
-                : [],
-            decodedKeys:
-              chatConfigData && typeof chatConfigData === 'object'
-                ? Object.keys(chatConfigData as Record<string, unknown>)
-                : [],
-            scenarioCount: fromChatConfig.length,
-          });
-        }
-        if (fromChatConfig.length > 0) {
-          return fromChatConfig;
-        }
-      }
-
-      const detailUrl = appendRemoteAccessDeviceId(
-        `${CHAT_HOST_URL}/remote-access/user/api/agents/${encodeURIComponent(baseAgentId)}?agentId=${encodeURIComponent(baseAgentId)}`,
-        activeRemoteDeviceIdRef.current ?? null
-      );
-      const detailResponse = await fetchWithRetry(
-        detailUrl,
-        () => ({
-          method: 'GET',
-          headers: {
-            'Content-Type': 'application/json',
-            ...buildAuthHeaders(),
-          },
-          credentials: 'include',
-        }),
-        {
-          onRetry: async (_, res) => {
-            if (res?.status === 401) {
-              await refreshAccessTokenSafely();
-            }
-          },
-          attempts: 1,
-          retryDelayMs: 400,
-        }
-      );
-
-      if (__DEV__) {
-        console.log('[scenarios] detail fetch', {
-          agentId: baseAgentId,
-          status: detailResponse.status,
-          ok: detailResponse.ok,
-        });
-      }
-
-      if (!detailResponse.ok) {
-        return [];
-      }
-
-      const detailRaw = await detailResponse.json();
-      const detailData = decryptResponseData<{
-        success?: boolean;
-        agent?: AgentSummary;
-      }>(detailRaw);
-      const fromDetail = normalizeVisibleScenarios(detailData?.agent?.scenarios);
-      if (__DEV__) {
-        console.log('[scenarios] detail payload', {
-          agentId: baseAgentId,
-          hasAgent: Boolean(detailData?.agent),
-          rawKeys:
-            detailRaw && typeof detailRaw === 'object'
-              ? Object.keys(detailRaw as Record<string, unknown>)
-              : [],
-          decodedKeys:
-            detailData && typeof detailData === 'object'
-              ? Object.keys(detailData as Record<string, unknown>)
-              : [],
-          scenarioCount: fromDetail.length,
-        });
-      }
-      return fromDetail;
-    },
-    [appendRemoteAccessDeviceId, buildAuthHeaders, refreshAccessTokenSafely]
-  );
-
   const loadAgents = useCallback(async () => {
     if (!hasSession) {
       setAgentsPage(0);
@@ -7551,38 +7343,8 @@ true;
         return !builderAgentIds.has(baseId);
       });
 
-      let hydratedAgents = filteredAgents;
-      const rootAgentEntry = filteredAgents.find(
-        agent => parseCompositeAgentId(agent.id).agentId === ROOT_AGENT_ID
-      );
-      const rootAgentScenarioCount = normalizeVisibleScenarios(rootAgentEntry?.scenarios).length;
-      if (rootAgentEntry && rootAgentScenarioCount === 0) {
-        try {
-          const detailScenarios = await fetchVisibleScenariosForAgent(rootAgentEntry.id);
-          if (detailScenarios.length > 0) {
-            hydratedAgents = filteredAgents.map(agent =>
-              parseCompositeAgentId(agent.id).agentId === ROOT_AGENT_ID
-                ? { ...agent, scenarios: detailScenarios }
-                : agent
-            );
-            if (__DEV__) {
-              console.log('[agents] hydrated root scenarios from agent detail', {
-                count: detailScenarios.length,
-              });
-            }
-          }
-        } catch (scenarioHydrationError) {
-          console.warn('[agents] failed to hydrate root scenarios from agent detail', {
-            message:
-              scenarioHydrationError instanceof Error
-                ? scenarioHydrationError.message
-                : String(scenarioHydrationError),
-          });
-        }
-      }
-
       setAgentsError(null);
-      setAgents(hydratedAgents);
+      setAgents(filteredAgents);
       setAgentsPage(0);
     } catch (error) {
       console.error('Failed to load agents', error);
@@ -7638,7 +7400,6 @@ true;
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
     applyRemoteSessionForDevice,
-    fetchVisibleScenariosForAgent,
   ]);
 
   const loadChats = useCallback(
@@ -7973,6 +7734,224 @@ true;
     ]
   );
 
+  const parseToolExecutionResult = useCallback(
+    (payload: unknown): Record<string, unknown> | null => {
+      const toRecord = (value: unknown): Record<string, unknown> | null =>
+        value && typeof value === 'object' ? (value as Record<string, unknown>) : null;
+      const parseTextContent = (value: unknown): Record<string, unknown> | null => {
+        if (!Array.isArray(value)) {
+          return null;
+        }
+        for (const item of value) {
+          const record = toRecord(item);
+          const text = typeof record?.text === 'string' ? record.text : null;
+          if (!text || record?.type !== 'text') {
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(text);
+            const parsedRecord = toRecord(parsed);
+            if (parsedRecord) {
+              return parsedRecord;
+            }
+          } catch {
+            continue;
+          }
+        }
+        return null;
+      };
+
+      const topLevel = toRecord(payload);
+      if (!topLevel) {
+        return null;
+      }
+
+      const resultRecord = toRecord(topLevel.result);
+      const metaRecord = toRecord(resultRecord?._meta);
+      const metaResultRecord = toRecord(metaRecord?.result);
+      if (metaResultRecord) {
+        return metaResultRecord;
+      }
+
+      if (metaRecord && typeof metaRecord.success === 'boolean') {
+        return metaRecord;
+      }
+
+      const contentRecord = parseTextContent(resultRecord?.content);
+      if (contentRecord) {
+        return contentRecord;
+      }
+
+      const topMetaRecord = toRecord(topLevel._meta);
+      const topMetaResultRecord = toRecord(topMetaRecord?.result);
+      if (topMetaResultRecord) {
+        return topMetaResultRecord;
+      }
+
+      if (topMetaRecord && typeof topMetaRecord.success === 'boolean') {
+        return topMetaRecord;
+      }
+
+      const topContentRecord = parseTextContent(topLevel.content);
+      if (topContentRecord) {
+        return topContentRecord;
+      }
+
+      return topLevel;
+    },
+    []
+  );
+
+  const executeTaskTool = useCallback(
+    async (args: Record<string, unknown>, reason: string): Promise<Record<string, unknown>> => {
+      if (!hasSession) {
+        throw new Error('Sign in to run tasks.');
+      }
+
+      const executeOnce = async (): Promise<Response> => {
+        const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+        const taskToolUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+            resolvedAgent.baseAgentId
+          )}/tools/execute`,
+          resolvedAgent.deviceId
+        );
+        const requestPayload = {
+          params: {
+            name: 'p1_task',
+            arguments: {
+              ...args,
+              x_aglit_ai_tool_reason: reason,
+            },
+          },
+        };
+        const signedRequest = buildSignedRequest('POST', requestPayload, {
+          encrypt: true,
+        });
+        const token = accessTokenRef.current;
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+        const headers = {
+          ...signedRequest.headers,
+          Authorization: signedRequest.headers.Authorization || bearerToken,
+          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
+        };
+        return fetch(taskToolUrl, {
+          method: 'POST',
+          headers,
+          body: signedRequest.body,
+        });
+      };
+
+      let response = await executeOnce();
+      if (response.status === 401) {
+        await refreshAccessTokenSafely();
+        response = await executeOnce();
+      }
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        if (response.status === 403) {
+          await handleAccountDeleted();
+        }
+        const error = new Error(
+          errorPayload?.message || errorPayload?.error || `Task request failed (${response.status})`
+        ) as Error & { status?: number; body?: unknown };
+        error.status = response.status;
+        error.body = errorPayload;
+        throw error;
+      }
+
+      const rawData = await response.json();
+      const decryptedData = decryptResponseData<unknown>(rawData);
+      const parsedResult = parseToolExecutionResult(decryptedData);
+      if (!parsedResult) {
+        throw new Error('Invalid task tool response');
+      }
+      if (parsedResult.success === false) {
+        const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
+        throw new Error(detail || 'Task action failed');
+      }
+      return parsedResult;
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildSignedRequest,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      parseToolExecutionResult,
+      refreshAccessTokenSafely,
+    ]
+  );
+
+  const loadTasks = useCallback(async () => {
+    if (!hasSession) {
+      setTasks([]);
+      return;
+    }
+
+    setTasksLoading(true);
+    try {
+      const result = await executeTaskTool({ action: 'list' }, 'UI: List mobile home tasks');
+      const nextTasks = Array.isArray(result.tasks) ? (result.tasks as TaskSummary[]) : [];
+      setTasks(nextTasks);
+    } catch (error) {
+      console.warn('Failed to load tasks', error);
+      const reason = getRemoteSessionErrorReason(error);
+      const needsKeyReset =
+        (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+        isEncryptionKeyMismatchError(error);
+      if (needsKeyReset) {
+        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+      }
+      setTasks([]);
+    } finally {
+      setTasksLoading(false);
+    }
+  }, [executeTaskTool, hasSession, resetRemoteAccessCredentials]);
+
+  const runTaskFromHome = useCallback(
+    async (task: TaskSummary) => {
+      if (runningTaskId || isRestoringSession) {
+        return;
+      }
+      setRunningTaskId(task.id);
+      logAppEvent('task_launch_started', {
+        source: 'mobile_home',
+        task_id: task.id,
+      });
+
+      try {
+        await executeTaskTool(
+          { action: 'run', taskId: task.id, triggerSource: 'manual' },
+          `UI: Launch task ${task.id} from mobile home`
+        );
+        logAppEvent('task_launch_completed', {
+          source: 'mobile_home',
+          task_id: task.id,
+        });
+      } catch (error) {
+        console.error('Failed to run task from mobile home', error);
+        logAppEvent('task_launch_failed', {
+          source: 'mobile_home',
+          task_id: task.id,
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+        Alert.alert(
+          'Unable to launch task',
+          error instanceof Error ? error.message : 'Please try again.'
+        );
+      } finally {
+        setRunningTaskId(current => (current === task.id ? null : current));
+        void loadTasks();
+      }
+    },
+    [executeTaskTool, isRestoringSession, loadTasks, logAppEvent, runningTaskId]
+  );
+
   const deleteRemoteDevice = useCallback(
     async (deviceId: string) => {
       const token = accessTokenRef.current;
@@ -8023,6 +8002,9 @@ true;
           if (fallbackDeviceId) {
             void loadAgents();
             void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+            void loadTasks();
+          } else {
+            setTasks([]);
           }
         }
         logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
@@ -8047,7 +8029,14 @@ true;
         });
       }
     },
-    [applyRemoteSessionForDevice, loadAgents, loadChats, logAppEvent, persistRemoteSessionMap]
+    [
+      applyRemoteSessionForDevice,
+      loadAgents,
+      loadChats,
+      loadTasks,
+      logAppEvent,
+      persistRemoteSessionMap,
+    ]
   );
 
   // Search conversations
@@ -8575,22 +8564,25 @@ true;
     if (hasSession) {
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      void loadTasks();
     } else {
       setAgents([]);
       setChats([]);
+      setTasks([]);
       setAgentsPage(0);
       setTotalChatCount(0);
       setChatFetchLimit(CHAT_FETCH_LIMIT);
       setChatPage(0);
     }
-  }, [hasSession, loadAgents, loadChats]);
+  }, [hasSession, loadAgents, loadChats, loadTasks]);
 
   useEffect(() => {
     if (hasSession && activeRemoteDeviceIdRef.current) {
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
+      void loadTasks();
     }
-  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats]);
+  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats, loadTasks]);
 
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
@@ -8819,7 +8811,8 @@ true;
     });
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
-  }, [loadAgents, loadChats, logAppEvent, twoFactorChallenge]);
+    void loadTasks();
+  }, [loadAgents, loadChats, loadTasks, logAppEvent, twoFactorChallenge]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -9631,6 +9624,9 @@ true;
           loadChats(chatFetchLimit).catch(err => {
             console.warn('[handlePullToRefresh] loadChats failed:', err);
           }),
+          loadTasks().catch(err => {
+            console.warn('[handlePullToRefresh] loadTasks failed:', err);
+          }),
         ]),
         timeout,
       ]).catch(err => {
@@ -9640,7 +9636,15 @@ true;
       refreshingRef.current = false;
       setRefreshing(false);
     }
-  }, [chatFetchLimit, hasSession, isRestoringSession, loadAgents, loadChats, logAppEvent]);
+  }, [
+    chatFetchLimit,
+    hasSession,
+    isRestoringSession,
+    loadAgents,
+    loadChats,
+    loadTasks,
+    logAppEvent,
+  ]);
 
   const buildShortcuts = useMemo<BuildShortcut[]>(
     () => [
@@ -9721,6 +9725,18 @@ true;
       (item): item is BuildShortcut => Boolean(item)
     );
   }, [buildShortcuts]);
+
+  const homeTasks = useMemo(() => {
+    const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
+    return [...tasks].sort((a, b) => {
+      const aRank = statusRank[a.status ?? ''] ?? 99;
+      const bRank = statusRank[b.status ?? ''] ?? 99;
+      if (aRank !== bRank) {
+        return aRank - bRank;
+      }
+      return (a.name ?? '').localeCompare(b.name ?? '');
+    });
+  }, [tasks]);
 
   const unlinkedRemoteDevices = useMemo(
     () => remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
@@ -9861,6 +9877,10 @@ true;
     const computed = (availableWidth - gap * (columns - 1)) / columns;
     return Math.max(120, Math.min(computed, maxCardSize));
   }, [windowWidth]);
+
+  const taskCardWidth = useMemo(() => {
+    return Math.max(132, Math.min(buildCardSize, 240));
+  }, [buildCardSize]);
 
   const computerMetricCards = useMemo(
     () => [
@@ -10064,8 +10084,8 @@ true;
   );
 
   const openAgentChat = useCallback(
-    (agent: AgentSummary, mode: ChatModeParam = 'chat', scenarioId?: string | null) => {
-      console.log('[openAgentChat] opening agent:', agent.id, agent.name, 'scenario:', scenarioId);
+    (agent: AgentSummary, mode: ChatModeParam = 'chat') => {
+      console.log('[openAgentChat] opening agent:', agent.id, agent.name);
       const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
       const analyticsMode = mode === 'speak' || mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
@@ -10084,73 +10104,21 @@ true;
       logAppEvent('chat_created', {
         source: 'agent_card',
         chat_mode: analyticsMode,
-        has_scenario: Boolean(scenarioId),
         agent_id: agent.id,
       });
       logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
         source: 'agent_card',
         agent_id: agent.id,
       });
-      // For root-agent normal chat, include the 'hero' filter.
-      // For scenario launches, never include hero filters (it causes example-phrase flash).
-      const examplePhraseFilter =
-        !scenarioId && resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
+      const examplePhraseFilter = resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined;
       queueActiveChat({
         agentId: resolvedAgent.agentId,
         title: agent.name,
         examplePhraseFilter,
         mode,
-        scenarioId: scenarioId ?? undefined,
       });
     },
     [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
-  );
-
-  const openAgentScenarioPicker = useCallback(
-    async (agent: AgentSummary, mode: ChatModeParam, pickerOptions?: { forcePicker?: boolean }) => {
-      let scenarioOptions = getScenarioDropdownOptions(agent);
-      if (scenarioOptions.length === 0) {
-        try {
-          const fetched = await fetchVisibleScenariosForAgent(agent.id);
-          if (fetched.length > 0) {
-            scenarioOptions = fetched;
-            setAgents(prev =>
-              prev.map(entry =>
-                parseCompositeAgentId(entry.id).agentId === parseCompositeAgentId(agent.id).agentId
-                  ? { ...entry, scenarios: fetched }
-                  : entry
-              )
-            );
-          }
-        } catch {
-          // No-op: fall through to normal chat launch
-        }
-      }
-      if (scenarioOptions.length === 0) {
-        openAgentChat(agent, mode);
-        return;
-      }
-      setScenarioPickerTarget({ agent: { ...agent, scenarios: scenarioOptions }, mode });
-    },
-    [fetchVisibleScenariosForAgent, openAgentChat]
-  );
-
-  const handleScenarioPickerLaunch = useCallback(
-    (scenario: AgentScenario) => {
-      const target = scenarioPickerTarget;
-      if (!target) {
-        return;
-      }
-      const analyticsMode = target.mode === 'speak' || target.mode === 'voice' ? 'voice' : 'text';
-      logAppEvent('scenario_selected', {
-        source: 'agent_card',
-        chat_mode: analyticsMode,
-        scenario_id: scenario.id,
-      });
-      setScenarioPickerTarget(null);
-      openAgentChat(target.agent, target.mode, scenario.id);
-    },
-    [logAppEvent, openAgentChat, scenarioPickerTarget]
   );
 
   const openRootAgentChat = useCallback(
@@ -11166,69 +11134,6 @@ true;
     </Modal>
   );
 
-  const renderScenarioPickerModal = () => {
-    const target = scenarioPickerTarget;
-    const options = target ? getScenarioDropdownOptions(target.agent) : [];
-    const modeLabel =
-      target?.mode === 'speak' || target?.mode === 'voice' ? 'Speak scenarios' : 'Chat scenarios';
-
-    return (
-      <Modal
-        visible={Boolean(target)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setScenarioPickerTarget(null)}
-      >
-        <TouchableWithoutFeedback onPress={() => setScenarioPickerTarget(null)}>
-          <View style={styles.modalOverlay}>
-            <TouchableWithoutFeedback>
-              <View style={styles.scenarioPickerContainer}>
-                <View style={styles.scenarioPickerHeader}>
-                  <View style={styles.scenarioPickerHeaderText}>
-                    <Text style={styles.scenarioPickerTitle}>{modeLabel}</Text>
-                    <Text style={styles.scenarioPickerSubtitle} numberOfLines={1}>
-                      {target?.agent?.name || 'Agent'}
-                    </Text>
-                  </View>
-                  <TouchableOpacity
-                    style={styles.menuCloseButton}
-                    onPress={() => setScenarioPickerTarget(null)}
-                  >
-                    <X size={20} color="#94a3b8" strokeWidth={2.2} />
-                  </TouchableOpacity>
-                </View>
-
-                <ScrollView
-                  style={styles.scenarioPickerList}
-                  contentContainerStyle={styles.scenarioPickerListContent}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {options.map(scenario => (
-                    <TouchableOpacity
-                      key={scenario.id}
-                      style={styles.scenarioPickerItem}
-                      onPress={() => handleScenarioPickerLaunch(scenario)}
-                    >
-                      <View style={styles.scenarioPickerItemText}>
-                        <Text style={styles.scenarioPickerItemTitle} numberOfLines={1}>
-                          {scenario.name}
-                        </Text>
-                        <Text style={styles.scenarioPickerItemSubtitle} numberOfLines={2}>
-                          {scenario.description || 'Launch this scenario in chat.'}
-                        </Text>
-                      </View>
-                      <ChevronRight size={18} color="#64748b" strokeWidth={2.2} />
-                    </TouchableOpacity>
-                  ))}
-                </ScrollView>
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
-    );
-  };
-
   const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
 
   useEffect(() => {
@@ -11514,6 +11419,55 @@ true;
                 </ScrollView>
               </View>
 
+              {homeTasks.length > 0 ? (
+                <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
+                  <View style={styles.sectionHeader}>
+                    <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
+                    <View>
+                      <Text style={styles.sectionTitle}>Your Tasks</Text>
+                      <Text style={styles.sectionSubtitle}>Run automations on demand.</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.homeTasksGrid}>
+                    {homeTasks.map(task => {
+                      const taskName =
+                        typeof task.name === 'string' && task.name.trim().length > 0
+                          ? task.name
+                          : 'Untitled Task';
+                      const isRunning = runningTaskId === task.id;
+                      const disableLaunch =
+                        isRestoringSession || tasksLoading || Boolean(runningTaskId);
+                      return (
+                        <View key={task.id} style={[styles.homeTaskCard, { width: taskCardWidth }]}>
+                          <Text style={styles.homeTaskTitle} numberOfLines={1} ellipsizeMode="tail">
+                            {taskName}
+                          </Text>
+                          <TouchableOpacity
+                            style={[
+                              styles.homeTaskRunButton,
+                              disableLaunch && styles.homeTaskRunButtonDisabled,
+                            ]}
+                            disabled={disableLaunch}
+                            onPress={() => void runTaskFromHome(task)}
+                            activeOpacity={0.85}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Launch ${taskName}`}
+                            accessibilityHint="Run this task now"
+                          >
+                            {isRunning ? (
+                              <ActivityIndicator size="small" color="#bae6fd" />
+                            ) : (
+                              <Play size={14} color="#bae6fd" strokeWidth={2.3} />
+                            )}
+                          </TouchableOpacity>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              ) : null}
+
               <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
@@ -11603,8 +11557,6 @@ true;
                           >
                             <View style={styles.agentWideCardWrapper}>
                               {pageAgents.map(agent => {
-                                const scenarioOptions = getScenarioDropdownOptions(agent);
-                                const shouldShowScenarioCaret = scenarioOptions.length > 0;
                                 return (
                                   <View
                                     key={agent.id}
@@ -11640,11 +11592,7 @@ true;
                                         disabled={isRestoringSession}
                                         activeOpacity={0.9}
                                         accessibilityLabel={`Open chat for ${agent.name}`}
-                                        accessibilityHint={
-                                          shouldShowScenarioCaret
-                                            ? 'Use this option to choose a chat scenario'
-                                            : 'Start a chat with this agent'
-                                        }
+                                        accessibilityHint="Start a chat with this agent"
                                       >
                                         <LinearGradient
                                           colors={
@@ -11654,11 +11602,7 @@ true;
                                           }
                                           start={{ x: 0, y: 0 }}
                                           end={{ x: 1, y: 1 }}
-                                          style={[
-                                            styles.agentLaunchGradient,
-                                            !shouldShowScenarioCaret &&
-                                              styles.agentLaunchGradientNoCaret,
-                                          ]}
+                                          style={styles.agentLaunchGradient}
                                         >
                                           <MessageSquare
                                             size={16}
@@ -11666,25 +11610,6 @@ true;
                                             strokeWidth={2.2}
                                           />
                                           <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
-                                          {shouldShowScenarioCaret ? (
-                                            <TouchableOpacity
-                                              style={styles.agentLaunchInlineCaret}
-                                              onPress={() =>
-                                                void openAgentScenarioPicker(agent, 'chat', {
-                                                  forcePicker: true,
-                                                })
-                                              }
-                                              disabled={isRestoringSession}
-                                              activeOpacity={0.85}
-                                              accessibilityLabel={`Open chat scenarios for ${agent.name}`}
-                                            >
-                                              <ChevronDown
-                                                size={16}
-                                                color="#f8fafc"
-                                                strokeWidth={2.2}
-                                              />
-                                            </TouchableOpacity>
-                                          ) : null}
                                         </LinearGradient>
                                       </TouchableOpacity>
                                       <TouchableOpacity
@@ -11697,11 +11622,7 @@ true;
                                         disabled={isRestoringSession}
                                         activeOpacity={0.9}
                                         accessibilityLabel={`Open speak for ${agent.name}`}
-                                        accessibilityHint={
-                                          shouldShowScenarioCaret
-                                            ? 'Use this option to choose a speak scenario'
-                                            : 'Start a voice session with this agent'
-                                        }
+                                        accessibilityHint="Start a voice session with this agent"
                                       >
                                         <LinearGradient
                                           colors={
@@ -11711,11 +11632,7 @@ true;
                                           }
                                           start={{ x: 0, y: 0 }}
                                           end={{ x: 1, y: 1 }}
-                                          style={[
-                                            styles.agentLaunchGradient,
-                                            !shouldShowScenarioCaret &&
-                                              styles.agentLaunchGradientNoCaret,
-                                          ]}
+                                          style={styles.agentLaunchGradient}
                                         >
                                           <VoiceBarsIcon
                                             size={16}
@@ -11723,25 +11640,6 @@ true;
                                             strokeWidth={2.2}
                                           />
                                           <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
-                                          {shouldShowScenarioCaret ? (
-                                            <TouchableOpacity
-                                              style={styles.agentLaunchInlineCaret}
-                                              onPress={() =>
-                                                void openAgentScenarioPicker(agent, 'speak', {
-                                                  forcePicker: true,
-                                                })
-                                              }
-                                              disabled={isRestoringSession}
-                                              activeOpacity={0.85}
-                                              accessibilityLabel={`Open speak scenarios for ${agent.name}`}
-                                            >
-                                              <ChevronDown
-                                                size={16}
-                                                color="#f8fafc"
-                                                strokeWidth={2.2}
-                                              />
-                                            </TouchableOpacity>
-                                          ) : null}
                                         </LinearGradient>
                                       </TouchableOpacity>
                                     </View>
@@ -11787,7 +11685,6 @@ true;
       {renderNavigationDrawer()}
       {renderAccountDrawer()}
       {renderInfoModal()}
-      {renderScenarioPickerModal()}
       {renderStopAllConfirmDialog()}
       <RemoteDevicePickerModal
         visible={showDevicePicker}
@@ -12576,6 +12473,43 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(11,18,37,0.9)',
     borderColor: 'rgba(56,189,248,0.12)',
   },
+  homeTasksGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  homeTaskCard: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+  },
+  homeTaskTitle: {
+    flex: 1,
+    color: '#e2e8f0',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  homeTaskRunButton: {
+    width: 28,
+    height: 28,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.4)',
+    backgroundColor: 'rgba(14,116,144,0.18)',
+  },
+  homeTaskRunButtonDisabled: {
+    opacity: 0.6,
+  },
   metricsColumn: {
     gap: 10,
   },
@@ -13004,12 +12938,6 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 17,
   },
-  agentCardScenarioHint: {
-    color: '#7dd3fc',
-    fontSize: 11,
-    lineHeight: 14,
-    fontWeight: '600',
-  },
   agentLaunchButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -13046,21 +12974,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     width: '100%',
     position: 'relative',
-    paddingRight: 52,
-  },
-  agentLaunchGradientNoCaret: {
     paddingRight: 18,
-  },
-  agentLaunchInlineCaret: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: 42,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderLeftWidth: 1,
-    borderLeftColor: 'rgba(248, 250, 252, 0.24)',
   },
   agentLaunchButtonLabel: {
     color: '#f8fafc',
@@ -13543,69 +13457,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-  },
-  scenarioPickerContainer: {
-    backgroundColor: '#0f172a',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(71, 85, 105, 0.5)',
-    padding: 18,
-    maxWidth: 420,
-    width: '100%',
-    maxHeight: '72%',
-  },
-  scenarioPickerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  scenarioPickerHeaderText: {
-    flex: 1,
-    marginRight: 8,
-  },
-  scenarioPickerTitle: {
-    color: '#f8fafc',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  scenarioPickerSubtitle: {
-    color: '#94a3b8',
-    fontSize: 12,
-    marginTop: 4,
-  },
-  scenarioPickerList: {
-    maxHeight: 360,
-  },
-  scenarioPickerListContent: {
-    gap: 8,
-    paddingBottom: 4,
-  },
-  scenarioPickerItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(71, 85, 105, 0.4)',
-    backgroundColor: 'rgba(15, 23, 42, 0.7)',
-  },
-  scenarioPickerItemText: {
-    flex: 1,
-    marginRight: 8,
-  },
-  scenarioPickerItemTitle: {
-    color: '#f8fafc',
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  scenarioPickerItemSubtitle: {
-    color: '#94a3b8',
-    fontSize: 12,
-    marginTop: 2,
-    lineHeight: 16,
   },
   devicePickerContainer: {
     backgroundColor: '#0f172a',

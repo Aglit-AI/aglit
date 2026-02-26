@@ -34,6 +34,7 @@ type TaskAction =
   | 'clone'
   | 'list'
   | 'get'
+  | 'run'
   | 'cancel'
   | 'list_runs'
   | 'get_run'
@@ -102,7 +103,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, update, delete, clone, list, get, and webhook config.';
+    return 'Unified automation task management. Actions: create, update, delete, clone, list, get, run, and webhook config.';
   }
 
   get shortDescription(): string {
@@ -121,7 +122,7 @@ export class TaskTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, list, get'
+        'action is required. Valid actions: create, update, delete, clone, list, get, run'
       );
     }
 
@@ -142,6 +143,8 @@ export class TaskTool extends BaseTool {
           return await this.listTasks(args);
         case 'get':
           return await this.getTask(args);
+        case 'run':
+          return await this.runTask(args);
         case 'cancel':
           return await this.cancelTask(args);
         case 'list_runs':
@@ -365,6 +368,102 @@ export class TaskTool extends BaseTool {
       { success: true, action: 'get', task },
       this.formatTaskSummary(task)
     );
+  }
+
+  // ─────────────────────────────────────────────────────────────
+  // RUN
+  // ─────────────────────────────────────────────────────────────
+
+  private async runTask(args: Record<string, any>): Promise<CallToolResult> {
+    const { taskId } = args;
+
+    if (!taskId) {
+      return this.createErrorResult('taskId is required for run action');
+    }
+
+    const scheduler = container.resolve(TaskSchedulerService);
+    const triggerSource = args.triggerSource === 'scenario' ? 'scenario' : 'manual';
+
+    const topLevelAgentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : undefined;
+    const topLevelSessionId =
+      typeof args.sessionId === 'string' && args.sessionId.trim().length > 0
+        ? args.sessionId.trim()
+        : undefined;
+    const topLevelProvider =
+      typeof args.provider === 'string' && args.provider.trim().length > 0
+        ? args.provider.trim()
+        : undefined;
+
+    const baseToolArguments =
+      args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
+        ? (args.arguments as Record<string, unknown>)
+        : undefined;
+    const toolArguments = {
+      ...(baseToolArguments ?? {}),
+      ...(topLevelProvider ? { provider: topLevelProvider } : {}),
+    };
+    const executionContext =
+      args.executionContext &&
+      typeof args.executionContext === 'object' &&
+      !Array.isArray(args.executionContext)
+        ? (args.executionContext as Record<string, unknown>)
+        : undefined;
+
+    const runtime = {
+      ...(toolArguments ? { toolArguments } : {}),
+      toolExecutionContext: {
+        ...(typeof executionContext?.agentId === 'string'
+          ? { agentId: executionContext.agentId }
+          : {}),
+        ...(typeof executionContext?.sessionId === 'string'
+          ? { sessionId: executionContext.sessionId }
+          : {}),
+        ...(typeof executionContext?.userHidden === 'boolean'
+          ? { userHidden: executionContext.userHidden }
+          : {}),
+        ...(typeof executionContext?.hiddenFromConversation === 'boolean'
+          ? { hiddenFromConversation: executionContext.hiddenFromConversation }
+          : {}),
+        ...(topLevelAgentId ? { agentId: topLevelAgentId } : {}),
+        ...(topLevelSessionId ? { sessionId: topLevelSessionId } : {}),
+      },
+    };
+
+    const hasToolArguments = Object.keys(toolArguments).length > 0;
+    const hasRuntimeContext = Object.keys(runtime.toolExecutionContext).length > 0;
+
+    const runResult = await scheduler.runTaskNow(taskId, {
+      triggerSource,
+      ...(args.eventPayload !== undefined || args.eventType !== undefined
+        ? {
+            triggerEvent: {
+              eventType: typeof args.eventType === 'string' ? args.eventType : undefined,
+              payload: args.eventPayload,
+            },
+          }
+        : {}),
+      ...(hasToolArguments || hasRuntimeContext
+        ? {
+            runtime: {
+              ...(hasToolArguments ? { toolArguments } : {}),
+              ...(hasRuntimeContext ? { toolExecutionContext: runtime.toolExecutionContext } : {}),
+            },
+          }
+        : {}),
+    });
+
+    const run = await this.taskService.getTaskRunDetail(taskId, runResult.runId);
+
+    return this.createSuccessResult({
+      success: true,
+      action: 'run',
+      taskId,
+      runId: runResult.runId,
+      run: run?.run,
+    });
   }
 
   // ─────────────────────────────────────────────────────────────

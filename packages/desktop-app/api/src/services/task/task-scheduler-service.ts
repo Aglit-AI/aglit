@@ -19,10 +19,12 @@ type WorkflowContext = {
   taskId: string;
   taskName: string;
   runId: string;
+  sessionId: string;
   triggeredAt: string;
   trigger: TaskTrigger[];
-  triggerSource: 'time' | 'webhook' | 'manual';
+  triggerSource: 'time' | 'webhook' | 'manual' | 'scenario';
   event?: WebhookEvent;
+  runtime?: TaskExecutionRuntimeOptions;
   results: Record<string, unknown>;
   nodes: Record<
     string,
@@ -45,6 +47,16 @@ type WebhookEvent = {
   payload: unknown;
   headers: Record<string, string>;
   receivedAt: string;
+};
+
+export type TaskExecutionRuntimeOptions = {
+  toolArguments?: Record<string, unknown>;
+  toolExecutionContext?: {
+    agentId?: string;
+    sessionId?: string;
+    userHidden?: boolean;
+    hiddenFromConversation?: boolean;
+  };
 };
 
 type ConditionOutcome = 'true' | 'false' | 'default';
@@ -218,6 +230,7 @@ function resolveTemplateValue(path: string, context: WorkflowContext): unknown {
       taskId: context.taskId,
       taskName: context.taskName,
       runId: context.runId,
+      sessionId: context.sessionId,
       triggeredAt: context.triggeredAt,
       trigger: context.trigger,
       triggerSource: context.triggerSource,
@@ -608,6 +621,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
+function coerceOptionalString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
   if (!isRecord(value)) {
     return { ...DEFAULT_TASK_EXECUTION_METADATA };
@@ -703,6 +724,46 @@ export class TaskSchedulerService {
     }
     this.cancelRequested.add(taskId);
     return true;
+  }
+
+  public async runTaskNow(
+    taskId: string,
+    options?: {
+      triggerSource?: WorkflowContext['triggerSource'];
+      triggerEvent?: Partial<WebhookEvent> & { eventType?: string; payload?: unknown };
+      runtime?: TaskExecutionRuntimeOptions;
+    }
+  ): Promise<{ runId: string }> {
+    const task = await this.taskService.getTask(taskId);
+    if (!task) {
+      throw new Error(`Task not found: ${taskId}`);
+    }
+
+    if (this.runningTasks.has(task.id)) {
+      throw new Error(`Task ${task.id} is already running.`);
+    }
+
+    const triggerEvent = options?.triggerEvent
+      ? {
+          eventType: coerceOptionalString(options.triggerEvent.eventType) || 'task.manual_run',
+          payload: options.triggerEvent.payload,
+          headers: options.triggerEvent.headers ?? {},
+          receivedAt:
+            coerceOptionalString(options.triggerEvent.receivedAt) || new Date().toISOString(),
+        }
+      : undefined;
+
+    this.runningTasks.add(task.id);
+    try {
+      const runId = await this.executeTask(task, {
+        triggerSource: options?.triggerSource ?? 'manual',
+        triggerEvent,
+        runtime: options?.runtime,
+      });
+      return { runId };
+    } finally {
+      this.runningTasks.delete(task.id);
+    }
   }
 
   private ensureNotCancelled(taskId: string): void {
@@ -812,19 +873,26 @@ export class TaskSchedulerService {
 
   private async executeTask(
     task: Task,
-    options?: { triggerSource?: WorkflowContext['triggerSource']; triggerEvent?: WebhookEvent }
-  ): Promise<void> {
+    options?: {
+      triggerSource?: WorkflowContext['triggerSource'];
+      triggerEvent?: WebhookEvent;
+      runtime?: TaskExecutionRuntimeOptions;
+    }
+  ): Promise<string> {
     const startedAt = new Date();
     const runId = randomUUID();
+    const taskSessionId = `task-${task.id}-${runId}`;
     const triggerSource = options?.triggerSource ?? 'time';
     const workflowContext: WorkflowContext = {
       taskId: task.id,
       taskName: task.name,
       runId,
+      sessionId: taskSessionId,
       triggeredAt: startedAt.toISOString(),
       trigger: task.trigger,
       triggerSource,
       event: options?.triggerEvent,
+      runtime: options?.runtime,
       results: {},
       nodes: {},
       logs: [],
@@ -906,6 +974,7 @@ export class TaskSchedulerService {
     }
 
     this.cancelRequested.delete(task.id);
+    return runId;
   }
 
   private async executeNode(
@@ -967,14 +1036,114 @@ export class TaskSchedulerService {
 
     const resolvedArgs = resolveToolArguments(node.config.arguments ?? {}, context);
     const toolArgs = isRecord(resolvedArgs) ? { ...resolvedArgs } : {};
+    if (isRecord(context.runtime?.toolArguments)) {
+      Object.assign(toolArgs, context.runtime.toolArguments);
+    }
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
+    const hadExplicitSessionId =
+      Boolean(coerceOptionalString(toolArgs.sessionId)) ||
+      Boolean(coerceOptionalString(toolArgs.session_id));
 
     if (isChatSendMessage) {
-      toolArgs.focus = taskExecution.openWindowedChat;
+      // New create-chat flows should always open the created chat window.
+      toolArgs.focus = hadExplicitSessionId ? taskExecution.openWindowedChat : true;
+      if (!hadExplicitSessionId) {
+        toolArgs.sessionId = context.sessionId;
+      }
     }
 
-    const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs);
+    const runtimeExecutionContext = context.runtime?.toolExecutionContext ?? {};
+    const executionContext = {
+      id: `task:${task.id}:${context.runId}:${node.id}`,
+      agentId:
+        coerceOptionalString(runtimeExecutionContext.agentId) ??
+        coerceOptionalString(toolArgs.agentId) ??
+        coerceOptionalString(toolArgs.agent_id),
+      sessionId:
+        coerceOptionalString(runtimeExecutionContext.sessionId) ??
+        coerceOptionalString(toolArgs.sessionId) ??
+        coerceOptionalString(toolArgs.session_id) ??
+        context.sessionId,
+      ...(typeof runtimeExecutionContext.userHidden === 'boolean'
+        ? { userHidden: runtimeExecutionContext.userHidden }
+        : {}),
+      ...(typeof runtimeExecutionContext.hiddenFromConversation === 'boolean'
+        ? { hiddenFromConversation: runtimeExecutionContext.hiddenFromConversation }
+        : {}),
+    };
+
+    let ensuredTaskSessionId =
+      executionContext.sessionId ?? coerceOptionalString(toolArgs.sessionId) ?? context.sessionId;
+
+    if (!isChatSendMessage) {
+      const seedAgentId = executionContext.agentId ?? 'root-agent';
+      try {
+        const seedResult = await this.toolsProviderService.executeTool(
+          TOOL_IDS.chat,
+          {
+            action: 'send_message',
+            agent_id: seedAgentId,
+            sessionId: ensuredTaskSessionId,
+            focus: taskExecution.openWindowedChat,
+            message: `[Task automation session] Task "${task.name}" run ${context.runId} started. Use this session id for all related follow-up actions.`,
+          },
+          {
+            ...executionContext,
+            id: `${executionContext.id}:seed_task_session`,
+            agentId: seedAgentId,
+            sessionId: ensuredTaskSessionId,
+          }
+        );
+
+        const seededSessionId =
+          getSessionIdFromToolResult(seedResult) ?? ensuredTaskSessionId ?? context.sessionId;
+        ensuredTaskSessionId = seededSessionId;
+
+        const seedIsError = isToolError(seedResult);
+        if (seedIsError) {
+          this.appendLog(
+            context,
+            'warn',
+            `Failed to initialize task chat session ${seededSessionId ?? '(unknown)'}.`,
+            { result: seedResult }
+          );
+        } else if (seededSessionId) {
+          try {
+            await this.toolsProviderService.executeTool(
+              TOOL_IDS.chat,
+              {
+                action: 'set_agent_mode',
+                sessionId: seededSessionId,
+                autoApproveTools: taskExecution.autoApproveTools,
+              },
+              { ...executionContext, id: `${executionContext.id}:seed_set_agent_mode` }
+            );
+          } catch (error) {
+            this.appendLog(
+              context,
+              'warn',
+              `Failed to set chat autopilot for seeded session ${seededSessionId}: ${error instanceof Error ? error.message : String(error)}`
+            );
+          }
+        }
+      } catch (error) {
+        this.appendLog(
+          context,
+          'warn',
+          `Failed to initialize task chat session: ${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    }
+
+    if (!coerceOptionalString(toolArgs.sessionId) && !coerceOptionalString(toolArgs.session_id)) {
+      toolArgs.sessionId = ensuredTaskSessionId;
+    }
+
+    const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs, {
+      ...executionContext,
+      sessionId: ensuredTaskSessionId,
+    });
     const resultIsError = isToolError(result);
     let autopilotEnforcementError: string | null = null;
     let autopilotSessionId: string | null = null;
@@ -989,11 +1158,15 @@ export class TaskSchedulerService {
         this.appendLog(context, 'error', autopilotEnforcementError);
       } else {
         try {
-          const autopilotResult = await this.toolsProviderService.executeTool(TOOL_IDS.chat, {
-            action: 'set_agent_mode',
-            sessionId,
-            autoApproveTools: taskExecution.autoApproveTools,
-          });
+          const autopilotResult = await this.toolsProviderService.executeTool(
+            TOOL_IDS.chat,
+            {
+              action: 'set_agent_mode',
+              sessionId,
+              autoApproveTools: taskExecution.autoApproveTools,
+            },
+            { ...executionContext, id: `${executionContext.id}:set_agent_mode` }
+          );
           const autopilotIsError = isToolError(autopilotResult);
           if (autopilotIsError) {
             autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}.`;
@@ -1030,6 +1203,7 @@ export class TaskSchedulerService {
       result,
       metadata: {
         ...baseMetadata,
+        taskSessionId: ensuredTaskSessionId,
         ...(isChatSendMessage
           ? {
               chatSessionId: autopilotSessionId,

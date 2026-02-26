@@ -442,7 +442,10 @@ const broadcastSessionEventToSessionSubscribers = (
   return emitted;
 };
 
-export function addSessionEventSubscriber(sessionId: string, subscriber: SessionEventSubscriber): boolean {
+export function addSessionEventSubscriber(
+  sessionId: string,
+  subscriber: SessionEventSubscriber
+): boolean {
   if (!sessionId) {
     return false;
   }
@@ -1491,6 +1494,36 @@ export function isSessionActive(sessionId: string): boolean {
 }
 
 /**
+ * Returns true only while a session is actively executing at least one tool and
+ * is not paused/awaiting approval.
+ */
+export function shouldCaptureSessionLiveStreams(sessionId: string): boolean {
+  if (!sessionId) {
+    return false;
+  }
+
+  const activeTools = activeToolCounts.get(sessionId) ?? 0;
+  if (activeTools <= 0) {
+    return false;
+  }
+
+  for (const entry of activeProviderInvocations.values()) {
+    if (entry.sessionId !== sessionId) {
+      continue;
+    }
+    if (entry.status !== 'active') {
+      continue;
+    }
+    if (entry.pausedByUser || entry.hasPendingApproval || entry.hiddenUntilUserMessage) {
+      continue;
+    }
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Update the pending approval status for a session.
  * Called when a tool requires approval or when approval is resolved.
  */
@@ -1934,7 +1967,12 @@ export function emitEventToSession(
   const eventType = typeof event.type === 'string' ? event.type : '';
   if (eventType === 'tool_start' || eventType === 'tool_started') {
     updateActiveToolCount(sessionId, 1);
-  } else if (eventType === 'tool_complete' || eventType === 'tool_error') {
+  } else if (
+    eventType === 'tool_complete' ||
+    eventType === 'tool_completed' ||
+    eventType === 'tool_error' ||
+    eventType === 'tool_failed'
+  ) {
     updateActiveToolCount(sessionId, -1);
   } else if (eventType === 'session_stop') {
     activeToolCounts.delete(sessionId);

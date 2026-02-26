@@ -3303,14 +3303,48 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [handleOpenLiveStream, trackChatInteraction]
   );
+  const requestCollapseLiveStream = useCallback(
+    async (streamId?: string | null) => {
+      const normalizedStreamId = typeof streamId === 'string' ? streamId.trim() : '';
+      if (!normalizedStreamId) {
+        return;
+      }
+      const targetSessionId = resolveStreamSessionId(
+        sessionIdForStreams,
+        sessionForTimeline.id,
+        sessionId
+      );
+      if (!targetSessionId) {
+        return;
+      }
+      try {
+        await executeTool({
+          toolName: 'p1_system',
+          args: {
+            action: 'collapse_live_stream',
+            stream_id: normalizedStreamId,
+          },
+          sessionId: targetSessionId,
+          agentId: agentId ?? undefined,
+          x_aglit_ai_tool_reason: 'UI: Collapse live stream',
+          userInitiated: true,
+        });
+      } catch (error) {
+        console.warn('[ChatDialog] Failed to collapse live stream:', error);
+      }
+    },
+    [agentId, executeTool, sessionForTimeline.id, sessionId, sessionIdForStreams]
+  );
   const closeLiveStreamWithTracking = useCallback(() => {
+    const closingStreamId = activeStreamId;
     if (activeStreamId) {
       trackChatInteraction('chat_live_stream_closed', {
         stream_id: activeStreamId,
       });
     }
     handleCloseLiveStream();
-  }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
+    void requestCollapseLiveStream(closingStreamId);
+  }, [activeStreamId, handleCloseLiveStream, requestCollapseLiveStream, trackChatInteraction]);
 
   // Ref for tracking last persisted layout (used below for layout persistence effect)
 
@@ -6603,7 +6637,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         showInfo={showInfo}
         executeTool={executeTool}
         ensureSessionId={ensureSessionForVoice}
-        onClose={() => setComputerDialogOpen(false)}
+        onClose={() => {
+          const closingStreamId = desktopStream?.streamId ?? null;
+          setComputerDialogOpen(false);
+          void requestCollapseLiveStream(closingStreamId);
+        }}
         onOpenStream={openLiveStreamWithTracking}
         useUniversalWindowedSizing={useUniversalWindowedSizing}
       />

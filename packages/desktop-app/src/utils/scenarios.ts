@@ -68,7 +68,12 @@ export async function runAgentScenario({
   context,
   variables,
 }: ScenarioLaunchOptions): Promise<ToolExecutionResult> {
-  if (!scenario.toolId) {
+  const scenarioTaskId =
+    typeof (scenario as any).taskId === 'string' && (scenario as any).taskId.trim().length > 0
+      ? (scenario as any).taskId.trim()
+      : '';
+
+  if (!scenario.toolId && !scenarioTaskId) {
     throw new Error(`Scenario "${scenario.name}" is missing a toolId`);
   }
 
@@ -120,15 +125,32 @@ export async function runAgentScenario({
   }
 
   const invokeScenarioTool = async (): Promise<ToolExecutionResult> =>
-    executeTool({
-      toolName: scenario.toolId as any,
-      args,
-      agentId,
-      sessionId: sessionId ?? undefined,
-      userHidden: false,
-      hiddenFromConversation: false,
-      x_aglit_ai_tool_reason: `UI: Launch scenario ${scenario.name}`,
-    });
+    scenarioTaskId
+      ? executeTool({
+          toolName: 'p1_task' as any,
+          args: {
+            action: 'run',
+            taskId: scenarioTaskId,
+            triggerSource: 'scenario',
+            arguments: args,
+            agentId,
+            ...(sessionId ? { sessionId } : {}),
+          },
+          agentId,
+          sessionId: sessionId ?? undefined,
+          userHidden: false,
+          hiddenFromConversation: false,
+          x_aglit_ai_tool_reason: `UI: Launch scenario-backed task ${scenario.name}`,
+        })
+      : executeTool({
+          toolName: scenario.toolId as any,
+          args,
+          agentId,
+          sessionId: sessionId ?? undefined,
+          userHidden: false,
+          hiddenFromConversation: false,
+          x_aglit_ai_tool_reason: `UI: Launch scenario ${scenario.name}`,
+        });
 
   const runFallbackBlockchainScenario = async (): Promise<ToolExecutionResult> => {
     const parsedContext = (() => {

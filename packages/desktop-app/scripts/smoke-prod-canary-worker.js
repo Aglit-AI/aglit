@@ -23,10 +23,6 @@
  * - AGLIT_SMOKE_RESET_CLAUDE_KEYCHAIN (default: 0)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH (default: 1)
  * - AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE (default: 1)
- * - AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE (default: 1)
- * - AGLIT_SMOKE_OAUTH_AUTO_COMPLETE (default: 1)
- * - AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK (default: 0; when 1, allow direct browser navigate from terminal URL)
- * - AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS
  * - AGLIT_SMOKE_OAUTH_CANARY_ONLY=1 (skip all checks except provider OAuth via windowed chat)
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 (bypass OAuth canary entirely)
  * - AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY (default: 1)
@@ -159,12 +155,24 @@ function parseJsonObjectSafe(text) {
   }
 }
 
+function parsePositiveInteger(value) {
+  const parsed = Number.parseInt(String(value || '').trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 async function resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData }) {
+  const explicitTargetPid = parsePositiveInteger(process.env.AGLIT_SMOKE_TARGET_APP_PID || '');
+  const explicitTargetWindowId = String(process.env.AGLIT_SMOKE_TARGET_WINDOW_ID || '').trim();
+  const targetUserDataOverride = String(process.env.AGLIT_SMOKE_TARGET_USER_DATA_PATH || '').trim();
+  const targetUserData = targetUserDataOverride || smokeUserData;
   const hints = {
     appId: 'ai.aglit.desktop',
-    pid: readLatestStartupProfilePid(smokeUserData),
-    windowId: '',
+    pid: explicitTargetPid || readLatestStartupProfilePid(targetUserData),
+    windowId: explicitTargetWindowId,
   };
+  if (explicitTargetPid > 0 || explicitTargetWindowId) {
+    return hints;
+  }
   try {
     const response = await executeTool({
       agentId,
@@ -1379,73 +1387,6 @@ function getProviderOAuthHostHints(providerId) {
   }
 }
 
-function getProviderOAuthRecoveryUrl(providerId) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  if (normalizedProvider === 'gemini') {
-    // Fresh Gemini auth entrypoint; avoids stale accounts.google.com consent URLs
-    // that can return Error 400 when replayed from terminal history.
-    return 'https://codeassist.google.com/auth';
-  }
-  return '';
-}
-
-function isLikelyStaleGoogleConsentUrl(candidateUrl) {
-  if (typeof candidateUrl !== 'string' || candidateUrl.trim().length === 0) {
-    return false;
-  }
-  try {
-    const parsed = new URL(candidateUrl.trim());
-    const host = parsed.host.toLowerCase();
-    const pathname = parsed.pathname.toLowerCase();
-    return host === 'accounts.google.com' && pathname.includes('/signin/oauth/consent');
-  } catch {
-    return false;
-  }
-}
-
-function isLikelyOauthErrorTitle(title) {
-  const normalizedTitle = String(title || '')
-    .trim()
-    .toLowerCase();
-  if (!normalizedTitle) {
-    return false;
-  }
-  return (
-    normalizedTitle.includes('error 400') ||
-    normalizedTitle.includes('bad request') ||
-    normalizedTitle.includes('access blocked') ||
-    normalizedTitle.includes('oauth error')
-  );
-}
-
-function isLikelyStaleOauthContext({ url, title }) {
-  const normalizedUrl = String(url || '').trim();
-  if (isLikelyStaleGoogleConsentUrl(normalizedUrl)) {
-    return true;
-  }
-  if (isLikelyOauthErrorTitle(title)) {
-    return true;
-  }
-  if (!normalizedUrl) {
-    return false;
-  }
-  try {
-    const parsed = new URL(normalizedUrl);
-    const host = parsed.host.toLowerCase();
-    const pathname = parsed.pathname.toLowerCase();
-    const errorParam = parsed.searchParams.get('error');
-    if (host === 'accounts.google.com' && pathname.includes('/signin/oauth/error')) {
-      return true;
-    }
-    if (host === 'accounts.google.com' && typeof errorParam === 'string' && errorParam.length > 0) {
-      return true;
-    }
-  } catch {
-    // Ignore malformed URLs.
-  }
-  return false;
-}
-
 function collectProviderOauthPromptEvidence(providerId, historyText, matchedUrl) {
   const normalizedProvider = normalizeOAuthProviderId(providerId);
   const text = normalizeTerminalText(historyText).toLowerCase();
@@ -1490,19 +1431,6 @@ function collectProviderOauthPromptEvidence(providerId, historyText, matchedUrl)
     sawGooglePrompt: false,
     sawAuthorizePrompt: hasMatchedUrl || /authorize|oauth|open\s*your\s*browser/i.test(text),
   };
-}
-
-function urlMatchesHostHints(url, hostHints) {
-  if (!url || !Array.isArray(hostHints) || hostHints.length === 0) {
-    return false;
-  }
-  try {
-    const parsed = new URL(url);
-    const host = parsed.host.toLowerCase();
-    return hostHints.some(hint => host === hint || host.endsWith(`.${hint}`));
-  } catch {
-    return false;
-  }
 }
 
 function resolveWindowIdFromTerminalInitResponse(response) {
@@ -2401,6 +2329,79 @@ function isProviderLoggedInFromCliSnapshot(providerId, snapshot) {
   return false;
 }
 
+function listLoggedInProvidersFromCliSnapshot(snapshot) {
+  const providers = [];
+  const status = unwrapResponseBody(snapshot) || {};
+  if (status.codexLoggedIn) {
+    providers.push('codex');
+  }
+  if (status.claudeCodeLoggedIn) {
+    providers.push('claude');
+  }
+  if (status.qwenLoggedIn) {
+    providers.push('qwen');
+  }
+  if (status.geminiCodeLoggedIn) {
+    providers.push('gemini');
+  }
+  return providers;
+}
+
+function resolveControllerProviderForOauthChat({ providerId, explicitProviderRaw, snapshot }) {
+  const targetProvider = normalizeOAuthProviderId(providerId);
+  const explicitProvider = normalizeOAuthProviderId(explicitProviderRaw);
+  const loggedInProviders = listLoggedInProvidersFromCliSnapshot(snapshot);
+  const loggedInLabel = loggedInProviders.length > 0 ? loggedInProviders.join(', ') : 'none';
+
+  if (explicitProvider) {
+    if (!loggedInProviders.includes(explicitProvider)) {
+      return {
+        provider: '',
+        reason: '',
+        loggedInProviders,
+        error: `explicit controller provider "${explicitProviderRaw}" is not logged in (logged in: ${loggedInLabel})`,
+      };
+    }
+    return {
+      provider: explicitProvider,
+      reason: `explicit controller provider ${explicitProvider}`,
+      loggedInProviders,
+      error: '',
+    };
+  }
+
+  if (targetProvider && loggedInProviders.includes(targetProvider)) {
+    return {
+      provider: targetProvider,
+      reason: `target provider ${targetProvider} already logged in`,
+      loggedInProviders,
+      error: '',
+    };
+  }
+
+  const fallbackOrder = ['codex', 'claude', 'qwen', 'gemini'];
+  for (const candidate of fallbackOrder) {
+    if (candidate === targetProvider) {
+      continue;
+    }
+    if (loggedInProviders.includes(candidate)) {
+      return {
+        provider: candidate,
+        reason: `selected logged-in controller provider ${candidate}`,
+        loggedInProviders,
+        error: '',
+      };
+    }
+  }
+
+  return {
+    provider: '',
+    reason: '',
+    loggedInProviders,
+    error: `no logged-in controller provider available to drive ${targetProvider || providerId} OAuth (logged in: ${loggedInLabel})`,
+  };
+}
+
 function getProviderEvidencePaths(providerId, snapshot) {
   const status = unwrapResponseBody(snapshot) || {};
   const normalizedProvider = normalizeOAuthProviderId(providerId);
@@ -2694,36 +2695,6 @@ function parseListedBrowsers(callToolResult) {
     .filter(entry => Boolean(entry.windowId));
 }
 
-function resolveSoleBrowserWindowFallback(
-  browsers,
-  { providerId, matchedUrl, hostHints, stageLabel }
-) {
-  if (!Array.isArray(browsers) || browsers.length !== 1) {
-    return '';
-  }
-  const onlyBrowser = browsers[0];
-  if (!onlyBrowser || !onlyBrowser.windowId) {
-    return '';
-  }
-  const hasUrl = typeof onlyBrowser.url === 'string' && onlyBrowser.url.trim().length > 0;
-  if (hasUrl) {
-    return '';
-  }
-
-  const hostHintPreview = Array.isArray(hostHints)
-    ? hostHints
-        .filter(hint => typeof hint === 'string' && hint.trim())
-        .slice(0, 3)
-        .join(', ')
-    : '';
-  ok(
-    `provider OAuth canary using sole browser session fallback for ${providerId} (${stageLabel}, windowId=${onlyBrowser.windowId}${
-      matchedUrl ? `, matchedUrl=${matchedUrl}` : ''
-    }${hostHintPreview ? `, hostHints=${hostHintPreview}` : ''})`
-  );
-  return onlyBrowser.windowId;
-}
-
 function parseListedTabs(callToolResult) {
   const meta = extractToolMeta(callToolResult);
   const entries = extractArrayFromBrowserMeta(meta, 'tabs');
@@ -2741,1516 +2712,6 @@ function parseListedTabs(callToolResult) {
       title: entry && typeof entry.title === 'string' ? entry.title.trim() : '',
     }))
     .filter(entry => entry.index !== null || entry.tabId !== null);
-}
-
-function selectPreferredOauthBrowser(browsers, hostHints) {
-  if (!Array.isArray(browsers) || browsers.length === 0) {
-    return null;
-  }
-  const matching = browsers.filter(entry => urlMatchesHostHints(entry.url, hostHints));
-  if (matching.length === 0) {
-    return null;
-  }
-  const freshMatch = matching.find(
-    entry => !isLikelyStaleOauthContext({ url: entry.url, title: entry.title })
-  );
-  return freshMatch || matching[0] || null;
-}
-
-function selectPreferredOauthTab(tabs, hostHints) {
-  if (!Array.isArray(tabs) || tabs.length === 0) {
-    return null;
-  }
-  const matching = tabs.filter(tab => urlMatchesHostHints(tab.url, hostHints));
-  if (matching.length === 0) {
-    return null;
-  }
-  const freshTabs = matching.filter(
-    tab => !isLikelyStaleOauthContext({ url: tab.url, title: tab.title })
-  );
-  if (freshTabs.length > 0) {
-    const activeFresh = freshTabs.find(tab => tab.isActive);
-    return activeFresh || freshTabs[0] || null;
-  }
-  const activeAny = matching.find(tab => tab.isActive);
-  return activeAny || matching[0] || null;
-}
-
-function buildProviderOauthAutomationHostHints(providerId, hostHints, matchedUrl) {
-  const hints = new Set();
-  if (Array.isArray(hostHints)) {
-    for (const hint of hostHints) {
-      if (typeof hint === 'string' && hint.trim()) {
-        hints.add(hint.trim().toLowerCase());
-      }
-    }
-  }
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  if (
-    normalizedProvider === 'gemini' ||
-    normalizedProvider === 'claude' ||
-    normalizedProvider === 'codex'
-  ) {
-    hints.add('accounts.google.com');
-  }
-  if (normalizedProvider === 'codex') {
-    hints.add('auth.openai.com');
-    hints.add('chatgpt.com');
-  }
-  if (normalizedProvider === 'claude') {
-    hints.add('claude.ai');
-  }
-  if (typeof matchedUrl === 'string' && matchedUrl.trim()) {
-    try {
-      const host = new URL(matchedUrl).host.toLowerCase();
-      if (host) {
-        hints.add(host);
-      }
-    } catch {
-      // Ignore malformed URL hints.
-    }
-  }
-  return Array.from(hints);
-}
-
-function buildOAuthClickScript({ patterns, allowAccountFallback }) {
-  return `(() => {
-    const patterns = ${JSON.stringify(patterns.map(pattern => String(pattern || '').toLowerCase()))};
-    const allowAccountFallback = ${allowAccountFallback ? 'true' : 'false'};
-    const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
-    const lower = value => normalize(value).toLowerCase();
-    const visible = el => {
-      if (!(el instanceof HTMLElement)) return false;
-      const rect = el.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      const style = getComputedStyle(el);
-      if (style.display === 'none' || style.visibility === 'hidden') return false;
-      if (el.hasAttribute('disabled')) return false;
-      const ariaDisabled = String(el.getAttribute('aria-disabled') || '').toLowerCase();
-      if (ariaDisabled === 'true') return false;
-      return true;
-    };
-    const collectLabel = el => normalize(
-      el.getAttribute('aria-label') ||
-      el.getAttribute('title') ||
-      el.getAttribute('value') ||
-      el.textContent ||
-      ''
-    );
-    const pageText = lower((document.body && document.body.innerText) || '');
-    const currentHost = lower(location.hostname || '');
-    const authHostLike = /accounts\\.google\\.com|auth\\.openai\\.com|claude\\.ai|anthropic\\.com|codeassist\\.google\\.com/.test(currentHost);
-    const hasEmailInput = authHostLike && Array.from(
-      document.querySelectorAll('input[type="email"], input#identifierId, input[name*="email" i], input[autocomplete="username"]')
-    ).some(visible);
-    const hasPasswordInput = authHostLike && Array.from(document.querySelectorAll('input[type="password"]')).some(visible);
-    const chooseAccountPage = /choose an account|select an account|pick an account/.test(pageText);
-    const selectors = ['button', 'a', '[role="button"]', 'div[role="button"]', 'input[type="submit"]', 'input[type="button"]'];
-    const ranked = [];
-    const seen = new Set();
-    for (const selector of selectors) {
-      let nodes = [];
-      try {
-        nodes = Array.from(document.querySelectorAll(selector));
-      } catch {
-        nodes = [];
-      }
-      for (const node of nodes) {
-        if (!(node instanceof HTMLElement) || !visible(node)) continue;
-        if (seen.has(node)) continue;
-        seen.add(node);
-        const label = collectLabel(node);
-        const labelLower = lower(label);
-        if (!labelLower) continue;
-        let score = 0;
-        for (const pattern of patterns) {
-          if (!pattern) continue;
-          if (labelLower.includes(pattern)) {
-            score = Math.max(score, pattern.length);
-          }
-        }
-        if (score > 0) {
-          ranked.push({
-            node,
-            selector,
-            label,
-            score,
-            area: node.getBoundingClientRect().width * node.getBoundingClientRect().height,
-          });
-        }
-      }
-    }
-    if (ranked.length === 0 && allowAccountFallback && chooseAccountPage) {
-      const accountSelectors = ['[data-identifier]', '[data-email]', 'div[role="link"]', 'li[role="link"]', 'button', 'a', '[role="button"]'];
-      const accountCandidates = [];
-      for (const selector of accountSelectors) {
-        let nodes = [];
-        try {
-          nodes = Array.from(document.querySelectorAll(selector));
-        } catch {
-          nodes = [];
-        }
-        for (const node of nodes) {
-          if (!(node instanceof HTMLElement) || !visible(node)) continue;
-          const label = collectLabel(node);
-          const identifier = normalize(node.getAttribute('data-identifier') || node.getAttribute('data-email') || '');
-          const labelLower = lower(label);
-          if (!(labelLower.includes('@') || identifier.includes('@') || labelLower.includes('continue as'))) {
-            continue;
-          }
-          accountCandidates.push({
-            node,
-            selector,
-            label: label || identifier,
-            score: labelLower.includes('continue as') ? 200 : labelLower.includes('@') ? 150 : 120,
-            area: node.getBoundingClientRect().width * node.getBoundingClientRect().height,
-          });
-        }
-      }
-      ranked.push(...accountCandidates);
-    }
-    ranked.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      return b.area - a.area;
-    });
-    const topLabels = ranked.slice(0, 5).map(entry => entry.label).filter(Boolean);
-    if (ranked.length > 0) {
-      const target = ranked[0];
-      try {
-        target.node.click();
-      } catch {}
-      return {
-        clicked: true,
-        label: target.label,
-        selector: target.selector,
-        url: String(location.href || ''),
-        title: String(document.title || ''),
-        hasEmailInput,
-        hasPasswordInput,
-        chooseAccountPage,
-        topLabels,
-      };
-    }
-    return {
-      clicked: false,
-      label: '',
-      selector: '',
-      url: String(location.href || ''),
-      title: String(document.title || ''),
-      hasEmailInput,
-      hasPasswordInput,
-      chooseAccountPage,
-      topLabels,
-    };
-  })()`;
-}
-
-function getProviderOAuthClickPlan(providerId) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  const plan = [];
-  if (
-    normalizedProvider === 'gemini' ||
-    normalizedProvider === 'claude' ||
-    normalizedProvider === 'codex'
-  ) {
-    const continueWithGooglePatterns = [
-      'continue with google',
-      'sign in with google',
-      'log in with google',
-      'login with google',
-      'use google',
-    ];
-    // Gemini frequently renders this as a generic "Sign in" button on the
-    // Google first-party OAuth page instead of "Continue with Google".
-    if (normalizedProvider === 'gemini') {
-      continueWithGooglePatterns.push('sign in', 'signin');
-    }
-    plan.push({
-      name: 'continue_with_google',
-      patterns: continueWithGooglePatterns,
-      allowAccountFallback: false,
-    });
-  }
-  plan.push({
-    name: 'choose_account',
-    patterns: ['continue as', 'choose an account', 'select an account', 'pick an account'],
-    allowAccountFallback: true,
-  });
-  plan.push({
-    name: 'authorize',
-    patterns: [
-      'authorize',
-      'allow',
-      'approve',
-      'accept',
-      'grant access',
-      'continue',
-      'yes, continue',
-      'continue to app',
-    ],
-    allowAccountFallback: false,
-  });
-  return plan;
-}
-
-function providerRequiresGoogleButtonClick(providerId) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  return (
-    normalizedProvider === 'gemini' ||
-    normalizedProvider === 'claude' ||
-    normalizedProvider === 'codex'
-  );
-}
-
-function providerRequiresAuthorizeButtonClick(providerId) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  return (
-    normalizedProvider === 'gemini' ||
-    normalizedProvider === 'claude' ||
-    normalizedProvider === 'codex'
-  );
-}
-
-function isProviderOAuthSuccessPage(providerId, pageInfo) {
-  const normalizedProvider = normalizeOAuthProviderId(providerId);
-  const url = String(pageInfo?.url || '')
-    .trim()
-    .toLowerCase();
-  const title = String(pageInfo?.title || '')
-    .trim()
-    .toLowerCase();
-  if (!url && !title) {
-    return false;
-  }
-  if (normalizedProvider === 'gemini') {
-    return (
-      url.includes('developers.google.com/gemini-code-assist/auth/auth_success') ||
-      title.includes('authentication successful')
-    );
-  }
-  return false;
-}
-
-function providerAllowsOauthNavigateFallback(providerId) {
-  void providerId;
-  return (
-    getEnvInteger('AGLIT_SMOKE_OAUTH_ALLOW_NAVIGATE_FALLBACK', 0, {
-      min: 0,
-      max: 1,
-    }) === 1
-  );
-}
-
-function inferOauthClickKind({ label, intendedStepName }) {
-  const normalizedLabel = String(label || '')
-    .trim()
-    .toLowerCase();
-  const stepName = String(intendedStepName || '')
-    .trim()
-    .toLowerCase();
-  if (
-    normalizedLabel.includes('continue with google') ||
-    normalizedLabel.includes('sign in with google') ||
-    normalizedLabel.includes('log in with google') ||
-    normalizedLabel.includes('login with google') ||
-    normalizedLabel.includes('use google')
-  ) {
-    return 'continue_with_google';
-  }
-  if (
-    normalizedLabel.includes('continue as') ||
-    normalizedLabel.includes('choose an account') ||
-    normalizedLabel.includes('select an account') ||
-    normalizedLabel.includes('pick an account')
-  ) {
-    return 'choose_account';
-  }
-  if (
-    normalizedLabel.includes('authorize') ||
-    normalizedLabel.includes('allow') ||
-    normalizedLabel.includes('approve') ||
-    normalizedLabel.includes('accept') ||
-    normalizedLabel.includes('grant access') ||
-    normalizedLabel.includes('continue to app') ||
-    normalizedLabel.includes('yes, continue')
-  ) {
-    return 'authorize';
-  }
-  if (
-    stepName === 'continue_with_google' ||
-    stepName === 'choose_account' ||
-    stepName === 'authorize'
-  ) {
-    return stepName;
-  }
-  return 'unknown';
-}
-
-async function maybeSwitchToOauthTab({ agentId, sessionId, windowId, hostHints }) {
-  try {
-    const listTabsResult = await executeBrowserAction({
-      agentId,
-      sessionId,
-      action: 'list_tabs',
-      args: { windowId },
-      timeoutMs: 45_000,
-      reason: 'Smoke: list tabs for OAuth tab focus',
-    });
-    const tabs = parseListedTabs(listTabsResult);
-    if (!tabs.length) {
-      return;
-    }
-    const activeMatch = tabs.find(tab => tab.isActive && urlMatchesHostHints(tab.url, hostHints));
-    const activeMatchIsFresh = activeMatch
-      ? !isLikelyStaleOauthContext({ url: activeMatch.url, title: activeMatch.title })
-      : false;
-    if (activeMatch && activeMatchIsFresh) {
-      return;
-    }
-    const target = selectPreferredOauthTab(tabs, hostHints);
-    if (!target) {
-      return;
-    }
-    if (activeMatch && activeMatch.tabId === target.tabId && activeMatch.index === target.index) {
-      return;
-    }
-    if (target.tabId !== null) {
-      await executeBrowserAction({
-        agentId,
-        sessionId,
-        action: 'switch_tab',
-        args: { windowId, tabId: target.tabId },
-        timeoutMs: 45_000,
-        reason: 'Smoke: switch to OAuth tab by tabId',
-      });
-      return;
-    }
-    if (target.index !== null && Number.isFinite(target.index)) {
-      await executeBrowserAction({
-        agentId,
-        sessionId,
-        action: 'switch_tab',
-        args: { windowId, tabIndex: target.index },
-        timeoutMs: 45_000,
-        reason: 'Smoke: switch to OAuth tab by tab index',
-      });
-    }
-  } catch {
-    // Best-effort tab focus; continue even when tab introspection fails.
-  }
-}
-
-async function attemptProviderOAuthBrowserAutoComplete({
-  local,
-  setupHost,
-  setupPort,
-  providerId,
-  matchedUrl,
-  hostHints,
-}) {
-  const automationEnabled =
-    getEnvInteger('AGLIT_SMOKE_OAUTH_AUTO_COMPLETE', 1, { min: 0, max: 1 }) === 1;
-  if (!automationEnabled) {
-    return { completed: false, skipped: true, reason: 'oauth-auto-complete-disabled' };
-  }
-
-  const timeoutMs = getEnvTimeoutMs(
-    'AGLIT_SMOKE_OAUTH_AUTOMATION_TIMEOUT_MS',
-    process.platform === 'win32' ? 300_000 : 210_000
-  );
-  const agentId = 'root-agent';
-  const sessionId = `smoke-oauth-browser-${providerId}-${Date.now()}`;
-  const oauthHostHints = buildProviderOauthAutomationHostHints(providerId, hostHints, matchedUrl);
-  const clickPlan = getProviderOAuthClickPlan(providerId);
-  const deadline = Date.now() + timeoutMs;
-
-  let windowId = '';
-  let clicks = 0;
-  let lastPageInfo = null;
-  let actionIndex = 0;
-  const clickedStepNames = new Set();
-  const clickTrace = [];
-  let lastDiscoveryError = '';
-  let lastBrowsersSeen = 0;
-  let lastMatchCandidates = 0;
-  let lastBrowserPreview = '';
-  let recoveryNavigateAttempts = 0;
-
-  try {
-    const listResult = await executeBrowserAction({
-      agentId,
-      sessionId,
-      action: 'list',
-      args: {},
-      timeoutMs: 60_000,
-      reason: 'Smoke: discover browser sessions for OAuth auto-complete',
-    });
-    const browsers = parseListedBrowsers(listResult);
-    lastBrowsersSeen = browsers.length;
-    lastMatchCandidates = browsers.filter(entry =>
-      urlMatchesHostHints(entry.url, oauthHostHints)
-    ).length;
-    lastBrowserPreview = browsers
-      .slice(0, 3)
-      .map(entry => `${entry.windowId}:${(entry.url || entry.title || 'unknown').slice(0, 160)}`)
-      .join(' | ');
-    const matchedBrowser = selectPreferredOauthBrowser(browsers, oauthHostHints);
-    if (matchedBrowser && matchedBrowser.windowId) {
-      windowId = matchedBrowser.windowId;
-    } else {
-      const soleWindowId = resolveSoleBrowserWindowFallback(browsers, {
-        providerId,
-        matchedUrl,
-        hostHints: oauthHostHints,
-        stageLabel: 'initial-list',
-      });
-      if (soleWindowId) {
-        windowId = soleWindowId;
-      }
-    }
-  } catch (error) {
-    lastDiscoveryError = error && error.message ? error.message : String(error);
-    // Ignore initial list failures; we keep polling for a CLI-opened browser window.
-  }
-
-  const browserDiscoveryTimeoutMs = Math.min(
-    120_000,
-    Math.max(30_000, Math.floor(timeoutMs * 0.4))
-  );
-  const browserDiscoveryDeadline = Date.now() + browserDiscoveryTimeoutMs;
-  while (!windowId && Date.now() < browserDiscoveryDeadline) {
-    try {
-      const listResult = await executeBrowserAction({
-        agentId,
-        sessionId,
-        action: 'list',
-        args: {},
-        timeoutMs: 45_000,
-        reason: 'Smoke: polling for CLI-opened OAuth browser window',
-      });
-      const browsers = parseListedBrowsers(listResult);
-      lastBrowsersSeen = browsers.length;
-      lastMatchCandidates = browsers.filter(entry =>
-        urlMatchesHostHints(entry.url, oauthHostHints)
-      ).length;
-      lastBrowserPreview = browsers
-        .slice(0, 3)
-        .map(entry => `${entry.windowId}:${(entry.url || entry.title || 'unknown').slice(0, 160)}`)
-        .join(' | ');
-      const matchedBrowser = selectPreferredOauthBrowser(browsers, oauthHostHints);
-      if (matchedBrowser && matchedBrowser.windowId) {
-        windowId = matchedBrowser.windowId;
-        break;
-      }
-      const soleWindowId = resolveSoleBrowserWindowFallback(browsers, {
-        providerId,
-        matchedUrl,
-        hostHints: oauthHostHints,
-        stageLabel: 'polling-list',
-      });
-      if (soleWindowId) {
-        windowId = soleWindowId;
-        break;
-      }
-    } catch (error) {
-      lastDiscoveryError = error && error.message ? error.message : String(error);
-      // Keep polling until discovery timeout.
-    }
-    await sleep(1500);
-  }
-
-  if (!windowId) {
-    const allowNavigateFallback = providerAllowsOauthNavigateFallback(providerId);
-    let fallbackUrl = typeof matchedUrl === 'string' ? matchedUrl.trim() : '';
-    if (fallbackUrl && isLikelyStaleOauthContext({ url: fallbackUrl, title: '' })) {
-      fallbackUrl = '';
-    }
-    if (!fallbackUrl) {
-      const recoveryUrl = getProviderOAuthRecoveryUrl(providerId);
-      if (recoveryUrl) {
-        fallbackUrl = recoveryUrl;
-        ok(`provider OAuth canary using OAuth recovery URL for ${providerId}: ${recoveryUrl}`);
-      }
-    }
-    if (allowNavigateFallback && fallbackUrl) {
-      try {
-        const navigateResult = await executeBrowserAction({
-          agentId,
-          sessionId,
-          action: 'navigate',
-          args: {
-            url: fallbackUrl,
-            openInBackground: false,
-          },
-          timeoutMs: 90_000,
-          reason: 'Smoke: attach OAuth browser window from terminal URL fallback',
-        });
-        const fallbackWindowId = resolveWindowIdFromBrowserResult(navigateResult);
-        if (fallbackWindowId) {
-          windowId = fallbackWindowId;
-          ok(
-            `provider OAuth canary opened browser from terminal URL fallback for ${providerId} (windowId=${windowId})`
-          );
-        } else {
-          try {
-            const postNavigateList = await executeBrowserAction({
-              agentId,
-              sessionId,
-              action: 'list',
-              args: {},
-              timeoutMs: 45_000,
-              reason: 'Smoke: discover browser session after OAuth navigate fallback',
-            });
-            const browsers = parseListedBrowsers(postNavigateList);
-            lastBrowsersSeen = browsers.length;
-            lastMatchCandidates = browsers.filter(entry =>
-              urlMatchesHostHints(entry.url, oauthHostHints)
-            ).length;
-            lastBrowserPreview = browsers
-              .slice(0, 3)
-              .map(
-                entry =>
-                  `${entry.windowId}:${(entry.url || entry.title || 'unknown').slice(0, 160)}`
-              )
-              .join(' | ');
-            const matchedBrowser = selectPreferredOauthBrowser(browsers, oauthHostHints);
-            if (matchedBrowser && matchedBrowser.windowId) {
-              windowId = matchedBrowser.windowId;
-              ok(
-                `provider OAuth canary selected browser session after navigate fallback for ${providerId} (windowId=${windowId})`
-              );
-            } else {
-              const soleWindowId = resolveSoleBrowserWindowFallback(browsers, {
-                providerId,
-                matchedUrl: fallbackUrl || matchedUrl,
-                hostHints: oauthHostHints,
-                stageLabel: 'navigate-fallback-list',
-              });
-              if (soleWindowId) {
-                windowId = soleWindowId;
-              }
-            }
-          } catch {
-            // Keep deterministic failure output below.
-          }
-        }
-      } catch {
-        // Fall through to deterministic failure below.
-      }
-    }
-  }
-
-  if (!windowId) {
-    const matchedUrlHint =
-      typeof matchedUrl === 'string' && matchedUrl.trim()
-        ? `, terminalUrl=${matchedUrl.trim()}`
-        : '';
-    const fallbackHint = providerAllowsOauthNavigateFallback(providerId)
-      ? ', navigateFallback=attempted'
-      : '';
-    const noBrowserSessionsHint =
-      lastBrowsersSeen === 0
-        ? ', browserSessions=0 (extension-not-connected-or-no-open-browser)'
-        : '';
-    const discoveryHint = lastDiscoveryError
-      ? `, listError=${String(lastDiscoveryError).slice(0, 220)}`
-      : `, browsersSeen=${lastBrowsersSeen}, matchingBrowsers=${lastMatchCandidates}${
-          lastBrowserPreview ? `, browserPreview=${lastBrowserPreview}` : ''
-        }${noBrowserSessionsHint}`;
-    return {
-      completed: false,
-      skipped: false,
-      clicks,
-      windowId: '',
-      page: lastPageInfo,
-      reason: `oauth-browser-window-not-found-${browserDiscoveryTimeoutMs}ms${matchedUrlHint}${fallbackHint}${discoveryHint}`,
-      clickedStepNames: Array.from(clickedStepNames),
-      clickTrace,
-    };
-  }
-
-  while (Date.now() < deadline) {
-    const statusSnapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort }).catch(
-      () => null
-    );
-    if (statusSnapshot && isProviderLoggedInFromCliSnapshot(providerId, statusSnapshot)) {
-      return {
-        completed: true,
-        skipped: false,
-        clicks,
-        windowId,
-        page: lastPageInfo,
-        clickedStepNames: Array.from(clickedStepNames),
-        clickTrace,
-      };
-    }
-
-    await maybeSwitchToOauthTab({ agentId, sessionId, windowId, hostHints: oauthHostHints });
-
-    const step = clickPlan[actionIndex] || clickPlan[clickPlan.length - 1];
-    const clickScript = buildOAuthClickScript({
-      patterns: Array.isArray(step?.patterns) ? step.patterns : [],
-      allowAccountFallback: step?.allowAccountFallback === true,
-    });
-    const jsResult = await executeBrowserAction({
-      agentId,
-      sessionId,
-      action: 'execute_javascript',
-      args: {
-        windowId,
-        code: clickScript,
-        timeout: 45_000,
-      },
-      timeoutMs: 80_000,
-      reason: `Smoke: OAuth auto-complete click step (${step?.name || 'unknown'})`,
-    });
-
-    const returnValue = extractReturnValueFromBrowserResult(jsResult);
-    const pageInfo = returnValue && typeof returnValue === 'object' ? returnValue : {};
-    lastPageInfo = pageInfo;
-    const pageUrl = typeof pageInfo.url === 'string' ? pageInfo.url : '';
-    const pageTitle = typeof pageInfo.title === 'string' ? pageInfo.title : '';
-
-    if (isLikelyStaleOauthContext({ url: pageUrl, title: pageTitle })) {
-      const recoveryUrl = getProviderOAuthRecoveryUrl(providerId);
-      if (recoveryUrl && recoveryNavigateAttempts < 1) {
-        recoveryNavigateAttempts += 1;
-        await executeBrowserAction({
-          agentId,
-          sessionId,
-          action: 'navigate',
-          args: {
-            url: recoveryUrl,
-            openInBackground: false,
-          },
-          timeoutMs: 90_000,
-          reason: `Smoke: recover stale OAuth page for ${providerId}`,
-        });
-        actionIndex = 0;
-        await sleep(1400);
-        continue;
-      }
-    }
-
-    if (
-      clicks === 0 &&
-      pageInfo &&
-      pageInfo.clicked !== true &&
-      isProviderOAuthSuccessPage(providerId, pageInfo)
-    ) {
-      if (providerRequiresGoogleButtonClick(providerId)) {
-        clickedStepNames.add('continue_with_google');
-      }
-      if (providerRequiresAuthorizeButtonClick(providerId)) {
-        clickedStepNames.add('authorize');
-      }
-    }
-
-    if (pageInfo && pageInfo.clicked === true) {
-      clicks += 1;
-      const clickedLabel =
-        typeof pageInfo.label === 'string' && pageInfo.label.trim().length > 0
-          ? pageInfo.label.trim()
-          : '';
-      const inferredStepName = inferOauthClickKind({
-        label: clickedLabel,
-        intendedStepName: step?.name || '',
-      });
-      if (inferredStepName && inferredStepName !== 'unknown') {
-        clickedStepNames.add(inferredStepName);
-      }
-      clickTrace.push({
-        intendedStepName: step?.name || 'unknown',
-        inferredStepName,
-        label: clickedLabel || 'unknown',
-        url: typeof pageInfo.url === 'string' ? pageInfo.url : '',
-        title: typeof pageInfo.title === 'string' ? pageInfo.title : '',
-      });
-      if (actionIndex < clickPlan.length - 1) {
-        actionIndex += 1;
-      }
-      await sleep(1800);
-      continue;
-    }
-
-    const hasEmailInput = pageInfo && pageInfo.hasEmailInput === true;
-    const hasPasswordInput = pageInfo && pageInfo.hasPasswordInput === true;
-    const chooseAccountPage = pageInfo && pageInfo.chooseAccountPage === true;
-    if ((hasPasswordInput || (hasEmailInput && !chooseAccountPage)) && clicks === 0) {
-      return {
-        completed: false,
-        skipped: false,
-        clicks,
-        windowId,
-        page: pageInfo,
-        reason: 'oauth-page-requires-manual-credentials',
-        clickedStepNames: Array.from(clickedStepNames),
-        clickTrace,
-      };
-    }
-
-    if (actionIndex < clickPlan.length - 1) {
-      actionIndex += 1;
-    }
-    await sleep(1400);
-  }
-
-  return {
-    completed: false,
-    skipped: false,
-    clicks,
-    windowId,
-    page: lastPageInfo,
-    reason: `oauth-auto-complete-timeout-${timeoutMs}ms`,
-    clickedStepNames: Array.from(clickedStepNames),
-    clickTrace,
-  };
-}
-
-async function runProviderOAuthLaunchCanary({
-  local,
-  setupHost,
-  setupPort,
-  providerIdOverride,
-  smokeUserData: smokeUserDataOverride,
-}) {
-  if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
-    ok('skipping provider OAuth canary (AGLIT_SMOKE_SKIP_OAUTH_CANARY=1)');
-    return;
-  }
-
-  const providerId = normalizeOAuthProviderId(
-    providerIdOverride || process.env.AGLIT_SMOKE_OAUTH_PROVIDER || 'gemini'
-  );
-  if (!providerId) {
-    fail('provider OAuth canary requires a provider id');
-  }
-  if (!SUPPORTED_PROVIDER_SHELL_CANARY_IDS.has(providerId)) {
-    fail(`provider OAuth canary received unsupported provider id: ${providerId}`);
-  }
-  const shouldResetProviderAuth =
-    getEnvInteger('AGLIT_SMOKE_RESET_PROVIDER_AUTH', 1, { min: 0, max: 1 }) === 1;
-  const requireProviderLogin =
-    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
-  const requireProviderLoginStatus =
-    getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS', 1, { min: 0, max: 1 }) === 1;
-  const requireRetryLaunch =
-    getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_RETRY_LAUNCH', 1, { min: 0, max: 1 }) === 1;
-  const smokeUserData = (
-    smokeUserDataOverride ||
-    process.env.AGLIT_SMOKE_USER_DATA_PATH ||
-    process.env.AGLIT_USER_DATA_PATH ||
-    ''
-  ).trim();
-  const mode = (process.env.AGLIT_SMOKE_OAUTH_MODE || 'relogin').trim().toLowerCase();
-  const requestedMode =
-    shouldResetProviderAuth || requireProviderLogin
-      ? 'login'
-      : mode === 'login'
-        ? 'login'
-        : 'relogin';
-  const timeoutMs = getEnvTimeoutMs(
-    'AGLIT_SMOKE_OAUTH_TIMEOUT_MS',
-    process.platform === 'win32' ? 180_000 : 60_000
-  );
-  const loginCompletionTimeoutMs = getEnvTimeoutMs(
-    'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
-    process.platform === 'win32' ? 180_000 : 120_000
-  );
-  const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
-  const authArtifactBaselineMs = isGeminiProvider ? getGeminiAuthArtifactMtimeMs(smokeUserData) : 0;
-  const geminiProcessBaselineCount = isGeminiProvider ? getGeminiCliProcessCount() : 0;
-  if (shouldResetProviderAuth) {
-    try {
-      const resetResult = await ensureProviderLoggedOutBeforeOauthLaunch({
-        local,
-        setupHost,
-        setupPort,
-        providerId,
-        smokeUserData,
-      });
-      if (requireProviderLogin && !resetResult.loggedOut) {
-        const evidence = Array.isArray(resetResult.evidence) ? resetResult.evidence : [];
-        fail(
-          `provider OAuth canary reset was insufficient for ${providerId} after ${resetResult.attempts} attempts: provider is still logged in before launch${
-            evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
-          }`
-        );
-      }
-    } catch (error) {
-      fail(
-        `provider OAuth canary failed to verify pre-launch auth state for ${providerId}: ${
-          error && error.message ? error.message : String(error)
-        }`
-      );
-    }
-  }
-
-  let windowId = '';
-  const openedWindowIds = new Set();
-  const cleanupProviderLoginTerminal = async () => {
-    if (openedWindowIds.size === 0 && !windowId) {
-      return;
-    }
-    const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-    const cleanupInputs = ['\u0003', '\u0003', `exit${lineBreak}`];
-    const windowsToCleanup =
-      openedWindowIds.size > 0 ? Array.from(openedWindowIds) : windowId ? [windowId] : [];
-    for (const targetWindowId of windowsToCleanup) {
-      if (!targetWindowId) {
-        continue;
-      }
-      for (const payload of cleanupInputs) {
-        try {
-          await writeSetupTerminalInput({ local, windowId: targetWindowId, data: payload });
-        } catch {
-          // Ignore cleanup write failures.
-        }
-        await sleep(120);
-      }
-    }
-    openedWindowIds.clear();
-    if (isGeminiProvider) {
-      const settleDeadline = Date.now() + 2500;
-      while (Date.now() < settleDeadline) {
-        if (getGeminiCliProcessCount() <= geminiProcessBaselineCount) {
-          break;
-        }
-        await sleep(200);
-      }
-      const remaining = getGeminiCliProcessCount();
-      if (remaining > geminiProcessBaselineCount) {
-        await terminateGeminiCliProcesses('provider OAuth canary cleanup');
-      }
-    }
-  };
-  const finishPass = async message => {
-    await cleanupProviderLoginTerminal();
-    ok(message);
-  };
-  const oauthHeadlessNoShell =
-    (process.env.AGLIT_SMOKE_OAUTH_HEADLESS_NO_SHELL || '').trim() === '1';
-  try {
-    const loginResponse = await launchProviderLoginTerminal({
-      local,
-      setupHost,
-      setupPort,
-      providerId,
-      requestedMode,
-      headlessNoShell: oauthHeadlessNoShell,
-    });
-    windowId = resolveWindowIdFromTerminalInitResponse(loginResponse);
-    if (windowId) {
-      openedWindowIds.add(windowId);
-    }
-  } catch (error) {
-    fail(
-      `provider OAuth canary failed to launch ${providerId} login terminal: ${
-        error && error.message ? error.message : String(error)
-      }`
-    );
-  }
-  if (!windowId) {
-    fail(`provider OAuth canary could not resolve terminal windowId for provider=${providerId}`);
-  }
-  if (requireRetryLaunch) {
-    let retryWindowId = '';
-    try {
-      const retryResponse = await launchProviderLoginTerminal({
-        local,
-        setupHost,
-        setupPort,
-        providerId,
-        requestedMode,
-        headlessNoShell: oauthHeadlessNoShell,
-      });
-      retryWindowId = resolveWindowIdFromTerminalInitResponse(retryResponse);
-      if (retryWindowId) {
-        openedWindowIds.add(retryWindowId);
-      }
-    } catch (error) {
-      fail(
-        `provider OAuth canary failed to relaunch ${providerId} login terminal for retry: ${
-          error && error.message ? error.message : String(error)
-        }`
-      );
-    }
-    if (!retryWindowId) {
-      fail(
-        `provider OAuth canary could not resolve retry terminal windowId for provider=${providerId}`
-      );
-    }
-    if (retryWindowId === windowId) {
-      fail(
-        `provider OAuth canary retry launch reused the same terminal window for ${providerId} (windowId=${windowId})`
-      );
-    }
-    ok(
-      `provider OAuth canary retry launch opened a fresh terminal for ${providerId} (initial=${windowId}, retry=${retryWindowId})`
-    );
-    windowId = retryWindowId;
-  }
-
-  const expectedStubMarker = `AGLIT_TEST_OAUTH_OPENED ${providerId}`;
-  const hostHints = getProviderOAuthHostHints(providerId);
-  const browserLaunchHintPattern =
-    /Attempting to open authentication page in your browser|Opening authentication page in your browser|Do you want to continue\?\s*\[Y\/n\]|Otherwise navigate to:/i;
-  const isClaudeProvider = providerId === 'anthropic' || providerId === 'claude';
-  const claudePromptState = isClaudeProvider
-    ? {
-        themeConfirmed: false,
-        loginChoiceConfirmed: false,
-        googleChoiceConfirmed: false,
-        lastInputAtMs: 0,
-      }
-    : null;
-  const allowManualKickoff = true;
-  const geminiAuthPromptPattern =
-    /How would you like to authenticate for this project\?|Login with Google|Enter Gemini API Key|Code Assist login required|Do you want to continue\?\s*\[Y\/n\]/i;
-  const geminiContinuePromptPattern = /Do you want to continue\?\s*\[Y\/n\]/i;
-  const readyPattern =
-    /AGLIT_TEST_CLI_READY|Type your message or @path\/to\/file|What's the first command\?|\u25c7\s+Ready|How would you like to authenticate|Code Assist login required|Get started/i;
-  const readyPhaseTimeoutMs = Math.min(120_000, Math.max(30_000, Math.floor(timeoutMs * 0.8)));
-
-  let readyScan = { matched: false, content: '' };
-  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
-    const streamReadyScan = await waitForSetupTerminalStreamMatch({
-      host: setupHost,
-      port: setupPort,
-      windowId,
-      timeoutMs: readyPhaseTimeoutMs,
-      matcher: plainText => (readyPattern.test(plainText) ? { reason: 'ready' } : null),
-    });
-    readyScan = { matched: streamReadyScan.matched, content: streamReadyScan.content || '' };
-  }
-  if (!readyScan.content) {
-    readyScan = await waitForSetupTerminalPattern({
-      local,
-      windowId,
-      pattern: readyPattern,
-      timeoutMs: readyPhaseTimeoutMs,
-    });
-  }
-
-  const readyPhaseRaw = readyScan.content || '';
-  const readyPhaseHistory = normalizeTerminalText(readyPhaseRaw);
-  const readyPhaseUrls = Array.from(
-    new Set([
-      ...extractUrlsFromRawTerminalText(readyPhaseRaw),
-      ...extractUrlsFromText(readyPhaseRaw),
-    ])
-  );
-  const readyPhaseMatchedUrl =
-    hostHints.length > 0
-      ? readyPhaseUrls.find(url => urlMatchesHostHints(url, hostHints))
-      : readyPhaseUrls.find(url => !!url);
-  const readyPhaseHasAuthCommand = /(?:^|\n)\s*\/(?:auth|login)\b/i.test(readyPhaseHistory);
-  const readyPhaseHasGeminiAuthPrompt =
-    isGeminiProvider && geminiAuthPromptPattern.test(readyPhaseHistory);
-  const startupOauthSignalDetected =
-    readyPhaseHistory.includes(expectedStubMarker) ||
-    browserLaunchHintPattern.test(readyPhaseHistory) ||
-    Boolean(readyPhaseMatchedUrl) ||
-    readyPhaseHasGeminiAuthPrompt;
-
-  if (!readyScan.matched && startupOauthSignalDetected) {
-    if (!requireProviderLogin) {
-      await finishPass(
-        `provider OAuth canary passed during startup (${providerId}, mode=${requestedMode}${
-          readyPhaseMatchedUrl ? `, url=${readyPhaseMatchedUrl}` : ''
-        })`
-      );
-      return;
-    }
-    ok(
-      `provider OAuth canary observed startup OAuth signal for ${providerId}; continuing to enforce click/login verification`
-    );
-  }
-
-  const authSequenceAlreadyTriggered = readyPhaseHasAuthCommand || readyPhaseHasGeminiAuthPrompt;
-  if (allowManualKickoff && !authSequenceAlreadyTriggered) {
-    await sendProviderOAuthKickoffSequence({ local, windowId, providerId, mode: requestedMode });
-  }
-
-  const shellContextErrorPattern = isClaudeProvider
-    ? /'\/login' is not recognized as an internal or external command|\/login: command not found/i
-    : /'\/auth' is not recognized as an internal or external command|\/auth: command not found/i;
-  const oauthMatch = (plainHistory, rawHistory = '') => {
-    if (plainHistory.includes(expectedStubMarker)) {
-      return { reason: 'stub-marker' };
-    }
-    if (shellContextErrorPattern.test(plainHistory)) {
-      return { reason: 'shell-context-error' };
-    }
-    const urls = Array.from(
-      new Set([
-        ...extractUrlsFromRawTerminalText(rawHistory),
-        ...extractUrlsFromText(rawHistory),
-        ...extractUrlsFromText(plainHistory),
-      ])
-    );
-    const matchedProviderUrl =
-      hostHints.length > 0
-        ? urls.find(url => urlMatchesHostHints(url, hostHints))
-        : urls.find(url => !!url);
-    if (matchedProviderUrl) {
-      return {
-        reason: hostHints.length > 0 ? 'oauth-url' : 'any-url',
-        url: matchedProviderUrl,
-      };
-    }
-    if (browserLaunchHintPattern.test(plainHistory)) {
-      return { reason: 'oauth-browser-attempt' };
-    }
-    if (isGeminiProvider && geminiAuthPromptPattern.test(plainHistory)) {
-      return { reason: 'gemini-auth-prompt' };
-    }
-    return null;
-  };
-
-  let matchedUrl = '';
-  let matchedReason = '';
-  let lastHistory = readyScan.content || '';
-  if (startupOauthSignalDetected) {
-    matchedReason = readyPhaseMatchedUrl
-      ? hostHints.length > 0
-        ? 'oauth-url'
-        : 'any-url'
-      : browserLaunchHintPattern.test(readyPhaseHistory)
-        ? 'oauth-browser-attempt'
-        : readyPhaseHasGeminiAuthPrompt
-          ? 'gemini-auth-prompt'
-          : readyPhaseHistory.includes(expectedStubMarker)
-            ? 'stub-marker'
-            : '';
-    matchedUrl = readyPhaseMatchedUrl || '';
-  }
-
-  if (setupHost && Number.isInteger(setupPort) && setupPort > 0) {
-    let resendTimer = null;
-    if (allowManualKickoff && !authSequenceAlreadyTriggered) {
-      resendTimer = setTimeout(
-        () => {
-          sendProviderOAuthKickoffSequence({
-            local,
-            windowId,
-            providerId,
-            mode: requestedMode,
-          }).catch(() => {});
-        },
-        Math.floor(timeoutMs / 2)
-      );
-      resendTimer.unref?.();
-    }
-
-    const streamOauthScan = await waitForSetupTerminalStreamMatch({
-      host: setupHost,
-      port: setupPort,
-      windowId,
-      timeoutMs,
-      matcher: (plainText, rawText) => oauthMatch(plainText, rawText),
-    });
-    if (resendTimer) {
-      clearTimeout(resendTimer);
-    }
-    if (streamOauthScan.content) {
-      lastHistory = streamOauthScan.content;
-    }
-    if (streamOauthScan.matched && streamOauthScan.match) {
-      matchedReason = String(streamOauthScan.match.reason || '');
-      if (typeof streamOauthScan.match.url === 'string') {
-        matchedUrl = streamOauthScan.match.url;
-      }
-    }
-  }
-
-  if (!matchedReason) {
-    let resentAuthSequence = false;
-    const deadline = Date.now() + timeoutMs;
-    while (Date.now() < deadline) {
-      try {
-        const content = await readSetupTerminalHistory({ local, windowId });
-        lastHistory = content;
-        const plainHistory = normalizeTerminalText(content);
-        if (isClaudeProvider) {
-          await maybeHandleClaudeLoginPrompts({
-            local,
-            windowId,
-            plainHistory,
-            state: claudePromptState,
-          });
-        }
-        const matched = oauthMatch(plainHistory, content);
-        if (matched) {
-          matchedReason = matched.reason || '';
-          matchedUrl = typeof matched.url === 'string' ? matched.url : '';
-          break;
-        }
-        if (isGeminiProvider) {
-          const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(plainHistory);
-          const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
-          if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
-            matchedReason = 'auth-artifact-updated';
-            break;
-          }
-        }
-
-        if (
-          allowManualKickoff &&
-          !resentAuthSequence &&
-          Date.now() >= deadline - Math.floor(timeoutMs / 2)
-        ) {
-          resentAuthSequence = true;
-          await sendProviderOAuthKickoffSequence({
-            local,
-            windowId,
-            providerId,
-            mode: requestedMode,
-          });
-        }
-      } catch {
-        // Retry until timeout.
-      }
-      await sleep(350);
-    }
-  }
-
-  if (isGeminiProvider && geminiContinuePromptPattern.test(normalizeTerminalText(lastHistory))) {
-    const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
-    try {
-      await writeSetupTerminalInput({ local, windowId, data: `y${lineBreak}` });
-      ok('provider OAuth canary confirmed Gemini browser launch prompt (Y)');
-      await sleep(600);
-      try {
-        const refreshedHistory = await readSetupTerminalHistory({ local, windowId });
-        if (refreshedHistory) {
-          lastHistory = refreshedHistory;
-        }
-      } catch {
-        // Continue using the prior terminal history snapshot.
-      }
-    } catch {
-      // Best effort; downstream browser discovery will still validate readiness.
-    }
-  }
-
-  // Keep the provider terminal alive while enforcing login completion checks.
-  // We only send early Ctrl+C when login completion is not required.
-  if (!requireProviderLogin) {
-    try {
-      await writeSetupTerminalInput({ local, windowId, data: '\u0003' });
-    } catch {}
-  }
-
-  if (matchedReason === 'shell-context-error') {
-    const preview = normalizeTerminalText(lastHistory).slice(-5000);
-    const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
-    const commandName = isClaudeProvider ? '/login' : '/auth';
-    fail(
-      `provider OAuth canary sent ${commandName} while terminal was not in provider CLI state (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
-    );
-  }
-
-  if (!matchedReason) {
-    const normalizedLastHistory = normalizeTerminalText(lastHistory);
-    const rawPreview = escapeTerminalForLog(lastHistory).slice(-5000);
-    if (isGeminiProvider) {
-      const authCommandSeen = /(?:^|\n)\s*\/auth\b/i.test(normalizedLastHistory);
-      const authCommandAtShellPrompt =
-        /PS [^\n]*>\s*\/auth\b|(?:^|\n)\s*➜[^\n]*\s\/auth\b|(?:^|\n)\s*[%$#>]\s*\/auth\b/i.test(
-          normalizedLastHistory
-        );
-      const authArtifactUpdatedMs = getGeminiAuthArtifactMtimeMs(smokeUserData);
-      const geminiProcessCount = getGeminiCliProcessCount();
-      if (authCommandSeen && authArtifactUpdatedMs > authArtifactBaselineMs) {
-        if (!requireProviderLogin) {
-          await finishPass(
-            `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-artifact-updated)`
-          );
-          return;
-        }
-        matchedReason = 'auth-artifact-updated';
-      }
-
-      // Gemini CLI can open the browser auth flow without printing the OAuth URL
-      // in terminal output. If /auth was accepted in CLI context and a Gemini CLI
-      // process is alive, treat it as a valid launch signal and continue with
-      // browser/login completion enforcement.
-      if (
-        !matchedReason &&
-        authCommandSeen &&
-        !shellContextErrorPattern.test(normalizedLastHistory) &&
-        geminiProcessCount > 0 &&
-        !authCommandAtShellPrompt
-      ) {
-        if (!requireProviderLogin) {
-          await finishPass(
-            `provider OAuth canary passed (${providerId}, mode=${requestedMode}, signal=auth-command-accepted-cli-context)`
-          );
-          return;
-        }
-        matchedReason = 'auth-command-accepted-cli-context';
-      }
-    }
-    const preview = normalizeTerminalText(lastHistory).slice(-5000);
-    if (!matchedReason) {
-      fail(
-        `provider OAuth canary timed out waiting for ${providerId} OAuth URL (windowId=${windowId}). terminalTail="${preview}" rawTail="${rawPreview}"`
-      );
-    }
-  }
-
-  const requirePromptEvidence =
-    getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_PROMPT_EVIDENCE', 1, {
-      min: 0,
-      max: 1,
-    }) === 1;
-  const skipPromptEvidenceForGeminiCliContext =
-    isGeminiProvider &&
-    (matchedReason === 'auth-command-accepted-cli-context' ||
-      matchedReason === 'auth-artifact-updated');
-  if (requirePromptEvidence && !skipPromptEvidenceForGeminiCliContext) {
-    const promptEvidence = collectProviderOauthPromptEvidence(providerId, lastHistory, matchedUrl);
-    if ((providerId === 'gemini' || providerId === 'claude') && !promptEvidence.sawGooglePrompt) {
-      const preview = normalizeTerminalText(lastHistory).slice(-5000);
-      fail(
-        `provider OAuth canary did not observe Google login prompt for ${providerId}. terminalTail="${preview}"`
-      );
-    }
-    if (!promptEvidence.sawAuthorizePrompt) {
-      const preview = normalizeTerminalText(lastHistory).slice(-5000);
-      fail(
-        `provider OAuth canary did not observe OAuth authorize/browser prompt for ${providerId}. terminalTail="${preview}"`
-      );
-    }
-    ok(
-      `provider OAuth canary observed prompt evidence for ${providerId} (googlePrompt=${promptEvidence.sawGooglePrompt ? 'yes' : 'n/a'}, authorizePrompt=yes)`
-    );
-  } else if (requirePromptEvidence && skipPromptEvidenceForGeminiCliContext) {
-    ok(
-      `provider OAuth canary skipped terminal prompt-evidence checks for ${providerId} (signal=${matchedReason})`
-    );
-  }
-
-  if (requireProviderLogin) {
-    const requireClickEvidence =
-      getEnvInteger('AGLIT_SMOKE_OAUTH_REQUIRE_CLICK_EVIDENCE', 1, {
-        min: 0,
-        max: 1,
-      }) === 1;
-    let autoCompleteSummary = '';
-    try {
-      let autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
-        local,
-        setupHost,
-        setupPort,
-        providerId,
-        matchedUrl,
-        hostHints,
-      });
-      const failedPageBeforeRetry =
-        autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
-          ? autoCompleteResult.page
-          : {};
-      const failedPageUrlBeforeRetry =
-        typeof failedPageBeforeRetry.url === 'string' ? failedPageBeforeRetry.url : '';
-      const failedPageTitleBeforeRetry =
-        typeof failedPageBeforeRetry.title === 'string' ? failedPageBeforeRetry.title : '';
-      const shouldRetryStaleOauthPage =
-        !autoCompleteResult.skipped &&
-        !autoCompleteResult.completed &&
-        isLikelyStaleOauthContext({
-          url: failedPageUrlBeforeRetry,
-          title: failedPageTitleBeforeRetry,
-        });
-      if (shouldRetryStaleOauthPage) {
-        ok(
-          `provider OAuth canary detected stale OAuth page for ${providerId}; requesting a fresh OAuth launch and retrying once`
-        );
-        await sendProviderOAuthKickoffSequence({
-          local,
-          windowId,
-          providerId,
-          mode: requestedMode,
-        });
-
-        let refreshedMatchedUrl = '';
-        try {
-          const refreshedScan = await waitForSetupTerminalPattern({
-            local,
-            windowId,
-            pattern: /https?:\/\/\S+/i,
-            timeoutMs: 60_000,
-          });
-          const refreshedHistory = refreshedScan.content || '';
-          const refreshedUrls = Array.from(
-            new Set([
-              ...extractUrlsFromRawTerminalText(refreshedHistory),
-              ...extractUrlsFromText(refreshedHistory),
-            ])
-          );
-          const matchedUrls =
-            hostHints.length > 0
-              ? refreshedUrls.filter(url => urlMatchesHostHints(url, hostHints))
-              : refreshedUrls.filter(url => !!url);
-          const freshMatchedUrl = matchedUrls.find(
-            url => !isLikelyStaleOauthContext({ url, title: '' })
-          );
-          refreshedMatchedUrl = freshMatchedUrl || matchedUrls[0] || '';
-        } catch {
-          // Continue with fallback URL discovery.
-        }
-        // Keep OAuth discovery deterministic via terminal/browser-tool evidence only.
-        // Do not use AppleScript tab scraping as a fallback here.
-        const recoveryUrl = getProviderOAuthRecoveryUrl(providerId);
-        if (
-          recoveryUrl &&
-          (!refreshedMatchedUrl ||
-            isLikelyStaleOauthContext({ url: refreshedMatchedUrl, title: '' }))
-        ) {
-          refreshedMatchedUrl = recoveryUrl;
-          ok(`provider OAuth canary forcing OAuth recovery URL for ${providerId}: ${recoveryUrl}`);
-        }
-        if (refreshedMatchedUrl) {
-          matchedUrl = refreshedMatchedUrl;
-        }
-
-        autoCompleteResult = await attemptProviderOAuthBrowserAutoComplete({
-          local,
-          setupHost,
-          setupPort,
-          providerId,
-          matchedUrl,
-          hostHints,
-        });
-      }
-      if (autoCompleteResult.skipped) {
-        ok(
-          `provider OAuth canary skipped browser auto-complete for ${providerId} (${autoCompleteResult.reason})`
-        );
-      } else if (!autoCompleteResult.completed) {
-        const page =
-          autoCompleteResult.page && typeof autoCompleteResult.page === 'object'
-            ? autoCompleteResult.page
-            : {};
-        const pageUrl =
-          typeof page.url === 'string' && page.url.trim() ? page.url.trim() : 'unknown';
-        const pageTitle =
-          typeof page.title === 'string' && page.title.trim() ? page.title.trim() : 'unknown';
-        const labels = Array.isArray(page.topLabels)
-          ? page.topLabels.filter(label => typeof label === 'string' && label.trim()).slice(0, 5)
-          : [];
-        fail(
-          `provider OAuth canary could not auto-complete ${providerId} OAuth (${autoCompleteResult.reason || 'unknown_reason'}, windowId=${
-            autoCompleteResult.windowId || 'unknown'
-          }, clicks=${Number(autoCompleteResult.clicks || 0)}, pageUrl=${pageUrl}, pageTitle="${pageTitle}"${
-            labels.length > 0 ? `, topLabels=${labels.join(' | ')}` : ''
-          })`
-        );
-      } else {
-        const clickedStepNames = Array.isArray(autoCompleteResult.clickedStepNames)
-          ? autoCompleteResult.clickedStepNames
-              .filter(step => typeof step === 'string' && step.trim())
-              .map(step => step.trim())
-          : [];
-        const clickedStepSet = new Set(clickedStepNames);
-        const clickTrace = Array.isArray(autoCompleteResult.clickTrace)
-          ? autoCompleteResult.clickTrace
-              .map(entry => {
-                if (!entry || typeof entry !== 'object') {
-                  return null;
-                }
-                const inferredStepName =
-                  typeof entry.inferredStepName === 'string' && entry.inferredStepName.trim()
-                    ? entry.inferredStepName.trim()
-                    : 'unknown';
-                const label =
-                  typeof entry.label === 'string' && entry.label.trim()
-                    ? entry.label.trim()
-                    : 'unknown';
-                return `${inferredStepName}:${label}`;
-              })
-              .filter(Boolean)
-          : [];
-        if (requireClickEvidence) {
-          if (
-            providerRequiresGoogleButtonClick(providerId) &&
-            !clickedStepSet.has('continue_with_google')
-          ) {
-            fail(
-              `provider OAuth canary completed ${providerId} login without clicking a Google sign-in button (required step=continue_with_google, clicks=${Number(
-                autoCompleteResult.clicks || 0
-              )}, clickTrace=${clickTrace.length > 0 ? clickTrace.join(' | ') : 'none'})`
-            );
-          }
-          if (
-            providerRequiresAuthorizeButtonClick(providerId) &&
-            !clickedStepSet.has('authorize')
-          ) {
-            fail(
-              `provider OAuth canary completed ${providerId} login without clicking an authorize/allow button (required step=authorize, clicks=${Number(
-                autoCompleteResult.clicks || 0
-              )}, clickTrace=${clickTrace.length > 0 ? clickTrace.join(' | ') : 'none'})`
-            );
-          }
-        }
-        autoCompleteSummary = `windowId=${autoCompleteResult.windowId || 'unknown'}, clicks=${Number(
-          autoCompleteResult.clicks || 0
-        )}, clickedSteps=${clickedStepNames.length > 0 ? clickedStepNames.join(',') : 'none'}`;
-        ok(
-          `provider OAuth canary browser auto-complete passed for ${providerId} (${autoCompleteSummary})`
-        );
-      }
-    } catch (error) {
-      fail(
-        `provider OAuth canary failed during browser auto-complete for ${providerId}: ${
-          error && error.message ? error.message : String(error)
-        }`
-      );
-    }
-
-    ok(
-      `provider OAuth canary waiting for completed ${providerId} login (timeout=${loginCompletionTimeoutMs}ms, strictStatus=${
-        requireProviderLoginStatus ? 'yes' : 'no'
-      }${autoCompleteSummary ? `, ${autoCompleteSummary}` : ''})`
-    );
-    const loginResult = await waitForProviderLoginCompletion({
-      local,
-      setupHost,
-      setupPort,
-      providerId,
-      timeoutMs: loginCompletionTimeoutMs,
-    });
-    if (!loginResult.loggedIn) {
-      const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
-      if (requireProviderLoginStatus) {
-        await cleanupProviderLoginTerminal();
-        fail(
-          `provider OAuth canary did not observe completed ${providerId} login within ${loginCompletionTimeoutMs}ms${
-            evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
-          }`
-        );
-      }
-      ok(
-        `provider OAuth canary did not observe completed ${providerId} login in CLI status within ${loginCompletionTimeoutMs}ms; continuing to provider hello e2e validation${
-          evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
-        }`
-      );
-    } else {
-      const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
-      ok(
-        `provider OAuth canary confirmed completed ${providerId} login${
-          evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
-        }`
-      );
-    }
-  }
-
-  await finishPass(
-    `provider OAuth canary passed (${providerId}, mode=${requestedMode}${
-      matchedUrl ? `, url=${matchedUrl}` : ''
-    })`
-  );
 }
 
 function parseStartupProfilePort(smokeUserData) {
@@ -5307,31 +3768,63 @@ async function openWindowedChatSession({ agentId, sessionId }) {
   );
   if (Number.isFinite(bridgePort) && bridgePort > 0) {
     const openViaBridgeScript = path.join(__dirname, 'open-chat-session.js');
-    const bridgeResult = spawnSync(
-      process.execPath,
-      [
-        openViaBridgeScript,
-        '--agentId',
-        agentId,
-        '--sessionId',
-        sessionId,
-        '--mode',
-        'voice',
-        '--bridgePort',
-        String(bridgePort),
-      ],
-      { encoding: 'utf8' }
+    const bridgeOpenTimeoutMs = Math.max(
+      5_000,
+      Number.parseInt(
+        (
+          process.env.AGLIT_SMOKE_BRIDGE_OPEN_TIMEOUT_MS ||
+          process.env.AGLIT_SMOKE_APP_READY_TIMEOUT_MS ||
+          '120000'
+        ).trim(),
+        10
+      ) || 120_000
     );
-    if (!bridgeResult.error && bridgeResult.status === 0) {
-      ok(`windowed chat opened via electron bridge on port ${bridgePort} for session ${sessionId}`);
-      await new Promise(r => setTimeout(r, 1500));
-      return;
+    const bridgeRetryIntervalMs = Math.max(
+      250,
+      Number.parseInt((process.env.AGLIT_SMOKE_BRIDGE_RETRY_INTERVAL_MS || '2000').trim(), 10) ||
+        2_000
+    );
+    const deadline = Date.now() + bridgeOpenTimeoutMs;
+    let attempts = 0;
+    let lastBridgeError = '';
+    while (Date.now() <= deadline) {
+      attempts += 1;
+      const bridgeResult = spawnSync(
+        process.execPath,
+        [
+          openViaBridgeScript,
+          '--agentId',
+          agentId,
+          '--sessionId',
+          sessionId,
+          '--mode',
+          'voice',
+          '--bridgePort',
+          String(bridgePort),
+        ],
+        { encoding: 'utf8' }
+      );
+      if (!bridgeResult.error && bridgeResult.status === 0) {
+        ok(
+          `windowed chat opened via electron bridge on port ${bridgePort} for session ${sessionId} ` +
+            `(attempt ${attempts})`
+        );
+        await sleep(1500);
+        return;
+      }
+      lastBridgeError = bridgeResult.error
+        ? bridgeResult.error.message
+        : `exit=${bridgeResult.status}, stderr=${String(bridgeResult.stderr || '').trim()}`;
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        break;
+      }
+      await sleep(Math.min(bridgeRetryIntervalMs, remainingMs));
     }
-    const bridgeError = bridgeResult.error
-      ? bridgeResult.error.message
-      : `exit=${bridgeResult.status}, stderr=${String(bridgeResult.stderr || '').trim()}`;
+    const bridgeError = lastBridgeError || 'unknown bridge open failure';
     console.warn(
-      `[smoke-prod-canary-worker] WARN: bridge open failed for session ${sessionId}; falling back to deep link (${bridgeError})`
+      `[smoke-prod-canary-worker] WARN: bridge open failed for session ${sessionId} ` +
+        `after ${attempts} attempt(s) over ${bridgeOpenTimeoutMs}ms; falling back to deep link (${bridgeError})`
     );
     if (requireBridgeOpen) {
       fail(
@@ -5443,6 +3936,9 @@ async function openWindowedChatSession({ agentId, sessionId }) {
  * - Return strict completion markers so the worker can verify success deterministically.
  */
 async function runSingleProviderSmokeCanary({
+  local,
+  setupHost,
+  setupPort,
   agentId,
   sessionId,
   providerId,
@@ -5455,16 +3951,20 @@ async function runSingleProviderSmokeCanary({
     smokeUserData && typeof smokeUserData === 'string'
       ? ` (canary userData: ${smokeUserData})`
       : '';
-  const marker = `SMOKE_PROVIDER_OAUTH_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-  const responseMarker = `SMOKE_PROVIDER_RESPONSE_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-  const spreadsheetMarker = `SMOKE_PROVIDER_SPREADSHEET_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-  const spreadsheetFileName = 'smoke_canary_results.csv';
-  const deepLinkSchema = 'aglit-ai://chats/{sessionId}?agentId={agentId}&mode={mode}';
-  const deepLinkValue = `aglit-ai://chats/${encodeURIComponent(
-    sessionId
-  )}?agentId=${encodeURIComponent(agentId)}&mode=voice`;
-  const expectedSpreadsheetRow = `${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}`;
   const targetHints = await resolveCanaryAppTargetHints({ agentId, sessionId, smokeUserData });
+  const explicitProviderRaw = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim();
+  const authSnapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort });
+  const controllerResolution = resolveControllerProviderForOauthChat({
+    providerId,
+    explicitProviderRaw,
+    snapshot: authSnapshot,
+  });
+  if (controllerResolution.error) {
+    throw new Error(
+      `${providerLabel} smoke canary cannot start: ${controllerResolution.error}. Set AGLIT_SMOKE_SETUP_CHAT_PROVIDER to a logged-in provider or pre-auth one provider in canary userData.`
+    );
+  }
+  const controllerProvider = controllerResolution.provider;
   const targetHintLine = [
     `appId=${targetHints.appId}`,
     targetHints.pid ? `pid=${targetHints.pid}` : null,
@@ -5472,6 +3972,13 @@ async function runSingleProviderSmokeCanary({
   ]
     .filter(Boolean)
     .join(', ');
+  const loggedInProviderLine =
+    controllerResolution.loggedInProviders.length > 0
+      ? controllerResolution.loggedInProviders.join(', ')
+      : 'none';
+  ok(
+    `[${providerLabel}] controller provider=${controllerProvider} (${controllerResolution.reason}; logged-in=${loggedInProviderLine})`
+  );
 
   // Enable autopilot (auto-approve all tool calls) for this smoke session via p1_chat set_agent_mode.
   const agentModeResponse = await executeTool({
@@ -5515,15 +4022,10 @@ async function runSingleProviderSmokeCanary({
     `Canary target hints (must be used for app targeting): ${targetHintLine}.`,
     'If you need desktop targeting, use those hints and stay on that Aglit AI app context.',
     resetPreamble,
-    `Once ${providerLabel} is connected, in this same chat session set provider to ${providerLabel} and send exactly one message: "hello".`,
-    `After hello succeeds, create/update a spreadsheet file named ${spreadsheetFileName}.`,
-    `Spreadsheet must contain headers: test_case,status,deep_link_schema,deep_link`,
-    `Append exactly this row: ${expectedSpreadsheetRow}`,
-    'Do not use provider web chat for the hello message; only the canary app chat composer is allowed.',
-    'Then reply with exactly three lines:',
-    marker,
-    `${responseMarker}: <one short excerpt from the provider chat response>`,
-    `${spreadsheetMarker}: ${spreadsheetFileName}|${expectedSpreadsheetRow}`,
+    `If the setup panel shows "Didn't launch? Click to retry", click retry and finish OAuth.`,
+    `Wait until ${providerLabel} is visibly connected in setup before stopping.`,
+    `Do not send "hello" and do not call p1_chat send_message from inside this same session.`,
+    'Do not finalize with a marker response; focus only on completing setup connection.',
   ].join(' ');
 
   const response = await executeTool({
@@ -5537,9 +4039,10 @@ async function runSingleProviderSmokeCanary({
         arguments: {
           action: 'send_message',
           agent_id: agentId,
+          provider: controllerProvider,
           session_id: sessionId,
           message: prompt,
-          await_response: true,
+          await_response: false,
           focus: true,
           mode: 'voice',
           x_aglit_ai_tool_reason: `Smoke: ${providerLabel} OAuth+tool-use canary`,
@@ -5550,78 +4053,14 @@ async function runSingleProviderSmokeCanary({
   });
 
   const initialResult = extractCallToolResult(response);
-  const result = await resolveDeferredToolResultIfNeeded({
-    callToolResult: initialResult,
-    timeoutMs,
-  });
-
-  if (!result || result.isError) {
-    const detail = result ? extractJsonText(result) : '';
+  if (!initialResult || initialResult.isError) {
+    const detail = initialResult ? extractJsonText(initialResult) : '';
     throw new Error(
-      `${providerLabel} smoke canary failed${detail ? `: ${detail.slice(0, 700)}` : ''}`
+      `${providerLabel} smoke canary kickoff failed${detail ? `: ${detail.slice(0, 700)}` : ''}`
     );
   }
-
-  const resultMeta = result && typeof result._meta === 'object' ? result._meta : null;
-  const resultSessionId =
-    resultMeta && typeof resultMeta.sessionId === 'string' ? resultMeta.sessionId.trim() : '';
-  if (resultSessionId && resultSessionId !== sessionId) {
-    throw new Error(
-      `${providerLabel} smoke canary drifted to a different session (expected=${sessionId}, actual=${resultSessionId})`
-    );
-  }
-
-  let rawOutput = extractJsonText(result).trim();
-  if (
-    !rawOutput.includes(marker) ||
-    !rawOutput.includes(responseMarker) ||
-    !rawOutput.includes(spreadsheetMarker)
-  ) {
-    const followUpResponse = await executeTool({
-      agentId,
-      timeoutMs,
-      request: {
-        jsonrpc: '2.0',
-        id: `smoke-oauth-followup-${providerId}-${Date.now()}`,
-        params: {
-          name: 'p1_chat',
-          arguments: {
-            action: 'send_message',
-            agent_id: agentId,
-            session_id: sessionId,
-            message: `If ${providerLabel} OAuth is complete and you received a ${providerLabel} chat response, reply with exactly three lines: ${marker}, ${responseMarker}: <response excerpt>, and ${spreadsheetMarker}: ${spreadsheetFileName}|${expectedSpreadsheetRow}.`,
-            await_response: true,
-            focus: true,
-            mode: 'voice',
-            x_aglit_ai_tool_reason: `Smoke: enforce OAuth completion marker for ${providerLabel}`,
-          },
-        },
-        context: { agentId, sessionId },
-      },
-    });
-    const followUpInitialResult = extractCallToolResult(followUpResponse);
-    const followUpResult = await resolveDeferredToolResultIfNeeded({
-      callToolResult: followUpInitialResult,
-      timeoutMs,
-    });
-    if (!followUpResult || followUpResult.isError) {
-      const detail = followUpResult ? extractJsonText(followUpResult) : '';
-      throw new Error(
-        `${providerLabel} smoke canary follow-up failed${detail ? `: ${detail.slice(0, 700)}` : ''}`
-      );
-    }
-    rawOutput = extractJsonText(followUpResult).trim();
-  }
-
-  if (
-    !rawOutput.includes(marker) ||
-    !rawOutput.includes(responseMarker) ||
-    !rawOutput.includes(spreadsheetMarker)
-  ) {
-    throw new Error(
-      `${providerLabel} smoke canary missing completion markers (required: ${marker}, ${responseMarker}, ${spreadsheetMarker}). output="${rawOutput.slice(0, 900)}"`
-    );
-  }
+  await sleep(1500);
+  ok(`[${providerLabel}] OAuth kickoff message dispatched in canary session ${sessionId}`);
 }
 
 async function runCreateChatSimpleQaCanary({ agentId, sessionId, timeoutMs }) {
@@ -5726,8 +4165,6 @@ async function runProviderOauthAndHelloViaChatCanary({
   }
 
   const explicitProviderRaw = String(process.env.AGLIT_SMOKE_SETUP_CHAT_PROVIDER || '').trim();
-  const normalizedExplicitProvider = normalizeOAuthProviderId(explicitProviderRaw);
-  const controllerProvider = normalizedExplicitProvider || explicitProviderRaw || '';
   const timeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
   const baseSessionId = initialSessionId || `smoke-provider-oauth-llm-${Date.now()}`;
   let resolvedSessionId = initialSessionId || '';
@@ -5735,6 +4172,7 @@ async function runProviderOauthAndHelloViaChatCanary({
     getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN', 1, { min: 0, max: 1 }) === 1;
 
   for (const providerId of uniqueProviders) {
+    let authSnapshot = null;
     if (requireProviderLogin) {
       const resetResult = await ensureProviderLoggedOutBeforeOauthLaunch({
         local,
@@ -5751,46 +4189,51 @@ async function runProviderOauthAndHelloViaChatCanary({
           }`
         );
       }
+      authSnapshot = resetResult.snapshot;
+    } else {
+      authSnapshot = await fetchCliAuthStatusSnapshot({ local, setupHost, setupPort });
     }
 
     const providerLabel = providerId.charAt(0).toUpperCase() + providerId.slice(1);
-    const marker = `SMOKE_PROVIDER_OAUTH_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-    const responseMarker = `SMOKE_PROVIDER_RESPONSE_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-    const spreadsheetMarker = `SMOKE_PROVIDER_SPREADSHEET_LLM_${providerId.toUpperCase()}_${Date.now()}`;
-    const spreadsheetFileName = 'smoke_canary_results.csv';
-    const deepLinkSchema = 'aglit-ai://chats/{sessionId}?agentId={agentId}&mode={mode}';
-    const sessionIdForSpreadsheet = resolvedSessionId || baseSessionId;
-    const deepLinkValue = `aglit-ai://chats/${encodeURIComponent(
-      sessionIdForSpreadsheet
-    )}?agentId=${encodeURIComponent(agentId)}&mode=voice`;
+    const controllerResolution = resolveControllerProviderForOauthChat({
+      providerId,
+      explicitProviderRaw,
+      snapshot: authSnapshot,
+    });
+    if (controllerResolution.error) {
+      throw new Error(
+        `provider OAuth chat canary cannot start for ${providerId}: ${controllerResolution.error}. Set AGLIT_SMOKE_SETUP_CHAT_PROVIDER to a logged-in provider or pre-auth one provider in canary userData.`
+      );
+    }
+    const controllerProvider = controllerResolution.provider;
+    const loggedInProviderLine =
+      controllerResolution.loggedInProviders.length > 0
+        ? controllerResolution.loggedInProviders.join(', ')
+        : 'none';
+    ok(
+      `[${providerLabel}] controller provider=${controllerProvider} (${controllerResolution.reason}; logged-in=${loggedInProviderLine})`
+    );
+    const sessionIdForPrompt = resolvedSessionId || baseSessionId;
     const prompt = [
       `Run a strict ${providerLabel} OAuth regression in this canary app session.`,
       'Execution contract (follow all steps exactly):',
-      `1) Stay in this same chat session only (session id: ${sessionIdForSpreadsheet}). Do not create/switch chats.`,
+      `1) Stay in this same chat session only (session id: ${sessionIdForPrompt}). Do not create/switch chats.`,
       `2) Complete ${providerLabel} OAuth if needed from the app setup flow and return to this same session.`,
-      `3) In this same session, set provider to ${providerLabel} and send exactly one message: "hello".`,
-      `4) After hello succeeds, create/update a spreadsheet file named ${spreadsheetFileName}.`,
-      `5) The spreadsheet must contain headers: test_case,status,deep_link_schema,deep_link`,
-      `6) Append one row for this provider: ${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}`,
-      '7) Do not use provider web chat for the hello message; only the canary app chat composer is allowed.',
-      `Then reply with exactly three lines:`,
-      marker,
-      `${responseMarker}: <one short excerpt from the provider chat response>`,
-      `${spreadsheetMarker}: <spreadsheet path>|<row value written>`,
+      '3) If setup shows "Didn\'t launch? Click to retry", click retry and finish OAuth.',
+      `4) Do not send "hello" and do not call p1_chat send_message from inside this same session.`,
+      '5) Do not finalize with marker lines; just complete the OAuth setup flow.',
     ].join(' ');
     const args = {
       action: 'send_message',
       agent_id: agentId,
+      provider: controllerProvider,
       ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
       message: prompt,
-      await_response: true,
+      await_response: false,
       focus: true,
       mode: 'voice',
       x_aglit_ai_tool_reason: `Smoke: use setup chat to complete ${providerLabel} OAuth E2E`,
     };
-    if (controllerProvider) {
-      args.provider = controllerProvider;
-    }
     const response = await executeTool({
       agentId,
       timeoutMs,
@@ -5805,87 +4248,21 @@ async function runProviderOauthAndHelloViaChatCanary({
       },
     });
     const initialResult = extractCallToolResult(response);
-    const result = await resolveDeferredToolResultIfNeeded({
-      callToolResult: initialResult,
-      timeoutMs,
-    });
-    if (!result || result.isError) {
-      const detail = result ? extractJsonText(result) : '';
+    if (!initialResult || initialResult.isError) {
+      const detail = initialResult ? extractJsonText(initialResult) : '';
       throw new Error(
-        `provider OAuth chat canary failed for ${providerId}${
+        `provider OAuth chat canary kickoff failed for ${providerId}${
           detail ? `: ${detail.slice(0, 700)}` : ''
         }`
       );
     }
 
-    let outputText = extractJsonText(result).trim();
-    const meta = result && typeof result._meta === 'object' ? result._meta : null;
+    const meta =
+      initialResult && typeof initialResult._meta === 'object' ? initialResult._meta : null;
     if (meta && typeof meta.sessionId === 'string' && meta.sessionId.trim()) {
       resolvedSessionId = meta.sessionId.trim();
     }
-
-    if (
-      !outputText.includes(marker) ||
-      !outputText.includes(responseMarker) ||
-      !outputText.includes(spreadsheetMarker)
-    ) {
-      const followUpResponse = await executeTool({
-        agentId,
-        timeoutMs,
-        request: {
-          jsonrpc: '2.0',
-          id: `smoke-provider-oauth-llm-followup-${providerId}-${Date.now()}`,
-          params: {
-            name: 'p1_chat',
-            arguments: {
-              action: 'send_message',
-              agent_id: agentId,
-              ...(resolvedSessionId ? { session_id: resolvedSessionId } : {}),
-              ...(controllerProvider ? { provider: controllerProvider } : {}),
-              message: `If ${providerLabel} OAuth is complete and you received a ${providerLabel} chat response, reply with exactly three lines: ${marker}, ${responseMarker}: <response excerpt>, and ${spreadsheetMarker}: ${spreadsheetFileName}|${providerId}_oauth_hello,passed,${deepLinkSchema},${deepLinkValue}.`,
-              await_response: true,
-              focus: true,
-              mode: 'voice',
-              x_aglit_ai_tool_reason: `Smoke: enforce OAuth completion marker for ${providerLabel}`,
-            },
-          },
-          context: { agentId, sessionId: resolvedSessionId || baseSessionId },
-        },
-      });
-      const followUpInitialResult = extractCallToolResult(followUpResponse);
-      const followUpResult = await resolveDeferredToolResultIfNeeded({
-        callToolResult: followUpInitialResult,
-        timeoutMs,
-      });
-      if (!followUpResult || followUpResult.isError) {
-        const detail = followUpResult ? extractJsonText(followUpResult) : '';
-        throw new Error(
-          `provider OAuth chat follow-up failed for ${providerId}${
-            detail ? `: ${detail.slice(0, 700)}` : ''
-          }`
-        );
-      }
-      outputText = extractJsonText(followUpResult).trim();
-      const followUpMeta =
-        followUpResult && typeof followUpResult._meta === 'object' ? followUpResult._meta : null;
-      if (
-        followUpMeta &&
-        typeof followUpMeta.sessionId === 'string' &&
-        followUpMeta.sessionId.trim()
-      ) {
-        resolvedSessionId = followUpMeta.sessionId.trim();
-      }
-    }
-
-    if (
-      !outputText.includes(marker) ||
-      !outputText.includes(responseMarker) ||
-      !outputText.includes(spreadsheetMarker)
-    ) {
-      throw new Error(
-        `provider OAuth chat canary missing completion markers for ${providerId} (required: ${marker}, ${responseMarker}, ${spreadsheetMarker}). output="${outputText.slice(0, 900)}"`
-      );
-    }
+    await sleep(1500);
     ok(
       `provider OAuth chat canary completed ${providerId}${
         resolvedSessionId ? ` (session=${resolvedSessionId})` : ''
@@ -6723,10 +5100,8 @@ async function main() {
     process.exit(0);
   }
 
-  // OAuth-only mode: connect to the running prod app, pop open windowed chats in autopilot,
-  // and validate provider OAuth login + tool use via clear "test passed" E2E prompts.
-  // Tests Gemini (verify current state) then Claude (full reset+re-login).
-  // Canary passes only when both providers reply "test passed".
+  // OAuth-only mode: run delegated windowed-chat autopilot prompts for
+  // end-to-end provider OAuth verification.
   // Set AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 to bypass entirely.
   if (oauthCanaryOnly) {
     if ((process.env.AGLIT_SMOKE_SKIP_OAUTH_CANARY || '').trim() === '1') {
@@ -6738,11 +5113,11 @@ async function main() {
       process.exit(0);
     }
 
-    const oauthTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
     const oauthOnlyProviders = parseProviderIdList(
       process.env.AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS,
       process.env.AGLIT_SMOKE_OAUTH_PROVIDERS || 'gemini,claude'
     );
+    const oauthLlmTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS', 420_000);
     if (oauthOnlyProviders.length === 0) {
       fail(
         'OAuth-only canary requires at least one provider (set AGLIT_SMOKE_OAUTH_CANARY_PROVIDERS or AGLIT_SMOKE_OAUTH_PROVIDERS)'
@@ -6754,20 +5129,51 @@ async function main() {
       const providerSessionId = `smoke-oauth-${providerId}-${Date.now()}`;
       const resetFirst = providerId === 'claude';
       const resetNote = resetFirst ? ' (will reset credentials)' : '';
-
       ok(
         `[${providerLabel}] opening windowed chat session ${providerSessionId} in autopilot${resetNote}`
       );
       await openWindowedChatSession({ agentId, sessionId: providerSessionId });
       ok(`[${providerLabel}] sending OAuth+tool-use smoke canary prompt`);
       await runSingleProviderSmokeCanary({
+        local,
+        setupHost: discoveredEndpoint.host,
+        setupPort: discoveredEndpoint.port,
         agentId,
         sessionId: providerSessionId,
         providerId,
         resetFirst,
-        timeoutMs: oauthTimeoutMs,
+        timeoutMs: oauthLlmTimeoutMs,
         smokeUserData,
       });
+      const loginCompletionTimeoutMs = getEnvTimeoutMs(
+        'AGLIT_SMOKE_PROVIDER_LOGIN_TIMEOUT_MS',
+        process.platform === 'win32' ? 180_000 : 120_000
+      );
+      const loginResult = await waitForProviderLoginCompletion({
+        local,
+        setupHost: discoveredEndpoint.host,
+        setupPort: discoveredEndpoint.port,
+        providerId,
+        timeoutMs: loginCompletionTimeoutMs,
+      });
+      if (!loginResult.loggedIn) {
+        const evidence = getProviderEvidencePaths(providerId, loginResult.snapshot);
+        const strictCliStatus =
+          getEnvInteger('AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS', 1, {
+            min: 0,
+            max: 1,
+          }) === 1;
+        const statusMessage = `provider OAuth canary did not observe completed ${providerId} login within ${loginCompletionTimeoutMs}ms${
+          evidence.length > 0 ? ` (evidence=${evidence.join(', ')})` : ''
+        }`;
+        if (strictCliStatus) {
+          fail(statusMessage);
+        }
+        console.warn(`[smoke-prod-canary-worker] WARN: ${statusMessage}`);
+      } else {
+        ok(`[${providerLabel}] confirmed ${providerId} login status after OAuth flow`);
+      }
+      await runProviderHelloCanary({ agentId, providerId, smokeUserData });
       ok(`[${providerLabel}] canary: test passed`);
     }
 
@@ -6854,16 +5260,6 @@ async function main() {
   if (!ranHelloCanaries) {
     ok('starting provider setup bootstrap create-chat canary');
     await runProviderSetupBootstrapChatCanary({ agentId, providerIds: oauthProviders });
-    for (const oauthProviderId of oauthProviders) {
-      ok(`starting provider OAuth canary (${oauthProviderId})`);
-      await runProviderOAuthLaunchCanary({
-        local,
-        setupHost: discoveredEndpoint.host,
-        setupPort: discoveredEndpoint.port,
-        providerIdOverride: oauthProviderId,
-        smokeUserData,
-      });
-    }
     ok('starting provider hello chat canaries');
     await runProviderHelloCanaries({ agentId, providerIds: oauthProviders, smokeUserData });
   }

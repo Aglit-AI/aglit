@@ -1983,6 +1983,7 @@ components:
       oneOf:
         - $ref: '#/components/schemas/TimeBasedTrigger'
         - $ref: '#/components/schemas/WebhookTrigger'
+        - $ref: '#/components/schemas/ScenarioTrigger'
 
     TimeBasedTrigger:
       type: object
@@ -2021,6 +2022,22 @@ components:
         eventType:
           type: string
 
+    ScenarioTrigger:
+      type: object
+      additionalProperties: false
+      required: [type, scenarioId]
+      properties:
+        type:
+          type: string
+          enum: [scenario]
+        scenarioId:
+          type: string
+          description: Stable scenario identifier mapped onto a task-backed automation.
+        initialInput:
+          type: object
+          additionalProperties: true
+          description: Optional default input payload injected when the scenario is launched.
+
     TaskSequenceGraph:
       type: object
       additionalProperties: false
@@ -2028,6 +2045,8 @@ components:
       properties:
         tool:
           $ref: '#/components/schemas/ToolActionNode'
+          description: >
+            Single task entry point (create chat, lambda inline, or lambda entry path).
 
     TaskActionNodeBase:
       type: object
@@ -2062,6 +2081,10 @@ components:
                 arguments:
                   type: object
                   additionalProperties: true
+                  description: >
+                    Entry-point arguments. For lambda entry points, author automation logic with
+                    the Aglit SDK helper (`aglit.executeTool(...)`) and propagate
+                    `workflow.sessionId` (`AGLIT_WORKFLOW_CONTEXT.sessionId`) for auditing.
                 resultKey:
                   type: string
                 injectWorkflowContext:

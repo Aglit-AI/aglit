@@ -189,6 +189,52 @@ function readLatestStartupProfilePid(userDataPath) {
   return null;
 }
 
+function parsePortOrNull(value) {
+  const parsed = Number.parseInt(String(value || '').trim(), 10);
+  if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 65535) {
+    return null;
+  }
+  return parsed;
+}
+
+function resolvePortValue(primaryValue, fallbackValue) {
+  const primaryPort = parsePortOrNull(primaryValue);
+  if (primaryPort) {
+    return String(primaryPort);
+  }
+  const fallbackPort = parsePortOrNull(fallbackValue);
+  if (fallbackPort) {
+    return String(fallbackPort);
+  }
+  return '';
+}
+
+function resolveSmokePorts() {
+  // Keep canary ports isolated from local dev/prod defaults so we can run all variants together.
+  const defaultBase = parsePortOrNull(process.env.AGLIT_SMOKE_PORT_BASE) || 59317;
+  const serverPort = resolvePortValue(
+    process.env.AGLIT_SMOKE_SERVER_PORT || process.env.SERVER_PORT,
+    String(defaultBase)
+  );
+  const remoteAccessPort = resolvePortValue(
+    process.env.AGLIT_SMOKE_REMOTE_ACCESS_SERVER_PORT || process.env.REMOTE_ACCESS_SERVER_PORT,
+    String(defaultBase + 1)
+  );
+  const remoteChatPort = resolvePortValue(
+    process.env.AGLIT_SMOKE_REMOTE_CHAT_PORT || process.env.REMOTE_CHAT_PORT,
+    String(defaultBase + 2)
+  );
+  const remoteWebhookPort = resolvePortValue(
+    process.env.AGLIT_SMOKE_REMOTE_WEBHOOK_PORT || process.env.REMOTE_WEBHOOK_PORT,
+    String(defaultBase + 3)
+  );
+  const bridgePort = resolvePortValue(
+    process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT || process.env.ELECTRON_BRIDGE_PORT,
+    String(defaultBase + 4)
+  );
+  return { serverPort, remoteAccessPort, remoteChatPort, remoteWebhookPort, bridgePort };
+}
+
 async function stopExistingCanaryProcessForUserData(userDataPath) {
   const pid = readLatestStartupProfilePid(userDataPath);
   if (!pid || !processExists(pid)) {
@@ -227,25 +273,52 @@ async function stopExistingCanaryProcessForUserData(userDataPath) {
 }
 
 async function main() {
-  const overrideUserData = (process.env.AGLIT_SMOKE_USER_DATA_PATH || '').trim();
-  const prodUserData = overrideUserData
-    ? path.resolve(overrideUserData)
+  const controllerUserDataOverride = (
+    process.env.AGLIT_SMOKE_CONTROLLER_USER_DATA_PATH ||
+    process.env.AGLIT_SMOKE_USER_DATA_PATH ||
+    ''
+  ).trim();
+  const controllerUserData = controllerUserDataOverride
+    ? path.resolve(controllerUserDataOverride)
     : getDefaultProdUserDataPath();
-
-  if (!fileExists(prodUserData)) {
-    fail(`prod userData not found at ${prodUserData} — set AGLIT_SMOKE_USER_DATA_PATH to override`);
+  if (!fileExists(controllerUserData)) {
+    fail(
+      `controller userData not found at ${controllerUserData} — set AGLIT_SMOKE_CONTROLLER_USER_DATA_PATH to override`
+    );
   }
 
-  const ipcConfigPath = path.join(prodUserData, 'ipc', 'sdk-ipc.json');
-  const bridgePort = (
-    process.env.AGLIT_SMOKE_ELECTRON_BRIDGE_PORT ||
-    process.env.ELECTRON_BRIDGE_PORT ||
-    '49221'
-  ).trim();
-  const smokeCanaryUserData = isSmokeCanaryUserDataPath(prodUserData);
+  const targetUserDataOverride = (process.env.AGLIT_SMOKE_TARGET_USER_DATA_PATH || '').trim();
+  const dedicatedTargetMode = targetUserDataOverride.length > 0;
+  const targetUserData = dedicatedTargetMode
+    ? path.resolve(targetUserDataOverride)
+    : controllerUserData;
+  const targetAppExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
+  const targetPorts = resolveSmokePorts();
+  const controllerBridgePort = resolvePortValue(
+    process.env.AGLIT_SMOKE_CONTROLLER_BRIDGE_PORT || process.env.ELECTRON_BRIDGE_PORT,
+    dedicatedTargetMode ? '49121' : targetPorts.bridgePort || '59321'
+  );
+
+  if (dedicatedTargetMode) {
+    try {
+      fs.mkdirSync(targetUserData, { recursive: true });
+    } catch (error) {
+      fail(
+        `failed to prepare target canary userData path ${targetUserData}: ${
+          error && error.message ? error.message : String(error)
+        }`
+      );
+    }
+  }
+
+  const ipcDirPath = path.join(controllerUserData, 'ipc');
+  const ipcConfigPath = path.join(ipcDirPath, 'sdk-ipc.json');
+  const controllerIsSmokeUserData = isSmokeCanaryUserDataPath(controllerUserData);
+  const targetIsSmokeUserData = isSmokeCanaryUserDataPath(targetUserData);
   const keepLaunchedCanaryOnExit =
     (process.env.AGLIT_SMOKE_KEEP_LAUNCHED_CANARY || '0').trim() === '1';
-  let launchedApp = null;
+  let launchedTargetApp = null;
+  let targetAppPid = parsePortOrNull(process.env.AGLIT_SMOKE_TARGET_APP_PID || '');
   let registeredLaunchedAppCleanup = false;
   const registerLaunchedAppCleanup = () => {
     if (registeredLaunchedAppCleanup) {
@@ -253,62 +326,143 @@ async function main() {
     }
     registeredLaunchedAppCleanup = true;
     process.once('exit', () => {
-      stopLaunchedApp(launchedApp);
+      stopLaunchedApp(launchedTargetApp);
     });
   };
-  if (!fileExists(ipcConfigPath)) {
-    const appExecPath = (process.env.AGLIT_SMOKE_APP_EXEC_PATH || '').trim();
-    if (!appExecPath || !fileExists(appExecPath)) {
+
+  let ipcConfigExists = fileExists(ipcConfigPath);
+  if (ipcConfigExists && controllerIsSmokeUserData) {
+    const existingPid = readLatestStartupProfilePid(controllerUserData);
+    if (!existingPid || !processExists(existingPid)) {
+      try {
+        fs.rmSync(ipcDirPath, { recursive: true, force: true });
+      } catch {}
+      ipcConfigExists = false;
+      ok(`removed stale controller IPC config: ${ipcConfigPath}`);
+    }
+  }
+
+  if (!ipcConfigExists) {
+    if (dedicatedTargetMode) {
+      fail(
+        `controller IPC config not found at ${ipcConfigPath}. ` +
+          'Run/open the prod controller app first.'
+      );
+    }
+    if (!targetAppExecPath || !fileExists(targetAppExecPath)) {
       fail(`IPC config not found at ${ipcConfigPath} — is the prod app running?`);
     }
-    if (!smokeCanaryUserData) {
+    if (!controllerIsSmokeUserData) {
       fail(
-        `refusing to auto-launch canary app for non-smoke userData: ${prodUserData}. ` +
+        `refusing to auto-launch controller app for non-smoke userData: ${controllerUserData}. ` +
           'Use a dedicated smoke canary userData path.'
       );
     }
 
     const launchTimeoutMs = Math.max(
       10_000,
-      Number.parseInt((process.env.AGLIT_SMOKE_APP_LAUNCH_TIMEOUT_MS || '120000').trim(), 10) ||
-        120_000
+      Number.parseInt((process.env.AGLIT_SMOKE_APP_LAUNCH_TIMEOUT_MS || '240000').trim(), 10) ||
+        240_000
     );
-    await stopExistingCanaryProcessForUserData(prodUserData);
-    ok(`IPC config missing; launching packaged app: ${appExecPath}`);
-    launchedApp = spawn(appExecPath, [], {
+    await stopExistingCanaryProcessForUserData(controllerUserData);
+    ok(
+      `IPC config missing; launching packaged app: ${targetAppExecPath} ` +
+        `(ports server=${targetPorts.serverPort}, bridge=${targetPorts.bridgePort})`
+    );
+    launchedTargetApp = spawn(targetAppExecPath, [], {
       env: {
         ...process.env,
-        AGLIT_USER_DATA_PATH: prodUserData,
+        AGLIT_USER_DATA_PATH: controllerUserData,
         AGLIT_RUNTIME_CHANNEL: (process.env.AGLIT_RUNTIME_CHANNEL || 'canary').trim(),
         AGLIT_UPDATE_CHANNEL: (process.env.AGLIT_UPDATE_CHANNEL || 'canary').trim(),
         AGLIT_DISABLE_STARTUP_PORT_CLEANUP: (
           process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP || '1'
         ).trim(),
-        SERVER_PORT: (process.env.SERVER_PORT || '49217').trim(),
-        REMOTE_ACCESS_SERVER_PORT: (process.env.REMOTE_ACCESS_SERVER_PORT || '49218').trim(),
-        REMOTE_CHAT_PORT: (process.env.REMOTE_CHAT_PORT || '49219').trim(),
-        REMOTE_WEBHOOK_PORT: (process.env.REMOTE_WEBHOOK_PORT || '49220').trim(),
-        ELECTRON_BRIDGE_PORT: bridgePort,
-        AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: bridgePort,
+        SERVER_PORT: targetPorts.serverPort,
+        REMOTE_ACCESS_SERVER_PORT: targetPorts.remoteAccessPort,
+        REMOTE_CHAT_PORT: targetPorts.remoteChatPort,
+        REMOTE_WEBHOOK_PORT: targetPorts.remoteWebhookPort,
+        ELECTRON_BRIDGE_PORT: targetPorts.bridgePort,
+        AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: targetPorts.bridgePort,
         // Canary validation should not force-close an already-open prod app instance.
         AGLIT_ALLOW_MULTIPLE_INSTANCES: (process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES || '1').trim(),
       },
       detached: process.platform !== 'win32',
       stdio: 'ignore',
     });
-    launchedApp.unref();
-    if (smokeCanaryUserData && !keepLaunchedCanaryOnExit) {
+    launchedTargetApp.unref();
+    if (controllerIsSmokeUserData && !keepLaunchedCanaryOnExit) {
       registerLaunchedAppCleanup();
     }
 
     const ready = await waitForFile(ipcConfigPath, launchTimeoutMs);
     if (!ready) {
       fail(
-        `IPC config not found at ${ipcConfigPath} after launching ${appExecPath} (timeout ${launchTimeoutMs}ms)`
+        `IPC config not found at ${ipcConfigPath} after launching ${targetAppExecPath} (timeout ${launchTimeoutMs}ms)`
       );
     }
   }
-  ok(`found running prod app IPC config: ${ipcConfigPath}`);
+  ok(`found running controller app IPC config: ${ipcConfigPath}`);
+
+  if (dedicatedTargetMode) {
+    if (!targetAppExecPath || !fileExists(targetAppExecPath)) {
+      fail(
+        'AGLIT_SMOKE_TARGET_USER_DATA_PATH is set but AGLIT_SMOKE_APP_EXEC_PATH is missing/invalid'
+      );
+    }
+
+    const launchTimeoutMs = Math.max(
+      10_000,
+      Number.parseInt((process.env.AGLIT_SMOKE_APP_LAUNCH_TIMEOUT_MS || '240000').trim(), 10) ||
+        240_000
+    );
+    await stopExistingCanaryProcessForUserData(targetUserData);
+    ok(
+      `launching target canary app: ${targetAppExecPath} ` +
+        `(ports server=${targetPorts.serverPort}, bridge=${targetPorts.bridgePort})`
+    );
+    launchedTargetApp = spawn(targetAppExecPath, [], {
+      env: {
+        ...process.env,
+        AGLIT_USER_DATA_PATH: targetUserData,
+        AGLIT_RUNTIME_CHANNEL: (process.env.AGLIT_RUNTIME_CHANNEL || 'canary').trim(),
+        AGLIT_UPDATE_CHANNEL: (process.env.AGLIT_UPDATE_CHANNEL || 'canary').trim(),
+        AGLIT_DISABLE_STARTUP_PORT_CLEANUP: (
+          process.env.AGLIT_DISABLE_STARTUP_PORT_CLEANUP || '1'
+        ).trim(),
+        SERVER_PORT: targetPorts.serverPort,
+        REMOTE_ACCESS_SERVER_PORT: targetPorts.remoteAccessPort,
+        REMOTE_CHAT_PORT: targetPorts.remoteChatPort,
+        REMOTE_WEBHOOK_PORT: targetPorts.remoteWebhookPort,
+        ELECTRON_BRIDGE_PORT: targetPorts.bridgePort,
+        AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: targetPorts.bridgePort,
+        AGLIT_ALLOW_MULTIPLE_INSTANCES: (process.env.AGLIT_ALLOW_MULTIPLE_INSTANCES || '1').trim(),
+      },
+      detached: process.platform !== 'win32',
+      stdio: 'ignore',
+    });
+    launchedTargetApp.unref();
+    targetAppPid = Number(launchedTargetApp.pid || 0) || targetAppPid;
+    if (targetIsSmokeUserData && !keepLaunchedCanaryOnExit) {
+      registerLaunchedAppCleanup();
+    }
+    const targetIpcConfigPath = path.join(targetUserData, 'ipc', 'sdk-ipc.json');
+    const targetReady = await waitForFile(targetIpcConfigPath, launchTimeoutMs);
+    if (!targetReady) {
+      fail(
+        `target canary IPC not found at ${targetIpcConfigPath} after launch (timeout ${launchTimeoutMs}ms)`
+      );
+    }
+    const startupPid = readLatestStartupProfilePid(targetUserData);
+    if (!targetAppPid && startupPid) {
+      targetAppPid = startupPid;
+    }
+    if (targetAppPid) {
+      ok(`target canary app pid resolved to ${targetAppPid}`);
+    } else {
+      ok('target canary app pid could not be resolved; worker will use fallback targeting');
+    }
+  }
 
   const workerPath = path.join(__dirname, 'smoke-prod-canary-worker.js');
   const workerTimeoutMs = Math.max(
@@ -320,13 +474,21 @@ async function main() {
     env: {
       ...process.env,
       AGLIT_SDK_IPC_CONFIG_PATH: ipcConfigPath,
-      AGLIT_SDK_IPC_DIR: path.join(prodUserData, 'ipc'),
-      AGLIT_USER_DATA_PATH: prodUserData,
-      AGLIT_SMOKE_USER_DATA_PATH: prodUserData,
+      AGLIT_SDK_IPC_DIR: path.join(controllerUserData, 'ipc'),
+      AGLIT_USER_DATA_PATH: controllerUserData,
+      AGLIT_SMOKE_USER_DATA_PATH: controllerUserData,
+      ...(dedicatedTargetMode ? { AGLIT_SMOKE_TARGET_USER_DATA_PATH: targetUserData } : {}),
+      ...(targetAppPid ? { AGLIT_SMOKE_TARGET_APP_PID: String(targetAppPid) } : {}),
       AGLIT_SDK_XPC_ONLY: '0',
       AGLIT_SDK_BYPASS_XPC: '1',
-      ELECTRON_BRIDGE_PORT: bridgePort,
-      AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: bridgePort,
+      SERVER_PORT: (
+        process.env.AGLIT_SMOKE_CONTROLLER_SERVER_PORT ||
+        process.env.SERVER_PORT ||
+        (dedicatedTargetMode ? '0' : targetPorts.serverPort) ||
+        '0'
+      ).trim(),
+      ELECTRON_BRIDGE_PORT: controllerBridgePort,
+      AGLIT_SMOKE_ELECTRON_BRIDGE_PORT: controllerBridgePort,
       // OAuth canary only — skip TTS/STT/custom/voice/security/browser checks
       AGLIT_SMOKE_OAUTH_CANARY_ONLY: '1',
       AGLIT_SMOKE_OAUTH_PROVIDERS: (
@@ -350,10 +512,14 @@ async function main() {
       AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E: (
         process.env.AGLIT_SMOKE_REQUIRE_PROVIDER_LOGIN_STATUS_AFTER_LLM_E2E || '1'
       ).trim(),
+      AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS: (
+        process.env.AGLIT_SMOKE_PROVIDER_OAUTH_LLM_TIMEOUT_MS || '600000'
+      ).trim(),
       // Server port is auto-discovered by the worker via startup-profile.jsonl
       AGLIT_SMOKE_SERVER_PORT: (
+        process.env.AGLIT_SMOKE_CONTROLLER_SERVER_PORT ||
         process.env.AGLIT_SMOKE_SERVER_PORT ||
-        process.env.SERVER_PORT ||
+        (dedicatedTargetMode ? '0' : targetPorts.serverPort) ||
         process.env.PORT ||
         '0'
       ).trim(),
@@ -371,8 +537,12 @@ async function main() {
   }
 
   // Only stop the launched canary app after a full PASS, and only for dedicated smoke paths.
-  if (smokeCanaryUserData && !keepLaunchedCanaryOnExit) {
-    await stopLaunchedAppAndWait(launchedApp);
+  if (
+    launchedTargetApp &&
+    !keepLaunchedCanaryOnExit &&
+    (targetIsSmokeUserData || dedicatedTargetMode)
+  ) {
+    await stopLaunchedAppAndWait(launchedTargetApp);
   }
   ok('PASS');
 }

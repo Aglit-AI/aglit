@@ -3,8 +3,8 @@ import { useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { isHiddenAgentId } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
-import type { ToolSummaryDef } from '@aglit-ai/types/generated/tool-schemas';
 import {
   AlertCircle,
   CalendarClock,
@@ -42,7 +42,7 @@ import {
   useCancelTask,
   useCreateTask,
   useDeleteTask,
-  useRecordTaskRun,
+  useRunTask,
   useTaskRuns,
   useTasks,
   useUpdateTask,
@@ -50,10 +50,10 @@ import {
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
-import { ToolBuilderService } from '../tools/tool-builder-service';
 
 interface TaskListItem extends BaseListItem {
   status: TaskStatus;
@@ -68,13 +68,13 @@ type TaskActionNode = components['schemas']['TaskActionNode'];
 type ToolActionNode = components['schemas']['ToolActionNode'];
 type ToolActionConfig = ToolActionNode['config'];
 type TaskSequenceGraph = components['schemas']['TaskSequenceGraph'];
-type BuiltinTool = ToolSummaryDef;
-
 interface DetailsFormState {
   name: string;
   description: string;
   status: TaskStatus;
   categories: string[];
+  openWindowedChat: boolean;
+  autoApproveTools: boolean;
 }
 
 interface TriggerFormState extends TimeBasedTrigger {}
@@ -109,7 +109,6 @@ interface TaskRunsTabProps {
   runs: TaskRun[];
   isLoading: boolean;
   onRefresh: () => void;
-  onRequestRun: () => void;
   onCancelRun: () => void;
   canCancel: boolean;
   isCancelling: boolean;
@@ -257,6 +256,42 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
             <option value="active">Active</option>
             <option value="paused">Paused</option>
           </select>
+        </div>
+
+        <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Chat behavior
+          </p>
+          <div className="mt-3 space-y-3">
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={form.openWindowedChat}
+                onChange={event => onChange({ openWindowedChat: event.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+              />
+              <span>
+                <span className="block text-sm text-slate-100">Open windowed chat</span>
+                <span className="block text-xs text-slate-400">
+                  Keep this on to open the task run in a chat window.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3">
+              <input
+                type="checkbox"
+                checked={form.autoApproveTools}
+                onChange={event => onChange({ autoApproveTools: event.target.checked })}
+                className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
+              />
+              <span>
+                <span className="block text-sm text-slate-100">Auto-approve tools</span>
+                <span className="block text-xs text-slate-400">
+                  Off by default. Turn on only when you want unattended execution.
+                </span>
+              </span>
+            </label>
+          </div>
         </div>
       </DetailSectionCard>
     </div>
@@ -789,23 +824,40 @@ export default async function handler({ args, tools }) {
   );
 };
 
-type ActionToolOption = {
+type LambdaExecutionMode = 'inline' | 'entryPath';
+type TaskEntryPointMode = 'createChat' | 'lambdaInline' | 'lambdaEntryPath';
+
+type LambdaEnvEntry = {
   id: string;
-  displayName: string;
-  description: string;
-  inputSchema?: Record<string, any> | null;
-  isCustom?: boolean;
+  key: string;
+  value: string;
 };
 
-const DEFAULT_TASK_TOOL_ID = 'p1_chat';
+type LambdaTaskConfig = {
+  mode: LambdaExecutionMode;
+  inlineCode: string;
+  entryPath: string;
+  env: Record<string, string>;
+};
+
+type ChatTaskConfig = {
+  agentId: string;
+  message: string;
+};
+
+type TaskEntryPointConfig = {
+  mode: TaskEntryPointMode;
+  chat: ChatTaskConfig;
+  lambda: LambdaTaskConfig;
+};
+
+const CHAT_TASK_TOOL_ID = 'p1_chat';
+const LAMBDA_RUNTIME_TOOL_ID = 'p1_system';
+const LAMBDA_TASK_METADATA_KEY = 'lambdaTask';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
-
-type TaskExecutionMetadata = {
-  openWindowedChat: boolean;
-  autoApproveTools: boolean;
-};
-
-const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
+const DEFAULT_CHAT_AGENT_ID = 'root-agent';
+const DEFAULT_CHAT_MESSAGE = 'Describe the task that should be performed.';
+const DEFAULT_TASK_EXECUTION_CONFIG = {
   openWindowedChat: true,
   autoApproveTools: false,
 };
@@ -813,538 +865,667 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value);
 
-const getTaskExecutionMetadata = (node?: ToolActionNode | null): TaskExecutionMetadata => {
-  if (!node) {
-    return { ...DEFAULT_TASK_EXECUTION_METADATA };
+const toTaskExecutionConfig = (
+  value: unknown
+): { openWindowedChat: boolean; autoApproveTools: boolean } => {
+  if (!isRecord(value)) {
+    return { ...DEFAULT_TASK_EXECUTION_CONFIG };
   }
-
-  const metadata = isRecord(node.config?.metadata) ? node.config.metadata : {};
-  const raw = metadata[TASK_EXECUTION_METADATA_KEY];
-  if (!isRecord(raw)) {
-    return { ...DEFAULT_TASK_EXECUTION_METADATA };
-  }
-
   return {
     openWindowedChat:
-      typeof raw['openWindowedChat'] === 'boolean'
-        ? raw['openWindowedChat']
-        : DEFAULT_TASK_EXECUTION_METADATA.openWindowedChat,
+      typeof value.openWindowedChat === 'boolean'
+        ? value.openWindowedChat
+        : DEFAULT_TASK_EXECUTION_CONFIG.openWindowedChat,
     autoApproveTools:
-      typeof raw['autoApproveTools'] === 'boolean'
-        ? raw['autoApproveTools']
-        : DEFAULT_TASK_EXECUTION_METADATA.autoApproveTools,
+      typeof value.autoApproveTools === 'boolean'
+        ? value.autoApproveTools
+        : DEFAULT_TASK_EXECUTION_CONFIG.autoApproveTools,
   };
 };
 
-const withTaskExecutionMetadata = (
-  node: ToolActionNode,
-  taskExecution: TaskExecutionMetadata
-): ToolActionNode => {
-  const metadata = isRecord(node.config?.metadata) ? node.config.metadata : {};
+const getTaskExecutionConfigFromNode = (node?: ToolActionNode | null) => {
+  const metadata = isRecord(node?.config?.metadata) ? node.config.metadata : {};
+  return toTaskExecutionConfig(metadata[TASK_EXECUTION_METADATA_KEY]);
+};
+
+const applyTaskExecutionConfigToWorkflow = (
+  workflow: WorkflowFormState,
+  config: { openWindowedChat: boolean; autoApproveTools: boolean }
+): WorkflowFormState => {
+  if (!workflow?.tool) {
+    return workflow;
+  }
+  const tool = workflow.tool as ToolActionNode;
+  const current = getTaskExecutionConfigFromNode(tool);
+  if (
+    current.openWindowedChat === config.openWindowedChat &&
+    current.autoApproveTools === config.autoApproveTools
+  ) {
+    return workflow;
+  }
+  const metadata = isRecord(tool.config?.metadata) ? tool.config.metadata : {};
   return {
-    ...node,
+    ...workflow,
+    tool: {
+      ...tool,
+      config: {
+        ...tool.config,
+        metadata: {
+          ...metadata,
+          [TASK_EXECUTION_METADATA_KEY]: {
+            openWindowedChat: config.openWindowedChat,
+            autoApproveTools: config.autoApproveTools,
+          },
+        },
+      },
+    },
+  };
+};
+
+const DEFAULT_INLINE_LAMBDA_CODE = `// Params: { env, workflow }
+// Example: open example.com in the background and return useful run metadata.
+const navigationResult = await aglit.executeTool('p1_browser', {
+  action: 'navigate',
+  browserType: 'chrome',
+  url: 'https://example.com',
+  openInBackground: true,
+  background: true,
+  active: false,
+});
+
+return {
+  ok: true,
+  taskId: workflow?.taskId ?? null,
+  sessionId: workflow?.sessionId ?? null,
+  usedEnvKeys: Object.keys(env || {}),
+  navigationResult,
+};`;
+
+const normalizeEnvObject = (value: unknown): Record<string, string> => {
+  if (!isRecord(value)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .map(([key, rawValue]) => [
+        key.trim(),
+        typeof rawValue === 'string' ? rawValue : String(rawValue),
+      ])
+      .filter(([key]) => key.length > 0)
+  );
+};
+
+const envObjectToEntries = (env: Record<string, string>): LambdaEnvEntry[] => {
+  const entries = Object.entries(env).map(([key, value]) => ({
+    id: `env-${key}-${Math.random().toString(36).slice(2, 8)}`,
+    key,
+    value,
+  }));
+  return entries.length > 0 ? entries : [{ id: `env-${Date.now()}`, key: '', value: '' }];
+};
+
+const envEntriesToObject = (entries: LambdaEnvEntry[]): Record<string, string> =>
+  Object.fromEntries(
+    entries.map(entry => [entry.key.trim(), entry.value] as const).filter(([key]) => key.length > 0)
+  );
+
+const indentCode = (code: string, spaces: number): string => {
+  const pad = ' '.repeat(spaces);
+  return code
+    .split('\n')
+    .map(line => `${pad}${line}`)
+    .join('\n');
+};
+
+const buildLambdaRuntimeCode = (config: LambdaTaskConfig): string => {
+  const envJson = JSON.stringify(config.env, null, 2);
+  const aglitHelper = `{
+  executeTool: async (toolName, args = {}, meta = {}) => {
+    if (!window?.electronAPI?.invoke) {
+      throw new Error('Aglit desktop API bridge is unavailable.');
+    }
+    const agentId =
+      typeof meta.agentId === 'string' && meta.agentId.trim().length > 0
+        ? meta.agentId.trim()
+        : 'root-agent';
+    const workflowSessionId = (() => {
+      try {
+        const raw =
+          (typeof process !== 'undefined' && process?.env?.AGLIT_WORKFLOW_CONTEXT) || '{}';
+        const parsed = JSON.parse(raw);
+        return typeof parsed?.sessionId === 'string' && parsed.sessionId.trim().length > 0
+          ? parsed.sessionId.trim()
+          : null;
+      } catch {
+        return null;
+      }
+    })();
+    const sessionId =
+      typeof meta.sessionId === 'string' && meta.sessionId.trim().length > 0
+        ? meta.sessionId.trim()
+        : workflowSessionId || 'hidden';
+    const requestId = 'lambda:' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    const request = {
+      jsonrpc: '2.0',
+      id: requestId,
+      params: {
+        name: toolName,
+        arguments: {
+          ...(args || {}),
+          x_aglit_ai_tool_reason:
+            (typeof meta.reason === 'string' && meta.reason) || 'Task lambda execution',
+          __userInitiated: true,
+        },
+      },
+      context: {
+        sessionId,
+        agentId,
+        userHidden: true,
+      },
+      _meta: {
+        sessionId,
+        conversationSessionId: sessionId,
+        stream: false,
+        source: 'user',
+        hiddenFromConversation: true,
+      },
+    };
+    const response = await window.electronAPI.invoke('api', {
+      method: 'POST',
+      path: '/agents/' + agentId + '/tools/execute',
+      body: request,
+    });
+    if (response?.error) {
+      throw new Error(response.error.message || 'Tool execution failed');
+    }
+    const result = response?.result;
+    return result?._meta?.result ?? result?._meta ?? result;
+  },
+}`;
+  const workflowContext = `(() => {
+  try {
+    return JSON.parse((typeof process !== 'undefined' && process?.env?.AGLIT_WORKFLOW_CONTEXT) || '{}');
+  } catch {
+    return {};
+  }
+})()`;
+
+  if (config.mode === 'entryPath') {
+    const entryPath = config.entryPath.trim();
+    return `const env = ${envJson};
+  const aglit = ${aglitHelper};
+  const workflow = ${workflowContext};
+  const rawEntry = ${JSON.stringify(entryPath)};
+  const toFileSpecifier = (value) => {
+    if (!value) return '';
+    if (value.startsWith('file://')) return value;
+    if (/^[a-zA-Z]:[\\\\/]/.test(value)) return 'file:///' + value.replace(/\\\\/g, '/');
+    if (value.startsWith('/')) return 'file://' + value;
+    return value;
+  };
+  return (async () => {
+    if (!rawEntry) {
+      throw new Error('Entry path is required.');
+    }
+    const moduleUrl = toFileSpecifier(rawEntry);
+    const loaded = await import(moduleUrl);
+    const handler = loaded?.default ?? loaded?.handler ?? loaded?.main;
+    if (typeof handler !== 'function') {
+      throw new Error('Entry module must export default/handler/main function.');
+    }
+    return await handler({ env, workflow, aglit });
+  })();
+`;
+  }
+
+  const inlineCode =
+    config.inlineCode.trim().length > 0 ? config.inlineCode : DEFAULT_INLINE_LAMBDA_CODE;
+  return `const env = ${envJson};
+  const aglit = ${aglitHelper};
+  const workflow = ${workflowContext};
+  return (async () => {
+    const lambda = async ({ env, workflow, aglit }) => {
+${indentCode(inlineCode, 6)}
+    };
+    return await lambda({ env, workflow, aglit });
+  })();
+`;
+};
+
+const parseChatConfig = (node?: ToolActionNode | null): ChatTaskConfig => {
+  const args = isRecord(node?.config?.arguments) ? node.config.arguments : {};
+  const agentId =
+    typeof args.agent_id === 'string' && args.agent_id.trim().length > 0
+      ? args.agent_id.trim()
+      : typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : DEFAULT_CHAT_AGENT_ID;
+  const message =
+    typeof args.message === 'string' && args.message.trim().length > 0
+      ? args.message
+      : DEFAULT_CHAT_MESSAGE;
+  return { agentId, message };
+};
+
+const parseLambdaConfig = (node?: ToolActionNode | null): LambdaTaskConfig => {
+  const metadata = isRecord(node?.config?.metadata) ? node?.config?.metadata : null;
+  const persisted = metadata?.[LAMBDA_TASK_METADATA_KEY];
+  if (isRecord(persisted)) {
+    const mode = persisted.mode === 'entryPath' ? 'entryPath' : 'inline';
+    const inlineCode =
+      typeof persisted.inlineCode === 'string' && persisted.inlineCode.trim().length > 0
+        ? persisted.inlineCode
+        : DEFAULT_INLINE_LAMBDA_CODE;
+    const entryPath = typeof persisted.entryPath === 'string' ? persisted.entryPath : '';
+    const env = normalizeEnvObject(persisted.env);
+    return { mode, inlineCode, entryPath, env };
+  }
+
+  const args = isRecord(node?.config?.arguments) ? node?.config?.arguments : {};
+  const inlineCode =
+    typeof args.code === 'string' && args.code.trim().length > 0
+      ? args.code
+      : DEFAULT_INLINE_LAMBDA_CODE;
+
+  return {
+    mode: 'inline',
+    inlineCode,
+    entryPath: '',
+    env: {},
+  };
+};
+
+const parseTaskEntryPointConfig = (node?: ToolActionNode | null): TaskEntryPointConfig => {
+  const args = isRecord(node?.config?.arguments) ? node.config.arguments : {};
+  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+  const isCreateChat = node?.config?.toolId === CHAT_TASK_TOOL_ID && action === 'send_message';
+  const isLambda = node?.config?.toolId === LAMBDA_RUNTIME_TOOL_ID && action === 'execute_app_js';
+  const lambda = parseLambdaConfig(node);
+
+  if (isCreateChat) {
+    return {
+      mode: 'createChat',
+      chat: parseChatConfig(node),
+      lambda,
+    };
+  }
+
+  if (isLambda) {
+    return {
+      mode: lambda.mode === 'entryPath' ? 'lambdaEntryPath' : 'lambdaInline',
+      chat: parseChatConfig(null),
+      lambda,
+    };
+  }
+
+  return {
+    mode: 'createChat',
+    chat: parseChatConfig(node),
+    lambda: parseLambdaConfig(null),
+  };
+};
+
+const buildChatToolNode = (
+  config: ChatTaskConfig,
+  currentNode?: ToolActionNode | null
+): ToolActionNode => {
+  const metadata = isRecord(currentNode?.config?.metadata) ? currentNode?.config?.metadata : {};
+  return {
+    id: currentNode?.id ?? generateNodeId('call-tool'),
+    type: 'call-tool',
+    label: currentNode?.label ?? 'Create chat',
+    description: currentNode?.description ?? 'Send a message to an agent.',
     config: {
-      ...node.config,
+      toolId: CHAT_TASK_TOOL_ID,
+      arguments: {
+        action: 'send_message',
+        agent_id: config.agentId.trim() || DEFAULT_CHAT_AGENT_ID,
+        message: config.message,
+      },
+      metadata,
+    } as ToolActionConfig,
+  };
+};
+
+const buildLambdaToolNode = (
+  config: LambdaTaskConfig,
+  currentNode?: ToolActionNode | null
+): ToolActionNode => {
+  const metadata = isRecord(currentNode?.config?.metadata) ? currentNode?.config?.metadata : {};
+  return {
+    id: currentNode?.id ?? generateNodeId('call-tool'),
+    type: 'call-tool',
+    label: currentNode?.label ?? 'Run lambda',
+    description: currentNode?.description ?? 'Execute inline code or a module entry path.',
+    config: {
+      toolId: LAMBDA_RUNTIME_TOOL_ID,
+      arguments: {
+        action: 'execute_app_js',
+        code: buildLambdaRuntimeCode(config),
+        timeout: 30000,
+      },
       metadata: {
         ...metadata,
-        [TASK_EXECUTION_METADATA_KEY]: taskExecution,
+        [LAMBDA_TASK_METADATA_KEY]: config,
       },
     } as ToolActionConfig,
   };
 };
 
-const buildDefaultToolArgs = (toolId: string, schema?: Record<string, any> | null) => {
-  if (toolId === 'p1_chat') {
-    return {
-      action: 'send_message',
-      agent_id: 'root-agent',
-      message: 'Webhook event {{results.webhook.eventType}}: {{results.webhook.payload.message}}',
-    };
+const buildTaskEntryPointNode = (
+  config: TaskEntryPointConfig,
+  currentNode?: ToolActionNode | null
+): ToolActionNode => {
+  if (config.mode === 'createChat') {
+    return buildChatToolNode(config.chat, currentNode);
   }
 
-  const defaults: Record<string, any> = {};
-  const properties = schema?.properties ?? {};
-  Object.entries(properties).forEach(([key, value]) => {
-    const prop = value as Record<string, any>;
-    if (prop.default !== undefined) {
-      defaults[key] = prop.default;
-      return;
-    }
-    if (prop.type === 'string') {
-      if (key.toLowerCase().includes('url')) {
-        defaults[key] = '{{results.webhook.payload.url}}';
-      } else if (key.toLowerCase().includes('message')) {
-        defaults[key] = '{{results.webhook.payload.message}}';
-      } else {
-        defaults[key] = '';
-      }
-    } else if (prop.type === 'number') {
-      defaults[key] = 0;
-    } else if (prop.type === 'boolean') {
-      defaults[key] = false;
-    }
-  });
-  return defaults;
-};
-
-const flattenSchema = (
-  schema: any,
-  prefix = ''
-): Array<{ key: string; schema: any; required: boolean }> => {
-  if (!schema?.properties) return [];
-
-  const flattened: Array<{ key: string; schema: any; required: boolean }> = [];
-
-  Object.entries(schema.properties).forEach(([key, propSchema]: [string, any]) => {
-    const fullKey = prefix ? `${prefix}.${key}` : key;
-    const isRequired = schema.required?.includes(key) || false;
-
-    if (propSchema.type === 'object' && propSchema.properties) {
-      flattened.push(...flattenSchema(propSchema, fullKey));
-    } else {
-      flattened.push({ key: fullKey, schema: propSchema, required: isRequired });
-    }
-  });
-
-  return flattened;
-};
-
-const isValueProvidedForSchema = (value: unknown, schema?: any): boolean => {
-  if (value === null || value === undefined) {
-    return false;
-  }
-  if (typeof value === 'string') {
-    return value.trim().length > 0;
-  }
-  if (typeof value === 'number') {
-    return Number.isFinite(value);
-  }
-  if (typeof value === 'boolean') {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.length > 0;
-  }
-  if (typeof value === 'object') {
-    return Object.keys(value as Record<string, unknown>).length > 0;
-  }
-  if (schema?.type === 'boolean') {
-    return typeof value === 'boolean';
-  }
-  return true;
-};
-
-const actionMatchesVariant = (variant: any, action: unknown): boolean => {
-  const actionSchema = variant?.properties?.action;
-  if (!actionSchema || !action) {
-    return true;
-  }
-  const actionText = String(action);
-  if (typeof actionSchema.const === 'string') {
-    return actionSchema.const === actionText;
-  }
-  if (Array.isArray(actionSchema.enum)) {
-    return actionSchema.enum.includes(actionText);
-  }
-  return true;
-};
-
-const resolveActionSpecificSchema = (
-  schema: any,
-  args: Record<string, any>
-): { properties?: Record<string, any>; required?: string[] } | null => {
-  if (!schema || typeof schema !== 'object') {
-    return null;
-  }
-  const variants = Array.isArray(schema.oneOf) ? schema.oneOf : null;
-  if (!variants || variants.length === 0) {
-    return schema;
-  }
-
-  const actionValue = args.action;
-  const eligibleVariants = variants.filter((variant: any) =>
-    actionMatchesVariant(variant, actionValue)
+  return buildLambdaToolNode(
+    {
+      mode: config.mode === 'lambdaEntryPath' ? 'entryPath' : 'inline',
+      inlineCode: config.lambda.inlineCode,
+      entryPath: config.lambda.entryPath,
+      env: config.lambda.env,
+    },
+    currentNode
   );
-  const candidates = eligibleVariants.length > 0 ? eligibleVariants : variants;
-
-  let bestVariant: any = candidates[0];
-  let bestScore = Number.NEGATIVE_INFINITY;
-  for (const variant of candidates) {
-    const requiredKeys = Array.isArray(variant?.required) ? variant.required : [];
-    let satisfiedRequired = 0;
-    let missingRequired = 0;
-    for (const key of requiredKeys) {
-      const provided = isValueProvidedForSchema(args[key], variant?.properties?.[key]);
-      if (provided) {
-        satisfiedRequired += 1;
-      } else {
-        missingRequired += 1;
-      }
-    }
-    const optionalMatches = Object.keys(variant?.properties ?? {}).reduce((count, key) => {
-      if (requiredKeys.includes(key)) {
-        return count;
-      }
-      return isValueProvidedForSchema(args[key], variant?.properties?.[key]) ? count + 1 : count;
-    }, 0);
-    const score = satisfiedRequired * 10 + optionalMatches - missingRequired * 20;
-    if (score > bestScore) {
-      bestScore = score;
-      bestVariant = variant;
-    }
-  }
-
-  return bestVariant ?? schema;
-};
-
-const updateNestedValue = (value: Record<string, any>, path: string, nextValue: any) => {
-  const next = { ...value };
-  const segments = path.split('.');
-  let current: any = next;
-  for (let i = 0; i < segments.length - 1; i += 1) {
-    const key = segments[i];
-    if (!current[key] || typeof current[key] !== 'object') {
-      current[key] = {};
-    }
-    current = current[key];
-  }
-  current[segments[segments.length - 1]] = nextValue;
-  return next;
-};
-
-const readNestedValue = (value: Record<string, any>, path: string) => {
-  const segments = path.split('.');
-  let current: any = value;
-  for (const segment of segments) {
-    if (current == null) {
-      return '';
-    }
-    current = current[segment];
-  }
-  return current ?? '';
 };
 
 const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
-  const { t } = useTypedTranslation();
-  const toast = useToast();
-  const [tools, setTools] = useState<ActionToolOption[]>([]);
-  const [toolSearch, setToolSearch] = useState('');
-  const [toolsStatus, setToolsStatus] = useState<'idle' | 'loading' | 'error'>('idle');
-  const [showOptionalParams, setShowOptionalParams] = useState(false);
-
-  const loadTools = useCallback(async () => {
-    setToolsStatus('loading');
-    const result = await executeTool({
-      toolName: 'p1_tool',
-      args: { action: 'list' },
-      x_aglit_ai_tool_reason: 'UI: List tools for task actions',
-    });
-    if (!result.success || !result.data) {
-      setToolsStatus('error');
-      toast.error(result.error || t('taskManagement.failedToLoadTools'));
-      return;
-    }
-
-    const builtin = (result.data.tools ?? []).map((tool: BuiltinTool) => {
-      const listItem = ToolBuilderService.mapBuiltinTool(tool);
-      return {
-        id: listItem.id,
-        displayName: listItem.displayName || listItem.name || listItem.id,
-        description: listItem.shortDescription || listItem.description || 'Tool description',
-        inputSchema: (listItem.inputSchema as Record<string, any>) ?? null,
-        isCustom: listItem.isCustom,
-      } as ActionToolOption;
-    });
-    const custom = (result.data.customTools ?? []).map((entry: any) => {
-      const listItem = ToolBuilderService.mapCustomTool(entry);
-      return {
-        id: listItem.id,
-        displayName: listItem.displayName || listItem.name || listItem.id,
-        description: listItem.shortDescription || listItem.description || 'Custom tool',
-        inputSchema: (listItem.inputSchema as Record<string, any>) ?? null,
-        isCustom: true,
-      } as ActionToolOption;
-    });
-
-    const merged = [...custom, ...builtin].sort((a, b) =>
-      a.displayName.localeCompare(b.displayName)
-    );
-    setTools(merged);
-    setToolsStatus('idle');
-  }, [toast, t]);
-
-  useEffect(() => {
-    void loadTools();
-  }, [loadTools]);
-
   const toolNode = useMemo(() => workflow.tool as ToolActionNode | undefined, [workflow.tool]);
+  const agents = useAgentStore(state => state.agents);
+  const visibleAgents = useMemo(
+    () =>
+      agents
+        .filter(agent => !agent.hidden && !isHiddenAgentId(agent.id))
+        .sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)),
+    [agents]
+  );
+  const agentOptions = useMemo(
+    () =>
+      visibleAgents.length > 0
+        ? visibleAgents.map(agent => ({
+            id: agent.id,
+            label: agent.name || agent.id,
+          }))
+        : [
+            {
+              id: DEFAULT_CHAT_AGENT_ID,
+              label: 'Root Agent',
+            },
+          ],
+    [visibleAgents]
+  );
+  const entryPointConfig = useMemo(() => parseTaskEntryPointConfig(toolNode ?? null), [toolNode]);
+  const mode = entryPointConfig.mode;
+  const lambdaConfig = entryPointConfig.lambda;
+  const selectedAgentId =
+    agentOptions.find(agent => agent.id === entryPointConfig.chat.agentId)?.id ??
+    agentOptions[0]?.id ??
+    DEFAULT_CHAT_AGENT_ID;
+  const [envEntries, setEnvEntries] = useState<LambdaEnvEntry[]>(() =>
+    envObjectToEntries(lambdaConfig.env)
+  );
 
   useEffect(() => {
     if (toolNode) {
       return;
     }
-    const defaultTool = tools.find(tool => tool.id === DEFAULT_TASK_TOOL_ID) ?? null;
-    const args = buildDefaultToolArgs(DEFAULT_TASK_TOOL_ID, defaultTool?.inputSchema ?? null);
-    const nextNode = createDefaultToolNode(DEFAULT_TASK_TOOL_ID);
-    nextNode.config.arguments = args;
-    onChange({ tool: nextNode });
-  }, [toolNode, onChange, tools]);
-
-  const selectedToolId = toolNode?.config?.toolId ?? DEFAULT_TASK_TOOL_ID;
-  const selectedTool = tools.find(tool => tool.id === selectedToolId) ?? null;
-  const selectedArgs = (toolNode?.config?.arguments as Record<string, any>) ?? {};
-  const taskExecution = useMemo(() => getTaskExecutionMetadata(toolNode), [toolNode]);
-  const isChatToolSelected = selectedToolId === 'p1_chat';
-
-  const filteredTools = useMemo(() => {
-    const query = toolSearch.trim().toLowerCase();
-    if (!query) return tools;
-    return tools.filter(tool => tool.displayName.toLowerCase().includes(query));
-  }, [toolSearch, tools]);
+    onChange({
+      tool: buildTaskEntryPointNode(parseTaskEntryPointConfig(null), null),
+    });
+  }, [onChange, toolNode]);
 
   useEffect(() => {
-    setShowOptionalParams(false);
-  }, [selectedToolId]);
+    setEnvEntries(envObjectToEntries(lambdaConfig.env));
+  }, [lambdaConfig.env]);
 
-  const handleToolChange = (toolId: string) => {
-    const nextTool = tools.find(tool => tool.id === toolId) ?? null;
-    const nextArgs = buildDefaultToolArgs(toolId, nextTool?.inputSchema ?? null);
-    const nextExecution = getTaskExecutionMetadata(toolNode);
-    const nextNode: ToolActionNode = {
-      id: toolNode?.id ?? generateNodeId('call-tool'),
-      type: 'call-tool',
-      label: toolNode?.label ?? 'Run tool',
-      description: toolNode?.description ?? 'Invoke a tool when the task triggers.',
-      config: {
-        toolId,
-        arguments: nextArgs,
-      } as ToolActionConfig,
-    };
-    onChange({ tool: withTaskExecutionMetadata(nextNode, nextExecution) });
-  };
+  const applyEntryPointConfig = useCallback(
+    (nextConfig: TaskEntryPointConfig) => {
+      onChange({ tool: buildTaskEntryPointNode(nextConfig, toolNode ?? null) });
+    },
+    [onChange, toolNode]
+  );
 
-  const handleArgChange = (key: string, value: any) => {
-    if (!toolNode) return;
-    const nextArgs = updateNestedValue(selectedArgs, key, value);
-    const nextNode: ToolActionNode = {
-      ...toolNode,
-      config: {
-        ...toolNode.config,
-        arguments: nextArgs,
-      } as ToolActionConfig,
-    };
-    onChange({ tool: nextNode });
-  };
-
-  const handleTaskExecutionChange = (updates: Partial<TaskExecutionMetadata>) => {
-    if (!toolNode) return;
-    const nextNode = withTaskExecutionMetadata(toolNode, {
-      ...taskExecution,
-      ...updates,
+  const updateMode = (nextMode: TaskEntryPointMode) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      mode: nextMode,
+      lambda: {
+        ...entryPointConfig.lambda,
+        mode: nextMode === 'lambdaEntryPath' ? 'entryPath' : 'inline',
+      },
     });
-    onChange({ tool: nextNode });
   };
 
-  const inputSchema = selectedTool?.inputSchema ?? null;
-  const resolvedInputSchema = inputSchema
-    ? resolveActionSpecificSchema(inputSchema, selectedArgs)
-    : null;
-  const flattenedParams = resolvedInputSchema ? flattenSchema(resolvedInputSchema) : [];
-  const hasOptionalParams = flattenedParams.some(param => !param.required);
-  const visibleParams = showOptionalParams
-    ? flattenedParams
-    : flattenedParams.filter(param => param.required);
+  const updateChatAgentId = (agentId: string) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      chat: {
+        ...entryPointConfig.chat,
+        agentId,
+      },
+    });
+  };
+
+  useEffect(() => {
+    if (mode !== 'createChat') {
+      return;
+    }
+    if (entryPointConfig.chat.agentId === selectedAgentId) {
+      return;
+    }
+    updateChatAgentId(selectedAgentId);
+  }, [entryPointConfig.chat.agentId, mode, selectedAgentId, updateChatAgentId]);
+
+  const updateChatMessage = (message: string) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      chat: {
+        ...entryPointConfig.chat,
+        message,
+      },
+    });
+  };
+
+  const updateInlineCode = (inlineCode: string) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      lambda: {
+        ...entryPointConfig.lambda,
+        inlineCode,
+      },
+    });
+  };
+
+  const updateEntryPath = (entryPath: string) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      lambda: {
+        ...entryPointConfig.lambda,
+        entryPath,
+      },
+    });
+  };
+
+  const updateEnvEntries = (nextEntries: LambdaEnvEntry[]) => {
+    setEnvEntries(nextEntries);
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      lambda: {
+        ...entryPointConfig.lambda,
+        env: envEntriesToObject(nextEntries),
+      },
+    });
+  };
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Tool action"
-        description="Pick a tool to run when the task triggers, then fill in its arguments."
+        title="Task action"
+        description="Choose one entry point: create chat, inline lambda snippet, or script entry path."
       >
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-[1fr,2fr]">
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Search tools
-              </label>
-              <input
-                value={toolSearch}
-                onChange={event => setToolSearch(event.target.value)}
-                placeholder="Search tools..."
-                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Tool
-              </label>
-              <select
-                value={selectedToolId}
-                onChange={event => handleToolChange(event.target.value)}
-                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-              >
-                {toolsStatus === 'loading' ? (
-                  <option value={selectedToolId}>Loading tools...</option>
-                ) : (
-                  filteredTools.map(tool => (
-                    <option key={tool.id} value={tool.id}>
-                      {tool.displayName}
-                    </option>
-                  ))
-                )}
-              </select>
-              {selectedTool ? (
-                <p className="mt-2 text-xs text-slate-400">{selectedTool.description}</p>
-              ) : null}
-            </div>
-          </div>
-
+        <div className="space-y-5">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Tool inputs
+              Entry point
             </label>
-            <div className="mt-3 rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Task execution preferences
-              </p>
-              <p className="mt-1 text-xs text-slate-500">
-                Applies to <code>p1_chat</code> when <code>action=send_message</code>.
-              </p>
-              <div className="mt-3 space-y-3">
-                <label className="flex items-start justify-between gap-3 text-sm text-slate-200">
-                  <div>
-                    <p className="font-medium text-slate-100">Open windowed chat</p>
-                    <p className="text-xs text-slate-500">
-                      Open/focus the task chat session window when the task runs.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={taskExecution.openWindowedChat}
-                    onChange={event =>
-                      handleTaskExecutionChange({ openWindowedChat: event.target.checked })
-                    }
-                    disabled={!isChatToolSelected}
-                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-400 disabled:opacity-50"
-                  />
-                </label>
-                <label className="flex items-start justify-between gap-3 text-sm text-slate-200">
-                  <div>
-                    <p className="font-medium text-slate-100">Autopilot (auto-approve tools)</p>
-                    <p className="text-xs text-slate-500">
-                      When off, the task chat run requires approvals.
-                    </p>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={taskExecution.autoApproveTools}
-                    onChange={event =>
-                      handleTaskExecutionChange({ autoApproveTools: event.target.checked })
-                    }
-                    disabled={!isChatToolSelected}
-                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-400 disabled:opacity-50"
-                  />
-                </label>
-              </div>
-              {!isChatToolSelected ? (
-                <p className="mt-3 text-xs text-slate-500">
-                  Select <code>p1_chat</code> to configure chat execution behavior.
+            <select
+              value={mode}
+              onChange={event => updateMode(event.target.value as TaskEntryPointMode)}
+              className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
+            >
+              <option value="createChat">Create chat</option>
+              <option value="lambdaInline">Lambda snippet (inline)</option>
+              <option value="lambdaEntryPath">Lambda module (entry path)</option>
+            </select>
+          </div>
+
+          {mode === 'createChat' ? (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Agent
+              </label>
+              <select
+                value={selectedAgentId}
+                onChange={event => updateChatAgentId(event.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-500 focus:outline-none"
+              >
+                {agentOptions.map(agent => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.label}
+                  </option>
+                ))}
+              </select>
+              {visibleAgents.length === 0 ? (
+                <p className="mt-2 text-xs text-slate-500">
+                  No non-hidden user agents available. Falling back to `root-agent`.
                 </p>
               ) : null}
+              <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Message
+              </label>
+              <textarea
+                value={entryPointConfig.chat.message}
+                onChange={event => updateChatMessage(event.target.value)}
+                rows={6}
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-3 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
             </div>
-            {toolsStatus === 'error' ? (
-              <p className="mt-2 text-sm text-rose-300">Failed to load tools.</p>
-            ) : flattenedParams.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-400">No input parameters.</p>
-            ) : visibleParams.length === 0 ? (
-              <div className="mt-2 rounded-xl border border-slate-800/60 bg-slate-950/50 px-3 py-2 text-xs text-slate-400">
-                All parameters are optional.
+          ) : mode === 'lambdaInline' ? (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Inline code
+              </label>
+              <textarea
+                value={lambdaConfig.inlineCode}
+                onChange={event => updateInlineCode(event.target.value)}
+                rows={14}
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-3 font-mono text-xs text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+              <p className="mt-2 text-xs text-slate-500">
+                The snippet executes as{' '}
+                <code>
+                  async ({`{ env, workflow, aglit }`}) =&gt; {`{ ... }`}
+                </code>
+                . Use{' '}
+                <code>
+                  await aglit.executeTool('p1_browser',{' '}
+                  {`{ action: 'navigate', url: 'https://example.com' }`})
+                </code>{' '}
+                to call tools.
+              </p>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Entry path
+              </label>
+              <input
+                value={lambdaConfig.entryPath}
+                onChange={event => updateEntryPath(event.target.value)}
+                placeholder="/absolute/path/to/main.ts"
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+              <p className="mt-2 text-xs text-slate-500">
+                Module should export <code>default</code>, <code>handler</code>, or{' '}
+                <code>main</code> function.
+              </p>
+            </div>
+          )}
+
+          {mode !== 'createChat' && (
+            <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  Environment variables
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateEnvEntries([
+                      ...envEntries,
+                      {
+                        id: `env-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                        key: '',
+                        value: '',
+                      },
+                    ])
+                  }
+                  className="rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-900"
+                >
+                  Add variable
+                </button>
               </div>
-            ) : (
-              <div className="mt-2 space-y-3">
-                {visibleParams.map(param => {
-                  const inputValue = readNestedValue(selectedArgs, param.key);
-                  const enumValues = Array.isArray(param.schema?.enum)
-                    ? (param.schema.enum.filter((value: unknown) =>
-                        ['string', 'number', 'boolean'].includes(typeof value)
-                      ) as Array<string | number | boolean>)
-                    : [];
-                  const isBoolean = param.schema.type === 'boolean';
-                  const isNumber = param.schema.type === 'number';
-                  return (
-                    <div key={param.key}>
-                      <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                        {param.key}
-                        {param.required ? ' *' : ''}
-                      </label>
-                      {enumValues.length > 0 ? (
-                        <select
-                          value={String(
-                            inputValue === '' || inputValue === undefined || inputValue === null
-                              ? enumValues[0]
-                              : inputValue
-                          )}
-                          onChange={event => {
-                            const nextValue =
-                              enumValues.find(option => String(option) === event.target.value) ??
-                              event.target.value;
-                            handleArgChange(param.key, nextValue);
-                          }}
-                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-                        >
-                          {enumValues.map(option => (
-                            <option key={`${param.key}-${String(option)}`} value={String(option)}>
-                              {String(option)}
-                            </option>
-                          ))}
-                        </select>
-                      ) : isBoolean ? (
-                        <select
-                          value={String(Boolean(inputValue))}
-                          onChange={event =>
-                            handleArgChange(param.key, event.target.value === 'true')
-                          }
-                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
-                        >
-                          <option value="false">False</option>
-                          <option value="true">True</option>
-                        </select>
-                      ) : (
-                        <input
-                          type={isNumber ? 'number' : 'text'}
-                          value={inputValue}
-                          onChange={event =>
-                            handleArgChange(
-                              param.key,
-                              isNumber ? Number(event.target.value) : event.target.value
-                            )
-                          }
-                          placeholder={param.schema.description || `Enter ${param.key}`}
-                          className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
-                        />
-                      )}
-                      {param.schema.description ? (
-                        <p className="mt-1 text-xs text-slate-500">{param.schema.description}</p>
-                      ) : null}
-                    </div>
-                  );
-                })}
+              <div className="mt-3 space-y-2">
+                {envEntries.map(entry => (
+                  <div key={entry.id} className="grid gap-2 sm:grid-cols-[1fr,1fr,auto]">
+                    <input
+                      value={entry.key}
+                      onChange={event =>
+                        updateEnvEntries(
+                          envEntries.map(current =>
+                            current.id === entry.id
+                              ? { ...current, key: event.target.value }
+                              : current
+                          )
+                        )
+                      }
+                      placeholder="KEY"
+                      className="rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                    />
+                    <input
+                      value={entry.value}
+                      onChange={event =>
+                        updateEnvEntries(
+                          envEntries.map(current =>
+                            current.id === entry.id
+                              ? { ...current, value: event.target.value }
+                              : current
+                          )
+                        )
+                      }
+                      placeholder="value"
+                      className="rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateEnvEntries(
+                          envEntries.length > 1
+                            ? envEntries.filter(current => current.id !== entry.id)
+                            : [{ ...entry, key: '', value: '' }]
+                        )
+                      }
+                      className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
               </div>
-            )}
-            {hasOptionalParams ? (
-              <button
-                type="button"
-                onClick={() => setShowOptionalParams(current => !current)}
-                className="mt-3 inline-flex items-center rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
-              >
-                {showOptionalParams ? 'Show required only' : 'Show more parameters'}
-              </button>
-            ) : null}
-            <p className="mt-3 text-xs text-slate-500">
-              Use webhook data in inputs with templates like{' '}
-              <code>{'{{results.webhook.payload.url}}'}</code>.
-            </p>
-          </div>
+            </div>
+          )}
         </div>
       </DetailSectionCard>
     </div>
@@ -1357,24 +1538,28 @@ function normalizeDays(days?: number[]): number[] | undefined {
   return unique.length > 0 ? unique.sort((a, b) => a - b) : undefined;
 }
 
-function createDefaultToolNode(toolId: string = DEFAULT_TASK_TOOL_ID): ToolActionNode {
-  const node: ToolActionNode = {
-    id: generateNodeId('call-tool'),
-    type: 'call-tool',
-    label: 'Run tool',
-    description: 'Invoke a tool when the task triggers.',
-    config: {
-      toolId,
-      arguments: buildDefaultToolArgs(toolId),
-    } as ToolActionConfig,
-  };
-  return withTaskExecutionMetadata(node, { ...DEFAULT_TASK_EXECUTION_METADATA });
+function createDefaultToolNode(): ToolActionNode {
+  return buildChatToolNode(
+    {
+      agentId: DEFAULT_CHAT_AGENT_ID,
+      message: DEFAULT_CHAT_MESSAGE,
+    },
+    {
+      id: generateNodeId('call-tool'),
+      type: 'call-tool',
+      label: 'Create chat',
+      description: 'Send a message to an agent.',
+      config: {
+        toolId: CHAT_TASK_TOOL_ID,
+        arguments: {},
+      } as ToolActionConfig,
+    } as ToolActionNode
+  );
 }
 
 function createDefaultWorkflowForm(): WorkflowFormState {
-  const defaultNode = createDefaultToolNode(DEFAULT_TASK_TOOL_ID) as ToolActionNode;
   return {
-    tool: defaultNode,
+    tool: createDefaultToolNode(),
   };
 }
 
@@ -1386,7 +1571,6 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   runs,
   isLoading,
   onRefresh,
-  onRequestRun,
   onCancelRun,
   canCancel,
   isCancelling,
@@ -1469,13 +1653,6 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             >
               <RefreshCcw size={14} />
               Refresh
-            </button>
-            <button
-              onClick={onRequestRun}
-              className="inline-flex items-center gap-1 rounded-xl bg-sky-500 px-3 py-2 text-xs font-medium text-white hover:bg-sky-600"
-            >
-              <PlayCircle size={14} />
-              Record test run
             </button>
           </div>
         }
@@ -1640,7 +1817,11 @@ function cloneWorkflowFromTask(task: Task | null): WorkflowFormState {
   }
 
   const toolClone = JSON.parse(JSON.stringify(task.sequence.tool)) as TaskActionNode;
-  return { tool: toolClone };
+  const normalizedTool = {
+    ...toolClone,
+    type: 'call-tool',
+  } as TaskActionNode;
+  return { tool: normalizedTool };
 }
 
 function serializeWorkflow(form: WorkflowFormState): string {
@@ -1648,19 +1829,14 @@ function serializeWorkflow(form: WorkflowFormState): string {
   return JSON.stringify({ tool });
 }
 
-function findFirstToolNode(form: WorkflowFormState): ToolActionNode | null {
-  const node = form.tool;
-  return node ? (node as ToolActionNode) : null;
-}
-
 export function TasksPage() {
   const { t } = useTypedTranslation();
   const { data: tasks = [], isLoading, error } = useTasks();
   const createTaskMutation = useCreateTask();
   const cancelTaskMutation = useCancelTask();
+  const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
-  const recordRunMutation = useRecordTaskRun();
   const toast = useToast();
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
@@ -1674,13 +1850,14 @@ export function TasksPage() {
     description: '',
     categories: [],
     status: 'draft',
+    openWindowedChat: DEFAULT_TASK_EXECUTION_CONFIG.openWindowedChat,
+    autoApproveTools: DEFAULT_TASK_EXECUTION_CONFIG.autoApproveTools,
   });
   const [triggerForm, setTriggerForm] = useState<TriggerFormState>(getDefaultTrigger);
   const [webhookTriggers, setWebhookTriggers] = useState<WebhookTrigger[]>([]);
   const [workflowForm, setWorkflowForm] = useState<WorkflowFormState>(createDefaultWorkflowForm);
 
   const [isSavingAll, setIsSavingAll] = useState(false);
-  const [isTestDialogOpen, setIsTestDialogOpen] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [isCloneDialogOpen, setIsCloneDialogOpen] = useState(false);
 
@@ -1788,7 +1965,14 @@ export function TasksPage() {
 
   useEffect(() => {
     if (!currentTask) {
-      setDetailsForm({ name: '', description: '', categories: [], status: 'draft' });
+      setDetailsForm({
+        name: '',
+        description: '',
+        categories: [],
+        status: 'draft',
+        openWindowedChat: DEFAULT_TASK_EXECUTION_CONFIG.openWindowedChat,
+        autoApproveTools: DEFAULT_TASK_EXECUTION_CONFIG.autoApproveTools,
+      });
       setTriggerForm(getDefaultTrigger());
       setWebhookTriggers([]);
       setWorkflowForm(createDefaultWorkflowForm());
@@ -1798,12 +1982,16 @@ export function TasksPage() {
     const normalizedCategories = Array.from(
       new Set((currentTask.categories ?? []).map(category => category.trim()).filter(Boolean))
     );
+    const currentWorkflow = cloneWorkflowFromTask(currentTask);
+    const taskExecution = getTaskExecutionConfigFromNode(currentWorkflow.tool as ToolActionNode);
 
     setDetailsForm({
       name: currentTask.name,
       description: currentTask.description || '',
       categories: normalizedCategories,
       status: currentTask.status,
+      openWindowedChat: taskExecution.openWindowedChat,
+      autoApproveTools: taskExecution.autoApproveTools,
     });
 
     const trigger = getTimeTrigger(currentTask.trigger) ?? getDefaultTrigger();
@@ -1812,7 +2000,7 @@ export function TasksPage() {
       daysOfWeek: normalizeDays(trigger.daysOfWeek),
     });
     setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
-    setWorkflowForm(cloneWorkflowFromTask(currentTask));
+    setWorkflowForm(currentWorkflow);
   }, [currentTask]);
 
   const {
@@ -1822,7 +2010,7 @@ export function TasksPage() {
   } = useTaskRuns(currentTask?.id ?? null);
   const runs: TaskRun[] = runsData?.runs || [];
 
-  const isRecordingRun = recordRunMutation.isPending;
+  const isRunningTask = runTaskMutation.isPending;
   const isCancellingRun = cancelTaskMutation.isPending;
   const canCancelRun = runs.some(run => run.status === 'running');
 
@@ -1842,10 +2030,10 @@ export function TasksPage() {
       return;
     }
 
-    if (!runs.some(run => run.id === selectedRunId) && !isRecordingRun) {
+    if (!runs.some(run => run.id === selectedRunId) && !isRunningTask) {
       setSelectedRunId(runs[0].id);
     }
-  }, [currentTask, runs, selectedRunId, isRecordingRun]);
+  }, [currentTask, runs, selectedRunId, isRunningTask]);
 
   const taskItems: TaskListItem[] = useMemo(() => {
     return tasks.map(task => {
@@ -1907,7 +2095,18 @@ export function TasksPage() {
   );
 
   const updateDetailsForm = useCallback((updates: Partial<DetailsFormState>) => {
-    setDetailsForm(prev => ({ ...prev, ...updates }));
+    setDetailsForm(prev => {
+      const next = { ...prev, ...updates };
+      if (updates.openWindowedChat !== undefined || updates.autoApproveTools !== undefined) {
+        setWorkflowForm(current =>
+          applyTaskExecutionConfigToWorkflow(current, {
+            openWindowedChat: next.openWindowedChat,
+            autoApproveTools: next.autoApproveTools,
+          })
+        );
+      }
+      return next;
+    });
   }, []);
 
   const updateTriggerForm = useCallback((updates: Partial<TriggerFormState>) => {
@@ -1967,13 +2166,20 @@ export function TasksPage() {
       description: detailsForm.description || '',
       categories: normalizeCategories(detailsForm.categories),
       status: detailsForm.status,
+      openWindowedChat: detailsForm.openWindowedChat,
+      autoApproveTools: detailsForm.autoApproveTools,
     });
+    const savedExecution = getTaskExecutionConfigFromNode(
+      currentTask.sequence?.tool as ToolActionNode
+    );
 
     const savedSnapshot = JSON.stringify({
       name: currentTask.name || '',
       description: currentTask.description || '',
       categories: normalizeCategories(currentTask.categories ?? []),
       status: currentTask.status,
+      openWindowedChat: savedExecution.openWindowedChat,
+      autoApproveTools: savedExecution.autoApproveTools,
     });
 
     return currentSnapshot !== savedSnapshot;
@@ -2077,7 +2283,7 @@ export function TasksPage() {
       const sequenceClone = JSON.parse(
         JSON.stringify(
           currentTask.sequence ?? {
-            tool: createDefaultToolNode(DEFAULT_TASK_TOOL_ID),
+            tool: createDefaultToolNode(),
           }
         )
       );
@@ -2171,6 +2377,8 @@ export function TasksPage() {
 
   const handleReset = useCallback(() => {
     if (!currentTask) return;
+    const currentWorkflow = cloneWorkflowFromTask(currentTask);
+    const taskExecution = getTaskExecutionConfigFromNode(currentWorkflow.tool as ToolActionNode);
     const normalizedCategories = Array.from(
       new Set((currentTask.categories ?? []).map(category => category.trim()).filter(Boolean))
     );
@@ -2180,6 +2388,8 @@ export function TasksPage() {
       description: currentTask.description || '',
       categories: normalizedCategories,
       status: currentTask.status,
+      openWindowedChat: taskExecution.openWindowedChat,
+      autoApproveTools: taskExecution.autoApproveTools,
     });
 
     const trigger = getTimeTrigger(currentTask.trigger) ?? getDefaultTrigger();
@@ -2189,69 +2399,31 @@ export function TasksPage() {
     });
     setWebhookTriggers(getWebhookTriggers(currentTask.trigger));
 
-    setWorkflowForm(cloneWorkflowFromTask(currentTask));
+    setWorkflowForm(currentWorkflow);
   }, [currentTask]);
 
-  const handleSimulateRun = useCallback(async () => {
-    if (!currentTask) return;
-
-    const toolNode = findFirstToolNode(workflowForm);
-    if (!toolNode) {
-      toast.error(t('taskManagement.messages.selectToolFirst'));
+  const handleRunTaskNow = useCallback(async () => {
+    if (!currentTask) {
       return;
     }
-
-    if (!toolNode.config.toolId) {
-      toast.error(t('taskManagement.messages.chooseToolFirst'));
+    if (hasFormChanges) {
+      toast.error('Save changes before launching this task.');
       return;
     }
-
-    const now = new Date().toISOString();
 
     try {
-      const workflowSnapshot = JSON.parse(JSON.stringify(workflowForm));
-      const run = await recordRunMutation.mutateAsync({
+      const result = await runTaskMutation.mutateAsync({
         taskId: currentTask.id,
-        run: {
-          status: 'succeeded',
-          startedAt: now,
-          finishedAt: now,
-          summary: 'Manual test run recorded from Tasks UI',
-          triggerSnapshot: {
-            type: getTimeTrigger(currentTask.trigger)?.type ?? 'manual',
-            frequency: getTimeTrigger(currentTask.trigger)?.frequency,
-            nextRunAt: currentTask.nextRunAt ?? null,
-            triggers: currentTask.trigger,
-          },
-          actionSnapshot: {
-            workflow: workflowSnapshot,
-            tool: {
-              id: toolNode.id,
-              toolId: toolNode.config.toolId,
-              arguments: toolNode.config.arguments ?? {},
-            },
-          },
-          logs: [
-            {
-              timestamp: now,
-              level: 'info',
-              message: 'Manual task execution triggered from Tasks UI',
-              metadata: {
-                toolId: toolNode.config.toolId,
-              },
-            },
-          ],
-        },
+        triggerSource: 'manual',
       });
-
-      toast.success(t('taskManagement.messages.runRecorded'));
-      setSelectedRunId(run.id);
+      toast.success('Task run started.');
+      setSelectedRunId(result.runId);
       await refetchRuns();
     } catch (err) {
-      toast.error(t('taskManagement.messages.runRecordFailed'));
-      console.error('Failed to record run:', err);
+      toast.error('Failed to run task.');
+      console.error('Failed to run task:', err);
     }
-  }, [currentTask, workflowForm, recordRunMutation, toast, refetchRuns, t]);
+  }, [currentTask, hasFormChanges, refetchRuns, runTaskMutation, toast]);
 
   const tabs: TabConfig[] = useMemo(
     () => [
@@ -2299,7 +2471,6 @@ export function TasksPage() {
           runs,
           isLoading: runsLoading,
           onRefresh: () => refetchRuns(),
-          onRequestRun: () => setIsTestDialogOpen(true),
           onCancelRun: handleCancelRun,
           canCancel: canCancelRun,
           isCancelling: isCancellingRun,
@@ -2321,6 +2492,10 @@ export function TasksPage() {
       handleRemoveWebhookTrigger,
       workflowForm,
       setWorkflowForm,
+      handleRunTaskNow,
+      currentTask,
+      hasFormChanges,
+      isRunningTask,
       runs,
       runsLoading,
       refetchRuns,
@@ -2329,14 +2504,8 @@ export function TasksPage() {
       isCancellingRun,
       selectedRunId,
       setSelectedRunId,
-      setIsTestDialogOpen,
     ]
   );
-
-  const canExecuteWorkflow = useMemo(() => {
-    const toolNode = findFirstToolNode(workflowForm);
-    return !!(toolNode && toolNode.config.toolId);
-  }, [workflowForm]);
 
   const currentTaskDescription = currentTask?.description?.trim();
   const detailSubtitle = currentTask
@@ -2349,12 +2518,16 @@ export function TasksPage() {
   const detailActions: ActionConfig[] = currentTask
     ? [
         {
-          id: 'test-task',
-          label: t('common.action.test'),
-          variant: 'primary',
+          id: 'launch-task',
+          label: 'Launch',
           icon: <PlayCircle size={14} />,
-          onClick: () => setIsTestDialogOpen(true),
-          disabled: !canExecuteWorkflow,
+          variant: 'primary',
+          onClick: () => {
+            void handleRunTaskNow();
+          },
+          disabled: hasFormChanges || isRunningTask,
+          loading: isRunningTask,
+          tooltip: hasFormChanges ? 'Save changes before launching.' : undefined,
         },
         createBuildAction({
           onClick: () => handleBuildTask(),
@@ -2447,15 +2620,6 @@ export function TasksPage() {
           onBack={() => setSelectedTaskId(null)}
         />
       </SearchListLayout>
-
-      <ConfirmDialog
-        isOpen={isTestDialogOpen}
-        onClose={() => setIsTestDialogOpen(false)}
-        onConfirm={handleSimulateRun}
-        title={t('taskManagement.runNow.title')}
-        message={t('taskManagement.runNow.message')}
-        confirmText={t('taskManagement.runNow.confirm')}
-      />
 
       <ConfirmDialog
         isOpen={isCloneDialogOpen}

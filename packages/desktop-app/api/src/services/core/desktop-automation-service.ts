@@ -5,7 +5,10 @@ import * as os from 'os';
 import type { VisualFrame, LiveStreamController, WindowIdentitySeed } from '@aglit-ai/types';
 import { container, inject, singleton } from 'tsyringe';
 import { promisify } from 'util';
-import { isSessionActive } from '../chat/chat-orchestrator-service';
+import {
+  isSessionActive,
+  shouldCaptureSessionLiveStreams,
+} from '../chat/chat-orchestrator-service';
 import { StreamStateRepository } from '../live-stream/stream-state-repository';
 import { ERROR_MESSAGES } from '../tool/first-party-providers/desktop/constants';
 import {
@@ -904,7 +907,9 @@ export class DesktopService {
     this.desktopStreamLabels.delete(key);
     this.pausedDesktopStreams.delete(key);
     this.alwaysOnDesktopStreams.delete(key);
+    this.interactiveStreams.delete(key);
     this.desktopStreamTransportModes.delete(key);
+    this.streamCaptureIntervals.delete(key);
     this.streamErrorCounts.delete(key);
     await this.stopDesktopCaptureForStream(key);
 
@@ -1012,10 +1017,14 @@ export class DesktopService {
     for (const key of targets) {
       this.activeDesktopStreams.delete(key);
       this.alwaysOnDesktopStreams.delete(key);
+      this.interactiveStreams.delete(key);
       this.desktopStreamCaptureTargets.delete(key);
       this.desktopStreamCaptureLoopHandles.delete(key);
       this.streamLastActivity.delete(key);
       this.desktopStreamLabels.delete(key);
+      this.streamCaptureIntervals.delete(key);
+      this.desktopStreamTransportModes.delete(key);
+      this.streamErrorCounts.delete(key);
     }
 
     console.log(`✅ [DesktopService] Finished stopping streams for session ${sessionId}`);
@@ -1189,6 +1198,10 @@ export class DesktopService {
     // Disable interactive mode in live stream controller
     if (this.liveStreamControllerService) {
       this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, false);
+    }
+
+    if (!shouldCaptureSessionLiveStreams(sessionId)) {
+      void this.stopDesktopCaptureForStream(key);
     }
 
     console.log(`🔄 [DesktopService] Stopped interactive capture for ${streamId}`);
@@ -1687,8 +1700,8 @@ export class DesktopService {
     const isAlwaysOn = this.alwaysOnDesktopStreams.has(key);
     const isInteractive = this.interactiveStreams.has(key);
 
-    // Check if session is still active - stop capturing if session ended
-    // Interactive streams bypass this check so users can continue interacting
+    // Check if session is still active - stop capturing if session ended.
+    // Interactive streams bypass this check so users can continue interacting.
     if (!isInteractive && !isSessionActive(params.sessionId)) {
       console.log(
         `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (session no longer active)`
@@ -1697,6 +1710,17 @@ export class DesktopService {
       this.desktopStreamCaptureTargets.delete(key);
       this.activeDesktopStreams.delete(key);
       this.pausedDesktopStreams.delete(key);
+      return;
+    }
+
+    // Only capture while tools are actively executing.
+    // If the session is waiting for approval/user action, or otherwise idle,
+    // keep stream state but stop the loop so we don't emit frames.
+    if (!isInteractive && !shouldCaptureSessionLiveStreams(params.sessionId)) {
+      verboseLog(
+        `🛑 [DesktopService] Capture loop exiting for ${params.streamId} (no active tool execution)`
+      );
+      this.desktopStreamCaptureLoopHandles.delete(key);
       return;
     }
 
@@ -1742,10 +1766,20 @@ export class DesktopService {
           this.desktopStreamCaptureLoopHandles.delete(key);
           return;
         }
-        // Interactive streams bypass session-active check
+        // Interactive streams bypass session-active checks.
         if (!this.interactiveStreams.has(key) && !isSessionActive(params.sessionId)) {
           console.log(
             `🛑 [DesktopService] Skipping capture restart for ${params.streamId} (session inactive)`
+          );
+          this.desktopStreamCaptureLoopHandles.delete(key);
+          return;
+        }
+        if (
+          !this.interactiveStreams.has(key) &&
+          !shouldCaptureSessionLiveStreams(params.sessionId)
+        ) {
+          verboseLog(
+            `🛑 [DesktopService] Skipping capture restart for ${params.streamId} (no active tool execution)`
           );
           this.desktopStreamCaptureLoopHandles.delete(key);
           return;
@@ -2036,11 +2070,12 @@ export class DesktopService {
 
     const streamTransport = params.streamTransport ?? 'frames';
     const isWebRtcFrame = streamTransport === 'webrtc';
-    const captureFormat: 'webp' | 'jpeg' | 'png' =
-      params.captureTarget.type === 'display' ? 'png' : 'jpeg';
-    const quality = captureFormat === 'png' ? 100 : 80;
+    // ScreenCaptureKit currently emits PNG buffers in WindowRecordingService.
+    // Keep stream filenames/mime aligned with real bytes to avoid decode failures.
+    const captureFormat: 'webp' | 'jpeg' | 'png' = 'png';
+    const quality = 100;
     const timestamp = Date.now();
-    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${captureFormat === 'jpeg' ? 'jpg' : captureFormat}`;
+    const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.${captureFormat}`;
     let hostPath = '';
     let screenshotBuffer: Buffer | undefined;
     let windowInfoForMetadata: {

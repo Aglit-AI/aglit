@@ -30,7 +30,16 @@ export interface WebhookTrigger {
   eventType: string;
 }
 
-export type TaskTrigger = TimeBasedTrigger | WebhookTrigger;
+export interface ScenarioTrigger {
+  /** Trigger type for scenario-backed execution. */
+  type: 'scenario';
+  /** Stable scenario identifier. */
+  scenarioId: string;
+  /** Optional payload injected when launched as a scenario. */
+  initialInput?: Record<string, unknown>;
+}
+
+export type TaskTrigger = TimeBasedTrigger | WebhookTrigger | ScenarioTrigger;
 
 export const DEFAULT_WORKFLOW_CONTEXT_ENV = 'AGLIT_WORKFLOW_CONTEXT';
 
@@ -50,7 +59,16 @@ export interface TaskActionNodeBase {
 export interface ToolActionConfig {
   /** Tool identifier to invoke. */
   toolId: string;
-  /** Arguments forwarded to the tool. */
+  /**
+   * Arguments forwarded to the tool.
+   * Task automations should use one of these entry patterns:
+   * 1) create-chat: `toolId: "p1_chat"` + `action: "send_message"` + `agent_id` + `message`
+   * 2) lambda-inline: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
+   * 3) lambda-entry-path: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
+   *
+   * For lambda modes, automation logic should call tools through the Aglit SDK helper
+   * (`aglit.executeTool(...)`) and keep the task session id propagated from workflow context.
+   */
   arguments?: Record<string, unknown>;
   /** Key used to store the tool result inside the workflow context. */
   resultKey?: string;
@@ -74,7 +92,10 @@ export interface ToolActionNode extends TaskActionNodeBase {
 export type TaskActionNode = ToolActionNode;
 
 export interface TaskSequenceGraph {
-  /** Tool executed by the task when it triggers. */
+  /**
+   * Single task entry point definition.
+   * Keep one action only (create chat, lambda inline, or lambda entry path).
+   */
   tool: ToolActionNode;
 }
 
