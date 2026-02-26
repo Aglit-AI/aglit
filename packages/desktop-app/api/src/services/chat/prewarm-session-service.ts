@@ -396,9 +396,6 @@ const resolvePrewarmAgents = (agents: AgentConfig[]): AgentConfig[] =>
       (agent.prewarmOnStartup === true || agent.id === ROOT_AGENT_ID) && agent.disabled !== true
   );
 
-// Max age for prewarmed sessions before they're considered stale and replaced.
-// Keep these warm longer to avoid cold starts when the pool refreshes on demand.
-const PREWARM_MAX_AGE_MS = 60 * 60 * 1000;
 const PREWARM_MIN_CREATE_INTERVAL_MS = Math.max(
   2_000,
   Number.parseInt(process.env.AGLIT_PREWARM_MIN_CREATE_INTERVAL_MS ?? '2000', 10) || 2_000
@@ -418,16 +415,6 @@ const deleteStaleSession = async (
     console.log(`🗑️ [Prewarm] Deleted stale prewarm session ${sessionId}`);
   } catch (error) {
     console.warn(`⚠️ [Prewarm] Failed to delete stale session ${sessionId}:`, error);
-  }
-};
-
-const isSessionTooOld = (createdAt: string | undefined): boolean => {
-  if (!createdAt) return false;
-  try {
-    const createdTime = new Date(createdAt).getTime();
-    return Date.now() - createdTime > PREWARM_MAX_AGE_MS;
-  } catch {
-    return false;
   }
 };
 
@@ -551,8 +538,6 @@ const countAwaitingPrewarmSessions = async (
           awaitingUserMessage?: boolean;
           hiddenUntilUserMessage?: boolean;
           prewarmClaimedAt?: string | null;
-          updatedAt?: string;
-          createdAt?: string;
           providerSettings?: { chatProvider?: string; chatModel?: string | null };
           agentVersion?: number | null;
         };
@@ -574,17 +559,6 @@ const countAwaitingPrewarmSessions = async (
               pendingUserMessageService.cancelWaiters(entry.name);
               void deleteStaleSession(agentId, sessionsRoot, entry.name);
             }
-            continue;
-          }
-
-          const createdAt = parsed?.createdAt ? Date.parse(parsed.createdAt) : NaN;
-          const timestamp = Number.isFinite(createdAt) ? createdAt : 0;
-
-          // Delete prewarmed sessions older than PREWARM_MAX_AGE_MS so they get
-          // replaced with fresh ones that have up-to-date frontmost app context.
-          if (isSessionTooOld(parsed.createdAt) && !isActiveInvocation) {
-            pendingUserMessageService.cancelWaiters(entry.name);
-            void deleteStaleSession(agentId, sessionsRoot, entry.name);
             continue;
           }
 
