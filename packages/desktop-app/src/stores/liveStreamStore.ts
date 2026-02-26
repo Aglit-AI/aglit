@@ -270,17 +270,47 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
   const now = Date.now();
   const hadExplicitTiming =
     typeof incoming.timestamp === 'number' || typeof incoming.updatedAt === 'number';
+  const hasExplicitIncomingTimestamp =
+    typeof incoming.timestamp === 'number' && Number.isFinite(incoming.timestamp);
+  const hasExplicitIncomingUpdatedAt =
+    typeof incoming.updatedAt === 'number' && Number.isFinite(incoming.updatedAt);
+  const incomingUpdatedAt = hasExplicitIncomingUpdatedAt ? incoming.updatedAt : null;
+  const existingComparableUpdatedAt =
+    typeof existing.updatedAt === 'number' && Number.isFinite(existing.updatedAt)
+      ? existing.updatedAt
+      : typeof existing.timestamp === 'number' && Number.isFinite(existing.timestamp)
+        ? existing.timestamp
+        : 0;
+  const incomingHasNewerTiming =
+    typeof incomingUpdatedAt === 'number' && incomingUpdatedAt > existingComparableUpdatedAt;
+  const incomingStatus = incoming.status;
+  let resolvedStatus = incomingStatus || existing.status || 'running';
+  if (
+    (existing.status === 'ended' || existing.status === 'error') &&
+    resolvedStatus === 'running' &&
+    !frameContentChanged &&
+    !annotationContentChanged &&
+    !incomingHasNewerTiming
+  ) {
+    resolvedStatus = existing.status;
+  }
+  const statusChanged = resolvedStatus !== existing.status;
+  const hasMeaningfulIncomingUpdate =
+    frameContentChanged || annotationContentChanged || statusChanged || incomingHasNewerTiming;
   const resolvedTimestamp =
-    incoming.timestamp ??
-    (frameContentChanged && lastMergedFrame?.timestamp
-      ? lastMergedFrame.timestamp
-      : (existing.timestamp ?? now));
+    hasMeaningfulIncomingUpdate && hasExplicitIncomingTimestamp
+      ? incoming.timestamp
+      : frameContentChanged && lastMergedFrame?.timestamp
+        ? lastMergedFrame.timestamp
+        : (existing.timestamp ?? (hasExplicitIncomingTimestamp ? incoming.timestamp : now));
   const resolvedUpdatedAt =
-    incoming.updatedAt ??
-    incoming.timestamp ??
-    (frameContentChanged || annotationContentChanged || incoming.status !== undefined
-      ? now
-      : (existing.updatedAt ?? now));
+    typeof incomingUpdatedAt === 'number'
+      ? incomingUpdatedAt
+      : hasMeaningfulIncomingUpdate
+        ? hasExplicitIncomingTimestamp
+          ? incoming.timestamp
+          : now
+        : (existing.updatedAt ?? existing.timestamp ?? now);
 
   return {
     // Identity from incoming (fallback to existing snapshot)
@@ -307,10 +337,9 @@ function mergeEvents(existing: LiveStream | undefined, incoming: LiveStream): Li
       existing.createdAt || incoming.createdAt || (hadExplicitTiming ? resolvedTimestamp : now),
     updatedAt: resolvedUpdatedAt,
 
-    // Status: use incoming status if provided, otherwise keep existing.
-    // All status transitions are allowed - a stream can go from ended/error
-    // back to running if it receives new activity (e.g., follow-up actions).
-    status: incoming.status || existing.status || 'running',
+    // Status: accept incoming transitions, but ignore stale ended/error -> running flips
+    // when there is no new stream activity or newer timing evidence.
+    status: resolvedStatus,
   };
 }
 

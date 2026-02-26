@@ -4986,6 +4986,19 @@ export function useChatDialogController({
     }
 
     const maybeHydrate = () => {
+      const activeSessionSnapshot =
+        useSessionStreamingStore.getState().activeSessions[targetSessionId];
+      const activeSessionStatus = activeSessionSnapshot?.status;
+      const hasActiveSessionSignal = Boolean(
+        activeSessionSnapshot &&
+        (activeSessionStatus === 'active' ||
+          activeSessionSnapshot.isStreaming === true ||
+          activeSessionSnapshot.hasPendingApproval === true)
+      );
+      if (!hasActiveSessionSignal) {
+        return;
+      }
+
       const streams = useLiveStreamStore.getState().getSessionStreams(targetSessionId);
       const maxFrames = streams.reduce((max, stream) => {
         const count = stream.frames?.length ?? 0;
