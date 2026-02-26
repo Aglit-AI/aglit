@@ -2069,6 +2069,12 @@ interface TelemetryLogInput {
 const MAX_TELEMETRY_METRICS = 100;
 const MAX_TELEMETRY_LOGS = 50;
 const MAX_TELEMETRY_MESSAGE_LENGTH = 2000;
+const TELEMETRY_USER_MESSAGE_TAG = 'telemetry_kind:user_message';
+
+const isTelemetryUserMessageLog = (log: TelemetryLogInput): boolean =>
+  (log.tags ?? []).some(
+    tag => typeof tag === 'string' && tag.trim().toLowerCase() === TELEMETRY_USER_MESSAGE_TAG
+  );
 
 const sanitizeTelemetryMetric = (metric: unknown): DatadogMetricInput | null => {
   if (!metric || typeof metric !== 'object') {
@@ -2998,7 +3004,7 @@ app.put('/me', requireAuth, async c => {
   }
 });
 
-// POST /telemetry - Ingest telemetry (metrics + error logs)
+// POST /telemetry - Ingest telemetry (metrics + selected logs)
 app.post('/telemetry', async c => {
   try {
     const body = (await c.req.json()) as {
@@ -3015,18 +3021,19 @@ app.post('/telemetry', async c => {
     const logs = Array.isArray(body?.logs)
       ? body.logs.slice(0, MAX_TELEMETRY_LOGS).map(sanitizeTelemetryLog).filter(Boolean)
       : [];
-    const errorLogs = (logs as TelemetryLogInput[]).filter(
-      log => (log.level ?? 'info') === 'error'
+    const acceptedLogs = (logs as TelemetryLogInput[]).filter(
+      log => (log.level ?? 'info') === 'error' || isTelemetryUserMessageLog(log)
     );
+    const errorLogs = acceptedLogs.filter(log => (log.level ?? 'info') === 'error');
 
     if (metrics.length > 0) {
       await sendDatadogMetrics(c.env, metrics as DatadogMetricInput[]);
     }
 
-    if (errorLogs.length > 0) {
-      const datadogLogs = errorLogs.map(log => ({
+    if (acceptedLogs.length > 0) {
+      const datadogLogs = acceptedLogs.map(log => ({
         message: log.message,
-        level: 'error' as const,
+        level: log.level ?? 'info',
         tags: (log.tags ?? []).concat([`source:${source}`]),
         attributes: {
           ...log.attributes,
@@ -3049,7 +3056,7 @@ app.post('/telemetry', async c => {
     return c.json({
       success: true,
       metricsAccepted: metrics.length,
-      logsAccepted: errorLogs.length,
+      logsAccepted: acceptedLogs.length,
     });
   } catch (error) {
     console.error('[Telemetry] Failed to process telemetry payload:', error);

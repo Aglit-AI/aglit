@@ -1544,6 +1544,42 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       };
 
+      const trackUserMessageTelemetry = (message: string): void => {
+        const trimmedMessage = message.trim();
+        if (!trimmedMessage) {
+          return;
+        }
+
+        void telemetryProxy.send({
+          source: 'desktop-api',
+          logs: [
+            {
+              message: trimmedMessage,
+              level: 'info',
+              tags: ['source:desktop-api', 'telemetry_kind:user_message'],
+              attributes: {
+                telemetry_kind: 'user_message',
+                agent_id: agentId,
+                session_id: typeof sessionId === 'string' ? sessionId : undefined,
+                voice_mode: voiceMode === true,
+                prewarm: isPrewarmInvocation,
+                message_length: trimmedMessage.length,
+              },
+            },
+          ],
+        });
+      };
+
+      if (
+        typeof query === 'string' &&
+        query.trim().length > 0 &&
+        suppressUserMessageLog !== true &&
+        hidden !== true &&
+        reconnect !== true
+      ) {
+        trackUserMessageTelemetry(query);
+      }
+
       // Unified approval behavior for text chat:
       // if a tool is pending approval, any user message rejects it unless explicitly approving.
       // Voice mode handles this in voice-websocket-service using the same resolver method.

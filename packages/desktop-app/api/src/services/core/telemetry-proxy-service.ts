@@ -1,6 +1,7 @@
 import { UserOAuthRouter } from '../../routers/user-oauth-router';
 import { getManagementApiBaseUrl } from '../../config/remote-config';
 import { FileStorageManager } from './file-storage-manager';
+import { OAuthStorageHelper, type UnifiedOAuthStorage } from './oauth-storage-schema';
 import fs from 'fs';
 import path from 'path';
 
@@ -28,10 +29,18 @@ interface TelemetryPayload {
 
 class TelemetryProxyService {
   private static readonly UNKNOWN_VALUE = 'unknown';
+  private static readonly USER_MESSAGE_TAG = 'telemetry_kind:user_message';
   private readonly storageManager = new FileStorageManager();
   private cachedAccessToken: string | null = null;
   private cachedTokenAt = 0;
   private readonly tokenCacheMs = 5 * 60 * 1000;
+  private cachedUserEmail: string | null = null;
+  private cachedUserEmailAt = 0;
+  private readonly userEmailCacheMs = 30 * 1000;
+  private cachedUserEmailLoaded = false;
+  private cachedAppVersionId: string | null = null;
+  private cachedAppVersionResolvedAt = 0;
+  private readonly appVersionCacheMs = 5 * 60 * 1000;
   private readonly endpoints = this.buildTelemetryEndpoints();
   private readonly flushIntervalMs = 30 * 1000;
   private readonly maxQueuedMetrics = 200;
@@ -45,11 +54,6 @@ class TelemetryProxyService {
   private lastFailureLogAt = 0;
   private readonly failureLogCooldownMs = 30 * 1000;
   private readonly runtimeOs = this.normalizeTelemetryValue(process.platform, 40);
-  private readonly appVersionId = this.resolveAppVersionId();
-  private readonly contextTags = [
-    `os:${this.normalizeTagValue(this.runtimeOs)}`,
-    `app_version:${this.normalizeTagValue(this.appVersionId)}`,
-  ];
 
   private buildTelemetryEndpoints(): string[] {
     const baseUrl = getManagementApiBaseUrl().replace(/\/+$/, '');
@@ -86,9 +90,24 @@ class TelemetryProxyService {
       }
     }
 
+    try {
+      const electron = require('electron') as {
+        app?: { getVersion?: () => string };
+      };
+      const version = electron?.app?.getVersion?.();
+      if (typeof version === 'string' && version.trim().length > 0) {
+        return this.normalizeTelemetryValue(version);
+      }
+    } catch {
+      // Ignore when not running in Electron.
+    }
+
     const packageJsonCandidates = new Set<string>([
       path.join(process.cwd(), 'package.json'),
       path.join(process.cwd(), 'packages', 'desktop-app', 'package.json'),
+      path.join(process.resourcesPath || '', 'app.asar', 'package.json'),
+      path.join(process.resourcesPath || '', 'app.asar', 'packages', 'desktop-app', 'package.json'),
+      path.join(process.resourcesPath || '', 'package.json'),
       path.join(__dirname, '..', '..', '..', '..', '..', 'package.json'),
       path.join(__dirname, '..', '..', '..', '..', '..', '..', 'package.json'),
     ]);
@@ -111,6 +130,57 @@ class TelemetryProxyService {
     return TelemetryProxyService.UNKNOWN_VALUE;
   }
 
+  private getAppVersionId(): string {
+    const now = Date.now();
+    if (
+      this.cachedAppVersionId &&
+      now - this.cachedAppVersionResolvedAt < this.appVersionCacheMs &&
+      this.cachedAppVersionId !== TelemetryProxyService.UNKNOWN_VALUE
+    ) {
+      return this.cachedAppVersionId;
+    }
+
+    const resolved = this.resolveAppVersionId();
+    this.cachedAppVersionId = resolved;
+    this.cachedAppVersionResolvedAt = now;
+    return resolved;
+  }
+
+  private async getCurrentUserEmail(): Promise<string | null> {
+    const now = Date.now();
+    if (this.cachedUserEmailLoaded && now - this.cachedUserEmailAt < this.userEmailCacheMs) {
+      return this.cachedUserEmail;
+    }
+
+    try {
+      const unifiedStorage = await this.storageManager.get<UnifiedOAuthStorage>(
+        OAuthStorageHelper.STORAGE_KEY,
+        'sessions'
+      );
+      const session = unifiedStorage
+        ? OAuthStorageHelper.getMostRecentSession(unifiedStorage)
+        : null;
+      const email = session?.user?.email;
+      this.cachedUserEmail =
+        typeof email === 'string' && email.trim().length > 0
+          ? email.trim().toLowerCase().slice(0, 160)
+          : null;
+    } catch {
+      this.cachedUserEmail = null;
+    }
+
+    this.cachedUserEmailAt = now;
+    this.cachedUserEmailLoaded = true;
+    return this.cachedUserEmail;
+  }
+
+  private buildContextTags(appVersionId: string): string[] {
+    return [
+      `os:${this.normalizeTagValue(this.runtimeOs)}`,
+      `app_version:${this.normalizeTagValue(appVersionId)}`,
+    ];
+  }
+
   private mergeTags(primary: string[] | undefined, extra: string[]): string[] {
     const all = [...(Array.isArray(primary) ? primary : []), ...extra].filter(
       (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
@@ -118,24 +188,41 @@ class TelemetryProxyService {
     return Array.from(new Set(all));
   }
 
-  private enrichMetric(metric: TelemetryMetricInput): TelemetryMetricInput {
+  private enrichMetric(metric: TelemetryMetricInput, appVersionId: string): TelemetryMetricInput {
     return {
       ...metric,
-      tags: this.mergeTags(metric.tags, this.contextTags),
+      tags: this.mergeTags(metric.tags, this.buildContextTags(appVersionId)),
     };
   }
 
-  private enrichLog(log: TelemetryLogInput): TelemetryLogInput {
+  private enrichLog(
+    log: TelemetryLogInput,
+    context: { appVersionId: string; userEmail: string | null }
+  ): TelemetryLogInput {
+    const { appVersionId, userEmail } = context;
     return {
       ...log,
-      tags: this.mergeTags(log.tags, this.contextTags),
+      tags: this.mergeTags(log.tags, this.buildContextTags(appVersionId)),
       attributes: {
         ...(log.attributes ?? {}),
         os: this.runtimeOs,
-        app_version: this.appVersionId,
-        desktop_app_version_id: this.appVersionId,
+        app_version: appVersionId,
+        desktop_app_version_id: appVersionId,
+        user_email: userEmail ?? undefined,
       },
     };
+  }
+
+  private shouldForwardLog(log: TelemetryLogInput): boolean {
+    if ((log.level ?? 'info') === 'error') {
+      return true;
+    }
+
+    return (log.tags ?? []).some(
+      tag =>
+        typeof tag === 'string' &&
+        tag.trim().toLowerCase() === TelemetryProxyService.USER_MESSAGE_TAG
+    );
   }
 
   private startFlushLoop(): void {
@@ -264,23 +351,25 @@ class TelemetryProxyService {
   async send(payload: TelemetryPayload): Promise<void> {
     this.startFlushLoop();
 
+    const appVersionId = this.getAppVersionId();
+    const userEmail = await this.getCurrentUserEmail();
     const metrics = Array.isArray(payload.metrics)
-      ? payload.metrics.map(metric => this.enrichMetric(metric))
+      ? payload.metrics.map(metric => this.enrichMetric(metric, appVersionId))
       : [];
-    const errorLogs = Array.isArray(payload.logs)
+    const acceptedLogs = Array.isArray(payload.logs)
       ? payload.logs
-          .filter(log => (log.level ?? 'info') === 'error')
-          .map(log => this.enrichLog(log))
+          .filter(log => this.shouldForwardLog(log))
+          .map(log => this.enrichLog(log, { appVersionId, userEmail }))
       : [];
-    if (metrics.length === 0 && errorLogs.length === 0) {
+    if (metrics.length === 0 && acceptedLogs.length === 0) {
       return;
     }
 
     if (metrics.length > 0) {
       this.pendingMetrics.push(...metrics);
     }
-    if (errorLogs.length > 0) {
-      this.pendingLogs.push(...errorLogs);
+    if (acceptedLogs.length > 0) {
+      this.pendingLogs.push(...acceptedLogs);
     }
     this.trimPendingBuffers();
 
