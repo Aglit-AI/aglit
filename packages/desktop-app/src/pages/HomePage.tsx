@@ -94,7 +94,7 @@ const AgentCard = memo(function AgentCard({
         <button
           type="button"
           onClick={() => onNavigateToAgent(agent.id)}
-          className="text-lg font-semibold text-slate-50 line-clamp-1 text-left hover:text-sky-200 transition-colors cursor-pointer focus:outline-none"
+          className="text-lg font-semibold text-slate-50 line-clamp-2 text-left hover:text-sky-200 transition-colors cursor-pointer focus:outline-none"
         >
           {agent.name}
         </button>
@@ -730,30 +730,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 </button>
               </div>
             </div>
-          ) : featuredAgents.length <= 3 ? (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {featuredAgents.map(agent => (
-                <AgentCard
-                  key={agent.id}
-                  agent={agent}
-                  onLaunchAgent={handleLaunchAgent}
-                  onNavigateToAgent={handleNavigateToAgent}
-                  examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
-                  defaultDescription={t('home.defaultAgentDescription')}
-                />
-              ))}
-            </div>
           ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="flex flex-nowrap gap-4 overflow-x-auto pb-1 pr-1">
               {featuredAgents.map(agent => (
-                <AgentCard
-                  key={agent.id}
-                  agent={agent}
-                  onLaunchAgent={handleLaunchAgent}
-                  onNavigateToAgent={handleNavigateToAgent}
-                  examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
-                  defaultDescription={t('home.defaultAgentDescription')}
-                />
+                <div key={agent.id} className="min-w-[18rem] basis-[18rem] max-w-[18rem] shrink-0">
+                  <AgentCard
+                    agent={agent}
+                    onLaunchAgent={handleLaunchAgent}
+                    onNavigateToAgent={handleNavigateToAgent}
+                    examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
+                    defaultDescription={t('home.defaultAgentDescription')}
+                  />
+                </div>
               ))}
             </div>
           )}

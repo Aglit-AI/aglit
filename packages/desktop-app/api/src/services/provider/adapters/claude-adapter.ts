@@ -22,6 +22,10 @@ import type {
   StreamEventResult,
 } from './base-adapter';
 import { mirrorProviderReadTool } from './provider-read-tool-mirror';
+import {
+  findClaudeCredentialsInKeychain,
+  listClaudeCredentialHashedServiceNames,
+} from '../../../utils/claude-keychain';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -93,12 +97,13 @@ export async function initializeClaudeAdapterCache(): Promise<void> {
   // Pre-fetch keychain credentials
   try {
     if (!cache.keychain) {
-      const { execSync } = require('child_process');
       const username = os.userInfo().username;
-      const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
-      const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
-      if (credentialsJson) {
-        cache.keychain = { json: credentialsJson, fetchedAt: Date.now() };
+      const keychainMatch = findClaudeCredentialsInKeychain({
+        username,
+        configDir: PathManager.getClaudeConfigDir(),
+      });
+      if (keychainMatch?.credentialsJson) {
+        cache.keychain = { json: keychainMatch.credentialsJson, fetchedAt: Date.now() };
         console.log(`⏱️ [ClaudeAdapter] Keychain credentials cached`);
       }
     }
@@ -157,10 +162,14 @@ export class ClaudeAdapter implements ProviderAdapter {
    * Get keychain credentials with global caching that survives HMR.
    * Returns cached value if within TTL, otherwise fetches fresh from Keychain.
    */
-  private getKeychainCredentials(options?: { forceRefresh?: boolean }): string | null {
+  private getKeychainCredentials(options?: {
+    forceRefresh?: boolean;
+    configDir?: string;
+  }): string | null {
     const now = Date.now();
     const cache = getGlobalCache();
     const forceRefresh = options?.forceRefresh === true;
+    const configDir = options?.configDir ?? PathManager.getClaudeConfigDir();
 
     // Return cached if valid
     if (
@@ -179,14 +188,14 @@ export class ClaudeAdapter implements ProviderAdapter {
 
     // Fetch from Keychain
     try {
-      const { execSync } = require('child_process');
       const username = os.userInfo().username;
-      const keychainCmd = `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`;
-      const credentialsJson = execSync(keychainCmd, { stdio: 'pipe', encoding: 'utf8' }).trim();
-
-      if (credentialsJson) {
-        cache.keychain = { json: credentialsJson, fetchedAt: now };
-        return credentialsJson;
+      const keychainMatch = findClaudeCredentialsInKeychain({
+        username,
+        configDir,
+      });
+      if (keychainMatch?.credentialsJson) {
+        cache.keychain = { json: keychainMatch.credentialsJson, fetchedAt: now };
+        return keychainMatch.credentialsJson;
       }
     } catch (error) {
       verboseLog('[ClaudeAdapter] Keychain fetch failed:', error);
@@ -944,7 +953,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       // missing or explicitly expired. Never overwrite a usable local credential blob.
       const endKeychainSync = timeStart('keychainCredentialsSync');
       try {
-        const { exec } = require('child_process');
+        const { execFile } = require('child_process');
         const username = os.userInfo().username;
         const credentialsPath = path.join(configDir, '.credentials.json');
         const credentialsPathExists = fs.existsSync(credentialsPath);
@@ -986,6 +995,7 @@ export class ClaudeAdapter implements ProviderAdapter {
           // right after relogin.
           const credentialsJson = this.getKeychainCredentials({
             forceRefresh: true,
+            configDir,
           });
           if (credentialsJson) {
             const keychainMetadata = this.getCredentialMetadata(credentialsJson);
@@ -1020,29 +1030,37 @@ export class ClaudeAdapter implements ProviderAdapter {
               );
             }
 
-            // Claude Code creates per-project hashed keychain entries like
-            // "Claude Code-credentials-f8564f9b". Update them only when we accepted a
-            // fresh main keychain credential to avoid propagating stale entries.
+            // Claude Code can create per-project hashed keychain entries; keep
+            // those in sync after we accept a newer primary credential blob.
             if (shouldOverwrite && keychainLooksUsable) {
               const updateHashedEntriesAsync = () => {
-                const dumpCmd = `security dump-keychain 2>/dev/null | grep -B5 '"Claude Code-credentials-' | grep 'svce' | grep -o '"Claude Code-credentials-[a-f0-9]*"' | tr -d '"' | sort -u || true`;
-                exec(dumpCmd, { encoding: 'utf8' }, (error: Error | null, stdout: string) => {
-                  if (error) {
-                    verboseLog(`[ClaudeAdapter] Async keychain dump failed:`, error);
-                    return;
-                  }
-                  const hashedServices = stdout
-                    .trim()
-                    .split('\n')
-                    .filter((s: string) => s.startsWith('Claude Code-credentials-'));
-
-                  for (const serviceName of hashedServices) {
-                    const updateCmd = `security add-generic-password -U -s "${serviceName}" -a "${username}" -w '${credentialsJson.replace(/'/g, "'\\''")}'`;
-                    exec(updateCmd, { stdio: 'pipe' }, () => {
+                const hashedServices = listClaudeCredentialHashedServiceNames();
+                for (const serviceName of hashedServices) {
+                  execFile(
+                    'security',
+                    [
+                      'add-generic-password',
+                      '-U',
+                      '-s',
+                      serviceName,
+                      '-a',
+                      username,
+                      '-w',
+                      credentialsJson,
+                    ],
+                    { encoding: 'utf8' },
+                    (error: Error | null) => {
+                      if (error) {
+                        verboseLog(
+                          `⚠️ [ClaudeAdapter] Failed to update keychain entry ${serviceName}:`,
+                          error
+                        );
+                        return;
+                      }
                       verboseLog(`✅ [ClaudeAdapter] Async updated keychain entry: ${serviceName}`);
-                    });
-                  }
-                });
+                    }
+                  );
+                }
               };
 
               // Fire and forget - don't wait for this

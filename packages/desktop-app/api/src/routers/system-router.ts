@@ -18,6 +18,7 @@ import stripJsonComments from 'strip-json-comments';
 import { container } from 'tsyringe';
 import { openNativeTerminalWindow } from '../utils/open-native-terminal';
 import { PathManager } from '../utils/path-manager';
+import { findClaudeCredentialsInKeychain } from '../utils/claude-keychain';
 import { formatShellInvocation } from '../services/core/terminal/terminal-shell-command';
 
 import { normalizeProviderInput } from '@aglit-ai/types';
@@ -835,13 +836,13 @@ export function createSystemRouter(
       try {
         // Use both service name (-s) and account name (-a) for exact matching
         const username = os.userInfo().username;
-        const keychainResult = execSync(
-          `security find-generic-password -s "Claude Code-credentials" -a "${username}" -w`,
-          { stdio: 'pipe', encoding: 'utf8' }
-        ).trim();
+        const keychainMatch = findClaudeCredentialsInKeychain({
+          username,
+          configDir: claudeConfigDir,
+        });
 
-        if (keychainResult) {
-          evidencePaths.push('macOS Keychain: Claude Code-credentials');
+        if (keychainMatch?.credentialsJson) {
+          evidencePaths.push(`macOS Keychain: ${keychainMatch.serviceName}`);
         }
       } catch (error) {
         const errorMessage =

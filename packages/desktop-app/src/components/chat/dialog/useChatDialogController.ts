@@ -4062,6 +4062,33 @@ export function useChatDialogController({
             return prev;
           }
           if (options?.fromServer && prevCount > nextCount) {
+            const nextFinalMessageMs = resolveLatestAssistantFinalMessageMs(
+              conversationForState.messages ?? []
+            );
+            if (nextFinalMessageMs !== null) {
+              const prevHasTrailingThoughtAfterFinal = (prev.messages ?? []).some(message => {
+                if (!message || message.role !== 'assistant') {
+                  return false;
+                }
+                const metadata = asRecord(message.metadata);
+                const metadataMessageType =
+                  typeof metadata?.messageType === 'string'
+                    ? metadata.messageType.trim().toLowerCase()
+                    : '';
+                const isThoughtMessage =
+                  message.messageType === 'thought' ||
+                  metadataMessageType === 'thought' ||
+                  metadata?.isReasoning === true;
+                if (!isThoughtMessage) {
+                  return false;
+                }
+                const timestampMs = resolveTimestampMs(message.timestamp);
+                return Number.isFinite(timestampMs) && timestampMs > nextFinalMessageMs;
+              });
+              if (prevHasTrailingThoughtAfterFinal) {
+                return conversationForState;
+              }
+            }
             return prev;
           }
           return conversationForState;
@@ -6256,6 +6283,94 @@ export function useChatDialogController({
         return;
       }
 
+      const isAssistantThoughtMessage = (message: SessionMessage | undefined | null): boolean => {
+        if (!message || message.role !== 'assistant') {
+          return false;
+        }
+        if (message.messageType === 'thought') {
+          return true;
+        }
+        const metadata = asRecord(message.metadata);
+        const metadataMessageType =
+          typeof metadata?.messageType === 'string'
+            ? metadata.messageType.trim().toLowerCase()
+            : '';
+        return metadataMessageType === 'thought' || metadata?.isReasoning === true;
+      };
+
+      const hasFinalAssistantMessage = (
+        messages: SessionMessage[] | undefined,
+        finalText: string
+      ): boolean => {
+        if (!messages || messages.length === 0) {
+          return false;
+        }
+        return messages.some(message => {
+          if (!message || message.role !== 'assistant') {
+            return false;
+          }
+          if (typeof message.content !== 'string' || message.content.trim() !== finalText) {
+            return false;
+          }
+          return !isAssistantThoughtMessage(message);
+        });
+      };
+
+      const appendFinalAssistantMessage = (finalText: string, timestampValue?: unknown): void => {
+        const trimmedFinal = finalText.trim();
+        if (!trimmedFinal) {
+          return;
+        }
+        const finalTimestamp =
+          timestampValue instanceof Date ||
+          typeof timestampValue === 'string' ||
+          typeof timestampValue === 'number'
+            ? ensureDate(timestampValue)
+            : new Date();
+        const finalAssistantMessage: SessionMessage = {
+          role: 'assistant',
+          content: trimmedFinal,
+          timestamp: finalTimestamp,
+          id: crypto.randomUUID(),
+          messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
+          metadata: { fromRespondToUserTool: true },
+        };
+
+        const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
+        const alreadyInEvents = existingEvents.some(
+          eventEntry =>
+            eventEntry.kind === 'message' &&
+            hasFinalAssistantMessage([eventEntry.message], trimmedFinal)
+        );
+        const alreadyInSession = hasFinalAssistantMessage(currentSession?.messages, trimmedFinal);
+        if (alreadyInEvents || alreadyInSession) {
+          return;
+        }
+
+        const messageEvent: SessionEvent = {
+          kind: 'message' as const,
+          timestamp: finalTimestamp,
+          message: finalAssistantMessage,
+        };
+        sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
+          existingEvents,
+          messageEvent
+        );
+        if (sessionContextRef.current[trackedSessionId]) {
+          rebuildConversationFromEvents(trackedSessionId);
+          return;
+        }
+
+        setCurrentSession(prev => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            messages: insertMessageByTimestamp(prev.messages ?? [], finalAssistantMessage),
+            lastActivity: new Date(),
+          };
+        });
+      };
+
       // Handle session_finalized event - this is when the agent properly calls respond_to_user
       if (event.type === 'session_finalized') {
         const finalMessage = (event as any)?.finalMessage;
@@ -6280,52 +6395,7 @@ export function useChatDialogController({
 
         // Add the final message as an assistant message and store follow-up suggestions
         if (hasFinalMessage) {
-          const trimmedFinal = finalMessage.trim();
-          const finalTimestamp = ensureDate((event as any)?.timestamp ?? Date.now());
-          const finalAssistantMessage: SessionMessage = {
-            role: 'assistant',
-            content: trimmedFinal,
-            timestamp: finalTimestamp,
-            id: crypto.randomUUID(),
-            messageType: 'message', // Final answer from respond_to_user tool (not a 'thought')
-          };
-
-          const existingEvents = sessionEventsRef.current[trackedSessionId] ?? [];
-          const finalSignature = buildMessageSignature(finalAssistantMessage);
-          const alreadyInEvents = existingEvents.some(
-            eventEntry =>
-              eventEntry.kind === 'message' &&
-              buildMessageSignature(eventEntry.message) === finalSignature
-          );
-          const alreadyInSession = currentSession?.messages?.some(
-            message =>
-              message.role === 'assistant' &&
-              typeof message.content === 'string' &&
-              message.content.trim() === trimmedFinal
-          );
-          if (!alreadyInEvents && !alreadyInSession) {
-            const messageEvent: SessionEvent = {
-              kind: 'message' as const,
-              timestamp: finalTimestamp,
-              message: finalAssistantMessage,
-            };
-            sessionEventsRef.current[trackedSessionId] = insertSessionEventByTimestamp(
-              existingEvents,
-              messageEvent
-            );
-            if (sessionContextRef.current[trackedSessionId]) {
-              rebuildConversationFromEvents(trackedSessionId);
-            } else {
-              setCurrentSession(prev => {
-                if (!prev) return prev;
-                return {
-                  ...prev,
-                  messages: insertMessageByTimestamp(prev.messages ?? [], finalAssistantMessage),
-                  lastActivity: new Date(),
-                };
-              });
-            }
-          }
+          appendFinalAssistantMessage(finalMessage.trim(), (event as any)?.timestamp ?? Date.now());
         }
         const normalizedSuggestions = Array.isArray(followUpSuggestions)
           ? followUpSuggestions.filter(
@@ -6365,6 +6435,10 @@ export function useChatDialogController({
           isStreaming: false,
           lastActivity: Date.now(),
         });
+        // respond_to_user finalization should supersede any lingering streaming "thought" text.
+        setStreamingOutput('');
+        streamingOutputRef.current = '';
+        syntheticFillerTextRef.current = null;
 
         setCurrentSession(prev => {
           if (!prev) {
@@ -6556,7 +6630,10 @@ export function useChatDialogController({
         // Save any partial streaming output as an assistant message before hydration.
         // Use ref-backed latest text to avoid stale closure values inside event handler.
         const latestStreamingOutput = streamingOutputRef.current;
+        const shouldPersistStreamingOutputAsThought =
+          awaitingUserMessageRef.current[trackedSessionId] !== true;
         if (
+          shouldPersistStreamingOutputAsThought &&
           latestStreamingOutput &&
           latestStreamingOutput.trim().length > 0 &&
           !isSyntheticFillerOutput(latestStreamingOutput)
@@ -6959,6 +7036,46 @@ export function useChatDialogController({
             hasPendingApproval: false,
           });
           setLoading(false);
+          // respond_to_user marks turn completion; clear transient stream text immediately.
+          setStreamingOutput('');
+          streamingOutputRef.current = '';
+          syntheticFillerTextRef.current = null;
+          if (normalizedEventType === 'tool_complete' && !hiddenFromConversation) {
+            const toolFinalMessage =
+              toolArgs &&
+              typeof toolArgs === 'object' &&
+              typeof (toolArgs as { finalMessage?: unknown }).finalMessage === 'string'
+                ? (toolArgs as { finalMessage: string }).finalMessage.trim()
+                : '';
+            if (toolFinalMessage) {
+              appendFinalAssistantMessage(
+                toolFinalMessage,
+                (toolData as { timestamp?: string | number | Date }).timestamp ?? Date.now()
+              );
+            }
+
+            const toolFollowUpSuggestionsRaw =
+              toolArgs && typeof toolArgs === 'object'
+                ? (toolArgs as { followUpSuggestions?: unknown }).followUpSuggestions
+                : undefined;
+            const toolFollowUpSuggestions = Array.isArray(toolFollowUpSuggestionsRaw)
+              ? toolFollowUpSuggestionsRaw.filter(
+                  (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
+                )
+              : [];
+            if (toolFollowUpSuggestions.length > 0) {
+              setCurrentSession(prev => {
+                if (!prev) {
+                  return prev;
+                }
+                return {
+                  ...prev,
+                  followUpSuggestions: toolFollowUpSuggestions,
+                  lastActivity: new Date(),
+                };
+              });
+            }
+          }
         }
         const isAwaitingUserMessage = awaitingUserMessageRef.current[trackedSessionId] === true;
         const shouldHoldStop =

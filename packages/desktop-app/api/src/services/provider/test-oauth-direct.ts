@@ -1,10 +1,16 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { execSync } from 'child_process';
+import { PathManager } from '../../utils/path-manager';
+import { findClaudeCredentialsInKeychain } from '../../utils/claude-keychain';
 
 async function testOAuthDirect() {
   // Get OAuth token from keychain
-  const credsJson = execSync('security find-generic-password -s "Claude Code-credentials" -w', { encoding: 'utf-8' });
-  const creds = JSON.parse(credsJson);
+  const keychainMatch = findClaudeCredentialsInKeychain({
+    configDir: PathManager.getClaudeConfigDir(),
+  });
+  if (!keychainMatch) {
+    throw new Error('Claude credentials not found in keychain');
+  }
+  const creds = JSON.parse(keychainMatch.credentialsJson);
   const token = creds.claudeAiOauth.accessToken;
 
   console.log('Token prefix:', token.substring(0, 25) + '...');
@@ -17,15 +23,15 @@ async function testOAuthDirect() {
     defaultHeaders: {
       'anthropic-beta': 'oauth-2025-04-20',
       'x-service-name': 'claude-code',
-      'User-Agent': 'claude-code/2.1.5'
-    }
+      'User-Agent': 'claude-code/2.1.5',
+    },
   });
 
   try {
     const message = await client.messages.create({
       model: 'claude-sonnet-4-20250514',
       max_tokens: 50,
-      messages: [{ role: 'user', content: 'say hi' }]
+      messages: [{ role: 'user', content: 'say hi' }],
     });
     console.log('Response:', (message.content[0] as any).text);
     console.log('Time:', Date.now() - start, 'ms');
