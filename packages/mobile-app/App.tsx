@@ -8267,12 +8267,39 @@ true;
       const killUrl = appendRemoteAccessDeviceId(
         `${REMOTE_ACCESS_API_URL}/system/emergency-kill-switch`
       );
+      const requestPayload = {
+        trigger: 'mobile_emergency_kill_switch',
+        requestedAt: new Date().toISOString(),
+      };
+      if (!accessTokenRef.current) {
+        await refreshAccessTokenSafely();
+      }
       const response = await fetchWithRetry(
         killUrl,
-        () => ({
-          method: 'POST',
-          headers: buildAuthHeaders(),
-        }),
+        () => {
+          const signedRequest = buildSignedRequest('POST', requestPayload, {
+            encrypt: true,
+          });
+          const bearerToken = accessTokenRef.current
+            ? accessTokenRef.current.startsWith('Bearer ')
+              ? accessTokenRef.current
+              : `Bearer ${accessTokenRef.current}`
+            : null;
+          const headers = { ...signedRequest.headers };
+          if (bearerToken) {
+            if (!headers.Authorization) {
+              headers.Authorization = bearerToken;
+            }
+            if (!headers['X-Aglit-Authorization']) {
+              headers['X-Aglit-Authorization'] = bearerToken;
+            }
+          }
+          return {
+            method: 'POST',
+            headers,
+            body: signedRequest.body,
+          };
+        },
         {
           onRetry: async (_, res) => {
             if (res?.status === 401) {
@@ -8305,7 +8332,7 @@ true;
     }
   }, [
     appendRemoteAccessDeviceId,
-    buildAuthHeaders,
+    buildSignedRequest,
     hasSession,
     isEmergencyKillInFlight,
     logAppEvent,
