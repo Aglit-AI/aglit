@@ -44,6 +44,7 @@ import { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 import { createSkillsRouter } from './routers/skills-router';
+import { createPackageResourcesRouter } from './routers/package-resources-router';
 // MCP SSE router removed - unguarded HTTP endpoint is a security vulnerability
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
@@ -159,6 +160,8 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildGeminiRouter = () => createGeminiRouter();
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
   const buildSkillsRouter = () => createSkillsRouter();
+  const buildPackageResourcesRouter = () =>
+    createPackageResourcesRouter({ prefix: 'system/package-resources' });
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },
@@ -170,6 +173,11 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
     { path: '/remote-user-access', name: 'Remote User Access', build: buildRemoteUserAccessRouter },
     { path: '/me/push', name: 'Push Notifications', build: buildPushNotificationRouter },
     { path: '/system/setup', name: 'Setup', aliases: ['/setup'], build: buildSetupRouter },
+    {
+      path: '/system/package-resources',
+      name: 'Package Resources',
+      build: buildPackageResourcesRouter,
+    },
     { path: '/system', name: 'System', build: buildSystemRouter },
     { path: '/remote-access', name: 'Remote Access', build: buildRemoteAccessRouter },
     { path: '/desktop-sessions', name: 'Desktop Session', build: buildDesktopSessionRouter },

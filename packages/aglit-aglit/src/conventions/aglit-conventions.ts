@@ -6,17 +6,17 @@ export const AGLIT_AGLIT_CONVENTIONS: AglitRepoConventions = {
   requiredFolders: ['agents', 'tasks', 'tools', 'profiles', 'conventions'],
   namingRules: [
     'Use aglit-prefixed stable IDs for all resources (agents, tasks, and profiles).',
-    'Keep customer-facing task names explicit about outcome and verification steps.',
-    'Create-chat tasks should target a specific agent_id and include completion criteria.',
+    'Low-risk root tasks should have explicit outcome-focused names (designer, canary release, marketing video).',
+    'High-risk agent IDs should clearly indicate restricted purpose (cloudflare, reddit).',
   ],
   securityRules: [
-    'Marketing and moderation agents must run with explicit browser and container profile IDs.',
-    'Browser profiles should only allow required domains for each agent workflow.',
-    'Container profiles should default to executionMode=container with restricted paths and commands.',
+    'Security split is mandatory: low-risk automations run as root-agent tasks; high-risk external surfaces run as isolated agents.',
+    'Only Cloudflare and Reddit workflows are isolated agents in this package due prompt-injection risk.',
+    'High-risk agents must run with strict domain allowlists plus containerized terminal profile restrictions.',
   ],
   taskRules: [
-    'All operational tasks here are on-demand by default (trigger: []).',
-    'Task instructions should include verification checkpoints and expected output format.',
-    'Escalation actions (like Linear ticket creation) must be conditional and reasoned in output.',
+    'Root-agent tasks in this package must stay on-demand (trigger: []).',
+    'Root-agent tasks should only cover low-risk internal workflows.',
+    'Task instructions should include concrete completion criteria and output format.',
   ],
 };

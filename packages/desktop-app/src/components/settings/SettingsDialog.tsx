@@ -54,6 +54,7 @@ import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { AuthProviderButtons } from '../shared/AuthProviderButtons';
+import { AglitPackageImportDialog } from './AglitPackageImportDialog';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 type SystemBugReportRow = AggregatedBugReport;
@@ -107,6 +108,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [systemBugLoading, setSystemBugLoading] = useState(false);
   const [systemBugError, setSystemBugError] = useState<string | null>(null);
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
+  const [isPackageImportDialogOpen, setIsPackageImportDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
 
@@ -1455,6 +1457,28 @@ export const SettingsDialog = memo(function SettingsDialog({
                     View Bug Reports
                   </button>
                 </div>
+
+                {/* Package Resources */}
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="flex items-center gap-2.5 mb-3">
+                    <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
+                      <Download size={16} className="text-cyan-300" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-slate-100">Aglit Packages</p>
+                      <p className="text-[11px] text-slate-400 truncate">
+                        Import multiple versioned package resource sets by path.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsPackageImportDialogOpen(true)}
+                    className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
+                  >
+                    Import Packages
+                  </button>
+                </div>
               </div>
             )}
 
@@ -1611,6 +1635,11 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         </div>
       </Dialog>
+
+      <AglitPackageImportDialog
+        isOpen={isPackageImportDialogOpen}
+        onClose={() => setIsPackageImportDialogOpen(false)}
+      />
 
       {/* Voice Provider Setup Dialog */}
       {voiceSettingsMode && (

@@ -8,7 +8,9 @@
   "types": "dist/src/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "type-check": "tsc --noEmit"
+    "type-check": "tsc --noEmit",
+    "validate:configs": "node --experimental-strip-types scripts/validate-configs.ts",
+    "export:defaults": "node --experimental-strip-types scripts/export-defaults.ts"
   },
   "dependencies": {
     "@aglit-ai/sdk": "workspace:*",

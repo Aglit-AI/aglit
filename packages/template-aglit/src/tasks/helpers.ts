@@ -1,4 +1,4 @@
-import type { AglitTaskTemplate } from '../types';
+import type { AglitTaskTemplate } from '../types.js';
 
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 

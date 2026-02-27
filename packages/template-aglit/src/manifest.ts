@@ -1,22 +1,23 @@
-import { TEMPLATE_AGENT } from './agents/template-agent';
-import { TEMPLATE_AGLIT_CONVENTIONS } from './conventions/template-conventions';
-import { TEMPLATE_BROWSER_PROFILES } from './profiles/template-browser-profiles';
-import { TEMPLATE_CONTAINER_PROFILES } from './profiles/template-container-profiles';
-import { TEMPLATE_DESKTOP_APP_PROFILES } from './profiles/template-desktop-app-profiles';
-import { TEMPLATE_TASKS } from './tasks/template-tasks';
-import { TEMPLATE_CUSTOM_TOOLS } from './tools/template-custom-tools';
-import type { AglitRepoPackageManifest } from './types';
+import { SPECIAL_RISK_AGENTS } from './agents/index.js';
+import { CONVENTIONS } from './conventions/index.js';
+import { BROWSER_PROFILES, CONTAINER_PROFILES, DESKTOP_APP_PROFILES } from './profiles/index.js';
+import { TASKS } from './tasks/index.js';
+import { CUSTOM_TOOLS } from './tools/index.js';
+import type { AglitRepoPackageManifest } from './types.js';
 
-export const TEMPLATE_AGLIT_PACKAGE: AglitRepoPackageManifest = {
+export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
   slug: 'template-aglit',
   displayName: 'Template Aglit Package',
-  conventions: TEMPLATE_AGLIT_CONVENTIONS,
+  conventions: CONVENTIONS,
   resources: {
-    agents: [TEMPLATE_AGENT],
-    tasks: TEMPLATE_TASKS,
-    customTools: TEMPLATE_CUSTOM_TOOLS,
-    browserProfiles: TEMPLATE_BROWSER_PROFILES,
-    containerProfiles: TEMPLATE_CONTAINER_PROFILES,
-    desktopAppProfiles: TEMPLATE_DESKTOP_APP_PROFILES,
+    agents: SPECIAL_RISK_AGENTS,
+    tasks: TASKS,
+    customTools: CUSTOM_TOOLS,
+    browserProfiles: BROWSER_PROFILES,
+    containerProfiles: CONTAINER_PROFILES,
+    desktopAppProfiles: DESKTOP_APP_PROFILES,
   },
 };
+
+// Backward-compatible alias
+export const TEMPLATE_AGLIT_PACKAGE = PACKAGE_MANIFEST;

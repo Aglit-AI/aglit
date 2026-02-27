@@ -26,6 +26,7 @@
  * - AGLIT_SMOKE_OAUTH_CANARY_ONLY=1 (skip all checks except provider OAuth via windowed chat)
  * - AGLIT_SMOKE_SKIP_OAUTH_CANARY=1 (bypass OAuth canary entirely)
  * - AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY (default: 1)
+ * - AGLIT_SMOKE_SKIP_CREATE_CHAT_CANARY=1 (skip create-chat QA/bootstrapping canaries)
  * - AGLIT_SMOKE_SETUP_CHAT_PROVIDER (optional provider override for bootstrap chat)
  * - AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS
  * - AGLIT_SMOKE_SETUP_CHAT_PROMPT (optional explicit bootstrap prompt)
@@ -3816,6 +3817,10 @@ async function runProviderHelloCanaries({ agentId, providerIds, smokeUserData })
 }
 
 async function runProviderSetupBootstrapChatCanary({ agentId, providerIds }) {
+  if ((process.env.AGLIT_SMOKE_SKIP_CREATE_CHAT_CANARY || '').trim() === '1') {
+    ok('skipping provider setup bootstrap chat canary (AGLIT_SMOKE_SKIP_CREATE_CHAT_CANARY=1)');
+    return;
+  }
   const enabled = getEnvInteger('AGLIT_SMOKE_REQUIRE_SETUP_CHAT_BOOTSTRAP_CANARY', 1, {
     min: 0,
     max: 1,
@@ -5310,8 +5315,18 @@ async function main() {
     (process.env.AGLIT_SMOKE_GEMINI_CHAT_CANARY_ONLY || '').trim() === '1';
   const securityCanaryOnly = (process.env.AGLIT_SMOKE_SECURITY_CANARY_ONLY || '').trim() === '1';
   const createChatQaOnly = (process.env.AGLIT_SMOKE_CREATE_CHAT_QA_ONLY || '').trim() === '1';
+  const skipCreateChatCanary =
+    (process.env.AGLIT_SMOKE_SKIP_CREATE_CHAT_CANARY || '').trim() === '1';
 
   if (createChatQaOnly) {
+    if (skipCreateChatCanary) {
+      ok('skipping create-chat QA canary (AGLIT_SMOKE_SKIP_CREATE_CHAT_CANARY=1)');
+      ok('PASS');
+      try {
+        closeLocalSdkIpcConnections();
+      } catch {}
+      process.exit(0);
+    }
     const createChatSessionId = `smoke-create-chat-qa-${Date.now()}`;
     const createChatTimeoutMs = getEnvTimeoutMs('AGLIT_SMOKE_CREATE_CHAT_QA_TIMEOUT_MS', 180_000);
     ok(`[CreateChatQA] opening windowed chat session ${createChatSessionId}`);

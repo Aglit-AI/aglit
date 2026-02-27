@@ -16,6 +16,7 @@ const SIGNATURE_CHECK_INTERVAL_MS = 1000; // Check every second
 const DEFAULT_MAX_UPDATE_DOWNLOAD_BYTES = 3 * 1024 * 1024 * 1024; // 3 GB safety guard
 const DEFAULT_MAX_MAC_FULL_UPDATE_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB safety guard for full mac downloads
 const MAX_UPDATE_METADATA_BYTES = 5 * 1024 * 1024; // 5 MB for update YAML/JSON
+const UPDATE_CHECK_RETRY_DELAY_MS = 2000;
 const FALLBACK_WINDOWS_UPDATER_CACHE_DIR_NAMES = [
   '@aglit-ai-updater',
   '@aglit-aidesktop-app-updater',
@@ -44,6 +45,11 @@ interface UpdateCheckResult {
   info?: UpdateInfo;
   error?: Error;
   repoSlug?: string;
+}
+
+interface UpdateCheckAttempt {
+  useNodeExecutor: boolean;
+  modeLabel: 'electron' | 'node';
 }
 
 export class AutoUpdaterService extends EventEmitter {
@@ -564,6 +570,8 @@ export class AutoUpdaterService extends EventEmitter {
       message.includes('net::err_failed') ||
       message.includes('net::err_connection') ||
       message.includes('net::err_internet_disconnected') ||
+      message.includes('net::err_http2_server_refused_stream') ||
+      message.includes('net::err_http2_protocol_error') ||
       message.includes('net::err_timed_out') ||
       message.includes('econnreset') ||
       message.includes('etimedout') ||
@@ -600,6 +608,121 @@ export class AutoUpdaterService extends EventEmitter {
 
       this.clearPendingWindowsUpdate(reason, path.join(cacheDir, 'pending'));
     }
+  }
+
+  private toError(error: unknown): Error {
+    return error instanceof Error ? error : new Error(String(error));
+  }
+
+  private getUpdateCheckAttempts(): UpdateCheckAttempt[] {
+    const rawMode = (process.env.AGLIT_UPDATER_HTTP_EXECUTOR || '').trim().toLowerCase();
+
+    if (process.platform !== 'darwin') {
+      return [
+        { useNodeExecutor: false, modeLabel: 'electron' },
+        { useNodeExecutor: false, modeLabel: 'electron' },
+      ];
+    }
+
+    if (rawMode === 'node') {
+      return [
+        { useNodeExecutor: true, modeLabel: 'node' },
+        { useNodeExecutor: true, modeLabel: 'node' },
+      ];
+    }
+
+    if (rawMode === 'electron') {
+      return [
+        { useNodeExecutor: false, modeLabel: 'electron' },
+        { useNodeExecutor: false, modeLabel: 'electron' },
+      ];
+    }
+
+    return [
+      { useNodeExecutor: false, modeLabel: 'electron' },
+      { useNodeExecutor: true, modeLabel: 'node' },
+    ];
+  }
+
+  private async checkForUpdatesWithRetry(contextLabel: string): Promise<void> {
+    const attempts = this.getUpdateCheckAttempts();
+    let lastError: Error | null = null;
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
+      const attempt = attempts[attemptIndex];
+      try {
+        await this.runWithHttpExecutor(attempt.useNodeExecutor ? this.nodeHttpExecutor : null, () =>
+          autoUpdater.checkForUpdates()
+        );
+        return;
+      } catch (error) {
+        const normalizedError = this.toError(error);
+        lastError = normalizedError;
+        const canRetry = attemptIndex < attempts.length - 1 && this.isNetworkError(normalizedError);
+
+        if (!canRetry) {
+          throw normalizedError;
+        }
+
+        const nextAttempt = attempts[attemptIndex + 1];
+        console.warn(
+          `⚠️ [AutoUpdater] ${contextLabel} failed via ${attempt.modeLabel} transport (${normalizedError.message}). Retrying via ${nextAttempt.modeLabel} transport...`
+        );
+        await new Promise(resolve => setTimeout(resolve, UPDATE_CHECK_RETRY_DELAY_MS));
+      }
+    }
+
+    if (lastError) {
+      throw lastError;
+    }
+  }
+
+  private async checkForUpdatesForRepoWithRetry(repoSlug: string): Promise<UpdateCheckResult> {
+    const attempts = this.getUpdateCheckAttempts();
+    let lastResult: UpdateCheckResult = {
+      status: 'error',
+      error: new Error(`Update check failed for ${repoSlug}`),
+    };
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex += 1) {
+      const attempt = attempts[attemptIndex];
+      const result = await new Promise<UpdateCheckResult>(resolve => {
+        this.currentCheckResolve = resolve;
+
+        void this.runWithHttpExecutor(attempt.useNodeExecutor ? this.nodeHttpExecutor : null, () =>
+          autoUpdater.checkForUpdates()
+        ).catch(error => {
+          const normalizedError = this.toError(error);
+          if (this.currentCheckResolve) {
+            const resolver = this.currentCheckResolve;
+            this.currentCheckResolve = null;
+            resolver({ status: 'error', error: normalizedError });
+          } else {
+            resolve({ status: 'error', error: normalizedError });
+          }
+        });
+      });
+
+      if (result.status !== 'error') {
+        return result;
+      }
+
+      lastResult = result;
+      const canRetry =
+        attemptIndex < attempts.length - 1 &&
+        Boolean(result.error && this.isNetworkError(result.error));
+      if (!canRetry) {
+        return result;
+      }
+
+      const nextAttempt = attempts[attemptIndex + 1];
+      console.warn(
+        `⚠️ [AutoUpdater] Repo update check failed for ${repoSlug} via ${attempt.modeLabel} transport (${result.error?.message ?? 'unknown error'}). Retrying via ${nextAttempt.modeLabel} transport...`
+      );
+      await new Promise(resolve => setTimeout(resolve, UPDATE_CHECK_RETRY_DELAY_MS));
+    }
+
+    return lastResult;
   }
 
   private async handleDownloadError(error: Error): Promise<boolean> {
@@ -1237,20 +1360,7 @@ export class AutoUpdaterService extends EventEmitter {
 
   private async checkForUpdatesForRepo(repoSlug: string): Promise<UpdateCheckResult> {
     this.setGithubFeedForRepo(repoSlug);
-
-    return new Promise(resolve => {
-      this.currentCheckResolve = resolve;
-
-      autoUpdater.checkForUpdates().catch(error => {
-        if (this.currentCheckResolve) {
-          const resolver = this.currentCheckResolve;
-          this.currentCheckResolve = null;
-          resolver({ status: 'error', error });
-        } else {
-          resolve({ status: 'error', error });
-        }
-      });
-    });
+    return await this.checkForUpdatesForRepoWithRetry(repoSlug);
   }
 
   private getGithubRepoUrl(): string {
@@ -1515,9 +1625,9 @@ export class AutoUpdaterService extends EventEmitter {
         return;
       }
       try {
-        await autoUpdater.checkForUpdates();
+        await this.checkForUpdatesWithRetry('Custom-feed update check');
       } catch (error) {
-        this.emitUpdateError(error as Error);
+        this.emitUpdateError(this.toError(error));
       }
       return;
     }
@@ -1530,9 +1640,9 @@ export class AutoUpdaterService extends EventEmitter {
       }
 
       try {
-        await autoUpdater.checkForUpdates();
+        await this.checkForUpdatesWithRetry('GitHub update check');
       } catch (error) {
-        this.emitUpdateError(error as Error);
+        this.emitUpdateError(this.toError(error));
       }
       return;
     }

@@ -2,11 +2,22 @@
 
 Starter template for a company-specific Aglit repo package.
 
+## Security-first design split
+
+- Low-risk automations should be root-agent tasks:
+  - Designer task
+  - Canary release validation task
+  - Marketing video task
+- High-risk prompt-injection surfaces should be isolated agents:
+  - Cloudflare security agent (`Ethan`)
+  - Reddit moderation agent (`Maya`)
+- Isolated agents use strict browser allowlists plus containerized terminal restrictions.
+
 ## What this package demonstrates
 
-- Agent definitions with explicit security profiles
+- Two high-risk isolated agent definitions with explicit security profiles
 - Custom tool metadata records
-- On-demand task definitions using `p1_chat` create-chat flows
+- On-demand root-agent task definitions using `p1_chat` create-chat flows
 - Browser profile restrictions (domain allowlists)
 - Container/terminal profile restrictions
 - Desktop app profile restrictions
@@ -25,7 +36,10 @@ Starter template for a company-specific Aglit repo package.
 ```ts
 import { TEMPLATE_AGLIT_PACKAGE } from '@aglit-ai/template-aglit';
 
-console.log(TEMPLATE_AGLIT_PACKAGE.resources.agents.map(agent => agent.id));
+console.log({
+  tasks: TEMPLATE_AGLIT_PACKAGE.resources.tasks.map(t => t.id),
+  isolatedAgents: TEMPLATE_AGLIT_PACKAGE.resources.agents.map(a => a.id),
+});
 ```
 
 ## GitHub template readiness

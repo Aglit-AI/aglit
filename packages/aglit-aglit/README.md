@@ -2,15 +2,26 @@
 
 Company package for Aglit's own agents, tasks, profiles, and tool references.
 
+## Security design principles
+
+- Low-risk workflows are root-agent tasks.
+  - Designer task
+  - Canary release validation task
+  - Marketing video task
+- High-risk prompt-injection surfaces are isolated into dedicated agents.
+  - Cloudflare security agent (`Ethan`)
+  - Reddit moderation agent (`Maya`)
+- High-risk agents are restricted by:
+  - strict browser allowlists
+  - containerized terminal execution
+  - browser-only desktop app access
+
 ## Included resources
 
-- On-demand create-chat tasks for:
-  - release canary validation flow
-  - Cloudflare 24h error triage + Linear ticketing
-- Marketing video agent with restricted sites and container sandbox profile
-- Reddit moderation/upsell agent restricted to Reddit and container sandbox profile
-- Browser/container/desktop profiles used by those agents
-- Custom tool records for Aglit's core web workflows
+- 3 on-demand root-agent tasks for low-risk operations and creation work
+- 2 isolated high-risk agents (Cloudflare + Reddit)
+- Browser/container/desktop profiles for high-risk agents
+- Custom tool allowlist for high-risk flows
 
 ## Import
 

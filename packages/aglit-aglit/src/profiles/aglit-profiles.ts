@@ -4,7 +4,7 @@ import { DEFAULT_BROWSER_APP_BUNDLE_IDS } from '@aglit-ai/types';
 const AGLIT_TIMESTAMP = '2026-02-27T00:00:00.000Z';
 
 export const AGLIT_PROFILE_IDS = {
-  marketingBrowser: 'browser-profile-aglit-marketing-restricted',
+  cloudflareBrowser: 'browser-profile-aglit-cloudflare-restricted',
   redditBrowser: 'browser-profile-aglit-reddit-restricted',
   sharedContainer: 'terminal-profile-aglit-container-sandbox',
   browserOnlyDesktop: 'desktop-app-profile-aglit-browser-only',
@@ -12,10 +12,10 @@ export const AGLIT_PROFILE_IDS = {
 
 export const AGLIT_BROWSER_PROFILES: BrowserProfile[] = [
   {
-    id: AGLIT_PROFILE_IDS.marketingBrowser,
-    name: 'Aglit Marketing Sites Only',
+    id: AGLIT_PROFILE_IDS.cloudflareBrowser,
+    name: 'Aglit Cloudflare + Linear Only',
     description:
-      'Restrict browser access for marketing workflows to Gemini, ChatGPT, XAI/Grok, and Kling domains.',
+      'Restrict browser access for Cloudflare security workflows to Cloudflare and Linear only.',
     createdAt: AGLIT_TIMESTAMP,
     updatedAt: AGLIT_TIMESTAMP,
     isActive: true,
@@ -24,19 +24,15 @@ export const AGLIT_BROWSER_PROFILES: BrowserProfile[] = [
     settings: {
       securitySettings: {
         allowedOrigins: [
-          'https://gemini.google.com/*',
-          'https://chatgpt.com/*',
-          'https://x.com/*',
-          'https://grok.com/*',
-          'https://x.ai/*',
-          'https://klingai.com/*',
-          'https://app.klingai.com/*',
+          'https://dash.cloudflare.com/*',
+          'https://www.cloudflare.com/*',
+          'https://linear.app/*',
         ],
       },
       metadata: {
         managed: false,
-        slug: 'aglit-marketing-restricted',
-        categories: ['Aglit', 'Marketing'],
+        slug: 'aglit-cloudflare-restricted',
+        categories: ['Aglit', 'Security', 'Operations'],
       },
     },
   },
@@ -56,7 +52,7 @@ export const AGLIT_BROWSER_PROFILES: BrowserProfile[] = [
       metadata: {
         managed: false,
         slug: 'aglit-reddit-only',
-        categories: ['Aglit', 'Moderation'],
+        categories: ['Aglit', 'Security', 'Moderation'],
       },
     },
   },

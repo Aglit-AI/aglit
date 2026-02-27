@@ -1,15 +1,8 @@
-export * from './types';
-export * from './manifest';
+export * from './types.js';
+export * from './manifest.js';
 
-export * from './conventions/template-conventions';
-
-export * from './agents/template-agent';
-
-export * from './tasks/helpers';
-export * from './tasks/template-tasks';
-
-export * from './tools/template-custom-tools';
-
-export * from './profiles/template-browser-profiles';
-export * from './profiles/template-container-profiles';
-export * from './profiles/template-desktop-app-profiles';
+export * from './conventions/index.js';
+export * from './agents/index.js';
+export * from './tasks/index.js';
+export * from './tools/index.js';
+export * from './profiles/index.js';

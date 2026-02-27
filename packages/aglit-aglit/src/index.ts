@@ -1,12 +1,7 @@
-export * from './manifest';
+export * from './manifest.js';
 
-export * from './conventions/aglit-conventions';
-
-export * from './agents/marketing-video-agent';
-export * from './agents/reddit-moderation-agent';
-
-export * from './tasks/aglit-tasks';
-
-export * from './tools/aglit-custom-tools';
-
-export * from './profiles/aglit-profiles';
+export * from './conventions/index.js';
+export * from './agents/index.js';
+export * from './tasks/index.js';
+export * from './tools/index.js';
+export * from './profiles/index.js';
