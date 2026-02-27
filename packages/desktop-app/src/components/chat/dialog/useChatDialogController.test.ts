@@ -1,7 +1,16 @@
-import {
+jest.mock('../../../analytics', () => ({
+  analytics: {
+    track: jest.fn(),
+    identify: jest.fn(),
+    reset: jest.fn(),
+  },
+}));
+
+const {
+  isTransientCapacityMessage,
   isTerminalCapacityMessage,
   resolveCompletionApprovalStatus,
-} from './useChatDialogController';
+} = require('./useChatDialogController');
 
 describe('isTerminalCapacityMessage', () => {
   it('returns true for terminal capacity indicators', () => {
@@ -15,6 +24,25 @@ describe('isTerminalCapacityMessage', () => {
       false
     );
     expect(isTerminalCapacityMessage('HTTP 429 Too Many Requests')).toBe(false);
+  });
+});
+
+describe('isTransientCapacityMessage', () => {
+  it('returns true for gemini retryable capacity wording', () => {
+    expect(
+      isTransientCapacityMessage(
+        'You have exhausted your capacity on this model. Your quota will reset after 5s.'
+      )
+    ).toBe(true);
+    expect(isTransientCapacityMessage('RetryableQuotaError: capacity throttling')).toBe(true);
+  });
+
+  it('returns false for hard plan/upgrade wording', () => {
+    expect(
+      isTransientCapacityMessage(
+        "You've used up your limits for Google for model gemini-2.5-flash. Upgrade your plan."
+      )
+    ).toBe(false);
   });
 });
 

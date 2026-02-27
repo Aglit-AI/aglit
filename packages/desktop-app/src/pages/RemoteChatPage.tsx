@@ -240,6 +240,33 @@ const sanitizeConversationForCache = (
   };
 };
 
+const buildSessionPlaceholderSnapshot = (
+  sessionId: string,
+  agentId: string,
+  agentName: string | null,
+  previous: SessionConversation | null
+): SessionConversation => {
+  const now = new Date();
+  const startTime = previous?.startTime ? new Date(previous.startTime) : now;
+  const lastActivity = previous?.lastActivity ? new Date(previous.lastActivity) : startTime;
+  return {
+    id: sessionId,
+    agentId,
+    agentName: previous?.agentName || agentName || agentId,
+    sessionPath: previous?.sessionPath || '',
+    startTime,
+    lastActivity,
+    title: previous?.title || '',
+    messages: Array.isArray(previous?.messages) ? previous.messages : [],
+    toolExecutions: Array.isArray(previous?.toolExecutions) ? previous.toolExecutions : [],
+    pausedAction: previous?.pausedAction ?? null,
+    sessionContext: previous?.sessionContext ?? {},
+    ...(previous?.liveStreamSnapshots ? { liveStreamSnapshots: previous.liveStreamSnapshots } : {}),
+    ...(previous?.followUpSuggestions ? { followUpSuggestions: previous.followUpSuggestions } : {}),
+    ...(previous?.bugs ? { bugs: previous.bugs } : {}),
+  };
+};
+
 const isOriginUnregisteredMessage = (...parts: Array<string | null | undefined>): boolean => {
   return parts.some(part => {
     if (typeof part !== 'string') {
@@ -3341,32 +3368,51 @@ export function RemoteChatPage() {
       return;
     }
 
+    const preloadSnapshot = (previous: SessionConversation | null): SessionConversation => {
+      const sameSession =
+        previous && typeof previous.id === 'string' && previous.id.trim() === sessionIdParam.trim()
+          ? previous
+          : null;
+      return buildSessionPlaceholderSnapshot(
+        sessionIdParam,
+        agentId,
+        agent?.name ?? agentId,
+        sameSession
+      );
+    };
+
+    setInitialSessionSnapshot(preloadSnapshot);
+    setIsInitialSessionSnapshotLoading(true);
+
     let cancelled = false;
-
-    const fetchConversation = async () => {
-      setIsInitialSessionSnapshotLoading(true);
+    const preloadConversation = async () => {
       try {
-        // Use the unified ChatAPI which handles signing headers automatically
         const chatApi = getChatAPI();
-        const result = await chatApi.getChat(sessionIdParam, agentId);
-
+        const result = await chatApi.getChat(sessionIdParam, agentId, {
+          includeMessages: true,
+          includeToolExecutions: true,
+          includeFullToolData: false,
+          messageLimit: 80,
+          messageOffset: 0,
+          toolExecutionLimit: 80,
+          toolExecutionOffset: 0,
+        });
         if (cancelled) {
           return;
         }
-
-        // getChat returns { conversation } from the server response
-        const conversation = (result as any)?.conversation as SessionConversation | undefined;
+        const conversation =
+          ((result as any)?.conversation as SessionConversation | undefined) ?? null;
         if (conversation) {
           setInitialSessionSnapshot(conversation);
         } else {
-          setInitialSessionSnapshot(null);
+          setInitialSessionSnapshot(preloadSnapshot);
         }
       } catch (error) {
         if (cancelled) {
           return;
         }
         console.warn('[RemoteChatPage] Failed to preload session conversation:', error);
-        setInitialSessionSnapshot(null);
+        setInitialSessionSnapshot(preloadSnapshot);
       } finally {
         if (!cancelled) {
           setIsInitialSessionSnapshotLoading(false);
@@ -3374,12 +3420,12 @@ export function RemoteChatPage() {
       }
     };
 
-    void fetchConversation();
+    void preloadConversation();
 
     return () => {
       cancelled = true;
     };
-  }, [sessionIdParam, agentId, isAuthenticated]);
+  }, [sessionIdParam, agentId, isAuthenticated, agent?.name]);
 
   // Load agent info from API if not injected (fallback).
   // Always hydrate at least once per agent ID so wakeWords and provider settings
@@ -3742,15 +3788,14 @@ export function RemoteChatPage() {
   // Render session dialog full screen; embedded views keep transparent background
   const hasMainContent = isAuthenticated && agent && agentId;
   const showBackground = true;
-
-  // Show a scoped loading state only while fetching an explicitly selected session.
-  // This avoids empty-state/example-phrase flashes on old-session clicks without
-  // reintroducing loading flicker on normal in-session sends.
+  const hasInitialSessionData =
+    (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+    (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   const showSessionLoading = Boolean(
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     isInitialSessionSnapshotLoading &&
-    !initialSessionSnapshot
+    !hasInitialSessionData
   );
 
   return (

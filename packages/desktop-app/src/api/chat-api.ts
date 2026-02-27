@@ -156,6 +156,16 @@ export interface GetChatResponse {
   error?: string;
 }
 
+export interface GetChatOptions {
+  includeMessages?: boolean;
+  includeToolExecutions?: boolean;
+  includeFullToolData?: boolean;
+  messageLimit?: number;
+  messageOffset?: number;
+  toolExecutionLimit?: number;
+  toolExecutionOffset?: number;
+}
+
 export interface StopChatResponse {
   success: boolean;
   error?: string;
@@ -518,7 +528,11 @@ const makeRequest = async <T>(
 
   let parsedBody: any;
   try {
-    parsedBody = await parseResponsePayload(response, context === 'user-remote', publicAuthSessionId);
+    parsedBody = await parseResponsePayload(
+      response,
+      context === 'user-remote',
+      publicAuthSessionId
+    );
   } catch (parseError) {
     const parseErrorCode =
       parseError && typeof parseError === 'object' && 'code' in parseError
@@ -752,7 +766,11 @@ export class ChatAPI {
    * @param sessionId - The session ID to fetch (uses stored sessionId if not provided)
    * @param agentId - Optional agent ID for query param (uses stored agentId if not provided)
    */
-  async getChat(sessionId?: string, agentId?: string): Promise<GetChatResponse> {
+  async getChat(
+    sessionId?: string,
+    agentId?: string,
+    options?: GetChatOptions
+  ): Promise<GetChatResponse> {
     const targetSessionId = sessionId ?? this.sessionId;
     if (!targetSessionId) {
       throw new Error('Session ID is required');
@@ -761,12 +779,38 @@ export class ChatAPI {
     const targetAgentId = agentId ?? this.agentId;
 
     // Use consolidated route with endpoint enum
-    let path = this.getRoutePath(ChatApiEndpoint.GET_CHAT, { sessionId: targetSessionId });
+    const basePath = this.getRoutePath(ChatApiEndpoint.GET_CHAT, { sessionId: targetSessionId });
+    const queryParams = new URLSearchParams();
 
-    // Only add agentId for non-public contexts (public chat uses API key to identify agent)
+    // Only add agentId for non-public contexts (public chat uses API key to identify agent).
     if (this.context !== 'public-remote' && targetAgentId) {
-      path = `${path}?agentId=${encodeURIComponent(targetAgentId)}`;
+      queryParams.set('agentId', targetAgentId);
     }
+
+    const appendBooleanParam = (key: string, value: boolean | undefined, defaultValue: boolean) => {
+      if (typeof value !== 'boolean' || value === defaultValue) {
+        return;
+      }
+      queryParams.set(key, value ? 'true' : 'false');
+    };
+    const appendNumberParam = (key: string, value: number | undefined) => {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        return;
+      }
+      const normalized = Math.max(0, Math.trunc(value));
+      queryParams.set(key, String(normalized));
+    };
+
+    appendBooleanParam('includeMessages', options?.includeMessages, true);
+    appendBooleanParam('includeToolExecutions', options?.includeToolExecutions, true);
+    appendBooleanParam('includeFullToolData', options?.includeFullToolData, true);
+    appendNumberParam('messageLimit', options?.messageLimit);
+    appendNumberParam('messageOffset', options?.messageOffset);
+    appendNumberParam('toolExecutionLimit', options?.toolExecutionLimit);
+    appendNumberParam('toolExecutionOffset', options?.toolExecutionOffset);
+
+    const queryString = queryParams.toString();
+    const path = queryString.length > 0 ? `${basePath}?${queryString}` : basePath;
 
     return makeRequest<GetChatResponse>(this.context, 'GET', path, undefined, {
       sessionId: targetSessionId,

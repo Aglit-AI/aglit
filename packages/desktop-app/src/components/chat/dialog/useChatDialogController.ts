@@ -3560,6 +3560,8 @@ export function useChatDialogController({
 
   const hydrationRetryAttemptsRef = useRef<Record<string, number>>({});
   const hydrationInflightRef = useRef<Record<string, boolean>>({});
+  const recentToolHydrationInflightRef = useRef<Record<string, boolean>>({});
+  const recentToolHydratedSessionsRef = useRef<Set<string>>(new Set());
   const pendingApprovalHydrationAttemptAtRef = useRef<Record<string, number>>({});
   const streamHydrationOpenRef = useRef(false);
 
@@ -4577,11 +4579,116 @@ export function useChatDialogController({
     []
   );
 
+  const hydrateRecentToolWindow = useCallback(
+    async (targetSessionId: string, targetAgentId: string, { force }: { force?: boolean } = {}) => {
+      if (!targetSessionId || !targetAgentId) {
+        return;
+      }
+      if (!force && recentToolHydratedSessionsRef.current.has(targetSessionId)) {
+        return;
+      }
+      if (recentToolHydrationInflightRef.current[targetSessionId]) {
+        return;
+      }
+
+      recentToolHydrationInflightRef.current[targetSessionId] = true;
+      try {
+        const toolResult = await p1_chatTools.chat(
+          {
+            action: 'get',
+            sessionId: targetSessionId,
+            agentId: targetAgentId,
+            includeMessages: false,
+            includeToolExecutions: true,
+            includeFullToolData: false,
+            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+            toolExecutionOffset: 0,
+          },
+          'UI: Hydrate recent tool history'
+        );
+
+        if (!toolResult.success || !toolResult.data) {
+          return;
+        }
+
+        const toolChunk = (toolResult.data as any).conversation as SessionConversation | undefined;
+        if (!toolChunk) {
+          return;
+        }
+
+        recentToolHydratedSessionsRef.current.add(targetSessionId);
+
+        const storeState = useSessionConversationStore.getState();
+        const existingConversation = (
+          sessionIdRef.current === targetSessionId && currentSession?.id === targetSessionId
+            ? currentSession
+            : storeState.getConversation(targetSessionId)
+        ) as SessionConversation | null;
+        const baseConversation = existingConversation ?? toolChunk;
+
+        const mergedTools = dedupeToolExecutions(
+          [...(existingConversation?.toolExecutions ?? []), ...(toolChunk.toolExecutions ?? [])],
+          baseConversation.sessionContext?.providerSettings?.chatProvider ?? 'unknown'
+        );
+        const mergedContext = mergeSessionContext(
+          baseConversation.sessionContext,
+          toolChunk.sessionContext
+        ) ?? {
+          ...(baseConversation.sessionContext ?? {}),
+          ...(toolChunk.sessionContext ?? {}),
+        };
+        const mergedLastActivity =
+          ensureDate(baseConversation.lastActivity).getTime() >=
+          ensureDate(toolChunk.lastActivity).getTime()
+            ? ensureDate(baseConversation.lastActivity)
+            : ensureDate(toolChunk.lastActivity);
+
+        const mergedConversation = sanitizeConversationUserMessages(
+          dedupeSessionToolExecutions({
+            ...baseConversation,
+            title: baseConversation.title || toolChunk.title,
+            lastActivity: mergedLastActivity,
+            messages: existingConversation?.messages ?? baseConversation.messages ?? [],
+            toolExecutions: mergedTools,
+            pausedAction: toolChunk.pausedAction ?? baseConversation.pausedAction ?? null,
+            sessionContext: mergedContext,
+            liveStreamSnapshots:
+              baseConversation.liveStreamSnapshots ?? toolChunk.liveStreamSnapshots,
+            followUpSuggestions:
+              baseConversation.followUpSuggestions ?? toolChunk.followUpSuggestions,
+            bugs: baseConversation.bugs ?? toolChunk.bugs,
+          })
+        );
+
+        storeState.updateConversation(targetSessionId, mergedConversation);
+        if (sessionIdRef.current === targetSessionId) {
+          setCurrentSession(prev =>
+            prev && prev.id === targetSessionId ? mergedConversation : prev
+          );
+        }
+
+        setHistoryPaginationBySession(prev => ({
+          ...prev,
+          [targetSessionId]: deriveHistoryPaginationState(
+            mergedConversation,
+            prev[targetSessionId] ?? defaultHistoryPaginationState()
+          ),
+        }));
+      } catch (error) {
+        console.warn('⚠️ Failed to hydrate recent tool history:', error);
+      } finally {
+        recentToolHydrationInflightRef.current[targetSessionId] = false;
+      }
+    },
+    [currentSession, deriveHistoryPaginationState]
+  );
+
   const hydrateSession = useCallback(
     async (targetSessionId: string, { force }: { force?: boolean } = {}) => {
       if (!targetSessionId || !agentId) {
         return;
       }
+      const shouldHydrateToolsInBackground = Boolean(sessionApiConfig);
 
       // Skip if already hydrated and not forcing, unless the conversation store lost the entry
       const existingConversation = useSessionConversationStore
@@ -4614,12 +4721,16 @@ export function useChatDialogController({
             sessionId: targetSessionId,
             agentId,
             includeMessages: true,
-            includeToolExecutions: true,
+            includeToolExecutions: !shouldHydrateToolsInBackground,
             includeFullToolData: false,
             messageLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
             messageOffset: 0,
-            toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
-            toolExecutionOffset: 0,
+            ...(!shouldHydrateToolsInBackground
+              ? {
+                  toolExecutionLimit: INITIAL_SESSION_HISTORY_PAGE_SIZE,
+                  toolExecutionOffset: 0,
+                }
+              : {}),
           },
           'UI: Hydrate session history'
         );
@@ -4639,6 +4750,9 @@ export function useChatDialogController({
             const streamsAgentId = conversation.agentId ?? agentId;
             if (streamsAgentId) {
               void hydrateSessionLiveStreams(streamsAgentId, targetSessionId);
+              if (shouldHydrateToolsInBackground) {
+                void hydrateRecentToolWindow(targetSessionId, streamsAgentId, { force });
+              }
             }
           }
         }
@@ -4647,6 +4761,7 @@ export function useChatDialogController({
         if (message.includes('404') || message.includes('not found')) {
           // Session not yet persisted; allow future attempts
           hydratedSessionsRef.current.delete(targetSessionId);
+          recentToolHydratedSessionsRef.current.delete(targetSessionId);
           const currentAttempts = hydrationRetryAttemptsRef.current[targetSessionId] ?? 0;
           if (currentAttempts < 10) {
             hydrationRetryAttemptsRef.current[targetSessionId] = currentAttempts + 1;
@@ -4678,8 +4793,10 @@ export function useChatDialogController({
     [
       agentId,
       deriveHistoryPaginationState,
+      hydrateRecentToolWindow,
       hydrateSessionLiveStreams,
       initializeSessionFromConversation,
+      sessionApiConfig,
     ]
   );
 
@@ -5480,6 +5597,7 @@ export function useChatDialogController({
       if (!wasOpen) {
         // Force refresh SSE manager to ensure latest session status is shown
         sseSubscriptionManager.forceRefresh();
+        recentToolHydratedSessionsRef.current.delete(targetSessionId);
 
         // Skip hydration if initialSession already has messages in local desktop mode.
         // Remote chat can restore stale cached snapshots, so always force a fresh hydrate there.
@@ -5500,6 +5618,7 @@ export function useChatDialogController({
 
     if (!isOpen && wasOpen && targetSessionId) {
       hydratedSessionsRef.current.delete(targetSessionId);
+      recentToolHydratedSessionsRef.current.delete(targetSessionId);
     }
   }, [
     hydrateSession,

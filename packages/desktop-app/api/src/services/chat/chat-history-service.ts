@@ -681,8 +681,15 @@ export class ChatHistoryService {
     options: ConversationHydrationOptions
   ): Promise<SessionConversation | null> {
     const startTime = Date.now();
-    const { sessionId, agentId, sessionPath, createdAt, hasToolUseData, hasTerminalData } =
-      metadata;
+    const {
+      sessionId,
+      agentId,
+      sessionPath,
+      createdAt,
+      hasToolUseData,
+      hasTerminalData,
+      lastActivity: metadataLastActivity,
+    } = metadata;
     const hasPagedRequest =
       options.messageLimit !== undefined ||
       toNonNegativeInt(options.messageOffset, 0) > 0 ||
@@ -805,17 +812,29 @@ export class ChatHistoryService {
       };
     }
 
-    // Always load messages for title generation, even if not requested
-    const t2 = Date.now();
-    let allMessages = await this.loadConversationMessages(sessionPath, []);
-    const msgTime = Date.now() - t2;
+    // For paged window requests, avoid parsing history that's not requested.
+    // This keeps remote hydration responsive for large sessions.
+    const shouldLoadMessages = !hasPagedRequest || options.includeMessages;
+    const shouldLoadToolExecutions = !hasPagedRequest || options.includeToolExecutions;
 
-    // Load tool executions FIRST so emptiness check sees them
-    const t3 = Date.now();
-    let allToolExecutions = await this.loadToolExecutions(sessionPath, {
-      includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
-    });
-    const toolTime = Date.now() - t3;
+    let allMessages: SessionMessage[] = [];
+    let allToolExecutions: ToolExecutionRecord[] = [];
+    let msgTime = 0;
+    let toolTime = 0;
+
+    if (shouldLoadMessages) {
+      const t2 = Date.now();
+      allMessages = await this.loadConversationMessages(sessionPath, []);
+      msgTime = Date.now() - t2;
+    }
+
+    if (shouldLoadToolExecutions) {
+      const t3 = Date.now();
+      allToolExecutions = await this.loadToolExecutions(sessionPath, {
+        includeFullToolData: options.includeToolExecutions && options.includeFullToolData,
+      });
+      toolTime = Date.now() - t3;
+    }
 
     const totalTime = Date.now() - startTime;
     if (totalTime > 50) {
@@ -833,7 +852,9 @@ export class ChatHistoryService {
       return null;
     }
 
-    const hasUserMessages = allMessages.some(message => message.role === 'user');
+    const hasUserMessages = shouldLoadMessages
+      ? allMessages.some(message => message.role === 'user')
+      : extractedInfo.hiddenUntilUserMessage !== true;
     const lastActivityTimestamp = (() => {
       let latest: number | null = null;
       for (const tool of allToolExecutions) {
@@ -951,13 +972,14 @@ export class ChatHistoryService {
       return null;
     }
 
-    const firstUserTimestamp = hasUserMessages
-      ? Math.min(
-          ...allMessages
-            .filter(message => message.role === 'user')
-            .map(message => message.timestamp.getTime())
-        )
-      : null;
+    const firstUserTimestamp =
+      shouldLoadMessages && hasUserMessages
+        ? Math.min(
+            ...allMessages
+              .filter(message => message.role === 'user')
+              .map(message => message.timestamp.getTime())
+          )
+        : null;
 
     if (firstUserTimestamp !== null && Number.isFinite(firstUserTimestamp)) {
       allMessages = allMessages.map(message => {
@@ -1100,7 +1122,7 @@ ${toolsList}
     // Determine last activity from ALL messages and tool executions (not filtered ones)
     // This ensures accurate lastActivity even when includeToolExecutions: false
     // Find the maximum timestamp across all activity (messages may not be in order)
-    let lastActivity = createdAt;
+    let lastActivity = metadataLastActivity ?? createdAt;
     for (const tool of allToolExecutions) {
       if (tool.timestamp > lastActivity) {
         lastActivity = tool.timestamp;
@@ -1652,11 +1674,11 @@ ${toolsList}
           // Extract messageType from metadata ('thought' or 'message')
           const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
           // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
-	          const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
-	            entry.metadata && typeof entry.metadata === 'object'
-	              ? ({ ...entry.metadata } as Record<string, unknown>)
-	              : undefined
-	          );
+          const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
+            entry.metadata && typeof entry.metadata === 'object'
+              ? ({ ...entry.metadata } as Record<string, unknown>)
+              : undefined
+          );
           // Remove internal fields from preserved metadata
           if (preservedMetadata) {
             delete preservedMetadata.attachments;

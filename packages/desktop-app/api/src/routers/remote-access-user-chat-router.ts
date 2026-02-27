@@ -2589,6 +2589,30 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     requireTwoFactorSession,
     withMetrics('GET /chats/:sessionId', async (req: RemoteAccessRequest, res: Response) => {
       try {
+        const parseBooleanQuery = (value: unknown, defaultValue: boolean): boolean => {
+          if (typeof value !== 'string') {
+            return defaultValue;
+          }
+          const normalized = value.trim().toLowerCase();
+          if (normalized === 'true' || normalized === '1') {
+            return true;
+          }
+          if (normalized === 'false' || normalized === '0') {
+            return false;
+          }
+          return defaultValue;
+        };
+        const parseNonNegativeIntQuery = (value: unknown): number | undefined => {
+          if (typeof value !== 'string') {
+            return undefined;
+          }
+          const parsed = parseInt(value, 10);
+          if (!Number.isFinite(parsed) || parsed < 0) {
+            return undefined;
+          }
+          return Math.trunc(parsed);
+        };
+
         const agentId = req.agentId!;
         const { sessionId } = req.params ?? {};
         if (!sessionId || typeof sessionId !== 'string' || sessionId.trim().length === 0) {
@@ -2599,8 +2623,23 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const trimmedSessionId = sessionId.trim();
+        const includeMessages = parseBooleanQuery(req.query?.includeMessages, true);
+        const includeToolExecutions = parseBooleanQuery(req.query?.includeToolExecutions, true);
+        const includeFullToolData = parseBooleanQuery(req.query?.includeFullToolData, false);
+        const messageLimit = parseNonNegativeIntQuery(req.query?.messageLimit);
+        const messageOffset = parseNonNegativeIntQuery(req.query?.messageOffset);
+        const toolExecutionLimit = parseNonNegativeIntQuery(req.query?.toolExecutionLimit);
+        const toolExecutionOffset = parseNonNegativeIntQuery(req.query?.toolExecutionOffset);
         const sessionsService = container.resolve(ChatHistoryService);
-        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId);
+        let conversation = await sessionsService.getConversationById(trimmedSessionId, agentId, {
+          includeMessages,
+          includeToolExecutions,
+          includeFullToolData,
+          ...(messageLimit !== undefined ? { messageLimit } : {}),
+          ...(messageOffset !== undefined ? { messageOffset } : {}),
+          ...(toolExecutionLimit !== undefined ? { toolExecutionLimit } : {}),
+          ...(toolExecutionOffset !== undefined ? { toolExecutionOffset } : {}),
+        });
 
         if (!conversation) {
           // Fallback to main server in case local reconstruction fails (e.g., tunnel timing or fs access)
@@ -2608,9 +2647,22 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             const mainServerUrl = getMainServerUrl();
             const query = new URLSearchParams({
               agentId,
-              includeMessages: 'true',
-              includeToolExecutions: 'true',
+              includeMessages: includeMessages ? 'true' : 'false',
+              includeToolExecutions: includeToolExecutions ? 'true' : 'false',
+              includeFullToolData: includeFullToolData ? 'true' : 'false',
             });
+            if (messageLimit !== undefined) {
+              query.set('messageLimit', String(messageLimit));
+            }
+            if (messageOffset !== undefined) {
+              query.set('messageOffset', String(messageOffset));
+            }
+            if (toolExecutionLimit !== undefined) {
+              query.set('toolExecutionLimit', String(toolExecutionLimit));
+            }
+            if (toolExecutionOffset !== undefined) {
+              query.set('toolExecutionOffset', String(toolExecutionOffset));
+            }
             const response = await fetch(
               `${mainServerUrl}/api/chats/${encodeURIComponent(trimmedSessionId)}?${query.toString()}`
             );
