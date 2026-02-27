@@ -1,0 +1,20 @@
+{
+  "name": "@aglit-ai/aglit-aglit",
+  "version": "0.0.1",
+  "description": "Aglit's company-specific Aglit package resources",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "type-check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@aglit-ai/template-aglit": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

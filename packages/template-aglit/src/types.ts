@@ -1,0 +1,41 @@
+import type {
+  AgentConfig,
+  BrowserProfile,
+  CreateTaskRequest,
+  CustomToolRecordDef,
+  DesktopAppProfile,
+  TerminalProfile,
+} from '@aglit-ai/types';
+
+export type AglitTaskRunMode = 'on_demand' | 'scheduled';
+
+export interface AglitTaskTemplate {
+  id: string;
+  runMode: AglitTaskRunMode;
+  task: CreateTaskRequest;
+}
+
+export interface AglitRepoConventions {
+  packageSlug: string;
+  packageDisplayName: string;
+  requiredFolders: string[];
+  namingRules: string[];
+  securityRules: string[];
+  taskRules: string[];
+}
+
+export interface AglitRepoResources {
+  agents: AgentConfig[];
+  tasks: AglitTaskTemplate[];
+  customTools: CustomToolRecordDef[];
+  browserProfiles: BrowserProfile[];
+  containerProfiles: TerminalProfile[];
+  desktopAppProfiles: DesktopAppProfile[];
+}
+
+export interface AglitRepoPackageManifest {
+  slug: string;
+  displayName: string;
+  conventions: AglitRepoConventions;
+  resources: AglitRepoResources;
+}
