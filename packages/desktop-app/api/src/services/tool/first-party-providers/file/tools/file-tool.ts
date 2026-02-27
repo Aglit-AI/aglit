@@ -87,19 +87,6 @@ export class FileTool implements FileToolInterface {
       return this.createErrorResult('action is required');
     }
 
-    const isCodexProvider = context?.provider === 'codex';
-    const isMutatingAction =
-      action === 'write' ||
-      action === 'update' ||
-      action === 'delete' ||
-      action === 'session_write' ||
-      action === 'revert';
-    if (isCodexProvider && isMutatingAction) {
-      return this.createErrorResult(
-        'File modifications are disabled for Codex sessions. Use read-only actions like view, search, or image analysis.'
-      );
-    }
-
     try {
       switch (action) {
         case 'view':

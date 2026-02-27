@@ -5047,10 +5047,15 @@ async function initializeServices() {
       })();
       const modelServeRoots = Array.from(new Set([userModelsRoot, runtimeModelsRoot]));
       for (const modelRoot of modelServeRoots) {
-        if (!modelRoot || !fs.existsSync(modelRoot)) {
+        if (!modelRoot) {
           continue;
         }
-        console.log(`📁 [MODELS] Serving /models from: ${modelRoot}`);
+        const existsAtStartup = fs.existsSync(modelRoot);
+        console.log(
+          `📁 [MODELS] Serving /models from: ${modelRoot}${
+            existsAtStartup ? '' : ' (will activate when assets are ready)'
+          }`
+        );
         expressApp.use(
           '/models',
           express.static(modelRoot, {
@@ -6881,12 +6886,40 @@ if (shouldStartElectronApp) {
       setupExternalUrlHandlers();
       {
         const start = Date.now();
+        const waitBudgetMs = 1500;
         appendStartupProfile('ensureRuntime_start', { stage: 'electron' });
-        await ensureRuntime('electron');
-        appendStartupProfile('ensureRuntime_end', {
-          stage: 'electron',
-          durationMs: Date.now() - start,
-        });
+        const runtimeEnsurePromise = ensureRuntime('electron')
+          .then(() => {
+            appendStartupProfile('ensureRuntime_end', {
+              stage: 'electron',
+              durationMs: Date.now() - start,
+            });
+          })
+          .catch(error => {
+            appendStartupProfile('ensureRuntime_end', {
+              stage: 'electron',
+              durationMs: Date.now() - start,
+              error: error instanceof Error ? error.message : String(error),
+            });
+            console.warn(
+              '[Startup] Runtime ensure failed while running in background:',
+              error instanceof Error ? error.message : error
+            );
+          });
+
+        const completedWithinBudget = await Promise.race([
+          runtimeEnsurePromise.then(() => true),
+          new Promise<boolean>(resolve => setTimeout(() => resolve(false), waitBudgetMs)),
+        ]);
+        if (!completedWithinBudget) {
+          appendStartupProfile('ensureRuntime_deferred', {
+            stage: 'electron',
+            waitBudgetMs,
+          });
+          console.log(
+            `[Startup] Runtime ensure still running after ${waitBudgetMs}ms; continuing startup in background`
+          );
+        }
       }
       {
         const start = Date.now();

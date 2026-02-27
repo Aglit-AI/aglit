@@ -10,6 +10,7 @@ import type {
   ProviderAdapter,
   SanitizedArgs,
 } from '../../../../provider/adapters/base-adapter';
+import { PathManager } from '../../../../../utils/path-manager';
 
 jest.mock('../../../../core/terminal/terminal-automation-service', () => ({
   TerminalService: class MockTerminalService {},
@@ -76,6 +77,9 @@ describe('CodeTool', () => {
 
   beforeEach(() => {
     projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'code-tool-test-'));
+    jest
+      .spyOn(PathManager, 'getMCPStandalonePath')
+      .mockReturnValue(path.join(projectPath, 'mcp-stdio-server.js'));
   });
 
   afterEach(() => {
@@ -218,5 +222,19 @@ describe('CodeTool', () => {
 
     const payload = (result as any)._meta?.result;
     expect(payload?.codeSessionId).toBe('session-root-123');
+  });
+
+  it('formats Windows commands with a PowerShell-safe call operator', () => {
+    const tool = new CodeTool();
+    jest.spyOn(tool as any, 'getCommandShellFlavor').mockReturnValue('powershell');
+
+    const command = (tool as any).buildCommandLine('C:\\Program Files\\nodejs\\node.exe', [
+      'C:\\Users\\Allen\\Projects\\aglit-ai\\node_modules\\@google\\gemini-cli\\dist\\index.js',
+      '--version',
+    ]);
+
+    expect(command).toBe(
+      '& "C:\\Program Files\\nodejs\\node.exe" "C:\\Users\\Allen\\Projects\\aglit-ai\\node_modules\\@google\\gemini-cli\\dist\\index.js" "--version"'
+    );
   });
 });

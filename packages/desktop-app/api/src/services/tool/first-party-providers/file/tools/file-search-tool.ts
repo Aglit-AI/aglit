@@ -428,11 +428,8 @@ export class FileSearchTool {
       const contextLines = args.context_lines ?? CONTEXT_LINES_DEFAULT;
       const patternArg = this.escapeArg(args.pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
-      const forceFlag = args.hidden ? '-Force' : '';
-      const script = [
-        `$ErrorActionPreference = 'Stop'`,
-        `$job = Start-Job -ScriptBlock {`,
-        `  param($path,$pattern,[bool]$caseSensitive,[int]$contextLines,[int]$maxResults,[bool]$force,$statusMarker)`,
+      const scriptBlock = [
+        `param($path,$pattern,[bool]$caseSensitive,[int]$contextLines,[int]$maxResults,[bool]$force,[string]$statusMarker)`,
         `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
         `  if ($force) { $gciArgs.Force = $true }`,
         `  $selectArgs = @{ Pattern = $pattern }`,
@@ -443,7 +440,10 @@ export class FileSearchTool {
         `  $output | ForEach-Object { $_.ToString() }`,
         `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
         `  Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
-        `} -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${contextLines}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
+      ].join('; ');
+      const script = [
+        `$ErrorActionPreference = 'Stop'`,
+        `$job = Start-Job -ScriptBlock { ${scriptBlock} } -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${contextLines}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
         `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
         `if (-not $completed) {`,
         `  Stop-Job -Job $job -Force | Out-Null`,
@@ -505,11 +505,8 @@ export class FileSearchTool {
     if (shellFlavor === 'powershell' || shellFlavor === 'cmd') {
       const patternArg = this.escapeArg(args.file_pattern!, 'powershell');
       const pathArg = this.escapeArg(searchPath, 'powershell');
-      const forceFlag = args.hidden ? '-Force' : '';
-      const script = [
-        `$ErrorActionPreference = 'Stop'`,
-        `$job = Start-Job -ScriptBlock {`,
-        `  param($path,$pattern,[bool]$caseSensitive,[int]$maxResults,[bool]$force,$statusMarker)`,
+      const scriptBlock = [
+        `param($path,$pattern,[bool]$caseSensitive,[int]$maxResults,[bool]$force,[string]$statusMarker)`,
         `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
         `  if ($force) { $gciArgs.Force = $true }`,
         `  if (-not $caseSensitive) { $gciArgs.Filter = $pattern }`,
@@ -519,7 +516,10 @@ export class FileSearchTool {
         `  $all | ForEach-Object { $_ }`,
         `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
         `  Write-Output \"\`n${statusMarker}=$rg_exit_code\`n\"`,
-        `} -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
+      ].join('; ');
+      const script = [
+        `$ErrorActionPreference = 'Stop'`,
+        `$job = Start-Job -ScriptBlock { ${scriptBlock} } -ArgumentList ${pathArg}, ${patternArg}, ${args.case_sensitive === true ? '$true' : '$false'}, ${maxResults}, ${args.hidden === true ? '$true' : '$false'}, '${statusMarker}'`,
         `$completed = Wait-Job -Job $job -Timeout ${SEARCH_TIMEOUT_SECONDS}`,
         `if (-not $completed) {`,
         `  Stop-Job -Job $job -Force | Out-Null`,

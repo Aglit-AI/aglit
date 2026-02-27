@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { URL } from 'url';
 import { PathManager } from '../../../utils/path-manager';
+import { buildPathEnv } from '../../../utils/subprocess';
 
 import type { ProviderIdentifier } from '../provider-process-manager-service';
 import type {
@@ -840,10 +841,6 @@ export class GeminiAdapter implements ProviderAdapter {
       GEMINI_FORCE_FILE_STORAGE: 'true',
     };
 
-    if (process.env.PATH) {
-      merged.PATH = process.env.PATH;
-    }
-
     // Always include SERVER_PORT so MCP stdio server connects to correct backend
     const serverPort = process.env.SERVER_PORT || process.env.PORT || '49117';
     merged.SERVER_PORT = serverPort;
@@ -854,6 +851,12 @@ export class GeminiAdapter implements ProviderAdapter {
           merged[key] = value;
         }
       }
+    }
+
+    const normalizedPath = buildPathEnv([], merged.PATH ?? merged.Path ?? process.env.PATH);
+    merged.PATH = normalizedPath;
+    if (process.platform === 'win32') {
+      merged.Path = normalizedPath;
     }
 
     return merged;
@@ -1404,6 +1407,11 @@ export class GeminiAdapter implements ProviderAdapter {
           }
         : {}),
     };
+    if (process.platform === 'win32') {
+      const normalizedPath = buildPathEnv([], process.env.PATH ?? process.env.Path);
+      env.PATH = normalizedPath;
+      env.Path = normalizedPath;
+    }
 
     if (context.terminalProfileSummary) {
       env.AGLIT_TERMINAL_PROFILE_SUMMARY = context.terminalProfileSummary;

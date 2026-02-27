@@ -17,6 +17,7 @@ import { GeminiAdapter } from '../../../../provider/adapters/gemini-adapter';
 import { PathManager } from '../../../../../utils/path-manager';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
+import { formatShellInvocation } from '../../../../core/terminal/terminal-shell-command';
 
 type SupportedCodeProvider = 'claude' | 'codex' | 'gemini';
 
@@ -298,22 +299,12 @@ export class CodeTool extends BaseTool {
   }
 
   private buildCommandLine(commandExecutable: string, commandArgs: string[]): string {
-    return [commandExecutable, ...commandArgs]
-      .map(token => this.quoteShellToken(token))
-      .join(' ')
-      .trim();
+    const tokens = [commandExecutable, ...commandArgs];
+    return formatShellInvocation(tokens, this.getCommandShellFlavor()).trim();
   }
 
-  private quoteShellToken(value: string): string {
-    if (value.length === 0) {
-      return process.platform === 'win32' ? '""' : "''";
-    }
-
-    if (process.platform === 'win32') {
-      return `"${value.replace(/"/g, '\\"')}"`;
-    }
-
-    return `'${value.replace(/'/g, `'\\''`)}'`;
+  private getCommandShellFlavor(): 'powershell' | 'posix' {
+    return process.platform === 'win32' ? 'powershell' : 'posix';
   }
 
   private isDirectory(targetPath: string): boolean {

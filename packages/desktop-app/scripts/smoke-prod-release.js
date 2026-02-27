@@ -34,17 +34,6 @@ function ensureDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true });
 }
 
-function resolveDefaultProdUserDataPath() {
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'Aglit AI');
-  }
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(appData, 'Aglit AI');
-  }
-  return path.join(os.homedir(), '.config', 'Aglit AI');
-}
-
 function runStep(label, scriptPath, env) {
   console.log(`\n[smoke-prod-release] ▶ ${label}\n`);
   const result = spawnSync(process.execPath, [scriptPath], {
@@ -76,21 +65,6 @@ function main() {
     : fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-smoke-canary-userdata-'));
   ensureDir(smokeUserData);
   ok(`using smoke userData: ${smokeUserData}`);
-  const preferProdController = (process.env.AGLIT_SMOKE_USE_PROD_CONTROLLER || '1').trim() === '1';
-  const explicitControllerUserData = (
-    process.env.AGLIT_SMOKE_CONTROLLER_USER_DATA_PATH || ''
-  ).trim();
-  const defaultProdUserData = resolveDefaultProdUserDataPath();
-  const resolvedControllerUserData = explicitControllerUserData
-    ? path.resolve(explicitControllerUserData)
-    : preferProdController && fs.existsSync(defaultProdUserData)
-      ? defaultProdUserData
-      : '';
-  if (resolvedControllerUserData) {
-    ok(`using controller userData: ${resolvedControllerUserData}`);
-  } else {
-    ok('using smoke userData as controller userData (prod controller path unavailable)');
-  }
 
   const env = {
     ...process.env,
@@ -131,15 +105,6 @@ function main() {
     AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS: (process.env.AGLIT_SMOKE_SETUP_CHAT_TIMEOUT_MS || '').trim(),
     AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY: (
       process.env.AGLIT_SMOKE_REQUIRE_BROWSER_YAHOO_CANARY || '1'
-    ).trim(),
-    ...(resolvedControllerUserData
-      ? { AGLIT_SMOKE_CONTROLLER_USER_DATA_PATH: resolvedControllerUserData }
-      : {}),
-    AGLIT_SMOKE_PREFER_BRIDGE_OPEN: (
-      process.env.AGLIT_SMOKE_PREFER_BRIDGE_OPEN || (resolvedControllerUserData ? '1' : '0')
-    ).trim(),
-    AGLIT_SMOKE_OPEN_DEFAULT_HANDLER: (
-      process.env.AGLIT_SMOKE_OPEN_DEFAULT_HANDLER || (resolvedControllerUserData ? '1' : '0')
     ).trim(),
   };
   const skipProdCanary = (process.env.AGLIT_SMOKE_SKIP_PROD_CANARY || '').trim() === '1';

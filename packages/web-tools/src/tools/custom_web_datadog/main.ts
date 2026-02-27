@@ -285,8 +285,14 @@ const setNeedsUserAction = (
     data.needsUserAction = true;
   }
   const existingReason = parseString(data.reason);
-  const nextReason = existingReason ? `${existingReason}; ${reason}` : reason;
-  data.reason = nextReason;
+  if (!existingReason) {
+    data.reason = reason;
+  } else {
+    const existingReasons = existingReason.split(';').map(entry => entry.trim());
+    if (!existingReasons.includes(reason)) {
+      data.reason = `${existingReason}; ${reason}`;
+    }
+  }
   logs.push(defaultAction ? `${defaultAction}: ${reason}` : reason);
 };
 
@@ -1048,6 +1054,16 @@ const run = async () => {
     logs.push('Datadog is showing login. User may need to authenticate before actions can run.');
   } else {
     logs.push(`Datadog page state captured: ${String(pageState?.href || nav.url || '')}`);
+  }
+
+  const actionNeedsAuthenticatedSession = input.action !== 'open' && input.action !== 'open_url';
+  if (actionNeedsAuthenticatedSession && needsDatadogApiAuth(pageState)) {
+    setNeedsUserAction(
+      data,
+      `Datadog session is not authenticated for action "${input.action}". Sign in and rerun.`,
+      logs,
+      input.action
+    );
   }
 
   if (input.action === 'query_metrics_api') {

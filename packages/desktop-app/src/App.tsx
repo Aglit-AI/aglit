@@ -1154,7 +1154,8 @@ export default function App() {
     }
   }, [proactiveAgentModeEnabled]);
 
-  // Trigger dependency installation on app load and keep splash until it settles.
+  // Trigger dependency installation on app load, but do not block initial navigation.
+  // Installers continue in the background and can finish after Home is visible.
   useEffect(() => {
     if (dependencyInstallTriggeredRef.current) {
       return;
@@ -1162,6 +1163,7 @@ export default function App() {
 
     dependencyInstallTriggeredRef.current = true;
     let cancelled = false;
+    let startupUnblocked = false;
     let pollTimer: ReturnType<typeof setTimeout> | null = null;
 
     type InstallDependencyState = {
@@ -1192,6 +1194,14 @@ export default function App() {
       return (response ?? {}) as InstallStatusPayload;
     };
 
+    const unblockStartup = () => {
+      if (startupUnblocked || cancelled) {
+        return;
+      }
+      startupUnblocked = true;
+      setDependencyInstallChecked(true);
+    };
+
     const triggerDependencyInstall = async () => {
       try {
         setSplashStatusText('Checking dependencies...');
@@ -1206,6 +1216,7 @@ export default function App() {
             : null;
         if (startPayload.alreadyInstalled || !installId) {
           setSplashStatusText('Dependencies ready');
+          unblockStartup();
           return;
         }
 
@@ -1218,6 +1229,8 @@ export default function App() {
         } else {
           setSplashStatusText('Installing dependencies...');
         }
+        // Continue in the background so first launch reaches Home quickly.
+        unblockStartup();
 
         const installDeadline = Date.now() + DEPENDENCY_INSTALL_TIMEOUT_MS;
         while (!cancelled) {
@@ -1271,10 +1284,9 @@ export default function App() {
       } catch (error) {
         console.warn('⚠️ [App] Dependency install failed to start:', error);
         setSplashStatusText('Starting Aglit AI...');
+        unblockStartup();
       } finally {
-        if (!cancelled) {
-          setDependencyInstallChecked(true);
-        }
+        unblockStartup();
       }
     };
 
@@ -1315,7 +1327,7 @@ export default function App() {
       }
     };
 
-    // Delay preload to not compete with critical startup (after dependency install)
+    // Delay preload to avoid competing with critical startup tasks.
     const preloadTimer = setTimeout(preloadRootAgentAvatar, 5000);
 
     return () => {

@@ -38,4 +38,30 @@ describe('FileSearchTool', () => {
       { sessionId: 'session-1' }
     );
   });
+
+  it('builds PowerShell content search command with valid scriptblock param placement', () => {
+    const tool = new FileSearchTool();
+    const built = (tool as any).buildContentSearchCommand(
+      { pattern: 'needle', case_sensitive: false, context_lines: 1 },
+      'C:\\Users\\Allen\\Projects\\aglit-ai',
+      25,
+      'powershell'
+    );
+
+    expect(built.command).toContain('Start-Job -ScriptBlock { param(');
+    expect(built.command).not.toContain('Start-Job -ScriptBlock {; param(');
+  });
+
+  it('builds PowerShell file search command with valid scriptblock param placement', () => {
+    const tool = new FileSearchTool();
+    const built = (tool as any).buildFileSearchCommand(
+      { file_pattern: '*.ts', case_sensitive: false },
+      'C:\\Users\\Allen\\Projects\\aglit-ai',
+      25,
+      'powershell'
+    );
+
+    expect(built.command).toContain('Start-Job -ScriptBlock { param(');
+    expect(built.command).not.toContain('Start-Job -ScriptBlock {; param(');
+  });
 });
