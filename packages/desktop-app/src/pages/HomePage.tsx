@@ -587,228 +587,232 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col justify-start px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
-        {/* Build Something New Section */}
-        <section className="mb-6 sm:mb-8">
-          <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
-            <div>
-              <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
-                {HOME_PAGE_COPY.buildSection.title}
-              </h2>
-              <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
-            </div>
-          </div>
-          <div className="grid max-w-2xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {/* Build Agents Card */}
-            <button
-              type="button"
-              onClick={openBuildAgentDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-            >
-              <div className="flex items-center gap-2 mb-1.5">
-                <Bot className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                  {BUILDER_SHORTCUT_COPY['build-agents'].title}
-                </span>
-              </div>
-              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                {BUILDER_SHORTCUT_COPY['build-agents'].description}
-              </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                <span>{t('home.build')}</span>
-                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-              </div>
-            </button>
-
-            {/* Build Tools Card */}
-            <button
-              type="button"
-              onClick={openBuildToolDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-            >
-              <div className="flex items-center gap-2 mb-1.5">
-                <Wrench className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                  {BUILDER_SHORTCUT_COPY['build-tools'].title}
-                </span>
-              </div>
-              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                {BUILDER_SHORTCUT_COPY['build-tools'].description}
-              </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                <span>{t('home.build')}</span>
-                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-              </div>
-            </button>
-
-            {/* Build Tasks Card */}
-            <button
-              type="button"
-              onClick={openBuildTaskDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-            >
-              <div className="flex items-center gap-2 mb-1.5">
-                <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                  {BUILDER_SHORTCUT_COPY['build-tasks'].title}
-                </span>
-              </div>
-              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                {BUILDER_SHORTCUT_COPY['build-tasks'].description}
-              </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                <span>{t('home.build')}</span>
-                <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-              </div>
-            </button>
-          </div>
-        </section>
-
-        {homeTasks.length > 0 && (
+      <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
+        <div className="my-auto w-full">
+          {/* Build Something New Section */}
           <section className="mb-6 sm:mb-8">
-            <div className="mb-2 flex items-center gap-2">
-              <CalendarClock className="h-3 w-3 text-sky-400 sm:h-3.5 sm:w-3.5" />
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-                Your Tasks
-              </h3>
+            <div className="flex items-center gap-2 mb-4">
+              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                  {HOME_PAGE_COPY.buildSection.title}
+                </h2>
+                <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
+              </div>
             </div>
-            <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
-              {homeTasks.map(task => {
-                const taskName = task.name?.trim() || 'Untitled Task';
-                const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
-                return (
-                  <div
-                    key={task.id}
-                    className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-48 sm:px-2.5"
-                  >
-                    <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
-                      {taskName}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleLaunchTask(task.id, taskName)}
-                      disabled={runTaskMutation.isPending}
-                      className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
-                      aria-label={`Launch ${taskName}`}
-                      title={isRunning ? 'Launching…' : `Launch ${taskName}`}
-                    >
-                      <PlayCircle size={12} />
-                    </button>
-                  </div>
-                );
-              })}
+            <div className="grid max-w-2xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {/* Build Agents Card */}
+              <button
+                type="button"
+                onClick={openBuildAgentDialog}
+                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Bot className="h-3.5 w-3.5 text-slate-50" />
+                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                    {BUILDER_SHORTCUT_COPY['build-agents'].title}
+                  </span>
+                </div>
+                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                  {BUILDER_SHORTCUT_COPY['build-agents'].description}
+                </p>
+                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                  <span>{t('home.build')}</span>
+                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                </div>
+              </button>
+
+              {/* Build Tools Card */}
+              <button
+                type="button"
+                onClick={openBuildToolDialog}
+                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  <Wrench className="h-3.5 w-3.5 text-slate-50" />
+                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                    {BUILDER_SHORTCUT_COPY['build-tools'].title}
+                  </span>
+                </div>
+                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                  {BUILDER_SHORTCUT_COPY['build-tools'].description}
+                </p>
+                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                  <span>{t('home.build')}</span>
+                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                </div>
+              </button>
+
+              {/* Build Tasks Card */}
+              <button
+                type="button"
+                onClick={openBuildTaskDialog}
+                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
+              >
+                <div className="flex items-center gap-2 mb-1.5">
+                  <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
+                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                    {BUILDER_SHORTCUT_COPY['build-tasks'].title}
+                  </span>
+                </div>
+                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                  {BUILDER_SHORTCUT_COPY['build-tasks'].description}
+                </p>
+                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                  <span>{t('home.build')}</span>
+                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                </div>
+              </button>
             </div>
           </section>
-        )}
 
-        {/* Your Agents Section */}
-        <section>
-          <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
-            <div>
-              <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
-                {HOME_PAGE_COPY.agentsSection.title}
-              </h2>
-              <p className="text-xs text-slate-400">{HOME_PAGE_COPY.agentsSection.subtitle}</p>
-            </div>
-          </div>
-          {featuredAgents.length === 0 ? (
-            <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
-              <div className="space-y-2 max-w-sm">
-                <p>{HOME_PAGE_COPY.emptyAgents.title}</p>
-                <p className="text-[11px] text-slate-500">
-                  {HOME_PAGE_COPY.emptyAgents.description}
-                </p>
-                <button
-                  type="button"
-                  onClick={onNavigateToAgents}
-                  className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
-                >
-                  {t('home.emptyAgents.buildFirst')}
-                  <span aria-hidden>→</span>
-                </button>
+          {homeTasks.length > 0 && (
+            <section className="mb-6 sm:mb-8">
+              <div className="mb-2 flex items-center gap-2">
+                <CalendarClock className="h-3 w-3 text-sky-400 sm:h-3.5 sm:w-3.5" />
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
+                  Your Tasks
+                </h3>
               </div>
-            </div>
-          ) : (
-            <div className="overflow-x-auto px-1 pb-1">
-              <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
-                {featuredAgents.map(agent => (
-                  <div
-                    key={agent.id}
-                    className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
-                  >
-                    <AgentCard
-                      agent={agent}
-                      onLaunchAgent={handleLaunchAgent}
-                      onNavigateToAgent={handleNavigateToAgent}
-                      examplePhraseTagFilter={agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined}
-                      defaultDescription={t('home.defaultAgentDescription')}
-                    />
-                  </div>
-                ))}
+              <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
+                {homeTasks.map(task => {
+                  const taskName = task.name?.trim() || 'Untitled Task';
+                  const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
+                  return (
+                    <div
+                      key={task.id}
+                      className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-48 sm:px-2.5"
+                    >
+                      <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
+                        {taskName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchTask(task.id, taskName)}
+                        disabled={runTaskMutation.isPending}
+                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
+                        aria-label={`Launch ${taskName}`}
+                        title={isRunning ? 'Launching…' : `Launch ${taskName}`}
+                      >
+                        <PlayCircle size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
-            </div>
+            </section>
           )}
-        </section>
 
-        {/* Anywhere Access Banner */}
-        <section className="mt-6 sm:mt-8">
-          <button
-            type="button"
-            onClick={() => openSettings()}
-            className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
-          >
-            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
-              <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
+          {/* Your Agents Section */}
+          <section>
+            <div className="flex items-center gap-2 mb-4">
+              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                  {HOME_PAGE_COPY.agentsSection.title}
+                </h2>
+                <p className="text-xs text-slate-400">{HOME_PAGE_COPY.agentsSection.subtitle}</p>
+              </div>
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
-                {t('home.anywhereAccess.enablePrompt')}
-              </p>
-              <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 sm:text-xs">
-                <Smartphone className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                <a
-                  href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                  onClick={e => e.stopPropagation()}
-                >
-                  {t('home.anywhereAccess.downloadApp')}
-                </a>
-                <span>or</span>
-                <a
-                  href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                  onClick={e => e.stopPropagation()}
-                >
-                  Android app
-                </a>{' '}
-                {t('home.anywhereAccess.bestExperience')}
-              </p>
-            </div>
-          </button>
-        </section>
-
-        {/* Global shortcut tip */}
-        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500 sm:mt-6">
-          <Keyboard className="h-3 w-3" />
-          <span>{t('home.keyboardShortcutTip')}</span>
-          <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-            {isWindows ? (
-              <span>⊞</span>
+            {featuredAgents.length === 0 ? (
+              <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
+                <div className="space-y-2 max-w-sm">
+                  <p>{HOME_PAGE_COPY.emptyAgents.title}</p>
+                  <p className="text-[11px] text-slate-500">
+                    {HOME_PAGE_COPY.emptyAgents.description}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onNavigateToAgents}
+                    className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
+                  >
+                    {t('home.emptyAgents.buildFirst')}
+                    <span aria-hidden>→</span>
+                  </button>
+                </div>
+              </div>
             ) : (
-              <>
-                <Command className="h-2.5 w-2.5" />
-                <span>⌥</span>
-              </>
+              <div className="overflow-x-auto px-1 pb-1">
+                <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
+                  {featuredAgents.map(agent => (
+                    <div
+                      key={agent.id}
+                      className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
+                    >
+                      <AgentCard
+                        agent={agent}
+                        onLaunchAgent={handleLaunchAgent}
+                        onNavigateToAgent={handleNavigateToAgent}
+                        examplePhraseTagFilter={
+                          agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined
+                        }
+                        defaultDescription={t('home.defaultAgentDescription')}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
-            <span>L</span>
-          </kbd>
-          {wakeWordSummonEnabled && <span>or say "Hey Lucas"</span>}
+          </section>
+
+          {/* Anywhere Access Banner */}
+          <section className="mt-6 sm:mt-8">
+            <button
+              type="button"
+              onClick={() => openSettings()}
+              className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
+            >
+              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
+                <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
+                  {t('home.anywhereAccess.enablePrompt')}
+                </p>
+                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 sm:text-xs">
+                  <Smartphone className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                  <a
+                    href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    {t('home.anywhereAccess.downloadApp')}
+                  </a>
+                  <span>or</span>
+                  <a
+                    href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                    onClick={e => e.stopPropagation()}
+                  >
+                    Android app
+                  </a>{' '}
+                  {t('home.anywhereAccess.bestExperience')}
+                </p>
+              </div>
+            </button>
+          </section>
+
+          {/* Global shortcut tip */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500 sm:mt-6">
+            <Keyboard className="h-3 w-3" />
+            <span>{t('home.keyboardShortcutTip')}</span>
+            <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              {isWindows ? (
+                <span>⊞</span>
+              ) : (
+                <>
+                  <Command className="h-2.5 w-2.5" />
+                  <span>⌥</span>
+                </>
+              )}
+              <span>L</span>
+            </kbd>
+            {wakeWordSummonEnabled && <span>or say "Hey Lucas"</span>}
+          </div>
         </div>
       </div>
 
