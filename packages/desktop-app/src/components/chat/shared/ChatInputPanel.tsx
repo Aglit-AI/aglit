@@ -21,6 +21,7 @@ import analyticsService from '../../../analytics';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
 import { useVoiceSession, useVoiceSessionStore } from '../../../stores/voiceSessionStore';
+import { ENABLE_QUEUE_BUTTON_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { PastedContentInput } from '../PastedContentInput';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { VoiceWaveButton } from '../voice/VoiceWaveButton';
@@ -328,6 +329,9 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     ((showEnqueueButtonOverride ?? true) || isVoiceMode)
   );
   useEffect(() => {
+    if (!ENABLE_QUEUE_BUTTON_DEBUG_LOGS) {
+      return;
+    }
     if (!isVoiceMode && trimmedMessage.length === 0) {
       return;
     }

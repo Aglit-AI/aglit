@@ -3315,6 +3315,9 @@ export function useChatDialogController({
   }, [effectiveLoading]);
 
   useEffect(() => {
+    if (!ENABLE_SESSION_DEBUG_LOGS) {
+      return;
+    }
     if (!effectiveLoading) {
       loadingDebugLoggedRef.current = false;
       if (loadingDebugTimerRef.current) {

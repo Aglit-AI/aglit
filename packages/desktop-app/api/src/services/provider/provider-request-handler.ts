@@ -97,6 +97,8 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
+const ENABLE_SAMPLE_UTTERANCE_SHORTCUTS =
+  process.env.AGLIT_ENABLE_SAMPLE_UTTERANCE_SHORTCUTS === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
 
@@ -3204,7 +3206,12 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
       }
 
       let sampleUtteranceCollisionHint: string | null = null;
-      if (!hidden && typeof query === 'string' && toolsProviderService) {
+      if (
+        ENABLE_SAMPLE_UTTERANCE_SHORTCUTS &&
+        !hidden &&
+        typeof query === 'string' &&
+        toolsProviderService
+      ) {
         // If agent has p1_custom, it gets access to all sample utterances (shortcuts)
         const hasCustomToolAccess = agentConfig?.toolIds?.includes('p1_custom');
         const toolIdsForMatching =

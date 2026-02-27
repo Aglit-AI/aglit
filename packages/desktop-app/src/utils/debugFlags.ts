@@ -20,6 +20,13 @@ const resolveWindowDebugFlag = (key: string): string | undefined => {
         ? '0'
         : undefined;
   }
+  if (key === 'VITE_QUEUE_BUTTON_DEBUG_LOGS') {
+    return flags.queueButtonDebugLogs === true
+      ? '1'
+      : flags.queueButtonDebugLogs === false
+        ? '0'
+        : undefined;
+  }
   return undefined;
 };
 
@@ -49,6 +56,8 @@ export const ENABLE_SESSION_DEBUG_LOGS = resolveEnvFlag('VITE_SESSION_DEBUG_LOGS
 export const ENABLE_VOICE_SERVER_LOOP = resolveEnvFlag('VITE_VOICE_SERVER_LOOP') !== '0';
 export const ENABLE_PROVIDER_AUTH_DEBUG_LOGS =
   resolveEnvFlag('VITE_PROVIDER_AUTH_DEBUG_LOGS') === '1';
+export const ENABLE_QUEUE_BUTTON_DEBUG_LOGS =
+  resolveEnvFlag('VITE_QUEUE_BUTTON_DEBUG_LOGS') === '1';
 
 export const sessionDebugLog = (...args: unknown[]): void => {
   if (!ENABLE_SESSION_DEBUG_LOGS) {

@@ -61,6 +61,7 @@ import type { ApiAgent } from '../../../types/api';
 import type { MCPTool } from '../../../types/toolTypes';
 import { getAssetPath } from '../../../utils/assets';
 import {
+  ENABLE_QUEUE_BUTTON_DEBUG_LOGS,
   ENABLE_SESSION_DEBUG_LOGS,
   ENABLE_VOICE_SERVER_LOOP,
   sessionDebugLog,
@@ -138,7 +139,6 @@ import { buildPendingApprovalFromToolStart, resolveToolApprovalSignal } from './
 import { useToolSummary } from './useToolSummary';
 
 const ENABLE_CHAT_DIALOG_STREAM_DEBUG_LOGS = false;
-const ENABLE_QUEUE_BUTTON_DEBUG_LOGS = true;
 const AUTO_APPROVE_TOUCH_ID_TTL_MS = 30000;
 
 const chatDialogStreamLog = (...args: unknown[]): void => {
