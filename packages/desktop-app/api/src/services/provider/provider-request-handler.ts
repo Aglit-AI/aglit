@@ -174,6 +174,31 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   return undefined; // Unknown provider
 };
 
+const preferGeminiFlashPreviewModel = (
+  provider: Provider | null | undefined,
+  model: string | null | undefined
+): string | null => {
+  if (typeof model !== 'string') {
+    return model ?? null;
+  }
+  const trimmed = model.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (provider !== 'gemini') {
+    return trimmed;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized === 'gemini-3-flash' ||
+    normalized === 'models/gemini-3-flash' ||
+    normalized === 'preview/gemini-3-flash'
+  ) {
+    return 'gemini-3-flash-preview';
+  }
+  return trimmed;
+};
+
 const readSessionProviderLockFromConversation = (
   conversationLogPath: string,
   maxBytes: number = 256 * 1024,
@@ -2460,16 +2485,31 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      const preferredChatModel = preferGeminiFlashPreviewModel(
+        effectiveProviderForAgent,
+        effectiveModelForAgent
+      );
+      if (preferredChatModel !== effectiveModelForAgent) {
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Remapped Gemini model ${effectiveModelForAgent ?? '<default>'} -> ${preferredChatModel ?? '<default>'}`
+        );
+      }
+      effectiveModelForAgent = preferredChatModel;
+
       const resolvedChatModel = resolveProviderModelSelection(
         effectiveProviderForAgent,
         effectiveModelForAgent
       );
-      if (resolvedChatModel && resolvedChatModel !== effectiveModelForAgent) {
+      const preferredResolvedChatModel = preferGeminiFlashPreviewModel(
+        effectiveProviderForAgent,
+        resolvedChatModel
+      );
+      if (preferredResolvedChatModel && preferredResolvedChatModel !== effectiveModelForAgent) {
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${resolvedChatModel}`
+          `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${preferredResolvedChatModel}`
         );
       }
-      effectiveModelForAgent = resolvedChatModel ?? null;
+      effectiveModelForAgent = preferredResolvedChatModel ?? null;
 
       // Vision Provider/Model Resolution (same precedence as chat)
       const agentVisionProvider = effectiveAgentProviderSettings?.visionProvider as
@@ -2517,16 +2557,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         effectiveVisionModel = effectiveModelForAgent;
       }
 
+      const preferredVisionModel = preferGeminiFlashPreviewModel(
+        effectiveVisionProvider,
+        effectiveVisionModel
+      );
+      effectiveVisionModel = preferredVisionModel;
+
       const resolvedVisionModel = resolveProviderVisionModelSelection(
         effectiveVisionProvider,
         effectiveVisionModel
       );
-      if (resolvedVisionModel && resolvedVisionModel !== effectiveVisionModel) {
+      const preferredResolvedVisionModel = preferGeminiFlashPreviewModel(
+        effectiveVisionProvider,
+        resolvedVisionModel
+      );
+      if (preferredResolvedVisionModel && preferredResolvedVisionModel !== effectiveVisionModel) {
         verboseLog(
-          `ℹ️ [ProviderInvocationRouter] Resolved vision model ${effectiveVisionModel ?? '<default>'} -> ${resolvedVisionModel}`
+          `ℹ️ [ProviderInvocationRouter] Resolved vision model ${effectiveVisionModel ?? '<default>'} -> ${preferredResolvedVisionModel}`
         );
       }
-      effectiveVisionModel = resolvedVisionModel ?? null;
+      effectiveVisionModel = preferredResolvedVisionModel ?? null;
 
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations

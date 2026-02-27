@@ -6140,6 +6140,21 @@ export function useChatDialogController({
         event.type === 'provider_quota_exceeded' ||
         event.type === 'providerError'
       ) {
+        const clearProviderErrorStreamingState = () => {
+          setStreamingOutput('');
+          streamingOutputRef.current = '';
+          syntheticFillerTextRef.current = null;
+          streamingBufferRef.current = '';
+          if (streamingThrottleRef.current) {
+            clearTimeout(streamingThrottleRef.current);
+            streamingThrottleRef.current = null;
+          }
+          markSessionActive(trackedSessionId, {
+            isStreaming: false,
+            hasPendingApproval: false,
+            lastActivity: Date.now(),
+          });
+        };
         const eventRecord = event as Record<string, unknown>;
         const providerNameRaw = eventRecord.provider;
         const normalizedProvider =
@@ -6225,6 +6240,7 @@ export function useChatDialogController({
               setProviderQuotaDialogOpen(true);
             }
           }
+          clearProviderErrorStreamingState();
           setLoading(false);
           sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
           return;
@@ -6236,6 +6252,7 @@ export function useChatDialogController({
             `${providerLabel} is running into capacity issues right now. ` +
               'Please try again in a bit or switch providers.'
           );
+          clearProviderErrorStreamingState();
           setLoading(false);
           sessionEndedRef.current = false;
           return;
@@ -6420,6 +6437,7 @@ export function useChatDialogController({
           setProviderQuotaDialogOpen(true);
         }
 
+        clearProviderErrorStreamingState();
         setLoading(false);
         sessionEndedRef.current = !shouldKeepSessionOpenOnProviderError;
         return;

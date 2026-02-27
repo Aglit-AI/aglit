@@ -16,6 +16,31 @@ function timeStart(_label: string): () => void {
   };
 }
 
+const preferGeminiFlashPreviewModel = (
+  provider: Provider | string | null | undefined,
+  model: string | null | undefined
+): string | null => {
+  if (typeof model !== 'string') {
+    return model ?? null;
+  }
+  const trimmed = model.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (provider !== 'gemini' && provider !== 'google') {
+    return trimmed;
+  }
+  const normalized = trimmed.toLowerCase();
+  if (
+    normalized === 'gemini-3-flash' ||
+    normalized === 'models/gemini-3-flash' ||
+    normalized === 'preview/gemini-3-flash'
+  ) {
+    return 'gemini-3-flash-preview';
+  }
+  return trimmed;
+};
+
 import {
   ActiveSessionSnapshot,
   AgentConfig,
@@ -2930,8 +2955,13 @@ export class ChatOrchestratorService {
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
-    const requestedModel = rawRequestedModel
-      ? (resolveProviderModelSelection(provider, rawRequestedModel) ?? rawRequestedModel)
+    const preferredRequestedModel = preferGeminiFlashPreviewModel(provider, rawRequestedModel);
+    const requestedModel = preferredRequestedModel
+      ? preferGeminiFlashPreviewModel(
+          provider,
+          resolveProviderModelSelection(provider, preferredRequestedModel) ??
+            preferredRequestedModel
+        )
       : null;
     const adapter = this.getProviderAdapter(provider);
 

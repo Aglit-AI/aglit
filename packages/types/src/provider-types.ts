@@ -48,8 +48,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   gemini: [
     {
-      id: 'gemini-3-flash',
-      name: 'gemini-3-flash',
+      id: 'gemini-3-flash-preview',
+      name: 'gemini-3-flash-preview',
       supportsVision: true,
     },
     { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true },
@@ -537,15 +537,17 @@ export function isProviderDefaultModelSelection(value?: string | null): boolean 
 }
 
 const GEMINI_MODEL_ALIAS_CANDIDATES: Record<string, string[]> = {
-  'gemini-3-flash-preview': ['gemini-3-flash', 'gemini-3-flash-preview'],
+  'gemini-3-flash-preview': ['gemini-3-flash-preview', 'gemini-3-flash'],
+  'gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash'],
   'gemini-3-pro-preview': ['gemini-3-pro', 'gemini-3-pro-preview'],
-  'preview/gemini-3-flash': ['gemini-3-flash', 'preview/gemini-3-flash'],
+  'preview/gemini-3-flash': ['gemini-3-flash-preview', 'preview/gemini-3-flash', 'gemini-3-flash'],
   'preview/gemini-3-pro': ['gemini-3-pro', 'preview/gemini-3-pro'],
   'models/gemini-3-flash-preview': [
-    'gemini-3-flash',
     'gemini-3-flash-preview',
+    'gemini-3-flash',
     'models/gemini-3-flash-preview',
   ],
+  'models/gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash', 'models/gemini-3-flash'],
   'models/gemini-3-pro-preview': [
     'gemini-3-pro',
     'gemini-3-pro-preview',
@@ -582,7 +584,7 @@ function getGeminiModelCandidates(value: string): string[] {
   const withoutPreviewNamespace = withoutModelsPrefix.replace(/^preview\//i, '');
   const withoutPreviewSuffix = withoutPreviewNamespace.replace(/-preview$/i, '');
 
-  // Prefer non-preview model IDs for compatibility with newer Gemini CLI builds.
+  // Keep non-preview aliases as fallback candidates.
   if (withoutPreviewSuffix.toLowerCase().startsWith('gemini-')) {
     add(withoutPreviewSuffix);
   }
