@@ -70,7 +70,6 @@ import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
 import { initializeAgentSession } from '../chat/session-init-service';
-import { ensurePrewarmPoolForAgent } from '../chat/prewarm-session-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
 import { WarmSessionManager } from '../core/warm-session-manager';
@@ -6447,23 +6446,6 @@ class VoiceWebSocketService {
       voiceLog(
         `🧹 [WakeWord] Cleared awaiting-user-message state for ${chatSessionId} (${reason})`
       );
-
-      // Keep wake-word consumed prewarm sessions on the same replenish path
-      // used by session-init claims so the pool does not silently drain.
-      try {
-        const agentManagementService = container.resolve(AgentManagementService);
-        const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-        void ensurePrewarmPoolForAgent({
-          agentManagementService,
-          storageManager,
-          agentId,
-          urgent: true,
-        }).catch(error => {
-          voiceLog(`⚠️ [WakeWord] Failed to replenish prewarm pool for ${agentId}:`, error);
-        });
-      } catch (error) {
-        voiceLog(`⚠️ [WakeWord] Failed to schedule prewarm replenish for ${agentId}:`, error);
-      }
     } catch (error) {
       voiceLog(
         `⚠️ [WakeWord] Failed to clear awaiting-user-message state for ${chatSessionId}:`,

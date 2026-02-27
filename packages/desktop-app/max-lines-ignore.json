@@ -14,7 +14,6 @@
   "api/src/services/auth/api-key-oauth-provider.ts",
   "api/src/services/chat/chat-history-service.ts",
   "api/src/services/chat/chat-orchestrator-service.ts",
-  "api/src/services/chat/prewarm-session-service.ts",
   "api/src/services/core/browser/browser-automation-service.ts",
   "api/src/services/core/browser/chrome-extension-service.ts",
   "api/src/services/core/browser/desktop-automation-browser-provider.ts",

@@ -53,7 +53,6 @@ import { container } from 'tsyringe';
 import { LiveStreamEventStore } from './services/live-stream/live-stream-event-store';
 import { StreamStateRepository } from './services/live-stream/stream-state-repository';
 import { BugReportService } from './services/bug/bug-report-service';
-import { prewarmAgentSessions } from './services/chat/prewarm-session-service';
 import { getTelemetryProxyService } from './services/core/telemetry-proxy-service';
 
 const DEFAULT_SERVER_PORT = 49117;
@@ -540,19 +539,6 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
   // Dev-only: prevent local dev log folders from growing without bound.
   startDevLogJanitor();
-
-  if (!skipWarmup) {
-    // Prewarm only agents that opt-in via config (prewarmOnStartup).
-    prewarmAgentSessions({
-      agentManagementService: services.agentManagementService,
-      storageManager: services.storageManager,
-      minCount: 1,
-    }).catch(error => {
-      console.warn('[API Server] Prewarm sequence failed:', error);
-    });
-  }
-
-  // No periodic prewarm refresh. Prewarm pool is replenished only when consumed.
 
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {

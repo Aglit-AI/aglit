@@ -277,20 +277,6 @@ async function loadApp(isInitial: boolean = false) {
     await reloadRemoteChatServerIfRunning('services reload');
 
     if (isInitial) {
-      try {
-        const { prewarmAgentSessions } = require('./src/services/chat/prewarm-session-service');
-        prewarmAgentSessions({
-          agentManagementService: cachedServices.agentManagementService,
-          storageManager: cachedServices.storageManager,
-        }).catch((error: any) => {
-          console.warn('[HMR] Prewarm sessions failed:', error);
-        });
-      } catch (error) {
-        console.warn('[HMR] Failed to start prewarm sessions:', error);
-      }
-    }
-
-    if (isInitial) {
       startMandatorySttPrewarm();
       try {
         const { prewarmStreamingSTT } = require('./src/services/streaming-stt-bridge');

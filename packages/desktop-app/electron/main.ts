@@ -42,7 +42,6 @@ const WINDOWS_APP_USER_MODEL_ID = 'ai.aglit.desktop';
 let proactiveUserActivityListenerRegistered = false;
 let systemSuspendListenerRegistered = false;
 let proactiveIdlePollInterval: NodeJS.Timeout | null = null;
-let prewarmRefreshInterval: NodeJS.Timeout | null = null;
 let proactiveIdleLastValue: number | null = null;
 let proactiveIdleLastSentAt = 0;
 
@@ -4406,10 +4405,6 @@ async function initializeServices() {
           clearInterval(proactiveIdlePollInterval);
           proactiveIdlePollInterval = null;
         }
-        if (prewarmRefreshInterval) {
-          clearInterval(prewarmRefreshInterval);
-          prewarmRefreshInterval = null;
-        }
         console.log('🛑 [App] Shutting down services...');
         taskScheduler.stop();
         try {
@@ -5236,33 +5231,6 @@ async function initializeServices() {
               // STT warmup is handled by the API server startup to avoid duplicate prewarm calls.
             } catch (wsError) {
               console.warn('⚠️ Failed to initialize Voice WebSocket server:', wsError);
-            }
-
-            // Prewarm sessions so smart summons can grab a ready, pending session.
-            try {
-              const {
-                prewarmAgentSessions,
-              } = require('../api/src/services/chat/prewarm-session-service');
-              prewarmAgentSessions({
-                agentManagementService,
-                storageManager,
-              }).catch((error: any) => {
-                console.warn('⚠️ [Main] Prewarm sessions failed:', error);
-              });
-
-              if (!prewarmRefreshInterval) {
-                const PREWARM_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
-                prewarmRefreshInterval = setInterval(() => {
-                  prewarmAgentSessions({
-                    agentManagementService,
-                    storageManager,
-                  }).catch((error: any) => {
-                    console.warn('⚠️ [Main] Prewarm refresh failed:', error);
-                  });
-                }, PREWARM_REFRESH_INTERVAL_MS);
-              }
-            } catch (prewarmError) {
-              console.warn('⚠️ [Main] Failed to start prewarm sessions:', prewarmError);
             }
 
             // Production startup validation

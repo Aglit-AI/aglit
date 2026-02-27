@@ -23,7 +23,6 @@ import { formatShellInvocation } from '../services/core/terminal/terminal-shell-
 
 import { normalizeProviderInput } from '@aglit-ai/types';
 import { AgentLearningService } from '../services/agent/agent-learning-service';
-import { clearPrewarmSessions } from '../services/chat/prewarm-session-service';
 import { ChromeExtensionService } from '../services/core/browser/chrome-extension-service';
 import { ComputerMetricsService } from '../services/core/computer-metrics-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -2444,21 +2443,6 @@ export function createSystemRouter(
       const settings = await systemSettingsService.getSettings();
       const nextProvider =
         normalizeProviderInput(settings.providerSettings?.chatProvider ?? undefined) ?? null;
-
-      if (previousProvider !== nextProvider) {
-        try {
-          const storageManager = container.resolve<FileStorageManager>('FileStorageManager');
-          await clearPrewarmSessions({
-            storageManager,
-            reason: `provider change ${previousProvider ?? 'none'} -> ${nextProvider ?? 'none'}`,
-          });
-        } catch (error) {
-          console.warn(
-            '⚠️ [SystemSettings] Failed to clear prewarm pool after provider change:',
-            error
-          );
-        }
-      }
 
       res.json({
         success: true,
