@@ -88,33 +88,33 @@ const AgentCard = memo(function AgentCard({
   return (
     <article
       key={agent.id}
-      className="flex h-full flex-col justify-between rounded-2xl border border-sky-400/25 bg-slate-950/70 px-5 py-6 transition hover:border-sky-400/45 hover:bg-slate-950/85"
+      className="flex h-full flex-col justify-between rounded-xl border border-sky-400/25 bg-slate-950/70 p-3.5 transition hover:border-sky-400/45 hover:bg-slate-950/85 sm:rounded-2xl sm:p-4"
     >
-      <div className="space-y-3">
+      <div className="space-y-2.5">
         <button
           type="button"
           onClick={() => onNavigateToAgent(agent.id)}
-          className="text-lg font-semibold text-slate-50 line-clamp-2 text-left hover:text-sky-200 transition-colors cursor-pointer focus:outline-none"
+          className="text-[15px] font-semibold text-slate-50 line-clamp-2 text-left transition-colors hover:text-sky-200 cursor-pointer focus:outline-none sm:text-base"
         >
           {agent.name}
         </button>
-        <p className="text-sm text-slate-300 line-clamp-3">{displayDescription}</p>
+        <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
       </div>
-      <div className="mt-5 grid grid-cols-2 gap-2">
+      <div className="mt-4 grid grid-cols-2 gap-1.5 sm:mt-5 sm:gap-2">
         <button
           type="button"
           onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)] sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
         >
-          <MessageSquare size={14} />
+          <MessageSquare size={13} />
           Chat
         </button>
         <button
           type="button"
           onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
-          className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-600/60 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900"
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
         >
-          <VoiceBarsIcon className="h-3.5 w-3.5" />
+          <VoiceBarsIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           Speak
         </button>
       </div>
@@ -587,35 +587,35 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       </div>
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full flex-1 flex-col justify-start max-w-4xl px-4 pb-0 pt-6 sm:px-6">
+      <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col justify-start px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         {/* Build Something New Section */}
-        <section className="mb-8">
+        <section className="mb-6 sm:mb-8">
           <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="h-4 w-4 text-sky-400" />
+            <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
             <div>
-              <h2 className="text-base font-semibold text-slate-50">
+              <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
                 {HOME_PAGE_COPY.buildSection.title}
               </h2>
               <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
             </div>
           </div>
-          <div className="grid gap-3 max-w-2xl sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid max-w-2xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {/* Build Agents Card */}
             <button
               type="button"
               onClick={openBuildAgentDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
             >
               <div className="flex items-center gap-2 mb-1.5">
                 <Bot className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-xs font-semibold text-slate-50">
+                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
                   {BUILDER_SHORTCUT_COPY['build-agents'].title}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                 {BUILDER_SHORTCUT_COPY['build-agents'].description}
               </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                 <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
@@ -625,18 +625,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <button
               type="button"
               onClick={openBuildToolDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
             >
               <div className="flex items-center gap-2 mb-1.5">
                 <Wrench className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-xs font-semibold text-slate-50">
+                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
                   {BUILDER_SHORTCUT_COPY['build-tools'].title}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                 {BUILDER_SHORTCUT_COPY['build-tools'].description}
               </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                 <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
@@ -646,18 +646,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <button
               type="button"
               onClick={openBuildTaskDialog}
-              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-3 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
+              className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
             >
               <div className="flex items-center gap-2 mb-1.5">
                 <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
-                <span className="text-xs font-semibold text-slate-50">
+                <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
                   {BUILDER_SHORTCUT_COPY['build-tasks'].title}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400 mb-2 line-clamp-2">
+              <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
                 {BUILDER_SHORTCUT_COPY['build-tasks'].description}
               </p>
-              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100">
+              <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                 <span>{t('home.build')}</span>
                 <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
               </div>
@@ -666,21 +666,21 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </section>
 
         {homeTasks.length > 0 && (
-          <section className="mb-8">
+          <section className="mb-6 sm:mb-8">
             <div className="mb-2 flex items-center gap-2">
-              <CalendarClock className="h-3.5 w-3.5 text-sky-400" />
+              <CalendarClock className="h-3 w-3 text-sky-400 sm:h-3.5 sm:w-3.5" />
               <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
                 Your Tasks
               </h3>
             </div>
-            <div className="flex flex-nowrap gap-2 overflow-x-auto pb-1 pr-1">
+            <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
               {homeTasks.map(task => {
                 const taskName = task.name?.trim() || 'Untitled Task';
                 const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
                 return (
                   <div
                     key={task.id}
-                    className="flex w-52 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2.5 py-1.5"
+                    className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-48 sm:px-2.5"
                   >
                     <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
                       {taskName}
@@ -689,11 +689,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       type="button"
                       onClick={() => void handleLaunchTask(task.id, taskName)}
                       disabled={runTaskMutation.isPending}
-                      className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+                      className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
                       aria-label={`Launch ${taskName}`}
                       title={isRunning ? 'Launching…' : `Launch ${taskName}`}
                     >
-                      <PlayCircle size={13} />
+                      <PlayCircle size={12} />
                     </button>
                   </div>
                 );
@@ -705,9 +705,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         {/* Your Agents Section */}
         <section>
           <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="h-4 w-4 text-sky-400" />
+            <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
             <div>
-              <h2 className="text-base font-semibold text-slate-50">
+              <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
                 {HOME_PAGE_COPY.agentsSection.title}
               </h2>
               <p className="text-xs text-slate-400">{HOME_PAGE_COPY.agentsSection.subtitle}</p>
@@ -731,12 +731,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
             </div>
           ) : (
-            <div className="overflow-x-auto pb-1 pr-1">
-              <div className="inline-flex min-w-max gap-4">
+            <div className="overflow-x-auto px-1 pb-1">
+              <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
                 {featuredAgents.map(agent => (
                   <div
                     key={agent.id}
-                    className="min-w-[18rem] basis-[18rem] max-w-[18rem] shrink-0"
+                    className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
                   >
                     <AgentCard
                       agent={agent}
@@ -753,21 +753,21 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </section>
 
         {/* Anywhere Access Banner */}
-        <section className="mt-8">
+        <section className="mt-6 sm:mt-8">
           <button
             type="button"
             onClick={() => openSettings()}
-            className="w-full text-left flex items-center gap-4 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-5 py-4 transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer"
+            className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
           >
-            <div className="flex-shrink-0 flex items-center justify-center w-10 h-10 rounded-full bg-sky-500/20 border border-sky-400/30">
-              <Globe className="h-5 w-5 text-sky-400" />
+            <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
+              <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-sm text-slate-200 leading-relaxed">
+              <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
                 {t('home.anywhereAccess.enablePrompt')}
               </p>
-              <p className="text-xs text-slate-400 mt-1 flex items-center gap-1.5">
-                <Smartphone className="h-3 w-3" />
+              <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 sm:text-xs">
+                <Smartphone className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                 <a
                   href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
                   target="_blank"
@@ -794,7 +794,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </section>
 
         {/* Global shortcut tip */}
-        <div className="mt-6 flex items-center justify-center gap-2 text-[11px] text-slate-500">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500 sm:mt-6">
           <Keyboard className="h-3 w-3" />
           <span>{t('home.keyboardShortcutTip')}</span>
           <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
