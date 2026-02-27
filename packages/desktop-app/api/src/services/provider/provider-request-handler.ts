@@ -7,7 +7,6 @@ import { container } from 'tsyringe';
 import { perfLog } from '../../utils/perf-log';
 import type {
   AgentConfig,
-  CallToolResult,
   Provider,
   ProviderModelSettings,
   SessionMessageAttachment,
@@ -25,7 +24,6 @@ import type { StreamStateRepository } from '../live-stream/stream-state-reposito
 import type { AdapterInvocationContext, ProviderEventPayload } from './adapters/base-adapter';
 import { handleReconnection } from './handlers/reconnect-handler';
 import { stripAnsi } from './support/ansi-service';
-import { BaseRouter } from '../../utils/base-router';
 import { PathManager } from '../../utils/path-manager';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../../utils/chat-session-focus';
 
@@ -87,7 +85,6 @@ import type { BrowserProfileService } from '../profile/browser-profile-service';
 import type { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import type { TerminalProfileService } from '../profile/terminal-profile-service';
 import { SystemSettingsService } from '../system-settings-service';
-import type { ProviderTool } from '../tool/tool-provider-types';
 import type { DesktopWindow } from '../tool/first-party-providers/desktop/types';
 import { ScreenVisionService } from '../vision/screen-vision-service';
 import { getTelemetryProxyService } from '../core/telemetry-proxy-service';
@@ -97,8 +94,6 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? console.log.bind(console)
   : () => undefined;
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
-const ENABLE_SAMPLE_UTTERANCE_SHORTCUTS =
-  process.env.AGLIT_ENABLE_SAMPLE_UTTERANCE_SHORTCUTS === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
 
@@ -719,68 +714,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       return match?.providerSettings ?? null;
     } catch {
       return null;
-    }
-  };
-
-  const executeToolViaEndpoint = async (options: {
-    agentId: string;
-    toolName: string;
-    sessionId: string;
-    args?: Record<string, any>;
-    toolReason?: string;
-  }): Promise<{ result?: CallToolResult; error?: string }> => {
-    const { agentId, toolName, sessionId, args = {}, toolReason } = options;
-    const requestBody = {
-      jsonrpc: '2.0',
-      id: `sample-utterance-${Date.now()}`,
-      params: {
-        name: toolName,
-        arguments: {
-          ...args,
-          ...(toolReason ? { x_aglit_ai_tool_reason: toolReason } : {}),
-        },
-        context: { sessionId, agentId },
-      },
-      context: { sessionId, agentId },
-      _meta: {
-        sessionId,
-        conversationSessionId: sessionId,
-        source: 'user',
-      },
-    };
-
-    try {
-      const ipcResult = await BaseRouter.handleApiRequest(
-        {
-          method: 'POST',
-          path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
-          body: requestBody,
-        },
-        { isIpc: true, allowError: true }
-      );
-
-      if (ipcResult.statusCode >= 400) {
-        const errorBody = ipcResult.body ?? {};
-        const errorMessage =
-          typeof errorBody?.error?.message === 'string'
-            ? errorBody.error.message
-            : typeof errorBody?.error === 'string'
-              ? errorBody.error
-              : typeof errorBody?.message === 'string'
-                ? errorBody.message
-                : `Tool shortcut failed: HTTP ${ipcResult.statusCode}`;
-        return { error: errorMessage };
-      }
-
-      const parsed = ipcResult.body ?? {};
-      if (parsed?.error) {
-        return { error: parsed.error.message || 'Tool shortcut failed' };
-      }
-      return { result: parsed?.result || parsed };
-    } catch (error) {
-      return {
-        error: `Tool shortcut failed: ${error instanceof Error ? error.message : 'Unknown error'}`,
-      };
     }
   };
 
@@ -3205,201 +3138,10 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
         );
       }
 
-      let sampleUtteranceCollisionHint: string | null = null;
-      if (
-        ENABLE_SAMPLE_UTTERANCE_SHORTCUTS &&
-        !hidden &&
-        typeof query === 'string' &&
-        toolsProviderService
-      ) {
-        // If agent has p1_custom, it gets access to all sample utterances (shortcuts)
-        const hasCustomToolAccess = agentConfig?.toolIds?.includes('p1_custom');
-        const toolIdsForMatching =
-          agentId === ROOT_AGENT_ID || hasCustomToolAccess ? undefined : agentConfig?.toolIds;
-        verboseLog(
-          `ðŸ” [Shortcut] agentId=${agentId} hasCustomToolAccess=${hasCustomToolAccess} toolIdsCount=${toolIdsForMatching?.length ?? 'all'} query="${query.slice(0, 50)}"`
-        );
-        const resolution = await toolsProviderService.resolveCustomToolSampleUtterance?.({
-          utterance: query,
-          toolIds: toolIdsForMatching,
-          toolContexts: agentConfig?.toolIdToAgentSpecificToolContext,
-        });
-        const matches: ProviderTool[] = Array.isArray(resolution?.matches)
-          ? resolution.matches
-          : [];
-        if (matches.length > 0) {
-          verboseLog(
-            `ðŸ” [Shortcut] Matched ${matches.length} tool(s): ${matches.map(m => m.name || m.id).join(', ')}`
-          );
-        }
-        const matchType = resolution?.matchType;
-        if (matches.length === 1) {
-          const shortcutTool = matches[0];
-          const toolId = shortcutTool.id || shortcutTool.name;
-          const toolLabel = shortcutTool.displayName || shortcutTool.name || toolId;
-          const reasonLabel =
-            matchType === 'fuzzy'
-              ? 'Sample utterance (fuzzy)'
-              : matchType === 'pattern'
-                ? 'Sample utterance (pattern)'
-                : 'Sample utterance';
-          const toolContexts = agentConfig?.toolIdToAgentSpecificToolContext || {};
-          const shortcutContext =
-            toolContexts[toolId] ||
-            toolContexts[shortcutTool.name || ''] ||
-            toolContexts[shortcutTool.id || ''];
-          // Spoken overview precedence: agent-level context > tool-level (from resolution, already slot-substituted)
-          const spokenOverview =
-            typeof shortcutContext?.spokenOverview === 'string' &&
-            shortcutContext.spokenOverview.trim()
-              ? shortcutContext.spokenOverview.trim()
-              : typeof resolution?.matchedSpokenOverview === 'string'
-                ? resolution.matchedSpokenOverview.trim()
-                : '';
-          // Merge fixedInputs: tool-level from resolution, then agent-level from context
-          const toolFixedInputs = resolution?.matchedFixedInputs || {};
-          const contextFixedInputs =
-            shortcutContext?.fixedInputs && typeof shortcutContext.fixedInputs === 'object'
-              ? shortcutContext.fixedInputs
-              : {};
-          const fixedInputs = { ...toolFixedInputs, ...contextFixedInputs };
-          const canSpeak =
-            spokenOverview &&
-            (agentId === ROOT_AGENT_ID ||
-              hasCustomToolAccess ||
-              agentConfig?.toolIds?.includes('p1_avatar'));
-          verboseLog(
-            `âš¡ [ProviderInvocationRouter] ${reasonLabel} matched "${query.trim()}" -> ${toolLabel} (${toolId})`
-          );
-
-          registerProviderInvocation(
-            registryStreamId,
-            {
-              agentId,
-              startTime,
-              lastUserMessageAt: userMessageTimestamp,
-              sessionId: actualSessionId,
-              writeEvent: safeWrite,
-              lastActivity: Date.now(),
-              title: String(query || toolLabel || agentConfig?.name || 'Session'),
-            },
-            { persist: false }
-          );
-
-          let skipLLMFollowUp = false;
-          try {
-            if (canSpeak) {
-              const overviewResult = await executeToolViaEndpoint({
-                agentId,
-                toolName: 'p1_avatar',
-                sessionId: actualSessionId,
-                args: {
-                  action: 'speak',
-                  text: spokenOverview,
-                  speak_action: 'nod',
-                  speak_emotion: 'neutral',
-                },
-                toolReason: 'Shortcut overview',
-              });
-              if (overviewResult.error) {
-                console.warn(
-                  `âš ï¸ [ProviderInvocationRouter] Shortcut overview failed: ${overviewResult.error}`
-                );
-              }
-            }
-            const shortcutArgs: Record<string, any> = {
-              ...fixedInputs,
-              ...(resolution?.matchedArgs || {}),
-            };
-            // Build a user-friendly tool reason for TTS (e.g., "Using speak with Avatar")
-            // Include the action if available for more context
-            const actionName = shortcutArgs.action as string | undefined;
-            const friendlyToolReason = actionName
-              ? `Using ${actionName} with ${toolLabel}`
-              : `Using ${toolLabel}`;
-            const execution = await executeToolViaEndpoint({
-              agentId,
-              toolName: toolId,
-              sessionId: actualSessionId,
-              args: shortcutArgs,
-              toolReason: friendlyToolReason,
-            });
-
-            skipLLMFollowUp =
-              Boolean(resolution?.matchedDisableLLMFollowUp) ||
-              process.env.AGLIT_TEST_SERVER_MODE === 'sandboxed';
-            if (skipLLMFollowUp) {
-              safeWrite({
-                type: 'session_stop',
-                message: 'Shortcut completed.',
-                reason: 'sample_utterance',
-                status: 'ended',
-                success: true,
-                sessionId: actualSessionId,
-                agentId,
-              });
-              return;
-            }
-
-            // Always let the LLM process the shortcut result (success or failure)
-            // This makes outputs more usable and helps debug errors
-            const executionFailed = Boolean(execution.error || execution.result?.isError);
-            const content = execution.result?.content;
-            const firstContentText =
-              Array.isArray(content) && content[0] && typeof (content[0] as any).text === 'string'
-                ? (content[0] as any).text
-                : undefined;
-            const resultSummary = executionFailed
-              ? `Error: ${execution.error || firstContentText || 'Unknown error'}`
-              : `Result: ${firstContentText || JSON.stringify(execution.result || {})}`;
-
-            sampleUtteranceCollisionHint =
-              `System: A shortcut was executed for "${query.trim()}" which ran tool "${toolLabel}" (${toolId}) ` +
-              `with args ${JSON.stringify(shortcutArgs)}. ${resultSummary}. ` +
-              `Please provide a helpful response based on this result.`;
-
-            if (executionFailed) {
-              console.warn(
-                `âš ï¸ [ProviderInvocationRouter] Shortcut execution failed for "${query.trim()}" -> ${toolLabel}, LLM will process`
-              );
-            } else {
-              verboseLog(
-                `âœ… [ProviderInvocationRouter] Shortcut succeeded for "${query.trim()}" -> ${toolLabel}, LLM will process`
-              );
-            }
-            // Fall through to normal provider flow for LLM to process the result
-          } finally {
-            unregisterProviderInvocation(registryStreamId, { persist: false });
-            if (skipLLMFollowUp && !res.writableEnded) {
-              res.end();
-            }
-          }
-        } else if (matches.length > 1) {
-          const labels = matches.map(tool => {
-            const toolId = tool.id || tool.name || 'unknown';
-            const toolLabel = tool.displayName || tool.name || toolId;
-            return `${toolLabel} (${toolId})`;
-          });
-          sampleUtteranceCollisionHint =
-            `System: The user's message matches multiple shortcut intents${matchType === 'fuzzy' ? ' (fuzzy)' : ''}: ${labels.join(
-              ', '
-            )}. ` +
-            'Do not auto-run a shortcut. Resolve via normal tool selection or ask for clarification, and suggest revising the shortcut phrase to be unique.';
-          console.warn(
-            `âš ï¸ [ProviderInvocationRouter] Sample utterance collision for "${query.trim()}": ${labels.join(
-              ', '
-            )}`
-          );
-        }
-      }
-
       // Effective prompt: system prompt + context + conversation history + user query
       const promptParts: string[] = [];
       if (systemPromptForSession) {
         promptParts.push(`System: ${systemPromptForSession}`);
-      }
-      if (sampleUtteranceCollisionHint) {
-        promptParts.push(sampleUtteranceCollisionHint);
       }
       if (sessionContextForPrompt) {
         promptParts.push(sessionContextForPrompt);

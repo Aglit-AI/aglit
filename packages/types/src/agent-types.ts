@@ -439,12 +439,6 @@ export interface AgentConfig extends Omit<
    * Example: "I live in San Francisco", "My dog's name is Max", "I prefer metric units"
    */
   facts?: AgentFact[];
-
-  /**
-   * Voice shortcuts that map phrases to specific tool executions.
-   * When the user says the phrase, the tool is executed with the configured parameters.
-   */
-  shortcuts?: AgentShortcut[];
 }
 
 /**
@@ -461,29 +455,6 @@ export interface AgentFact {
   /** ISO timestamp when the fact was created */
   createdAt: string;
   /** ISO timestamp when the fact was last updated */
-  updatedAt: string;
-}
-
-/**
- * A shortcut that maps an utterance/phrase to a specific tool execution.
- * When the user says the phrase, the tool is executed with the specified parameters.
- */
-export interface AgentShortcut {
-  /** Unique identifier for this shortcut */
-  id: string;
-  /** The phrase/utterance that triggers this shortcut */
-  phrase: string;
-  /** The tool ID to execute when triggered */
-  toolId: string;
-  /** Tool display name (for UI display) */
-  toolName?: string;
-  /** Parameters to pass to the tool */
-  params?: Record<string, unknown>;
-  /** Optional description of what this shortcut does */
-  description?: string;
-  /** ISO timestamp when the shortcut was created */
-  createdAt: string;
-  /** ISO timestamp when the shortcut was last updated */
   updatedAt: string;
 }
 

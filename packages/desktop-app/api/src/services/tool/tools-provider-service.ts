@@ -1,4 +1,4 @@
-import { AgentToolContext, CallToolResult } from '@aglit-ai/types';
+import { CallToolResult } from '@aglit-ai/types';
 import { inject, singleton, delay } from 'tsyringe';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -13,7 +13,6 @@ import {
   normalizeToolName,
   buildToolId,
   parseToolId,
-  SampleUtteranceResolution,
 } from './tool-provider-types';
 import { normalizeSampleUtterances } from './sample-utterance-matching-service';
 import { FirstPartyToolsProviderService } from './first-party-tools-provider-service';
@@ -24,7 +23,6 @@ import { ToolExecutionStreamingInterceptor } from './tool-execution-streaming-in
 import { ToolMetricsService } from './tool-metrics-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { SemanticMatchingService } from './semantic-matching-service';
-import { ToolMatchingService } from './tool-matching-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 
 /** Default max tool response size in bytes (20KB) */
@@ -174,13 +172,6 @@ export class ToolsProviderService {
   private toolCache: Map<string, ProviderTool> | null = null;
   private dependencyInjectionComplete = false;
   private refreshPromise: Promise<void> | null = null;
-  private toolCacheVersion = 0;
-  private sampleUtteranceCache = new Map<
-    string,
-    { value: SampleUtteranceResolution; expiresAt: number }
-  >();
-  private readonly SAMPLE_UTTERANCE_CACHE_TTL_MS = 30000;
-  private readonly SAMPLE_UTTERANCE_CACHE_MAX = 200;
   private readonly RECOMMENDED_CUSTOM_TOOLS_LIMIT = 5;
   private readonly fullResponseSweepByDirectory = new Map<string, number>();
 
@@ -201,8 +192,6 @@ export class ToolsProviderService {
     private readonly pendingUserMessageService?: PendingUserMessageService,
     @inject(SemanticMatchingService)
     private readonly semanticService?: SemanticMatchingService,
-    @inject(ToolMatchingService)
-    private readonly toolMatchingService?: ToolMatchingService,
     @inject(delay(() => FileStorageManager))
     private readonly storageManager?: FileStorageManager
   ) {
@@ -316,8 +305,6 @@ export class ToolsProviderService {
 
   public invalidateToolCache(): void {
     this.toolCache = null;
-    this.toolCacheVersion += 1;
-    this.sampleUtteranceCache.clear();
   }
 
   public async reloadFirstPartyProvidersForPaths(changedFiles: string[]): Promise<string[]> {
@@ -927,73 +914,6 @@ export class ToolsProviderService {
     return await resolveOnce();
   }
 
-  async resolveCustomToolSampleUtterance(params: {
-    utterance: string;
-    toolIds?: string[];
-    toolContexts?: Partial<Record<string, AgentToolContext>>;
-  }): Promise<SampleUtteranceResolution> {
-    if (this.toolMatchingService) {
-      const allTools = await this.getAllProviderTools();
-      const cacheKey = this.buildSampleUtteranceCacheKey(params);
-      const cached = cacheKey ? this.sampleUtteranceCache.get(cacheKey) : null;
-      if (cached && cached.expiresAt > Date.now()) {
-        return cached.value;
-      }
-      const result = await this.toolMatchingService.resolveCustomToolSampleUtterance({
-        ...params,
-        allTools,
-      });
-      if (cacheKey) {
-        this.sampleUtteranceCache.set(cacheKey, {
-          value: result,
-          expiresAt: Date.now() + this.SAMPLE_UTTERANCE_CACHE_TTL_MS,
-        });
-        if (this.sampleUtteranceCache.size > this.SAMPLE_UTTERANCE_CACHE_MAX) {
-          const firstKey = this.sampleUtteranceCache.keys().next().value as string | undefined;
-          if (firstKey) {
-            this.sampleUtteranceCache.delete(firstKey);
-          }
-        }
-      }
-      return result;
-    }
-
-    // Fallback if service not available (should rarely happen in DI context)
-    return { normalized: null, matches: [] };
-  }
-
-  private buildSampleUtteranceCacheKey(params: {
-    utterance: string;
-    toolIds?: string[];
-    toolContexts?: Partial<Record<string, AgentToolContext>>;
-  }): string | null {
-    const utterance = typeof params.utterance === 'string' ? params.utterance.trim() : '';
-    if (!utterance) {
-      return null;
-    }
-    const toolIds = Array.isArray(params.toolIds) ? [...params.toolIds] : null;
-    const toolIdsKey = toolIds ? toolIds.sort().join('|') : 'all';
-    const toolContexts = params.toolContexts ?? null;
-    let contextKey = 'none';
-    if (toolContexts && typeof toolContexts === 'object') {
-      const entries = Object.entries(toolContexts)
-        .filter(([, context]) => context && typeof context === 'object')
-        .map(([key, context]) => {
-          const ctx = context as AgentToolContext;
-          const sampleCount = Array.isArray(ctx.sampleUtterances) ? ctx.sampleUtterances.length : 0;
-          const spokenLen = typeof ctx.spokenOverview === 'string' ? ctx.spokenOverview.length : 0;
-          const fixedCount =
-            ctx.fixedInputs && typeof ctx.fixedInputs === 'object'
-              ? Object.keys(ctx.fixedInputs).length
-              : 0;
-          return `${key}:${sampleCount}:${spokenLen}:${fixedCount}`;
-        })
-        .sort();
-      contextKey = entries.join('|') || 'none';
-    }
-    return `${utterance}|${toolIdsKey}|${contextKey}|v${this.toolCacheVersion}`;
-  }
-
   async refreshToolCache(): Promise<void> {
     // Prevent duplicate concurrent refreshes - reuse in-flight promise
     if (this.refreshPromise) {
@@ -1042,8 +962,6 @@ export class ToolsProviderService {
     }
 
     this.toolCache = newCache;
-    this.toolCacheVersion += 1;
-    this.sampleUtteranceCache.clear();
     perfLog(
       `[PERF] refreshToolCache: ${(performance.now() - totalStart).toFixed(1)}ms total, ${newCache.size} tools [${adapterTimings.join(', ')}]`
     );

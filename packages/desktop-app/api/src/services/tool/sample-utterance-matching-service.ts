@@ -112,16 +112,16 @@ const soundex = (word: string): string => {
 const scorePhoneticSimilarity = (first: string, second: string): number => {
   const firstTokens = tokenizeSampleUtterance(first);
   const secondTokens = tokenizeSampleUtterance(second);
-  
+
   if (firstTokens.length === 0 || secondTokens.length === 0) return 0;
-  
+
   // If token counts differ significantly, punishment is high
   const lenDiff = Math.abs(firstTokens.length - secondTokens.length);
   if (lenDiff > 1) return 0; // Too different
 
   let matches = 0;
   const maxLen = Math.max(firstTokens.length, secondTokens.length);
-  
+
   // Align by simple index for now (assuming similar word order)
   // For better results with inserted/deleted words, we'd need sequence alignment,
   // but for "start local dev" vs "start local dove", direct index is fine.
@@ -189,9 +189,7 @@ const jaroDistance = (first: string, second: string): number => {
   }
 
   const transpositionCount = transpositions / 2;
-  return (
-    (matches / firstLen + matches / secondLen + (matches - transpositionCount) / matches) / 3
-  );
+  return (matches / firstLen + matches / secondLen + (matches - transpositionCount) / matches) / 3;
 };
 
 export const scoreSampleUtteranceSimilarity = (first: string, second: string): number => {
@@ -221,7 +219,7 @@ export const scoreSampleUtteranceSimilarity = (first: string, second: string): n
 
   // Blend in phonetic score to help with ASR errors (dev vs dove)
   const phoneticScore = scorePhoneticSimilarity(normalizedFirst, normalizedSecond);
-  
+
   // If phonetic score is high, it boosts the base score
   // This helps when strings are character-different but sound same
   if (phoneticScore >= 0.8) {
@@ -257,9 +255,6 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
   input.forEach(entry => {
     let utterance: string | null = null;
     let fixedInputs: Record<string, unknown> | undefined;
-    let toolName: string | undefined;
-    let spokenOverview: string | undefined;
-    let disableLLMFollowUp: boolean | undefined;
 
     if (typeof entry === 'string') {
       utterance = entry.trim();
@@ -271,18 +266,6 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
       const rawFixedInputs = (entry as { fixedInputs?: unknown }).fixedInputs;
       if (rawFixedInputs && typeof rawFixedInputs === 'object' && !Array.isArray(rawFixedInputs)) {
         fixedInputs = rawFixedInputs as Record<string, unknown>;
-      }
-      const rawToolName = (entry as { toolName?: unknown }).toolName;
-      if (typeof rawToolName === 'string' && rawToolName.trim()) {
-        toolName = rawToolName.trim();
-      }
-      const rawSpokenOverview = (entry as { spokenOverview?: unknown }).spokenOverview;
-      if (typeof rawSpokenOverview === 'string' && rawSpokenOverview.trim()) {
-        spokenOverview = rawSpokenOverview.trim();
-      }
-      const rawDisableLLMFollowUp = (entry as { disableLLMFollowUp?: unknown }).disableLLMFollowUp;
-      if (typeof rawDisableLLMFollowUp === 'boolean') {
-        disableLLMFollowUp = rawDisableLLMFollowUp;
       }
     }
 
@@ -298,9 +281,6 @@ export const normalizeSampleUtterances = (input: unknown): SampleUtteranceConfig
 
     const config: SampleUtteranceConfig = { utterance };
     if (fixedInputs) config.fixedInputs = { ...fixedInputs };
-    if (toolName) config.toolName = toolName;
-    if (spokenOverview) config.spokenOverview = spokenOverview;
-    if (disableLLMFollowUp !== undefined) config.disableLLMFollowUp = disableLLMFollowUp;
     normalized.push(config);
   });
 

@@ -16,7 +16,7 @@ export function SampleUtterancesCard({
   return (
     <DetailSectionCard
       title="Sample Utterances"
-      description="Exact phrases that instantly trigger this tool in chat."
+      description="Example phrases that improve this tool's recommendation relevance."
     >
       <StringListEditor
         values={values}
@@ -24,7 +24,7 @@ export function SampleUtterancesCard({
         placeholder="e.g. Start local dev"
         addPlaceholder="Add a phrase"
         addButtonLabel="Add phrase"
-        helpText="Matches are case-insensitive and require an exact phrase match."
+        helpText="Phrases are matched case-insensitively and used as relevance hints."
         disabled={disabled}
         variant="preview"
       />

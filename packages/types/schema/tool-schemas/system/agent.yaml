@@ -1040,25 +1040,16 @@ p1_agent:
 
       SampleUtteranceConfig:
         type: object
-        description: "Configuration for a sample utterance shortcut."
+        description: "Configuration for a sample utterance used for recommendation relevance."
         required: [ utterance ]
         properties:
           utterance:
             type: string
-            description: "The trigger phrase."
+            description: "Example user phrase."
           fixedInputs:
             type: object
             additionalProperties: true
-            description: "Fixed arguments to pass to the."
-          toolName:
-            type: string
-            description: "Tool name to invoke."
-          spokenOverview:
-            type: string
-            description: "Phrase to speak before executing."
-          disableLLMFollowUp:
-            type: boolean
-            description: "When true, the shortcut runs the."
+            description: "Fixed arguments associated with the phrase."
         additionalProperties: false
 
       AgentTool:
@@ -1131,10 +1122,7 @@ p1_agent:
             type: array
             items:
               $ref: '#/$defs/SampleUtteranceConfig'
-            description: "Shortcut phrases that instantly trigger a."
-          spokenOverview:
-            type: string
-            description: "Spoken summary to announce before running."
+            description: "Example phrases used to improve tool recommendation relevance."
           toolMetadata:
             $ref: '#/$defs/AgentTool'
             description: "Tool metadata with schemas."

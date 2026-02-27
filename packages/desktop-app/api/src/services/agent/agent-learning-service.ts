@@ -70,12 +70,6 @@ interface AgentLearningQueue {
   processedSessions: Record<string, string>;
 }
 
-interface ShortcutSuggestion {
-  toolId: string;
-  utterances: string[];
-  spokenOverview?: string;
-}
-
 interface LearningEvaluationOutput {
   summary?: string;
   feedback?: string;
@@ -90,7 +84,6 @@ interface LearningOutput {
   globalMemoryUpdates?: GlobalMemoryOperation[];
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
   introductionPhrases?: string[];
-  shortcuts?: ShortcutSuggestion[];
   scenarios?: AgentScenario[];
   evaluation?: LearningEvaluationOutput;
   skillSuggestions?: LearningSkillSuggestion[];

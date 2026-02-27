@@ -599,7 +599,7 @@ components:
           type: array
           items:
             type: string
-          description: Exact phrases that can instantly trigger this tool
+          description: Example phrases used to improve tool recommendation relevance
         type:
           type: string
           enum: [script, actions]
@@ -667,7 +667,7 @@ components:
               type: array
               items:
                 type: string
-              description: Exact phrases that can instantly trigger this tool
+              description: Example phrases used to improve tool recommendation relevance
             type:
               type: string
               enum: [script, actions]

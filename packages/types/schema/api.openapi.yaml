@@ -3452,25 +3452,16 @@ components:
 
     SampleUtteranceConfig:
       type: object
-      description: Configuration for a sample utterance shortcut
+      description: Configuration for a sample utterance used for recommendation relevance
       required: [utterance]
       properties:
         utterance:
           type: string
-          description: 'The trigger phrase (can include slot placeholders like play {query} on spotify)'
+          description: Example user phrase (can include slot placeholders like play {query} on spotify)
         fixedInputs:
           type: object
           additionalProperties: true
-          description: 'Fixed arguments to pass to the tool (e.g., action: play)'
-        toolName:
-          type: string
-          description: Tool name to invoke (required for agent-level shortcuts, optional for tool-level)
-        spokenOverview:
-          type: string
-          description: 'Phrase to speak before executing (can reference slots like Searching {query} on Spotify)'
-        disableLLMFollowUp:
-          type: boolean
-          description: 'When true, the shortcut runs the tool without handing off to the LLM for follow-up.'
+          description: Fixed arguments associated with this phrase
 
     # MCP Tool Execution schemas
     CallToolRequest:
@@ -4135,10 +4126,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/SampleUtteranceConfig'
-          description: Shortcut phrases that instantly trigger a tool (with optional fixedInputs and toolName)
-        spokenOverview:
-          type: string
-          description: Spoken summary to announce before running the shortcut.
+          description: Example phrases used to improve tool recommendation relevance.
 
     CreateAgentRequest:
       type: object

@@ -82,10 +82,6 @@ const mockSemanticService = {
   cacheEmbeddings: jest.fn().mockResolvedValue(undefined),
 } as any;
 
-const mockToolMatchingService = {
-  resolveCustomToolSampleUtterance: jest.fn().mockResolvedValue({ normalized: null, matches: [] }),
-} as any;
-
 describe('ToolsProviderService Integration', () => {
   let service: ToolsProviderService;
 
@@ -99,8 +95,7 @@ describe('ToolsProviderService Integration', () => {
       mockStreamingInterceptor,
       undefined,
       undefined,
-      mockSemanticService,
-      mockToolMatchingService
+      mockSemanticService
     );
   });
 
@@ -155,39 +150,6 @@ describe('ToolsProviderService Integration', () => {
     });
   });
 
-  describe('resolveCustomToolSampleUtterance', () => {
-    it('should delegate to ToolMatchingService', async () => {
-      mockLocal.listTools.mockResolvedValue([
-        {
-          id: 'tool1',
-          name: 'tool1',
-          providerId: 'local',
-          providerName: 'local',
-          providerType: 'local',
-        },
-      ]);
-
-      const expectedResult = {
-        normalized: 'test',
-        matches: [],
-        matchType: 'fuzzy' as const, // explicit cast
-      };
-      mockToolMatchingService.resolveCustomToolSampleUtterance.mockResolvedValue(expectedResult);
-
-      const result = await service.resolveCustomToolSampleUtterance({
-        utterance: 'test',
-      });
-
-      expect(mockToolMatchingService.resolveCustomToolSampleUtterance).toHaveBeenCalledWith(
-        expect.objectContaining({
-          utterance: 'test',
-          allTools: expect.arrayContaining([expect.objectContaining({ name: 'tool1' })]),
-        })
-      );
-      expect(result).toBe(expectedResult);
-    });
-  });
-
   describe('executeTool', () => {
     it('does not consume pending message on queue_message action', async () => {
       const pendingService = {
@@ -214,8 +176,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
-        mockSemanticService,
-        mockToolMatchingService
+        mockSemanticService
       );
 
       await pendingAwareService.executeTool(
@@ -252,8 +213,7 @@ describe('ToolsProviderService Integration', () => {
         mockStreamingInterceptor,
         undefined,
         pendingService as any,
-        mockSemanticService,
-        mockToolMatchingService
+        mockSemanticService
       );
 
       const result = await pendingAwareService.executeTool(

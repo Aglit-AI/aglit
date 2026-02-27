@@ -587,7 +587,6 @@ export class AvatarTool extends BaseTool {
           action: 'speak',
           text: 'It is ${knowledge:currentTime}',
         },
-        disableLLMFollowUp: true,
       },
     ];
   }

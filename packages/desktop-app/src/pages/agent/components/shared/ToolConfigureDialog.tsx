@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AgentTool } from '@aglit-ai/types';
 import { Code2, FileText, Lock, Shield, Tag, X } from 'lucide-react';
+
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
 import type { AgentToolContext } from '../../../../stores/agentStore';
@@ -373,8 +374,6 @@ export function ToolConfigureDialog({
       sampleUtterances: Array.isArray(toolContext.sampleUtterances)
         ? [...toolContext.sampleUtterances]
         : [],
-      spokenOverview:
-        typeof toolContext.spokenOverview === 'string' ? toolContext.spokenOverview : '',
     });
 
     setToolDescriptionOverride(existingToolDesc);
@@ -1198,16 +1197,6 @@ export function ToolConfigureDialog({
       nextContext.sampleUtterances = existingUtterances;
     } else {
       delete nextContext.sampleUtterances;
-    }
-
-    const normalizedSpokenOverview =
-      typeof localToolContext.spokenOverview === 'string'
-        ? localToolContext.spokenOverview.trim()
-        : '';
-    if (normalizedSpokenOverview) {
-      nextContext.spokenOverview = normalizedSpokenOverview;
-    } else {
-      delete nextContext.spokenOverview;
     }
 
     const currentAutoExecute = localToolContext.isReadOnly;

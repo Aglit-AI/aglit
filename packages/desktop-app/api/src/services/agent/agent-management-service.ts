@@ -2336,7 +2336,6 @@ export class AgentManagementService {
       'toolIds',
       'toolIdToAgentSpecificToolContext',
       'facts',
-      'shortcuts',
     ];
 
     // Only root-agent has update restrictions - all other agents are fully modifiable

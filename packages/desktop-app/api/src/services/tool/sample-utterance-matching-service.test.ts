@@ -36,11 +36,18 @@ describe('sample utterance utils', () => {
     expect(delta).toBe(2);
   });
 
-  it('preserves disableLLMFollowUp flag in normalized configs', () => {
+  it('keeps only utterance/fixedInputs fields in normalized configs', () => {
     const configs = normalizeSampleUtterances([
-      { utterance: 'what time is it', disableLLMFollowUp: true },
+      {
+        utterance: 'what time is it',
+        fixedInputs: { action: 'speak' },
+        toolName: 'p1_avatar',
+      },
     ]);
     expect(configs).toHaveLength(1);
-    expect(configs[0].disableLLMFollowUp).toBe(true);
+    expect(configs[0]).toEqual({
+      utterance: 'what time is it',
+      fixedInputs: { action: 'speak' },
+    });
   });
 });

@@ -382,27 +382,3 @@ export interface ToolProviderAdapter {
     sessionId?: string
   ): Promise<Record<string, any> | null>;
 }
-
-export interface SampleUtteranceCandidate {
-  tool: ProviderTool;
-  score: number;
-  matchType: 'exact' | 'fuzzy' | 'pattern';
-  fixedInputs?: Record<string, unknown>;
-  spokenOverview?: string;
-  disableLLMFollowUp?: boolean;
-}
-
-export interface SampleUtteranceResolution {
-  normalized: string | null;
-  matches: ProviderTool[];
-  matchType?: 'exact' | 'fuzzy' | 'pattern';
-  /** Args extracted from pattern slots (e.g., {query} -> "the killers") */
-  matchedArgs?: Record<string, unknown>;
-  /** Fixed inputs from the sample utterance config (e.g., action: "play") */
-  matchedFixedInputs?: Record<string, unknown>;
-  /** Spoken overview with slots substituted (e.g., "Playing The Killers on Spotify") */
-  matchedSpokenOverview?: string;
-  /** Skip LLM follow-up for matched shortcut */
-  matchedDisableLLMFollowUp?: boolean;
-  candidates?: SampleUtteranceCandidate[];
-}

@@ -2,7 +2,7 @@ import { useTypedTranslation } from '@/i18n';
 
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { AgentFact, AgentShortcut } from '@aglit-ai/types';
+import type { AgentFact } from '@aglit-ai/types';
 import {
   Brain,
   ChevronLeft,
@@ -15,7 +15,6 @@ import {
   Sparkles,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react';
 
 import { getApiUrl } from '../../../config/api';
@@ -96,21 +95,13 @@ function TabHeader({
   );
 }
 
-export type AgentMemoryTab = 'learnings' | 'facts' | 'shortcuts' | 'mishearings' | 'proposals';
+export type AgentMemoryTab = 'learnings' | 'facts' | 'mishearings' | 'proposals';
 
 interface EntityMemory {
   id: string;
   content: string;
   createdAt: string;
   updatedAt: string;
-}
-
-interface ToolShortcut {
-  toolId: string;
-  toolName: string;
-  utterance: string;
-  fixedInputs?: Record<string, unknown>;
-  spokenOverview?: string;
 }
 
 interface AgentLearningProposal {
@@ -123,11 +114,6 @@ interface AgentLearningProposal {
   memory?: string;
   examplePhrases?: Array<{ phrase: string; tags?: string[] }>;
   introductionPhrases?: string[];
-  shortcuts?: Array<{
-    toolId: string;
-    utterances: string[];
-    spokenOverview?: string;
-  }>;
   scenarios?: Array<{ id: string; name: string; description?: string }>;
 }
 
@@ -180,8 +166,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [activeTab, setActiveTab] = useState<AgentMemoryTab>('learnings');
   const [memories, setMemories] = useState<AgentMemoriesData | null>(null);
   const [facts, setFacts] = useState<AgentFact[]>([]);
-  const [shortcuts, setShortcuts] = useState<AgentShortcut[]>([]);
-  const [toolShortcuts, setToolShortcuts] = useState<ToolShortcut[]>([]);
   const [memoryEnabled, setMemoryEnabled] = useState(true);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -197,19 +181,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
   const [newFactContent, setNewFactContent] = useState('');
   const [newFactCategory, setNewFactCategory] = useState('');
 
-  // For editing shortcuts
-  const [editingShortcutId, setEditingShortcutId] = useState<string | null>(null);
-  const [shortcutPhrase, setShortcutPhrase] = useState('');
-  const [shortcutToolId, setShortcutToolId] = useState('');
-  const [shortcutToolName, setShortcutToolName] = useState('');
-  const [shortcutParams, setShortcutParams] = useState('');
-  const [shortcutDescription, setShortcutDescription] = useState('');
-  const [newShortcutPhrase, setNewShortcutPhrase] = useState('');
-  const [newShortcutToolId, setNewShortcutToolId] = useState('');
-  const [newShortcutToolName, setNewShortcutToolName] = useState('');
-  const [newShortcutParams, setNewShortcutParams] = useState('');
-  const [newShortcutDescription, setNewShortcutDescription] = useState('');
-
   // For mishearings (STT corrections)
   const [sttCorrections, setSttCorrections] = useState<Record<string, string>>({});
   const [editingSttCorrections, setEditingSttCorrections] = useState<
@@ -220,12 +191,10 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
   // Pagination state
   const [factsPage, setFactsPage] = useState(1);
-  const [shortcutsPage, setShortcutsPage] = useState(1);
   const [mishearingsPage, setMishearingsPage] = useState(1);
 
   // Creating mode state
   const [isCreatingFact, setIsCreatingFact] = useState(false);
-  const [isCreatingShortcut, setIsCreatingShortcut] = useState(false);
   const [isCreatingMishearing, setIsCreatingMishearing] = useState(false);
 
   // Check if there are unsaved STT corrections
@@ -257,7 +226,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
       setLoading(true);
       setError(null);
       try {
-        const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult, toolResult] =
+        const [agentResult, memoriesResult, appMemoriesResult, websiteMemoriesResult] =
           await Promise.all([
             executeTool({
               toolName: 'p1_agent',
@@ -279,11 +248,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
               args: { action: 'list', type: 'website', agentId },
               x_aglit_ai_tool_reason: 'UI: Fetch website memories',
             }),
-            executeTool({
-              toolName: 'p1_tool',
-              args: { action: 'list' },
-              x_aglit_ai_tool_reason: 'UI: Fetch tool catalog',
-            }),
           ]);
 
         if (!agentResult.success || !agentResult.data) {
@@ -297,9 +261,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         }
         if (!websiteMemoriesResult.success || !websiteMemoriesResult.data) {
           throw new Error(websiteMemoriesResult.error || 'Failed to load website memories');
-        }
-        if (!toolResult.success || !toolResult.data) {
-          throw new Error(toolResult.error || 'Failed to load tool catalog');
         }
 
         const agentPayload = (agentResult.data as { agent?: Record<string, unknown> }).agent ?? {};
@@ -318,55 +279,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           memories?: Record<string, EntityMemory[]>;
         };
 
-        const toolCatalog = toolResult.data as {
-          tools?: Array<{ id?: string; name?: string; displayName?: string }>;
-        };
-        const toolDisplayNameMap = new Map<string, string>();
-        for (const tool of toolCatalog.tools ?? []) {
-          const toolId = tool.id || tool.name || '';
-          if (!toolId) continue;
-          toolDisplayNameMap.set(toolId, tool.displayName || tool.name || toolId);
-        }
-
-        const toolContexts =
-          (agentPayload as { toolIdToAgentSpecificToolContext?: Record<string, unknown> })
-            .toolIdToAgentSpecificToolContext || {};
-        const builtToolShortcuts: ToolShortcut[] = [];
-        for (const [toolId, context] of Object.entries(toolContexts)) {
-          if (!context || typeof context !== 'object') continue;
-          const sampleUtterances = (context as any).sampleUtterances as
-            | Array<
-                | string
-                | {
-                    utterance?: string;
-                    fixedInputs?: Record<string, unknown>;
-                    spokenOverview?: string;
-                  }
-              >
-            | undefined;
-          if (!Array.isArray(sampleUtterances)) continue;
-          const toolName = toolDisplayNameMap.get(toolId) || toolId;
-          for (const utterance of sampleUtterances) {
-            const utteranceText =
-              typeof utterance === 'string' ? utterance : utterance?.utterance || '';
-            if (!utteranceText) continue;
-            const shortcut: ToolShortcut = {
-              toolId,
-              toolName,
-              utterance: utteranceText,
-            };
-            if (typeof utterance === 'object') {
-              if (utterance.fixedInputs) {
-                shortcut.fixedInputs = utterance.fixedInputs;
-              }
-              if (utterance.spokenOverview) {
-                shortcut.spokenOverview = utterance.spokenOverview;
-              }
-            }
-            builtToolShortcuts.push(shortcut);
-          }
-        }
-
         setMemories({
           overall: memoryPayload.memories
             ? {
@@ -379,8 +291,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           websites: websitePayload.memories ?? {},
         });
         setFacts(((agentPayload as any).facts as AgentFact[]) ?? []);
-        setShortcuts(((agentPayload as any).shortcuts as AgentShortcut[]) ?? []);
-        setToolShortcuts(builtToolShortcuts);
         setMemoryEnabled(
           typeof memoryPayload.memories?.memoryEnabled === 'boolean'
             ? memoryPayload.memories.memoryEnabled
@@ -763,151 +673,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     setMemoryEditContent('');
   }, []);
 
-  // --- Shortcuts handlers ---
-
-  // Save shortcuts
-  const handleSaveShortcuts = useCallback(
-    async (updatedShortcuts: AgentShortcut[]) => {
-      setSaving(true);
-      setError(null);
-      try {
-        const result = await executeTool({
-          toolName: 'p1_agent',
-          args: {
-            action: 'update',
-            agentId,
-            shortcuts: updatedShortcuts,
-          } as any,
-          x_aglit_ai_tool_reason: 'UI: Update agent shortcuts',
-        });
-        if (!result.success || !result.data) {
-          throw new Error(result.error || 'Failed to save shortcuts');
-        }
-        const payload = result.data as { config?: { shortcuts?: AgentShortcut[] } };
-        setShortcuts(payload.config?.shortcuts || updatedShortcuts);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to save shortcuts');
-      } finally {
-        setSaving(false);
-      }
-    },
-    [agentId, executeTool]
-  );
-
-  // Add new shortcut
-  const handleAddShortcut = useCallback(() => {
-    if (!newShortcutPhrase.trim() || !newShortcutToolId.trim()) return;
-    let parsedParams: Record<string, unknown> | undefined;
-    if (newShortcutParams.trim()) {
-      try {
-        parsedParams = JSON.parse(newShortcutParams.trim());
-      } catch {
-        setError('Invalid JSON for parameters');
-        return;
-      }
-    }
-    const newShortcut: AgentShortcut = {
-      id: crypto.randomUUID(),
-      phrase: newShortcutPhrase.trim(),
-      toolId: newShortcutToolId.trim(),
-      toolName: newShortcutToolName.trim() || undefined,
-      params: parsedParams,
-      description: newShortcutDescription.trim() || undefined,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    const updatedShortcuts = [...shortcuts, newShortcut];
-    setShortcuts(updatedShortcuts);
-    setNewShortcutPhrase('');
-    setNewShortcutToolId('');
-    setNewShortcutToolName('');
-    setNewShortcutParams('');
-    setNewShortcutDescription('');
-    void handleSaveShortcuts(updatedShortcuts);
-  }, [
-    shortcuts,
-    newShortcutPhrase,
-    newShortcutToolId,
-    newShortcutToolName,
-    newShortcutParams,
-    newShortcutDescription,
-    handleSaveShortcuts,
-  ]);
-
-  // Delete shortcut
-  const handleDeleteShortcut = useCallback(
-    (shortcutId: string) => {
-      const updatedShortcuts = shortcuts.filter(s => s.id !== shortcutId);
-      setShortcuts(updatedShortcuts);
-      void handleSaveShortcuts(updatedShortcuts);
-    },
-    [shortcuts, handleSaveShortcuts]
-  );
-
-  // Start editing shortcut
-  const handleStartEditShortcut = useCallback((shortcut: AgentShortcut) => {
-    setEditingShortcutId(shortcut.id);
-    setShortcutPhrase(shortcut.phrase);
-    setShortcutToolId(shortcut.toolId);
-    setShortcutToolName(shortcut.toolName || '');
-    setShortcutParams(shortcut.params ? JSON.stringify(shortcut.params, null, 2) : '');
-    setShortcutDescription(shortcut.description || '');
-  }, []);
-
-  // Save edited shortcut
-  const handleSaveEditShortcut = useCallback(() => {
-    if (!editingShortcutId || !shortcutPhrase.trim() || !shortcutToolId.trim()) return;
-    let parsedParams: Record<string, unknown> | undefined;
-    if (shortcutParams.trim()) {
-      try {
-        parsedParams = JSON.parse(shortcutParams.trim());
-      } catch {
-        setError('Invalid JSON for parameters');
-        return;
-      }
-    }
-    const updatedShortcuts = shortcuts.map(s =>
-      s.id === editingShortcutId
-        ? {
-            ...s,
-            phrase: shortcutPhrase.trim(),
-            toolId: shortcutToolId.trim(),
-            toolName: shortcutToolName.trim() || undefined,
-            params: parsedParams,
-            description: shortcutDescription.trim() || undefined,
-            updatedAt: new Date().toISOString(),
-          }
-        : s
-    );
-    setShortcuts(updatedShortcuts);
-    setEditingShortcutId(null);
-    setShortcutPhrase('');
-    setShortcutToolId('');
-    setShortcutToolName('');
-    setShortcutParams('');
-    setShortcutDescription('');
-    void handleSaveShortcuts(updatedShortcuts);
-  }, [
-    editingShortcutId,
-    shortcutPhrase,
-    shortcutToolId,
-    shortcutToolName,
-    shortcutParams,
-    shortcutDescription,
-    shortcuts,
-    handleSaveShortcuts,
-  ]);
-
-  // Cancel editing shortcut
-  const handleCancelEditShortcut = useCallback(() => {
-    setEditingShortcutId(null);
-    setShortcutPhrase('');
-    setShortcutToolId('');
-    setShortcutToolName('');
-    setShortcutParams('');
-    setShortcutDescription('');
-  }, []);
-
   // --- Mishearings (STT corrections) handlers ---
 
   const handleAddSttCorrection = useCallback(() => {
@@ -966,7 +731,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     { id: 'learnings', label: 'Learnings', icon: <Lightbulb className="h-3.5 w-3.5" /> },
     { id: 'proposals', label: 'Proposals', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'facts', label: 'Facts', icon: <Pin className="h-3.5 w-3.5" /> },
-    { id: 'shortcuts', label: 'Shortcuts', icon: <Zap className="h-3.5 w-3.5" /> },
     {
       id: 'mishearings',
       label: 'Mishearings',
@@ -1358,28 +1122,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                     </ul>
                   </div>
                 ) : null}
-                {proposal.shortcuts?.length ? (
-                  <div className="mt-2">
-                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                      Shortcuts
-                    </p>
-                    <ul className="mt-1 space-y-2 text-xs text-slate-200">
-                      {proposal.shortcuts.map((shortcut, shortcutIndex) => (
-                        <li key={`${shortcut.toolId}-${shortcutIndex}`}>
-                          <span className="font-semibold text-slate-100">{shortcut.toolId}</span>
-                          <div className="mt-1 text-[11px] text-slate-300">
-                            {shortcut.utterances.join(' · ')}
-                          </div>
-                          {shortcut.spokenOverview ? (
-                            <div className="mt-1 text-[11px] text-slate-400">
-                              {shortcut.spokenOverview}
-                            </div>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                ) : null}
                 {proposal.scenarios?.length ? (
                   <div className="mt-2">
                     <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
@@ -1615,218 +1357,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     );
   };
 
-  const renderShortcutsTab = () => {
-    const allShortcuts = [...shortcuts];
-    const totalPages = Math.ceil(allShortcuts.length / ITEMS_PER_PAGE);
-    const paginatedShortcuts = allShortcuts.slice(
-      (shortcutsPage - 1) * ITEMS_PER_PAGE,
-      shortcutsPage * ITEMS_PER_PAGE
-    );
-
-    const handleCreateShortcut = () => {
-      setIsCreatingShortcut(true);
-      setNewShortcutPhrase('');
-      setNewShortcutToolId('');
-      setNewShortcutToolName('');
-      setNewShortcutParams('');
-      setNewShortcutDescription('');
-    };
-
-    const handleCancelCreateShortcut = () => {
-      setIsCreatingShortcut(false);
-    };
-
-    const handleSubmitShortcut = () => {
-      handleAddShortcut();
-      setIsCreatingShortcut(false);
-    };
-
-    return (
-      <div className="space-y-2">
-        <TabHeader
-          description="Map phrases to tools."
-          onCreateClick={handleCreateShortcut}
-          createLabel="Add"
-        />
-
-        {/* Create form */}
-        {isCreatingShortcut && (
-          <div className="border-b border-slate-700/50 pb-2 mb-1 space-y-1.5">
-            <input
-              type="text"
-              value={newShortcutPhrase}
-              onChange={e => setNewShortcutPhrase(e.target.value)}
-              placeholder="Trigger phrase"
-              className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
-              autoFocus
-            />
-            <div className="flex gap-1.5">
-              <input
-                type="text"
-                value={newShortcutToolId}
-                onChange={e => setNewShortcutToolId(e.target.value)}
-                placeholder="Tool ID"
-                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
-              />
-              <input
-                type="text"
-                value={newShortcutToolName}
-                onChange={e => setNewShortcutToolName(e.target.value)}
-                placeholder="Name (opt)"
-                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                value={newShortcutParams}
-                onChange={e => setNewShortcutParams(e.target.value)}
-                placeholder="JSON params (opt)"
-                className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none font-mono"
-              />
-              <button
-                type="button"
-                onClick={handleCancelCreateShortcut}
-                className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleSubmitShortcut}
-                disabled={!newShortcutPhrase.trim() || !newShortcutToolId.trim() || saving}
-                className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Shortcuts list */}
-        {shortcuts.length === 0 && toolShortcuts.length === 0 ? (
-          <div className="text-center py-4 text-slate-500 text-[11px]">No shortcuts yet.</div>
-        ) : (
-          <>
-            {paginatedShortcuts.length > 0 && (
-              <div className="space-y-1">
-                {paginatedShortcuts.map(shortcut => (
-                  <div
-                    key={shortcut.id}
-                    className="group flex items-center gap-2 py-1 px-1.5 rounded hover:bg-slate-800/40"
-                  >
-                    {editingShortcutId === shortcut.id ? (
-                      <div className="flex-1 space-y-1.5">
-                        <input
-                          type="text"
-                          value={shortcutPhrase}
-                          onChange={e => setShortcutPhrase(e.target.value)}
-                          placeholder="Phrase"
-                          className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
-                        />
-                        <div className="flex gap-1.5">
-                          <input
-                            type="text"
-                            value={shortcutToolId}
-                            onChange={e => setShortcutToolId(e.target.value)}
-                            placeholder="Tool ID"
-                            className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 focus:border-sky-500/50 focus:outline-none"
-                          />
-                          <input
-                            type="text"
-                            value={shortcutParams}
-                            onChange={e => setShortcutParams(e.target.value)}
-                            placeholder="JSON params"
-                            className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 font-mono focus:border-sky-500/50 focus:outline-none"
-                          />
-                        </div>
-                        <div className="flex items-center gap-1.5 justify-end">
-                          <button
-                            type="button"
-                            onClick={handleCancelEditShortcut}
-                            className="px-2 py-0.5 text-[10px] text-slate-400 hover:text-slate-200"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveEditShortcut}
-                            disabled={!shortcutPhrase.trim() || !shortcutToolId.trim() || saving}
-                            className="rounded bg-sky-600 px-2 py-0.5 text-[10px] font-medium text-white hover:bg-sky-500 disabled:opacity-50"
-                          >
-                            Save
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <>
-                        <div className="flex-1 min-w-0 flex items-center gap-1.5 flex-wrap">
-                          <span className="text-[11px] text-slate-200">"{shortcut.phrase}"</span>
-                          <span className="text-[9px] text-slate-500">→</span>
-                          <span className="px-1 py-0.5 rounded text-[9px] bg-amber-500/20 text-amber-300 font-mono">
-                            {shortcut.toolName || shortcut.toolId}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditShortcut(shortcut)}
-                            className="p-0.5 text-slate-400 hover:text-slate-200"
-                            title="Edit"
-                          >
-                            <Pencil className="w-2.5 h-2.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteShortcut(shortcut.id)}
-                            disabled={saving}
-                            className="p-0.5 text-slate-400 hover:text-rose-400 disabled:opacity-50"
-                            title="Delete"
-                          >
-                            <Trash2 className="w-2.5 h-2.5" />
-                          </button>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-            <Pagination
-              currentPage={shortcutsPage}
-              totalPages={totalPages}
-              onPageChange={setShortcutsPage}
-            />
-
-            {/* Tool shortcuts - compact */}
-            {toolShortcuts.length > 0 && (
-              <div className="pt-2 border-t border-slate-800/40">
-                <p className="text-[9px] text-slate-500 uppercase tracking-wide mb-1">
-                  Built-in ({toolShortcuts.length})
-                </p>
-                <div className="space-y-0.5">
-                  {toolShortcuts.slice(0, 2).map((ts, i) => (
-                    <div
-                      key={`${ts.toolId}-${i}`}
-                      className="flex items-center gap-1.5 text-[10px] text-slate-400"
-                    >
-                      <span>"{ts.utterance}"</span>
-                      <span className="text-slate-600">→</span>
-                      <span className="text-emerald-400">{ts.toolName}</span>
-                    </div>
-                  ))}
-                  {toolShortcuts.length > 2 && (
-                    <p className="text-[9px] text-slate-500">+{toolShortcuts.length - 2} more</p>
-                  )}
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    );
-  };
-
   const renderMishearingsTab = () => {
     const totalPages = Math.ceil(editingSttCorrections.length / ITEMS_PER_PAGE);
     const paginatedCorrections = editingSttCorrections.slice(
@@ -2012,7 +1542,6 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
           {activeTab === 'learnings' && renderLearningsTab()}
           {activeTab === 'proposals' && renderProposalsTab()}
           {activeTab === 'facts' && renderFactsTab()}
-          {activeTab === 'shortcuts' && renderShortcutsTab()}
           {activeTab === 'mishearings' && renderMishearingsTab()}
         </div>
       </div>
