@@ -7,6 +7,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from '
 
 import { p1_profileTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
+import { isDeferredToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
@@ -445,6 +446,12 @@ const SettingsTab = memo(function SettingsTab({
       if (result.success) {
         toast.success(t('liveStream.browserProfileOpening'));
       } else {
+        if (
+          result.deferred ||
+          isDeferredToolExecutionResult({ error: result.error, raw: result.raw })
+        ) {
+          return;
+        }
         toast.error(result.error || t('liveStream.browserProfileFailed'));
       }
     } catch (error) {

@@ -1,10 +1,13 @@
 import {
+  PROVIDER_DEFAULT_MODEL_SELECTION,
   ProviderModelSettings,
   normalizeProviderInput,
   Provider,
-  getDefaultModel,
   getVisionModels,
   getDefaultVisionModel,
+  isProviderDefaultModelSelection,
+  resolveProviderModelSelection,
+  resolveProviderVisionModelSelection,
 } from '@aglit-ai/types';
 import { typedApi } from '../api/desktop-api';
 
@@ -28,11 +31,15 @@ type ProviderSettings = ProviderModelSettings & {
 };
 
 const DEFAULT_PROVIDER: Provider = 'gemini';
+export const DEFAULT_MODEL_SELECTION = PROVIDER_DEFAULT_MODEL_SELECTION;
 
 export function getDefaultModelForProvider(provider?: Provider | null): string | undefined {
   if (!provider) return undefined;
-  const defaultModel = getDefaultModel(provider);
-  return defaultModel?.id;
+  return resolveProviderModelSelection(provider, DEFAULT_MODEL_SELECTION);
+}
+
+export function getResolvedDefaultModelForProvider(provider?: Provider | null): string | undefined {
+  return getDefaultModelForProvider(provider);
 }
 
 function getDefaultVisionModelForProviderFromTypes(provider?: Provider | null): string | null {
@@ -51,6 +58,12 @@ export function getDefaultVisionModelForProvider(provider?: Provider | null): st
   if (!provider) return undefined;
   const visionModel = getDefaultVisionModelForProviderFromTypes(provider);
   return visionModel ?? undefined;
+}
+
+export function getResolvedDefaultVisionModelForProvider(
+  provider?: Provider | null
+): string | undefined {
+  return getDefaultVisionModelForProvider(provider);
 }
 
 export function resolveVisionModelRecommendation(
@@ -72,7 +85,12 @@ export function modelSupportsVision(provider: Provider | null | undefined, model
   const visionModels = getVisionModels(provider);
   if (visionModels.length === 0) return false;
   if (!model) return false;
-  return visionModels.some(m => m.id === model.trim());
+  if (isProviderDefaultModelSelection(model)) {
+    return Boolean(getDefaultVisionModel(provider));
+  }
+  const resolved = resolveProviderVisionModelSelection(provider, model);
+  if (!resolved) return false;
+  return visionModels.some(m => m.id.toLowerCase() === resolved.toLowerCase());
 }
 
 let lastProvider: Provider | null = null;
@@ -135,23 +153,33 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         lastVisionProvider = visionProvider;
       }
 
-      const resolvedModel = model ?? getDefaultModelForProvider(normalized);
       const resolvedVisionProvider =
         visionProvider ?? (providerSupportsVision(normalized) ? normalized : normalized);
-      let resolvedVisionModel =
-        visionModel ?? getDefaultVisionModelForProvider(resolvedVisionProvider);
+      if (normalized && model) {
+        model = isProviderDefaultModelSelection(model)
+          ? DEFAULT_MODEL_SELECTION
+          : (resolveProviderModelSelection(normalized, model) ?? model);
+      }
+      if (resolvedVisionProvider && visionModel) {
+        visionModel = isProviderDefaultModelSelection(visionModel)
+          ? DEFAULT_MODEL_SELECTION
+          : (resolveProviderVisionModelSelection(resolvedVisionProvider, visionModel) ??
+            visionModel);
+      }
+      const resolvedChatModel = model ?? DEFAULT_MODEL_SELECTION;
+      let resolvedVisionModel = visionModel ?? DEFAULT_MODEL_SELECTION;
       if (
         resolvedVisionProvider &&
         resolvedVisionProvider !== normalized &&
         resolvedVisionModel &&
-        resolvedVisionModel === (visionModel ?? model ?? resolvedModel ?? null)
+        resolvedVisionModel === (visionModel ?? model ?? resolvedChatModel ?? null)
       ) {
-        resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+        resolvedVisionModel = DEFAULT_MODEL_SELECTION;
       }
       if (resolvedVisionProvider && resolvedVisionModel) {
         const supported = modelSupportsVision(resolvedVisionProvider, resolvedVisionModel);
         if (!supported) {
-          resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+          resolvedVisionModel = DEFAULT_MODEL_SELECTION;
         }
       }
 
@@ -174,7 +202,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
 
       return {
         chatProvider: normalized,
-        chatModel: resolvedModel ?? undefined,
+        chatModel: resolvedChatModel ?? undefined,
         visionProvider: resolvedVisionProvider ?? normalized,
         visionModel: resolvedVisionModel ?? undefined,
         avatarModel: avatarModel ?? undefined,
@@ -198,9 +226,9 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
 
   return {
     chatProvider: DEFAULT_PROVIDER,
-    chatModel: getDefaultModelForProvider(DEFAULT_PROVIDER) ?? undefined,
+    chatModel: DEFAULT_MODEL_SELECTION,
     visionProvider: DEFAULT_PROVIDER,
-    visionModel: getDefaultVisionModelForProvider(DEFAULT_PROVIDER) ?? undefined,
+    visionModel: DEFAULT_MODEL_SELECTION,
     toolApprovalMode: 'all',
     proactiveAgentModeEnabled: false,
     wakeWordSummonEnabled: false,

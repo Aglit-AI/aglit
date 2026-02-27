@@ -26,8 +26,37 @@ export interface ToolExecutionResult<T = unknown> {
   data?: T;
   error?: string;
   isError?: boolean;
+  deferred?: boolean;
   raw?: unknown;
 }
+
+const DEFERRED_TOOL_TIMEOUT_PATTERN =
+  /did not finish within \d+s and is still running in the background/i;
+const DEFERRED_TOOL_EXECUTION_ID_PATTERN = /tool execution id:\s*[a-f0-9-]{8,}/i;
+
+export const isDeferredToolExecutionResult = (result: {
+  error?: string;
+  raw?: unknown;
+}): boolean => {
+  const raw = result.raw as
+    | {
+        _meta?: {
+          deferred?: boolean;
+          isExecuting?: boolean;
+        };
+      }
+    | undefined;
+
+  if (raw?._meta?.deferred === true || raw?._meta?.isExecuting === true) {
+    return true;
+  }
+
+  const errorText = typeof result.error === 'string' ? result.error : '';
+  return (
+    DEFERRED_TOOL_TIMEOUT_PATTERN.test(errorText) &&
+    DEFERRED_TOOL_EXECUTION_ID_PATTERN.test(errorText)
+  );
+};
 
 /**
  * Additional metadata options for tool execution
@@ -267,11 +296,20 @@ export async function executeTool<
 
     if (isError) {
       const errorText = toolResult?.content?.[0]?.text || 'Tool execution failed';
-      console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
+      const deferred = isDeferredToolExecutionResult({
+        error: errorText,
+        raw: toolResult,
+      });
+      if (deferred) {
+        console.info(`⏳ [executeTool] Deferred result for ${toolName}:`, errorText);
+      } else {
+        console.error(`❌ [executeTool] Tool error for ${toolName}:`, errorText);
+      }
       return {
         success: false,
         error: errorText,
         isError: true,
+        deferred,
         raw: toolResult,
       };
     }

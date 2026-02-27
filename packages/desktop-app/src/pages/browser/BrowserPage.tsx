@@ -35,6 +35,7 @@ import {
 } from '../../components/layouts';
 import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
+import { isDeferredToolExecutionResult } from '../../hooks/useToolsAPI';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { fetchProviderSettings } from '../../utils/providerSettings';
@@ -1003,6 +1004,12 @@ export function BrowserPage() {
         // Refresh profiles to get updated lastUsed time
         await loadProfiles();
       } else {
+        if (
+          result.deferred ||
+          isDeferredToolExecutionResult({ error: result.error, raw: result.raw })
+        ) {
+          return;
+        }
         const errorMessage = result.error || t('profiles.status.failedToLaunchProfile');
         console.error('Failed to launch browser profile:', errorMessage);
         toast.error(errorMessage);
@@ -1475,8 +1482,11 @@ export function BrowserPage() {
                 </p>
                 <p className="text-xs text-slate-400">
                   Profiles live under{' '}
-                  <code className="font-mono text-[11px] text-sky-200">~/Library/Application Support/Aglit AI</code> and sync
-                  into Anywhere Access sessions; keep audit logs handy when rotating vendor secrets.
+                  <code className="font-mono text-[11px] text-sky-200">
+                    ~/Library/Application Support/Aglit AI
+                  </code>{' '}
+                  and sync into Anywhere Access sessions; keep audit logs handy when rotating vendor
+                  secrets.
                 </p>
               </section>
             )}

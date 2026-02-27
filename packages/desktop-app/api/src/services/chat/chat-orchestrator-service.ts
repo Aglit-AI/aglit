@@ -22,6 +22,7 @@ import {
   isHiddenAgentId,
   isHiddenSessionId,
   Provider,
+  resolveProviderModelSelection,
   TerminalSecuritySettings,
 } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
@@ -2925,10 +2926,13 @@ export class ChatOrchestratorService {
       params;
 
     const { provider, agentId, sessionId, sessionPath, prompt } = request;
-    const requestedModel =
+    const rawRequestedModel =
       typeof request.model === 'string' && request.model.trim().length > 0
         ? request.model.trim()
         : null;
+    const requestedModel = rawRequestedModel
+      ? (resolveProviderModelSelection(provider, rawRequestedModel) ?? rawRequestedModel)
+      : null;
     const adapter = this.getProviderAdapter(provider);
 
     console.log(

@@ -16,6 +16,7 @@ import { getAssetPath } from '@/utils/assets';
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { getProviderUpgradeUrl, isProviderAuthenticated } from '@/utils/providerAuth';
 import {
+  DEFAULT_MODEL_SELECTION,
   getDefaultModelForProvider,
   modelSupportsVision,
   providerSupportsVision,
@@ -125,7 +126,7 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const handleProviderSelection = (provider: Provider) => {
     const providerChanged = providerSelection !== provider;
     if (providerChanged) {
-      setProviderModelInput(getDefaultModelForProvider(provider) ?? '');
+      setProviderModelInput(DEFAULT_MODEL_SELECTION);
       // Mark model as modified so refresh() doesn't overwrite our cleared value
       setUserModifiedModel(true);
     }
@@ -1096,7 +1097,7 @@ function ProviderStep({
       ? `provider-model-options-${activeProvider}`
       : undefined;
   const defaultModelPlaceholder =
-    getDefaultModelForProvider(activeProvider) || modelSuggestions[0] || 'default';
+    getDefaultModelForProvider(activeProvider) || modelSuggestions[0] || 'recommended';
 
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
@@ -1226,7 +1227,9 @@ function ProviderStep({
                     onChange={e => onModelChange(e.target.value)}
                     className="w-full rounded-md border border-blue-400/30 bg-slate-800/60 px-2 py-1.5 text-xs text-blue-100 focus:border-cyan-400 focus:outline-none focus:ring-2 focus:ring-cyan-400/50"
                   >
-                    <option value="">{`Use default (${defaultModelPlaceholder || 'recommended'})`}</option>
+                    <option
+                      value={DEFAULT_MODEL_SELECTION}
+                    >{`Use default (${defaultModelPlaceholder})`}</option>
                     {modelSuggestions.map(model => (
                       <option key={`${modelListId}-${model}`} value={model}>
                         {model}

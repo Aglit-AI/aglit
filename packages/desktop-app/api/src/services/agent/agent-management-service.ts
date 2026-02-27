@@ -3137,6 +3137,87 @@ export class AgentManagementService {
       const userInitiated = args.__userInitiated === true;
       const hiddenToolCallRequested =
         params?.hiddenFromConversation === true || _meta?.hiddenFromConversation === true;
+      const normalizedToolAction =
+        typeof args.action === 'string' ? args.action.trim().toLowerCase() : '';
+      const isApprovalResolverTool =
+        toolName === 'p1_approvals' ||
+        (toolName === 'p1_system' &&
+          (normalizedToolAction === 'approve' ||
+            normalizedToolAction === 'reject' ||
+            normalizedToolAction === 'list'));
+      const isApprovalCompatibleSystemAction =
+        toolName === 'p1_system' &&
+        (normalizedToolAction === 'wait' ||
+          normalizedToolAction === WAIT_FOR_MESSAGE_ACTION ||
+          normalizedToolAction === 'request_clarification' ||
+          normalizedToolAction === 'respond_to_user' ||
+          normalizedToolAction === 'request_user_input');
+
+      // Hard gate automation tool calls while an approval is already pending for the session.
+      // This prevents providers (notably Gemini) from timing out and spamming additional
+      // approval-gated calls before the user resolves the first pending approval.
+      if (
+        requestSessionId &&
+        !userInitiated &&
+        !isApprovalResolverTool &&
+        !isApprovalCompatibleSystemAction
+      ) {
+        const sessionPendingApprovals =
+          this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
+        if (sessionPendingApprovals.length > 0) {
+          const sortedPendingApprovals = [...sessionPendingApprovals].sort((a, b) => {
+            const requestedAtA = Date.parse(a.requestedAt || '');
+            const requestedAtB = Date.parse(b.requestedAt || '');
+            const safeA = Number.isFinite(requestedAtA) ? requestedAtA : 0;
+            const safeB = Number.isFinite(requestedAtB) ? requestedAtB : 0;
+            return safeB - safeA;
+          });
+          const latestPendingApproval = sortedPendingApprovals[0];
+
+          // If previous retries left multiple unresolved approvals, keep only the latest
+          // to avoid permanently blocking the session with stale pending entries.
+          if (sortedPendingApprovals.length > 1) {
+            for (const staleApproval of sortedPendingApprovals.slice(1)) {
+              this.toolApprovalService.resolvePendingApproval(staleApproval.id, {
+                status: 'rejected',
+                message: 'Superseded by a newer pending approval.',
+              });
+            }
+          }
+          const pendingApprovalId = latestPendingApproval?.id ?? null;
+          const pendingApprovalLabel =
+            latestPendingApproval?.displayName || latestPendingApproval?.toolName || 'another tool';
+          const pendingResult: CallToolResult = {
+            content: [
+              {
+                type: 'text',
+                text: pendingApprovalId
+                  ? `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve approval ${pendingApprovalId} before running additional tools.`
+                  : `PENDING_APPROVAL: ${pendingApprovalLabel} is awaiting user approval. Resolve the pending approval before running additional tools.`,
+              },
+            ],
+            isError: false,
+            _meta: {
+              approvalRequired: true,
+              approvalStatus: 'pending',
+              pendingApprovalId: pendingApprovalId ?? undefined,
+              pendingApprovalCount: sessionPendingApprovals.length,
+              result: {
+                status: 'pending_approval',
+                pendingApprovalId: pendingApprovalId ?? undefined,
+                pendingApprovalCount: sessionPendingApprovals.length,
+              },
+            },
+          };
+          const pendingResponse: JSONRPCResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            result: pendingResult,
+          };
+          res.status(200).json(pendingResponse);
+          return;
+        }
+      }
       const requiresRuntimeApproval =
         requiresApproval &&
         enableDesktopApprovals &&

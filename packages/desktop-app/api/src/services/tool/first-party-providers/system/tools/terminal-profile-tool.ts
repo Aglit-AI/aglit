@@ -31,6 +31,17 @@ interface TerminalProfileService {
   updateProfile(id: string, updates: any): Promise<any>;
   deleteProfile(id: string): Promise<void>;
   markProfileAsUsed(id: string): Promise<void>;
+  registerResource(
+    profileId: string,
+    resource: {
+      resourceId: string;
+      sessionId: string;
+      agentId: string;
+      workingDirectory?: string;
+      shell?: string;
+      isActive?: boolean;
+    }
+  ): void;
   getActiveResources(profileId: string): any[];
   getResourcesForSession(sessionId: string): any[];
   refreshActiveResources(): void;
@@ -72,7 +83,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
   async execute(
     args: Record<string, any>,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const {
       action,
@@ -138,7 +149,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
           if (!profileId) {
             return this.createErrorResult('profileId is required for launch action');
           }
-          return await this.launchProfile(profileId, command, workingDirectory);
+          return await this.launchProfile(profileId, command, workingDirectory, context);
 
         case 'list_sessions':
           return await this.listSessions(profileId);
@@ -282,9 +293,11 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
   private async launchProfile(
     profileId: string,
     _command?: string,
-    _workingDirectory?: string
+    _workingDirectory?: string,
+    context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const service = this.ensureService();
+    const terminalService = this.ensureTerminalService();
 
     const profile = await service.getProfile(profileId);
     if (!profile) {
@@ -294,13 +307,75 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     // Mark profile as used
     await service.markProfileAsUsed(profileId);
 
-    // Note: Actual terminal session launching is handled by the terminal provider.
-    // This tool just prepares the profile for use.
+    const securitySettings = profile.settings?.securitySettings || {};
+    const fallbackAgentId = 'root-agent';
+    const contextAgentId =
+      typeof context?.agentId === 'string' && context.agentId.trim().length > 0
+        ? context.agentId.trim()
+        : fallbackAgentId;
+    const contextSessionId =
+      typeof context?.sessionId === 'string' && context.sessionId.trim().length > 0
+        ? context.sessionId.trim()
+        : '';
+    const launchSessionId =
+      contextSessionId && contextSessionId !== 'hidden'
+        ? contextSessionId
+        : terminalService.generateSessionId();
+
+    const session = await terminalService.getOrCreateSession(
+      launchSessionId,
+      {
+        profileId,
+        executionMode: securitySettings.executionMode,
+        containerRuntime: securitySettings.containerRuntime,
+        workingDirectory: securitySettings.workingDirectory,
+        allowedCommands: Array.isArray(securitySettings.allowedCommands)
+          ? [...securitySettings.allowedCommands]
+          : undefined,
+        allowedReadDirectories: Array.isArray(securitySettings.allowedReadDirectories)
+          ? [...securitySettings.allowedReadDirectories]
+          : undefined,
+        allowedWriteDirectories: Array.isArray(securitySettings.allowedWriteDirectories)
+          ? [...securitySettings.allowedWriteDirectories]
+          : undefined,
+        environmentVariables:
+          securitySettings.environmentVariables &&
+          typeof securitySettings.environmentVariables === 'object'
+            ? { ...securitySettings.environmentVariables }
+            : undefined,
+        portMappings: Array.isArray(securitySettings.portMappings)
+          ? [...securitySettings.portMappings]
+          : undefined,
+        networkAccess: securitySettings.networkAccess,
+      },
+      contextAgentId
+    );
+
+    service.registerResource(profileId, {
+      resourceId: session.windowId,
+      sessionId: session.sessionId,
+      agentId: contextAgentId,
+      workingDirectory: session.workingDirectory,
+      shell: session.shell,
+      isActive: session.isActive,
+    });
+
     return this.createSuccessResult({
       success: true,
       action: 'launch',
       profile: { id: profile.id, name: profile.name, description: profile.description },
-      message: 'Profile marked as ready. Use terminal session tools to create a terminal.',
+      message: 'Terminal session launched successfully.',
+      session: {
+        sessionId: session.sessionId,
+        windowId: session.windowId,
+        streamId: session.windowId,
+        agentId: contextAgentId,
+      },
+      stream: {
+        sessionId: session.sessionId,
+        windowId: session.windowId,
+        streamId: session.windowId,
+      },
     });
   }
 

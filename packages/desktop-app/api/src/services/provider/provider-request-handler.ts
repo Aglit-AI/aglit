@@ -13,7 +13,12 @@ import type {
   SessionMessageAttachment,
   SessionSecuritySnapshot,
 } from '@aglit-ai/types';
-import { ALWAYS_ENABLED_TOOL_IDS, ROOT_AGENT_ID } from '@aglit-ai/types';
+import {
+  ALWAYS_ENABLED_TOOL_IDS,
+  ROOT_AGENT_ID,
+  resolveProviderModelSelection,
+  resolveProviderVisionModelSelection,
+} from '@aglit-ai/types';
 
 import type { LiveStreamEventStore } from '../live-stream/live-stream-event-store';
 import type { StreamStateRepository } from '../live-stream/stream-state-repository';
@@ -2520,6 +2525,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
+      const resolvedChatModel = resolveProviderModelSelection(
+        effectiveProviderForAgent,
+        effectiveModelForAgent
+      );
+      if (resolvedChatModel && resolvedChatModel !== effectiveModelForAgent) {
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Resolved chat model ${effectiveModelForAgent ?? '<default>'} -> ${resolvedChatModel}`
+        );
+      }
+      effectiveModelForAgent = resolvedChatModel ?? null;
+
       // Vision Provider/Model Resolution (same precedence as chat)
       const agentVisionProvider = effectiveAgentProviderSettings?.visionProvider as
         | Provider
@@ -2565,6 +2581,17 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       } else if (visionProviderSource === 'chat' && effectiveModelForAgent) {
         effectiveVisionModel = effectiveModelForAgent;
       }
+
+      const resolvedVisionModel = resolveProviderVisionModelSelection(
+        effectiveVisionProvider,
+        effectiveVisionModel
+      );
+      if (resolvedVisionModel && resolvedVisionModel !== effectiveVisionModel) {
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Resolved vision model ${effectiveVisionModel ?? '<default>'} -> ${resolvedVisionModel}`
+        );
+      }
+      effectiveVisionModel = resolvedVisionModel ?? null;
 
       // PREWARM MODE: Use minimal context for fast greeting generation
       // This reduces UPL from ~60s to ~5s by skipping expensive operations

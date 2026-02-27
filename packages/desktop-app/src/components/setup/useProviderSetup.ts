@@ -2,12 +2,7 @@ import { useState, useCallback, useRef } from 'react';
 import { Provider } from '@aglit-ai/types';
 import { typedApi } from '@/api/desktop-api';
 import { ProviderSetupStatus, fetchProviderSetupStatus } from '@/utils/setupChecks';
-import {
-  getDefaultModelForProvider,
-  getDefaultVisionModelForProvider,
-  providerSupportsVision,
-  resolveVisionModelRecommendation,
-} from '@/utils/providerSettings';
+import { DEFAULT_MODEL_SELECTION, providerSupportsVision } from '@/utils/providerSettings';
 
 export function useProviderSetup(initial?: ProviderSetupStatus | null) {
   const [status, setStatus] = useState<ProviderSetupStatus | null>(initial ?? null);
@@ -15,13 +10,13 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     initial?.providerSettings?.chatProvider ?? null
   );
   const [providerModelInput, setProviderModelInput] = useState(
-    initial?.providerSettings?.chatModel ?? ''
+    initial?.providerSettings?.chatModel ?? DEFAULT_MODEL_SELECTION
   );
   const [visionProviderSelection, setVisionProviderSelectionState] = useState<Provider | null>(
     initial?.providerSettings?.visionProvider ?? null
   );
   const [visionProviderModelInput, setVisionProviderModelInput] = useState(
-    initial?.providerSettings?.visionModel ?? ''
+    initial?.providerSettings?.visionModel ?? DEFAULT_MODEL_SELECTION
   );
   const [userModifiedProvider, setUserModifiedProviderState] = useState(false);
   const [userModifiedModel, setUserModifiedModelState] = useState(false);
@@ -91,7 +86,7 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
         Boolean(previousProvider) &&
         Boolean(nextChatProvider) &&
         previousProvider !== nextChatProvider;
-      const defaultModel = providerConfigured ? getDefaultModelForProvider(nextChatProvider) : '';
+      const defaultModel = providerConfigured ? DEFAULT_MODEL_SELECTION : '';
       setProviderModelInput(
         providerChanged ? (defaultModel ?? '') : (nextChatModel ?? defaultModel ?? '')
       );
@@ -117,9 +112,7 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
         Boolean(previousVisionProvider) &&
         Boolean(nextVisionProvider) &&
         previousVisionProvider !== nextVisionProvider;
-      const visionDefaultModel = visionConfigured
-        ? getDefaultVisionModelForProvider(nextVisionProvider)
-        : '';
+      const visionDefaultModel = visionConfigured ? DEFAULT_MODEL_SELECTION : '';
       setVisionProviderModelInput(
         visionProviderChanged
           ? (visionDefaultModel ?? '')
@@ -146,19 +139,18 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
     try {
       const trimmedModel = providerModelInput.trim();
       const trimmedVisionModel = visionProviderModelInput.trim();
+      const selectedChatModel = trimmedModel.length > 0 ? trimmedModel : DEFAULT_MODEL_SELECTION;
+      const selectedVisionModel =
+        trimmedVisionModel.length > 0 ? trimmedVisionModel : DEFAULT_MODEL_SELECTION;
       const previousProvider = status?.providerSettings?.chatProvider;
       const previousModel = status?.providerSettings?.chatModel;
       const previousVisionProvider = status?.providerSettings?.visionProvider;
       const previousVisionModel = status?.providerSettings?.visionModel;
       const providerChanged = Boolean(previousProvider) && previousProvider !== finalProvider;
       const modelUnchangedFromPrevious =
-        trimmedModel.length === 0 || (previousModel ? previousModel.trim() : '') === trimmedModel;
+        (previousModel ? previousModel.trim() : '') === selectedChatModel;
       const modelToPersist =
-        providerChanged && modelUnchangedFromPrevious
-          ? undefined
-          : trimmedModel.length > 0
-            ? trimmedModel
-            : undefined;
+        providerChanged && modelUnchangedFromPrevious ? undefined : selectedChatModel;
       const resolvedVisionProvider =
         visionProviderSelection || (providerSupportsVision(finalProvider) ? finalProvider : null);
 
@@ -167,14 +159,8 @@ export function useProviderSetup(initial?: ProviderSetupStatus | null) {
         Boolean(resolvedVisionProvider) &&
         previousVisionProvider !== resolvedVisionProvider;
       const visionModelUnchangedFromPrevious =
-        trimmedVisionModel.length === 0 ||
-        (previousVisionModel ? previousVisionModel.trim() : '') === trimmedVisionModel;
-      const resolvedVisionModel =
-        trimmedVisionModel.length > 0
-          ? trimmedVisionModel
-          : (getDefaultVisionModelForProvider(resolvedVisionProvider) ??
-            resolveVisionModelRecommendation(resolvedVisionProvider, providerModelInput) ??
-            undefined);
+        (previousVisionModel ? previousVisionModel.trim() : '') === selectedVisionModel;
+      const resolvedVisionModel = selectedVisionModel;
       const visionModelToPersist =
         visionChanged && visionModelUnchangedFromPrevious ? undefined : resolvedVisionModel;
 

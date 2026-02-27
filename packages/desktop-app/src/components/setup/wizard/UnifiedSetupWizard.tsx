@@ -10,11 +10,7 @@ import { providerDisplayLabel } from '@aglit-ai/types';
 import { useProviderAuthFlow } from '../../../hooks/useProviderAuthFlow';
 import { useProviderSettingsStore as providerSettingsStore } from '../../../stores/providerSettingsStore';
 import { isProviderAuthenticated } from '../../../utils/providerAuth';
-import {
-  getDefaultModelForProvider,
-  getDefaultVisionModelForProvider,
-  providerSupportsVision,
-} from '../../../utils/providerSettings';
+import { DEFAULT_MODEL_SELECTION, providerSupportsVision } from '../../../utils/providerSettings';
 import { fetchProviderSetupStatus } from '../../../utils/setupChecks';
 import { type ProviderSelectorOption } from '../../chat/shared/ProviderSelectorChips';
 import { SetupWizardDialog } from './SetupWizardDialog';
@@ -189,12 +185,12 @@ export function UnifiedSetupWizard({
         chatProvider: selectedProvider,
         chatModel: hasExistingChatModel
           ? (existingSettings?.chatModel ?? '')
-          : (getDefaultModelForProvider(selectedProvider) ?? ''),
+          : DEFAULT_MODEL_SELECTION,
         visionProvider: supportsVision ? selectedProvider : null,
         visionModel: supportsVision
           ? hasExistingVisionModel
             ? (existingSettings?.visionModel ?? '')
-            : (getDefaultVisionModelForProvider(selectedProvider) ?? '')
+            : DEFAULT_MODEL_SELECTION
           : null,
       },
     });

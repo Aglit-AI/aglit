@@ -15,7 +15,7 @@ import { TestHarness } from '@aglit-ai/testing';
 const harness = new TestHarness();
 
 // Gemini 3 Flash
-const GEMINI_MODEL = 'gemini-3-flash-preview';
+const GEMINI_MODEL = 'gemini-3-flash';
 
 // All available first-party tools (21 total)
 const ALL_TOOLS = [

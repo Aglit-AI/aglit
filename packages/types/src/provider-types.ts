@@ -13,6 +13,12 @@ export interface ProviderModelInfo {
 }
 
 /**
+ * Sentinel selection value meaning "use the app-selected default model".
+ * Stored in settings/UI state and resolved to a concrete model at runtime.
+ */
+export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
+
+/**
  * Supported models for each provider.
  * Models marked with supportsVision: true can be used for vision tasks.
  */
@@ -41,8 +47,12 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'gpt-5.1', name: 'gpt-5.1', supportsVision: true },
   ],
   gemini: [
-    { id: 'gemini-3-flash-preview', name: 'gemini-3-flash-preview', supportsVision: true },
-    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
+    {
+      id: 'gemini-3-flash',
+      name: 'gemini-3-flash',
+      supportsVision: true,
+    },
+    { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true },
     { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
     {
       id: 'gemini-2.5-flash',
@@ -517,6 +527,132 @@ export function getDefaultVisionModel(
   if (defaultModel?.supportsVision) return defaultModel;
   // Fall back to first vision model
   return visionModels[0];
+}
+
+export function isProviderDefaultModelSelection(value?: string | null): boolean {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return value.trim().toLowerCase() === PROVIDER_DEFAULT_MODEL_SELECTION;
+}
+
+const GEMINI_MODEL_ALIAS_CANDIDATES: Record<string, string[]> = {
+  'gemini-3-flash-preview': ['gemini-3-flash', 'gemini-3-flash-preview'],
+  'gemini-3-pro-preview': ['gemini-3-pro', 'gemini-3-pro-preview'],
+  'preview/gemini-3-flash': ['gemini-3-flash', 'preview/gemini-3-flash'],
+  'preview/gemini-3-pro': ['gemini-3-pro', 'preview/gemini-3-pro'],
+  'models/gemini-3-flash-preview': [
+    'gemini-3-flash',
+    'gemini-3-flash-preview',
+    'models/gemini-3-flash-preview',
+  ],
+  'models/gemini-3-pro-preview': [
+    'gemini-3-pro',
+    'gemini-3-pro-preview',
+    'models/gemini-3-pro-preview',
+  ],
+};
+
+function getGeminiModelCandidates(value: string): string[] {
+  const normalized = value.trim();
+  const key = normalized.toLowerCase();
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const add = (candidate?: string | null) => {
+    if (!candidate) {
+      return;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return;
+    }
+    const dedupeKey = trimmed.toLowerCase();
+    if (seen.has(dedupeKey)) {
+      return;
+    }
+    seen.add(dedupeKey);
+    candidates.push(trimmed);
+  };
+
+  for (const mapped of GEMINI_MODEL_ALIAS_CANDIDATES[key] ?? []) {
+    add(mapped);
+  }
+
+  const withoutModelsPrefix = normalized.replace(/^models\//i, '');
+  const withoutPreviewNamespace = withoutModelsPrefix.replace(/^preview\//i, '');
+  const withoutPreviewSuffix = withoutPreviewNamespace.replace(/-preview$/i, '');
+
+  // Prefer non-preview model IDs for compatibility with newer Gemini CLI builds.
+  if (withoutPreviewSuffix.toLowerCase().startsWith('gemini-')) {
+    add(withoutPreviewSuffix);
+  }
+  add(withoutPreviewNamespace);
+  add(withoutModelsPrefix);
+  add(normalized);
+
+  return candidates.length > 0 ? candidates : [normalized];
+}
+
+/**
+ * Return ordered model candidates for provider execution.
+ * The first value is the preferred runtime model.
+ */
+export function getProviderModelCandidates(
+  provider: Provider | null | undefined,
+  selectedModel?: string | null
+): string[] {
+  const normalized = selectedModel?.trim();
+  if (!provider) {
+    return normalized ? [normalized] : [];
+  }
+  if (!normalized || isProviderDefaultModelSelection(normalized)) {
+    const fallback = getDefaultModel(provider)?.id;
+    return fallback ? [fallback] : [];
+  }
+  if (provider !== 'gemini') {
+    return [normalized];
+  }
+  return getGeminiModelCandidates(normalized);
+}
+
+/**
+ * Resolve a provider model selection ("default" or concrete model) to a concrete runtime model.
+ */
+export function resolveProviderModelSelection(
+  provider: Provider | null | undefined,
+  selectedModel?: string | null
+): string | undefined {
+  return getProviderModelCandidates(provider, selectedModel)[0];
+}
+
+/**
+ * Resolve a provider vision model selection to a concrete vision-capable runtime model.
+ */
+export function resolveProviderVisionModelSelection(
+  provider: Provider | null | undefined,
+  selectedModel?: string | null
+): string | undefined {
+  if (!provider) {
+    return undefined;
+  }
+
+  const visionModels = getVisionModels(provider);
+  if (visionModels.length === 0) {
+    return undefined;
+  }
+
+  if (!selectedModel?.trim() || isProviderDefaultModelSelection(selectedModel)) {
+    return getDefaultVisionModel(provider)?.id;
+  }
+
+  const candidates = getProviderModelCandidates(provider, selectedModel);
+  const visionIds = new Set(visionModels.map(model => model.id.toLowerCase()));
+  for (const candidate of candidates) {
+    if (visionIds.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+  return getDefaultVisionModel(provider)?.id;
 }
 
 /**

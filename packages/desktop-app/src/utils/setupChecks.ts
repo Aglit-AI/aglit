@@ -1,9 +1,13 @@
 import { typedApi } from '@/api/desktop-api';
 import type { Provider, ProviderModelSettings } from '@aglit-ai/types';
-import { normalizeProviderInput } from '@aglit-ai/types';
 import {
-  getDefaultModelForProvider,
-  getDefaultVisionModelForProvider,
+  isProviderDefaultModelSelection,
+  normalizeProviderInput,
+  resolveProviderModelSelection,
+  resolveProviderVisionModelSelection,
+} from '@aglit-ai/types';
+import {
+  DEFAULT_MODEL_SELECTION,
   modelSupportsVision,
   providerSupportsVision,
 } from './providerSettings';
@@ -123,7 +127,11 @@ async function fetchProviderSettingsSafe(): Promise<{
       if (lastProviderSeen && normalized && normalized !== lastProviderSeen) {
         model = null;
       }
-      if (lastVisionProviderSeen && normalizedVision && normalizedVision !== lastVisionProviderSeen) {
+      if (
+        lastVisionProviderSeen &&
+        normalizedVision &&
+        normalizedVision !== lastVisionProviderSeen
+      ) {
         visionModel = null;
       }
       if (normalized) {
@@ -132,32 +140,42 @@ async function fetchProviderSettingsSafe(): Promise<{
       if (normalizedVision) {
         lastVisionProviderSeen = normalizedVision;
       }
+      if (normalized && model) {
+        model = isProviderDefaultModelSelection(model)
+          ? DEFAULT_MODEL_SELECTION
+          : (resolveProviderModelSelection(normalized, model) ?? model);
+      }
 
       const resolvedVisionProvider =
         normalizedVision ?? (providerSupportsVision(normalized) ? normalized : null);
-      let resolvedVisionModel =
-        visionModel ?? getDefaultVisionModelForProvider(normalizedVision ?? normalized ?? undefined);
+      if (resolvedVisionProvider && visionModel) {
+        visionModel = isProviderDefaultModelSelection(visionModel)
+          ? DEFAULT_MODEL_SELECTION
+          : (resolveProviderVisionModelSelection(resolvedVisionProvider, visionModel) ??
+            visionModel);
+      }
+      let resolvedVisionModel = visionModel ?? DEFAULT_MODEL_SELECTION;
       if (
         resolvedVisionProvider &&
         resolvedVisionProvider !== normalized &&
         resolvedVisionModel &&
         resolvedVisionModel === (visionModel ?? model ?? null)
       ) {
-        resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+        resolvedVisionModel = DEFAULT_MODEL_SELECTION;
       }
       if (resolvedVisionProvider && resolvedVisionModel) {
         const supported = modelSupportsVision(resolvedVisionProvider, resolvedVisionModel);
         if (!supported) {
-          resolvedVisionModel = getDefaultVisionModelForProvider(resolvedVisionProvider);
+          resolvedVisionModel = DEFAULT_MODEL_SELECTION;
         }
       }
 
       return {
         providerSettings: {
           chatProvider: normalized ?? undefined,
-          chatModel: model ?? getDefaultModelForProvider(normalized) ?? undefined,
+          chatModel: model ?? DEFAULT_MODEL_SELECTION,
           visionProvider: resolvedVisionProvider ?? undefined,
-          visionModel: resolvedVisionModel ?? undefined,
+          visionModel: resolvedVisionModel ?? DEFAULT_MODEL_SELECTION,
         },
       };
     }

@@ -47,7 +47,7 @@ import {
   type TerminalSessionDescriptor,
   type TerminalStreamStatus,
 } from '../../components/terminal/InteractiveTerminal';
-import { p1_profileTools } from '../../generated/tool-client';
+import { p1_profileTools, p1_systemTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { createBuildAction } from '../../utils/buildAction';
@@ -65,6 +65,15 @@ type LaunchProfileResponse = {
   session?: { sessionId?: string; windowId?: string; streamId?: string; agentId?: string };
   stream?: { sessionId?: string; streamId?: string; windowId?: string };
 };
+
+type TerminalProfileResource = {
+  resourceId?: string;
+  sessionId?: string;
+  registeredAt?: number;
+  createdAt?: string;
+};
+
+const DEFERRED_CONTAINER_LAUNCH_WAIT_SECONDS = 180;
 
 // Container Profile interface extending BaseListItem
 interface ContainerProfile extends BaseListItem {
@@ -220,6 +229,61 @@ const profileRequiresContainer = (profile: ContainerProfile | null | undefined):
   const hasWriteRestrictions = writeDirs.length > 0 && !writeDirs.includes('*');
 
   return hasCommandRestrictions || hasReadRestrictions || hasWriteRestrictions;
+};
+
+const parseDeferredToolExecutionId = (result: { error?: string; raw?: unknown }): string | null => {
+  const raw = result.raw as
+    | {
+        _meta?: {
+          deferred?: boolean;
+          isExecuting?: boolean;
+          executionId?: string;
+        };
+      }
+    | undefined;
+  const deferred = raw?._meta?.deferred === true || raw?._meta?.isExecuting === true;
+  const executionIdFromMeta =
+    typeof raw?._meta?.executionId === 'string' ? raw._meta.executionId.trim() : '';
+  if (deferred && executionIdFromMeta) {
+    return executionIdFromMeta;
+  }
+
+  const errorText = typeof result.error === 'string' ? result.error : '';
+  const match = errorText.match(/tool execution id:\s*([a-f0-9-]+)/i);
+  return match?.[1] ?? null;
+};
+
+const getResourceTimestamp = (resource: TerminalProfileResource): number => {
+  if (typeof resource.registeredAt === 'number' && Number.isFinite(resource.registeredAt)) {
+    return resource.registeredAt;
+  }
+  if (typeof resource.createdAt === 'string') {
+    const parsed = Date.parse(resource.createdAt);
+    if (Number.isFinite(parsed)) {
+      return parsed;
+    }
+  }
+  return 0;
+};
+
+const pickLatestLaunchedResource = (
+  resources: TerminalProfileResource[],
+  existingResourceIds: Set<string>
+): TerminalProfileResource | null => {
+  if (!Array.isArray(resources) || resources.length === 0) {
+    return null;
+  }
+
+  const newResources = resources.filter(resource => {
+    const resourceId = typeof resource.resourceId === 'string' ? resource.resourceId : '';
+    return resourceId && !existingResourceIds.has(resourceId);
+  });
+
+  const candidatePool = newResources.length > 0 ? newResources : resources;
+  const sorted = [...candidatePool].sort(
+    (a, b) => getResourceTimestamp(b) - getResourceTimestamp(a)
+  );
+  return sorted[0] ?? null;
 };
 
 const deriveContainerCategories = (profile: ContainerProfile): string[] => {
@@ -966,6 +1030,59 @@ export function ContainersPage() {
     consumeProfileNavigation();
   }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
+  const listTerminalProfileResources = useCallback(
+    async (profileId: string, toolSessionId: string): Promise<TerminalProfileResource[]> => {
+      try {
+        const result = await p1_profileTools.profile(
+          {
+            profile: 'terminal',
+            action: 'get_resources' as const,
+            args: { profileId },
+          },
+          'Loading terminal resources for deferred launch resolution',
+          {
+            sessionId: toolSessionId,
+            hiddenFromConversation: true,
+            userInitiated: true,
+            source: 'user',
+          }
+        );
+
+        const data = result.data as { resources?: TerminalProfileResource[] } | undefined;
+        if (!result.success || !Array.isArray(data?.resources)) {
+          return [];
+        }
+        return data.resources;
+      } catch (error) {
+        console.warn('Failed to load terminal resources for profile launch:', error);
+        return [];
+      }
+    },
+    []
+  );
+
+  const waitForDeferredTerminalLaunch = useCallback(
+    async (toolExecutionId: string, toolSessionId: string): Promise<boolean> => {
+      const result = await p1_systemTools.system(
+        {
+          action: 'wait',
+          seconds: DEFERRED_CONTAINER_LAUNCH_WAIT_SECONDS,
+          tool_execution_id: toolExecutionId,
+          poll_interval_ms: 250,
+        },
+        'Waiting for deferred terminal profile launch',
+        {
+          sessionId: toolSessionId,
+          hiddenFromConversation: true,
+          userInitiated: true,
+          source: 'user',
+        }
+      );
+      return result.success;
+    },
+    []
+  );
+
   const handleLaunchProfile = useCallback(
     async (profileId: string, opts?: { interactive?: boolean; suppressToast?: boolean }) => {
       const profileForLaunch = profiles.find(profile => profile.id === profileId) || null;
@@ -981,21 +1098,98 @@ export function ContainersPage() {
         // Set loading state for this profile
         markProfileLaunching(profileId, true);
 
+        const toolSessionId = `terminal-profile-launch-${profileId}-${Date.now()}`;
+        const existingResources = await listTerminalProfileResources(profileId, toolSessionId);
+        const existingResourceIds = new Set(
+          existingResources
+            .map(resource => (typeof resource.resourceId === 'string' ? resource.resourceId : ''))
+            .filter(Boolean)
+        );
+
         // Use the dedicated terminal profile launch tool
         const result = await p1_profileTools.profile(
           { profile: 'terminal', action: 'launch' as const, args: { profileId } },
-          'Launching terminal profile'
+          'Launching terminal profile',
+          {
+            sessionId: toolSessionId,
+            hiddenFromConversation: true,
+            userInitiated: true,
+            source: 'user',
+          }
         );
 
-        const resultData = result.data as { message?: string; session?: any } | undefined;
-        const response: LaunchProfileResponse = {
-          success: result.success,
-          error: result.error,
-          message: resultData?.message,
-          session: resultData?.session,
-        };
+        let response: LaunchProfileResponse | null = null;
+        const resultData = result.data as
+          | { message?: string; session?: any; stream?: any }
+          | undefined;
+        if (result.success) {
+          response = {
+            success: true,
+            error: result.error,
+            message: resultData?.message,
+            session: resultData?.session,
+            stream: resultData?.stream,
+          };
+        } else {
+          const deferredExecutionId = parseDeferredToolExecutionId(result);
+          if (!deferredExecutionId) {
+            response = {
+              success: false,
+              error: result.error,
+              message: resultData?.message,
+            };
+          } else {
+            const completed = await waitForDeferredTerminalLaunch(
+              deferredExecutionId,
+              toolSessionId
+            );
+            if (!completed) {
+              response = {
+                success: false,
+                error: result.error,
+                message: t('profiles.status.launchFailed'),
+              };
+            } else {
+              const resourcesAfterLaunch = await listTerminalProfileResources(
+                profileId,
+                toolSessionId
+              );
+              const launchedResource = pickLatestLaunchedResource(
+                resourcesAfterLaunch,
+                existingResourceIds
+              );
+              const windowId =
+                typeof launchedResource?.resourceId === 'string' ? launchedResource.resourceId : '';
+              const sessionId =
+                typeof launchedResource?.sessionId === 'string' ? launchedResource.sessionId : '';
 
-        if (response.success) {
+              if (!windowId) {
+                response = {
+                  success: false,
+                  message: t('profiles.status.launchFailed'),
+                };
+              } else {
+                response = {
+                  success: true,
+                  message: 'Terminal session launched successfully.',
+                  session: {
+                    sessionId: sessionId || windowId,
+                    windowId,
+                    streamId: windowId,
+                    agentId: 'terminal-profile',
+                  },
+                  stream: {
+                    sessionId: sessionId || windowId,
+                    streamId: windowId,
+                    windowId,
+                  },
+                };
+              }
+            }
+          }
+        }
+
+        if (response?.success) {
           // Refresh profiles to get updated lastUsed time
           await loadProfiles();
           if (!opts?.suppressToast) {
@@ -1055,8 +1249,11 @@ export function ContainersPage() {
             }
           }
         } else {
-          console.error('Failed to launch container profile:', response.error || 'Unknown error');
-          toast.error(response.message || t('profiles.status.launchFailed'));
+          console.error(
+            'Failed to launch container profile:',
+            response?.error || result.error || 'Unknown error'
+          );
+          toast.error(response?.message || t('profiles.status.launchFailed'));
         }
       } catch (error) {
         console.error('Failed to launch container profile:', error);
@@ -1079,7 +1276,15 @@ export function ContainersPage() {
         markProfileLaunching(profileId, false);
       }
     },
-    [executionMode, loadProfiles, markProfileLaunching, profiles, t, toast]
+    [
+      listTerminalProfileResources,
+      loadProfiles,
+      markProfileLaunching,
+      profiles,
+      t,
+      toast,
+      waitForDeferredTerminalLaunch,
+    ]
   );
 
   const launchInteractiveTerminal = useCallback(async () => {
@@ -1277,10 +1482,10 @@ export function ContainersPage() {
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
   const requiresContainer = profileRequiresContainer(selectedProfile);
   useEffect(() => {
-    if (requiresContainer) {
+    if (requiresContainer && executionMode !== 'container') {
       setExecutionMode('container');
     }
-  }, [requiresContainer]);
+  }, [executionMode, requiresContainer]);
 
   const isSelectedProfileManaged = Boolean(
     selectedProfile?.isDefault || selectedProfile?.settings?.metadata?.managed

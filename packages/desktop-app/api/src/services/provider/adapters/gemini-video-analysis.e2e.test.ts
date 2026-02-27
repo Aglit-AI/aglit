@@ -11,7 +11,7 @@ import { PathManager } from '../../../utils/path-manager';
 const TEST_VIDEO_NAME = `aglit-gemini-video-${Date.now().toString(36)}.mp4`;
 const VIDEO_SIZE = '160x120';
 const VIDEO_DURATION_SECONDS = 0.5;
-const GEMINI_MODEL = process.env.GEMINI_VIDEO_MODEL ?? 'gemini-3-flash-preview';
+const GEMINI_MODEL = process.env.GEMINI_VIDEO_MODEL ?? 'gemini-3-flash';
 const BOOTSTRAP_TIMEOUT_MS = 240000;
 const ANALYSIS_TIMEOUT_MS = 300000;
 
