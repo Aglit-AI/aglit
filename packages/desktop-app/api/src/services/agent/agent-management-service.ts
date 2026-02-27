@@ -3145,23 +3145,10 @@ export class AgentManagementService {
           (normalizedToolAction === 'approve' ||
             normalizedToolAction === 'reject' ||
             normalizedToolAction === 'list'));
-      const isApprovalCompatibleSystemAction =
-        toolName === 'p1_system' &&
-        (normalizedToolAction === 'wait' ||
-          normalizedToolAction === WAIT_FOR_MESSAGE_ACTION ||
-          normalizedToolAction === 'request_clarification' ||
-          normalizedToolAction === 'respond_to_user' ||
-          normalizedToolAction === 'request_user_input');
 
       // Hard gate automation tool calls while an approval is already pending for the session.
-      // This prevents providers (notably Gemini) from timing out and spamming additional
-      // approval-gated calls before the user resolves the first pending approval.
-      if (
-        requestSessionId &&
-        !userInitiated &&
-        !isApprovalResolverTool &&
-        !isApprovalCompatibleSystemAction
-      ) {
+      // This keeps the run loop paused until the user resolves the pending approval.
+      if (requestSessionId && !userInitiated && !isApprovalResolverTool) {
         const sessionPendingApprovals =
           this.toolApprovalService.listPendingApprovalsForSession(requestSessionId);
         if (sessionPendingApprovals.length > 0) {
@@ -3187,6 +3174,64 @@ export class AgentManagementService {
           const pendingApprovalId = latestPendingApproval?.id ?? null;
           const pendingApprovalLabel =
             latestPendingApproval?.displayName || latestPendingApproval?.toolName || 'another tool';
+          if (pendingApprovalId) {
+            verboseLog(
+              '⏸️ [AgentManagementService] Blocking tool call until pending approval resolves:',
+              {
+                sessionId: requestSessionId,
+                toolName,
+                pendingApprovalId,
+              }
+            );
+            const resolution = await this.toolApprovalService.waitForApprovalResolution(
+              pendingApprovalId,
+              {
+                pollIntervalMs: 500,
+              }
+            );
+
+            const resolutionStatus =
+              resolution.status === 'approved'
+                ? 'approved'
+                : resolution.status === 'rejected'
+                  ? 'rejected'
+                  : 'aborted';
+            const rejectionReason = resolution.entry?.message?.trim();
+            const resolutionText =
+              resolution.status === 'approved'
+                ? `PENDING_APPROVAL_RESOLVED: approval ${pendingApprovalId} is resolved. Retry the requested tool call now.`
+                : resolution.status === 'rejected'
+                  ? rejectionReason
+                    ? `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected (${rejectionReason}).`
+                    : `PENDING_APPROVAL_REJECTED: approval ${pendingApprovalId} was rejected.`
+                  : `PENDING_APPROVAL_ABORTED: approval ${pendingApprovalId} was aborted.`;
+            const resolutionResult: CallToolResult = {
+              content: [{ type: 'text', text: resolutionText }],
+              isError: resolution.status !== 'approved',
+              _meta: {
+                approvalRequired: resolution.status !== 'approved',
+                approvalStatus: resolutionStatus,
+                pendingApprovalId,
+                pendingApprovalCount: 1,
+                result: {
+                  status:
+                    resolution.status === 'approved'
+                      ? 'approved'
+                      : resolution.status === 'rejected'
+                        ? 'rejected'
+                        : 'aborted',
+                  pendingApprovalId,
+                },
+              },
+            };
+            const resolutionResponse: JSONRPCResponse = {
+              jsonrpc: '2.0',
+              id: req.body.id || null,
+              result: resolutionResult,
+            };
+            res.status(200).json(resolutionResponse);
+            return;
+          }
           const pendingResult: CallToolResult = {
             content: [
               {
