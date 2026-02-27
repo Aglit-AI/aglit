@@ -149,4 +149,55 @@ describe('ToolExecutionStreamingInterceptor', () => {
 
     expect(browserService.captureExtensionLiveFrameNow).toHaveBeenCalledTimes(1);
   });
+
+  it('skips streaming for navigate results that look like download targets', async () => {
+    const result = await interceptor.onToolExecutionComplete(
+      'p1_browser_navigate',
+      {
+        content: [],
+        isError: false,
+        _meta: {
+          action: 'navigate',
+          appId: 'com.google.Chrome',
+          windowId: '3480',
+          title: '',
+          url: 'https://dashboard.stripe.com/test/payments/download/file_abc123',
+        },
+      },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-2' }
+    );
+
+    expect(desktopService.ensureDesktopStreamStarted).not.toHaveBeenCalled();
+    expect(windowManager.resolveWindow).not.toHaveBeenCalled();
+    expect((result as any)._meta?.afterFrame).toBeUndefined();
+  });
+
+  it('does not skip untitled navigate results when URL is not download-like', async () => {
+    (windowManager.resolveWindow as jest.Mock).mockResolvedValue({
+      appId: 'com.google.Chrome',
+      id: 1444,
+      appName: 'Google Chrome',
+      title: 'Untitled',
+    });
+    (liveStreamController.getStreamState as jest.Mock).mockReturnValue({});
+
+    await interceptor.onToolExecutionComplete(
+      'p1_browser_navigate',
+      {
+        content: [],
+        isError: false,
+        _meta: {
+          action: 'navigate',
+          appId: 'com.google.Chrome',
+          windowId: '1444',
+          title: 'Untitled',
+          url: 'https://example.com/blank',
+        },
+      },
+      { sessionId: 'session-1', agentId: 'agent-1', id: 'exec-3' }
+    );
+
+    expect(windowManager.resolveWindow).toHaveBeenCalled();
+    expect(desktopService.ensureDesktopStreamStarted).toHaveBeenCalledTimes(1);
+  });
 });

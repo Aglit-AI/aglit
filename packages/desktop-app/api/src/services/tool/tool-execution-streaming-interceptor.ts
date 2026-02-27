@@ -96,6 +96,53 @@ export class ToolExecutionStreamingInterceptor {
     return undefined;
   }
 
+  private shouldSkipBrowserNavigateStream(toolId: string, meta?: Record<string, unknown>): boolean {
+    if (!meta || !toolId.startsWith('p1_browser_')) {
+      return false;
+    }
+
+    const action = typeof meta.action === 'string' ? meta.action.toLowerCase() : '';
+    if (toolId !== 'p1_browser_navigate' && action !== 'navigate') {
+      return false;
+    }
+
+    const rawTitle = typeof meta.title === 'string' ? meta.title.trim() : '';
+    const normalizedTitle = rawTitle.toLowerCase();
+    const looksUntitledOrBlank =
+      rawTitle.length === 0 || normalizedTitle === 'untitled' || normalizedTitle === 'unknown';
+    if (!looksUntitledOrBlank) {
+      return false;
+    }
+
+    const rawUrl = typeof meta.url === 'string' ? meta.url.trim() : '';
+    if (!rawUrl) {
+      return true;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      return true;
+    }
+
+    const pathname = parsedUrl.pathname.toLowerCase();
+    const search = parsedUrl.search.toLowerCase();
+    const looksLikeDownloadPath =
+      pathname.includes('/download/') ||
+      pathname.endsWith('/download') ||
+      pathname.includes('/export/');
+    const looksLikeBinaryDownload =
+      /\.(zip|gz|tgz|tar|rar|7z|csv|tsv|xls|xlsx|doc|docx|ppt|pptx|pdf|dmg|pkg|exe|msi|deb|rpm|iso|mp3|mp4|mov|avi|wav)$/i.test(
+        pathname
+      );
+    const looksLikeDownloadQuery =
+      /(?:[?&])(download|dl|attachment|export)(?:=|&|$)/i.test(search) ||
+      /(?:[?&])(format|type)=(csv|tsv|xlsx?|zip|pdf)(?:&|$)/i.test(search);
+
+    return looksLikeDownloadPath || looksLikeBinaryDownload || looksLikeDownloadQuery;
+  }
+
   private isUserInitiatedToolAction(source?: Record<string, unknown> | null): boolean {
     if (!source || typeof source !== 'object') {
       return false;
@@ -534,6 +581,14 @@ export class ToolExecutionStreamingInterceptor {
     _context?: ToolExecutionContext
   ): StreamingTarget | null {
     const meta = (result as any)?._meta as Record<string, unknown> | undefined;
+    if (this.shouldSkipBrowserNavigateStream(toolId, meta)) {
+      const url = typeof meta?.url === 'string' ? meta.url : 'unknown-url';
+      console.log(
+        `[ToolExecutionStreamingInterceptor] Skipping browser stream for likely download navigation target (${url})`
+      );
+      return null;
+    }
+
     const metaStreamId = typeof meta?.streamId === 'string' ? meta.streamId : undefined;
     if (metaStreamId && metaStreamId.startsWith('browser-tab:')) {
       return {
@@ -863,7 +918,9 @@ export class ToolExecutionStreamingInterceptor {
           `[ToolExecutionStreamingInterceptor] Failed to start interactive app stream for ${streamId}: ${interactiveResult.message}`
         );
       } else {
-        console.log(`[ToolExecutionStreamingInterceptor] Started interactive app stream: ${streamId}`);
+        console.log(
+          `[ToolExecutionStreamingInterceptor] Started interactive app stream: ${streamId}`
+        );
         return streamId;
       }
     }
