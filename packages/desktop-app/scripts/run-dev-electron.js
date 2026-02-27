@@ -1,4 +1,4 @@
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const dotenv = require('dotenv');
@@ -48,6 +48,20 @@ const env = {
   AGLIT_DISABLE_DIST_CACHE: '1',
 };
 
+const ensureBundledNodeRuntime = () => {
+  const bundleScriptPath = path.resolve(__dirname, 'bundle-node.js');
+  const result = spawnSync(process.execPath, [bundleScriptPath], {
+    stdio: 'inherit',
+    env,
+  });
+  if (result.error) {
+    throw result.error;
+  }
+  if (typeof result.status === 'number' && result.status !== 0) {
+    throw new Error(`bundle-node.js failed with exit code ${result.status}`);
+  }
+};
+
 if (typeof env.AGLIT_DISABLE_GOOGLE_ANALYTICS === 'undefined') {
   env.AGLIT_DISABLE_GOOGLE_ANALYTICS = '1';
 }
@@ -81,6 +95,13 @@ if (process.platform === 'darwin') {
       error
     );
   }
+}
+
+try {
+  ensureBundledNodeRuntime();
+} catch (error) {
+  console.error('❌ Failed to ensure bundled Node runtime for Electron dev dist.', error);
+  process.exit(1);
 }
 
 const nodemonBin = require.resolve('nodemon/bin/nodemon.js');

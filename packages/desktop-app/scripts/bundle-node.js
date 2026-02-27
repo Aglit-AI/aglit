@@ -9,6 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { execSync } = require('child_process');
+const { resolveElectronDistDir } = require('./utils/electron-dist-paths');
 
 const NODE_VERSION = 'v22.18.0';
 
@@ -29,7 +30,8 @@ function findDesktopAppDir() {
 }
 
 const DESKTOP_APP_DIR = findDesktopAppDir();
-const RUNTIME_DIR = path.join(DESKTOP_APP_DIR, 'dist-electron/runtime');
+const DIST_ELECTRON_DIR = resolveElectronDistDir({ packageDir: DESKTOP_APP_DIR });
+const RUNTIME_DIR = path.join(DIST_ELECTRON_DIR, 'runtime');
 
 // Platform-specific Node.js download URLs
 const PLATFORM_CONFIGS = {

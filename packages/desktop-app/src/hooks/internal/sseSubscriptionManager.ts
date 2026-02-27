@@ -796,6 +796,7 @@ class SSESubscriptionManager {
       toolMeta?: Record<string, unknown>;
       toolName: string | null;
       toolAction?: string;
+      hasFinalMessage: boolean;
       executionId: string | null;
     } => {
       const toolData = payload?.data ?? null;
@@ -833,6 +834,13 @@ class SSESubscriptionManager {
         (toolMetaCandidate && typeof toolMetaCandidate === 'object'
           ? (toolMetaCandidate as { action?: string }).action
           : undefined);
+      const hasFinalMessage =
+        (toolArgsCandidate && typeof toolArgsCandidate === 'object'
+          ? typeof (toolArgsCandidate as { finalMessage?: unknown }).finalMessage === 'string'
+          : false) ||
+        (toolData && typeof toolData === 'object'
+          ? typeof (toolData as { finalMessage?: unknown }).finalMessage === 'string'
+          : false);
       const executionIdRaw =
         toolData && typeof toolData === 'object'
           ? ((toolData as { id?: string; executionId?: string; toolExecutionId?: string }).id ??
@@ -852,6 +860,7 @@ class SSESubscriptionManager {
         toolMeta: toolMetaCandidate,
         toolName,
         toolAction,
+        hasFinalMessage,
         executionId,
       };
     };
@@ -939,9 +948,21 @@ class SSESubscriptionManager {
     if (eventType === 'tool_complete' || eventType === 'tool_error') {
       if (session) {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-        const { executionId } = resolveToolData(toolPayload);
+        const { executionId, toolName, toolAction, hasFinalMessage } = resolveToolData(toolPayload);
+        const isRespondToUser =
+          toolName === 'p1_system' && (toolAction === 'respond_to_user' || hasFinalMessage);
         this.markToolExecutionEnd(sessionId, executionId);
-        this.syncToolExecutionState(session, sessionId);
+        if (eventType === 'tool_complete' && isRespondToUser) {
+          // Treat respond_to_user completion as turn completion immediately so
+          // the UI does not keep showing the session as active while the worker
+          // process remains alive for warm reuse/follow-ups.
+          session.status = 'stopped';
+          session.messageStreamActive = false;
+          session.recentStopAt = undefined;
+          this.clearToolExecutionState(sessionId);
+        } else {
+          this.syncToolExecutionState(session, sessionId);
+        }
         session.lastActivity = Date.now();
         this.notifyListeners(true);
       }

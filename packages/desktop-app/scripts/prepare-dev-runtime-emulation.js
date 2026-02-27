@@ -140,6 +140,27 @@ function ensureRuntimeSourceReady() {
       `Electron dist directory not found at ${DIST_ELECTRON_DIR}. Run pnpm --filter @aglit-ai/desktop-app run build:electron first.`
     );
   }
+
+  const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  const requiredPaths = [
+    path.join(DIST_ELECTRON_DIR, 'desktop-app', 'electron', 'main.js'),
+    path.join(DIST_ELECTRON_DIR, 'runtime', runtimeNodeName),
+  ];
+  const missing = requiredPaths.filter(requiredPath => !fs.existsSync(requiredPath));
+  if (missing.length > 0) {
+    throw new Error(
+      `Electron dist is incomplete (missing required runtime markers):\n${missing.join('\n')}\nRun pnpm --filter @aglit-ai/desktop-app run build:electron first.`
+    );
+  }
+}
+
+function hasRuntimeMarkers(runtimeRoot) {
+  const runtimeNodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+  return (
+    fs.existsSync(path.join(runtimeRoot, 'dist-electron')) &&
+    fs.existsSync(path.join(runtimeRoot, 'node_modules')) &&
+    fs.existsSync(path.join(runtimeRoot, 'dist-electron', 'runtime', runtimeNodeName))
+  );
 }
 
 function shouldCopyPackageEntry(packageRoot, entryPath) {
@@ -361,7 +382,8 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     !force &&
     fs.existsSync(runtimeRoot) &&
     fs.existsSync(runtimeResourcesRoot) &&
-    fs.existsSync(markerPath)
+    fs.existsSync(markerPath) &&
+    hasRuntimeMarkers(runtimeRoot)
   ) {
     const existingFingerprint = fs.readFileSync(markerPath, 'utf8');
     if (existingFingerprint === fingerprint) {

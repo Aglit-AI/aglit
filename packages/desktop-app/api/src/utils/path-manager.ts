@@ -758,6 +758,15 @@ export class PathManager {
             process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
           return path.join(localAppData, 'Aglit AI (Dev)', 'runtime-emulation');
         }
+
+        // Keep dev runtime emulation aligned with prepare-dev-runtime-emulation.js.
+        // Falling back to /tmp here can miss the valid project-local cache and
+        // cause false "missing runtime markers" crashes after stale overrides.
+        const workspaceRoot = this.findWorkspaceRoot();
+        if (workspaceRoot) {
+          return path.join(workspaceRoot, 'packages', 'desktop-app', '.cache', 'runtime-emulation');
+        }
+
         return path.join(os.tmpdir(), 'aglit-ai-dev-runtime-emulation');
       };
 
