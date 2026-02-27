@@ -54,6 +54,20 @@ const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefine
   return `${prefix}/latest.${extension}${suffix}`;
 };
 
+const appendThumbnailVersion = (
+  path: string | null,
+  version: string | number | null | undefined
+): string | null => {
+  if (!path) {
+    return null;
+  }
+  if (version === null || version === undefined || version === '') {
+    return path;
+  }
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}_thumb_v=${encodeURIComponent(String(version))}`;
+};
+
 function formatRelativeTime(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
@@ -137,6 +151,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
 
   const completedSessionsCount =
     item.usageStats?.completedSessions ?? Math.max(totalSessionsCount - activeSessionCount, 0);
+  const activeThumbnailVersion = useMemo(() => Date.now(), [sessions]);
 
   const loadSessionHistory = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -432,9 +447,15 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                   <div className="space-y-3">
                     {folderSessions.map(session => {
                       const hasRecording = Boolean(session.recordingPath);
-                      const resolvedThumbnail = session.thumbnailPath
+                      const resolvedThumbnailBase = session.thumbnailPath
                         ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
                         : null;
+                      const resolvedThumbnail = appendThumbnailVersion(
+                        resolvedThumbnailBase,
+                        session.status === 'active'
+                          ? activeThumbnailVersion
+                          : (session.endTime ?? null)
+                      );
 
                       return (
                         <article
@@ -460,6 +481,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
                               <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
                                 <SecureImage
                                   src={resolvedThumbnail}
+                                  assetId={resolvedThumbnail ?? undefined}
                                   alt="Session preview"
                                   className="h-full w-full object-cover"
                                 />

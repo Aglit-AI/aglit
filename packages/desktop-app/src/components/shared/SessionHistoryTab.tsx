@@ -11,8 +11,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { p1_profileTools } from '../../generated/tool-client';
 import { typedApi } from '../../api/desktop-api';
+import { p1_profileTools } from '../../generated/tool-client';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../utils/sessionAssetUtils';
 import { DetailSectionCard } from '../DetailSectionCard';
 import { Dialog } from '../Dialog';
@@ -72,6 +72,20 @@ const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefine
   }
   const [, prefix, extension, suffix = ''] = match;
   return `${prefix}/latest.${extension}${suffix}`;
+};
+
+const appendThumbnailVersion = (
+  path: string | null,
+  version: string | number | null | undefined
+): string | null => {
+  if (!path) {
+    return null;
+  }
+  if (version === null || version === undefined || version === '') {
+    return path;
+  }
+  const separator = path.includes('?') ? '&' : '?';
+  return `${path}${separator}_thumb_v=${encodeURIComponent(String(version))}`;
 };
 
 /**
@@ -241,6 +255,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
 
   const completedSessionsCount =
     usageStats?.completedSessions ?? Math.max(totalSessionsCount - activeSessionCount, 0);
+  const activeThumbnailVersion = useMemo(() => Date.now(), [sessions]);
 
   const loadSessionHistory = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -271,7 +286,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               );
               if (browserResult.success && browserResult.data) {
                 response = {
-                  sessions: ((browserResult.data as unknown) as { sessions: any[] }).sessions,
+                  sessions: (browserResult.data as unknown as { sessions: any[] }).sessions,
                 };
               }
               break;
@@ -291,7 +306,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               );
               if (terminalResult.success && terminalResult.data) {
                 response = {
-                  sessions: ((terminalResult.data as unknown) as { sessions: any[] }).sessions,
+                  sessions: (terminalResult.data as unknown as { sessions: any[] }).sessions,
                 };
               }
               break;
@@ -606,9 +621,15 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                   <div className="space-y-3">
                     {folderSessions.map(session => {
                       const hasRecording = Boolean(session.recordingPath);
-                      const resolvedThumbnail = session.thumbnailPath
+                      const resolvedThumbnailBase = session.thumbnailPath
                         ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
                         : null;
+                      const resolvedThumbnail = appendThumbnailVersion(
+                        resolvedThumbnailBase,
+                        session.status === 'active'
+                          ? activeThumbnailVersion
+                          : (session.endTime ?? null)
+                      );
 
                       return (
                         <article
@@ -634,6 +655,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                               <div className="relative h-16 w-24 flex-shrink-0 overflow-hidden rounded-lg border border-neutral-200/60 bg-neutral-100 dark:border-slate-700/60 dark:bg-slate-800">
                                 <SecureImage
                                   src={resolvedThumbnail}
+                                  assetId={resolvedThumbnail ?? undefined}
                                   alt="Session preview"
                                   className="h-full w-full object-cover"
                                 />
