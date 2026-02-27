@@ -125,6 +125,15 @@ const AUTH_ERROR_TOKENS = [
   '403',
 ];
 const TERMINAL_CAPACITY_TOKENS = ['terminal quota', 'terminalquotaerror', 'terminal capacity'];
+const TRANSIENT_CAPACITY_TOKENS = [
+  'exhausted your capacity',
+  'capacity on this model',
+  'quota will reset after',
+  'limit will reset after',
+  'retryablequotaerror',
+  'retryable quota',
+  'capacity throttling',
+];
 const QUOTA_ERROR_PHRASE = "you've used up your limits";
 const HARD_QUOTA_TOKENS = [
   // "Hard" quota: user action required (upgrade / swap account / wait for reset).
@@ -221,6 +230,17 @@ export const isTerminalCapacityMessage = (value: string): boolean => {
     return false;
   }
   return TERMINAL_CAPACITY_TOKENS.some(token => normalized.includes(token));
+};
+
+export const isTransientCapacityMessage = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return false;
+  }
+  if (isTerminalCapacityMessage(value)) {
+    return true;
+  }
+  return TRANSIENT_CAPACITY_TOKENS.some(token => normalized.includes(token));
 };
 
 type ExecutionApprovalStatus = NonNullable<ToolExecutionRecord['approvalStatus']>;
@@ -6047,9 +6067,9 @@ export function useChatDialogController({
           (typeof messageTextRaw === 'string' && isQuotaErrorMessage(messageTextRaw)) ||
           (typeof detailText === 'string' && isQuotaErrorMessage(detailText));
         const isQuotaExceeded = event.type === 'provider_quota_exceeded' || hasQuotaHint;
-        const isTerminalCapacity =
-          (typeof messageTextRaw === 'string' && isTerminalCapacityMessage(messageTextRaw)) ||
-          (typeof detailText === 'string' && isTerminalCapacityMessage(detailText));
+        const isTransientCapacity =
+          (typeof messageTextRaw === 'string' && isTransientCapacityMessage(messageTextRaw)) ||
+          (typeof detailText === 'string' && isTransientCapacityMessage(detailText));
         const rawMessage =
           typeof messageTextRaw === 'string' && messageTextRaw.trim().length > 0
             ? messageTextRaw.trim()
@@ -6059,7 +6079,7 @@ export function useChatDialogController({
         // Distinguish "hard quota" (upgrade/swap) from transient capacity/rate-limit issues.
         // Some providers send provider_quota_exceeded for both, so we key off message content.
         const shouldTreatQuotaAsCapacity =
-          isTerminalCapacity ||
+          isTransientCapacity ||
           (!isHardQuotaMessage(quotaTextForHeuristics) &&
             (quotaTextLower.includes('rate limit') ||
               quotaTextLower.includes('too many requests') ||

@@ -60,12 +60,15 @@ import * as crypto from 'crypto';
 import { container } from 'tsyringe';
 
 import { createPrewarmSession, getKnownAwaitingSessions } from './prewarm-session-service';
-import { invokeSession } from './chat-orchestrator-service';
+import { getActiveProviderInvocations, invokeSession } from './chat-orchestrator-service';
 import { waitForPrewarmAwaitingMessage } from './prewarm-awaiting-message';
 
 const randomUUIDMock = crypto.randomUUID as jest.MockedFunction<typeof crypto.randomUUID>;
 const resolveMock = (container as unknown as { resolve: jest.Mock }).resolve;
 const invokeSessionMock = invokeSession as jest.MockedFunction<typeof invokeSession>;
+const getActiveProviderInvocationsMock = getActiveProviderInvocations as jest.MockedFunction<
+  typeof getActiveProviderInvocations
+>;
 const waitForAwaitingMock = waitForPrewarmAwaitingMessage as jest.MockedFunction<
   typeof waitForPrewarmAwaitingMessage
 >;
@@ -216,6 +219,8 @@ describe('createPrewarmSession safeguards', () => {
     randomUUIDMock.mockReset();
     resolveMock.mockReset();
     invokeSessionMock.mockReset();
+    getActiveProviderInvocationsMock.mockReset();
+    getActiveProviderInvocationsMock.mockReturnValue([]);
     waitForAwaitingMock.mockReset();
     const state = (globalThis as Record<string, any>)[PREWARM_GLOBAL_KEY];
     if (state) {
@@ -368,6 +373,39 @@ describe('createPrewarmSession safeguards', () => {
     expect(secondSuccessAfterFailure).toBe('00000000-0000-4000-8000-000000000024');
     expect(harness.agentManagementService.getAgent).toHaveBeenCalledTimes(4);
     expect(invokeSessionMock).toHaveBeenCalledTimes(4);
+
+    await fs.rm(harness.root, { recursive: true, force: true });
+  });
+
+  it('defers refill when same provider has active user traffic even with empty pool', async () => {
+    const harness = await buildHarness();
+    const { ensurePrewarmPoolForAgent } = await import('./prewarm-session-service');
+
+    getActiveProviderInvocationsMock.mockReturnValue([
+      {
+        sessionId: 'active-user-session',
+        streamId: 'active-user-stream',
+        agentId: AGENT_ID,
+        provider: 'claude',
+        status: 'active',
+        prewarm: false,
+      } as any,
+    ]);
+
+    randomUUIDMock.mockReturnValueOnce('00000000-0000-4000-8000-000000000031');
+    invokeSessionMock.mockResolvedValue(true);
+    waitForAwaitingMock.mockResolvedValue({ status: 'ready' } as any);
+
+    await ensurePrewarmPoolForAgent({
+      agentManagementService: harness.agentManagementService as any,
+      storageManager: harness.storageManager as any,
+      agentId: AGENT_ID,
+      minCount: 1,
+      providerOverride: 'claude',
+    });
+
+    expect(harness.agentManagementService.getAgent).not.toHaveBeenCalled();
+    expect(invokeSessionMock).not.toHaveBeenCalled();
 
     await fs.rm(harness.root, { recursive: true, force: true });
   });

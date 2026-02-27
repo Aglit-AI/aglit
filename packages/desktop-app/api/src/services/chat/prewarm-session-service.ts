@@ -814,6 +814,11 @@ export async function createPrewarmSession(options: {
   providerOverride?: Provider | null;
   modelOverride?: string | null;
 }): Promise<string | null> {
+  if (isChatPrewarmDisabled()) {
+    logPrewarmDebug(`createPrewarmSession skipped for ${options.agentId}: disabled via env`);
+    return null;
+  }
+
   const inflightKey = options.agentId;
   if (PREWARM_INFLIGHT.has(inflightKey)) {
     console.log(`[Prewarm] Skipping ${options.agentId} - prewarm already in flight`);
@@ -927,6 +932,21 @@ const PREWARM_REPLENISH_DELAY_MS = Math.max(
   Number.parseInt(process.env.AGLIT_PREWARM_REPLENISH_DELAY_MS ?? '2000', 10) || 2_000
 );
 
+export const isChatPrewarmDisabled = (): boolean => {
+  const raw = String(process.env.AGLIT_DISABLE_CHAT_PREWARM || '')
+    .trim()
+    .toLowerCase();
+  if (raw === '0' || raw === 'false') {
+    return false;
+  }
+  if (raw === '1' || raw === 'true') {
+    return true;
+  }
+  // Temporary default: keep chat prewarm disabled to avoid provider contention
+  // while we validate session lifecycle and quota/error handling behavior.
+  return true;
+};
+
 export async function ensurePrewarmPoolForAgent(options: {
   agentManagementService: AgentManagementService;
   storageManager: FileStorageManager;
@@ -938,6 +958,11 @@ export async function ensurePrewarmPoolForAgent(options: {
 }): Promise<void> {
   const { agentManagementService, storageManager, agentId } = options;
   const urgent = options.urgent === true;
+
+  if (isChatPrewarmDisabled()) {
+    logPrewarmDebug(`ensurePrewarmPoolForAgent skipped for ${agentId}: disabled via env`);
+    return;
+  }
 
   // Prevent concurrent calls for the same agent
   if (ENSURE_POOL_INFLIGHT.has(agentId)) {
@@ -973,14 +998,15 @@ export async function ensurePrewarmPoolForAgent(options: {
 
     const expectedSettings = await resolveExpectedProviderSettings(agentId);
     const expectedProvider = options.providerOverride ?? expectedSettings.provider ?? null;
-    if (!urgent && expectedProvider && awaitingCount > 0 && isProviderBusy(expectedProvider)) {
+    if (expectedProvider && isProviderBusy(expectedProvider)) {
       logPrewarmDebug(
         `ensurePrewarmPoolForAgent provider busy globally for ${agentId}: ${expectedProvider}`
       );
       console.warn(
         `⚠️ [Prewarm] Provider busy for ${agentId} (${expectedProvider}) - deferring refill (pool=${awaitingCount}/${minCount})`
       );
-      // Avoid competing with active user traffic on the same provider across all agents.
+      // Avoid competing with active user traffic on the same provider across all agents,
+      // even when the pool is empty (cold-start periods are where overlap is most likely).
       // We'll refill on the next trigger when the provider is less saturated.
       return;
     }
@@ -1011,6 +1037,11 @@ export async function prewarmAgentSessions(options: {
   storageManager: FileStorageManager;
   minCount?: number;
 }): Promise<void> {
+  if (isChatPrewarmDisabled()) {
+    logPrewarmDebug('prewarmAgentSessions skipped: disabled via env');
+    return;
+  }
+
   const { agentManagementService, storageManager } = options;
   const minCount = Math.min(
     MAX_PREWARM_POOL_SIZE,

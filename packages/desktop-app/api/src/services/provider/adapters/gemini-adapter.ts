@@ -54,9 +54,6 @@ type GeminiInvocationRuntime = {
   capacityRetryDetectedAt: number | null;
   capacityRetryLastSeenAt: number | null;
   capacityRetryCount: number;
-  capacityRetryTimer: ReturnType<typeof setTimeout> | null;
-  capacityAbortRequested: boolean;
-  capacityAbortReason: string | null;
 };
 
 export class GeminiAdapter implements ProviderAdapter {
@@ -83,7 +80,6 @@ export class GeminiAdapter implements ProviderAdapter {
   // Set high enough to avoid splitting mid-sentence during normal streaming pauses,
   // but low enough to flush before tool execution starts.
   private readonly THOUGHT_FLUSH_DELAY_MS = 2500;
-  private readonly CAPACITY_RETRY_SOFT_TIMEOUT_MS = 20_000;
 
   private ensureStreamState(sessionId: string) {
     let state = this.streamSessions.get(sessionId);
@@ -138,29 +134,16 @@ export class GeminiAdapter implements ProviderAdapter {
         capacityRetryDetectedAt: null,
         capacityRetryLastSeenAt: null,
         capacityRetryCount: 0,
-        capacityRetryTimer: null,
-        capacityAbortRequested: false,
-        capacityAbortReason: null,
       };
       context.runtimeState[key] = runtime;
     }
     return runtime;
   }
 
-  private clearCapacityRetryTimer(runtime: GeminiInvocationRuntime): void {
-    if (runtime.capacityRetryTimer) {
-      clearTimeout(runtime.capacityRetryTimer);
-      runtime.capacityRetryTimer = null;
-    }
-  }
-
   private resetCapacityRetryTracking(runtime: GeminiInvocationRuntime): void {
-    this.clearCapacityRetryTimer(runtime);
     runtime.capacityRetryDetectedAt = null;
     runtime.capacityRetryLastSeenAt = null;
     runtime.capacityRetryCount = 0;
-    runtime.capacityAbortRequested = false;
-    runtime.capacityAbortReason = null;
   }
 
   private isCapacityRetryMessage(text: string | null): boolean {
@@ -198,40 +181,8 @@ export class GeminiAdapter implements ProviderAdapter {
     runtime.capacityRetryLastSeenAt = now;
     runtime.capacityRetryCount += 1;
 
-    if (runtime.capacityAbortRequested) {
-      return;
-    }
-
-    if (!runtime.capacityRetryTimer) {
-      runtime.capacityRetryTimer = setTimeout(() => {
-        runtime.capacityRetryTimer = null;
-        if (runtime.capacityAbortRequested) {
-          return;
-        }
-
-        runtime.capacityAbortRequested = true;
-        runtime.capacityAbortReason = `Gemini capacity retries exceeded ${this.CAPACITY_RETRY_SOFT_TIMEOUT_MS}ms soft timeout.`;
-        console.warn(
-          `[GeminiAdapter] ${runtime.capacityAbortReason} Aborting invocation for session ${context.sessionId}.`
-        );
-        context.requestAbortDueToToolError('gemini-capacity-retry-timeout');
-      }, this.CAPACITY_RETRY_SOFT_TIMEOUT_MS);
-    }
-
-    const elapsedMs = now - runtime.capacityRetryDetectedAt;
-    if (elapsedMs >= this.CAPACITY_RETRY_SOFT_TIMEOUT_MS) {
-      this.clearCapacityRetryTimer(runtime);
-      runtime.capacityAbortRequested = true;
-      runtime.capacityAbortReason = `Gemini capacity retries exceeded ${this.CAPACITY_RETRY_SOFT_TIMEOUT_MS}ms soft timeout.`;
-      console.warn(
-        `[GeminiAdapter] ${runtime.capacityAbortReason} Aborting invocation for session ${context.sessionId}.`
-      );
-      context.requestAbortDueToToolError('gemini-capacity-retry-timeout');
-      return;
-    }
-
     verboseLog(
-      `[GeminiAdapter] Capacity retry detected (${runtime.capacityRetryCount}, elapsed=${elapsedMs}ms): ${this.truncateForDisplay(message, 200)}`
+      `[GeminiAdapter] Capacity retry detected (${runtime.capacityRetryCount}): ${this.truncateForDisplay(message, 200)}`
     );
   }
 
@@ -1901,13 +1852,11 @@ export class GeminiAdapter implements ProviderAdapter {
     this.cancelThoughtFlush(context.sessionId);
     this.finalizeStreamState(context.sessionId, context, { clear: true });
     const runtime = this.getRuntime(context);
-    this.clearCapacityRetryTimer(runtime);
     const assistantOutput = context.getAssistantOutput()?.trim();
     let assistantResponse: string | undefined;
 
     // Don't show error messages if the process was killed (user stopped the session)
-    const abortedForCapacityRetry = runtime.capacityAbortRequested;
-    const wasKilled = context.exitSignal != null && !abortedForCapacityRetry;
+    const wasKilled = context.exitSignal != null;
 
     let providerEvent: ProviderEventPayload | undefined;
 
@@ -1972,41 +1921,7 @@ export class GeminiAdapter implements ProviderAdapter {
         providerEvent = {
           type: 'provider_quota_exceeded',
           message: guidance,
-          details: {
-            ...(detail ? { detail } : {}),
-            ...(abortedForCapacityRetry
-              ? {
-                  code: 'CAPACITY_RETRY_SOFT_TIMEOUT',
-                  softTimeoutMs: this.CAPACITY_RETRY_SOFT_TIMEOUT_MS,
-                  retryCount: runtime.capacityRetryCount,
-                  retryWindowMs:
-                    runtime.capacityRetryDetectedAt != null &&
-                    runtime.capacityRetryLastSeenAt != null
-                      ? Math.max(
-                          0,
-                          runtime.capacityRetryLastSeenAt - runtime.capacityRetryDetectedAt
-                        )
-                      : undefined,
-                }
-              : {}),
-          },
-        };
-      } else if (!providerEvent && abortedForCapacityRetry) {
-        const guidance =
-          `Gemini hit sustained capacity throttling and stopped after ${Math.round(
-            this.CAPACITY_RETRY_SOFT_TIMEOUT_MS / 1000
-          )}s. ` + `Try another model/provider, then retry.`;
-        assistantResponse = guidance;
-        providerEvent = {
-          type: 'provider_quota_exceeded',
-          message: guidance,
-          details: {
-            ...(detail ? { detail } : {}),
-            code: 'CAPACITY_RETRY_SOFT_TIMEOUT',
-            softTimeoutMs: this.CAPACITY_RETRY_SOFT_TIMEOUT_MS,
-            retryCount: runtime.capacityRetryCount,
-            ...(runtime.capacityAbortReason ? { reason: runtime.capacityAbortReason } : {}),
-          },
+          details: detail ? { detail } : undefined,
         };
       } else if (!providerEvent && shouldSuppressLimitNotice) {
         // Suppress non-terminal quota/rate-limit errors from surfacing in chat.

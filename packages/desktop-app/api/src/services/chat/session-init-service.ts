@@ -15,6 +15,7 @@ import {
   clearKnownAwaiting,
   ensurePrewarmPoolForAgent,
   getKnownAwaitingSessions,
+  isChatPrewarmDisabled,
 } from './prewarm-session-service';
 import { PendingUserMessageService } from './pending-user-message-service';
 import {
@@ -198,7 +199,7 @@ export async function initializeAgentSession(
       providerSource?: 'session' | 'agent' | 'system';
       agentVersion?: number | null;
     } | null = null;
-    if (!sessionContext) {
+    if (!sessionContext && !isChatPrewarmDisabled()) {
       const findPrewarmedSession = async (): Promise<{
         id: string | null;
         config: typeof prewarmedConfig | null;
@@ -626,6 +627,7 @@ export async function initializeAgentSession(
 
     if (
       !sessionContext &&
+      !isChatPrewarmDisabled() &&
       resolvedAgentConfig?.disabled !== true &&
       (resolvedAgentConfig?.prewarmOnStartup === true || agentId === ROOT_AGENT_ID)
     ) {

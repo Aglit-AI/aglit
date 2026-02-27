@@ -18,6 +18,7 @@ jest.mock('./prewarm-session-service', () => ({
   ensurePrewarmPoolForAgent: jest.fn().mockResolvedValue(undefined),
   getKnownAwaitingSessions: jest.fn(() => []),
   clearKnownAwaiting: jest.fn(),
+  isChatPrewarmDisabled: jest.fn(() => false),
 }));
 const prewarmSessionService =
   require('./prewarm-session-service') as typeof import('./prewarm-session-service');
