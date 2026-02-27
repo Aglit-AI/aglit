@@ -24,7 +24,6 @@ import {
   writeAgentMemories,
 } from './agent-memory-storage';
 import { readSuggestedPhrases, writeSuggestedPhrases } from './agent-suggested-phrases-storage';
-import { AgentScenarioService } from './agent-scenario-service';
 import { SystemSettingsService } from '../system-settings-service';
 import { EvaluationStorageService } from './evaluation-storage-service';
 import { buildIntroPhraseFromMemory } from './memory-intro-phrase';
@@ -169,7 +168,6 @@ export class AgentLearningService {
     @inject(delay(() => ChatHistoryService)) private chatHistoryService: ChatHistoryService,
     @inject(delay(() => ToolsProviderService)) private toolsProvider: ToolsProviderService,
     @inject('StorageManager') private storageManager: FileStorageManager,
-    @inject(delay(() => AgentScenarioService)) private scenarioService?: AgentScenarioService,
     @inject(delay(() => EvaluationStorageService))
     private evaluationService?: EvaluationStorageService,
     @inject(delay(() => SystemSettingsService))

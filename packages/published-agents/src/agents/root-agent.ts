@@ -549,72 +549,7 @@ export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   ...OSWORLD_BENCHMARK_PROMPTS,
 ];
 
-export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [
-  {
-    id: 'lucas-intro-showcase',
-    name: 'Introduction',
-    description:
-      'Learn how Lucas can control your computer by controlling apps, terminal, and your browser.',
-    toolId: 'custom_scenario_lucas_intro_showcase',
-    variables: {
-      INTRO_LINE:
-        "Hey there, I'm Lucas. Let me show you how I can automate shell work, browse news, and shape data.",
-      NEWS_URL: 'https://news.yahoo.com',
-      CHECKERBOARD_SIZE: '8',
-    },
-  },
-  {
-    id: 'lucas-pr-takeover',
-    name: 'PR Takeover (Marketing Skit)',
-    description:
-      'Lucas appears in voice overlay, critiques bad engineering habits, takes over a PR, refactors a giant file, adds tests, and records the full demo clip.',
-    toolId: 'custom_scenario_lucas_pr_takeover',
-    variables: {
-      INTRO_CRITIQUE:
-        "This is the problem with engineering teams right now. People vibe code without tests, pile logic into giant files, and sometimes an agent can nuke the whole repo. That's release-day chaos.",
-      USER_CUTOFF_LINE: 'Shut up Lucas, just finish this PR for me.',
-      TAKEOVER_LINE:
-        "Copy that. I'm taking over, shrinking the giant file, adding test coverage, and shipping this PR cleanly.",
-      CODEX_LINE:
-        'For this kind of large refactor, I use Codex to keep changes structured, readable, and test-safe.',
-      DEMO_ROOT: '/tmp/lucas-pr-takeover-demo',
-      RECORD_DISPLAY: '1',
-      OVERLAY_MODE: 'voice',
-      ENABLE_VOICE_LOOP: 'false',
-      SPEAK_WITH_PLAYBACK: 'true',
-      CAPTURE_SPEAKER_AUDIO: 'true',
-      CAPTURE_MICROPHONE_AUDIO: 'false',
-      TIMELINE_SPEED: '1',
-      TIMELINE_OFFSET_MS: '0',
-      TIMELINE_LOG_DIR: '/tmp',
-    },
-  },
-  {
-    id: 'blockchain-walkthrough',
-    name: 'Blockchain Explorer Demo',
-    description:
-      'Walkthrough that opens a blockchain explorer, stages transactions in a Google Sheet, and highlights a removed row for reconciliation.',
-    toolId: 'custom_scenario_blockchain_walkthrough',
-    variables: {
-      INTRO_PHRASE: 'Hey Leo, sorry for the delay. I wanted to show how we track wallet activity.',
-      EXPLORER_URL: 'https://www.blockchain.com/explorer',
-      ADDRESS: '0x8ba1f109551bd432803012645ac136ddd64dba72',
-      SHEET_URL:
-        'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0',
-    },
-  },
-  {
-    id: 'avatar-motion-showcase',
-    name: 'Avatar Motion Showcase',
-    description:
-      'Smoke test DiP motion on speak (motion_engine=dip with dip_action/dip_emotion) using happy wave, dance, and jump.',
-    toolId: 'custom_scenario_avatar_motion_showcase',
-    variables: {
-      PAUSE_MS: '900',
-      INCLUDE_JUMP_EXAMPLE: 'true',
-    },
-  },
-];
+export const ROOT_AGENT_SCENARIOS: AgentScenario[] = [];
 
 const resolveProfile = <T extends { id: string }>(defs: readonly T[], id: string): T => {
   const found = defs.find(def => def.id === id);

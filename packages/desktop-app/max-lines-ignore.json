@@ -155,7 +155,6 @@
   "src/stores/voiceSessionStore.ts",
   "src/utils/ipc.ts",
   "src/utils/sessionConversationStore.ts",
-  "api/src/services/agent/scenario-defaults/custom_scenario_lucas_pr_takeover/main.ts",
   "api/src/services/core/screen-capture-kit-worker.ts",
   "api/src/services/remote/push-notification-service.ts",
   "api/src/services/skills/global-skills-service.ts",

@@ -8,7 +8,6 @@ import {
   AgentAsset,
   AgentConfig,
   AgentExamplePhrase,
-  AgentScenario,
   AgentToolContext,
   AgentVersion,
   AgentVersionDelta,
@@ -54,7 +53,7 @@ import { ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { AgentLearningService } from './agent-learning-service';
-import { AgentScenarioService } from './agent-scenario-service';
+import { LegacyScenarioTaskMigrationService } from './legacy-scenario-task-migration-service';
 import { PausedToolService, PendingApprovalEntry } from './paused-tool-service';
 
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
@@ -558,6 +557,7 @@ export class AgentManagementService {
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
   >();
+  private legacyScenarioTasksMigrated = false;
   // Cache to track sessions that have been initialized this process - avoids redundant file I/O
   private initializedSessions: Set<string> = new Set();
   private userInformationService?: UserInformationService;
@@ -574,8 +574,8 @@ export class AgentManagementService {
     @inject(delay(() => SessionManager)) private sessionManager?: SessionManager,
     @inject(delay(() => SystemSettingsService))
     private systemSettingsService?: SystemSettingsService,
-    @inject(delay(() => AgentScenarioService))
-    private agentScenarioService?: AgentScenarioService,
+    @inject(delay(() => LegacyScenarioTaskMigrationService))
+    private legacyScenarioTaskMigrationService?: LegacyScenarioTaskMigrationService,
     @inject(delay(() => AgentLearningService))
     private agentLearningService?: AgentLearningService
   ) {
@@ -1013,8 +1013,38 @@ export class AgentManagementService {
     return undefined;
   }
 
+  private async migrateLegacyScenarioTasksIfNeeded(): Promise<void> {
+    if (this.legacyScenarioTasksMigrated) {
+      return;
+    }
+
+    if (!this.legacyScenarioTaskMigrationService) {
+      this.legacyScenarioTasksMigrated = true;
+      return;
+    }
+
+    try {
+      const result =
+        await this.legacyScenarioTaskMigrationService.migrateLegacyYahooScenarioTaskToLambda();
+      if (result.updated > 0) {
+        console.log(
+          `🧹 [AgentManagement] Migrated ${result.updated} legacy Yahoo scenario task(s) to lambda tasks`
+        );
+      }
+    } catch (error) {
+      console.warn(
+        '⚠️ [AgentManagement] Failed to migrate legacy scenario tasks:',
+        error instanceof Error ? error.message : error
+      );
+    } finally {
+      this.legacyScenarioTasksMigrated = true;
+    }
+  }
+
   private async loadAgentsFromDisk(): Promise<void> {
     try {
+      await this.migrateLegacyScenarioTasksIfNeeded();
+
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
 
       verboseLog(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
@@ -1034,9 +1064,8 @@ export class AgentManagementService {
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
-        const legacyScenarios = (agentWithContext as any).scenarios as AgentScenario[] | undefined;
-        if (this.agentScenarioService && legacyScenarios) {
-          await this.agentScenarioService.migrateFromAgent(agentWithContext.id, legacyScenarios);
+        const legacyScenarios = (agentWithContext as any).scenarios as any[] | undefined;
+        if (Array.isArray(legacyScenarios)) {
           delete (agentWithContext as any).scenarios;
         }
         // Load ALL persisted agents including system agents with overrides
@@ -1157,28 +1186,29 @@ export class AgentManagementService {
     if (!defaultRootAgent) {
       return;
     }
-    const defaultRootAgentWithoutScenarios = {
-      ...(defaultRootAgent as any),
-      scenarios: [],
-    } as AgentConfig;
+    const { scenarios: _ignoredScenarios, ...rootAgentWithoutScenarios } =
+      defaultRootAgent as AgentConfig & {
+        scenarios?: unknown;
+      };
+    const defaultRootAgentSanitized = rootAgentWithoutScenarios as AgentConfig;
 
     const storedRootAgent = this.userCreatedAgents.get(ROOT_AGENT_ID);
 
     // If missing locally, seed from packaged defaults
     if (!storedRootAgent) {
-      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgentWithoutScenarios);
+      this.userCreatedAgents.set(ROOT_AGENT_ID, defaultRootAgentSanitized);
       await this.saveAgentsToDisk();
       console.log('🪄 [AgentManagement] Seeded packaged root-agent (was missing locally)');
       return;
     }
 
     const storedVersion = storedRootAgent.version ?? 1;
-    const packagedVersion = defaultRootAgentWithoutScenarios.version ?? 1;
+    const packagedVersion = defaultRootAgentSanitized.version ?? 1;
     const storedPrompt =
       typeof storedRootAgent.systemPrompt === 'string' ? storedRootAgent.systemPrompt.trim() : '';
     const packagedPrompt =
-      typeof defaultRootAgentWithoutScenarios.systemPrompt === 'string'
-        ? defaultRootAgentWithoutScenarios.systemPrompt.trim()
+      typeof defaultRootAgentSanitized.systemPrompt === 'string'
+        ? defaultRootAgentSanitized.systemPrompt.trim()
         : '';
     const hasPromptDrift = storedPrompt !== packagedPrompt;
 
@@ -1195,7 +1225,7 @@ export class AgentManagementService {
 
       // Merge providerSettings: preserve user customizations, but use packaged defaults for specific fields
       const storedProviderSettings = storedRootAgent.providerSettings || {};
-      const defaultProviderSettings = defaultRootAgentWithoutScenarios.providerSettings || {};
+      const defaultProviderSettings = defaultRootAgentSanitized.providerSettings || {};
 
       // Start with stored user settings, then override with packaged-only fields
       const mergedProviderSettings: Record<string, unknown> = { ...storedProviderSettings };
@@ -1213,7 +1243,7 @@ export class AgentManagementService {
 
       // Merge: use new defaults but preserve user overrides
       const mergedAgent: AgentConfig = {
-        ...defaultRootAgentWithoutScenarios,
+        ...defaultRootAgentSanitized,
         ...Object.fromEntries(Object.entries(preservedFields).filter(([_, v]) => v !== undefined)),
         providerSettings:
           Object.keys(mergedProviderSettings).length > 0 ? mergedProviderSettings : undefined,
@@ -1244,19 +1274,9 @@ export class AgentManagementService {
           normalized.toolIdToAgentSpecificToolContext = {};
         }
         normalized.assets = this.normalizeAgentAssets(agent.assets);
-        const scenarioList = (normalized as any).scenarios as AgentScenario[] | undefined;
-        if (this.agentScenarioService && scenarioList) {
-          // Persist scenarios separately to keep agent config static
-          try {
-            await this.agentScenarioService.migrateFromAgent(normalized.id, scenarioList);
-            delete (normalized as any).scenarios;
-          } catch (error) {
-            console.warn(
-              '[AgentManagement] Failed to persist scenarios separately for',
-              normalized.id,
-              error
-            );
-          }
+        const scenarioList = (normalized as any).scenarios as any[] | undefined;
+        if (Array.isArray(scenarioList)) {
+          delete (normalized as any).scenarios;
         }
         agentsArray.push(normalized);
       }
@@ -1658,12 +1678,7 @@ export class AgentManagementService {
     const hydratedAgents = await Promise.all(
       normalizedAgents.map(agent => this.hydrateRootAgentTools(agent))
     );
-
-    const withScenarios = await Promise.all(
-      hydratedAgents.map(agent => this.mergeAgentScenarios(agent))
-    );
-
-    return withScenarios;
+    return hydratedAgents;
   }
 
   // Get agent data (includes hidden agents)
@@ -1688,8 +1703,7 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
-      const withScenarios = await this.mergeAgentScenarios(hydrated);
-      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(hydrated);
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
       return result;
     }
@@ -1707,8 +1721,7 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agentWithContext)
       );
-      const withScenarios = await this.mergeAgentScenarios(hydrated);
-      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(hydrated);
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
       return result;
     }
@@ -1726,8 +1739,7 @@ export class AgentManagementService {
       const hydrated = await this.applyReasonRequirementToSystemPrompt(
         await this.hydrateRootAgentTools(agent)
       );
-      const withScenarios = await this.mergeAgentScenarios(hydrated);
-      const result = this.ensureAlwaysEnabledTools(withScenarios);
+      const result = this.ensureAlwaysEnabledTools(hydrated);
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
       return result;
     }
@@ -1809,8 +1821,7 @@ export class AgentManagementService {
         toolIdToAgentSpecificToolContext: agentVersion.toolIdToAgentSpecificToolContext || {},
       };
       const hydrated = await this.hydrateRootAgentTools(agent);
-      const withScenarios = await this.mergeAgentScenarios(hydrated);
-      return this.ensureAlwaysEnabledTools(withScenarios);
+      return this.ensureAlwaysEnabledTools(hydrated);
     }
 
     // Fallback to latest version if specific version not found
@@ -2326,7 +2337,6 @@ export class AgentManagementService {
       'toolIdToAgentSpecificToolContext',
       'facts',
       'shortcuts',
-      'scenarios',
     ];
 
     // Only root-agent has update restrictions - all other agents are fully modifiable
@@ -7323,112 +7333,6 @@ export class AgentManagementService {
     }
 
     return false;
-  }
-
-  private mergeScenarioLists(
-    baseline: AgentScenario[] | undefined | null,
-    overrides: AgentScenario[] | undefined | null
-  ): AgentScenario[] {
-    const normalizeList = (list: AgentScenario[] | null | undefined): AgentScenario[] => {
-      if (!Array.isArray(list)) {
-        return [];
-      }
-      const seen = new Set<string>();
-      const normalized: AgentScenario[] = [];
-      list.forEach(entry => {
-        if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) {
-          return;
-        }
-        const id = entry.id.trim();
-        if (seen.has(id)) {
-          return;
-        }
-        seen.add(id);
-        const name =
-          typeof entry.name === 'string' && entry.name.trim().length > 0 ? entry.name.trim() : id;
-        const description =
-          typeof entry.description === 'string' && entry.description.trim().length > 0
-            ? entry.description.trim()
-            : undefined;
-        const toolId =
-          typeof (entry as any).toolId === 'string' && (entry as any).toolId.trim().length > 0
-            ? (entry as any).toolId.trim()
-            : undefined;
-        const createChatMessage =
-          typeof (entry as any).createChatMessage === 'string' &&
-          (entry as any).createChatMessage.trim().length > 0
-            ? (entry as any).createChatMessage.trim()
-            : undefined;
-        const taskId =
-          typeof (entry as any).taskId === 'string' && (entry as any).taskId.trim().length > 0
-            ? (entry as any).taskId.trim()
-            : undefined;
-        const variables =
-          (entry as any).variables &&
-          typeof (entry as any).variables === 'object' &&
-          !Array.isArray((entry as any).variables)
-            ? Object.fromEntries(
-                Object.entries((entry as any).variables as Record<string, unknown>).map(
-                  ([key, value]) => [key, typeof value === 'string' ? value : String(value)]
-                )
-              )
-            : undefined;
-        normalized.push({
-          id,
-          name,
-          ...(description ? { description } : {}),
-          ...(toolId ? { toolId } : {}),
-          ...(createChatMessage ? ({ createChatMessage } as any) : {}),
-          ...(taskId ? ({ taskId } as any) : {}),
-          ...(variables ? { variables } : {}),
-        });
-      });
-      return normalized;
-    };
-
-    const baselineList = normalizeList(baseline);
-    const overrideList = normalizeList(overrides);
-
-    if (overrideList.length === 0) {
-      return baselineList;
-    }
-
-    const mergedMap = new Map<string, AgentScenario>();
-    baselineList.forEach(s => mergedMap.set(s.id, s));
-    overrideList.forEach(s => {
-      const existing = mergedMap.get(s.id);
-      if (existing) {
-        const merged: AgentScenario = { ...existing, ...s };
-        mergedMap.set(s.id, merged);
-      } else {
-        mergedMap.set(s.id, s);
-      }
-    });
-    return Array.from(mergedMap.values());
-  }
-
-  private async mergeAgentScenarios(agent: AgentConfig): Promise<AgentConfig> {
-    if (!agent?.id) {
-      return agent;
-    }
-
-    let scenarioService = this.agentScenarioService;
-    if (!scenarioService) {
-      try {
-        scenarioService = container.resolve(AgentScenarioService);
-        this.agentScenarioService = scenarioService;
-      } catch (error) {
-        console.warn('[AgentManagement] Failed to resolve AgentScenarioService:', error);
-        return agent;
-      }
-    }
-
-    const persisted = await scenarioService.list(agent.id);
-    const mergedScenarios = this.mergeScenarioLists((agent as any).scenarios ?? [], persisted);
-    return {
-      ...(agent as any),
-      scenarios: mergedScenarios,
-    } as AgentConfig;
   }
 
   private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {
