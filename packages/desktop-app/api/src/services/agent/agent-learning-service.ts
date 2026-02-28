@@ -7,6 +7,7 @@ import {
   CallToolResult,
   GlobalMemoryOperation,
   isHiddenAgentId,
+  ProviderModelSettings,
   sanitizeBugReports,
   SessionBugReport,
 } from '@aglit-ai/types';
@@ -311,8 +312,29 @@ export class AgentLearningService {
         return;
       }
 
+      let sessionProviderSettings: ProviderModelSettings | null = null;
+      if (failure.sessionId) {
+        try {
+          const conversation = await this.chatHistoryService.getConversationById(
+            failure.sessionId,
+            failure.agentId
+          );
+          sessionProviderSettings = this.extractSessionProviderSettings(conversation);
+        } catch (error) {
+          console.warn(
+            `⚠️ [AgentLearning] Failed to resolve session provider settings for ${failure.sessionId}:`,
+            error
+          );
+        }
+      }
+
       const prompt = this.buildToolFailurePrompt(agentConfig, failure);
-      const learningResult = await this.requestLearningOutput(agentConfig, prompt, 'tool-fix');
+      const learningResult = await this.requestLearningOutput(
+        agentConfig,
+        prompt,
+        'tool-fix',
+        sessionProviderSettings
+      );
       const output = this.parseLearningJson<LearningOutput>(learningResult) ?? {};
 
       const toolUpdates = await this.applyToolLearningUpdates({
@@ -367,10 +389,12 @@ export class AgentLearningService {
       customToolsUsed,
     });
 
+    const sessionProviderSettings = this.extractSessionProviderSettings(conversation);
     const learningResult = await this.requestLearningOutput(
       agentConfig,
       prompt,
-      'session-learning'
+      'session-learning',
+      sessionProviderSettings
     );
     const output = this.parseLearningJson<LearningOutput>(learningResult) ?? {};
 
@@ -1350,7 +1374,8 @@ export class AgentLearningService {
   private async requestLearningOutput(
     agentConfig: AgentConfig,
     prompt: string,
-    taskLabel: string
+    taskLabel: string,
+    sessionProviderSettings?: ProviderModelSettings | null
   ): Promise<CallToolResult> {
     const sourceAgentId = agentConfig.id;
     if (!this.isEligibleForLearning(sourceAgentId, agentConfig)) {
@@ -1365,6 +1390,10 @@ export class AgentLearningService {
     }
 
     const ephemeralAgentId = `agent-learning-${taskLabel}-${sourceAgentId}-${Date.now()}`;
+    const learningProviderSettings = this.resolveLearningProviderSettings(
+      agentConfig.providerSettings,
+      sessionProviderSettings
+    );
     const hiddenAgent = this.agentService.registerEphemeralAgent(
       {
         id: ephemeralAgentId,
@@ -1372,7 +1401,7 @@ export class AgentLearningService {
         hidden: true,
         toolIds: [],
         systemPrompt: 'Respond only with JSON as instructed.',
-        providerSettings: agentConfig.providerSettings,
+        providerSettings: learningProviderSettings,
       },
       { ttlMs: 5 * 60 * 1000 }
     );
@@ -1419,6 +1448,66 @@ export class AgentLearningService {
     return {
       content: [{ type: 'text', text: mockText }],
       isError: false,
+    };
+  }
+
+  private extractSessionProviderSettings(conversation: any): ProviderModelSettings | null {
+    const providerSettings =
+      conversation &&
+      typeof conversation === 'object' &&
+      conversation.sessionContext &&
+      typeof conversation.sessionContext === 'object' &&
+      conversation.sessionContext.providerSettings &&
+      typeof conversation.sessionContext.providerSettings === 'object'
+        ? (conversation.sessionContext.providerSettings as ProviderModelSettings)
+        : null;
+
+    if (!providerSettings) {
+      return null;
+    }
+
+    const normalized: ProviderModelSettings = {};
+    const chatProvider =
+      typeof providerSettings.chatProvider === 'string' ? providerSettings.chatProvider.trim() : '';
+    const chatModel =
+      typeof providerSettings.chatModel === 'string' ? providerSettings.chatModel.trim() : '';
+    const visionProvider =
+      typeof providerSettings.visionProvider === 'string'
+        ? providerSettings.visionProvider.trim()
+        : '';
+    const visionModel =
+      typeof providerSettings.visionModel === 'string' ? providerSettings.visionModel.trim() : '';
+
+    if (chatProvider) {
+      normalized.chatProvider = chatProvider as ProviderModelSettings['chatProvider'];
+    }
+    if (chatModel) {
+      normalized.chatModel = chatModel;
+    }
+    if (visionProvider) {
+      normalized.visionProvider = visionProvider as ProviderModelSettings['visionProvider'];
+    }
+    if (visionModel) {
+      normalized.visionModel = visionModel;
+    }
+
+    return Object.keys(normalized).length > 0 ? normalized : null;
+  }
+
+  private resolveLearningProviderSettings(
+    agentProviderSettings: ProviderModelSettings | undefined,
+    sessionProviderSettings?: ProviderModelSettings | null
+  ): ProviderModelSettings {
+    const base = agentProviderSettings ?? {};
+    if (!sessionProviderSettings) {
+      return base;
+    }
+
+    // Prefer provider/model used by the originating user session to avoid learning calls
+    // silently drifting to stale defaults from the source agent.
+    return {
+      ...base,
+      ...sessionProviderSettings,
     };
   }
 

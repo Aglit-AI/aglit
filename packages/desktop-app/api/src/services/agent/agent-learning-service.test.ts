@@ -64,6 +64,7 @@ const createService = (params: {
   };
 
   const systemSettingsService = {
+    isAgentLearningEnabled: async () => true,
     getSetting: async (key: string) =>
       key === 'agentLearningToolFixResponse' ? mockResponse : undefined,
   };
@@ -73,7 +74,6 @@ const createService = (params: {
     chatHistoryService as any,
     toolsProviderService as any,
     storageManager as any,
-    undefined,
     undefined,
     systemSettingsService as any
   );
@@ -155,5 +155,70 @@ describe('AgentLearningService', () => {
     expect(tools[0]?.targetToolId).toBe('custom_web_yahoo_news');
     expect(tools[0]?.strategy).toBe('update');
     expect(tools[0]?.agentId).toBe('agent-1');
+  });
+
+  it('uses session provider settings for learning calls when available', async () => {
+    const toolDir = await fs.mkdtemp(path.join(os.tmpdir(), 'aglit-learning-provider-'));
+    resolveToolDirectory.mockReturnValue(toolDir);
+
+    const registerEphemeralAgent = jest.fn().mockImplementation((agent: AgentConfig) => agent);
+    const executeTool = jest.fn(
+      async (): Promise<CallToolResult> => ({
+        content: [{ type: 'text', text: '{}' }],
+        isError: false,
+      })
+    );
+
+    const service = new AgentLearningService(
+      {
+        getAgent: async () =>
+          ({
+            id: 'agent-1',
+            toolIds: [],
+            providerSettings: {
+              chatProvider: 'claude',
+              chatModel: 'claude-sonnet-4-5',
+            },
+          }) as AgentConfig,
+        registerEphemeralAgent,
+      } as any,
+      {
+        getConversationById: async () => ({
+          sessionContext: {
+            providerSettings: {
+              chatProvider: 'codex',
+              chatModel: 'gpt-5',
+            },
+          },
+        }),
+      } as any,
+      { executeTool } as any,
+      {
+        get: async () => null,
+        put: async () => undefined,
+        userDataPath: toolDir,
+      } as any,
+      undefined,
+      {
+        isAgentLearningEnabled: async () => true,
+        getSetting: async () => undefined,
+      } as any
+    );
+
+    await service.handleToolFailure({
+      agentId: 'agent-1',
+      sessionId: 'session-1',
+      toolId: 'tool-1',
+      toolName: 'tool-1',
+      errorMessage: 'boom',
+    });
+
+    expect(registerEphemeralAgent).toHaveBeenCalledTimes(1);
+    const hiddenAgentConfig = registerEphemeralAgent.mock.calls[0]?.[0] as
+      | { providerSettings?: Record<string, unknown> }
+      | undefined;
+    expect(hiddenAgentConfig?.providerSettings?.chatProvider).toBe('codex');
+    expect(hiddenAgentConfig?.providerSettings?.chatModel).toBe('gpt-5');
+    expect(executeTool).toHaveBeenCalledTimes(1);
   });
 });
