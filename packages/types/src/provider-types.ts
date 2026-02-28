@@ -52,7 +52,7 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
       name: 'gemini-3-flash-preview',
       supportsVision: true,
     },
-    { id: 'gemini-3-pro', name: 'gemini-3-pro', supportsVision: true },
+    { id: 'gemini-3-pro-preview', name: 'gemini-3-pro-preview', supportsVision: true },
     { id: 'gemini-2.5-pro', name: 'gemini-2.5-pro', supportsVision: true },
     {
       id: 'gemini-2.5-flash',
@@ -539,9 +539,10 @@ export function isProviderDefaultModelSelection(value?: string | null): boolean 
 const GEMINI_MODEL_ALIAS_CANDIDATES: Record<string, string[]> = {
   'gemini-3-flash-preview': ['gemini-3-flash-preview', 'gemini-3-flash'],
   'gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash'],
-  'gemini-3-pro-preview': ['gemini-3-pro', 'gemini-3-pro-preview'],
+  'gemini-3-pro-preview': ['gemini-3-pro-preview', 'gemini-3-pro'],
+  'gemini-3-pro': ['gemini-3-pro-preview', 'gemini-3-pro'],
   'preview/gemini-3-flash': ['gemini-3-flash-preview', 'preview/gemini-3-flash', 'gemini-3-flash'],
-  'preview/gemini-3-pro': ['gemini-3-pro', 'preview/gemini-3-pro'],
+  'preview/gemini-3-pro': ['gemini-3-pro-preview', 'preview/gemini-3-pro', 'gemini-3-pro'],
   'models/gemini-3-flash-preview': [
     'gemini-3-flash-preview',
     'gemini-3-flash',
@@ -549,10 +550,11 @@ const GEMINI_MODEL_ALIAS_CANDIDATES: Record<string, string[]> = {
   ],
   'models/gemini-3-flash': ['gemini-3-flash-preview', 'gemini-3-flash', 'models/gemini-3-flash'],
   'models/gemini-3-pro-preview': [
-    'gemini-3-pro',
     'gemini-3-pro-preview',
+    'gemini-3-pro',
     'models/gemini-3-pro-preview',
   ],
+  'models/gemini-3-pro': ['gemini-3-pro-preview', 'gemini-3-pro', 'models/gemini-3-pro'],
 };
 
 function getGeminiModelCandidates(value: string): string[] {

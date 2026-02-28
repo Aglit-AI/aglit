@@ -196,6 +196,13 @@ const preferGeminiFlashPreviewModel = (
   ) {
     return 'gemini-3-flash-preview';
   }
+  if (
+    normalized === 'gemini-3-pro' ||
+    normalized === 'models/gemini-3-pro' ||
+    normalized === 'preview/gemini-3-pro'
+  ) {
+    return 'gemini-3-pro-preview';
+  }
   return trimmed;
 };
 
