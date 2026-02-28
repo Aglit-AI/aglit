@@ -2002,7 +2002,6 @@ export class AgentManagementService {
     }
 
     const patchedPhrases: AgentExamplePhrase[] = [];
-    const seenPhrases = new Set<string>();
 
     examplePhrases.forEach(phrase => {
       if (typeof phrase === 'string') {
@@ -2011,7 +2010,6 @@ export class AgentManagementService {
           return;
         }
         const key = normalizePhrase(normalizedPhrase);
-        seenPhrases.add(key);
         const tags = fallbackTags.get(key);
         patchedPhrases.push(
           tags && tags.length > 0
@@ -2032,7 +2030,6 @@ export class AgentManagementService {
       }
 
       const key = normalizePhrase(phraseText);
-      seenPhrases.add(key);
       const existingTags = normalizeTags((phrase as AgentExamplePhrase)?.tags);
       if (existingTags.length > 0) {
         patchedPhrases.push({
@@ -2055,19 +2052,6 @@ export class AgentManagementService {
               phrase: phraseText,
             }
       );
-    });
-
-    defaultPhrases.forEach(entry => {
-      const text = resolvePhraseText(entry);
-      const key = normalizePhrase(text);
-      if (!key || seenPhrases.has(key)) {
-        return;
-      }
-      const tags = normalizeTags((entry as AgentExamplePhrase)?.tags);
-      patchedPhrases.push(
-        tags && tags.length > 0 ? { phrase: text, tags: [...tags] } : { phrase: text }
-      );
-      seenPhrases.add(key);
     });
 
     return { ...agent, examplePhrases: patchedPhrases };

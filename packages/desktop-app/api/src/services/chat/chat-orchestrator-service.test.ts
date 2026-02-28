@@ -67,6 +67,30 @@ describe('chat-orchestrator resumePausedSession', () => {
     const result = orchestrator.resumePausedSession('missing-session', 'hello');
     expect(result.resumed).toBe(false);
   });
+
+  it('marks awaiting_user_message sessions as stopped (not active)', () => {
+    const streamId = `${TEST_STREAM_PREFIX}${Date.now()}-awaiting`;
+    const sessionId = 'test-orchestrator-awaiting-session';
+
+    orchestrator.registerProviderInvocation(
+      streamId,
+      {
+        agentId: 'root-agent',
+        sessionId,
+        startTime: Date.now(),
+        status: 'active',
+      },
+      { persist: false }
+    );
+
+    const paused = orchestrator.pauseSessionById(sessionId, { reason: 'awaiting_user_message' });
+    const entry = orchestrator.getProviderInvocationEntry(streamId);
+
+    expect(paused).toBe(true);
+    expect(entry?.status).toBe('stopped');
+    expect(entry?.pausedByUser).toBe(false);
+    expect(orchestrator.isSessionActive(sessionId)).toBe(false);
+  });
 });
 
 describe('chat-orchestrator invokeSession', () => {

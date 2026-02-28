@@ -62,9 +62,6 @@ const isSessionEntryActive = (session?: ActiveSessionEntry) => {
   if (session.status === 'active') {
     return true;
   }
-  if (session.isStreaming) {
-    return true;
-  }
   return false;
 };
 

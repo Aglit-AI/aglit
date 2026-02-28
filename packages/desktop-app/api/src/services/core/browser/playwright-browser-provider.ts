@@ -1283,7 +1283,9 @@ export class PlaywrightBrowserProvider {
     const workspaceRoot = PathManager.findWorkspaceRoot();
     if (workspaceRoot) {
       addCandidate(path.join(workspaceRoot, 'node_modules', 'playwright'));
-      addCandidate(path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules', 'playwright'));
+      addCandidate(
+        path.join(workspaceRoot, 'packages', 'desktop-app', 'node_modules', 'playwright')
+      );
     }
 
     addCandidate(path.resolve(__dirname, '../../../../../../node_modules/playwright'));
@@ -2096,15 +2098,26 @@ export class PlaywrightBrowserProvider {
       const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
 
       for (const allowedPattern of allowedOrigins) {
-        if (allowedPattern.includes('*')) {
-          const regexPattern = allowedPattern.replace(/\./g, '\\.').replace(/\*/g, '.*');
-          const regex = new RegExp(`^${regexPattern}$`);
+        const normalizedPattern = allowedPattern.trim();
+        if (!normalizedPattern) {
+          continue;
+        }
 
-          if (regex.test(requestOrigin) || regex.test(url)) {
-            return true;
-          }
-        } else {
-          if (requestOrigin === allowedPattern || url.startsWith(allowedPattern)) {
+        const patternsToTest = [normalizedPattern];
+        // Treat :* as "any port including implicit default port".
+        if (normalizedPattern.includes(':*')) {
+          patternsToTest.push(normalizedPattern.replace(':*', ''));
+        }
+
+        for (const pattern of patternsToTest) {
+          if (pattern.includes('*')) {
+            const regexPattern = pattern.replace(/\./g, '\\.').replace(/\*/g, '.*');
+            const regex = new RegExp(`^${regexPattern}$`);
+
+            if (regex.test(requestOrigin) || regex.test(url)) {
+              return true;
+            }
+          } else if (requestOrigin === pattern || url.startsWith(pattern)) {
             return true;
           }
         }

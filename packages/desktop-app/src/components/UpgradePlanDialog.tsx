@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 
+import analyticsService from '../analytics';
 import { typedApi } from '../api/desktop-api';
 import { useAuth } from '../hooks/useAuth';
 import { UserTier, useSubscriptionSync } from '../hooks/useUser';
@@ -129,6 +130,18 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     },
     [isControlled, onOpenChange]
   );
+  const trackSubscriptionFunnel = useCallback(
+    (stage: string, params?: Record<string, string | number | boolean | undefined>) => {
+      analyticsService.trackEvent('subscription_funnel', {
+        stage,
+        current_tier: currentTier,
+        current_plan: currentPlan ?? 'unknown',
+        is_authenticated: isAuthenticated ? 1 : 0,
+        ...params,
+      });
+    },
+    [currentPlan, currentTier, isAuthenticated]
+  );
   const openExternalUrl = useCallback((url: string) => {
     if (window.electronAPI?.openExternal) {
       void window.electronAPI.openExternal(url);
@@ -142,6 +155,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
     setSeatQuantityInput('1');
+    trackSubscriptionFunnel('dialog_opened');
   };
 
   useEffect(() => {
@@ -238,6 +252,11 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
 
   const handleSeatTopUp = async () => {
     const quantity = parsedSeatQuantity;
+    trackSubscriptionFunnel('checkout_initiated', {
+      target_plan: 'Enterprise',
+      checkout_mode: 'add_seats',
+      seat_quantity: quantity,
+    });
 
     try {
       setIsProcessingCheckout(true);
@@ -250,6 +269,11 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       });
 
       if (response.url) {
+        trackSubscriptionFunnel('checkout_redirected', {
+          target_plan: 'Enterprise',
+          checkout_mode: 'add_seats',
+          seat_quantity: quantity,
+        });
         if (response.seatWarning) {
           alert(response.seatWarning);
         }
@@ -258,12 +282,22 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       }
 
       if (response.errorCode === 'INVALID_UPGRADE') {
+        trackSubscriptionFunnel('checkout_rejected', {
+          target_plan: 'Enterprise',
+          checkout_mode: 'add_seats',
+          reason: 'invalid_upgrade',
+        });
         alert(
           'Seat upgrades are unavailable at the moment. Please contact support@aglit.ai for assistance.'
         );
         return;
       }
 
+      trackSubscriptionFunnel('checkout_failed', {
+        target_plan: 'Enterprise',
+        checkout_mode: 'add_seats',
+        reason: 'missing_checkout_url',
+      });
       alert(
         response.message || response.error || 'Failed to create checkout session. Please try again.'
       );
@@ -275,12 +309,21 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
       if (isAuthExpired) {
+        trackSubscriptionFunnel('checkout_reauth_required', {
+          target_plan: 'Enterprise',
+          checkout_mode: 'add_seats',
+        });
         try {
           await signIn();
         } catch {
           // Sign-in failed or cancelled
         }
       } else {
+        trackSubscriptionFunnel('checkout_failed', {
+          target_plan: 'Enterprise',
+          checkout_mode: 'add_seats',
+          reason: 'request_error',
+        });
         alert(error?.message || 'Failed to add seats. Please try again.');
       }
     } finally {
@@ -488,9 +531,15 @@ ${receipts.length > 0 ? `\nRecent Receipts: ${receipts.length} available` : ''}
 
 To manage payment methods or cancel your subscription, please contact support@aglit.ai`;
 
+                            trackSubscriptionFunnel('manage_subscription_opened', {
+                              target_plan: plan.id,
+                            });
                             alert(message);
                           } catch (error: any) {
                             console.error('Failed to get subscription info:', error);
+                            trackSubscriptionFunnel('manage_subscription_failed', {
+                              target_plan: plan.id,
+                            });
                             alert(
                               'Unable to load subscription information. Please try again or contact support@aglit.ai'
                             );
@@ -507,6 +556,11 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       size="lg"
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
+                        trackSubscriptionFunnel('checkout_initiated', {
+                          target_plan: plan.id,
+                          checkout_mode: 'plan_change',
+                          direction: 'upgrade',
+                        });
                         try {
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
@@ -517,6 +571,11 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           });
 
                           if (response.url) {
+                            trackSubscriptionFunnel('checkout_redirected', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'upgrade',
+                            });
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
@@ -524,6 +583,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             openExternalUrl(response.url);
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
+                            trackSubscriptionFunnel('checkout_rejected', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'upgrade',
+                              reason: 'invalid_upgrade',
+                            });
                             alert(
                               `You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`
                             );
@@ -531,6 +596,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             setCheckoutPlan(null);
                           } else {
                             console.error('No checkout URL returned:', response);
+                            trackSubscriptionFunnel('checkout_failed', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'upgrade',
+                              reason: 'missing_checkout_url',
+                            });
                             alert('Failed to create checkout session. Please try again.');
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
@@ -547,6 +618,11 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
                           if (isAuthExpired) {
+                            trackSubscriptionFunnel('checkout_reauth_required', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'upgrade',
+                            });
                             try {
                               await signIn();
                             } catch {
@@ -554,6 +630,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             }
                           } else {
                             // Handle other errors
+                            trackSubscriptionFunnel('checkout_failed', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'upgrade',
+                              reason: 'request_error',
+                            });
                             alert(error?.message || 'Failed to create checkout. Please try again.');
                           }
                           setIsProcessingCheckout(false);
@@ -570,6 +652,11 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       size="lg"
                       className="w-full mt-auto flex items-center justify-center gap-2"
                       onClick={async () => {
+                        trackSubscriptionFunnel('checkout_initiated', {
+                          target_plan: plan.id,
+                          checkout_mode: 'plan_change',
+                          direction: 'downgrade',
+                        });
                         try {
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
@@ -580,6 +667,11 @@ To manage payment methods or cancel your subscription, please contact support@ag
                           });
 
                           if (response.url) {
+                            trackSubscriptionFunnel('checkout_redirected', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'downgrade',
+                            });
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
@@ -587,6 +679,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             openExternalUrl(response.url);
                             // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
+                            trackSubscriptionFunnel('checkout_rejected', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'downgrade',
+                              reason: 'invalid_upgrade',
+                            });
                             alert(
                               `You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`
                             );
@@ -594,6 +692,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             setCheckoutPlan(null);
                           } else {
                             console.error('No checkout URL returned:', response);
+                            trackSubscriptionFunnel('checkout_failed', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'downgrade',
+                              reason: 'missing_checkout_url',
+                            });
                             alert('Failed to create checkout session. Please try again.');
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
@@ -609,12 +713,23 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
 
                           if (isAuthExpired) {
+                            trackSubscriptionFunnel('checkout_reauth_required', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'downgrade',
+                            });
                             try {
                               await signIn();
                             } catch {
                               // Sign-in failed or cancelled
                             }
                           } else {
+                            trackSubscriptionFunnel('checkout_failed', {
+                              target_plan: plan.id,
+                              checkout_mode: 'plan_change',
+                              direction: 'downgrade',
+                              reason: 'request_error',
+                            });
                             alert(error?.message || 'Failed to create checkout. Please try again.');
                           }
                           setIsProcessingCheckout(false);

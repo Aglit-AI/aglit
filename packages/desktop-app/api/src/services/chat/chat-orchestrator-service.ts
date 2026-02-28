@@ -976,9 +976,8 @@ export function pauseSessionById(sessionId: string, options?: { reason?: string 
     if (entry.sessionId !== sessionId) {
       continue;
     }
-    // Awaiting-user-message is a logical wait state, not a hard process pause.
-    // Keep hard stop semantics only for explicit user stops/other pause reasons.
-    entry.status = isAwaitingUserMessage ? 'active' : 'stopped';
+    // Any wait-for-user state should be treated as non-active in session UI/state.
+    entry.status = 'stopped';
     entry.pausedByUser = isAwaitingUserMessage ? false : true;
     entry.pauseReason = isAwaitingUserMessage ? undefined : reason;
     entry.pausedAt = isAwaitingUserMessage ? undefined : Date.now();

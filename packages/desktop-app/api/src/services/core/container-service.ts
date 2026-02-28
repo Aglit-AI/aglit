@@ -42,6 +42,12 @@ const execAsyncHidden = (command: string, options: ExecOptions = {}) => {
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const shellQuote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+const hostShellQuote = (value: string): string => {
+  if (process.platform === 'win32') {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return shellQuote(value);
+};
 
 /**
  * Check if a port is available on the host
@@ -61,7 +67,7 @@ const buildVolumeFlag = (
   hostPath: string,
   containerPath: string,
   mode: 'ro' | 'rw' = 'rw'
-): string => `${shellQuote(`${hostPath}:${containerPath}:${mode}`)}`;
+): string => `${hostShellQuote(`${hostPath}:${containerPath}:${mode}`)}`;
 
 type ContainerSecurityOptions = Partial<TerminalSecurityOptions>;
 
@@ -295,7 +301,9 @@ export class PodmanContainerBackend implements ContainerBackend {
         return;
       }
 
-      console.log(`🗑️ [PodmanBackend] Idle timeout reached for ${containerId}; destroying container`);
+      console.log(
+        `🗑️ [PodmanBackend] Idle timeout reached for ${containerId}; destroying container`
+      );
       if (current) {
         void this.destroyAgentContainer(current.agentId, current.agentVersion);
         return;
@@ -578,16 +586,31 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async ensureCustomImage(): Promise<void> {
     try {
       // Check if image already exists
-      await execAsyncHidden(`podman image exists ${this.customImage}`);
+      await execAsyncHidden(`podman image exists ${hostShellQuote(this.customImage)}`);
       return; // Image exists, nothing to do
     } catch {
       // Image doesn't exist, build it
       console.log(`🏗️  [PodmanBackend] Building custom image ${this.customImage}...`);
       const buildStart = Date.now();
 
-      // Build image using inline Dockerfile
-      const buildCmd = `printf 'FROM alpine:latest\\nRUN apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm\\nCMD ["tail", "-f", "/dev/null"]' | podman build -t ${this.customImage} -`;
-      await execAsyncHidden(buildCmd);
+      // Build image from a temporary Dockerfile (portable across Windows/macOS/Linux shells).
+      const dockerfileContent = [
+        'FROM alpine:latest',
+        'RUN apk add --no-cache bash coreutils findutils grep util-linux file nodejs npm',
+        'CMD ["tail", "-f", "/dev/null"]',
+      ].join('\n');
+      const dockerfilePath = path.join(
+        os.tmpdir(),
+        `aglit-podman-${Date.now()}-${Math.random().toString(36).slice(2, 10)}.Dockerfile`
+      );
+      await fs.promises.writeFile(dockerfilePath, dockerfileContent, 'utf8');
+
+      try {
+        const buildCmd = `podman build -t ${hostShellQuote(this.customImage)} -f ${hostShellQuote(dockerfilePath)} ${hostShellQuote(path.dirname(dockerfilePath))}`;
+        await execAsyncHidden(buildCmd);
+      } finally {
+        await fs.promises.unlink(dockerfilePath).catch(() => {});
+      }
       console.log(`✅ [PodmanBackend] Built custom image in ${Date.now() - buildStart}ms`);
     }
   }
@@ -601,7 +624,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       for (const bin of Array.from(missing)) {
         try {
           await execAsyncHidden(
-            `podman exec ${containerId} /bin/sh -lc 'command -v ${bin} >/dev/null 2>&1'`
+            `podman exec ${containerId} /bin/sh -lc ${JSON.stringify(`command -v ${bin} >/dev/null 2>&1`)}`
           );
           missing.delete(bin);
         } catch {
@@ -725,18 +748,27 @@ export class PodmanContainerBackend implements ContainerBackend {
   private async performStart(): Promise<void> {
     const platform = process.platform;
     try {
-      if (platform === 'darwin' || platform === 'win32') {
-        console.log('🫙 [PodmanBackend] Ensuring Podman machine is running…');
-        const commands = ['podman machine start'];
-
-        let started = false;
+      const tryCommands = async (commands: string[]): Promise<boolean> => {
         for (const command of commands) {
           try {
             await execAsyncHidden(command);
-            started = true;
-            break;
+            return true;
           } catch {
             // Try next fallback command
+          }
+        }
+        return false;
+      };
+
+      if (platform === 'darwin' || platform === 'win32') {
+        console.log('🫙 [PodmanBackend] Ensuring Podman machine is running…');
+        let started = await tryCommands(['podman machine start']);
+
+        if (!started) {
+          console.log('🫙 [PodmanBackend] Podman machine start failed; attempting machine init…');
+          const initialized = await tryCommands(['podman machine init']);
+          if (initialized) {
+            started = await tryCommands(['podman machine start']);
           }
         }
 
@@ -747,22 +779,11 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
       } else {
         console.log('🫙 [PodmanBackend] Ensuring Podman socket is active…');
-        const commands = [
+        const started = await tryCommands([
           'systemctl --user start podman.socket',
           'systemctl start podman',
           'service podman start',
-        ];
-
-        let started = false;
-        for (const command of commands) {
-          try {
-            await execAsyncHidden(command);
-            started = true;
-            break;
-          } catch {
-            // Try next service start command
-          }
-        }
+        ]);
 
         if (!started) {
           console.warn(
@@ -771,7 +792,11 @@ export class PodmanContainerBackend implements ContainerBackend {
         }
       }
 
-      // Ensure custom image exists
+      // Ensure custom image exists only when backend is reachable.
+      // On Windows/macOS this avoids noisy build failures when the machine is not running.
+      if (!(await this.isAvailable())) {
+        return;
+      }
       await this.ensureCustomImage();
     } catch (error) {
       console.warn('⚠️ [PodmanBackend] Failed to initiate Podman startup:', error);
@@ -1008,7 +1033,7 @@ export class PodmanContainerBackend implements ContainerBackend {
 
       for (const name of containerNames) {
         try {
-          const inspectResult = await execAsyncHidden(`podman inspect ${shellQuote(name)}`);
+          const inspectResult = await execAsyncHidden(`podman inspect ${hostShellQuote(name)}`);
           const parsed = JSON.parse(inspectResult.stdout);
           const info = Array.isArray(parsed) ? parsed[0] : parsed;
           if (!info || typeof info !== 'object') {
@@ -1066,7 +1091,7 @@ export class PodmanContainerBackend implements ContainerBackend {
           const running = info.State?.Running === true;
           if (!running) {
             try {
-              await execAsyncHidden(`podman start ${shellQuote(name)}`);
+              await execAsyncHidden(`podman start ${hostShellQuote(name)}`);
             } catch (startError) {
               console.warn(
                 `⚠️ [PodmanBackend] Failed to start existing container ${name}:`,
@@ -1224,7 +1249,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const podmanCommand: string[] = [
       'podman run -d',
       '--name',
-      shellQuote(containerId),
+      hostShellQuote(containerId),
       '--memory',
       `${this.containerMemoryLimitMb}m`,
       '--cpus',
@@ -1232,7 +1257,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       '--add-host',
       'host.containers.internal:host-gateway',
       '-e',
-      shellQuote(`AGLIT_API_URL=${resolvedApiUrl}`),
+      hostShellQuote(`AGLIT_API_URL=${resolvedApiUrl}`),
       '-v',
       buildVolumeFlag(anthropicDir, CONTAINER_ANTHROPIC_DIR),
       '-v',
@@ -1243,19 +1268,19 @@ export class PodmanContainerBackend implements ContainerBackend {
       '--tmpfs',
       '/tmp:rw,size=50m',
       '-w',
-      shellQuote(containerSessionRoot),
+      hostShellQuote(containerSessionRoot),
       '--label',
-      shellQuote(`${CONTAINER_LABEL_AGENT}=${agentLabelValue}`),
+      hostShellQuote(`${CONTAINER_LABEL_AGENT}=${agentLabelValue}`),
       '--label',
-      shellQuote(`${CONTAINER_LABEL_CONFIG_VERSION}=${TERMINAL_CONTAINER_CONFIG_VERSION}`),
+      hostShellQuote(`${CONTAINER_LABEL_CONFIG_VERSION}=${TERMINAL_CONTAINER_CONFIG_VERSION}`),
       '--label',
-      shellQuote(`${CONTAINER_LABEL_WORKSPACE}=${workspaceLabelValue}`),
+      hostShellQuote(`${CONTAINER_LABEL_WORKSPACE}=${workspaceLabelValue}`),
       '--label',
-      shellQuote(`${CONTAINER_LABEL_SESSIONS_ROOT}=${sessionsLabelValue}`),
+      hostShellQuote(`${CONTAINER_LABEL_SESSIONS_ROOT}=${sessionsLabelValue}`),
       '--label',
-      shellQuote(`${CONTAINER_LABEL_AGENT_VERSION}=${agentVersionLabelValue}`),
+      hostShellQuote(`${CONTAINER_LABEL_AGENT_VERSION}=${agentVersionLabelValue}`),
       '--label',
-      shellQuote(
+      hostShellQuote(
         `${CONTAINER_LABEL_SECURITY_SIGNATURE}=${this.encodeLabelValue(securitySignature)}`
       ),
     ];
@@ -1385,7 +1410,7 @@ export class PodmanContainerBackend implements ContainerBackend {
       const protocolSuffix = port.protocol === 'udp' ? '/udp' : '';
       podmanCommand.push(
         '-p',
-        shellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`)
+        hostShellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`)
       );
     }
 
@@ -1411,18 +1436,18 @@ export class PodmanContainerBackend implements ContainerBackend {
       const allocatedPortsStr = availablePorts
         .map(p => `${p.hostPort}:${p.containerPort}`)
         .join(',');
-      podmanCommand.push('-e', shellQuote(`AGLIT_ALLOCATED_PORTS=${allocatedPortsStr}`));
+      podmanCommand.push('-e', hostShellQuote(`AGLIT_ALLOCATED_PORTS=${allocatedPortsStr}`));
 
       // AGLIT_PORT_RANGE_START and AGLIT_PORT_RANGE_END: if using ranges
       const rangeMapping = portMappings.find(m => m.hostPortRange !== undefined);
       if (rangeMapping?.hostPortRange) {
         podmanCommand.push(
           '-e',
-          shellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`)
+          hostShellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`)
         );
         podmanCommand.push(
           '-e',
-          shellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`)
+          hostShellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`)
         );
       }
     }
@@ -1618,7 +1643,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const restricted = this.isRestricted(securityOptions);
     const execWithUser = (userSpec: string, script: string) =>
       execAsyncHidden(
-        `podman exec --user ${userSpec} ${containerId} /bin/sh -c ${shellQuote(script)}`
+        `podman exec --user ${userSpec} ${containerId} /bin/sh -c ${hostShellQuote(script)}`
       );
     const sandboxPath = user.sandboxBinDir.replace(/'/g, "'\\''");
     const restrictionKey = `${containerId}:${user.username}`;

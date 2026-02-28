@@ -1572,7 +1572,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const isEnded = useSessionStreamingStore(state =>
     sessionId ? Boolean(state.endedSessions[sessionId]) : false
   );
-  // Use the store's canonical activity check (includes streaming + grace windows)
+  // Use the store's canonical activity check (status + pending approvals)
   // so remote chat behavior matches desktop during reconnect/race windows.
   const isSessionActive = useSessionStreamingStore(state =>
     sessionId ? state.isActive(sessionId) : false

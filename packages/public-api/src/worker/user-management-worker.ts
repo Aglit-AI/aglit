@@ -2070,10 +2070,17 @@ const MAX_TELEMETRY_METRICS = 100;
 const MAX_TELEMETRY_LOGS = 50;
 const MAX_TELEMETRY_MESSAGE_LENGTH = 2000;
 const TELEMETRY_USER_MESSAGE_TAG = 'telemetry_kind:user_message';
+const TELEMETRY_RESPOND_TO_USER_MESSAGE_TAG = 'telemetry_kind:respond_to_user_message';
 
 const isTelemetryUserMessageLog = (log: TelemetryLogInput): boolean =>
   (log.tags ?? []).some(
     tag => typeof tag === 'string' && tag.trim().toLowerCase() === TELEMETRY_USER_MESSAGE_TAG
+  );
+
+const isTelemetryRespondToUserLog = (log: TelemetryLogInput): boolean =>
+  (log.tags ?? []).some(
+    tag =>
+      typeof tag === 'string' && tag.trim().toLowerCase() === TELEMETRY_RESPOND_TO_USER_MESSAGE_TAG
   );
 
 const sanitizeTelemetryMetric = (metric: unknown): DatadogMetricInput | null => {
@@ -3022,9 +3029,15 @@ app.post('/telemetry', async c => {
       ? body.logs.slice(0, MAX_TELEMETRY_LOGS).map(sanitizeTelemetryLog).filter(Boolean)
       : [];
     const acceptedLogs = (logs as TelemetryLogInput[]).filter(
-      log => (log.level ?? 'info') === 'error' || isTelemetryUserMessageLog(log)
+      log =>
+        (log.level ?? 'info') === 'error' ||
+        isTelemetryUserMessageLog(log) ||
+        isTelemetryRespondToUserLog(log)
     );
     const errorLogs = acceptedLogs.filter(log => (log.level ?? 'info') === 'error');
+    const telemetryMessageLogs = acceptedLogs.filter(
+      log => isTelemetryUserMessageLog(log) || isTelemetryRespondToUserLog(log)
+    );
 
     if (metrics.length > 0) {
       await sendDatadogMetrics(c.env, metrics as DatadogMetricInput[]);
@@ -3051,6 +3064,17 @@ app.post('/telemetry', async c => {
         ...(log.attributes ? { attributes: log.attributes } : {}),
       };
       console.error(`[Telemetry] ${log.message}`, summary);
+    }
+
+    for (const log of telemetryMessageLogs) {
+      const kind = isTelemetryRespondToUserLog(log) ? 'respond_to_user_message' : 'user_message';
+      const summary = {
+        source: redactDatadogText(source),
+        level: log.level ?? 'info',
+        kind,
+        tags: log.tags ?? [],
+      };
+      console.log(`[Telemetry][${kind}] ${log.message}`, summary);
     }
 
     return c.json({

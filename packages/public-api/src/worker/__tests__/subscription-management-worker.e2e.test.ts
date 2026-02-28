@@ -18,13 +18,12 @@ const subscriptionState = {
   checkoutUrl: 'https://checkout.example.com',
   receipts: [{ id: 'rcpt-1', amount: 10 }],
 };
+const mockStripeConstructEventAsync = jest.fn<(...args: unknown[]) => Promise<any>>();
 
 jest.mock('../../services/authorization-service', () => {
   return {
     AuthorizationService: jest.fn().mockImplementation(() => ({
-      verifyGoogleToken: jest.fn(async (token: string) =>
-        token ? authState.bearerUser : null
-      ),
+      verifyGoogleToken: jest.fn(async (token: string) => (token ? authState.bearerUser : null)),
     })),
   };
 });
@@ -38,7 +37,22 @@ jest.mock('../../core/services/subscription-service', () => {
       upgradeMembership: jest.fn(async () => ({ success: true })),
       cancelMembershipAtEndOfPeriodForUser: jest.fn(async () => ({ success: true })),
       getReceipts: jest.fn(async () => subscriptionState.receipts),
+      associateSessionIDWithSubscriptionID: jest.fn(async () => undefined),
+      updateSubscriptionAssociatedWithCharge: jest.fn(async () => undefined),
+      cancelMembershipImmediatelyBySubscription: jest.fn(async () => undefined),
     })),
+  };
+});
+
+jest.mock('stripe', () => {
+  const StripeMock = jest.fn().mockImplementation(() => ({
+    webhooks: {
+      constructEventAsync: mockStripeConstructEventAsync,
+    },
+  }));
+  return {
+    __esModule: true,
+    default: StripeMock,
   };
 });
 
@@ -59,6 +73,12 @@ const createEnv = () => ({
   DOMAIN_NAME: 'example.aglit.ai',
 });
 
+const createEnvWithGa = () => ({
+  ...createEnv(),
+  GA4_MEASUREMENT_ID: 'G-TESTMEASURE',
+  GA4_API_SECRET: 'ga-secret',
+});
+
 const seedUser = async (env: ReturnType<typeof createEnv>, user: User) => {
   await env.USER_REGISTRY.put(`user:${user.id}`, JSON.stringify(user));
   await env.USER_REGISTRY.put(`user_public:${user.userId}`, user.id);
@@ -68,6 +88,8 @@ const seedUser = async (env: ReturnType<typeof createEnv>, user: User) => {
 describe('Subscription management worker', () => {
   beforeEach(() => {
     authState.bearerUser = null;
+    mockStripeConstructEventAsync.mockReset();
+    jest.restoreAllMocks();
     jest.clearAllMocks();
   });
 
@@ -224,5 +246,96 @@ describe('Subscription management worker', () => {
     );
 
     expect(response.status).toBe(401);
+  });
+
+  it('emits GA checkout events when GA Measurement Protocol is configured', async () => {
+    const env = createEnvWithGa();
+    const user: User = {
+      id: 'google_123',
+      userId: 'public-user-123',
+      email: 'user@example.com',
+      firstName: 'Test',
+      lastName: 'User',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      provider: 'google',
+      plan: 'Free',
+      isAutomaticRenewalDisabled: false,
+    };
+    await seedUser(env, user);
+    authState.bearerUser = { id: '123', email: 'user@example.com' };
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const response = await app.request(
+      '/checkout',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          googleAccessToken: 'token',
+          plan: 'Pro',
+        }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    for (const [url] of fetchSpy.mock.calls) {
+      expect(String(url)).toContain('google-analytics.com/mp/collect');
+    }
+  });
+
+  it('emits GA purchase events for webhook charge.succeeded when configured', async () => {
+    const env = createEnvWithGa();
+    mockStripeConstructEventAsync.mockResolvedValue({
+      type: 'charge.succeeded',
+      data: {
+        object: {
+          id: 'ch_123',
+          amount: 500,
+          currency: 'usd',
+          customer: 'cus_123',
+          invoice: 'in_123',
+        },
+      },
+    });
+
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    );
+
+    const response = await app.request(
+      '/webhook',
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'stripe-signature': 'test_signature',
+        },
+        body: JSON.stringify({ id: 'evt_test' }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    for (const [url, init] of fetchSpy.mock.calls) {
+      expect(String(url)).toContain('google-analytics.com/mp/collect');
+      const payload = JSON.parse(String(init?.body ?? '{}')) as {
+        events?: Array<{ name?: string; params?: Record<string, unknown> }>;
+      };
+      expect(payload.events?.[0]?.name).toBeDefined();
+      expect(payload.events?.[0]?.params?.transaction_id).toBe('ch_123');
+    }
   });
 });

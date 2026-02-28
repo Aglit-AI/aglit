@@ -226,6 +226,28 @@ export const ChatInputPanel = memo(function ChatInputPanel({
 
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const externalQueueSignalRef = useRef<number | null>(null);
+  const lastInputLagTrackedAtRef = useRef<number>(0);
+  const handleInputLatencySample = useCallback(
+    ({ latencyMs, textLength }: { latencyMs: number; textLength: number }) => {
+      // Track rare high-latency typing samples to investigate input freezes.
+      if (!Number.isFinite(latencyMs) || latencyMs < 120) {
+        return;
+      }
+      const now = Date.now();
+      if (now - lastInputLagTrackedAtRef.current < 15_000) {
+        return;
+      }
+      lastInputLagTrackedAtRef.current = now;
+      analyticsService.trackEvent('chat_input_lag_detected', {
+        session_id: sessionId,
+        latency_ms: Math.round(latencyMs),
+        text_length: textLength,
+        is_streaming: isStreaming ? 1 : 0,
+      });
+    },
+    [isStreaming, sessionId]
+  );
+
   const handleMicrophoneClick = useCallback(() => {
     console.log('[ChatInputPanel] microphone click', {
       sessionId,
@@ -636,6 +658,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <PastedContentInput
             value={followUpMessage}
             onChange={onMessageChange}
+            onInputLatencySample={handleInputLatencySample}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}

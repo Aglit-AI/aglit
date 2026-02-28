@@ -861,6 +861,34 @@ class AnalyticsService {
   }
 
   /**
+   * Track p1_system respond_to_user outcomes.
+   * Sends 'chat_respond_to_user' events to GA4.
+   */
+  trackRespondToUser(options: {
+    success: boolean;
+    provider?: string;
+    model?: string;
+    agentId?: string;
+    sessionId?: string;
+    toolExecutionId?: string;
+    durationMs?: number;
+    errorMessage?: string;
+  }) {
+    if (!this.isEnabled) return;
+
+    this.sendToGtag('chat_respond_to_user', {
+      success: options.success ? 1 : 0,
+      provider_name: options.provider,
+      model_name: options.model,
+      agent_id: options.agentId,
+      session_id: options.sessionId,
+      tool_execution_id: options.toolExecutionId?.slice(0, 120),
+      duration_ms: options.durationMs,
+      error_message: options.errorMessage?.slice(0, 100),
+    });
+  }
+
+  /**
    * Track agent usage for agent-specific metrics.
    * Sends 'agent_usage' events to GA4.
    */

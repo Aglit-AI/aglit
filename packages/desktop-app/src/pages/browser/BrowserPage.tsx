@@ -161,6 +161,63 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
 const getPrimaryCategory = (profile: BrowserProfile): string =>
   profile.categories?.[0] || 'Uncategorized';
 
+const normalizeAllowedOriginToLaunchUrl = (originPattern: string): string | null => {
+  const trimmed = originPattern.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (
+    trimmed.includes('localhost') ||
+    trimmed.includes('127.0.0.1') ||
+    trimmed.includes('*.local')
+  ) {
+    if (trimmed.startsWith('https://')) {
+      return 'https://localhost';
+    }
+    return 'http://localhost';
+  }
+
+  const normalized = trimmed
+    .replace(/\*+$/g, '')
+    .replace(/\/\*+$/g, '')
+    .replace(/:\*+$/g, '')
+    .trim();
+
+  if (!normalized.startsWith('http://') && !normalized.startsWith('https://')) {
+    return null;
+  }
+
+  if (normalized.includes('*')) {
+    return null;
+  }
+
+  return normalized || null;
+};
+
+const resolveLaunchUrlForProfile = (profile: BrowserProfile, localhostPort = '49117'): string => {
+  const allowedOrigins = profile.settings?.securitySettings?.allowedOrigins;
+  if (Array.isArray(allowedOrigins) && allowedOrigins.length > 0) {
+    for (const origin of allowedOrigins) {
+      const candidate = normalizeAllowedOriginToLaunchUrl(origin);
+      if (candidate) {
+        if (
+          candidate === 'http://localhost' ||
+          candidate === 'https://localhost' ||
+          candidate === 'http://127.0.0.1' ||
+          candidate === 'https://127.0.0.1'
+        ) {
+          return `http://127.0.0.1:${localhostPort}`;
+        }
+        return candidate;
+      }
+    }
+    // If all allowed origins are wildcard-only patterns, stay inside local sandbox semantics.
+    return `http://127.0.0.1:${localhostPort}`;
+  }
+  return 'https://google.com';
+};
+
 const ProfileInfoTabContent = ({
   item,
   onUpdateProfile,
@@ -987,13 +1044,18 @@ export function BrowserPage() {
   const handleLaunchProfile = async (profileId: string) => {
     setLaunchingProfiles(prev => new Set(prev).add(profileId));
     try {
+      const profile = profiles.find(item => item.id === profileId);
+      const launchUrl = profile
+        ? resolveLaunchUrlForProfile(profile, serverPortHint)
+        : 'https://google.com';
+
       const result = await p1_profileTools.profile(
         {
           profile: 'browser',
           action: 'launch',
           args: {
             profileId,
-            url: 'https://google.com', // Navigate to Google automatically
+            url: launchUrl,
             headless: false,
           },
         },

@@ -1,6 +1,11 @@
 export type ShellFlavor = 'powershell' | 'cmd' | 'posix';
 
-export const quoteShellToken = (value: string): string => {
+export const quoteShellToken = (value: string, shellFlavor: ShellFlavor = 'cmd'): string => {
+  if (shellFlavor === 'powershell') {
+    // PowerShell escapes embedded double-quotes with backticks, not backslashes.
+    const escaped = value.replace(/`/g, '``').replace(/"/g, '`"');
+    return `"${escaped}"`;
+  }
   const escaped = value.replace(/"/g, '\\"');
   return `"${escaped}"`;
 };
@@ -20,7 +25,7 @@ export const detectShellFlavor = (
 };
 
 export const formatShellInvocation = (tokens: string[], shellFlavor: ShellFlavor): string => {
-  const joined = tokens.map(quoteShellToken).join(' ');
+  const joined = tokens.map(token => quoteShellToken(token, shellFlavor)).join(' ');
   if (shellFlavor === 'powershell') {
     return `& ${joined}`;
   }

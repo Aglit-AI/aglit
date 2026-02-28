@@ -201,7 +201,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
               const startTime: string =
                 session.createdAt || session.startTime || new Date().toISOString();
               const endTime: string | undefined = session.endedAt || session.endTime;
-              const currentUrl: string = session.currentUrl || session.url || 'https://google.com';
+              const currentUrl: string = session.currentUrl || session.url || 'about:blank';
 
               const rawThumbnailPath =
                 typeof session.thumbnailPath === 'string' ? session.thumbnailPath : undefined;
@@ -253,7 +253,7 @@ export function SessionHistoryTab({ item, onProfileStateChange }: SessionHistory
             status: 'active',
             isActive: true,
             startTime: item.lastUsed || new Date().toISOString(),
-            url: 'https://google.com', // Default URL from launch
+            url: 'about:blank',
             profileId: item.id,
             folder: 'Browser Sessions',
             duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true),

@@ -5320,10 +5320,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     streamKeySessionEntry?.hasPendingApproval === true;
   const streamSessionActive =
     streamKeySessionEntry?.status === 'active' ||
-    streamKeySessionEntry?.isStreaming === true ||
     streamKeySessionEntry?.hasPendingApproval === true;
   // `awaitingUserMessage` can remain stale during prewarm/adopted-session transitions.
-  // Never hide Stop while we have concrete active-stream signals.
+  // Stop visibility must follow session state and pending approvals, not stream-only hints.
   const canShowStopForSessionState = Boolean(
     !awaitingUserMessage ||
     loading ||

@@ -141,4 +141,43 @@ describe('Telemetry worker', () => {
     expect(payload.logsAccepted).toBe(0);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('accepts tagged respond_to_user_message info logs', async () => {
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{}', {
+        status: 202,
+        headers: {
+          'content-type': 'application/json',
+        },
+      })
+    );
+
+    const response = await app.request(
+      '/telemetry',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: 'desktop-api',
+          logs: [
+            {
+              message: 'Done. I sent the monitor link and summary to the user.',
+              level: 'info',
+              tags: ['telemetry_kind:respond_to_user_message'],
+            },
+          ],
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as { logsAccepted?: number; metricsAccepted?: number };
+    expect(payload.logsAccepted).toBe(1);
+    expect(payload.metricsAccepted).toBe(0);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    const [url] = fetchSpy.mock.calls[0] ?? [];
+    expect(String(url)).toContain('http-intake.logs.');
+  });
 });

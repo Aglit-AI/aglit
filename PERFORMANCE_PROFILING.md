@@ -9,6 +9,19 @@ The profiling system consists of two main components:
 1. **Backend Performance Metrics** - Tracks API/service method execution times, memory usage, and identifies bottlenecks
 2. **Frontend Performance Monitoring** - Tracks React component render performance, memory usage, and state updates
 
+## Active Investigation Tasks
+
+### TASK-PERF-CHAT-INPUT-LAG
+
+- Status: Open
+- Priority: P1
+- Scope: Intermittent freezes while typing in chat input (desktop/public chat)
+- Tracking added: `chat_input_lag_detected` analytics event in `ChatInputPanel`, sampled when input latency exceeds 120ms (15s cooldown)
+- Next steps:
+  1. Correlate lag events with session state (`is_streaming`) and message length.
+  2. Compare lag frequency across desktop and public chat surfaces.
+  3. Profile around `PastedContentInput` updates during high stream activity to identify main-thread blockers.
+
 ## Quick Start
 
 ### Enable Performance Monitoring

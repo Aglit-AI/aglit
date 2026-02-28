@@ -10,6 +10,10 @@ import { UserInformationService } from '../core/services/user-information-servic
 import { AuthorizationService } from '../services/authorization-service';
 import { SubscriptionService } from '../core/services/subscription-service';
 import { Plan, UpgradeSubscriptionRequest, CancelSubscriptionRequest } from '@aglit-ai/types';
+import type { DatadogMetricInput, DatadogMetricsEnv } from '../core/datadog-metrics';
+import { sendDatadogMetrics } from '../core/datadog-metrics';
+import type { DatadogLogsEnv } from '../core/datadog-logs';
+import { sendDatadogLogs } from '../core/datadog-logs';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -21,7 +25,7 @@ type Variables = {
   authenticatedUser?: any;
 };
 
-interface Env {
+interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   EMAIL_TO_USER_ID: KVNamespace;
   USER_SESSIONS: KVNamespace;
@@ -36,7 +40,164 @@ interface Env {
   STRIPE_ENTERPRISE_PRICE_ID: string;
   STRIPE_WEBHOOK_SECRET: string;
   DOMAIN_NAME: string;
+  GA4_MEASUREMENT_ID?: string;
+  GA4_API_SECRET?: string;
 }
+
+type StripeSessionMapping = {
+  userID?: string;
+  plan?: Plan;
+  seatQuantity?: number;
+  seatAction?: 'addSeats' | 'standard' | string;
+};
+
+const SUBSCRIPTION_METRIC_PREFIX = 'aglit.public_api.subscription';
+const SUBSCRIPTION_SOURCE_TAG = 'source:subscription-worker';
+const GA4_MEASUREMENT_ENDPOINT = 'https://www.google-analytics.com/mp/collect';
+
+const normalizeTagValue = (value: unknown, fallback = 'unknown'): string => {
+  if (typeof value === 'string') {
+    const normalized = value
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '_')
+      .slice(0, 80);
+    return normalized.length > 0 ? normalized : fallback;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '_')
+      .slice(0, 80);
+  }
+  return fallback;
+};
+
+const buildSubscriptionTags = (
+  entries: Array<[string, unknown]>,
+  additional: string[] = []
+): string[] => {
+  const tags = entries.map(([key, value]) => `${key}:${normalizeTagValue(value)}`);
+  return Array.from(new Set([SUBSCRIPTION_SOURCE_TAG, ...tags, ...additional]));
+};
+
+const sendSubscriptionMetric = async (
+  env: Env,
+  suffix: string,
+  tags: string[],
+  value = 1
+): Promise<void> => {
+  const metric: DatadogMetricInput = {
+    metric: `${SUBSCRIPTION_METRIC_PREFIX}.${suffix}`,
+    type: 'count',
+    value,
+    tags,
+  };
+  await sendDatadogMetrics(env, [metric]);
+};
+
+const sendSubscriptionLog = async (
+  env: Env,
+  message: string,
+  level: 'info' | 'warn' | 'error',
+  tags: string[],
+  attributes?: Record<string, unknown>
+): Promise<void> => {
+  const uniqueTags = Array.from(new Set([SUBSCRIPTION_SOURCE_TAG, ...tags]));
+  await sendDatadogLogs(env, [
+    {
+      message,
+      level,
+      tags: uniqueTags,
+      attributes,
+    },
+  ]);
+};
+
+const parseStripeSessionMapping = (raw: string | null): StripeSessionMapping | null => {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as StripeSessionMapping;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+};
+
+const buildServerClientId = (seed: string): string => {
+  const normalized = seed.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 72) || 'subscription';
+  return `${normalized}.${Math.floor(Date.now() / 1000)}`;
+};
+
+const toGa4ParamValue = (value: unknown): string | number | undefined => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed.slice(0, 100) : undefined;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : undefined;
+  }
+  if (typeof value === 'boolean') {
+    return value ? 1 : 0;
+  }
+  return undefined;
+};
+
+const sendGa4Event = async (
+  env: Env,
+  eventName: string,
+  options: {
+    clientId: string;
+    userId?: string;
+    params?: Record<string, unknown>;
+  }
+): Promise<void> => {
+  const measurementId = env.GA4_MEASUREMENT_ID?.trim();
+  const apiSecret = env.GA4_API_SECRET?.trim();
+  if (!measurementId || !apiSecret) {
+    return;
+  }
+
+  const params: Record<string, string | number> = {};
+  for (const [key, value] of Object.entries(options.params ?? {})) {
+    const normalized = toGa4ParamValue(value);
+    if (normalized !== undefined) {
+      params[key] = normalized;
+    }
+  }
+  params.engagement_time_msec = params.engagement_time_msec ?? 1;
+
+  const payload: Record<string, unknown> = {
+    client_id: options.clientId,
+    events: [
+      {
+        name: eventName,
+        params,
+      },
+    ],
+  };
+  if (options.userId && options.userId.trim().length > 0) {
+    payload.user_id = options.userId;
+  }
+
+  try {
+    const response = await fetch(
+      `${GA4_MEASUREMENT_ENDPOINT}?measurement_id=${encodeURIComponent(measurementId)}&api_secret=${encodeURIComponent(apiSecret)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    if (!response.ok) {
+      console.warn(`[Subscription] GA4 event "${eventName}" failed with status ${response.status}`);
+    }
+  } catch (error) {
+    console.warn(`[Subscription] Failed to send GA4 event "${eventName}":`, error);
+  }
+};
 
 // Create Hono app with type safety
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -123,7 +284,15 @@ app.post('/checkout', async c => {
       seatAction?: 'addSeats';
     } = await c.req.json();
 
+    const checkoutTags = buildSubscriptionTags([
+      ['route', 'checkout'],
+      ['plan', plan ?? 'unknown'],
+      ['seat_action', seatAction === 'addSeats' ? 'addSeats' : 'standard'],
+    ]);
+    await sendSubscriptionMetric(c.env, 'checkout.requested', checkoutTags);
+
     if (!googleAccessToken || !plan) {
+      await sendSubscriptionMetric(c.env, 'checkout.invalid_request', checkoutTags);
       return c.json(
         {
           error: 'Bad Request',
@@ -136,6 +305,7 @@ app.post('/checkout', async c => {
     // Verify the access token and get user info
     const googleUserInfo = await authService.verifyGoogleToken(googleAccessToken);
     if (!googleUserInfo) {
+      await sendSubscriptionMetric(c.env, 'checkout.unauthorized', checkoutTags);
       return c.json(
         {
           error: 'Unauthorized',
@@ -149,6 +319,7 @@ app.post('/checkout', async c => {
     const userService = c.get('userService');
     const user = await userService.getUserByEmail(googleUserInfo.email);
     if (!user) {
+      await sendSubscriptionMetric(c.env, 'checkout.user_not_found', checkoutTags);
       return c.json(
         {
           error: 'User Not Found',
@@ -174,6 +345,36 @@ app.post('/checkout', async c => {
     });
 
     if (result.errorCode) {
+      const rejectedTags = buildSubscriptionTags(
+        [
+          ['route', 'checkout'],
+          ['plan', plan],
+          ['seat_action', normalizedSeatAction ?? 'standard'],
+          ['error_code', result.errorCode],
+        ],
+        checkoutTags
+      );
+      await sendSubscriptionMetric(c.env, 'checkout.rejected', rejectedTags);
+      await sendSubscriptionLog(
+        c.env,
+        `Checkout rejected for user ${user.id}`,
+        'warn',
+        rejectedTags,
+        {
+          userId: user.id,
+          plan,
+          errorCode: result.errorCode,
+        }
+      );
+      await sendGa4Event(c.env, 'subscription_checkout_rejected', {
+        clientId: buildServerClientId(user.id),
+        userId: user.id,
+        params: {
+          plan_name: plan,
+          seat_action: normalizedSeatAction ?? 'standard',
+          error_code: result.errorCode,
+        },
+      });
       return c.json(
         {
           error: 'Bad Request',
@@ -183,9 +384,42 @@ app.post('/checkout', async c => {
       );
     }
 
+    const successTags = buildSubscriptionTags([
+      ['route', 'checkout'],
+      ['plan', plan],
+      ['seat_action', normalizedSeatAction ?? 'standard'],
+    ]);
+    await sendSubscriptionMetric(c.env, 'checkout.session_created', successTags);
+    await sendGa4Event(c.env, 'begin_checkout', {
+      clientId: buildServerClientId(user.id),
+      userId: user.id,
+      params: {
+        plan_name: plan,
+        seat_action: normalizedSeatAction ?? 'standard',
+        seat_quantity: normalizedSeatQuantity ?? 1,
+      },
+    });
+    await sendGa4Event(c.env, 'subscription_checkout_session_created', {
+      clientId: buildServerClientId(user.id),
+      userId: user.id,
+      params: {
+        plan_name: plan,
+        seat_action: normalizedSeatAction ?? 'standard',
+        seat_quantity: normalizedSeatQuantity ?? 1,
+      },
+    });
+
     return c.json({ url: result.url, seatWarning: result.seatWarning });
   } catch (error) {
     console.error('Subscription checkout error:', error);
+    const errorTags = buildSubscriptionTags([
+      ['route', 'checkout'],
+      ['outcome', 'error'],
+    ]);
+    await sendSubscriptionMetric(c.env, 'checkout.error', errorTags);
+    await sendSubscriptionLog(c.env, 'Subscription checkout error', 'error', errorTags, {
+      error: error instanceof Error ? error.message : String(error),
+    });
     return c.json(
       {
         error: 'Internal Server Error',
@@ -410,23 +644,25 @@ app.post('/webhook', async c => {
     const signature = c.req.header('stripe-signature');
 
     console.log(
-      `🔍 [Subscription] Webhook received - Body length: ${rawBody.length}, Signature: ${signature?.substring(0, 50)}...`
+      `[Subscription] Webhook received - bodyLength=${rawBody.length} hasSignature=${Boolean(signature)}`
     );
+
+    const webhookBaseTags = buildSubscriptionTags([['route', 'webhook']]);
 
     // Verify webhook signature for security
     if (!signature) {
-      console.error('❌ [Subscription] Missing Stripe signature header');
+      console.error('[Subscription] Missing Stripe signature header');
+      await sendSubscriptionMetric(c.env, 'webhook.invalid_signature', webhookBaseTags);
       return c.json({ error: 'Missing signature' }, 400);
     }
 
     // Webhook secret should be set as environment variable STRIPE_WEBHOOK_SECRET
     const webhookSecret = c.env.STRIPE_WEBHOOK_SECRET;
     if (!webhookSecret) {
-      console.error('❌ [Subscription] Webhook secret not configured');
+      console.error('[Subscription] Webhook secret not configured');
+      await sendSubscriptionMetric(c.env, 'webhook.not_configured', webhookBaseTags);
       return c.json({ error: 'Webhook not configured' }, 500);
     }
-
-    console.log(`🔍 [Subscription] Using webhook secret: ${webhookSecret?.substring(0, 10)}...`);
 
     let event;
     try {
@@ -438,30 +674,92 @@ app.post('/webhook', async c => {
 
       // Verify the webhook signature (async version for Cloudflare Workers)
       event = await stripe.webhooks.constructEventAsync(rawBody, signature, webhookSecret);
-      console.log(`✅ [Subscription] Verified Stripe webhook: ${event.type}`);
+      console.log(`[Subscription] Verified Stripe webhook: ${event.type}`);
     } catch (err) {
-      console.error('❌ [Subscription] Webhook signature verification failed:', err);
-      console.error('❌ [Subscription] Raw body preview:', rawBody.substring(0, 200));
-      console.error('❌ [Subscription] Signature header:', signature);
+      console.error('[Subscription] Webhook signature verification failed:', err);
+      await sendSubscriptionMetric(c.env, 'webhook.invalid_signature', webhookBaseTags);
+      await sendSubscriptionLog(
+        c.env,
+        'Stripe webhook signature verification failed',
+        'error',
+        webhookBaseTags,
+        {
+          error: err instanceof Error ? err.message : String(err),
+        }
+      );
       return c.json({ error: 'Invalid signature' }, 400);
     }
+
+    await sendSubscriptionMetric(
+      c.env,
+      'webhook.received',
+      buildSubscriptionTags([
+        ['route', 'webhook'],
+        ['event_type', event.type],
+      ])
+    );
 
     switch (event.type) {
       case 'checkout.session.completed': {
         const session = event.data.object;
+        const sessionMapping = parseStripeSessionMapping(
+          await c.env.SUBSCRIPTION_REGISTRY.get(`stripe_session:${session.id}`)
+        );
+        const seatQuantity =
+          typeof sessionMapping?.seatQuantity === 'number' &&
+          Number.isFinite(sessionMapping.seatQuantity)
+            ? sessionMapping.seatQuantity
+            : 1;
+        const checkoutCompletedTags = buildSubscriptionTags([
+          ['route', 'webhook'],
+          ['event_type', event.type],
+          ['plan', sessionMapping?.plan ?? 'unknown'],
+          ['seat_action', sessionMapping?.seatAction ?? 'standard'],
+        ]);
         console.log(
-          `✅ [Subscription] Processing checkout.session.completed for session: ${session.id}`
+          `[Subscription] Processing checkout.session.completed for session: ${session.id}`
         );
 
         try {
           await subscriptionService.associateSessionIDWithSubscriptionID(session.id);
+          await sendSubscriptionMetric(
+            c.env,
+            'webhook.checkout_completed.success',
+            checkoutCompletedTags
+          );
+          await sendGa4Event(c.env, 'subscription_checkout_completed', {
+            clientId: buildServerClientId(String(session.id ?? session.customer ?? 'checkout')),
+            userId: sessionMapping?.userID,
+            params: {
+              transaction_id: session.id,
+              plan_name: sessionMapping?.plan ?? 'unknown',
+              seat_action: sessionMapping?.seatAction ?? 'standard',
+              seat_quantity: seatQuantity,
+              currency:
+                typeof session.currency === 'string' ? session.currency.toUpperCase() : undefined,
+            },
+          });
           console.log(
-            `✅ [Subscription] Successfully processed subscription for session: ${session.id}`
+            `[Subscription] Processed checkout.session.completed for session: ${session.id}`
           );
         } catch (error) {
-          console.error(
-            `❌ [Subscription] Failed to process subscription for session ${session.id}:`,
-            error
+          console.error(`[Subscription] Failed to process checkout session ${session.id}:`, error);
+          await sendSubscriptionMetric(
+            c.env,
+            'webhook.checkout_completed.failure',
+            checkoutCompletedTags
+          );
+          await sendSubscriptionLog(
+            c.env,
+            `Failed checkout.session.completed for session ${session.id}`,
+            'error',
+            checkoutCompletedTags,
+            {
+              sessionId: session.id,
+              userId: sessionMapping?.userID,
+              plan: sessionMapping?.plan,
+              error: error instanceof Error ? error.message : String(error),
+            }
           );
           throw error;
         }
@@ -470,49 +768,154 @@ app.post('/webhook', async c => {
 
       case 'charge.succeeded': {
         const charge = event.data.object;
-        console.log(`✅ [Subscription] Processing charge.succeeded for charge: ${charge.id}`);
+        const chargeTags = buildSubscriptionTags([
+          ['route', 'webhook'],
+          ['event_type', event.type],
+          ['currency', typeof charge.currency === 'string' ? charge.currency : 'unknown'],
+        ]);
+        console.log(`[Subscription] Processing charge.succeeded for charge: ${charge.id}`);
 
         try {
           await subscriptionService.updateSubscriptionAssociatedWithCharge(charge);
-          console.log(
-            `✅ [Subscription] Successfully updated subscription for charge: ${charge.id}`
-          );
+          await sendSubscriptionMetric(c.env, 'webhook.charge_succeeded.success', chargeTags);
+          await sendGa4Event(c.env, 'purchase', {
+            clientId: buildServerClientId(String(charge.customer ?? charge.id ?? 'charge')),
+            params: {
+              transaction_id: charge.id,
+              value: typeof charge.amount === 'number' ? charge.amount / 100 : undefined,
+              currency:
+                typeof charge.currency === 'string' ? charge.currency.toUpperCase() : undefined,
+            },
+          });
+          await sendGa4Event(c.env, 'subscription_charge_succeeded', {
+            clientId: buildServerClientId(String(charge.customer ?? charge.id ?? 'charge')),
+            params: {
+              transaction_id: charge.id,
+              value: typeof charge.amount === 'number' ? charge.amount / 100 : undefined,
+              currency:
+                typeof charge.currency === 'string' ? charge.currency.toUpperCase() : undefined,
+            },
+          });
+          console.log(`[Subscription] Updated subscription for charge: ${charge.id}`);
         } catch (error) {
           console.error(
-            `❌ [Subscription] Failed to update subscription for charge ${charge.id}:`,
+            `[Subscription] Failed to update subscription for charge ${charge.id}:`,
             error
+          );
+          await sendSubscriptionMetric(c.env, 'webhook.charge_succeeded.failure', chargeTags);
+          await sendSubscriptionLog(
+            c.env,
+            `Failed charge.succeeded processing for charge ${charge.id}`,
+            'error',
+            chargeTags,
+            {
+              chargeId: charge.id,
+              error: error instanceof Error ? error.message : String(error),
+            }
           );
           // Don't throw - charge processing is less critical than initial subscription setup
         }
         break;
       }
 
+      case 'charge.failed': {
+        const charge = event.data.object;
+        const chargeFailedTags = buildSubscriptionTags([
+          ['route', 'webhook'],
+          ['event_type', event.type],
+          ['currency', typeof charge.currency === 'string' ? charge.currency : 'unknown'],
+        ]);
+        await sendSubscriptionMetric(c.env, 'webhook.charge_failed', chargeFailedTags);
+        await sendSubscriptionLog(
+          c.env,
+          `Stripe charge failed: ${charge.id}`,
+          'warn',
+          chargeFailedTags,
+          {
+            chargeId: charge.id,
+            failureCode: charge.failure_code,
+            failureMessage: charge.failure_message,
+          }
+        );
+        await sendGa4Event(c.env, 'subscription_charge_failed', {
+          clientId: buildServerClientId(String(charge.customer ?? charge.id ?? 'charge')),
+          params: {
+            transaction_id: charge.id,
+            currency:
+              typeof charge.currency === 'string' ? charge.currency.toUpperCase() : undefined,
+            failure_code: charge.failure_code,
+          },
+        });
+        break;
+      }
+
       case 'customer.subscription.deleted': {
         const subscription = event.data.object;
-        console.log(
-          `✅ [Subscription] Processing customer.subscription.deleted for subscription: ${subscription.id}`
+        const subscriptionMapping = parseStripeSessionMapping(
+          await c.env.SUBSCRIPTION_REGISTRY.get(`stripe_subscription:${subscription.id}`)
         );
+        const deletedTags = buildSubscriptionTags([
+          ['route', 'webhook'],
+          ['event_type', event.type],
+          ['plan', subscriptionMapping?.plan ?? 'unknown'],
+        ]);
+        console.log(`[Subscription] Processing customer.subscription.deleted: ${subscription.id}`);
 
         try {
           await subscriptionService.cancelMembershipImmediatelyBySubscription(subscription.id);
-          console.log(`✅ [Subscription] Successfully cancelled subscription: ${subscription.id}`);
+          await sendSubscriptionMetric(c.env, 'webhook.subscription_deleted.success', deletedTags);
+          await sendGa4Event(c.env, 'subscription_cancelled', {
+            clientId: buildServerClientId(
+              String(subscription.customer ?? subscription.id ?? 'subscription')
+            ),
+            userId: subscriptionMapping?.userID,
+            params: {
+              subscription_id: subscription.id,
+              plan_name: subscriptionMapping?.plan ?? 'unknown',
+            },
+          });
+          console.log(`[Subscription] Cancelled subscription: ${subscription.id}`);
         } catch (error) {
-          console.error(
-            `❌ [Subscription] Failed to cancel subscription ${subscription.id}:`,
-            error
+          console.error(`[Subscription] Failed to cancel subscription ${subscription.id}:`, error);
+          await sendSubscriptionMetric(c.env, 'webhook.subscription_deleted.failure', deletedTags);
+          await sendSubscriptionLog(
+            c.env,
+            `Failed customer.subscription.deleted for ${subscription.id}`,
+            'error',
+            deletedTags,
+            {
+              subscriptionId: subscription.id,
+              userId: subscriptionMapping?.userID,
+              error: error instanceof Error ? error.message : String(error),
+            }
           );
           // Don't throw - subscription cancellation should be handled gracefully
         }
         break;
       }
 
-      default:
-        console.log(`ℹ️ [Subscription] Unhandled webhook event type: ${event.type}`);
+      default: {
+        const unhandledTags = buildSubscriptionTags([
+          ['route', 'webhook'],
+          ['event_type', event.type],
+        ]);
+        await sendSubscriptionMetric(c.env, 'webhook.unhandled_event', unhandledTags);
+        console.log(`[Subscription] Unhandled webhook event type: ${event.type}`);
+        break;
+      }
     }
 
     return c.json({ received: true });
   } catch (error) {
     console.error('Stripe webhook error:', error);
+    const errorTags = buildSubscriptionTags([
+      ['route', 'webhook'],
+      ['outcome', 'error'],
+    ]);
+    await sendSubscriptionMetric(c.env, 'webhook.error', errorTags);
+    await sendSubscriptionLog(c.env, 'Stripe webhook error', 'error', errorTags, {
+      error: error instanceof Error ? error.message : 'Unknown error',
+    });
     return c.json(
       {
         error: 'Internal Server Error',

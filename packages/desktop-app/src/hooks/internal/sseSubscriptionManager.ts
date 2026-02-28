@@ -867,7 +867,26 @@ class SSESubscriptionManager {
 
     if (eventType === 'tool_start' || eventType === 'message_start' || eventType === 'text_delta') {
       if (session) {
-        if (session.status !== 'active') {
+        let resolvedToolData: ReturnType<typeof resolveToolData> | null = null;
+        const isSystemWaitingAction = (() => {
+          if (eventType !== 'tool_start') {
+            return false;
+          }
+          const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
+          resolvedToolData = resolveToolData(toolPayload);
+          const toolName = resolvedToolData.toolName;
+          const toolAction = resolvedToolData.toolAction;
+          return (
+            toolName === 'p1_system' &&
+            (toolAction === 'wait_for_message' || toolAction === 'request_clarification')
+          );
+        })();
+        if (isSystemWaitingAction) {
+          session.status = 'stopped';
+          session.messageStreamActive = false;
+          session.recentStopAt = undefined;
+          this.clearToolExecutionState(sessionId);
+        } else if (session.status !== 'active') {
           session.status = 'active';
         }
         session.lastActivity = Date.now();
@@ -879,7 +898,8 @@ class SSESubscriptionManager {
             return false;
           }
           const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-          const { toolArgs, toolMeta, toolName, toolAction } = resolveToolData(toolPayload);
+          const { toolArgs, toolMeta, toolName, toolAction } =
+            resolvedToolData ?? resolveToolData(toolPayload);
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
           const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
           const isHiddenFromConversation =
@@ -895,17 +915,23 @@ class SSESubscriptionManager {
             (approvalStatus === 'pending' ||
               (requiresApproval && approvalStatus !== 'approved' && approvalStatus !== 'rejected'));
           const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
+          const isRequestClarification =
+            toolName === 'p1_system' && toolAction === 'request_clarification';
           const isRespondToUser = toolName === 'p1_system' && toolAction === 'respond_to_user';
           if (isPendingApproval) {
             return false;
           }
           return (
-            !isUserInitiated && !isHiddenFromConversation && !isWaitForMessage && !isRespondToUser
+            !isUserInitiated &&
+            !isHiddenFromConversation &&
+            !isWaitForMessage &&
+            !isRequestClarification &&
+            !isRespondToUser
           );
         })();
         if (eventType === 'tool_start') {
           const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
-          const { toolArgs, toolMeta } = resolveToolData(toolPayload);
+          const { toolArgs, toolMeta } = resolvedToolData ?? resolveToolData(toolPayload);
           const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
           const isUserInitiated = toolArgs?.__userInitiated === true || toolSource === 'user';
           const approvalStatus =
@@ -949,10 +975,13 @@ class SSESubscriptionManager {
       if (session) {
         const toolPayload = normalizedEvent as { data?: Record<string, unknown> | null };
         const { executionId, toolName, toolAction, hasFinalMessage } = resolveToolData(toolPayload);
+        const isWaitForMessage = toolName === 'p1_system' && toolAction === 'wait_for_message';
+        const isRequestClarification =
+          toolName === 'p1_system' && toolAction === 'request_clarification';
         const isRespondToUser =
           toolName === 'p1_system' && (toolAction === 'respond_to_user' || hasFinalMessage);
         this.markToolExecutionEnd(sessionId, executionId);
-        if (eventType === 'tool_complete' && isRespondToUser) {
+        if (eventType === 'tool_complete' && (isRespondToUser || isWaitForMessage)) {
           // Treat respond_to_user completion as turn completion immediately so
           // the UI does not keep showing the session as active while the worker
           // process remains alive for warm reuse/follow-ups.
@@ -960,6 +989,11 @@ class SSESubscriptionManager {
           session.messageStreamActive = false;
           session.recentStopAt = undefined;
           this.clearToolExecutionState(sessionId);
+        } else if (eventType === 'tool_complete' && isRequestClarification) {
+          // request_clarification can continue immediately after a user reply.
+          // Keep it non-streaming and let follow_up_received mark the resumed turn active.
+          session.messageStreamActive = false;
+          this.syncToolExecutionState(session, sessionId);
         } else {
           this.syncToolExecutionState(session, sessionId);
         }
@@ -1230,7 +1264,7 @@ class SSESubscriptionManager {
     const lastEvent = events[events.length - 1];
 
     // Track message streaming state
-    if (lastEvent.type === 'message_added' || lastEvent.type === 'message_start') {
+    if (lastEvent.type === 'message_start' || lastEvent.type === 'text_delta') {
       // Model started generating a new message
       let changed = false;
       if (!session.messageStreamActive) {

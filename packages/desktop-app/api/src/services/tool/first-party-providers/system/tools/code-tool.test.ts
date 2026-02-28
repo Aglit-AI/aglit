@@ -140,8 +140,7 @@ describe('CodeTool', () => {
     expect(payload?.mode).toBe('oneshot');
   });
 
-  it('submits the interactive bootstrap prompt when no explicit task is provided', async () => {
-    jest.useFakeTimers();
+  it('rejects interactive launch when no task is provided', async () => {
     const tool = new CodeTool();
     const adapter = createMockAdapter(() => undefined);
 
@@ -167,8 +166,43 @@ describe('CodeTool', () => {
       { agentId: 'root-agent' } as any
     );
 
+    expect(result.isError).toBe(true);
+    const responseText = (result.content?.[0] as any)?.text || '';
+    expect(responseText.toLowerCase()).toContain('task is required when oneshot=false');
+    expect(createStandaloneTerminal).not.toHaveBeenCalled();
+    expect(sendInput).not.toHaveBeenCalled();
+  });
+
+  it('submits the interactive bootstrap prompt when task is provided', async () => {
+    jest.useFakeTimers();
+    const tool = new CodeTool();
+    const adapter = createMockAdapter(() => undefined);
+
+    const createStandaloneTerminal = jest.fn(() => ({
+      windowId: 'terminal-2',
+      streamId: 'stream-2',
+    }));
+    const sendInput = jest.fn().mockResolvedValue(undefined);
+
+    jest.spyOn(tool as any, 'getAdapter').mockReturnValue(adapter);
+    jest.spyOn(tool as any, 'getTerminalService').mockReturnValue({
+      createStandaloneTerminal,
+      sendInput,
+    });
+
+    const result = await tool.execute(
+      {
+        action: 'launch',
+        provider: 'codex',
+        projectPath,
+        oneshot: false,
+        task: 'Inspect the repo and wait for confirmation before edits.',
+      },
+      { agentId: 'root-agent' } as any
+    );
+
     expect(result.isError).toBe(false);
-    expect((result as any)._meta?.result?.taskSubmitted).toBe(false);
+    expect((result as any)._meta?.result?.taskSubmitted).toBe(true);
     expect(sendInput).not.toHaveBeenCalled();
 
     jest.advanceTimersByTime(1500);
@@ -177,7 +211,7 @@ describe('CodeTool', () => {
     expect(sendInput).toHaveBeenCalledTimes(1);
     const prompt = sendInput.mock.calls[0]?.[1] as string;
     expect(prompt).toContain('[MANDATORY RULES]');
-    expect(prompt).toContain('Reply READY and wait for the next user instruction.');
+    expect(prompt).toContain('Inspect the repo and wait for confirmation before edits.');
   });
 
   it('reuses the top-level tool session ID for MCP session wiring when provided', async () => {

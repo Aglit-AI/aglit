@@ -937,7 +937,9 @@ class SessionEventsManager {
         (eventData?.toolName as string | undefined);
       if (toolName) {
         const isError =
-          normalizedType === 'tool_error' || (event as Record<string, unknown>).isError === true;
+          normalizedType === 'tool_error' ||
+          (event as Record<string, unknown>).isError === true ||
+          eventData?.isError === true;
         const metadata = eventData?.metadata as Record<string, unknown> | undefined;
         const provider =
           asString((event as Record<string, unknown>).provider) ||
@@ -1022,6 +1024,26 @@ class SessionEventsManager {
         const navigateUrl =
           asString(toolArgs?.url) || asString(toolArgs?.targetUrl) || asString(toolArgs?.target);
         const normalizedToolName = toolName.trim().toLowerCase();
+        const isRespondToUserAction =
+          (normalizedToolName === 'p1_system' || toolId?.toLowerCase() === 'p1_system') &&
+          toolAction === 'respond_to_user';
+        if (isRespondToUserAction) {
+          const shouldTrackRespondSuccess = normalizedType === 'tool_complete' && !isError;
+          const shouldTrackRespondFailure = normalizedType === 'tool_error';
+          if (shouldTrackRespondSuccess || shouldTrackRespondFailure) {
+            analyticsService.trackRespondToUser({
+              success: shouldTrackRespondSuccess,
+              provider,
+              model,
+              agentId,
+              sessionId: sessionIdFromEvent,
+              toolExecutionId,
+              durationMs,
+              errorMessage,
+            });
+          }
+        }
+
         if (
           (normalizedToolName === 'p1_browser' || toolId?.toLowerCase() === 'p1_browser') &&
           toolAction === 'navigate' &&

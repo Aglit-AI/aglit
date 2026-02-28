@@ -13,13 +13,10 @@ const RUNTIME_LAYOUT_VERSION = 7;
 const WORKSPACE_RUNTIME_PACKAGES = ['@aglit-ai/types'];
 
 function getDefaultBaseDirectory() {
-  if (process.platform === 'win32') {
-    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-    return path.join(localAppData, 'Aglit AI (Dev)', 'runtime-emulation');
-  }
-  // Keep dev runtime emulation in a stable project-local cache path. Using os.tmpdir()
-  // can leave behind root-owned or permission-skewed artifacts that later cause EACCES
-  // during incremental dev restarts.
+  // Keep dev runtime emulation in a stable project-local cache path.
+  // On Windows, `%LOCALAPPDATA%/Aglit AI (Dev)/runtime-emulation` can become locked
+  // by stale runtime processes and fail with EPERM during dev restarts.
+  // Using a workspace-local cache keeps the runtime writable and isolated per checkout.
   return path.join(PACKAGE_DIR, '.cache', 'runtime-emulation');
 }
 
@@ -342,7 +339,7 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   );
   const pointerPath = path.join(baseDir, 'current-runtime.txt');
   const desktopAppVersion = getDesktopAppVersion();
-  const runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}`;
+  let runtimeId = `runtime-v${desktopAppVersion}-${process.platform}-${process.arch}`;
 
   ensureRuntimeSourceReady();
 
@@ -372,11 +369,28 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
     providerPackages: providerClosure.packages,
     distMainPath,
   });
-  const runtimeContainerDir = path.join(baseDir, runtimeId);
-  const runtimeRoot = path.join(runtimeContainerDir, 'app.asar.unpacked');
-  const runtimeResourcesRoot = path.join(runtimeContainerDir, 'resources');
-  const runtimeNodeModulesRoot = path.join(runtimeRoot, 'node_modules');
-  const markerPath = path.join(runtimeContainerDir, '.runtime-fingerprint.json');
+  const resolveRuntimePaths = id => {
+    const runtimeContainerDir = path.join(baseDir, id);
+    const runtimeRoot = path.join(runtimeContainerDir, 'app.asar.unpacked');
+    const runtimeResourcesRoot = path.join(runtimeContainerDir, 'resources');
+    const runtimeNodeModulesRoot = path.join(runtimeRoot, 'node_modules');
+    const markerPath = path.join(runtimeContainerDir, '.runtime-fingerprint.json');
+    return {
+      runtimeContainerDir,
+      runtimeRoot,
+      runtimeResourcesRoot,
+      runtimeNodeModulesRoot,
+      markerPath,
+    };
+  };
+
+  let {
+    runtimeContainerDir,
+    runtimeRoot,
+    runtimeResourcesRoot,
+    runtimeNodeModulesRoot,
+    markerPath,
+  } = resolveRuntimePaths(runtimeId);
 
   if (
     !force &&
@@ -399,7 +413,26 @@ function prepareDevRuntimeEmulationRoot(options = {}) {
   }
 
   if (fs.existsSync(runtimeContainerDir)) {
-    fs.rmSync(runtimeContainerDir, { recursive: true, force: true });
+    try {
+      fs.rmSync(runtimeContainerDir, { recursive: true, force: true });
+    } catch (error) {
+      const isWindowsLockError =
+        process.platform === 'win32' && (error?.code === 'EPERM' || error?.code === 'EBUSY');
+      if (!isWindowsLockError) {
+        throw error;
+      }
+      runtimeId = `${runtimeId}-recovery-${Date.now()}`;
+      ({
+        runtimeContainerDir,
+        runtimeRoot,
+        runtimeResourcesRoot,
+        runtimeNodeModulesRoot,
+        markerPath,
+      } = resolveRuntimePaths(runtimeId));
+      console.warn(
+        `[prepare-dev-runtime-emulation] Runtime directory lock detected. Falling back to ${runtimeContainerDir}`
+      );
+    }
   }
 
   fs.mkdirSync(runtimeRoot, { recursive: true });

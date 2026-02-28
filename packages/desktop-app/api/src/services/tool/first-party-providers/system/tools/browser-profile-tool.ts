@@ -329,7 +329,9 @@ export class BrowserProfileTool extends BaseAgentBuilderTool {
       allowedOrigins,
       browserProfileId: profileId,
       timeoutMs: 30000,
-      forkProfile: false,
+      // Shared profile directories are prone to Chrome singleton lock failures on Windows.
+      // Keep shared mode on macOS/Linux to preserve existing behavior.
+      forkProfile: process.platform === 'win32',
     };
 
     // Generate unique session ID while associating with profile

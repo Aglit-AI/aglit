@@ -30,6 +30,7 @@ interface TelemetryPayload {
 class TelemetryProxyService {
   private static readonly UNKNOWN_VALUE = 'unknown';
   private static readonly USER_MESSAGE_TAG = 'telemetry_kind:user_message';
+  private static readonly RESPOND_TO_USER_MESSAGE_TAG = 'telemetry_kind:respond_to_user_message';
   private readonly storageManager = new FileStorageManager();
   private cachedAccessToken: string | null = null;
   private cachedTokenAt = 0;
@@ -221,7 +222,8 @@ class TelemetryProxyService {
     return (log.tags ?? []).some(
       tag =>
         typeof tag === 'string' &&
-        tag.trim().toLowerCase() === TelemetryProxyService.USER_MESSAGE_TAG
+        (tag.trim().toLowerCase() === TelemetryProxyService.USER_MESSAGE_TAG ||
+          tag.trim().toLowerCase() === TelemetryProxyService.RESPOND_TO_USER_MESSAGE_TAG)
     );
   }
 

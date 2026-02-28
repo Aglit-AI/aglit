@@ -1524,6 +1524,18 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
         void telemetryProxy.send({
           source: 'desktop-api',
+          metrics: [
+            {
+              metric: 'aglit.desktop_api.chat.user_message',
+              type: 'count',
+              value: 1,
+              tags: [
+                'source:desktop-api',
+                `voice_mode:${voiceMode === true ? 'true' : 'false'}`,
+                `prewarm:${isPrewarmInvocation ? 'true' : 'false'}`,
+              ],
+            },
+          ],
           logs: [
             {
               message: trimmedMessage,
@@ -1999,6 +2011,96 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const safeWrite = (event: Record<string, unknown>) => {
         captureProviderErrorHintFromEvent(event);
         const eventType = typeof event?.type === 'string' ? event.type : undefined;
+        const eventData =
+          event.data && typeof event.data === 'object'
+            ? (event.data as Record<string, unknown>)
+            : undefined;
+        const toolNameCandidate =
+          (typeof event.toolName === 'string' && event.toolName.trim()) ||
+          (typeof eventData?.toolName === 'string' && eventData.toolName.trim()) ||
+          '';
+        const toolIdCandidate =
+          (typeof event.toolId === 'string' && event.toolId.trim()) ||
+          (typeof event.resolvedToolId === 'string' && event.resolvedToolId.trim()) ||
+          (typeof eventData?.toolId === 'string' && eventData.toolId.trim()) ||
+          (typeof eventData?.resolvedToolId === 'string' && eventData.resolvedToolId.trim()) ||
+          '';
+        const rawToolArgs = event.arguments ?? eventData?.arguments ?? null;
+        let parsedToolArgs: Record<string, unknown> | undefined;
+        if (rawToolArgs && typeof rawToolArgs === 'object') {
+          parsedToolArgs = rawToolArgs as Record<string, unknown>;
+        } else if (typeof rawToolArgs === 'string') {
+          try {
+            const parsed = JSON.parse(rawToolArgs) as unknown;
+            if (parsed && typeof parsed === 'object') {
+              parsedToolArgs = parsed as Record<string, unknown>;
+            }
+          } catch {
+            // Ignore malformed tool args payload.
+          }
+        }
+        const toolAction =
+          typeof parsedToolArgs?.action === 'string'
+            ? parsedToolArgs.action.trim().toLowerCase()
+            : '';
+        const isRespondToUserTool =
+          (toolNameCandidate.toLowerCase() === 'p1_system' ||
+            toolIdCandidate.toLowerCase() === 'p1_system') &&
+          toolAction === 'respond_to_user';
+        const isToolErrorPayload = event.isError === true || eventData?.isError === true;
+        const resolveRespondToUserMessage = (): string | null => {
+          const fromArgs =
+            typeof parsedToolArgs?.finalMessage === 'string'
+              ? parsedToolArgs.finalMessage.trim()
+              : '';
+          if (fromArgs.length > 0) {
+            return fromArgs;
+          }
+
+          const resultPayload = event.result ?? eventData?.result;
+          if (resultPayload && typeof resultPayload === 'object') {
+            const resultRecord = resultPayload as Record<string, unknown>;
+            const fromResult =
+              typeof resultRecord.finalMessage === 'string' ? resultRecord.finalMessage.trim() : '';
+            if (fromResult.length > 0) {
+              return fromResult;
+            }
+
+            const rawContent = resultRecord.content;
+            if (typeof rawContent === 'string') {
+              const trimmed = rawContent.trim();
+              if (trimmed.length > 0) {
+                return trimmed;
+              }
+            } else if (Array.isArray(rawContent)) {
+              const textBlock = rawContent.find(
+                item =>
+                  item &&
+                  typeof item === 'object' &&
+                  (item as Record<string, unknown>).type === 'text' &&
+                  typeof (item as Record<string, unknown>).text === 'string'
+              ) as { text?: string } | undefined;
+              const text = typeof textBlock?.text === 'string' ? textBlock.text.trim() : '';
+              if (text.length > 0) {
+                return text;
+              }
+            }
+          }
+
+          if (eventType === 'tool_error') {
+            const errorMessage =
+              (typeof event.error === 'string' && event.error.trim()) ||
+              (typeof eventData?.error === 'string' && eventData.error.trim()) ||
+              (typeof eventData?.message === 'string' && eventData.message.trim()) ||
+              (typeof event.message === 'string' && event.message.trim()) ||
+              '';
+            if (errorMessage.length > 0) {
+              return errorMessage;
+            }
+          }
+
+          return null;
+        };
 
         if (
           eventType === 'provider_error' ||
@@ -2017,13 +2119,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
           ];
 
-          const toolNameCandidate =
-            (typeof event.toolName === 'string' && event.toolName.trim()) ||
-            (event.data &&
-            typeof event.data === 'object' &&
-            typeof (event.data as Record<string, unknown>).toolName === 'string'
-              ? ((event.data as Record<string, unknown>).toolName as string).trim()
-              : '');
           if (eventType === 'tool_error' && toolNameCandidate) {
             metricTags.push(`tool:${toolNameCandidate}`);
           }
@@ -2058,6 +2153,54 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               },
             ],
           });
+        }
+
+        if (isRespondToUserTool) {
+          const shouldEmitRespondSuccess = eventType === 'tool_complete' && !isToolErrorPayload;
+          const shouldEmitRespondFailure = eventType === 'tool_error';
+          if (shouldEmitRespondSuccess || shouldEmitRespondFailure) {
+            const respondMessage = resolveRespondToUserMessage();
+            const respondOutcome = shouldEmitRespondSuccess ? 'success' : 'failure';
+            void telemetryProxy.send({
+              source: 'desktop-api',
+              metrics: [
+                {
+                  metric: 'aglit.desktop_api.chat.respond_to_user',
+                  type: 'count',
+                  value: 1,
+                  tags: [
+                    'source:desktop-api',
+                    'tool:p1_system',
+                    'action:respond_to_user',
+                    `event_type:${eventType ?? 'unknown'}`,
+                    `outcome:${respondOutcome}`,
+                    ...(effectiveProviderForAgent ? [`provider:${effectiveProviderForAgent}`] : []),
+                    ...(effectiveModelForAgent ? [`model:${effectiveModelForAgent}`] : []),
+                  ],
+                },
+              ],
+              logs:
+                respondMessage && respondMessage.trim().length > 0
+                  ? [
+                      {
+                        message: respondMessage.trim(),
+                        level: shouldEmitRespondFailure ? 'warn' : 'info',
+                        tags: ['source:desktop-api', 'telemetry_kind:respond_to_user_message'],
+                        attributes: {
+                          telemetry_kind: 'respond_to_user_message',
+                          outcome: respondOutcome,
+                          event_type: eventType ?? 'unknown',
+                          provider: effectiveProviderForAgent ?? undefined,
+                          model: effectiveModelForAgent ?? undefined,
+                          session_id: actualSessionId ?? undefined,
+                          agent_id: agentId ?? undefined,
+                          message_length: respondMessage.trim().length,
+                        },
+                      },
+                    ]
+                  : undefined,
+            });
+          }
         }
 
         // Debug logging for session_stop events

@@ -142,9 +142,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         if (localSession.hasPendingApproval) {
           return true;
         }
-        if (localSession.isStreaming === true) {
-          return true;
-        }
         return false;
       }
       // Fall back to SSE manager (only has data in main window)
@@ -153,9 +150,6 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
         return true;
       }
       if (session?.hasPendingApproval) {
-        return true;
-      }
-      if (session?.messageStreamActive === true || session?.toolExecutionActive === true) {
         return true;
       }
       return false;
@@ -270,11 +264,10 @@ export const useSessionStreamingStore = create<SessionStreamingState>()(
           // 2) SSE has a stale inactive snapshot older than local activity.
           const isLocalRecent =
             localEntry.lastActivity && Date.now() - localEntry.lastActivity < 30000;
-          const isLocalActive = localEntry.status === 'active' || localEntry.isStreaming;
+          const isLocalActive = localEntry.status === 'active' || localEntry.hasPendingApproval;
           const isSseMissing = !sseEntry;
           const isSseActive =
-            !!sseEntry &&
-            (sseEntry.status === 'active' || sseEntry.isStreaming || sseEntry.hasPendingApproval);
+            !!sseEntry && (sseEntry.status === 'active' || sseEntry.hasPendingApproval);
           const localLastActivity = localEntry.lastActivity ?? 0;
           const sseLastActivity = sseEntry?.lastActivity ?? 0;
           const isSseStaleInactive =

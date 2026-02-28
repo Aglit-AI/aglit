@@ -105,6 +105,12 @@ export class CodeTool extends BaseTool {
     if (oneshot && task.length === 0) {
       return this.createErrorResult('task is required when oneshot=true.', { windowId: 'system' });
     }
+    if (!oneshot && task.length === 0) {
+      return this.createErrorResult(
+        'task is required when oneshot=false. Provide a concrete coding objective instead of launching standby mode. If coding providers fail after retries, continue implementation with p1_file action=write/update.',
+        { windowId: 'system' }
+      );
+    }
 
     const providerArgs = Array.isArray(parsed.providerArgs)
       ? parsed.providerArgs.filter((value): value is string => typeof value === 'string')
@@ -141,14 +147,7 @@ export class CodeTool extends BaseTool {
       adapter.prepareSession(agentId, codeSessionId, projectPath, projectPath);
       adapter.writeConfigToHost(hostConfigParams);
 
-      const prompt = oneshot
-        ? this.buildTaskPrompt(task, true)
-        : this.buildTaskPrompt(
-            task.length > 0
-              ? task
-              : 'No explicit task provided yet. Reply READY and wait for the next user instruction.',
-            false
-          );
+      const prompt = this.buildTaskPrompt(task, oneshot);
       const sanitized = adapter.sanitizeArgs(providerArgs, oneshot ? prompt : undefined);
       const commandSpec = await adapter.getCommandSpec(this.getNodeExecutablePath(), sanitized);
       const commandLine = this.buildCommandLine(
@@ -190,7 +189,7 @@ export class CodeTool extends BaseTool {
           codeSessionId,
           oneshot,
           mode,
-          hint: 'Use p1_terminal action=list with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action=view/list/write/update/search and reuse session read paths when available. If tests require local dev services, start/fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code.',
+          hint: 'Use p1_terminal action=list with terminalId to verify startup output and workingDirectory. For file operations, prefer p1_file action=view/list/write/update/search and reuse session read paths when available. If tests require local dev services, start/fix them and run tests to completion before finalizing. If provider auth fails, log in in that terminal and relaunch p1_code. If all coding providers fail, continue implementation directly with p1_file write/update.',
           taskSubmitted,
         },
         'system',

@@ -292,8 +292,8 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
 
   private async launchProfile(
     profileId: string,
-    _command?: string,
-    _workingDirectory?: string,
+    command?: string,
+    workingDirectory?: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const service = this.ensureService();
@@ -308,6 +308,12 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
     await service.markProfileAsUsed(profileId);
 
     const securitySettings = profile.settings?.securitySettings || {};
+    const launchCommand =
+      typeof command === 'string' && command.trim().length > 0 ? command.trim() : undefined;
+    const launchWorkingDirectory =
+      typeof workingDirectory === 'string' && workingDirectory.trim().length > 0
+        ? workingDirectory.trim()
+        : securitySettings.workingDirectory;
     const fallbackAgentId = 'root-agent';
     const contextAgentId =
       typeof context?.agentId === 'string' && context.agentId.trim().length > 0
@@ -328,7 +334,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
         profileId,
         executionMode: securitySettings.executionMode,
         containerRuntime: securitySettings.containerRuntime,
-        workingDirectory: securitySettings.workingDirectory,
+        workingDirectory: launchWorkingDirectory,
         allowedCommands: Array.isArray(securitySettings.allowedCommands)
           ? [...securitySettings.allowedCommands]
           : undefined,
@@ -360,11 +366,38 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
       isActive: session.isActive,
     });
 
+    let commandExecutionResult:
+      | { success: boolean; exitCode?: number; output?: string; error?: string; duration?: number }
+      | undefined;
+
+    if (launchCommand) {
+      const execution = await terminalService.executeCommandInTerminal(
+        session.windowId,
+        launchCommand,
+        {
+          workingDirectory: session.workingDirectory,
+          executionMode: securitySettings.executionMode,
+          containerRuntime: securitySettings.containerRuntime,
+        },
+        session.sessionId
+      );
+
+      commandExecutionResult = {
+        success: execution.exitCode === 0,
+        exitCode: execution.exitCode,
+        output: execution.output,
+        error: execution.error,
+        duration: execution.duration,
+      };
+    }
+
     return this.createSuccessResult({
       success: true,
       action: 'launch',
       profile: { id: profile.id, name: profile.name, description: profile.description },
-      message: 'Terminal session launched successfully.',
+      message: launchCommand
+        ? 'Terminal session launched and command executed successfully.'
+        : 'Terminal session launched successfully.',
       session: {
         sessionId: session.sessionId,
         windowId: session.windowId,
@@ -376,6 +409,7 @@ export class TerminalProfileTool extends BaseAgentBuilderTool {
         windowId: session.windowId,
         streamId: session.windowId,
       },
+      commandExecution: commandExecutionResult,
     });
   }
 

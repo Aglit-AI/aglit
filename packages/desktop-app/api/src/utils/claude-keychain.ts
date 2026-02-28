@@ -296,12 +296,12 @@ export const findClaudeCredentialsInKeychain = (options?: {
     if (scoreDelta !== 0) {
       return scoreDelta;
     }
+    if (a.isHashedService !== b.isHashedService) {
+      return a.isHashedService ? -1 : 1;
+    }
     const expiryDelta = (b.metadata.expiresAtMs ?? -1) - (a.metadata.expiresAtMs ?? -1);
     if (expiryDelta !== 0) {
       return expiryDelta;
-    }
-    if (a.isHashedService !== b.isHashedService) {
-      return a.isHashedService ? 1 : -1;
     }
     if (a.isPrimary !== b.isPrimary) {
       return a.isPrimary ? -1 : 1;

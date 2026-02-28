@@ -21,6 +21,7 @@ const isTouchDevice = (): boolean => {
 interface PastedContentInputProps {
   value: string;
   onChange: (value: string) => void;
+  onInputLatencySample?: (sample: { latencyMs: number; textLength: number }) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
   className?: string;
@@ -29,8 +30,7 @@ interface PastedContentInputProps {
 }
 
 /** Normalize pasted input back into plain text */
-const sanitizeText = (text: string): string =>
-  text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+const sanitizeText = (text: string): string => text.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 
 /** Strip special tags elsewhere in the app */
 function stripPastedTags(text: string): string {
@@ -55,6 +55,7 @@ function placeCaretAtEnd(container: HTMLElement): void {
 export const PastedContentInput = memo(function PastedContentInput({
   value,
   onChange,
+  onInputLatencySample,
   onKeyDown,
   placeholder,
   className,
@@ -78,9 +79,19 @@ export const PastedContentInput = memo(function PastedContentInput({
     const container = containerRef.current;
     if (!container) return;
     const text = container.textContent ?? '';
+    const startedAt =
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? performance.now()
+        : null;
     lastValueRef.current = text;
     onChange(text);
-  }, [containerRef, onChange]);
+    if (startedAt != null && typeof requestAnimationFrame === 'function' && onInputLatencySample) {
+      requestAnimationFrame(() => {
+        const latencyMs = performance.now() - startedAt;
+        onInputLatencySample({ latencyMs, textLength: text.length });
+      });
+    }
+  }, [containerRef, onChange, onInputLatencySample]);
 
   const handlePaste = useCallback(
     (event: ClipboardEvent<HTMLDivElement>) => {
@@ -108,8 +119,7 @@ export const PastedContentInput = memo(function PastedContentInput({
     (event: KeyboardEvent<HTMLDivElement>) => {
       // On mobile (touch devices), Enter inserts a newline instead of sending
       // On desktop, Shift+Enter inserts a newline
-      const shouldInsertNewline =
-        event.key === 'Enter' && (event.shiftKey || isTouchDevice());
+      const shouldInsertNewline = event.key === 'Enter' && (event.shiftKey || isTouchDevice());
       if (shouldInsertNewline) {
         event.preventDefault();
         const selection = window.getSelection();

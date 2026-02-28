@@ -9,7 +9,11 @@ import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './share
 type GoogleSheetsGeminiAction =
   | GoogleSheetsGeminiToolInput['action']
   | 'enable_gemini'
-  | 'update_sheet';
+  | 'update_sheet'
+  | 'append_rows'
+  | 'insert_rows'
+  | 'delete_rows'
+  | 'create_chart';
 
 type NavigationResult = {
   windowId: string;
@@ -34,11 +38,11 @@ type ViewSummary = {
 };
 
 type SheetUpdateMode = 'set_cell' | 'set_range' | 'clear_range';
+type RowInsertPosition = 'above' | 'below';
+type ChartPlacement = 'new_sheet' | 'current_sheet';
 
 type SheetCellValue = string | number | boolean | null;
 
-const DEFAULT_SHEET_URL =
-  'https://docs.google.com/spreadsheets/d/1jJUUnX8oL9asL7wt1S1lD-gOzL0krgRqkpRXGhEFA5I/edit?gid=0#gid=0';
 const DEFAULT_WAIT_MS = 1200;
 const DEFAULT_RESPONSE_TIMEOUT_MS = 30000;
 const RESPONSE_POLL_MS = 1500;
@@ -120,6 +124,27 @@ const parseSheetUpdateMode = (value: unknown): SheetUpdateMode | undefined => {
   return undefined;
 };
 
+const parsePositiveInteger = (value: unknown): number | undefined => {
+  const parsed = parseNumber(value);
+  if (parsed === undefined) return undefined;
+  if (!Number.isInteger(parsed) || parsed <= 0) return undefined;
+  return parsed;
+};
+
+const parseRowInsertPosition = (value: unknown): RowInsertPosition | undefined => {
+  const parsed = parseString(value)?.toLowerCase();
+  if (!parsed) return undefined;
+  if (parsed === 'above' || parsed === 'below') return parsed;
+  return undefined;
+};
+
+const parseChartPlacement = (value: unknown): ChartPlacement | undefined => {
+  const parsed = parseString(value)?.toLowerCase();
+  if (!parsed) return undefined;
+  if (parsed === 'new_sheet' || parsed === 'current_sheet') return parsed;
+  return undefined;
+};
+
 const SHEET_RANGE_PATTERN =
   /^(?:'[^']+'!|[^!]+!)?[A-Za-z]{1,4}[1-9]\d*(?::[A-Za-z]{1,4}[1-9]\d*)?$/;
 
@@ -146,8 +171,9 @@ const cellValueToText = (value: SheetCellValue): string => {
 const rowsToTsv = (rows: SheetCellValue[][]): string =>
   rows.map(row => row.map(cell => cellValueToText(cell)).join('\t')).join('\n');
 
-const normalizeSheetUrl = (raw?: string): string => {
-  const candidate = raw || DEFAULT_SHEET_URL;
+const normalizeSheetUrl = (raw?: string): string | undefined => {
+  const candidate = parseString(raw);
+  if (!candidate) return undefined;
   let parsed: URL;
   try {
     parsed = new URL(candidate);
@@ -194,7 +220,7 @@ const describeDirectPlan = (input: NormalizedInput): string | undefined => {
 
 type NormalizedInput = Omit<GoogleSheetsGeminiToolInput, 'action'> & {
   action: GoogleSheetsGeminiAction;
-  sheetUrl: string;
+  sheetUrl?: string;
   sheetWindowId?: string;
   geminiWindowId?: string;
   waitMs: number;
@@ -209,6 +235,13 @@ type NormalizedInput = Omit<GoogleSheetsGeminiToolInput, 'action'> & {
   targetRange?: string;
   updateRows?: SheetCellValue[][];
   updateValue?: SheetCellValue;
+  rowIndex?: number;
+  rowCount: number;
+  insertPosition: RowInsertPosition;
+  appendAnchorCell: string;
+  chartType?: string;
+  chartTitle?: string;
+  chartPlacement: ChartPlacement;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -218,6 +251,10 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'open_sheet',
     'enable_gemini',
     'update_sheet',
+    'append_rows',
+    'insert_rows',
+    'delete_rows',
+    'create_chart',
     'open_gemini',
     'switch_account',
     'ask_gemini',
@@ -233,10 +270,16 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const responseTimeoutMs =
     parseNumber(raw.responseTimeoutMs) ?? parseNumber(raw.response_timeout_ms);
 
-  const fallbackWindowId = parseStringOrNumber(raw.windowId) ?? parseStringOrNumber(raw.window_id);
+  const fallbackWindowId =
+    parseStringOrNumber(raw.windowId) ??
+    parseStringOrNumber(raw.window_id) ??
+    parseStringOrNumber(raw.tabId) ??
+    parseStringOrNumber(raw.tab_id);
   const sheetWindowId =
     parseStringOrNumber(raw.sheetWindowId) ??
     parseStringOrNumber(raw.sheet_window_id) ??
+    parseStringOrNumber(raw.sheetTabId) ??
+    parseStringOrNumber(raw.sheet_tab_id) ??
     fallbackWindowId;
   const geminiWindowId =
     parseStringOrNumber(raw.geminiWindowId) ?? parseStringOrNumber(raw.gemini_window_id);
@@ -300,6 +343,36 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     inferredUpdateMode ??
     (updateRows ? 'set_range' : updateValue !== undefined ? 'set_cell' : undefined);
 
+  const rowIndex =
+    parsePositiveInteger(raw.rowIndex) ??
+    parsePositiveInteger(raw.row_index) ??
+    parsePositiveInteger(raw.startRow) ??
+    parsePositiveInteger(raw.start_row);
+  const rowCount =
+    parsePositiveInteger(raw.rowCount) ??
+    parsePositiveInteger(raw.row_count) ??
+    parsePositiveInteger(raw.count) ??
+    1;
+  const insertPosition =
+    parseRowInsertPosition(raw.insertPosition) ??
+    parseRowInsertPosition(raw.insert_position) ??
+    parseRowInsertPosition(raw.position) ??
+    'below';
+  const appendAnchorCell =
+    normalizeTargetRange(
+      parseString(raw.appendAnchorCell) ??
+        parseString(raw.append_anchor_cell) ??
+        parseString(raw.anchorCell) ??
+        parseString(raw.anchor_cell)
+    ) || 'A1';
+  const chartType = parseString(raw.chartType) ?? parseString(raw.chart_type);
+  const chartTitle = parseString(raw.chartTitle) ?? parseString(raw.chart_title);
+  const chartPlacement =
+    parseChartPlacement(raw.chartPlacement) ??
+    parseChartPlacement(raw.chart_placement) ??
+    parseChartPlacement(raw.placement) ??
+    'current_sheet';
+
   return {
     action,
     prompt: parseString(raw.prompt) ?? parseString(raw.request),
@@ -324,6 +397,13 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     targetRange,
     updateRows,
     updateValue,
+    rowIndex,
+    rowCount: Math.min(rowCount, 100),
+    insertPosition,
+    appendAnchorCell,
+    chartType,
+    chartTitle,
+    chartPlacement,
     browserType: (parseString(raw.browserType) ??
       parseString(raw.browser_type)) as GoogleSheetsGeminiToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber) ?? parseNumber(raw.display_number),
@@ -351,18 +431,27 @@ const navigateTo = async (
   });
 
   const navResult = unwrapToolResult(navResponse) || {};
-  const resolvedWindowId = navResult.windowId || windowId;
+  const nested = (navResult as any)?.result || {};
+  const resolvedWindowId =
+    parseStringOrNumber((navResult as any)?.windowId) ||
+    parseStringOrNumber((navResult as any)?.tabId) ||
+    parseStringOrNumber((nested as any)?.windowId) ||
+    parseStringOrNumber((nested as any)?.tabId) ||
+    windowId;
   if (!resolvedWindowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
 
   return {
     windowId: resolvedWindowId,
-    appId: navResult.appId,
-    url: navResult.url || url,
-    title: navResult.title,
-    capturePath: navResult.capturePath,
-    screenshotPath: navResult.screenshotPath,
+    appId: parseString((navResult as any)?.appId) || parseString((nested as any)?.appId),
+    url: parseString((navResult as any)?.url) || parseString((nested as any)?.url) || url,
+    title: parseString((navResult as any)?.title) || parseString((nested as any)?.title),
+    capturePath:
+      parseString((navResult as any)?.capturePath) || parseString((nested as any)?.capturePath),
+    screenshotPath:
+      parseString((navResult as any)?.screenshotPath) ||
+      parseString((nested as any)?.screenshotPath),
   };
 };
 
@@ -735,6 +824,340 @@ const clearSelectedSheetRange = async (
   };
 };
 
+const clickSheetsMenuAction = async (
+  windowId: string,
+  menuLabels: string[],
+  itemLabels: string[],
+  reason: string
+): Promise<{
+  clicked: boolean;
+  menuLabel?: string;
+  itemLabel?: string;
+  failure?: string;
+  availableItems?: string[];
+}> => {
+  const script = `(async () => {
+    const menuLabels = ${JSON.stringify(menuLabels.map(label => label.toLowerCase()))};
+    const itemLabels = ${JSON.stringify(itemLabels.map(label => label.toLowerCase()))};
+    const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const isVisible = element => {
+      if (!(element instanceof HTMLElement)) return false;
+      const style = window.getComputedStyle(element);
+      if (style.display === 'none' || style.visibility === 'hidden') return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const getText = element =>
+      normalize(
+        element?.getAttribute?.('aria-label') ||
+          element?.textContent ||
+          element?.getAttribute?.('data-tooltip') ||
+          ''
+      );
+    const clickElement = element => {
+      if (!(element instanceof HTMLElement)) return false;
+      element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
+      element.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
+      element.click();
+      return true;
+    };
+    const matchesLabel = (text, label) => {
+      if (text === label || text.includes(label)) return true;
+      const tokens = String(label)
+        .split(/\\s+/)
+        .map(token => token.trim())
+        .filter(token => token.length >= 3);
+      return tokens.length > 0 && tokens.every(token => text.includes(token));
+    };
+    const findByLabels = (elements, labels) =>
+      elements.find(element => {
+        if (!isVisible(element)) return false;
+        const text = getText(element);
+        return labels.some(label => matchesLabel(text, label));
+      });
+
+    const topMenuCandidates = Array.from(
+      document.querySelectorAll(
+        '[role="menubar"] [role="menuitem"], [role="menubar"] [role="button"], [aria-haspopup="true"]'
+      )
+    );
+    const menuTarget = findByLabels(topMenuCandidates, menuLabels);
+    if (!menuTarget) {
+      return { clicked: false, failure: 'menu_not_found' };
+    }
+    const menuLabel = getText(menuTarget);
+    clickElement(menuTarget);
+
+    const deadline = Date.now() + 1800;
+    const getMenuItems = () =>
+      Array.from(
+        document.querySelectorAll(
+          '[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"]'
+        )
+      );
+    const tryFindItem = () => findByLabels(getMenuItems(), itemLabels);
+
+    let itemTarget = tryFindItem();
+    while (!itemTarget && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 120));
+      itemTarget = tryFindItem();
+    }
+
+    if (!itemTarget) {
+      const availableItems = getMenuItems()
+        .map(item => getText(item))
+        .filter(Boolean)
+        .slice(0, 40);
+      return { clicked: false, menuLabel, failure: 'menu_item_not_found', availableItems };
+    }
+    const itemLabel = getText(itemTarget);
+    clickElement(itemTarget);
+    return { clicked: true, menuLabel, itemLabel };
+  })();`;
+
+  const result = (await runSheetScript(windowId, script, reason, DIRECT_UPDATE_TIMEOUT_MS)) as
+    | {
+        clicked?: boolean;
+        menuLabel?: string;
+        itemLabel?: string;
+        failure?: string;
+        availableItems?: unknown;
+      }
+    | undefined;
+
+  return {
+    clicked: Boolean(result?.clicked),
+    ...(parseString(result?.menuLabel) ? { menuLabel: parseString(result?.menuLabel) } : {}),
+    ...(parseString(result?.itemLabel) ? { itemLabel: parseString(result?.itemLabel) } : {}),
+    ...(parseString(result?.failure) ? { failure: parseString(result?.failure) } : {}),
+    ...(Array.isArray(result?.availableItems)
+      ? {
+          availableItems: result!.availableItems!.filter(
+            (entry): entry is string => typeof entry === 'string' && entry.trim().length > 0
+          ),
+        }
+      : {}),
+  };
+};
+
+const moveSelectionToAppendRow = async (
+  windowId: string
+): Promise<{ moved: boolean; jumpDownDispatched: boolean; stepDownDispatched: boolean }> => {
+  const script = `(() => {
+    const target = document.activeElement instanceof EventTarget ? document.activeElement : document;
+    const isMac = /mac/i.test(navigator.platform || '');
+    const send = (key, code, keyCode, modifiers = {}) =>
+      target.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key,
+          code,
+          which: keyCode,
+          keyCode,
+          bubbles: true,
+          cancelable: true,
+          ...modifiers,
+        })
+      );
+    const jumpDownDispatched = send('ArrowDown', 'ArrowDown', 40, isMac ? { metaKey: true } : { ctrlKey: true });
+    const stepDownDispatched = send('ArrowDown', 'ArrowDown', 40);
+    return {
+      moved: Boolean(jumpDownDispatched && stepDownDispatched),
+      jumpDownDispatched: Boolean(jumpDownDispatched),
+      stepDownDispatched: Boolean(stepDownDispatched),
+    };
+  })();`;
+
+  const result = (await runSheetScript(
+    windowId,
+    script,
+    'Move selection to next append row in Google Sheets',
+    DIRECT_UPDATE_TIMEOUT_MS
+  )) as { moved?: boolean; jumpDownDispatched?: boolean; stepDownDispatched?: boolean } | undefined;
+
+  return {
+    moved: Boolean(result?.moved),
+    jumpDownDispatched: Boolean(result?.jumpDownDispatched),
+    stepDownDispatched: Boolean(result?.stepDownDispatched),
+  };
+};
+
+const selectSheetRowRange = async (
+  windowId: string,
+  rowIndex: number,
+  rowCount: number
+): Promise<{
+  selected: boolean;
+  method: string;
+  value?: string;
+  reason?: string;
+  rowRange: string;
+}> => {
+  const start = Math.max(1, rowIndex);
+  const end = Math.max(start, start + Math.max(1, rowCount) - 1);
+  const rowRange = `${start}:${end}`;
+  const selected = await selectSheetRange(windowId, rowRange);
+  return {
+    ...selected,
+    rowRange,
+  };
+};
+
+const insertRowsByMenu = async (
+  windowId: string,
+  rowIndex: number,
+  rowCount: number,
+  position: RowInsertPosition
+): Promise<Record<string, unknown>> => {
+  const selection = await selectSheetRowRange(windowId, rowIndex, rowCount);
+  if (!selection.selected) {
+    throw new Error(
+      `Failed to select row range ${selection.rowRange} for insert_rows (${selection.reason || selection.method}).`
+    );
+  }
+
+  const action = await clickSheetsMenuAction(
+    windowId,
+    ['insert'],
+    position === 'above'
+      ? ['insert row above', 'insert rows above', 'row above', 'rows above']
+      : ['insert row below', 'insert rows below', 'row below', 'rows below'],
+    `Insert ${rowCount} row(s) ${position} row ${rowIndex} in Google Sheets`
+  );
+  if (!action.clicked) {
+    throw new Error(
+      `Failed to insert rows via Sheets menu (${action.failure || 'menu_action_failed'}).`
+    );
+  }
+
+  await sleep(260);
+  const snapshot = await readSheetGridSnapshot(windowId, 8, 8);
+  return {
+    mode: 'insert_rows',
+    rowIndex,
+    rowCount,
+    position,
+    selection,
+    menuAction: action,
+    snapshot,
+  };
+};
+
+const deleteRowsByMenu = async (
+  windowId: string,
+  rowIndex: number,
+  rowCount: number
+): Promise<Record<string, unknown>> => {
+  const selection = await selectSheetRowRange(windowId, rowIndex, rowCount);
+  if (!selection.selected) {
+    throw new Error(
+      `Failed to select row range ${selection.rowRange} for delete_rows (${selection.reason || selection.method}).`
+    );
+  }
+
+  const action = await clickSheetsMenuAction(
+    windowId,
+    ['edit'],
+    ['delete row', 'delete rows'],
+    `Delete ${rowCount} row(s) starting at row ${rowIndex} in Google Sheets`
+  );
+  if (!action.clicked) {
+    throw new Error(
+      `Failed to delete rows via Sheets menu (${action.failure || 'menu_action_failed'}).`
+    );
+  }
+
+  await sleep(260);
+  const snapshot = await readSheetGridSnapshot(windowId, 8, 8);
+  return {
+    mode: 'delete_rows',
+    rowIndex,
+    rowCount,
+    selection,
+    menuAction: action,
+    snapshot,
+  };
+};
+
+const appendRowsAtAnchor = async (
+  windowId: string,
+  anchorCell: string,
+  rows: SheetCellValue[][]
+): Promise<Record<string, unknown>> => {
+  if (!rows.length) {
+    throw new Error('append_rows requires rows with at least one row.');
+  }
+  const selected = await selectSheetRange(windowId, anchorCell);
+  if (!selected.selected) {
+    throw new Error(
+      `Failed to select append anchor "${anchorCell}" (${selected.reason || selected.method}).`
+    );
+  }
+  await sleep(120);
+  const moved = await moveSelectionToAppendRow(windowId);
+  await sleep(120);
+
+  const tsv = rowsToTsv(rows);
+  const pasteResult = await pasteTsvIntoSheet(windowId, tsv);
+  if (!pasteResult.pasted) {
+    throw new Error(
+      `Failed to append rows in Google Sheets (clipboard=${pasteResult.clipboardWrite}).`
+    );
+  }
+  await sleep(260);
+  const snapshot = await readSheetGridSnapshot(windowId, 8, 8);
+  return {
+    mode: 'append_rows',
+    anchorCell,
+    rowCount: rows.length,
+    columnCount: rows[0]?.length || 0,
+    selected,
+    moved,
+    pasteResult,
+    snapshot,
+  };
+};
+
+const createChartFromRange = async (
+  windowId: string,
+  range: string,
+  chartType?: string,
+  chartTitle?: string,
+  chartPlacement: ChartPlacement = 'current_sheet'
+): Promise<Record<string, unknown>> => {
+  const selected = await selectSheetRange(windowId, range);
+  if (!selected.selected) {
+    throw new Error(
+      `Failed to select chart range "${range}" (${selected.reason || selected.method}).`
+    );
+  }
+  await sleep(150);
+
+  const chartAction = await clickSheetsMenuAction(
+    windowId,
+    ['insert'],
+    ['chart', 'insert chart'],
+    `Create chart from range ${range} in Google Sheets`
+  );
+  if (!chartAction.clicked) {
+    throw new Error(
+      `Failed to create chart via Sheets menu (${chartAction.failure || 'menu_action_failed'}).`
+    );
+  }
+
+  await sleep(500);
+  const snapshot = await readSheetGridSnapshot(windowId, 6, 6);
+  return {
+    mode: 'create_chart',
+    range,
+    chartType,
+    chartTitle,
+    chartPlacement,
+    selected,
+    chartAction,
+    snapshot,
+  };
+};
+
 const readSheetGridSnapshot = async (
   windowId: string,
   maxRows = 8,
@@ -891,7 +1314,7 @@ const applyDirectSheetUpdate = async (
 };
 
 const buildDirectEditGuidance = (): string =>
-  'You can still edit without Gemini by using action "update_sheet" (or modify_sheet fallback) with fields like updateMode="set_cell"| "set_range"| "clear_range", targetRange="A1" or "A1:C5", plus value/rows.';
+  'Use deterministic actions like "update_sheet" (set_cell/set_range/clear_range), "append_rows", "insert_rows", "delete_rows", or "create_chart" when available.';
 
 const isLikelyGeminiAvailabilityError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error || '');
@@ -1467,20 +1890,114 @@ const run = async () => {
   let activeNav: NavigationResult | undefined;
   let geminiResult: Record<string, unknown> | undefined;
   let geminiPrompt: string | undefined;
+  let resolvedSheetUrl = input.sheetUrl;
+
+  const readSheetWindowMetadata = async (
+    windowId: string,
+    reason: string
+  ): Promise<{ sheetUrl: string; title?: string }> => {
+    const pageMeta = (await runSheetScript(
+      windowId,
+      `(() => ({ url: location.href, title: document.title }))();`,
+      reason
+    )) as { url?: string; title?: string } | undefined;
+    const pageUrl = parseString(pageMeta?.url);
+    if (!pageUrl) {
+      throw new Error(
+        `Unable to read the current URL from sheet target "${windowId}". Pass sheetUrl explicitly.`
+      );
+    }
+    let normalized: string | undefined;
+    try {
+      normalized = normalizeSheetUrl(pageUrl);
+    } catch {
+      throw new Error(
+        `Target "${windowId}" is not currently on a Google Sheets URL. Provide a Sheets sheetUrl or target a Sheets tab/window.`
+      );
+    }
+    if (!normalized) {
+      throw new Error(
+        `Unable to resolve a Google Sheets URL from target "${windowId}". Pass sheetUrl explicitly.`
+      );
+    }
+    return {
+      sheetUrl: normalized,
+      title: parseString(pageMeta?.title),
+    };
+  };
+
+  const requireSheetUrl = async (): Promise<string> => {
+    if (resolvedSheetUrl) return resolvedSheetUrl;
+    if (input.sheetWindowId) {
+      const metadata = await readSheetWindowMetadata(
+        input.sheetWindowId,
+        'Resolve target Google Sheet URL from provided tab/window target'
+      );
+      resolvedSheetUrl = metadata.sheetUrl;
+      return resolvedSheetUrl;
+    }
+    throw new Error(
+      `sheetUrl is required for action "${input.action}" when no sheetWindowId/windowId/tabId target is provided.`
+    );
+  };
+
+  const resolveSheetWindowOrNavigate = async (
+    navigateReason: string
+  ): Promise<NavigationResult> => {
+    const targetSheetUrl = await requireSheetUrl();
+    if (input.sheetWindowId) {
+      const metadata = await readSheetWindowMetadata(
+        input.sheetWindowId,
+        'Read active sheet window metadata before deciding navigation'
+      );
+      resolvedSheetUrl = resolvedSheetUrl || metadata.sheetUrl;
+      if (
+        !targetSheetUrl ||
+        normalizeSheetUrl(targetSheetUrl) === normalizeSheetUrl(metadata.sheetUrl)
+      ) {
+        return {
+          windowId: input.sheetWindowId,
+          url: metadata.sheetUrl,
+          title: metadata.title,
+        };
+      }
+    }
+    return navigateTo(targetSheetUrl, input, navigateReason, input.sheetWindowId);
+  };
 
   if (input.action === 'open' || input.action === 'open_sheet') {
-    activeNav = await navigateTo(
-      input.sheetUrl,
-      input,
-      'Open target Google Sheet',
-      input.sheetWindowId
-    );
+    const targetSheetUrl = await requireSheetUrl();
+    if (input.sheetWindowId) {
+      const metadata = await readSheetWindowMetadata(
+        input.sheetWindowId,
+        'Read active sheet metadata'
+      );
+      if (normalizeSheetUrl(targetSheetUrl) === normalizeSheetUrl(metadata.sheetUrl)) {
+        activeNav = {
+          windowId: input.sheetWindowId,
+          url: metadata.sheetUrl,
+          title: metadata.title,
+        };
+      } else {
+        activeNav = await navigateTo(
+          targetSheetUrl,
+          input,
+          'Open target Google Sheet',
+          input.sheetWindowId
+        );
+      }
+    } else {
+      activeNav = await navigateTo(
+        targetSheetUrl,
+        input,
+        'Open target Google Sheet',
+        input.sheetWindowId
+      );
+    }
   } else if (input.action === 'enable_gemini') {
-    sheetNav = await navigateTo(
-      input.sheetUrl,
-      input,
-      'Open target Google Sheet before enabling Gemini',
-      input.sheetWindowId
+    const targetSheetUrl = await requireSheetUrl();
+    sheetNav = await resolveSheetWindowOrNavigate(
+      'Open target Google Sheet before enabling Gemini'
     );
 
     await sleep(600);
@@ -1505,7 +2022,7 @@ const run = async () => {
       await sleep(500);
 
       sheetNav = await navigateTo(
-        input.sheetUrl,
+        targetSheetUrl,
         input,
         'Refresh Google Sheet after Gemini enrollment update',
         sheetNav.windowId
@@ -1552,15 +2069,37 @@ const run = async () => {
         `action "update_sheet" requires direct edit fields (updateMode + targetRange). ${buildDirectEditGuidance()}`
       );
     }
+    const targetSheetUrl = await requireSheetUrl();
     const directUrl = input.targetRange
-      ? buildSheetUrlWithRange(input.sheetUrl, input.targetRange)
-      : input.sheetUrl;
-    sheetNav = await navigateTo(
-      directUrl,
-      input,
-      'Open target Google Sheet for direct updates',
-      input.sheetWindowId
-    );
+      ? buildSheetUrlWithRange(targetSheetUrl, input.targetRange)
+      : targetSheetUrl;
+    if (input.sheetWindowId) {
+      const metadata = await readSheetWindowMetadata(
+        input.sheetWindowId,
+        'Read active sheet metadata before direct updates'
+      );
+      if (normalizeSheetUrl(targetSheetUrl) === normalizeSheetUrl(metadata.sheetUrl)) {
+        sheetNav = {
+          windowId: input.sheetWindowId,
+          url: metadata.sheetUrl,
+          title: metadata.title,
+        };
+      } else {
+        sheetNav = await navigateTo(
+          directUrl,
+          input,
+          'Open target Google Sheet for direct updates',
+          input.sheetWindowId
+        );
+      }
+    } else {
+      sheetNav = await navigateTo(
+        directUrl,
+        input,
+        'Open target Google Sheet for direct updates',
+        input.sheetWindowId
+      );
+    }
     await sleep(420);
     const directUpdate = await applyDirectSheetUpdate(input, sheetNav.windowId);
     geminiResult = {
@@ -1568,21 +2107,87 @@ const run = async () => {
       directUpdate,
     };
     activeNav = sheetNav;
+  } else if (input.action === 'append_rows') {
+    if (!input.updateRows || input.updateRows.length === 0) {
+      throw new Error('action "append_rows" requires rows (or values) with at least one row.');
+    }
+    sheetNav = await resolveSheetWindowOrNavigate('Open target Google Sheet for append_rows');
+    await sleep(360);
+    const appendResult = await appendRowsAtAnchor(
+      sheetNav.windowId,
+      input.appendAnchorCell,
+      input.updateRows
+    );
+    geminiResult = {
+      mode: 'append_rows',
+      appendResult,
+    };
+    activeNav = sheetNav;
+  } else if (input.action === 'insert_rows') {
+    const rowIndex = input.rowIndex;
+    if (!rowIndex) {
+      throw new Error('action "insert_rows" requires rowIndex (1-based).');
+    }
+    sheetNav = await resolveSheetWindowOrNavigate('Open target Google Sheet for insert_rows');
+    await sleep(360);
+    const insertResult = await insertRowsByMenu(
+      sheetNav.windowId,
+      rowIndex,
+      input.rowCount,
+      input.insertPosition
+    );
+    geminiResult = {
+      mode: 'insert_rows',
+      insertResult,
+    };
+    activeNav = sheetNav;
+  } else if (input.action === 'delete_rows') {
+    const rowIndex = input.rowIndex;
+    if (!rowIndex) {
+      throw new Error('action "delete_rows" requires rowIndex (1-based).');
+    }
+    sheetNav = await resolveSheetWindowOrNavigate('Open target Google Sheet for delete_rows');
+    await sleep(360);
+    const deleteResult = await deleteRowsByMenu(sheetNav.windowId, rowIndex, input.rowCount);
+    geminiResult = {
+      mode: 'delete_rows',
+      deleteResult,
+    };
+    activeNav = sheetNav;
+  } else if (input.action === 'create_chart') {
+    if (!input.targetRange) {
+      throw new Error('action "create_chart" requires targetRange in A1 notation.');
+    }
+    sheetNav = await resolveSheetWindowOrNavigate('Open target Google Sheet for create_chart');
+    await sleep(360);
+    const chartResult = await createChartFromRange(
+      sheetNav.windowId,
+      input.targetRange,
+      input.chartType,
+      input.chartTitle,
+      input.chartPlacement
+    );
+    geminiResult = {
+      mode: 'create_chart',
+      chartResult,
+    };
+    activeNav = sheetNav;
   } else if (input.action === 'open_gemini') {
     if (input.sheetWindowId) {
-      const pageMeta = (await runSheetScript(
+      const metadata = await readSheetWindowMetadata(
         input.sheetWindowId,
-        `(() => ({ url: location.href, title: document.title }))();`,
         'Read active sheet window metadata'
-      )) as { url?: string; title?: string } | undefined;
+      );
+      resolvedSheetUrl = metadata.sheetUrl;
       sheetNav = {
         windowId: input.sheetWindowId,
-        url: parseString(pageMeta?.url) || input.sheetUrl,
-        title: parseString(pageMeta?.title),
+        url: metadata.sheetUrl,
+        title: metadata.title,
       };
     } else {
+      const targetSheetUrl = await requireSheetUrl();
       sheetNav = await navigateTo(
-        input.sheetUrl,
+        targetSheetUrl,
         input,
         'Open target Google Sheet for in-sheet Gemini',
         input.sheetWindowId
@@ -1601,26 +2206,40 @@ const run = async () => {
       mode: 'sheet_gemini_panel_opened',
     };
   } else if (input.action === 'switch_account') {
-    const chooserUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(input.sheetUrl)}`;
+    const targetSheetUrl = await requireSheetUrl();
+    const chooserUrl = `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(targetSheetUrl)}`;
     activeNav = await navigateTo(chooserUrl, input, 'Switch Google account for sheet');
   } else if (isPromptAction(input.action)) {
     const directPlanPrompt = describeDirectPlan(input);
     const prompt = resolvePrompt(input.action, input.prompt ?? directPlanPrompt);
+    const targetSheetUrl = await requireSheetUrl();
 
     if (input.openSheetFirst || !input.sheetWindowId) {
       sheetNav = await navigateTo(
-        input.sheetUrl,
+        targetSheetUrl,
         input,
         'Open target Google Sheet before Gemini request',
         input.sheetWindowId
       );
     } else {
-      sheetNav = await navigateTo(
-        input.sheetUrl,
-        input,
-        'Reuse target Google Sheet tab for Gemini request',
-        input.sheetWindowId
+      const metadata = await readSheetWindowMetadata(
+        input.sheetWindowId,
+        'Read active sheet metadata for Gemini request reuse'
       );
+      if (normalizeSheetUrl(targetSheetUrl) === normalizeSheetUrl(metadata.sheetUrl)) {
+        sheetNav = {
+          windowId: input.sheetWindowId,
+          url: metadata.sheetUrl,
+          title: metadata.title,
+        };
+      } else {
+        sheetNav = await navigateTo(
+          targetSheetUrl,
+          input,
+          'Reuse target Google Sheet tab for Gemini request',
+          input.sheetWindowId
+        );
+      }
     }
 
     const fallbackToDirectUpdate = async (
@@ -1679,7 +2298,7 @@ const run = async () => {
         await sleep(250);
         const beforeText = await readGeminiPanelText(sheetNav.windowId);
 
-        geminiPrompt = buildGeminiPrompt(input.action, prompt, input.sheetUrl);
+        geminiPrompt = buildGeminiPrompt(input.action, prompt, targetSheetUrl);
         const sent = await sendPromptToSheetGemini(input, sheetNav.windowId, geminiPrompt);
         const panelTextAfterSend = await readGeminiPanelText(sheetNav.windowId);
 
@@ -1741,7 +2360,7 @@ const run = async () => {
     action: input.action,
     prompt: input.prompt,
     geminiPrompt,
-    sheetUrl: input.sheetUrl,
+    sheetUrl: resolvedSheetUrl,
     sheetWindowId: sheetNav?.windowId || input.sheetWindowId || activeNav.windowId,
     geminiWindowId: sheetNav?.windowId || input.geminiWindowId || activeNav.windowId,
     url: activeNav.url,
@@ -1768,9 +2387,17 @@ const run = async () => {
                   ? 'gemini_enabled'
                   : input.action === 'update_sheet'
                     ? 'direct_sheet_update'
-                    : input.action === 'open_gemini'
-                      ? 'sheet_gemini_panel_opened'
-                      : 'account_chooser_opened',
+                    : input.action === 'append_rows'
+                      ? 'append_rows'
+                      : input.action === 'insert_rows'
+                        ? 'insert_rows'
+                        : input.action === 'delete_rows'
+                          ? 'delete_rows'
+                          : input.action === 'create_chart'
+                            ? 'create_chart'
+                            : input.action === 'open_gemini'
+                              ? 'sheet_gemini_panel_opened'
+                              : 'account_chooser_opened',
             ...(geminiResult ? { gemini: geminiResult } : {}),
           } as Record<string, unknown>),
   };

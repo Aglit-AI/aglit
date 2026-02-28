@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 
 import { useTypedTranslation } from '../i18n';
+import { trackEvent } from '../utils/analytics';
 
 // Extend window interface for electronAPI
 declare global {
@@ -16,8 +17,18 @@ const SubscriptionSuccessPage: React.FC = () => {
   const { t } = useTypedTranslation();
   const [searchParams] = useSearchParams();
   const plan = searchParams.get('plan') || 'Premium';
+  const stripeSessionId = searchParams.get('stripeSessionID') || undefined;
+  const isUpgrade = searchParams.get('upgrade') === 'true';
+  const isSeatTopUp = searchParams.get('seatTopUp') === 'true';
 
   useEffect(() => {
+    trackEvent('subscription_checkout_success', {
+      plan,
+      stripe_session_id: stripeSessionId,
+      is_upgrade: isUpgrade ? 1 : 0,
+      is_seat_top_up: isSeatTopUp ? 1 : 0,
+    });
+
     // Try to bring the desktop app into focus
     if (window.electronAPI || navigator.userAgent.includes('Electron')) {
       // We're in Electron context, try to focus main window
@@ -43,7 +54,7 @@ const SubscriptionSuccessPage: React.FC = () => {
 
     // Cleanup interval on unmount
     return () => clearInterval(interval);
-  }, []);
+  }, [isSeatTopUp, isUpgrade, plan, stripeSessionId]);
 
   const handleClose = () => {
     try {

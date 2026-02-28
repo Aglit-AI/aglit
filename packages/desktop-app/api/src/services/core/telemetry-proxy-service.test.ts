@@ -193,4 +193,47 @@ describe('TelemetryProxyService', () => {
       }
     });
   });
+
+  it('forwards respond_to_user_message logs when they are not errors', async () => {
+    process.env = { ...originalEnv, AGLIT_APP_VERSION: '4.1.6-test' };
+    jest.doMock('./file-storage-manager', () => ({
+      FileStorageManager: class {
+        get = jest.fn().mockResolvedValue(null);
+      },
+    }));
+    jest.doMock('../../routers/user-oauth-router', () => ({
+      UserOAuthRouter: {
+        getAccessTokenAndRefreshIfExpired: jest.fn().mockResolvedValue(null),
+      },
+    }));
+
+    await jest.isolateModulesAsync(async () => {
+      const { getTelemetryProxyService } = await import('./telemetry-proxy-service');
+      const service = getTelemetryProxyService() as any;
+      service.storageManager.get = jest
+        .fn()
+        .mockResolvedValue(buildOAuthStorage('Person@Example.com'));
+
+      await service.send({
+        source: 'desktop-api',
+        logs: [
+          {
+            message: 'Done. I have updated your dashboard.',
+            level: 'info',
+            tags: ['telemetry_kind:respond_to_user_message'],
+          },
+        ],
+      });
+
+      expect(service.pendingLogs).toHaveLength(1);
+      const pendingLog = service.pendingLogs[0];
+      expect(pendingLog?.message).toContain('updated your dashboard');
+      expect(pendingLog?.tags).toContain('telemetry_kind:respond_to_user_message');
+      expect(pendingLog?.attributes?.user_email).toBe('person@example.com');
+
+      if (service.flushTimer) {
+        clearInterval(service.flushTimer);
+      }
+    });
+  });
 });

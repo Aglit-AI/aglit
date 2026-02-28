@@ -68,42 +68,46 @@ describe('claude-keychain', () => {
     });
   });
 
-  it('prefers the freshest credential when multiple candidates resolve', () => {
+  it('prefers hashed credentials over plain credentials when both are usable', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
 
-    const candidates = getClaudeCredentialServiceCandidates('/tmp/claude-config');
-    const olderService = candidates[0];
-    const fresherService = candidates[candidates.length - 1];
+    const hashedService = 'Claude Code-credentials-deadbeef';
+    const plainService = 'Claude Code-credentials';
 
     execFileSyncMock.mockImplementation((command: string, args: string[]) => {
       if (command !== 'security' || !Array.isArray(args)) {
         throw new Error('Unexpected command');
       }
       const action = String(args[0] ?? '');
-      if (action !== 'find-generic-password') {
-        throw new Error(`Unexpected security action: ${action}`);
+      if (action === 'find-generic-password') {
+        const serviceIndex = args.findIndex(value => value === '-s');
+        const service = String(args[serviceIndex + 1] ?? '');
+        if (service === hashedService) {
+          return JSON.stringify({
+            claudeAiOauth: {
+              accessToken: 'hashed-token',
+              expiresAt: Date.now() + 60 * 1000,
+            },
+          });
+        }
+        if (service === plainService) {
+          return JSON.stringify({
+            claudeAiOauth: {
+              accessToken: 'plain-token',
+              expiresAt: Date.now() + 10 * 60 * 1000,
+            },
+          });
+        }
+        throw new Error('Item not found');
+      }
+      if (action === 'list-keychains') {
+        return '"/Users/test/Library/Keychains/login.keychain-db"\n';
+      }
+      if (action === 'dump-keychain') {
+        return `"${hashedService}"\n`;
       }
 
-      const serviceIndex = args.findIndex(value => value === '-s');
-      const service = String(args[serviceIndex + 1] ?? '');
-      if (service === olderService) {
-        return JSON.stringify({
-          claudeAiOauth: {
-            accessToken: 'older-token',
-            expiresAt: Date.now() + 60 * 1000,
-          },
-        });
-      }
-      if (service === fresherService) {
-        return JSON.stringify({
-          claudeAiOauth: {
-            accessToken: 'fresher-token',
-            expiresAt: Date.now() + 10 * 60 * 1000,
-          },
-        });
-      }
-
-      throw new Error('Item not found');
+      throw new Error(`Unexpected security action: ${action}`);
     });
 
     const match = findClaudeCredentialsInKeychain({
@@ -112,8 +116,8 @@ describe('claude-keychain', () => {
     });
 
     expect(match).toEqual({
-      serviceName: fresherService,
-      credentialsJson: expect.stringContaining('fresher-token'),
+      serviceName: hashedService,
+      credentialsJson: expect.stringContaining('hashed-token'),
     });
   });
 

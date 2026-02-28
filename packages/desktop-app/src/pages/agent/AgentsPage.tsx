@@ -1338,6 +1338,7 @@ export function AgentsPage() {
   const hasUnsavedChanges = hasToolsChanges || hasToolContextChanges;
 
   const [detailsSaveStatus, setDetailsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const detailsSeededAgentIdRef = useRef<string | null>(null);
   const [detailsFormData, setDetailsFormData] = useState<AgentDetailsFormData>({
     name: '',
     systemPrompt: '',
@@ -2141,6 +2142,10 @@ export function AgentsPage() {
   // Initialize form data when current agent changes
   React.useEffect(() => {
     const source = agentConfig ?? current;
+    const sourceId = typeof source?.id === 'string' ? source.id : null;
+    if (isFormInitialized && sourceId && sourceId === currentAgentId) {
+      return;
+    }
     if (source) {
       const chatProviderNormalized = normalizeProviderInput(
         typeof source.providerSettings?.chatProvider === 'string'
@@ -2206,14 +2211,7 @@ export function AgentsPage() {
         visionProvider: 'system',
       }));
     }
-  }, [
-    agentConfig,
-    currentAgentId,
-    filteredBackendAgents,
-    current,
-    resolvedExamplePhrases,
-    systemDefaultProvider,
-  ]);
+  }, [agentConfig, currentAgentId, current, resolvedExamplePhrases, isFormInitialized]);
 
   // Get all available tools from the tools endpoint for tool selection
   const {
@@ -2512,10 +2510,21 @@ export function AgentsPage() {
   }, [toolReasonRequired, toolApprovalRequired, syncReasonFlag, isFormInitialized]);
 
   useEffect(() => {
-    // Reset initialization flag when agent changes
-    setIsFormInitialized(false);
+    if (!currentAgentId) {
+      detailsSeededAgentIdRef.current = null;
+      setIsFormInitialized(false);
+      return;
+    }
 
-    if (!agentConfig || agentLoading || !currentAgentId) return;
+    const isAgentSwitch = detailsSeededAgentIdRef.current !== currentAgentId;
+    if (isAgentSwitch) {
+      detailsSeededAgentIdRef.current = currentAgentId;
+      setIsFormInitialized(false);
+    } else if (isFormInitialized) {
+      return;
+    }
+
+    if (!agentConfig || agentLoading) return;
 
     // Extract tool names from the agent config
     const toolIds = agentConfig.toolIds ?? [];
@@ -2618,6 +2627,7 @@ export function AgentsPage() {
     setAgentDescription,
     setAgentStartDirectory,
     resolvedExamplePhrases,
+    isFormInitialized,
   ]);
 
   const handleToggle = useCallback((name: string) => {
@@ -2910,6 +2920,7 @@ export function AgentsPage() {
     setDetailsSaveStatus('saving');
 
     try {
+      const isRootAgent = current.id === ROOT_AGENT_ID;
       const trimmedStartDirectory = detailsFormData.startDirectory.trim();
       const chatProviderSelection =
         detailsFormData.chatProvider === 'system' ? undefined : detailsFormData.chatProvider;
@@ -2936,26 +2947,31 @@ export function AgentsPage() {
         SYSTEM_AVATAR_ACTIONS
       );
       const sanitizedAssets = sanitizeAgentAssets(detailsFormData.assets);
-      const updates: ApiUpdateAgentRequest = {
-        name: detailsFormData.name.trim() || current.name,
-        systemPrompt: detailsFormData.systemPrompt,
-        shortDescription: detailsFormData.shortDescription,
-        picture: detailsFormData.picture,
-        categories: detailsFormData.categories,
-        startDirectory: trimmedStartDirectory || undefined,
-        examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
-        introductionPhrases: sanitizedIntroductionPhrases,
-        fillerPhrases: sanitizedFillerPhrases,
-        avatarEmotions: sanitizedAvatarEmotions,
-        avatarActions: sanitizedAvatarActions,
-        assets: sanitizedAssets as ApiUpdateAgentRequest['assets'],
-        providerSettings: {
-          chatProvider: chatProviderSelection,
-          chatModel: trimmedChatModel || undefined,
-          visionProvider: visionProviderSelection,
-          visionModel: trimmedVisionModel || undefined,
-        } as ApiUpdateAgentRequest['providerSettings'],
-      };
+      const updates: ApiUpdateAgentRequest = isRootAgent
+        ? {
+            // Root-agent update API only accepts a restricted field set.
+            examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
+          }
+        : {
+            name: detailsFormData.name.trim() || current.name,
+            systemPrompt: detailsFormData.systemPrompt,
+            shortDescription: detailsFormData.shortDescription,
+            picture: detailsFormData.picture,
+            categories: detailsFormData.categories,
+            startDirectory: trimmedStartDirectory || undefined,
+            examplePhrases: sanitizedExamplePhrases as ApiUpdateAgentRequest['examplePhrases'],
+            introductionPhrases: sanitizedIntroductionPhrases,
+            fillerPhrases: sanitizedFillerPhrases,
+            avatarEmotions: sanitizedAvatarEmotions,
+            avatarActions: sanitizedAvatarActions,
+            assets: sanitizedAssets as ApiUpdateAgentRequest['assets'],
+            providerSettings: {
+              chatProvider: chatProviderSelection,
+              chatModel: trimmedChatModel || undefined,
+              visionProvider: visionProviderSelection,
+              visionModel: trimmedVisionModel || undefined,
+            } as ApiUpdateAgentRequest['providerSettings'],
+          };
 
       const updatedAgent = await updateAgentMutation.mutateAsync({
         agentId: current.id,

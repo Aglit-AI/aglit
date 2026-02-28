@@ -1,10 +1,15 @@
 import React, { useEffect } from 'react';
 
 import { useTypedTranslation } from '../i18n';
+import { trackEvent } from '../utils/analytics';
 
 const SubscriptionCancelledPage: React.FC = () => {
   const { t } = useTypedTranslation();
   useEffect(() => {
+    trackEvent('subscription_checkout_cancelled', {
+      source: 'stripe_checkout',
+    });
+
     // Auto-close window after 3 seconds
     const interval = setInterval(() => {
       try {

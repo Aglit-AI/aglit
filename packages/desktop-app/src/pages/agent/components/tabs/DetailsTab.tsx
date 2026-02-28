@@ -202,6 +202,7 @@ export function DetailsTab({
   const [visionProviderMenuOpen, setVisionProviderMenuOpen] = React.useState(false);
   const [chatModelMenuOpen, setChatModelMenuOpen] = React.useState(false);
   const [visionModelMenuOpen, setVisionModelMenuOpen] = React.useState(false);
+  const [exampleTagDrafts, setExampleTagDrafts] = React.useState<Record<number, string>>({});
   const [showImportSourceDialog, setShowImportSourceDialog] = React.useState(false);
   const [showWakeWordUpsell, setShowWakeWordUpsell] = React.useState(false);
   const wakeWordUpsellShownRef = React.useRef(false);
@@ -904,14 +905,12 @@ export function DetailsTab({
 
       <DetailSectionCard
         title="Example Phrases"
-        description="Provide ready-made prompts so teammates can launch the agent quickly."
+        description="Provide ready-made prompts and tags so teammates can launch the agent quickly."
       >
         <div className="space-y-4">
           {(formData.examplePhrases || []).length === 0 && (
             <p className="text-xs text-slate-400">
-              {isSystemAgent
-                ? 'System agents do not expose example phrases.'
-                : 'No example phrases yet. Add one to help teammates launch this agent quickly.'}
+              {'No example phrases yet. Add one to help teammates launch this agent quickly.'}
             </p>
           )}
 
@@ -962,14 +961,20 @@ export function DetailsTab({
             {paginatedExamplePhrases.map((phraseEntry, pageIndex) => {
               const globalIndex = (examplePhrasesPage - 1) * EXAMPLE_PHRASES_PER_PAGE + pageIndex;
               const phrase = phraseEntry?.phrase || '';
-              const tags = Array.isArray(phraseEntry?.tags) ? phraseEntry.tags : [];
-              const tagsValue = tags.join(', ');
+              const tagsValue = Array.isArray(phraseEntry?.tags) ? phraseEntry.tags.join(', ') : '';
+              const tagsInputValue = exampleTagDrafts[globalIndex] ?? tagsValue;
               return (
-                <div key={globalIndex} className="space-y-2">
-                  <div className="flex items-center gap-2">
+                <div
+                  key={globalIndex}
+                  className="flex flex-col gap-2 rounded-xl border border-slate-800/70 bg-slate-950/40 p-2 sm:flex-row sm:items-center"
+                >
+                  <div className="w-full sm:flex-1">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Prompt
+                    </label>
                     <input
                       type="text"
-                      className="flex-1 rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm"
+                      className="w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm"
                       value={phrase}
                       onChange={e => {
                         const newPhrases = [...(formData.examplePhrases || [])];
@@ -979,47 +984,25 @@ export function DetailsTab({
                         };
                         onFormChange('examplePhrases', newPhrases);
                       }}
-                      placeholder="Enter an example prompt..."
-                      disabled={isSystemAgent}
+                      placeholder="Build an onboarding checklist"
                     />
-                    {!isSystemAgent && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const newPhrases = (formData.examplePhrases || []).filter(
-                            (_, i) => i !== globalIndex
-                          );
-                          onFormChange('examplePhrases', newPhrases);
-                        }}
-                        disabled={isSystemAgent}
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Remove phrase"
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
                   </div>
-                  <div className="flex flex-col gap-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {tags.length > 0 ? (
-                        tags.map(tag => (
-                          <span
-                            key={tag}
-                            className="inline-flex items-center rounded-full bg-slate-800/70 px-2 py-0.5 text-[11px] text-slate-200 ring-1 ring-slate-700/60"
-                          >
-                            {tag}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="text-[11px] text-slate-500">No tags</span>
-                      )}
-                    </div>
+                  <div className="w-full sm:w-44">
+                    <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                      Tags (comma separated)
+                    </label>
                     <input
                       type="text"
-                      className="rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-100"
-                      value={tagsValue}
+                      className="w-full rounded-lg border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-xs text-slate-100"
+                      value={tagsInputValue}
                       onChange={e => {
-                        const raw = e.target.value
+                        const rawInput = e.target.value;
+                        setExampleTagDrafts(prev => ({
+                          ...prev,
+                          [globalIndex]: rawInput,
+                        }));
+
+                        const raw = rawInput
                           .split(',')
                           .map(tag => tag.trim())
                           .filter(Boolean);
@@ -1030,31 +1013,60 @@ export function DetailsTab({
                         };
                         onFormChange('examplePhrases', newPhrases);
                       }}
-                      placeholder="Tags (comma separated, e.g. hero, onboarding)"
-                      disabled={isSystemAgent}
+                      onBlur={() => {
+                        const normalized = (formData.examplePhrases?.[globalIndex]?.tags || [])
+                          .filter((tag): tag is string => typeof tag === 'string')
+                          .join(', ');
+                        setExampleTagDrafts(prev => ({
+                          ...prev,
+                          [globalIndex]: normalized,
+                        }));
+                      }}
+                      placeholder="company-acme, onboarding"
                     />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const newPhrases = (formData.examplePhrases || []).filter(
+                        (_, i) => i !== globalIndex
+                      );
+                      onFormChange('examplePhrases', newPhrases);
+                      setExampleTagDrafts(prev => {
+                        const next: Record<number, string> = {};
+                        Object.entries(prev).forEach(([key, value]) => {
+                          const index = Number(key);
+                          if (!Number.isFinite(index) || index === globalIndex) {
+                            return;
+                          }
+                          next[index > globalIndex ? index - 1 : index] = value;
+                        });
+                        return next;
+                      });
+                    }}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center self-end rounded-lg border border-slate-700/60 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed sm:self-auto"
+                    title="Remove phrase"
+                  >
+                    <X size={14} />
+                  </button>
                 </div>
               );
             })}
           </div>
 
-          {!isSystemAgent && (
-            <div className="flex items-center justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  const newPhrases = [...(formData.examplePhrases || []), { phrase: '', tags: [] }];
-                  onFormChange('examplePhrases', newPhrases);
-                  setExamplePhrasesPage(totalExamplePhrasePages);
-                }}
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
-                disabled={isSystemAgent}
-              >
-                <Plus size={14} /> Add example phrase
-              </button>
-            </div>
-          )}
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                const newPhrases = [...(formData.examplePhrases || []), { phrase: '', tags: [] }];
+                onFormChange('examplePhrases', newPhrases);
+                setExamplePhrasesPage(totalExamplePhrasePages);
+              }}
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
+            >
+              <Plus size={14} /> Add example phrase
+            </button>
+          </div>
         </div>
       </DetailSectionCard>
 
