@@ -33,7 +33,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Svg, { Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
@@ -53,6 +53,8 @@ import {
   type Provider,
   type ProviderModelInfo,
   type RootAgentContextId,
+  SOCIAL_LINKS,
+  type SocialLinkKey,
   buildRootAgentSession,
   isValidChatModeParam,
   providerDisplayLabel,
@@ -1330,6 +1332,65 @@ const VoiceBarsIcon = ({
   </Svg>
 );
 
+const SocialBrandIconMobile = ({
+  linkKey,
+  size = 14,
+  color = '#dbeafe',
+}: {
+  linkKey: SocialLinkKey;
+  size?: number;
+  color?: string;
+}) => {
+  switch (linkKey) {
+    case 'discord':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M18.9 5.8a15.8 15.8 0 0 0-3.9-1.2l-.2.4-.4 1c-1.6-.2-3.2-.2-4.8 0l-.4-1-.2-.4A15.8 15.8 0 0 0 5.1 5.8C2.8 9.3 2.2 12.8 2.5 16.3a16 16 0 0 0 4.8 2.4l1-1.6c-.6-.2-1.2-.6-1.8-.9l.4-.3.3-.2c3.2 1.5 6.6 1.5 9.8 0l.3.3.4.2c-.6.4-1.2.7-1.8 1l1 1.5a16 16 0 0 0 4.8-2.4c.4-4-.7-7.5-3-10.5ZM9.6 14.3c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Zm4.8 0c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Z"
+            fill={color}
+          />
+        </Svg>
+      );
+    case 'reddit':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M19.2 10.2a2.2 2.2 0 0 0-1.5.6 6.8 6.8 0 0 0-4.9-1.8l1-3.1 2.6.6a1.7 1.7 0 1 0 .3-1.2l-3.3-.8a.7.7 0 0 0-.9.5l-1.2 3.8a6.8 6.8 0 0 0-5 1.8 2.2 2.2 0 1 0-.8 4.3v.2c0 2.6 2.9 4.7 6.5 4.7s6.5-2.1 6.5-4.7v-.2a2.2 2.2 0 1 0 .7-4.4Zm-8.3 5.1c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Zm3.3 2c-.6.6-1.4.8-2.2.8-.9 0-1.7-.2-2.2-.8a.6.6 0 0 1 .9-.9c.3.3.8.5 1.3.5s1-.2 1.4-.5a.6.6 0 0 1 .8 0c.2.3.2.7 0 .9Zm-.1-2c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Z"
+            fill={color}
+          />
+        </Svg>
+      );
+    case 'tiktok':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M14.7 3h2.4a4.6 4.6 0 0 0 3 3v2.5a6.7 6.7 0 0 1-3-.9v6.3a5.8 5.8 0 1 1-5.8-5.8l.7.1v2.4h-.7a3.3 3.3 0 1 0 3.3 3.3V3Z"
+            fill={color}
+          />
+        </Svg>
+      );
+    case 'instagram':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Rect x="4" y="4" width="16" height="16" rx="4.5" stroke={color} strokeWidth="1.8" />
+          <Circle cx="12" cy="12" r="3.5" stroke={color} strokeWidth="1.8" />
+          <Circle cx="16.8" cy="7.3" r="1" fill={color} />
+        </Svg>
+      );
+    case 'youtube':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+          <Path
+            d="M21.3 8.5a2.7 2.7 0 0 0-1.9-1.9C17.8 6.2 12 6.2 12 6.2s-5.8 0-7.4.4a2.7 2.7 0 0 0-1.9 1.9C2.3 10.1 2.3 12 2.3 12s0 1.9.4 3.5a2.7 2.7 0 0 0 1.9 1.9c1.6.4 7.4.4 7.4.4s5.8 0 7.4-.4a2.7 2.7 0 0 0 1.9-1.9c.4-1.6.4-3.5.4-3.5s0-1.9-.4-3.5ZM10.2 14.8V9.2l4.8 2.8-4.8 2.8Z"
+            fill={color}
+          />
+        </Svg>
+      );
+    default:
+      return null;
+  }
+};
+
 type ChatPathOptions = {
   sessionId?: string | null;
   context?: string | null;
@@ -2303,11 +2364,11 @@ export default function App(): React.JSX.Element {
     clearBiometricTimer();
     biometricTimerRef.current = setTimeout(() => {
       setIsBiometricUnlocked(false);
-      setBiometricError('Unlock required');
+      setBiometricError(t('mobileApp.biometric.unlockRequired'));
     }, delay);
 
     return clearBiometricTimer;
-  }, [clearBiometricTimer, hasSession, isBiometricUnlocked]);
+  }, [clearBiometricTimer, hasSession, isBiometricUnlocked, t]);
 
   useEffect(() => {
     if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
@@ -2352,10 +2413,8 @@ export default function App(): React.JSX.Element {
             colors={['rgba(2,6,23,0.98)', 'rgba(15,23,42,0.92)']}
             style={styles.biometricCard}
           >
-            <Text style={styles.biometricTitle}>Unlock required</Text>
-            <Text style={styles.biometricSubtitle}>
-              Use biometrics or device passcode to continue.
-            </Text>
+            <Text style={styles.biometricTitle}>{t('mobileApp.biometric.unlockRequired')}</Text>
+            <Text style={styles.biometricSubtitle}>{t('mobileApp.biometric.subtitle')}</Text>
             {biometricError ? <Text style={styles.biometricError}>{biometricError}</Text> : null}
             <TouchableOpacity
               style={styles.biometricButton}
@@ -2365,7 +2424,7 @@ export default function App(): React.JSX.Element {
               {isBiometricChecking ? (
                 <ActivityIndicator color="#0a1628" />
               ) : (
-                <Text style={styles.biometricButtonText}>Unlock</Text>
+                <Text style={styles.biometricButtonText}>{t('mobileApp.biometric.unlock')}</Text>
               )}
             </TouchableOpacity>
           </LinearGradient>
@@ -2378,6 +2437,7 @@ export default function App(): React.JSX.Element {
     isBiometricChecking,
     isBiometricUnlocked,
     requestBiometricUnlock,
+    t,
   ]);
 
   // Load provider settings and models from desktop API
@@ -2396,7 +2456,7 @@ export default function App(): React.JSX.Element {
     try {
       const token = accessTokenRef.current;
       if (!token) {
-        setProviderSettingsError('Not authenticated');
+        setProviderSettingsError(t('mobileApp.provider.notAuthenticated'));
         return;
       }
 
@@ -2413,7 +2473,7 @@ export default function App(): React.JSX.Element {
 
       if (!settingsResponse.ok) {
         if (settingsResponse.status === 404 || settingsResponse.status >= 500) {
-          setProviderSettingsError('Desktop app not reachable');
+          setProviderSettingsError(t('webApp.appPortal.errors.desktopNotReachableSettings'));
           return;
         }
         throw new Error(`HTTP ${settingsResponse.status}`);
@@ -2440,11 +2500,11 @@ export default function App(): React.JSX.Element {
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
       setProviderModels(PROVIDER_MODELS as Record<Provider, ProviderModelInfo[]>);
-      setProviderSettingsError('Unable to load settings');
+      setProviderSettingsError(t('webApp.appPortal.errors.unableLoadSettings'));
     } finally {
       setProviderSettingsLoading(false);
     }
-  }, [hasSession]);
+  }, [hasSession, t]);
 
   // Save provider settings to desktop API
   const saveProviderSettings = useCallback(
@@ -3328,23 +3388,37 @@ export default function App(): React.JSX.Element {
                   <UserCircle2 size={28} color="#38bdf8" strokeWidth={2.2} />
                   <View style={styles.userBadgeText}>
                     <Text style={styles.userBadgeLabel} numberOfLines={1}>
-                      {userEmail || 'Signed in with Google'}
+                      {userEmail || t('common.auth.signInWithGoogle')}
                     </Text>
                   </View>
                 </View>
+              </View>
+
+              <View style={styles.socialLinksRow}>
+                {SOCIAL_LINKS.map(link => (
+                  <TouchableOpacity
+                    key={link.key}
+                    style={styles.socialIconButton}
+                    onPress={() => handleSocialLinkPress(link.key, link.url)}
+                    accessibilityRole="button"
+                    accessibilityLabel={link.label}
+                  >
+                    <SocialBrandIconMobile linkKey={link.key} />
+                  </TouchableOpacity>
+                ))}
               </View>
 
               {/* Provider API Settings */}
               <View style={styles.providerSettingsSection}>
                 <View style={styles.providerSettingsHeader}>
                   <Settings size={16} color="#38bdf8" strokeWidth={2.2} />
-                  <Text style={styles.providerSettingsTitle}>Provider API</Text>
+                  <Text style={styles.providerSettingsTitle}>{t('webApp.providerApi')}</Text>
                   {providerSettingsLoading && (
                     <Text style={styles.providerLoadingText}>{t('common.status.loading')}</Text>
                   )}
                 </View>
                 <Text style={styles.providerSettingsDescription}>
-                  Configure your preferred AI providers for chat and vision capabilities.
+                  {t('webApp.appPortal.providerDescription')}
                 </Text>
 
                 {/* Error message when desktop is unreachable */}
@@ -3353,11 +3427,11 @@ export default function App(): React.JSX.Element {
                 ) : null}
 
                 {/* Chat AI Section */}
-                <Text style={styles.providerSectionLabel}>Chat AI</Text>
+                <Text style={styles.providerSectionLabel}>{t('settings.chatAi')}</Text>
 
                 {/* Chat Provider Dropdown */}
                 <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Provider</Text>
+                  <Text style={styles.providerFieldLabel}>{t('webApp.provider')}</Text>
                   <TouchableOpacity
                     style={[
                       styles.providerDropdownButton,
@@ -3378,7 +3452,7 @@ export default function App(): React.JSX.Element {
                       <Text style={styles.providerDropdownText}>
                         {selectedProvider
                           ? providerDisplayLabel(selectedProvider)
-                          : 'Select provider'}
+                          : t('webApp.appPortal.selectProvider')}
                       </Text>
                     </View>
                     <ChevronDown
@@ -3412,7 +3486,7 @@ export default function App(): React.JSX.Element {
 
                 {/* Chat Model Dropdown */}
                 <View style={styles.providerFieldContainer}>
-                  <Text style={styles.providerFieldLabel}>Model</Text>
+                  <Text style={styles.providerFieldLabel}>{t('webApp.model')}</Text>
                   <TouchableOpacity
                     style={[
                       styles.providerDropdownButton,
@@ -3428,7 +3502,7 @@ export default function App(): React.JSX.Element {
                     <Text style={styles.providerDropdownText}>
                       {modelName
                         ? chatModels.find(m => m.id === modelName)?.name || modelName
-                        : 'Select model'}
+                        : t('webApp.appPortal.selectModel')}
                     </Text>
                     <ChevronDown
                       size={16}
@@ -3457,11 +3531,11 @@ export default function App(): React.JSX.Element {
                 {SHOW_VISION_PROVIDER_SETTINGS ? (
                   <>
                     {/* Vision AI Section (hidden for now) */}
-                    <Text style={styles.providerSectionLabel}>Vision AI</Text>
+                    <Text style={styles.providerSectionLabel}>{t('settings.visionAi')}</Text>
 
                     {/* Vision Provider Dropdown */}
                     <View style={styles.providerFieldContainer}>
-                      <Text style={styles.providerFieldLabel}>Provider</Text>
+                      <Text style={styles.providerFieldLabel}>{t('webApp.provider')}</Text>
                       <TouchableOpacity
                         style={[
                           styles.providerDropdownButton,
@@ -3483,7 +3557,7 @@ export default function App(): React.JSX.Element {
                           <Text style={styles.providerDropdownText}>
                             {visionProvider
                               ? providerDisplayLabel(visionProvider)
-                              : 'Select provider'}
+                              : t('webApp.appPortal.selectProvider')}
                           </Text>
                         </View>
                         <ChevronDown
@@ -3522,7 +3596,7 @@ export default function App(): React.JSX.Element {
 
                     {/* Vision Model Dropdown */}
                     <View style={styles.providerFieldContainer}>
-                      <Text style={styles.providerFieldLabel}>Model</Text>
+                      <Text style={styles.providerFieldLabel}>{t('webApp.model')}</Text>
                       <TouchableOpacity
                         style={[
                           styles.providerDropdownButton,
@@ -3539,7 +3613,7 @@ export default function App(): React.JSX.Element {
                           {visionModelName
                             ? visionModels.find(m => m.id === visionModelName)?.name ||
                               visionModelName
-                            : 'Select model'}
+                            : t('webApp.appPortal.selectModel')}
                         </Text>
                         <ChevronDown
                           size={16}
@@ -3573,13 +3647,15 @@ export default function App(): React.JSX.Element {
               <View style={styles.providerSettingsSection}>
                 <View style={styles.providerSettingsHeader}>
                   <Hash size={16} color="#38bdf8" strokeWidth={2.2} />
-                  <Text style={styles.providerSettingsTitle}>Computer Metrics</Text>
+                  <Text style={styles.providerSettingsTitle}>
+                    {t('mobileApp.account.computerMetrics')}
+                  </Text>
                   {computerMetricsLoading && !computerMetrics ? (
                     <Text style={styles.providerLoadingText}>{t('common.status.loading')}</Text>
                   ) : null}
                 </View>
                 <Text style={styles.providerMetricsSubtitle}>
-                  Total usage vs Aglit usage on your connected computer.
+                  {t('mobileApp.account.computerMetricsDescription')}
                 </Text>
                 <View style={styles.metricsColumn}>
                   {computerMetricCards.map(metric => {
@@ -3591,11 +3667,11 @@ export default function App(): React.JSX.Element {
                           <Text style={styles.metricsCardTitle}>{metric.title}</Text>
                         </View>
                         <View style={styles.metricsRow}>
-                          <Text style={styles.metricsLabel}>Total</Text>
+                          <Text style={styles.metricsLabel}>{t('mobileApp.account.total')}</Text>
                           <Text style={styles.metricsValue}>{metric.total}</Text>
                         </View>
                         <View style={styles.metricsRow}>
-                          <Text style={styles.metricsLabel}>Aglit</Text>
+                          <Text style={styles.metricsLabel}>{t('mobileApp.account.aglit')}</Text>
                           <Text style={styles.metricsValueAglit}>{metric.aglit}</Text>
                         </View>
                       </View>
@@ -3609,14 +3685,18 @@ export default function App(): React.JSX.Element {
                   {/* Shortcuts Section (hidden for now) */}
                   <View style={styles.providerSettingsHeader}>
                     <MessageSquare size={16} color="#38bdf8" strokeWidth={2.2} />
-                    <Text style={styles.providerSettingsTitle}>Shortcuts</Text>
+                    <Text style={styles.providerSettingsTitle}>
+                      {t('mobileApp.account.shortcuts')}
+                    </Text>
                   </View>
                   <Text style={styles.providerSettingsDescription}>
                     Use these URLs in the iPhone Action Button or Shortcuts app to start a chat with
                     an agent.
                   </Text>
                   {shortcutAgents.length === 0 ? (
-                    <Text style={styles.providerErrorText}>No agents available yet.</Text>
+                    <Text style={styles.providerErrorText}>
+                      {t('mobileApp.account.noAgentsYet')}
+                    </Text>
                   ) : (
                     shortcutAgents.map(agent => {
                       const voiceUrl = buildQuickLaunchUrl(agent.id, DEFAULT_VOICE_CHAT_MODE);
@@ -3634,13 +3714,17 @@ export default function App(): React.JSX.Element {
                             <View style={styles.shortcutLinkRow}>
                               <View style={styles.shortcutLinkLabel}>
                                 <VoiceBarsIcon size={14} color="#38bdf8" strokeWidth={2} />
-                                <Text style={styles.shortcutLinkLabelText}>Voice</Text>
+                                <Text style={styles.shortcutLinkLabelText}>
+                                  {t('settingsDialog.voiceMode')}
+                                </Text>
                               </View>
                               <TouchableOpacity
                                 style={styles.shortcutOpenButton}
                                 onPress={() => openShortcutUrl(voiceUrl)}
                               >
-                                <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                                <Text style={styles.shortcutOpenButtonText}>
+                                  {t('common.action.open')}
+                                </Text>
                               </TouchableOpacity>
                             </View>
                             <Text selectable style={styles.shortcutUrlText}>
@@ -3652,13 +3736,17 @@ export default function App(): React.JSX.Element {
                             <View style={styles.shortcutLinkRow}>
                               <View style={styles.shortcutLinkLabel}>
                                 <MessageSquare size={14} color="#38bdf8" strokeWidth={2} />
-                                <Text style={styles.shortcutLinkLabelText}>Text</Text>
+                                <Text style={styles.shortcutLinkLabelText}>
+                                  {t('settingsDialog.textMode')}
+                                </Text>
                               </View>
                               <TouchableOpacity
                                 style={styles.shortcutOpenButton}
                                 onPress={() => openShortcutUrl(textUrl)}
                               >
-                                <Text style={styles.shortcutOpenButtonText}>Open</Text>
+                                <Text style={styles.shortcutOpenButtonText}>
+                                  {t('common.action.open')}
+                                </Text>
                               </TouchableOpacity>
                             </View>
                             <Text selectable style={styles.shortcutUrlText}>
@@ -3754,7 +3842,7 @@ export default function App(): React.JSX.Element {
               {/* Data Section */}
               <View style={styles.dataSection}>
                 <View style={styles.dataSectionHeader}>
-                  <Text style={styles.dataSectionTitle}>Data</Text>
+                  <Text style={styles.dataSectionTitle}>{t('webApp.data')}</Text>
                 </View>
                 <TouchableOpacity
                   style={[
@@ -3767,7 +3855,9 @@ export default function App(): React.JSX.Element {
                   {isEmergencyKillInFlight ? (
                     <ActivityIndicator size="small" color="#fee2e2" />
                   ) : (
-                    <Text style={styles.emergencyKillSwitchButtonText}>Emergency Kill Switch</Text>
+                    <Text style={styles.emergencyKillSwitchButtonText}>
+                      {t('settingsDialog.emergencyKillSwitch')}
+                    </Text>
                   )}
                 </TouchableOpacity>
                 <TouchableOpacity
@@ -7149,8 +7239,7 @@ true;
       );
 
       const contentType = response.headers.get('content-type') || '';
-      let message =
-        'Your account was deleted. Published agents were removed and any active subscription will remain active until the end of the current billing period.';
+      let message = t('webApp.appPortal.deleteAccountSuccess');
 
       if (contentType.includes('application/json')) {
         const data = await response.json();
@@ -7174,13 +7263,13 @@ true;
       await clearAuthState();
       // Show success message after user is signed out
       setTimeout(() => {
-        Alert.alert('Account Deleted', message);
+        Alert.alert(t('settings.accountDeleted'), message);
       }, 300);
     } catch (error) {
       console.error('[Account] Failed to delete account', error);
       Alert.alert(
-        'Unable to Delete Account',
-        error instanceof Error ? error.message : 'Please try again later.'
+        t('settings.unableToDeleteAccount'),
+        error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgainLater')
       );
       // Close the drawer even on error so user isn't stuck
       setShowAccountDrawer(false);
@@ -8133,7 +8222,7 @@ true;
           const taskName =
             typeof task.name === 'string' && task.name.trim().length > 0
               ? task.name.trim()
-              : 'Task Chat';
+              : t('mobileApp.tasks.taskChat');
           const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
           queueActiveChat({
             agentId: resolvedAgent.agentId,
@@ -8155,8 +8244,8 @@ true;
           reason: error instanceof Error ? error.name : 'unknown',
         });
         Alert.alert(
-          'Unable to launch task',
-          error instanceof Error ? error.message : 'Please try again.'
+          t('mobileApp.errors.unableLaunchTask'),
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
         );
       } finally {
         setRunningTaskId(current => (current === task.id ? null : current));
@@ -8172,6 +8261,7 @@ true;
       logAppEvent,
       queueActiveChat,
       runningTaskId,
+      t,
     ]
   );
 
@@ -8179,7 +8269,10 @@ true;
     async (deviceId: string) => {
       const token = accessTokenRef.current;
       if (!token) {
-        Alert.alert('Unable to remove computer', 'Please sign in again to manage devices.');
+        Alert.alert(
+          t('mobileApp.errors.unableRemoveComputer'),
+          t('mobileApp.errors.signInAgainManageDevices')
+        );
         return;
       }
       logAppEvent('remote_device_delete_started', { has_device_id: Boolean(deviceId) });
@@ -8202,7 +8295,7 @@ true;
 
         if (!response.ok) {
           const errorPayload = await response.json().catch(() => null);
-          throw new Error(errorPayload?.message || 'Failed to remove computer');
+          throw new Error(errorPayload?.message || t('mobileApp.errors.failedRemoveComputer'));
         }
 
         const nextDevices = remoteDevicesRef.current.filter(device => device.deviceId !== deviceId);
@@ -8238,8 +8331,8 @@ true;
           reason: error instanceof Error ? error.name : 'unknown',
         });
         Alert.alert(
-          'Unable to remove computer',
-          error instanceof Error ? error.message : 'Please try again.'
+          t('mobileApp.errors.unableRemoveComputer'),
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
         );
       } finally {
         setDeletingRemoteDeviceIds(prev => {
@@ -8259,6 +8352,7 @@ true;
       loadTasks,
       logAppEvent,
       persistRemoteSessionMap,
+      t,
     ]
   );
 
@@ -8522,15 +8616,15 @@ true;
       }
 
       Alert.alert(
-        'Emergency Kill Switch Activated',
-        'Aglit AI is shutting down on your connected computer.'
+        t('mobileApp.emergencyKill.activatedTitle'),
+        t('mobileApp.emergencyKill.activatedMessage')
       );
       logAppEvent('emergency_kill_switch_completed');
     } catch (error) {
       console.warn('Failed to activate emergency kill switch:', error);
       Alert.alert(
-        'Emergency Kill Switch Failed',
-        'Unable to activate the emergency kill switch. Please try again.'
+        t('mobileApp.emergencyKill.failedTitle'),
+        t('mobileApp.emergencyKill.failedMessage')
       );
       logAppEvent('emergency_kill_switch_failed', {
         error_name: error instanceof Error ? error.name : 'unknown',
@@ -8545,19 +8639,20 @@ true;
     isEmergencyKillInFlight,
     logAppEvent,
     refreshAccessTokenSafely,
+    t,
   ]);
 
   const confirmEmergencyKillSwitch = useCallback(() => {
     Alert.alert(
-      'Emergency Kill Switch',
-      'This will immediately terminate Aglit AI and all related child processes on your connected computer. Continue?',
+      t('mobileApp.emergencyKill.confirmTitle'),
+      t('mobileApp.emergencyKill.confirmMessage'),
       [
         {
-          text: 'Cancel',
+          text: t('common.action.cancel'),
           style: 'cancel',
         },
         {
-          text: 'Activate',
+          text: t('settingsDialog.activateEmergencyKillSwitch'),
           style: 'destructive',
           onPress: () => {
             void performEmergencyKillSwitch();
@@ -8565,7 +8660,7 @@ true;
         },
       ]
     );
-  }, [performEmergencyKillSwitch]);
+  }, [performEmergencyKillSwitch, t]);
 
   // SSE connection for active sessions - provides real-time status for conversations
   const connectToActiveSessionsStream = useCallback(async () => {
@@ -10589,6 +10684,21 @@ true;
     });
   }, [logAppEvent]);
 
+  const handleSocialLinkPress = useCallback(
+    (key: string, url: string) => {
+      logAppEvent('social_link_opened', { link_key: key, surface: 'account_drawer' });
+      void Linking.openURL(url).catch(error => {
+        console.warn('[social] Failed to open URL:', url, error);
+        logAppEvent('social_link_failed', {
+          link_key: key,
+          surface: 'account_drawer',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+      });
+    },
+    [logAppEvent]
+  );
+
   const renderNavigationDrawer = () => {
     const isTabletDevice = isTablet();
     const drawerWidth = Math.min(
@@ -10665,7 +10775,7 @@ true;
                       <Search size={16} color="#64748b" style={styles.searchIcon} />
                       <TextInput
                         style={styles.searchInput}
-                        placeholder="Search conversations..."
+                        placeholder={t('webApp.searchConversations')}
                         placeholderTextColor="#64748b"
                         value={searchQuery}
                         onChangeText={handleSearchChange}
@@ -10715,9 +10825,9 @@ true;
                     firstNonEmptyString(
                       conversation.agentName,
                       conversation.agentId,
-                      'Assistant'
-                    ) ?? 'Assistant'
-                  ) || 'Assistant';
+                      t('mobileApp.preview.assistant')
+                    ) ?? t('mobileApp.preview.assistant')
+                  ) || t('mobileApp.preview.assistant');
                 const toolExecutionCountLabel = formatToolExecutionCount(
                   resolveConversationToolExecutionCount(conversation)
                 );
@@ -10742,7 +10852,9 @@ true;
                           )}
                         </View>
                         <Text style={styles.menuItemTitle} numberOfLines={1}>
-                          {conversation.title || conversation.agentName || 'Untitled chat'}
+                          {conversation.title ||
+                            conversation.agentName ||
+                            t('webApp.sidebar.untitled')}
                         </Text>
                       </View>
                       <View style={styles.menuItemMetaRow}>
@@ -10750,8 +10862,14 @@ true;
                           {formatRelativeTime(conversation.lastActivity)} •{' '}
                           {toolExecutionCountLabel} • {agentMetaLabel}
                         </Text>
-                        {isPaused && <Text style={styles.pendingLabel}>Pending</Text>}
-                        {isActive && !isPaused && <Text style={styles.runningLabel}>Running</Text>}
+                        {isPaused && (
+                          <Text style={styles.pendingLabel}>
+                            {t('webApp.sidebar.pendingApproval')}
+                          </Text>
+                        )}
+                        {isActive && !isPaused && (
+                          <Text style={styles.runningLabel}>{t('webApp.sidebar.running')}</Text>
+                        )}
                       </View>
                       {hasPreviewText ? (
                         <View style={styles.menuItemPreviewTextGroup}>
@@ -10851,7 +10969,7 @@ true;
                     <Search size={16} color="#64748b" style={styles.searchIcon} />
                     <TextInput
                       style={styles.searchInput}
-                      placeholder="Search conversations..."
+                      placeholder={t('webApp.searchConversations')}
                       placeholderTextColor="#64748b"
                       value={searchQuery}
                       onChangeText={handleSearchChange}
@@ -10878,8 +10996,10 @@ true;
                   searchResults.length > 0 ? (
                     <View style={styles.menuItems}>
                       <Text style={styles.searchResultsLabel}>
-                        {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "
-                        {searchQuery}"
+                        {t('webApp.sidebar.searchResultsCount', {
+                          count: searchResults.length,
+                          query: searchQuery,
+                        })}
                       </Text>
                       {searchResults.map(result => {
                         const lastActivityValue =
@@ -11430,7 +11550,7 @@ true;
         <View style={styles.chatHeader}>
           <TouchableOpacity style={styles.chatBackButton} onPress={() => setInfoModal(null)}>
             <ChevronLeft size={20} color="#e2e8f0" strokeWidth={2.2} />
-            <Text style={styles.chatBackLabel}>Back</Text>
+            <Text style={styles.chatBackLabel}>{t('common.action.back')}</Text>
           </TouchableOpacity>
           <Text style={styles.chatTitle} numberOfLines={1}>
             {infoModal?.title || ''}
@@ -11524,7 +11644,7 @@ true;
                 style={styles.menuTrigger}
                 onPress={openNavDrawer}
                 accessibilityRole="button"
-                accessibilityLabel="Open chats"
+                accessibilityLabel={t('mobileApp.accessibility.openChats')}
               >
                 <MessageSquare size={22} color="#e2e8f0" strokeWidth={2.2} />
               </TouchableOpacity>
@@ -11536,7 +11656,7 @@ true;
                 onPress={openAccountDrawer}
                 disabled={isRestoringSession}
                 accessibilityRole="button"
-                accessibilityLabel="Open account settings"
+                accessibilityLabel={t('webApp.appPortal.openAccountSettings')}
               >
                 <UserCircle2 size={22} color="#e2e8f0" strokeWidth={2.2} />
               </TouchableOpacity>
@@ -11576,12 +11696,14 @@ true;
               <View style={styles.heroContent}>
                 <LogoBadge variant="hero" />
                 <Text style={styles.heroTitle}>
-                  Let your <Text style={styles.heroTitleAccent}>computer</Text>
-                  {'\n'}work for you.
+                  {t('webApp.marketing.hero.titlePrefix')}{' '}
+                  <Text style={styles.heroTitleAccent}>{t('mobileApp.hero.computer')}</Text>
+                  {'\n'}
+                  {t('mobileApp.hero.workForYou')}
                 </Text>
                 <Text style={styles.heroSubtitle}>
-                  <Text style={styles.heroSubtitleAccent}>With Lucas, </Text> you can do anything,
-                  anywhere, anytime
+                  <Text style={styles.heroSubtitleAccent}>{t('mobileApp.hero.withLucas')}</Text>{' '}
+                  {t('mobileApp.hero.anythingAnywhereAnytime')}
                 </Text>
                 <Text style={styles.requirementNote}>{DESKTOP_REQUIREMENT_COPY}</Text>
 
@@ -11695,7 +11817,7 @@ true;
                   contentContainerStyle={styles.buildButtonsScroller}
                   style={styles.buildButtonsScrollView}
                   accessibilityRole="scrollbar"
-                  accessibilityLabel="Builder shortcuts"
+                  accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
                 >
                   <View style={styles.buildButtonsRow}>
                     {homeBuildShortcuts.map(item => {
@@ -11731,7 +11853,9 @@ true;
                               </Text>
                             </View>
                             <View style={styles.buildButtonAction}>
-                              <Text style={styles.buildButtonActionLabel}>Build</Text>
+                              <Text style={styles.buildButtonActionLabel}>
+                                {t('common.action.build')}
+                              </Text>
                               <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
                             </View>
                           </View>
@@ -11749,8 +11873,8 @@ true;
                   <View style={styles.sectionHeader}>
                     <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
                     <View>
-                      <Text style={styles.sectionTitle}>Your Tasks</Text>
-                      <Text style={styles.sectionSubtitle}>Run automations on demand.</Text>
+                      <Text style={styles.sectionTitle}>{t('mobileApp.tasks.title')}</Text>
+                      <Text style={styles.sectionSubtitle}>{t('mobileApp.tasks.subtitle')}</Text>
                     </View>
                   </View>
 
@@ -11760,14 +11884,14 @@ true;
                     contentContainerStyle={styles.homeTasksScroller}
                     style={styles.homeTasksScrollView}
                     accessibilityRole="scrollbar"
-                    accessibilityLabel="Your tasks"
+                    accessibilityLabel={t('mobileApp.tasks.accessibilityLabel')}
                   >
                     <View style={styles.homeTasksRow}>
                       {homeTasks.map(task => {
                         const taskName =
                           typeof task.name === 'string' && task.name.trim().length > 0
                             ? task.name
-                            : 'Untitled Task';
+                            : t('mobileApp.tasks.untitledTask');
                         const isRunning = runningTaskId === task.id;
                         const disableLaunch =
                           isRestoringSession || tasksLoading || Boolean(runningTaskId);
@@ -11792,8 +11916,10 @@ true;
                               onPress={() => void runTaskFromHome(task)}
                               activeOpacity={0.85}
                               accessibilityRole="button"
-                              accessibilityLabel={`Launch ${taskName}`}
-                              accessibilityHint="Run this task now"
+                              accessibilityLabel={t('mobileApp.tasks.launchTask', {
+                                name: taskName,
+                              })}
+                              accessibilityHint={t('mobileApp.tasks.runNowHint')}
                             >
                               {isRunning ? (
                                 <ActivityIndicator size="small" color="#bae6fd" />
@@ -11825,7 +11951,7 @@ true;
                 {isRestoringSession ? (
                   <View style={styles.agentsMessage}>
                     <ActivityIndicator size="small" color="#38bdf8" />
-                    <Text style={styles.menuLoaderLabel}>Connecting to your desktop app…</Text>
+                    <Text style={styles.menuLoaderLabel}>{t('mobile.connectingToDesktop')}</Text>
                   </View>
                 ) : agentsLoading ? (
                   <View style={styles.agentsMessage}>
@@ -11850,10 +11976,10 @@ true;
                       <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
                       <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
                         {agentsError === CONNECTION_LOST
-                          ? 'Connection lost — tap to reconnect'
+                          ? t('mobile.connectionLostTapReconnect')
                           : agentsError === DEVICE_SETUP_REQUIRED ||
                               agentsError === DESKTOP_UNREACHABLE
-                            ? 'Desktop app unavailable — tap to set up Anywhere Access'
+                            ? t('mobile.desktopUnavailableTapSetup')
                             : agentsError}
                       </Text>
                     </View>
@@ -11881,7 +12007,7 @@ true;
                         onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
                         scrollEventThrottle={16}
                         accessibilityRole="scrollbar"
-                        accessibilityLabel="Published agents carousel"
+                        accessibilityLabel={t('mobileApp.accessibility.publishedAgentsCarousel')}
                       >
                         {agentPages.map((pageAgents, pageIndex) => (
                           <View
@@ -11911,7 +12037,7 @@ true;
                                       <Text style={styles.agentCardSubtitle} numberOfLines={3}>
                                         {agent.shortDescription ||
                                           agent.description ||
-                                          'Ready to help anywhere.'}
+                                          t('home.defaultAgentDescription')}
                                       </Text>
                                     </View>
                                     <View style={styles.agentLaunchRow}>
@@ -11924,8 +12050,10 @@ true;
                                         onPress={() => openAgentChat(agent, 'chat')}
                                         disabled={isRestoringSession}
                                         activeOpacity={0.9}
-                                        accessibilityLabel={`Open chat for ${agent.name}`}
-                                        accessibilityHint="Start a chat with this agent"
+                                        accessibilityLabel={t('mobileApp.agents.openChatFor', {
+                                          name: agent.name,
+                                        })}
+                                        accessibilityHint={t('mobileApp.agents.chatHint')}
                                       >
                                         <LinearGradient
                                           colors={
@@ -11944,7 +12072,9 @@ true;
                                               strokeWidth={2.2}
                                             />
                                           </View>
-                                          <Text style={styles.agentLaunchButtonLabel}>Chat</Text>
+                                          <Text style={styles.agentLaunchButtonLabel}>
+                                            {t('common.nav.chat')}
+                                          </Text>
                                         </LinearGradient>
                                       </TouchableOpacity>
                                       <TouchableOpacity
@@ -11956,8 +12086,10 @@ true;
                                         onPress={() => openAgentChat(agent, 'speak')}
                                         disabled={isRestoringSession}
                                         activeOpacity={0.9}
-                                        accessibilityLabel={`Open speak for ${agent.name}`}
-                                        accessibilityHint="Start a voice session with this agent"
+                                        accessibilityLabel={t('mobileApp.agents.openSpeakFor', {
+                                          name: agent.name,
+                                        })}
+                                        accessibilityHint={t('mobileApp.agents.speakHint')}
                                       >
                                         <LinearGradient
                                           colors={
@@ -11976,7 +12108,9 @@ true;
                                               strokeWidth={2.2}
                                             />
                                           </View>
-                                          <Text style={styles.agentLaunchButtonLabel}>Speak</Text>
+                                          <Text style={styles.agentLaunchButtonLabel}>
+                                            {t('webApp.appPortal.speak')}
+                                          </Text>
                                         </LinearGradient>
                                       </TouchableOpacity>
                                     </View>
@@ -11992,7 +12126,10 @@ true;
                       <View style={styles.agentsPagination}>
                         <View style={styles.agentsPaginationMeta}>
                           <Text style={styles.agentsPaginationLabel}>
-                            Swipe · Agent {agentsPage + 1} of {totalAgentPages}
+                            {t('mobileApp.agents.pagination', {
+                              page: agentsPage + 1,
+                              total: totalAgentPages,
+                            })}
                           </Text>
                           <View style={styles.agentsPaginationDots}>
                             {agentPages.map((_, index) => (
@@ -12003,7 +12140,9 @@ true;
                                   index === agentsPage && styles.agentsPaginationDotActive,
                                 ]}
                                 accessibilityRole="button"
-                                accessibilityLabel={`Go to agents page ${index + 1}`}
+                                accessibilityLabel={t('mobileApp.agents.goToPage', {
+                                  page: index + 1,
+                                })}
                                 onPress={() => goToAgentsPage(index)}
                               />
                             ))}
@@ -12021,7 +12160,7 @@ true;
                     <View style={styles.homeSelectedComputerMeta}>
                       <Cpu size={14} color="#94a3b8" strokeWidth={2.2} />
                       <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
-                        Computer selected: {currentComputerName}
+                        {t('mobileApp.computer.selected', { name: currentComputerName })}
                       </Text>
                     </View>
                   ) : null}
@@ -12033,7 +12172,7 @@ true;
                       }}
                     >
                       <Text style={styles.homeSelectedComputerSwitchLink}>
-                        Tap to switch computers
+                        {t('mobileApp.computer.tapToSwitch')}
                       </Text>
                     </TouchableOpacity>
                   ) : null}
@@ -12445,6 +12584,22 @@ const styles = StyleSheet.create({
     color: '#94a3b8',
     fontSize: 12,
   },
+  socialLinksRow: {
+    marginTop: 8,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  socialIconButton: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.35)',
+    backgroundColor: 'rgba(8,47,73,0.4)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   signOutButtonCompact: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -12737,7 +12892,7 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
   homeAgentsSection: {
-    marginBottom: 8,
+    marginBottom: 4,
   },
   sectionSurface: {
     gap: 12,
@@ -12905,8 +13060,8 @@ const styles = StyleSheet.create({
   homeSelectedComputerRow: {
     width: '100%',
     alignSelf: 'center',
-    marginTop: -2,
-    marginBottom: 4,
+    marginTop: -4,
+    marginBottom: 2,
     paddingHorizontal: 2,
     alignItems: 'center',
     gap: 4,
@@ -13418,14 +13573,14 @@ const styles = StyleSheet.create({
     width: '100%',
   },
   agentsPagerContent: {
-    paddingBottom: 12,
+    paddingBottom: 8,
     paddingLeft: 4,
   },
   agentsPage: {
     paddingHorizontal: 0,
   },
   agentsPagination: {
-    marginTop: 12,
+    marginTop: 8,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

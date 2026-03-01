@@ -246,6 +246,7 @@ export * from './tools/tools';
 
 // User types
 export * from './user-types';
+export * from './social-links';
 
 // Subdomain types
 export * from './subdomain-types';

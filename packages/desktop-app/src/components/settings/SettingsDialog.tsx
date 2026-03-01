@@ -16,6 +16,7 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type AggregatedBugReport,
   type Provider,
+  SOCIAL_LINKS,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -55,6 +56,7 @@ import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { AuthProviderButtons } from '../shared/AuthProviderButtons';
 import { AglitPackageImportDialog } from './AglitPackageImportDialog';
+import { AnywhereAccessUnlockDialog } from './AnywhereAccessUnlockDialog';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 type SystemBugReportRow = AggregatedBugReport;
@@ -63,6 +65,58 @@ interface SettingsDialogProps {
   isOpen: boolean;
   onClose: () => void;
 }
+
+function SocialBrandIcon({ linkKey }: { linkKey: string }) {
+  switch (linkKey) {
+    case 'discord':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+          <path d="M18.9 5.8a15.8 15.8 0 0 0-3.9-1.2l-.2.4-.4 1c-1.6-.2-3.2-.2-4.8 0l-.4-1-.2-.4A15.8 15.8 0 0 0 5.1 5.8C2.8 9.3 2.2 12.8 2.5 16.3a16 16 0 0 0 4.8 2.4l1-1.6c-.6-.2-1.2-.6-1.8-.9l.4-.3.3-.2c3.2 1.5 6.6 1.5 9.8 0l.3.3.4.2c-.6.4-1.2.7-1.8 1l1 1.5a16 16 0 0 0 4.8-2.4c.4-4-.7-7.5-3-10.5ZM9.6 14.3c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Zm4.8 0c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Z" />
+        </svg>
+      );
+    case 'reddit':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+          <path d="M19.2 10.2a2.2 2.2 0 0 0-1.5.6 6.8 6.8 0 0 0-4.9-1.8l1-3.1 2.6.6a1.7 1.7 0 1 0 .3-1.2l-3.3-.8a.7.7 0 0 0-.9.5l-1.2 3.8a6.8 6.8 0 0 0-5 1.8 2.2 2.2 0 1 0-.8 4.3v.2c0 2.6 2.9 4.7 6.5 4.7s6.5-2.1 6.5-4.7v-.2a2.2 2.2 0 1 0 .7-4.4Zm-8.3 5.1c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Zm3.3 2c-.6.6-1.4.8-2.2.8-.9 0-1.7-.2-2.2-.8a.6.6 0 0 1 .9-.9c.3.3.8.5 1.3.5s1-.2 1.4-.5a.6.6 0 0 1 .8 0c.2.3.2.7 0 .9Zm-.1-2c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Z" />
+        </svg>
+      );
+    case 'tiktok':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+          <path d="M14.7 3h2.4a4.6 4.6 0 0 0 3 3v2.5a6.7 6.7 0 0 1-3-.9v6.3a5.8 5.8 0 1 1-5.8-5.8l.7.1v2.4h-.7a3.3 3.3 0 1 0 3.3 3.3V3Z" />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" aria-hidden="true">
+          <rect
+            x="4"
+            y="4"
+            width="16"
+            height="16"
+            rx="4.5"
+            stroke="currentColor"
+            strokeWidth="1.8"
+          />
+          <circle cx="12" cy="12" r="3.5" stroke="currentColor" strokeWidth="1.8" />
+          <circle cx="16.8" cy="7.3" r="1" fill="currentColor" />
+        </svg>
+      );
+    case 'youtube':
+      return (
+        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
+          <path d="M21.3 8.5a2.7 2.7 0 0 0-1.9-1.9C17.8 6.2 12 6.2 12 6.2s-5.8 0-7.4.4a2.7 2.7 0 0 0-1.9 1.9C2.3 10.1 2.3 12 2.3 12s0 1.9.4 3.5a2.7 2.7 0 0 0 1.9 1.9c1.6.4 7.4.4 7.4.4s5.8 0 7.4-.4a2.7 2.7 0 0 0 1.9-1.9c.4-1.6.4-3.5.4-3.5s0-1.9-.4-3.5ZM10.2 14.8V9.2l4.8 2.8-4.8 2.8Z" />
+        </svg>
+      );
+    default:
+      return <span className="text-[10px] font-semibold uppercase">{linkKey.slice(0, 2)}</span>;
+  }
+}
+
+const isAnywhereAccessEntitlementError = (error: unknown): boolean => {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return message.includes('ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED');
+};
 
 export const SettingsDialog = memo(function SettingsDialog({
   isOpen,
@@ -131,24 +185,25 @@ export const SettingsDialog = memo(function SettingsDialog({
       id: 'account' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer';
       label: string;
     }> = [
-      { id: 'account', label: 'Account' },
-      { id: 'ai', label: 'AI Providers' },
-      { id: 'preferences', label: 'Preferences' },
-      { id: 'accessibility', label: 'Accessibility' },
-      { id: 'system', label: 'System' },
+      { id: 'account', label: t('common.nav.profile') },
+      { id: 'ai', label: t('settings.aiProviders') },
+      { id: 'preferences', label: t('settings.preferences') },
+      { id: 'accessibility', label: t('settingsDialog.tabs.accessibility') },
+      { id: 'system', label: t('settingsDialog.tabs.system') },
     ];
 
     if (developerTabUnlocked) {
-      tabs.push({ id: 'developer', label: 'Developer' });
+      tabs.push({ id: 'developer', label: t('settingsDialog.tabs.developer') });
     }
 
     return tabs;
-  }, [developerTabUnlocked]);
+  }, [developerTabUnlocked, t]);
 
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
   const [isSavingBuilderAccess, setIsSavingBuilderAccess] = useState(false);
+  const [isAnywhereAccessUnlockOpen, setIsAnywhereAccessUnlockOpen] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
   const [isActivatingEmergencyKillSwitch, setIsActivatingEmergencyKillSwitch] = useState(false);
 
@@ -258,7 +313,9 @@ export const SettingsDialog = memo(function SettingsDialog({
       setSystemBugReports([]);
     } catch (error: any) {
       const message =
-        typeof error?.message === 'string' ? error.message : 'Failed to load bug reports';
+        typeof error?.message === 'string'
+          ? error.message
+          : t('settingsDialog.failedLoadBugReports');
       setSystemBugError(message);
     } finally {
       setSystemBugLoading(false);
@@ -411,11 +468,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     if (isDeletingAccount) return;
 
     const confirmed =
-      typeof window === 'undefined'
-        ? true
-        : window.confirm(
-            'Deleting your Aglit account will remove every published agent config and cancel your subscription at the end of the current billing month. This action cannot be undone. Continue?'
-          );
+      typeof window === 'undefined' ? true : window.confirm(t('settings.deleteAccountMessage'));
 
     if (!confirmed) return;
 
@@ -428,14 +481,14 @@ export const SettingsDialog = memo(function SettingsDialog({
       const message =
         typeof response?.message === 'string' && response.message.trim().length > 0
           ? response.message
-          : 'Your account and published agents have been scheduled for deletion.';
+          : t('settingsDialog.accountDeletionScheduled');
       alert(message);
 
       await signOut();
       onClose();
     } catch (error) {
       console.error('Account deletion failed:', error);
-      alert('Failed to delete your account. Please try again or contact support.');
+      alert(t('settingsDialog.accountDeletionFailed'));
     } finally {
       setIsDeletingAccount(false);
     }
@@ -454,8 +507,12 @@ export const SettingsDialog = memo(function SettingsDialog({
         setBuilderAccessTwoFactorEnabled(response.requireTwoFactor);
       }
     } catch (error: any) {
+      if (enabled && isAnywhereAccessEntitlementError(error)) {
+        setIsAnywhereAccessUnlockOpen(true);
+        return;
+      }
       console.error('Failed to update anywhere access:', error);
-      alert(error.message || 'Failed to update anywhere access');
+      alert(error.message || t('settingsDialog.anywhereAccessUpdateFailed'));
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -481,7 +538,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       }
     } catch (error: any) {
       console.error('Failed to update anywhere access 2FA:', error);
-      alert(error.message || 'Failed to update two-factor requirement');
+      alert(error.message || t('settingsDialog.twoFactorUpdateFailed'));
     } finally {
       setIsSavingBuilderAccess(false);
     }
@@ -518,8 +575,8 @@ export const SettingsDialog = memo(function SettingsDialog({
         return false;
       }
       // Some other error occurred - show it to the user
-      const errorMsg = result.error || 'Authentication failed';
-      alert(`Authentication required: ${errorMsg}`);
+      const errorMsg = result.error || t('settingsDialog.authenticationFailed');
+      alert(t('settingsDialog.authenticationRequired', { error: errorMsg }));
       return false;
     }
     return true;
@@ -529,9 +586,17 @@ export const SettingsDialog = memo(function SettingsDialog({
     user && typeof (user as any).profilePicture === 'string'
       ? ((user as any).profilePicture as string)
       : undefined;
+  const subscriptionTier =
+    subscription.plan === 'Pro'
+      ? 'pro'
+      : subscription.plan === 'Business'
+        ? 'business'
+        : subscription.plan === 'Enterprise'
+          ? 'enterprise'
+          : 'free';
 
   const formatBugTimestamp = (value?: string | null): string => {
-    if (!value) return 'Unknown';
+    if (!value) return t('common.unknown');
     const parsed = Date.parse(value);
     if (Number.isNaN(parsed)) return value;
     return new Date(parsed).toLocaleString();
@@ -553,9 +618,9 @@ export const SettingsDialog = memo(function SettingsDialog({
       ...(displayName ? { reporterName: displayName } : {}),
       bugs: [
         {
-          name: 'Desktop app crash',
-          description: 'Summarize what happened and how to reproduce it.',
-          stacktrace: 'Paste the stacktrace or log snippet here.',
+          name: t('settingsDialog.submitApiExampleName'),
+          description: t('settingsDialog.submitApiExampleDescription'),
+          stacktrace: t('settingsDialog.submitApiExampleStacktrace'),
           date: new Date().toISOString(),
         },
       ],
@@ -563,30 +628,60 @@ export const SettingsDialog = memo(function SettingsDialog({
     const snippet = `curl -X POST ${endpoint} \\\n  -H 'Content-Type: application/json' \\\n  -d '${JSON.stringify(payload, null, 2)}'`;
     try {
       if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-        throw new Error('Clipboard unavailable');
+        throw new Error(t('settingsDialog.clipboardUnavailable'));
       }
       await navigator.clipboard.writeText(snippet);
-      setApiHint('Submit Bugs API curl copied to clipboard.');
+      setApiHint(t('settingsDialog.submitApiCopied'));
     } catch (error) {
       console.warn('Failed to copy Submit Bugs API snippet:', error);
-      setApiHint('Copy failed. Update the payload manually.');
+      setApiHint(t('settingsDialog.copyFailedUpdatePayload'));
     }
-  }, [user]);
+  }, [t, user]);
 
   const handleOpenGetApi = useCallback(async () => {
     const endpoint = getApiUrl('/bug-reports?limit=50');
     try {
       await typedApi.post('/system/open-external', { url: endpoint });
-      setApiHint('Opened Get Bugs API in your browser.');
+      setApiHint(t('settingsDialog.openedGetApi'));
     } catch (error) {
       console.warn('Failed to open Get Bugs API endpoint:', error);
-      setApiHint('Failed to open Get Bugs API endpoint.');
+      setApiHint(t('settingsDialog.failedOpenGetApi'));
+    }
+  }, [t]);
+
+  const handleOpenSocialLink = useCallback(async (url: string) => {
+    try {
+      await typedApi.post('/system/open-external', { url });
+    } catch (error) {
+      console.warn('Failed to open social link via system bridge, using window fallback:', error);
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   }, []);
 
   return (
     <>
-      <Dialog isOpen={isOpen} onClose={onClose} maxWidth="2xl">
+      <Dialog
+        isOpen={isOpen}
+        onClose={onClose}
+        maxWidth="2xl"
+        footerClassName="border-t border-slate-700/60 bg-slate-950/95 px-4 py-3 sm:px-8"
+        footer={
+          <div className="flex items-center justify-center gap-2">
+            {SOCIAL_LINKS.map(link => (
+              <button
+                key={link.key}
+                type="button"
+                onClick={() => void handleOpenSocialLink(link.url)}
+                aria-label={link.label}
+                title={link.label}
+                className="flex h-7 w-7 items-center justify-center rounded-lg border border-sky-300/25 bg-slate-900/80 text-blue-100/90 transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-300/60 hover:bg-sky-500/20 hover:text-cyan-100"
+              >
+                <SocialBrandIcon linkKey={link.key} />
+              </button>
+            ))}
+          </div>
+        }
+      >
         <div className="flex flex-col gap-4">
           {/* User Profile Section */}
           <div className="flex items-center gap-3">
@@ -595,7 +690,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 {profilePicture ? (
                   <img
                     src={profilePicture}
-                    alt="Profile"
+                    alt={t('common.nav.profile')}
                     className="w-10 h-10 rounded-full object-cover border-2 border-blue-400/50"
                   />
                 ) : (
@@ -665,24 +760,17 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Crown size={16} className="text-amber-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Subscription</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.subscription')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        {user ? `${subscription.plan} Plan` : 'Sign in to manage'}
+                        {user
+                          ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
+                          : t('settingsDialog.signInToManage')}
                       </p>
                     </div>
                     {user && subscription.plan !== 'Enterprise' ? (
-                      <UpgradePlanDialog
-                        currentTier={
-                          subscription.plan === 'Pro'
-                            ? 'pro'
-                            : subscription.plan === 'Business'
-                              ? 'business'
-                              : 'free'
-                        }
-                        size="sm"
-                      >
-                        Upgrade
-                      </UpgradePlanDialog>
+                      <UpgradePlanDialog currentTier={subscriptionTier} size="sm" />
                     ) : user ? (
                       <div className="flex items-center gap-1.5 text-xs text-emerald-400">
                         <CheckCircle size={14} />
@@ -700,9 +788,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                         <Earth size={16} className="text-slate-300" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                        <p className="text-sm font-medium text-slate-100">
+                          {t('mobile.twoFactorTitle')}
+                        </p>
                         <p className="text-[11px] text-slate-400 ">
-                          Web & mobile access with 2FA and E2E encryption.
+                          {t('settingsDialog.anywhereAccessDescription')}
                         </p>
                       </div>
                     </div>
@@ -710,9 +800,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <div className="flex flex-col flex-1 space-y-2">
                         <div
                           className="flex items-center justify-between"
-                          title="Require two-factor authentication (2FA) for each new remote session. A 6-digit code will be shown on your desktop that must be entered on the mobile/web app."
+                          title={t('settingsDialog.twoFactorTooltip')}
                         >
-                          <span className="text-xs text-slate-400 cursor-help">2FA Required</span>
+                          <span className="text-xs text-slate-400 cursor-help">
+                            {t('settingsDialog.twoFactorRequired')}
+                          </span>
                           <button
                             type="button"
                             onClick={() =>
@@ -733,7 +825,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                           type="button"
                           onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
                           disabled={isSavingBuilderAccess}
-                          title="Enable remote access to your desktop app from web and mobile devices. All communication is encrypted end-to-end."
+                          title={t('settingsDialog.anywhereAccessToggleTooltip')}
                           className={`mt-auto w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
                             ${
                               builderAccessEnabled
@@ -741,11 +833,13 @@ export const SettingsDialog = memo(function SettingsDialog({
                                 : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
                             }`}
                         >
-                          {builderAccessEnabled ? 'Disable' : 'Enable'}
+                          {builderAccessEnabled
+                            ? t('common.action.disable')
+                            : t('common.action.enable')}
                         </button>
                       </div>
                     ) : (
-                      <p className="text-[11px] text-slate-500">Sign in required</p>
+                      <p className="text-[11px] text-slate-500">{t('settings.signInRequired')}</p>
                     )}
                   </div>
 
@@ -756,9 +850,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                         <Trash2 size={16} className="text-red-300" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Delete Account</p>
+                        <p className="text-sm font-medium text-slate-100">
+                          {t('settings.deleteAccount')}
+                        </p>
                         <p className="text-[11px] text-slate-400 truncate">
-                          Permanently remove your account
+                          {t('settingsDialog.deleteAccountDescription')}
                         </p>
                       </div>
                     </div>
@@ -768,7 +864,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                       disabled={isDeletingAccount}
                       className="mt-auto w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
                     >
-                      {isDeletingAccount ? 'Deleting…' : 'Delete Account'}
+                      {isDeletingAccount
+                        ? t('common.status.deleting')
+                        : t('settings.deleteAccount')}
                     </button>
                   </div>
                 </div>
@@ -925,9 +1023,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                     <div className="mt-3 pt-3 border-t border-slate-700/40">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex-1">
-                          <p className="text-[11px] font-medium text-slate-300">Open as</p>
+                          <p className="text-[11px] font-medium text-slate-300">
+                            {t('settingsDialog.openAs')}
+                          </p>
                           <p className="text-[10px] text-slate-500">
-                            Choose how the chat opens when summoned
+                            {t('settingsDialog.openAsDescription')}
                           </p>
                         </div>
                         <select
@@ -935,8 +1035,8 @@ export const SettingsDialog = memo(function SettingsDialog({
                           onChange={e => setWakeWordSummonMode(e.target.value as 'voice' | 'text')}
                           className="h-8 rounded-lg border border-slate-600/50 bg-slate-700/50 px-2.5 text-xs text-slate-200 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30"
                         >
-                          <option value="voice">Voice mode</option>
-                          <option value="text">Text mode</option>
+                          <option value="voice">{t('settingsDialog.voiceMode')}</option>
+                          <option value="text">{t('settingsDialog.textMode')}</option>
                         </select>
                       </div>
                     </div>
@@ -959,7 +1059,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Share frontmost app context</span>
+                    <span className="text-xs text-slate-400">
+                      {t('settingsDialog.shareFrontmostAppContext')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
@@ -983,14 +1085,18 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <BrainCircuit size={16} className="text-emerald-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Agent Learning</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.agentLearningTitle')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Let completed sessions generate learning proposals and suggested phrases.
+                        {t('settingsDialog.agentLearningDescription')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Enable learning proposals</span>
+                    <span className="text-xs text-slate-400">
+                      {t('settingsDialog.enableLearningProposals')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setAgentLearningEnabled(!agentLearningEnabled)}
@@ -1022,15 +1128,17 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Fingerprint size={16} className="text-amber-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Biometric Authentication</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.biometricAuthentication')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Require Touch ID for tool approvals
+                        {t('settingsDialog.biometricRequireTouchId')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-slate-400">
-                      Verify identity before approving tools
+                      {t('settingsDialog.biometricVerifyIdentity')}
                     </span>
                     <button
                       type="button"
@@ -1055,15 +1163,17 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <BrainCircuit size={16} className="text-purple-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Speak Reasoning</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.speakReasoningTitle')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Read reasoning steps aloud during voice sessions
+                        {t('settingsDialog.speakReasoningDescription')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-slate-400">
-                      Hear what the agent is thinking through
+                      {t('settingsDialog.speakReasoningHint')}
                     </span>
                     <button
                       type="button"
@@ -1088,15 +1198,17 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Mic size={16} className="text-cyan-400" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Voice-Based Approvals</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.voiceApprovalsTitle')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Allow spoken approve or reject commands for pending tools
+                        {t('settingsDialog.voiceApprovalsDescription')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-slate-400">
-                      Enable voice approval commands in voice mode
+                      {t('settingsDialog.voiceApprovalsHint')}
                     </span>
                     <button
                       type="button"
@@ -1135,25 +1247,27 @@ export const SettingsDialog = memo(function SettingsDialog({
                         )}
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Chat AI</p>
+                        <p className="text-sm font-medium text-slate-100">{t('settings.chatAi')}</p>
                         <p className="text-[11px] text-slate-400 truncate">
                           {chatProvider
                             ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
-                            : 'Not configured'}
+                            : t('settings.notConfigured')}
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={async () => {
-                        const allowed = await requireSettingsAuth('Update chat model settings');
+                        const allowed = await requireSettingsAuth(
+                          t('settingsDialog.authReasonUpdateChatModel')
+                        );
                         if (allowed) {
                           await openSetupStepper('provider');
                         }
                       }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
-                      {chatProvider ? 'Configure' : 'Setup'}
+                      {chatProvider ? t('settings.configure') : t('settings.setup')}
                     </button>
                   </div>
 
@@ -1173,25 +1287,29 @@ export const SettingsDialog = memo(function SettingsDialog({
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">Vision AI</p>
+                          <p className="text-sm font-medium text-slate-100">
+                            {t('settings.visionAi')}
+                          </p>
                           <p className="text-[11px] text-slate-400 truncate">
                             {visionProvider
                               ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
-                              : 'Not configured'}
+                              : t('settings.notConfigured')}
                           </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={async () => {
-                          const allowed = await requireSettingsAuth('Update vision model settings');
+                          const allowed = await requireSettingsAuth(
+                            t('settingsDialog.authReasonUpdateVisionModel')
+                          );
                           if (allowed) {
                             await openSetupStepper('vision-provider');
                           }
                         }}
                         className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                       >
-                        {visionProvider ? 'Configure' : 'Setup'}
+                        {visionProvider ? t('settings.configure') : t('settings.setup')}
                       </button>
                     </div>
                   ) : null}
@@ -1206,23 +1324,27 @@ export const SettingsDialog = memo(function SettingsDialog({
                         <Speaker size={16} className="text-green-400" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Text to Speech</p>
+                        <p className="text-sm font-medium text-slate-100">
+                          {t('settings.textToSpeech')}
+                        </p>
                         <p className="text-[11px] text-slate-400 truncate">
-                          {ttsModel || 'Not configured'}
+                          {ttsModel || t('settings.notConfigured')}
                         </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={async () => {
-                        const allowed = await requireSettingsAuth('Update text to speech settings');
+                        const allowed = await requireSettingsAuth(
+                          t('settingsDialog.authReasonUpdateTts')
+                        );
                         if (allowed) {
                           setVoiceSettingsMode('tts');
                         }
                       }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
-                      Configure
+                      {t('settings.configure')}
                     </button>
                   </div>
 
@@ -1233,15 +1355,19 @@ export const SettingsDialog = memo(function SettingsDialog({
                         <Mic size={16} className="text-amber-400" />
                       </div>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-slate-100">Speech Recognition</p>
-                        <p className="text-[11px] text-slate-400 truncate">Whisper</p>
+                        <p className="text-sm font-medium text-slate-100">
+                          {t('settings.speechRecognition')}
+                        </p>
+                        <p className="text-[11px] text-slate-400 truncate">
+                          {t('settingsDialog.sttModelWhisper')}
+                        </p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={async () => {
                         const allowed = await requireSettingsAuth(
-                          'Update speech recognition settings'
+                          t('settingsDialog.authReasonUpdateStt')
                         );
                         if (allowed) {
                           setVoiceSettingsMode('stt');
@@ -1249,7 +1375,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                       }}
                       className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                     >
-                      Configure
+                      {t('settings.configure')}
                     </button>
                   </div>
                 </div>
@@ -1271,20 +1397,24 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-slate-100">
-                        {isElectron ? `Version ${appVersion || '0.4.0'}` : 'App Updates'}
+                        {isElectron
+                          ? t('settingsDialog.versionLabel', { version: appVersion || '0.4.0' })
+                          : t('settingsDialog.appUpdates')}
                       </p>
                       <p className="text-[11px] text-slate-400 truncate">
                         {isElectron
                           ? updateStatus.updateDownloaded
                             ? t('setup.readyToInstall')
                             : updateStatus.isDownloading
-                              ? 'Downloading...'
+                              ? t('common.status.processing')
                               : updateStatus.isChecking
-                                ? 'Checking...'
+                                ? t('common.status.checking')
                                 : updateStatus.version
-                                  ? `v${updateStatus.version} available`
-                                  : 'Up to date'
-                          : 'Desktop app required'}
+                                  ? t('settingsDialog.versionAvailable', {
+                                      version: updateStatus.version,
+                                    })
+                                  : t('settingsDialog.upToDate')
+                          : t('settingsDialog.desktopAppRequired')}
                       </p>
                     </div>
                   </div>
@@ -1312,16 +1442,18 @@ export const SettingsDialog = memo(function SettingsDialog({
                         className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
                       >
                         {isCheckingUpdates || updateStatus.isChecking
-                          ? 'Checking...'
+                          ? t('common.status.checking')
                           : updateStatus.isDownloading
-                            ? 'Downloading...'
+                            ? t('common.status.processing')
                             : updateStatus.version
-                              ? 'Download Update'
-                              : 'Check for Updates'}
+                              ? t('common.action.download')
+                              : t('settings.checkForUpdates')}
                       </button>
                     )
                   ) : (
-                    <p className="text-[11px] text-slate-500 text-center">Desktop app required</p>
+                    <p className="text-[11px] text-slate-500 text-center">
+                      {t('settingsDialog.desktopAppRequired')}
+                    </p>
                   )}
                 </div>
 
@@ -1332,9 +1464,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <BrainCircuit size={16} className="text-cyan-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Guided Setup</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.guidedSetup')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        Gemini, Chrome automation, and Smart Summons.
+                        {t('settingsDialog.guidedSetupDescription')}
                       </p>
                     </div>
                   </div>
@@ -1343,7 +1477,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     onClick={openUnifiedSetup}
                     className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
                   >
-                    System setup
+                    {t('settingsDialog.systemSetup')}
                   </button>
                 </div>
 
@@ -1354,28 +1488,28 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <AlertOctagon size={16} className="text-amber-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Clear Session Data</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.clearSessionData')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        Remove all local session history
+                        {t('settingsDialog.clearSessionDataDescription')}
                       </p>
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={async () => {
-                      if (
-                        window.confirm('This will clear all local session history. Are you sure?')
-                      ) {
+                      if (window.confirm(t('settingsDialog.clearSessionDataConfirm'))) {
                         await p1_chatTools.chat(
                           { action: 'delete_all' },
                           'User requested clear all sessions'
                         );
-                        alert('Session data cleared.');
+                        alert(t('settingsDialog.sessionDataCleared'));
                       }
                     }}
                     className="w-full px-3 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors"
                   >
-                    Clear All Sessions
+                    {t('settingsDialog.clearAllSessions')}
                   </button>
                 </div>
 
@@ -1386,9 +1520,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <AlertOctagon size={16} className="text-red-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Emergency Kill Switch</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.emergencyKillSwitch')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        Immediately terminates Aglit AI and all child processes
+                        {t('settingsDialog.emergencyKillSwitchDescription')}
                       </p>
                     </div>
                   </div>
@@ -1397,7 +1533,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     disabled={isActivatingEmergencyKillSwitch}
                     onClick={async () => {
                       const confirmed = window.confirm(
-                        'This will immediately terminate Aglit AI and all related processes (sessions, cloudflare tunnels, node/python workers, and the app itself). Continue?'
+                        t('settingsDialog.emergencyKillSwitchConfirm')
                       );
                       if (!confirmed) return;
 
@@ -1414,16 +1550,14 @@ export const SettingsDialog = memo(function SettingsDialog({
 
                         if (!response?.success) {
                           throw new Error(
-                            response?.error || 'Emergency kill switch request failed'
+                            response?.error || t('settingsDialog.emergencyKillSwitchRequestFailed')
                           );
                         }
 
-                        alert('Emergency kill switch activated. Aglit AI will shut down now.');
+                        alert(t('settingsDialog.emergencyKillSwitchActivated'));
                       } catch (error) {
                         console.error('Failed to activate emergency kill switch:', error);
-                        alert(
-                          'Failed to activate emergency kill switch. Check console for details.'
-                        );
+                        alert(t('settingsDialog.emergencyKillSwitchFailed'));
                       } finally {
                         setIsActivatingEmergencyKillSwitch(false);
                       }
@@ -1431,8 +1565,8 @@ export const SettingsDialog = memo(function SettingsDialog({
                     className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isActivatingEmergencyKillSwitch
-                      ? 'Activating...'
-                      : 'Activate Emergency Kill Switch'}
+                      ? t('settingsDialog.activating')
+                      : t('settingsDialog.activateEmergencyKillSwitch')}
                   </button>
                 </div>
 
@@ -1443,9 +1577,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <AlertOctagon size={16} className="text-rose-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Bug Reports</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.bugReports')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        Issues reported by agents
+                        {t('settingsDialog.bugReportsDescription')}
                       </p>
                     </div>
                   </div>
@@ -1454,7 +1590,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     onClick={() => setIsBugDialogOpen(true)}
                     className="w-full px-3 py-1.5 text-xs font-medium text-rose-100 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 rounded-lg transition-colors"
                   >
-                    View Bug Reports
+                    {t('settingsDialog.viewBugReports')}
                   </button>
                 </div>
 
@@ -1465,9 +1601,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Download size={16} className="text-cyan-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Aglit Packages</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.aglitPackages')}
+                      </p>
                       <p className="text-[11px] text-slate-400 truncate">
-                        Import multiple versioned package resource sets by path.
+                        {t('settingsDialog.aglitPackagesDescription')}
                       </p>
                     </div>
                   </div>
@@ -1476,7 +1614,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     onClick={() => setIsPackageImportDialogOpen(true)}
                     className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
                   >
-                    Import Packages
+                    {t('settingsDialog.importPackages')}
                   </button>
                 </div>
               </div>
@@ -1491,10 +1629,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <FlaskConical size={16} className="text-amber-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Speech to Text Debugging</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.sttDebugging')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Open a floating review window to tag wake word usage, misheard utterances,
-                        and cutoffs.
+                        {t('settingsDialog.sttDebuggingDescription')}
                       </p>
                     </div>
                   </div>
@@ -1508,7 +1647,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     }}
                     className="w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                   >
-                    Open Review Window
+                    {t('settingsDialog.openReviewWindow')}
                   </button>
                 </div>
 
@@ -1516,14 +1655,15 @@ export const SettingsDialog = memo(function SettingsDialog({
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex-1">
                       <div className="flex items-center gap-2">
-                        <p className="text-sm font-medium text-amber-100">Diarization</p>
+                        <p className="text-sm font-medium text-amber-100">
+                          {t('settingsDialog.diarization')}
+                        </p>
                         <span className="rounded-full border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
-                          Experimental
+                          {t('settingsDialog.experimental')}
                         </span>
                       </div>
                       <p className="mt-1 text-[11px] text-amber-200/80">
-                        Splits speakers in Speech to Text Debugging. This is experimental and can
-                        make voice transcription extremely slow.
+                        {t('settingsDialog.diarizationDescription')}
                       </p>
                     </div>
                     <button
@@ -1553,14 +1693,18 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Bot size={16} className="text-slate-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Hidden Chats</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.hiddenChats')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Show hidden/ephemeral sessions like agent learning in the chat history list.
+                        {t('settingsDialog.hiddenChatsDescription')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">Show Hidden Chats</span>
+                    <span className="text-xs text-slate-400">
+                      {t('settingsDialog.showHiddenChats')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setShowHiddenChats(!showHiddenChats)}
@@ -1583,15 +1727,17 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-slate-100">
-                        Enterprise Extension Setup
+                        {t('settingsDialog.enterpriseExtensionSetup')}
                       </p>
                       <p className="text-[11px] text-slate-400">
-                        Show the enterprise Chrome extension setup stepper.
+                        {t('settingsDialog.enterpriseExtensionSetupDescription')}
                       </p>
                     </div>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">View Enterprise Extension Setup</span>
+                    <span className="text-xs text-slate-400">
+                      {t('settingsDialog.viewEnterpriseExtensionSetup')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setShowEnterpriseExtensionSetup(!showEnterpriseExtensionSetup)}
@@ -1613,10 +1759,11 @@ export const SettingsDialog = memo(function SettingsDialog({
                       <Eye size={16} className="text-violet-300" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">Proactive Learning</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('settingsDialog.proactiveLearning')}
+                      </p>
                       <p className="text-[11px] text-slate-400">
-                        Open a floating window that captures desktop actions (clicks, typing,
-                        scrolling) for building custom tools.
+                        {t('settingsDialog.proactiveLearningDescription')}
                       </p>
                     </div>
                   </div>
@@ -1627,7 +1774,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                     }}
                     className="w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
                   >
-                    Open Proactive Learning Window
+                    {t('settingsDialog.openProactiveLearningWindow')}
                   </button>
                 </div>
               </div>
@@ -1635,6 +1782,18 @@ export const SettingsDialog = memo(function SettingsDialog({
           </div>
         </div>
       </Dialog>
+      <AnywhereAccessUnlockDialog
+        isOpen={isAnywhereAccessUnlockOpen}
+        onClose={() => setIsAnywhereAccessUnlockOpen(false)}
+        requireTwoFactor={builderAccessTwoFactorEnabled}
+        currentPlan={subscription.plan}
+        currentTier={subscriptionTier}
+        onEnabled={nextRequireTwoFactor => {
+          setBuilderAccessEnabled(true);
+          setBuilderAccessTwoFactorEnabled(nextRequireTwoFactor);
+          setIsAnywhereAccessUnlockOpen(false);
+        }}
+      />
 
       <AglitPackageImportDialog
         isOpen={isPackageImportDialogOpen}
@@ -1655,7 +1814,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         isOpen={isBugDialogOpen}
         onClose={() => setIsBugDialogOpen(false)}
         maxWidth="4xl"
-        title="Bug Reports"
+        title={t('settingsDialog.bugReports')}
       >
         <div className="flex flex-col gap-4">
           {systemBugLoading ? (
@@ -1669,13 +1828,13 @@ export const SettingsDialog = memo(function SettingsDialog({
                 onClick={refreshSystemBugReports}
                 className="mt-3 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
               >
-                Retry
+                {t('common.action.retry')}
               </button>
             </div>
           ) : systemBugReports.length === 0 ? (
             <div className="text-center py-8">
               <AlertOctagon size={32} className="text-slate-500 mx-auto mb-3" />
-              <p className="text-slate-400 text-sm">No bug reports found</p>
+              <p className="text-slate-400 text-sm">{t('settingsDialog.noBugReportsFound')}</p>
             </div>
           ) : (
             <div className="space-y-3 max-h-[50vh] overflow-y-auto">
@@ -1711,14 +1870,14 @@ export const SettingsDialog = memo(function SettingsDialog({
               onClick={handleCopySubmitApiSnippet}
               className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
             >
-              Copy Submit API
+              {t('settingsDialog.copySubmitApi')}
             </button>
             {canAccessGetBugsApi && (
               <button
                 onClick={handleOpenGetApi}
                 className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
               >
-                Open Get API
+                {t('settingsDialog.openGetApi')}
               </button>
             )}
           </div>

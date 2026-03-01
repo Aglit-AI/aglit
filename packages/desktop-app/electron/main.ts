@@ -6568,8 +6568,64 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       }
     };
 
+    const devFrontendInitialRetryCount = Math.max(
+      1,
+      Number.parseInt(process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRIES || '30', 10) || 30
+    );
+    const devFrontendInitialRetryDelayMs = Math.max(
+      100,
+      Number.parseInt(process.env.AGLIT_DEV_FRONTEND_CONNECT_RETRY_DELAY_MS || '500', 10) || 500
+    );
+    const devFrontendFallbackReconnectAttempts = Math.max(
+      1,
+      Number.parseInt(process.env.AGLIT_DEV_FRONTEND_RECONNECT_ATTEMPTS || '120', 10) || 120
+    );
+    const devFrontendFallbackReconnectDelayMs = Math.max(
+      100,
+      Number.parseInt(process.env.AGLIT_DEV_FRONTEND_RECONNECT_DELAY_MS || '1000', 10) || 1000
+    );
+
+    const reconnectToDevFrontend = (attempt = 1): void => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return;
+      }
+      if (attempt > devFrontendFallbackReconnectAttempts) {
+        console.warn(
+          `⚠️ Timed out reconnecting to dev frontend after ${devFrontendFallbackReconnectAttempts} attempts`
+        );
+        return;
+      }
+
+      setTimeout(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          return;
+        }
+
+        void mainWindow
+          .loadURL(devURL)
+          .then(() => {
+            console.log('✅ Reconnected to Vite dev frontend from fallback UI');
+          })
+          .catch((error: unknown) => {
+            if (attempt === 1 || attempt % 10 === 0) {
+              console.log(
+                `⏳ Retrying dev frontend reconnect... (${attempt}/${devFrontendFallbackReconnectAttempts})`
+              );
+            }
+            if (attempt >= devFrontendFallbackReconnectAttempts) {
+              console.warn(
+                `⚠️ Could not reconnect to dev frontend after ${devFrontendFallbackReconnectAttempts} attempts`,
+                error
+              );
+              return;
+            }
+            reconnectToDevFrontend(attempt + 1);
+          });
+      }, devFrontendFallbackReconnectDelayMs);
+    };
+
     try {
-      await waitForFrontend(devURL, 5, 500);
+      await waitForFrontend(devURL, devFrontendInitialRetryCount, devFrontendInitialRetryDelayMs);
     } catch (error) {
       console.warn(
         `⚠️ Dev frontend unavailable at ${devURL}. Falling back to local Express UI at ${devFallbackUrl}.`,
@@ -6577,6 +6633,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
       );
       await mainWindow.loadURL(devFallbackUrl);
       console.log('✅ Loaded fallback Express UI in dev mode');
+      reconnectToDevFrontend();
     }
     if (process.env.AGLIT_OPEN_DEVTOOLS === '1') {
       mainWindow.webContents.openDevTools({ mode: 'detach' });
