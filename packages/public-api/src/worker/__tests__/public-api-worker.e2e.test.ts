@@ -6,6 +6,7 @@ const createEnv = () => ({
   USER_REGISTRY: createInMemoryKV(),
   SUBDOMAIN_REGISTRY: createInMemoryKV(),
   SUBSCRIPTION_REGISTRY: createInMemoryKV(),
+  DEMO_REQUESTS: createInMemoryKV(),
   ENVIRONMENT: 'test',
   GOOGLE_CLIENT_ID: 'client',
   GOOGLE_CLIENT_SECRET: 'secret',
@@ -73,5 +74,51 @@ describe('Public API worker security and CORS', () => {
     expect(response.status).toBe(404);
     expect(response.headers.get('X-Frame-Options')).toBe('DENY');
     expect(response.headers.get('Content-Security-Policy')).toContain("default-src 'self'");
+  });
+
+  it('stores demo requests by normalized email', async () => {
+    const env = createEnv();
+    const response = await app.request(
+      '/api/demo-requests',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: ' Demo.User@Example.COM ' }),
+      },
+      env
+    );
+
+    expect(response.status).toBe(201);
+    const payload = (await response.json()) as { ok: boolean; email: string; requestedAt: string };
+    expect(payload.ok).toBe(true);
+    expect(payload.email).toBe('demo.user@example.com');
+    expect(payload.requestedAt).toBeTruthy();
+
+    const record = (await env.DEMO_REQUESTS.get('demo-request:demo.user@example.com', 'json')) as {
+      email: string;
+      requestCount: number;
+      firstRequestedAt: string;
+      lastRequestedAt: string;
+    } | null;
+    expect(record?.email).toBe('demo.user@example.com');
+    expect(record?.requestCount).toBe(1);
+    expect(record?.firstRequestedAt).toBeTruthy();
+    expect(record?.lastRequestedAt).toBeTruthy();
+  });
+
+  it('rejects invalid demo request emails', async () => {
+    const response = await app.request(
+      '/api/demo-requests',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'not-an-email' }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(400);
+    const payload = (await response.json()) as { message: string };
+    expect(payload.message).toContain('valid email');
   });
 });

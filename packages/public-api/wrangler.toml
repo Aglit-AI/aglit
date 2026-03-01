@@ -16,6 +16,8 @@ routes = [
   { pattern = "app.aglit.ai/api/subscriptions*", zone_name = "aglit.ai" },
   # Push notification relay routes
   { pattern = "app.aglit.ai/api/push/*", zone_name = "aglit.ai" },
+  # Marketing demo request capture
+  { pattern = "app.aglit.ai/api/demo-requests*", zone_name = "aglit.ai" },
   # Anywhere Access chat routes
   { pattern = "app.aglit.ai/chat*", zone_name = "aglit.ai" },
   { pattern = "app.aglit.ai/remote-access/*", zone_name = "aglit.ai" },
@@ -81,6 +83,13 @@ id = "4124fec10b344c7faf0a7c7236bd7d17"
 [[kv_namespaces]]
 binding = "SUBSCRIPTION_REGISTRY"
 id = "8b7cbaf8212d47cfa5841df12e3f057f"
+
+# Demo requests from marketing site
+# Keys: demo-request:{normalizedEmail} -> DemoRequestRecord
+# Replace with the real namespace ID in Cloudflare before production deploy.
+[[kv_namespaces]]
+binding = "DEMO_REQUESTS"
+id = "53078769248548fd8b19a6412d32049d"
 
 # Agent Store KV - stores agent archives, metadata, and index
 # Keys: agent-archive:{userId}:{agentId}, agent-info:{userId}:{agentId}, agent-index:{agentId}

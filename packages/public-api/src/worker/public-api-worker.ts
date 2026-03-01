@@ -24,6 +24,7 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   USER_REGISTRY: KVNamespace;
   SUBDOMAIN_REGISTRY: KVNamespace;
   SUBSCRIPTION_REGISTRY: KVNamespace;
+  DEMO_REQUESTS: KVNamespace;
   ENVIRONMENT: string;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -76,6 +77,7 @@ const CORS_ALLOW_HEADERS = Array.from(
 ).join(', ');
 const CORS_EXPOSE_HEADERS = 'Content-Type, Set-Cookie, X-Aglit-Encrypted';
 const CORS_MAX_AGE = '86400';
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 // Allowed CORS origins
 const ALLOWED_ORIGINS = [
@@ -348,6 +350,74 @@ app.route('/api/users', userManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);
+
+type DemoRequestRecord = {
+  email: string;
+  firstRequestedAt: string;
+  lastRequestedAt: string;
+  requestCount: number;
+  source: string;
+};
+
+app.post('/api/demo-requests', async c => {
+  let payload: { email?: string } | null = null;
+  try {
+    payload = (await c.req.json()) as { email?: string };
+  } catch {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: 'Request body must be valid JSON.',
+      },
+      400
+    );
+  }
+
+  const normalizedEmail = payload?.email?.trim().toLowerCase() ?? '';
+  if (!EMAIL_PATTERN.test(normalizedEmail)) {
+    return c.json(
+      {
+        error: 'Bad Request',
+        message: 'A valid email address is required.',
+      },
+      400
+    );
+  }
+
+  const requestTimestamp = new Date().toISOString();
+  const key = `demo-request:${normalizedEmail}`;
+  const existing = await c.env.DEMO_REQUESTS.get(key, 'json');
+  const existingRecord = (
+    existing && typeof existing === 'object' ? existing : null
+  ) as Partial<DemoRequestRecord> | null;
+  const source = c.req.header('Origin') ?? 'unknown';
+
+  const record: DemoRequestRecord = {
+    email: normalizedEmail,
+    firstRequestedAt:
+      typeof existingRecord?.firstRequestedAt === 'string'
+        ? existingRecord.firstRequestedAt
+        : requestTimestamp,
+    lastRequestedAt: requestTimestamp,
+    requestCount:
+      typeof existingRecord?.requestCount === 'number' &&
+      Number.isFinite(existingRecord.requestCount)
+        ? Math.max(1, existingRecord.requestCount + 1)
+        : 1,
+    source,
+  };
+
+  await c.env.DEMO_REQUESTS.put(key, JSON.stringify(record));
+
+  return c.json(
+    {
+      ok: true,
+      email: normalizedEmail,
+      requestedAt: requestTimestamp,
+    },
+    201
+  );
+});
 
 applyRemoteChatRoutes(app);
 

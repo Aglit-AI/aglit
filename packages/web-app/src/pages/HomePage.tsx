@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { type FormEvent, Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
@@ -189,6 +189,11 @@ function MarketingHomePage() {
   const [isMobileApp, setIsMobileApp] = useState(false);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isShowcasePaused, setIsShowcasePaused] = useState(false);
+  const [isDemoModalOpen, setIsDemoModalOpen] = useState(false);
+  const [demoEmail, setDemoEmail] = useState('');
+  const [isDemoRequestSubmitting, setIsDemoRequestSubmitting] = useState(false);
+  const [demoRequestError, setDemoRequestError] = useState<string | null>(null);
+  const [demoRequestSuccess, setDemoRequestSuccess] = useState<string | null>(null);
 
   useEffect(() => {
     const ua = typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
@@ -219,6 +224,17 @@ function MarketingHomePage() {
       document.body.style.overflow = previousOverflow;
     };
   }, []);
+
+  useEffect(() => {
+    if (!isDemoModalOpen || typeof document === 'undefined') {
+      return;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [isDemoModalOpen]);
 
   useEffect(() => {
     if (authLoading || !user) {
@@ -511,6 +527,70 @@ function MarketingHomePage() {
     }
   }, []);
 
+  const closeDemoModal = useCallback(() => {
+    if (isDemoRequestSubmitting) {
+      return;
+    }
+    setIsDemoModalOpen(false);
+    setDemoEmail('');
+    setDemoRequestError(null);
+    setDemoRequestSuccess(null);
+  }, [isDemoRequestSubmitting]);
+
+  const openDemoModal = useCallback(() => {
+    trackEvent('request_demo_click', {
+      surface: 'marketing_nav',
+    });
+    setIsDemoModalOpen(true);
+    setDemoRequestError(null);
+    setDemoRequestSuccess(null);
+  }, []);
+
+  const handleDemoRequestSubmit = useCallback(
+    async (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const normalizedEmail = demoEmail.trim().toLowerCase();
+      const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail);
+      if (!isValidEmail) {
+        setDemoRequestError('Please enter a valid email address.');
+        setDemoRequestSuccess(null);
+        return;
+      }
+
+      setIsDemoRequestSubmitting(true);
+      setDemoRequestError(null);
+      setDemoRequestSuccess(null);
+
+      try {
+        const response = await fetch(`${API_BASE_URL}/demo-requests`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: normalizedEmail }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed (${response.status})`);
+        }
+
+        trackEvent('request_demo_submit', {
+          surface: 'marketing_nav',
+          status: 'success',
+        });
+        setDemoRequestSuccess('Thanks - we received your demo request and will reach out soon.');
+      } catch (error) {
+        console.error('Demo request failed:', error);
+        trackEvent('request_demo_submit', {
+          surface: 'marketing_nav',
+          status: 'error',
+        });
+        setDemoRequestError('Failed to submit your request. Please try again.');
+      } finally {
+        setIsDemoRequestSubmitting(false);
+      }
+    },
+    [demoEmail]
+  );
+
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
 
   return (
@@ -557,21 +637,12 @@ function MarketingHomePage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => handleDownloadFor('win')}
-                data-analytics-skip="true"
-                className="hidden items-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-800/60 px-3.5 py-2 text-xs font-medium text-slate-300 transition-all hover:border-slate-400/60 hover:bg-slate-700/60 hover:text-white sm:inline-flex"
-              >
-                <Windows className="h-3.5 w-3.5" />
-                {t('webApp.marketing.nav.windows')}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDownloadFor('mac')}
+                onClick={openDemoModal}
                 data-analytics-skip="true"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
-                <Apple className="h-3.5 w-3.5" />
-                {t('webApp.marketing.nav.mac')}
+                <Sparkles className="h-3.5 w-3.5" />
+                Request a Demo
               </button>
             </div>
           )}
@@ -874,6 +945,62 @@ function MarketingHomePage() {
           </div>
         </section>
       </main>
+
+      {isDemoModalOpen && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-cyan-400/30 bg-slate-900/95 p-5 shadow-[0_0_40px_rgba(6,182,212,0.2)]">
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-white">Request a Demo</h2>
+                <p className="mt-1 text-sm text-slate-300">
+                  Share your email and we will follow up to schedule a call.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeDemoModal}
+                disabled={isDemoRequestSubmitting}
+                className="rounded-md border border-slate-600/70 px-2 py-1 text-xs font-medium text-slate-300 transition-colors hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleDemoRequestSubmit} className="space-y-3">
+              <label
+                htmlFor="demo-request-email"
+                className="block text-xs font-medium text-slate-300"
+              >
+                Work email
+              </label>
+              <input
+                id="demo-request-email"
+                type="email"
+                autoComplete="email"
+                value={demoEmail}
+                onChange={event => setDemoEmail(event.target.value)}
+                disabled={isDemoRequestSubmitting}
+                className="w-full rounded-lg border border-slate-600/80 bg-slate-950/70 px-3 py-2 text-sm text-white outline-none transition-colors focus:border-cyan-400"
+                placeholder="allen@aglit.ai"
+                required
+              />
+
+              {demoRequestError && <p className="text-sm text-rose-300">{demoRequestError}</p>}
+              {demoRequestSuccess && (
+                <p className="text-sm text-emerald-300">{demoRequestSuccess}</p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isDemoRequestSubmitting}
+                className="inline-flex h-10 w-full items-center justify-center rounded-lg border border-cyan-300/60 bg-gradient-to-r from-blue-600 to-cyan-500 px-4 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {isDemoRequestSubmitting ? 'Submitting...' : 'Submit request'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
 
       <Footer />
     </div>
