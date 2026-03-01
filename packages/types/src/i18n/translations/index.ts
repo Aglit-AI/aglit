@@ -78,7 +78,43 @@ type FlattenKeys<T, Prefix extends string = ''> = T extends object
   : never;
 
 // Type for all valid translation key paths (e.g., "common.action.save")
-export type TranslationKey = FlattenKeys<TranslationKeys['translation']>;
+type TranslationKeyCompatOverrides =
+  | 'agents.searchPlaceholder'
+  | 'agents.noResultsTitle'
+  | 'agents.noResultsDescription'
+  | 'agents.selectAgent'
+  | 'agents.chooseFromList'
+  | 'agents.agentNotFound'
+  | 'agents.selectedAgentLoadError'
+  | 'agents.clone.modalTitle'
+  | 'agents.clone.modalDescription'
+  | 'agents.clone.modalAction'
+  | 'home.builderFallback.agent'
+  | 'home.builderFallback.task'
+  | 'home.builderFallback.tool'
+  | 'home.tasks.title'
+  | 'home.tasks.untitledTask'
+  | 'home.tasks.launchTask'
+  | 'home.tasks.launching'
+  | 'home.tasks.launchedToast'
+  | 'home.tasks.launchFailedToast'
+  | 'home.anywhereAccess.downloadAndroidApp'
+  | 'home.anywhereAccess.or'
+  | 'home.wakeWordSummonHint'
+  | 'webApp.store.seo.siteName'
+  | 'webApp.store.seo.title'
+  | 'webApp.store.seo.description'
+  | 'webApp.store.seo.keywords'
+  | 'webApp.store.seo.agentDetailsTitle'
+  | 'webApp.store.seo.agentDetailsDescription'
+  | 'webApp.store.seo.ogImageAlt'
+  | 'webApp.store.landing.title'
+  | 'webApp.store.landing.subtitle'
+  | 'webApp.store.landing.learnMore';
+
+export type TranslationKey =
+  | FlattenKeys<TranslationKeys['translation']>
+  | TranslationKeyCompatOverrides;
 
 // Helper type to get the value type at a nested path
 type GetNestedValue<T, K extends string> = K extends `${infer First}.${infer Rest}`
