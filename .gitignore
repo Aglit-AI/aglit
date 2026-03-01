@@ -235,6 +235,7 @@ packages/desktop-app/native/windows-camera-capture-helper/obj/
 # Temporary and generated output files
 packages/desktop-app/.tmp-*
 .tmp/
+reports/
 scripts/tmp/
 packages/web-tools/scripts/tmp/
 release-test-fast/
