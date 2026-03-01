@@ -2580,7 +2580,8 @@ export class SystemToolsProvider {
           if (
             content.includes('CRITICAL:') ||
             content.includes('Continue the conversation naturally') ||
-            content.includes('[Session Recovery')
+            content.includes('[Session Recovery') ||
+            content.includes('INTERNAL RECOVERY CONTEXT')
           ) {
             continue;
           }

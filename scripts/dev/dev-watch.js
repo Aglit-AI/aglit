@@ -11,10 +11,8 @@
 
 const fs = require('fs');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, spawnSync, execSync } = require('child_process');
 const path = require('path');
-
-const { execSync } = require('child_process');
 const chokidar = require('chokidar');
 
 function resolveDevLogDir() {
@@ -359,19 +357,29 @@ function watchChromeExtensionChanges() {
 }
 
 function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options = {}) {
-  const { failOnExit = true } = options;
+  const { failOnExit = true, extraEnv = null, onExit = null } = options;
 
   log(`${colors.blue}[${label}]${colors.reset} Starting background: ${command} ${args.join(' ')}`, colors.dim);
+
+  let recentOutput = '';
+  const appendRecentOutput = (chunk) => {
+    recentOutput += chunk;
+    if (recentOutput.length > 24000) {
+      recentOutput = recentOutput.slice(-24000);
+    }
+  };
 
   const childProcess = spawn(command, args, {
     cwd,
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: true,
-    env: devEnv
+    env: { ...devEnv, ...(extraEnv || {}) }
   });
 
   childProcess.stdout.on('data', (data) => {
-    const lines = data.toString().split(/\r?\n/);
+    const output = data.toString();
+    appendRecentOutput(output);
+    const lines = output.split(/\r?\n/);
     lines.forEach(line => {
       const trimmed = line.trimEnd();
       if (trimmed.length > 0) {
@@ -394,7 +402,9 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
   });
 
   childProcess.stderr.on('data', (data) => {
-    const lines = data.toString().split(/\r?\n/);
+    const output = data.toString();
+    appendRecentOutput(output);
+    const lines = output.split(/\r?\n/);
     lines.forEach(line => {
       const trimmed = line.trimEnd();
       if (trimmed.length > 0) {
@@ -406,15 +416,165 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
   childProcess.on('close', (code) => {
     // Only log non-zero exit codes to reduce noise
     if (code !== 0 && code !== null) {
-      log(`[${label}] Process exited with code ${code}`, colors.red, 'warn');
-      if (failOnExit) {
-        log(`[${label}] Exiting dev watcher due to failure`, colors.red, 'error');
-        processExitOnce(code ?? 1);
+      const finalizeFailure = () => {
+        log(`[${label}] Process exited with code ${code}`, colors.red, 'warn');
+        if (failOnExit) {
+          log(`[${label}] Exiting dev watcher due to failure`, colors.red, 'error');
+          processExitOnce(code ?? 1);
+        }
+      };
+
+      if (typeof onExit === 'function') {
+        Promise.resolve(
+          onExit({
+            code,
+            label,
+            command,
+            args: [...args],
+            cwd,
+            recentOutput,
+          })
+        )
+          .then(handled => {
+            if (!handled) {
+              finalizeFailure();
+            }
+          })
+          .catch(error => {
+            log(`[${label}] Exit handler failed: ${error.message}`, colors.red, 'error');
+            finalizeFailure();
+          });
+      } else {
+        finalizeFailure();
       }
     }
   });
 
   return childProcess;
+}
+
+function hasEsbuildSpawnPermissionError(output) {
+  if (!output) return false;
+  return /spawn EPERM/i.test(output) && /esbuild/i.test(output);
+}
+
+function getEsbuildBinaryCandidates() {
+  const candidates = [];
+  const viteBundledPath = path.join(
+    ROOT_DIR,
+    'node_modules',
+    'vite',
+    'node_modules',
+    '@esbuild',
+    'win32-x64',
+    'esbuild.exe'
+  );
+  candidates.push(viteBundledPath);
+
+  try {
+    const rootEsbuildPath = require.resolve('@esbuild/win32-x64/esbuild.exe', { paths: [ROOT_DIR] });
+    candidates.push(rootEsbuildPath);
+  } catch {
+    // optional
+  }
+
+  return Array.from(new Set(candidates));
+}
+
+function tryPrepareFallbackEsbuildBinary() {
+  if (process.platform !== 'win32') {
+    return null;
+  }
+
+  const fallbackDir = path.join(os.tmpdir(), 'aglit-ai-dev', 'esbuild');
+  const fallbackPath = path.join(fallbackDir, 'esbuild.exe');
+  fs.mkdirSync(fallbackDir, { recursive: true });
+
+  const candidates = getEsbuildBinaryCandidates();
+  for (const candidate of candidates) {
+    if (!fs.existsSync(candidate)) {
+      continue;
+    }
+
+    try {
+      // Remove alternate data stream if SmartScreen marked this file.
+      fs.unlinkSync(`${candidate}:Zone.Identifier`);
+    } catch {
+      // ignore
+    }
+
+    try {
+      fs.copyFileSync(candidate, fallbackPath);
+      const testRun = spawnSync(fallbackPath, ['--version'], {
+        windowsHide: true,
+        stdio: 'pipe',
+      });
+      if (!testRun.error && testRun.status === 0) {
+        return fallbackPath;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  return null;
+}
+
+function startDesktopUiWatcher(watchers) {
+  const command = 'pnpm';
+  const args = ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'];
+  const label = 'DESKTOP-UI';
+  const maxRestarts = 2;
+  let restartCount = 0;
+  let usingFallback = false;
+
+  const launch = (extraEnv = null) => {
+    const watcher = runCommandBackground(command, args, ROOT_DIR, label, {
+      failOnExit: true,
+      extraEnv,
+      onExit: ({ recentOutput }) => {
+        if (!hasEsbuildSpawnPermissionError(recentOutput)) {
+          return false;
+        }
+        if (restartCount >= maxRestarts) {
+          return false;
+        }
+
+        restartCount += 1;
+        const fallbackBinary = tryPrepareFallbackEsbuildBinary();
+        if (!fallbackBinary) {
+          log(
+            `[${label}] Detected esbuild spawn EPERM but could not prepare fallback binary.`,
+            colors.red,
+            'error'
+          );
+          return false;
+        }
+
+        usingFallback = true;
+        log(
+          `[${label}] Detected esbuild spawn EPERM. Retrying with fallback binary (${restartCount}/${maxRestarts}).`,
+          colors.yellow,
+          'warn'
+        );
+        setTimeout(() => {
+          launch({ ESBUILD_BINARY_PATH: fallbackBinary });
+        }, 300);
+        return true;
+      },
+    });
+    watchers.push(watcher);
+  };
+
+  launch();
+
+  if (process.platform === 'win32') {
+    setTimeout(() => {
+      if (usingFallback) {
+        log(`[${label}] Using ESBUILD_BINARY_PATH fallback for this dev session`, colors.yellow, 'warn');
+      }
+    }, 5000);
+  }
 }
 
 let exiting = false;
@@ -687,7 +847,7 @@ async function main() {
     // Wait for backend API before starting UI server
     await new Promise(resolve => setTimeout(resolve, 3000));
 
-    watchers.push(runCommandBackground('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'dev:web'], ROOT_DIR, 'DESKTOP-UI'));
+    startDesktopUiWatcher(watchers);
     watchers.push(
       runCommandBackground(
         'pnpm',

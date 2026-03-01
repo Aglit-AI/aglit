@@ -197,6 +197,10 @@ class PersistentIpcConnection {
     this.handleError(new Error('Local SDK IPC connection closed'));
   }
 
+  close(): void {
+    this.handleError(new Error('Local SDK IPC connection closed by client'));
+  }
+
   async send(payload: IpcEnvelope, timeoutMs: number): Promise<unknown> {
     const attemptSend = async (): Promise<unknown> => {
       await this.ensureConnected();
@@ -242,6 +246,28 @@ const getConnection = (configPath: string): PersistentIpcConnection => {
   return connectionPool.get(configPath)!;
 };
 
+const resetConnection = (configPath: string): void => {
+  const existing = connectionPool.get(configPath);
+  if (existing) {
+    existing.close();
+    connectionPool.delete(configPath);
+  }
+};
+
+const SOCKET_RETRYABLE_PATTERNS = [
+  /Local SDK IPC connection closed/i,
+  /Local SDK IPC timeout/i,
+  /Local SDK IPC handshake/i,
+  /Local SDK IPC connection reset/i,
+  /ECONNREFUSED/i,
+  /ECONNRESET/i,
+  /EPIPE/i,
+  /ENOENT/i,
+];
+const SOCKET_RETRY_DELAYS_MS = [150, 350, 700];
+const shouldRetrySocket = (message: string): boolean =>
+  SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
+
 const callLocalSdkIpc = async (
   request: IpcEnvelope['request'],
   options?: { timeoutMs?: number; configPath?: string }
@@ -252,7 +278,25 @@ const callLocalSdkIpc = async (
     typeof (crypto as any).randomUUID === 'function'
       ? (crypto as any).randomUUID()
       : crypto.randomBytes(16).toString('hex');
-  return await getConnection(configPath).send({ id, request }, timeoutMs);
+  const payload = { id, request };
+  const maxSocketAttempts = SOCKET_RETRY_DELAYS_MS.length + 1;
+
+  for (let attempt = 1; attempt <= maxSocketAttempts; attempt += 1) {
+    try {
+      return await getConnection(configPath).send(payload, timeoutMs);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const canRetry = shouldRetrySocket(message) && attempt < maxSocketAttempts;
+      if (!canRetry) {
+        throw error;
+      }
+
+      resetConnection(configPath);
+      await sleep(SOCKET_RETRY_DELAYS_MS[attempt - 1] ?? SOCKET_RETRY_DELAYS_MS.at(-1) ?? 300);
+    }
+  }
+
+  throw new Error('Local SDK IPC retry attempts exhausted.');
 };
 
 /** Arguments type that includes the required x_aglit_ai_tool_reason field */

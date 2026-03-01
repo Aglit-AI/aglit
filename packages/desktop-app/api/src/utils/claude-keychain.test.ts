@@ -171,6 +171,62 @@ describe('claude-keychain', () => {
     });
   });
 
+  it('prefers config-matching hashed credential over discovered non-matching hashed credential when metadata ties', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin' });
+
+    const configDir = '/tmp/claude-config';
+    const matchingHashedService = getClaudeCredentialServiceCandidates(configDir).find(service =>
+      /-credentials-[A-Fa-f0-9]{8}$/.test(service)
+    );
+    if (!matchingHashedService) {
+      throw new Error('Expected at least one hashed service candidate');
+    }
+    const discoveredHashedService =
+      matchingHashedService === 'Claude Code-credentials-deadbeef'
+        ? 'Claude Code-credentials-cafebabe'
+        : 'Claude Code-credentials-deadbeef';
+    const tiedExpiry = Date.now() + 10 * 60 * 1000;
+
+    execFileSyncMock.mockImplementation((command: string, args: string[]) => {
+      if (command !== 'security' || !Array.isArray(args)) {
+        throw new Error('Unexpected command');
+      }
+      const action = String(args[0] ?? '');
+      if (action === 'find-generic-password') {
+        const serviceIndex = args.findIndex(value => value === '-s');
+        const service = String(args[serviceIndex + 1] ?? '');
+        if (service === matchingHashedService || service === discoveredHashedService) {
+          return JSON.stringify({
+            claudeAiOauth: {
+              accessToken:
+                service === matchingHashedService ? 'matching-token' : 'discovered-token',
+              expiresAt: tiedExpiry,
+            },
+          });
+        }
+        throw new Error('Item not found');
+      }
+      if (action === 'list-keychains') {
+        return '"/Users/test/Library/Keychains/login.keychain-db"\n';
+      }
+      if (action === 'dump-keychain') {
+        return `"${discoveredHashedService}"\n`;
+      }
+
+      throw new Error(`Unexpected security action: ${action}`);
+    });
+
+    const match = findClaudeCredentialsInKeychain({
+      username: 'tester',
+      configDir,
+    });
+
+    expect(match).toEqual({
+      serviceName: matchingHashedService,
+      credentialsJson: expect.stringContaining('matching-token'),
+    });
+  });
+
   it('falls back to service-only lookup when account-scoped lookup misses', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin' });
 

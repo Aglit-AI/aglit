@@ -41,6 +41,35 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   : () => {};
 const MAX_FINALIZE_FOLLOW_UPS = 6;
 const RECENT_PREVIEW_TEXT_LIMIT = 200;
+const RECOVERY_SCAFFOLD_MARKERS = [
+  '[Session Recovery - Previous Conversation Context]',
+  '[Current Task]',
+  'INTERNAL RECOVERY CONTEXT',
+  'TASK TO COMPLETE:',
+  'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
+];
+
+const sanitizeRecoveryScaffoldContent = (value: string): string => {
+  if (!value) {
+    return value;
+  }
+  const inlineStripped = RECOVERY_SCAFFOLD_MARKERS.reduce(
+    (acc, marker) => acc.split(marker).join(''),
+    value
+  );
+  return inlineStripped
+    .split(/\r?\n/)
+    .filter(line => {
+      const normalized = line.trim();
+      if (!normalized) {
+        return true;
+      }
+      return !RECOVERY_SCAFFOLD_MARKERS.some(marker => normalized.includes(marker));
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
 
 const splitConcatenatedJson = (line: string): string[] => {
   if (!line) {
@@ -1627,6 +1656,13 @@ ${toolsList}
           if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
             continue;
           }
+          const content =
+            entry.role === 'assistant'
+              ? sanitizeRecoveryScaffoldContent(entry.content ?? '')
+              : entry.content;
+          if (entry.role === 'assistant' && (!content || !content.trim())) {
+            continue;
+          }
 
           const attachmentMetadata = entry.metadata?.attachments;
           const attachments: SessionMessageAttachment[] = [];
@@ -1687,7 +1723,7 @@ ${toolsList}
           }
           const message: SessionMessage = {
             role: entry.role,
-            content: entry.content,
+            content,
             timestamp: new Date(entry.timestamp),
             toolUseId: entry.metadata?.toolUse,
             ...(messageType ? { messageType } : {}),

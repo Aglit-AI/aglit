@@ -608,7 +608,17 @@ const allowSocketFallback = (): boolean => {
   return process.env.NODE_ENV === 'development';
 };
 
-const SOCKET_RETRYABLE_PATTERNS = [/Local SDK IPC connection closed/i, /Local SDK IPC timeout/i];
+const SOCKET_RETRYABLE_PATTERNS = [
+  /Local SDK IPC connection closed/i,
+  /Local SDK IPC timeout/i,
+  /Local SDK IPC handshake/i,
+  /Local SDK IPC connection reset/i,
+  /ECONNREFUSED/i,
+  /ECONNRESET/i,
+  /EPIPE/i,
+  /ENOENT/i,
+];
+const SOCKET_RETRY_DELAYS_MS = [150, 350, 700];
 
 const shouldRetrySocket = (message: string): boolean =>
   SOCKET_RETRYABLE_PATTERNS.some(pattern => pattern.test(message));
@@ -879,6 +889,14 @@ const getConnection = (configPath: string) => {
   return connectionPool.get(configPath)!;
 };
 
+const resetConnection = (configPath: string): void => {
+  const existing = connectionPool.get(configPath);
+  if (existing) {
+    existing.close();
+    connectionPool.delete(configPath);
+  }
+};
+
 export async function callLocalSdkIpc(
   request: IpcEnvelope['request'],
   options?: IpcClientOptions
@@ -904,27 +922,35 @@ export async function callLocalSdkIpc(
       }
     }
   }
-  const connection = getConnection(configPath);
   const requestId =
     typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : crypto.randomBytes(16).toString('hex');
   const payload: IpcEnvelope = { id: requestId, request };
-  try {
-    return await connection.send(payload, timeoutMs);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (shouldRetrySocket(message)) {
-      await delay(300);
+  const maxSocketAttempts = SOCKET_RETRY_DELAYS_MS.length + 1;
+  for (let attempt = 1; attempt <= maxSocketAttempts; attempt += 1) {
+    const connection = getConnection(configPath);
+    try {
       return await connection.send(payload, timeoutMs);
+    } catch (error) {
+      // Some sandboxed environments (including automated test runners) cannot connect to the unix socket
+      // directly (EPERM). If an XPC helper is available, fall back to it on macOS.
+      if (isMacOs && helperAvailable && isSocketPermissionError(error) && !shouldBypassHelper()) {
+        return await callViaHelper(request, configPath, timeoutMs);
+      }
+
+      const message = error instanceof Error ? error.message : String(error);
+      const canRetry = shouldRetrySocket(message) && attempt < maxSocketAttempts;
+      if (!canRetry) {
+        throw error;
+      }
+
+      resetConnection(configPath);
+      await delay(SOCKET_RETRY_DELAYS_MS[attempt - 1] ?? SOCKET_RETRY_DELAYS_MS.at(-1) ?? 300);
     }
-    // Some sandboxed environments (including automated test runners) cannot connect to the unix socket
-    // directly (EPERM). If an XPC helper is available, fall back to it on macOS.
-    if (isMacOs && helperAvailable && isSocketPermissionError(error) && !shouldBypassHelper()) {
-      return await callViaHelper(request, configPath, timeoutMs);
-    }
-    throw error;
   }
+
+  throw new Error('Local SDK IPC retry attempts exhausted.');
 }
 
 export function createLocalClient(options?: IpcClientOptions) {

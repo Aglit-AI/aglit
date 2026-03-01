@@ -33,10 +33,10 @@ p1_terminal:
         description: "Read-only shell command for query action. Supports: ls, cat, grep, rg, find, git status, git log, git diff, etc. Pipes allowed. No writes, redirects, or destructive commands. This auto-executes - use for quick lookups instead of opening a terminal."
       text:
         type: string
-        description: "For 'type' action only: keystrokes to send to an interactive terminal session. Do NOT use for read-only commands - use 'query' action with 'command' parameter instead."
+        description: "For 'type' action only: keystrokes to send to an interactive terminal session. For command execution, prefer setting submit_command=true (recommended). Do NOT use for read-only commands - use 'query' action with 'command' parameter instead."
       submit_command:
         type: boolean
-        description: "Set to true to execute the."
+        description: "Set to true to press Enter and execute the typed command (recommended default for command runs). Set to false only when intentionally entering partial input without execution."
       windowId:
         type: string
         description: "Target terminal ID (type/list/close actions)."

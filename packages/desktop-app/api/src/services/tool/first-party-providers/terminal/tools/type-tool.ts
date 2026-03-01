@@ -167,6 +167,8 @@ export class TypeTool {
       // Keep absolute paths as-is so shell commands work correctly.
       const rawText = rawTextInput;
       const submitCommand = this.resolveSubmitCommand(rawArgs, rawText);
+      const submitCommandExplicitlyDisabled =
+        rawArgs.submit_command === false || rawArgs.submitCommand === false;
       // Append \r to execute the command when submit_command is true
       const textToProcess = submitCommand ? `${rawText}\r` : rawText;
       const processedInput = interpretEscapeSequences
@@ -233,6 +235,11 @@ export class TypeTool {
         processStatusSection = `\n\n⚠️ **Process Status: RUNNING** - A command is still executing (e.g., dev server, watcher, long-running task). Do NOT send additional commands to this terminal until the process completes or you intentionally stop it with Ctrl+C.`;
       }
 
+      if (submitCommandExplicitlyDisabled) {
+        processStatusSection +=
+          '\n\n**Execution Hint**: `submit_command` is set to `false`, so this input was typed without an explicit Enter key. For normal command execution, set `submit_command` to `true`.';
+      }
+
       const message = `**Input Sent to Terminal**
 
 Session: \`${resolvedSessionId}\`
@@ -266,6 +273,8 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
           toolId: TERMINAL_SESSION_TOOL_ID,
           processStatus,
           isProcessRunning,
+          submitCommand,
+          submitCommandExplicitlyDisabled,
           // Flag when input was sent while another command was already running
           // This means the input was NOT executed as a new command
           commandAlreadyRunning,
@@ -303,6 +312,8 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         interpretEscapeSequences,
         processStatus,
         isProcessRunning,
+        submitCommand,
+        submitCommandExplicitlyDisabled,
         commandAlreadyRunning,
         inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
       };
@@ -320,6 +331,8 @@ Live output continues in the terminal stream. Use \`p1_terminal\` with \`{"actio
         output: normalizedOutput || undefined,
         processStatus,
         isProcessRunning,
+        submitCommand,
+        submitCommandExplicitlyDisabled,
         commandAlreadyRunning,
         inputAppendedNotExecuted: commandAlreadyRunning && submitCommand,
       };
@@ -424,6 +437,8 @@ Use \`p1_terminal\` \`{"action":"list"}\` to find available terminals, then atta
 
     // Process the text for OSA
     const submitCommand = this.resolveSubmitCommand(args, rawText);
+    const submitCommandExplicitlyDisabled =
+      args.submit_command === false || args.submitCommand === false;
     const interpretEscapeSequences = args.interpret_escape_sequences !== false;
     // Append \r to execute the command when submit_command is true
     const textToProcess = submitCommand ? `${rawText}\r` : rawText;
@@ -466,6 +481,9 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
       };
     }
 
+    const executionHint = submitCommandExplicitlyDisabled
+      ? '\n\n**Execution Hint**: `submit_command` is set to `false`, so this input was typed without an explicit Enter key. For normal command execution, set `submit_command` to `true`.'
+      : '';
     const message = `**Input Sent to External Terminal**
 
 **App:** ${sessionInfo.terminalApp || 'Terminal'} | **Window:** ${sessionInfo.title || 'Untitled'}
@@ -473,7 +491,7 @@ Failed to send keystrokes to ${sessionInfo.terminalApp || 'terminal'} window.
 **Input:** \`${rawText}\`
 **Reason:** ${reason}
 
-Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list"}\` to see the terminal output.`;
+Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list"}\` to see the terminal output.${executionHint}`;
 
     const result: CallToolResult = {
       content: [
@@ -496,6 +514,8 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list
         reason,
         toolReason: reason,
         interpretEscapeSequences,
+        submitCommand,
+        submitCommandExplicitlyDisabled,
         providerType: 'osa',
       },
     };
@@ -553,10 +573,14 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list
         securityOptions.allowedCommands = [...(securitySettings.allowedCommands as string[])];
       }
       if (securitySettings.allowedReadDirectories) {
-        securityOptions.allowedReadDirectories = [...(securitySettings.allowedReadDirectories as string[])];
+        securityOptions.allowedReadDirectories = [
+          ...(securitySettings.allowedReadDirectories as string[]),
+        ];
       }
       if (securitySettings.allowedWriteDirectories) {
-        securityOptions.allowedWriteDirectories = [...(securitySettings.allowedWriteDirectories as string[])];
+        securityOptions.allowedWriteDirectories = [
+          ...(securitySettings.allowedWriteDirectories as string[]),
+        ];
       }
       if (securitySettings.environmentVariables) {
         securityOptions.environmentVariables = {
@@ -583,11 +607,11 @@ Keystrokes have been sent via AppleScript. Use \`p1_terminal\` \`{"action":"list
     let securitySettings = profileSettings?.securitySettings as Record<string, unknown> | undefined;
     if (!securitySettings && securityOptions.profileId) {
       try {
-        const terminalProfileService = container.resolve<TerminalProfileService>(
-          TerminalProfileService
-        );
+        const terminalProfileService =
+          container.resolve<TerminalProfileService>(TerminalProfileService);
         const profile = await terminalProfileService.getProfile(securityOptions.profileId);
-        securitySettings = (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
+        securitySettings =
+          (profile?.settings?.securitySettings as Record<string, unknown>) || undefined;
       } catch (error) {
         console.warn(
           `⚠️ [TypeTool] Failed to load terminal profile ${securityOptions.profileId}:`,

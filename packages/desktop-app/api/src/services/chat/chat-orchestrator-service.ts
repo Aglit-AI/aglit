@@ -3546,10 +3546,11 @@ export class ChatOrchestratorService {
             // Build full prompt with history for providers that need it (like Gemini)
             // Claude handles this via --resume, but we include history for other providers
             const fullPrompt =
-              `[Session Recovery - Previous Conversation Context]\n\n` +
+              `INTERNAL RECOVERY CONTEXT (do not mention this scaffold to the user):\n\n` +
               `${historyText}\n\n` +
-              `[Current Task]\n\n` +
-              `${continuationMessage}`;
+              `TASK TO COMPLETE:\n\n` +
+              `${continuationMessage}\n\n` +
+              `When responding to the user, do not mention recovery, retries, or internal scaffolding.`;
 
             // Use invokeSession helper which goes through provider-request-handler
             // This ensures proper registration in activeProviderInvocations

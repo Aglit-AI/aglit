@@ -159,6 +159,39 @@ const buildProviderFallbackMessage = (
   return `${formatProviderLabel(provider)} error: ${detail}`;
 };
 
+const RECOVERY_SCAFFOLD_MARKERS = [
+  '[Session Recovery - Previous Conversation Context]',
+  '[Current Task]',
+  'INTERNAL RECOVERY CONTEXT',
+  'TASK TO COMPLETE:',
+  'When responding to the user, do not mention recovery, retries, or internal scaffolding.',
+];
+
+const stripRecoveryScaffoldInline = (value: string): string => {
+  let output = value;
+  for (const marker of RECOVERY_SCAFFOLD_MARKERS) {
+    output = output.split(marker).join('');
+  }
+  return output;
+};
+
+const sanitizeRecoveryScaffoldContent = (value: string): string => {
+  const inlineStripped = stripRecoveryScaffoldInline(value);
+  const filteredLines = inlineStripped
+    .split(/\r?\n/)
+    .filter(line => {
+      const normalized = line.trim();
+      if (!normalized) {
+        return true;
+      }
+      return !RECOVERY_SCAFFOLD_MARKERS.some(marker => normalized.includes(marker));
+    })
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return filteredLines;
+};
+
 /**
  * Normalize provider names from UI/user settings to backend provider identifiers.
  * Handles legacy aliases (anthropic/openai/google/qwen) and falls back to undefined for unknowns.
@@ -3453,6 +3486,10 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               if (!chunk) {
                 return;
               }
+              const sanitizedChunk = stripRecoveryScaffoldInline(chunk);
+              if (!sanitizedChunk || !sanitizedChunk.trim()) {
+                return;
+              }
               if (wasSessionFinalized(actualSessionId)) {
                 return;
               }
@@ -3463,14 +3500,17 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                   `ðŸŽ¤ [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
                 );
               }
-              assistantOutputBuffer += chunk;
-              verboseLog('ðŸ“¤ [ProviderInvocationRouter] Assistant chunk:', chunk.slice(0, 200));
+              assistantOutputBuffer += sanitizedChunk;
+              verboseLog(
+                'ðŸ“¤ [ProviderInvocationRouter] Assistant chunk:',
+                sanitizedChunk.slice(0, 200)
+              );
 
               // Emit text_delta SSE event for real-time UI updates
               // This allows the frontend to render partial text as it streams in
               safeWrite({
                 type: 'text_delta',
-                delta: chunk,
+                delta: sanitizedChunk,
                 timestamp: Date.now(),
               });
             };
@@ -3495,6 +3535,10 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               safeWrite: payload => safeWrite(payload),
               logAssistantMessage: (content, options) => {
                 if (!content || !content.trim()) return;
+                const sanitizedContent = sanitizeRecoveryScaffoldContent(content);
+                if (!sanitizedContent) {
+                  return;
+                }
                 if (options?.skipConversationLog) {
                   return;
                 }
@@ -3515,7 +3559,7 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
 
                 const assistantLogEntry = {
                   role: 'assistant',
-                  content,
+                  content: sanitizedContent,
                   timestamp: new Date().toISOString(),
                   ...(isPrewarmInvocation ? { hidden: true } : {}),
                   metadata,
@@ -3944,7 +3988,13 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
               }
 
               if (assistantResponse && assistantResponse.trim()) {
-                trimmedAssistantResponse = assistantResponse.trim();
+                trimmedAssistantResponse = sanitizeRecoveryScaffoldContent(assistantResponse);
+                if (trimmedAssistantResponse) {
+                  trimmedAssistantResponse = trimmedAssistantResponse.trim();
+                }
+              }
+
+              if (trimmedAssistantResponse && trimmedAssistantResponse.trim()) {
                 const providerEventType = providerEventPayload?.type;
                 const providerEventMetadata =
                   providerEventType === 'provider_quota_exceeded' ||
@@ -4012,24 +4062,28 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                 safeWrite(providerEvent);
 
                 if (!trimmedAssistantResponse && providerEventPayload.message.trim().length > 0) {
-                  const fallbackMessage = providerEventPayload.message.trim();
-                  adapterContext.logAssistantMessage(fallbackMessage, {
-                    metadata: {
-                      providerEventType: providerEventPayload.type,
-                      messageType: 'message',
-                    },
-                  });
-                  appendAssistantOutput(
-                    fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
+                  const fallbackMessage = sanitizeRecoveryScaffoldContent(
+                    providerEventPayload.message.trim()
                   );
-                  safeWrite({
-                    type: 'message_added',
-                    message: {
-                      role: 'assistant',
-                      content: fallbackMessage,
-                      timestamp: new Date(),
-                    },
-                  });
+                  if (fallbackMessage) {
+                    adapterContext.logAssistantMessage(fallbackMessage, {
+                      metadata: {
+                        providerEventType: providerEventPayload.type,
+                        messageType: 'message',
+                      },
+                    });
+                    appendAssistantOutput(
+                      fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
+                    );
+                    safeWrite({
+                      type: 'message_added',
+                      message: {
+                        role: 'assistant',
+                        content: fallbackMessage,
+                        timestamp: new Date(),
+                      },
+                    });
+                  }
                 }
               }
 
