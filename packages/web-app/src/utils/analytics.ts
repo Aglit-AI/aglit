@@ -1,7 +1,7 @@
 const GA_MEASUREMENT_ID =
   (typeof import.meta !== 'undefined'
     ? (import.meta.env?.VITE_WEB_GA_MEASUREMENT_ID ?? '').trim()
-    : '') || 'G-EHS95CR4P2';
+    : '') || 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';
