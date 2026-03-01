@@ -27,6 +27,11 @@ pnpm run preview:app
 
 The website is deployed to Cloudflare Pages using local commands.
 
+### Required Analytics Env
+
+- `VITE_WEB_GA_MEASUREMENT_ID`: GA4 Measurement ID for the `aglit.ai` web property.
+  Do not reuse the desktop app GA stream ID here.
+
 ### Deploy Commands
 
 ```bash

@@ -1,4 +1,7 @@
-const GA_MEASUREMENT_ID = 'G-9BD7CF7579';
+const GA_MEASUREMENT_ID =
+  (typeof import.meta !== 'undefined'
+    ? (import.meta.env?.VITE_WEB_GA_MEASUREMENT_ID ?? '').trim()
+    : '') || 'G-EHS95CR4P2';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';
@@ -12,6 +15,7 @@ const SCROLL_MILESTONES = [25, 50, 75, 90] as const;
 const SECTION_INTERSECTION_THRESHOLD = 0.35;
 const MAX_TRACKED_TEXT_LENGTH = 120;
 const ANONYMOUS_ID_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
+let missingMeasurementIdLogged = false;
 
 declare global {
   interface Window {
@@ -177,6 +181,18 @@ let sectionObserver: IntersectionObserver | null = null;
 let seenSectionKeys = new Set<string>();
 
 const canTrack = (): boolean => getConsentStatus() === 'granted' && analyticsLoaded;
+
+const hasValidGaMeasurementId = (): boolean => GA_MEASUREMENT_ID.length > 0;
+
+const logMissingMeasurementId = () => {
+  if (missingMeasurementIdLogged) {
+    return;
+  }
+  missingMeasurementIdLogged = true;
+  console.warn(
+    '[analytics] VITE_WEB_GA_MEASUREMENT_ID is not configured; skipping Google Analytics for web-app.'
+  );
+};
 
 const parseUrl = (rawUrl: string): URL | null => {
   if (typeof window === 'undefined') {
@@ -569,6 +585,11 @@ const loadGoogleAnalytics = (): void => {
     return;
   }
 
+  if (!hasValidGaMeasurementId()) {
+    logMissingMeasurementId();
+    return;
+  }
+
   if (analyticsLoaded) {
     return;
   }
@@ -655,6 +676,11 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
  */
 export const initAnalytics = (): boolean => {
   if (typeof window === 'undefined') {
+    return false;
+  }
+
+  if (!hasValidGaMeasurementId()) {
+    logMissingMeasurementId();
     return false;
   }
 
