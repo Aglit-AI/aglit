@@ -2,7 +2,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
-
 import * as biometricApproval from './tools/biometric-approval';
 import type { SystemToolsProvider as SystemToolsProviderType } from './system-tools';
 import { PathManager } from '../../../../utils/path-manager';
@@ -29,6 +28,7 @@ function createProviderWithStubs(options?: {
     approvePendingTool: jest.Mock;
     rejectPendingTool: jest.Mock;
   }>;
+  desktopService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
 }): SystemToolsProvider {
   const noop = () => {};
@@ -61,7 +61,7 @@ function createProviderWithStubs(options?: {
     {} as any, // LiveStreamControllerService
     {} as any, // CameraCaptureService
     {} as any, // RemoteCameraService
-    {} as any, // DesktopService
+    (options?.desktopService ?? {}) as any, // DesktopService
     {} as any, // AudioRecordingService
     {} as any, // DesktopAppProfileService
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
@@ -73,6 +73,27 @@ function createProviderWithStubs(options?: {
 describe('SystemToolsProvider voice helpers', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+  it('rejects deprecated collapse_live_stream action', async () => {
+    const provider = createProviderWithStubs();
+
+    const result = await provider.executeTool(
+      'p1_system',
+      {
+        action: 'collapse_live_stream',
+        stream_id: 'stream-1',
+      },
+      {
+        id: 'exec-collapse-1',
+        sessionId: 'session-1',
+        agentId: 'root-agent',
+      } as any
+    );
+
+    expect(result.isError).toBe(true);
+    expect(String(result.content?.[0]?.text)).toContain(
+      'Unknown p1_system action: collapse_live_stream'
+    );
   });
 
   it('returns speech transcripts within the requested window', async () => {

@@ -775,18 +775,6 @@ p1_system:
           stream_id:
             type: string
             description: "The ID of the live stream."
-      # Collapse live stream action
-      - type: object
-        additionalProperties: false
-        required: [ action ]
-        properties:
-          action:
-            type: string
-            const: collapse_live_stream
-            description: Action to perform.
-          stream_id:
-            type: string
-            description: "Optional stream ID to collapse."
       # Replay speech action
       - type: object
         additionalProperties: false
@@ -1475,24 +1463,6 @@ p1_system:
             type: string
             description: "Status message."
         required: [ action, success, stream_id ]
-        additionalProperties: false
-      # Collapse live stream action output
-      - type: object
-        properties:
-          action:
-            type: string
-            const: collapse_live_stream
-            description: Action to perform.
-          success:
-            type: boolean
-            description: Success.
-          stream_id:
-            type: string
-            description: "The stream ID that was collapsed."
-          message:
-            type: string
-            description: "Status message."
-        required: [ action, success ]
         additionalProperties: false
       - type: object
         properties:

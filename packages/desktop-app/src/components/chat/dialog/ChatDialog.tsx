@@ -1,4 +1,3 @@
-// Note: useTypedTranslation was used for voice language, now handled server-side
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
@@ -3303,48 +3302,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     },
     [handleOpenLiveStream, trackChatInteraction]
   );
-  const requestCollapseLiveStream = useCallback(
-    async (streamId?: string | null) => {
-      const normalizedStreamId = typeof streamId === 'string' ? streamId.trim() : '';
-      if (!normalizedStreamId) {
-        return;
-      }
-      const targetSessionId = resolveStreamSessionId(
-        sessionIdForStreams,
-        sessionForTimeline.id,
-        sessionId
-      );
-      if (!targetSessionId) {
-        return;
-      }
-      try {
-        await executeTool({
-          toolName: 'p1_system',
-          args: {
-            action: 'collapse_live_stream',
-            stream_id: normalizedStreamId,
-          },
-          sessionId: targetSessionId,
-          agentId: agentId ?? undefined,
-          x_aglit_ai_tool_reason: 'UI: Collapse live stream',
-          userInitiated: true,
-        });
-      } catch (error) {
-        console.warn('[ChatDialog] Failed to collapse live stream:', error);
-      }
-    },
-    [agentId, executeTool, sessionForTimeline.id, sessionId, sessionIdForStreams]
-  );
   const closeLiveStreamWithTracking = useCallback(() => {
-    const closingStreamId = activeStreamId;
     if (activeStreamId) {
       trackChatInteraction('chat_live_stream_closed', {
         stream_id: activeStreamId,
       });
     }
     handleCloseLiveStream();
-    void requestCollapseLiveStream(closingStreamId);
-  }, [activeStreamId, handleCloseLiveStream, requestCollapseLiveStream, trackChatInteraction]);
+  }, [activeStreamId, handleCloseLiveStream, trackChatInteraction]);
 
   // Ref for tracking last persisted layout (used below for layout persistence effect)
 
@@ -5279,11 +5244,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     showInfo,
   ]);
 
-  const hasActiveLiveStreams = useMemo(
-    () => visibleStreams.some(stream => stream.status !== 'ended' && stream.status !== 'error'),
-    [visibleStreams]
-  );
-
   const dockStreamsAvailable = visibleStreams.length > 0;
 
   useEffect(() => {
@@ -5322,25 +5282,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     streamKeySessionEntry?.status === 'active' ||
     streamKeySessionEntry?.hasPendingApproval === true;
   // `awaitingUserMessage` can remain stale during prewarm/adopted-session transitions.
-  // Stop visibility must follow session state and pending approvals, not stream-only hints.
-  const canShowStopForSessionState = Boolean(
-    !awaitingUserMessage ||
+  // Stop visibility must follow active execution and pending approvals.
+  const hasActiveRunSignals = Boolean(
     loading ||
-    sessionIsActive ||
-    streamSessionActive ||
     hasPendingApprovalHint ||
-    isChatActive
+    (!awaitingUserMessage && (sessionIsActive || streamSessionActive || isChatActive))
   );
-  const stopAvailable =
-    canShowStopForSessionState && !wasManuallyStoppedSession
-      ? Boolean(
-          loading ||
-          hasPendingApprovalHint ||
-          sessionIsActive ||
-          streamSessionActive ||
-          isChatActive
-        )
-      : false;
+  const stopAvailable = !wasManuallyStoppedSession && hasActiveRunSignals;
+
   useEffect(() => {
     if (!ENABLE_SESSION_DEBUG_LOGS) {
       return;
@@ -5395,6 +5344,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     visiblePendingApproval?.status !== 'pending' &&
     (isVoiceMode ? message.trim().length > 0 : isChatActive && !awaitingUserMessage)
   );
+
   useEffect(() => {
     if (!ENABLE_QUEUE_BUTTON_DEBUG_LOGS) {
       return;
@@ -5421,11 +5371,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     effectivePendingApproval?.status,
     visiblePendingApproval?.status,
     isChatActive,
-    hasActiveLiveStreams,
     isVoiceMode,
     loading,
     message,
-    wasManuallyStoppedSession,
     sessionId,
     sessionIdForStreams,
     showQueuePendingButton,
@@ -6637,9 +6585,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         executeTool={executeTool}
         ensureSessionId={ensureSessionForVoice}
         onClose={() => {
-          const closingStreamId = desktopStream?.streamId ?? null;
           setComputerDialogOpen(false);
-          void requestCollapseLiveStream(closingStreamId);
         }}
         onOpenStream={openLiveStreamWithTracking}
         useUniversalWindowedSizing={useUniversalWindowedSizing}

@@ -21,6 +21,12 @@ type ProofResolutionResult =
   | { proof: SessionTodoProof; error?: undefined }
   | { proof: null; error?: string };
 
+const TRANSIENT_TOOL_STATE_REASON_PATTERN =
+  /\b(pending_execution|pending_approval|metadata\.isexecuting|isexecuting|still executing|tool pipeline|tool execution|stuck|timeout|timed out|transient|unstable)\b/i;
+
+const CONCRETE_IMPOSSIBLE_REASON_PATTERN =
+  /\b(not possible|impossible|no longer needed|user cancelled|permission denied|access denied|missing credential|missing permission|service removed|unsupported|not available)\b/i;
+
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -165,6 +171,7 @@ export class TodoTool extends BaseTool {
     const hasToolProof = Boolean(toolExecutionId && toolExecutionId.trim().length > 0);
     const hasUserCompleted = userCompleted === true;
     const hasCancellation = typeof cancelledType === 'string' && cancelledType.trim().length > 0;
+    const trimmedCancellationReason = cancelledReason?.trim();
 
     const actionCount = [hasToolProof, hasUserCompleted, hasCancellation].filter(Boolean).length;
 
@@ -184,10 +191,21 @@ export class TodoTool extends BaseTool {
       );
     }
 
-    if (hasCancellation && (!cancelledReason || cancelledReason.trim().length === 0)) {
+    if (hasCancellation && (!trimmedCancellationReason || trimmedCancellationReason.length === 0)) {
       return this.createErrorResult('cancelledReason is required when cancelledType is provided', {
         windowId: 'system',
       });
+    }
+
+    if (
+      hasCancellation &&
+      trimmedCancellationReason &&
+      this.isTransientToolWaitingReason(trimmedCancellationReason)
+    ) {
+      return this.createErrorResult(
+        'Cannot cancel this todo for transient tool waiting/instability. Keep the todo open, wait/retry, or provide a concrete not-possible reason tied to the todo.',
+        { windowId: 'system' }
+      );
     }
 
     try {
@@ -215,7 +233,7 @@ export class TodoTool extends BaseTool {
           sessionId,
           todoId,
           typedCancelledType,
-          cancelledReason!.trim(),
+          trimmedCancellationReason!,
           notes
         );
 
@@ -334,6 +352,14 @@ export class TodoTool extends BaseTool {
         windowId: 'system',
       });
     }
+  }
+
+  private isTransientToolWaitingReason(reason: string): boolean {
+    const normalized = reason.trim();
+    return (
+      TRANSIENT_TOOL_STATE_REASON_PATTERN.test(normalized) &&
+      !CONCRETE_IMPOSSIBLE_REASON_PATTERN.test(normalized)
+    );
   }
 
   private async viewTodos(

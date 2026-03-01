@@ -610,8 +610,6 @@ export class SystemToolsProvider {
           }
           case 'expand_live_stream':
             return this.handleExpandLiveStream(args, context);
-          case 'collapse_live_stream':
-            return this.handleCollapseLiveStream(args, context);
           case 'replay_speech':
             return this.handleReplaySpeech(args, context);
           case 'view_speech':
@@ -4201,59 +4199,6 @@ export class SystemToolsProvider {
         action: 'expand_live_stream',
         success: true,
         stream_id: streamId,
-      },
-    };
-  }
-
-  private async handleCollapseLiveStream(
-    args: Record<string, any>,
-    context?: ToolExecutionContext
-  ): Promise<CallToolResult> {
-    const streamId = args?.stream_id;
-    const sessionId = context?.sessionId;
-    const agentId = context?.agentId;
-
-    if (!sessionId) {
-      return {
-        content: [{ type: 'text', text: 'No active session context' }],
-        isError: true,
-      };
-    }
-
-    // Emit event to frontend to collapse the stream
-    emitEventToSession(sessionId, {
-      type: 'live_stream_collapse',
-      streamId: streamId || null,
-      expanded: false,
-    });
-
-    if (agentId && streamId && typeof streamId === 'string') {
-      this.desktopService.stopInteractiveCapture({
-        agentId,
-        sessionId,
-        streamId,
-      });
-    }
-
-    return {
-      content: [
-        {
-          type: 'text',
-          text: JSON.stringify({
-            action: 'collapse_live_stream',
-            success: true,
-            stream_id: streamId || null,
-            message: streamId
-              ? `Collapsed live stream ${streamId}`
-              : 'Collapsed currently expanded live stream',
-          }),
-        },
-      ],
-      isError: false,
-      _meta: {
-        action: 'collapse_live_stream',
-        success: true,
-        stream_id: streamId || null,
       },
     };
   }
