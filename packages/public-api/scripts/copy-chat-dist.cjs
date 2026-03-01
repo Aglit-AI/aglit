@@ -24,14 +24,25 @@ const hasFreshDesktopBuild = desktopDistMtime > publicDistMtime;
 
 if (!shouldSkipBuild && !hasFreshDesktopBuild) {
   console.log('[copy-chat-dist] Building desktop chat bundle...');
-  const buildResult = spawnSync('npm', ['run', 'build:ui', '--workspace', '@aglit-ai/desktop-app'], {
+  const buildResult = spawnSync('pnpm', ['--filter', '@aglit-ai/desktop-app', 'run', 'build:ui'], {
     cwd: repoRoot,
     stdio: 'inherit',
     env: process.env,
+    shell: process.platform === 'win32',
   });
 
+  if (buildResult.error) {
+    console.error('[copy-chat-dist] Failed to start desktop chat build:', buildResult.error.message);
+    process.exit(1);
+  }
+
+  if (buildResult.signal) {
+    console.error('[copy-chat-dist] Desktop chat build terminated by signal:', buildResult.signal);
+    process.exit(1);
+  }
+
   if (buildResult.status !== 0) {
-    console.error('[copy-chat-dist] Desktop chat build failed');
+    console.error('[copy-chat-dist] Desktop chat build failed with exit code', buildResult.status);
     process.exit(buildResult.status ?? 1);
   }
 } else if (shouldSkipBuild) {

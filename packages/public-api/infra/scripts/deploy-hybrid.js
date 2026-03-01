@@ -8,9 +8,13 @@
  * Routes are managed via the `wrangler*.toml` config files.
  */
 
-const { spawn, execSync } = require('child_process');
+const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+
+const WRANGLER_COMMAND = 'pnpm';
+const WRANGLER_BASE_ARGS = ['exec', 'wrangler'];
+const SPAWN_SHELL_OPTIONS = process.platform === 'win32' ? { shell: true } : {};
 
 function loadEnvFile(envFileName) {
   const envPath = path.resolve(__dirname, '..', '..', envFileName);
@@ -24,34 +28,37 @@ function loadEnvFile(envFileName) {
     if (!trimmed || trimmed.startsWith('#')) {
       return;
     }
+
     const equalsIndex = trimmed.indexOf('=');
     if (equalsIndex === -1) {
       return;
     }
+
     const key = trimmed.slice(0, equalsIndex).trim();
     if (!key || process.env[key]) {
       return;
     }
+
     const rawValue = trimmed.slice(equalsIndex + 1).trim();
     const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
     process.env[key] = unquoted;
   });
+
   return true;
 }
 
 function loadProductionEnv() {
-  // Try .env.production first, fall back to .env.local for backwards compatibility
   if (loadEnvFile('.env.production')) {
     console.log('Loaded environment from .env.production');
     return;
   }
+
   if (loadEnvFile('.env.local')) {
     console.log('Loaded environment from .env.local (deprecated, rename to .env.production)');
-    return;
   }
 }
 
-// Legacy function for backwards compatibility
+// Legacy helper retained for backwards compatibility.
 function loadDotEnvLocal() {
   const envPath = path.resolve(__dirname, '..', '..', '.env.local');
   if (!fs.existsSync(envPath)) {
@@ -64,14 +71,17 @@ function loadDotEnvLocal() {
     if (!trimmed || trimmed.startsWith('#')) {
       return;
     }
+
     const equalsIndex = trimmed.indexOf('=');
     if (equalsIndex === -1) {
       return;
     }
+
     const key = trimmed.slice(0, equalsIndex).trim();
     if (!key || process.env[key]) {
       return;
     }
+
     const rawValue = trimmed.slice(equalsIndex + 1).trim();
     const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
     process.env[key] = unquoted;
@@ -81,8 +91,10 @@ function loadDotEnvLocal() {
 function runCommand(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     console.log(`\n> ${command} ${args.join(' ')}\n`);
+
     const child = spawn(command, args, {
       stdio: 'inherit',
+      ...SPAWN_SHELL_OPTIONS,
       ...options,
     });
 
@@ -98,15 +110,25 @@ function runCommand(command, args, options = {}) {
   });
 }
 
+function runWrangler(args, options = {}) {
+  return runCommand(WRANGLER_COMMAND, [...WRANGLER_BASE_ARGS, ...args], options);
+}
+
 /**
- * Upload a secret to Cloudflare Workers using wrangler
+ * Upload a secret to Cloudflare Workers using Wrangler.
  */
 function uploadSecret(secretName, secretValue, configFile = 'wrangler.toml') {
   return new Promise((resolve, reject) => {
     console.log(`  Uploading secret: ${secretName}`);
-    const child = spawn('wrangler', ['secret', 'put', secretName, '--config', configFile], {
-      stdio: ['pipe', 'inherit', 'inherit'],
-    });
+
+    const child = spawn(
+      WRANGLER_COMMAND,
+      [...WRANGLER_BASE_ARGS, 'secret', 'put', secretName, '--config', configFile],
+      {
+        stdio: ['pipe', 'inherit', 'inherit'],
+        ...SPAWN_SHELL_OPTIONS,
+      }
+    );
 
     child.stdin.write(secretValue);
     child.stdin.end();
@@ -124,22 +146,20 @@ function uploadSecret(secretName, secretValue, configFile = 'wrangler.toml') {
 }
 
 /**
- * Upload APNs secrets for push notifications
+ * Upload APNs secrets for push notifications.
  */
 async function uploadAPNsSecrets() {
   const secretsDir = path.resolve(__dirname, '..', '..', 'secrets');
   const apnsKeyPath = path.join(secretsDir, `AuthKey_${process.env.APNS_KEY_ID}.p8`);
 
-  // Check if we have all required APNs configuration
   if (!process.env.APNS_KEY_ID || !process.env.APNS_TEAM_ID || !process.env.APPLE_BUNDLE_ID) {
-    console.log('  ⚠ APNs not configured (missing APNS_KEY_ID, APNS_TEAM_ID, or APPLE_BUNDLE_ID)');
+    console.log('  APNs not configured (missing APNS_KEY_ID, APNS_TEAM_ID, or APPLE_BUNDLE_ID)');
     console.log('  Skipping APNs secret upload...');
     return false;
   }
 
-  // Check if the key file exists
   if (!fs.existsSync(apnsKeyPath)) {
-    console.log(`  ⚠ APNs key file not found: ${apnsKeyPath}`);
+    console.log(`  APNs key file not found: ${apnsKeyPath}`);
     console.log('  Skipping APNs secret upload...');
     return false;
   }
@@ -147,20 +167,17 @@ async function uploadAPNsSecrets() {
   console.log('  Found APNs configuration, uploading secrets...');
 
   try {
-    // Upload the .p8 key file contents
     const apnsKey = fs.readFileSync(apnsKeyPath, 'utf8');
     await uploadSecret('APNS_KEY', apnsKey);
-
-    // Upload the other APNs configuration (APPLE_BUNDLE_ID is shared with Sign In)
     await uploadSecret('APNS_KEY_ID', process.env.APNS_KEY_ID);
     await uploadSecret('APNS_TEAM_ID', process.env.APNS_TEAM_ID);
     await uploadSecret('APPLE_BUNDLE_ID', process.env.APPLE_BUNDLE_ID);
     await uploadSecret('APNS_USE_SANDBOX', process.env.APNS_USE_SANDBOX || 'false');
 
-    console.log('  ✓ APNs secrets uploaded successfully');
+    console.log('  APNs secrets uploaded successfully');
     return true;
   } catch (error) {
-    console.error('  ✗ Failed to upload APNs secrets:', error.message);
+    console.error('  Failed to upload APNs secrets:', error.message);
     return false;
   }
 }
@@ -172,26 +189,24 @@ async function main() {
   console.log('DEPLOYMENT: Wrangler');
   console.log('='.repeat(60));
 
-  // Step 1: Deploy workers using Wrangler
   console.log('\n[1/2] Deploying workers with Wrangler...\n');
 
   try {
-    await runCommand('wrangler', ['deploy', '--config', 'wrangler.toml']);
-    console.log('✓ Public API worker deployed');
+    await runWrangler(['deploy', '--config', 'wrangler.toml']);
+    console.log('Public API worker deployed');
   } catch (error) {
-    console.error('✗ Failed to deploy public API worker');
+    console.error('Failed to deploy public API worker');
     throw error;
   }
 
   try {
-    await runCommand('wrangler', ['deploy', '--config', 'wrangler-subdomain-proxy.toml']);
-    console.log('✓ Subdomain proxy worker deployed');
+    await runWrangler(['deploy', '--config', 'wrangler-subdomain-proxy.toml']);
+    console.log('Subdomain proxy worker deployed');
   } catch (error) {
-    console.error('✗ Failed to deploy subdomain proxy worker');
+    console.error('Failed to deploy subdomain proxy worker');
     throw error;
   }
 
-  // Step 2: Upload APNs secrets for push notifications
   console.log('\n[2/2] Uploading APNs push notification secrets...\n');
   await uploadAPNsSecrets();
 
@@ -202,6 +217,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error('\n❌ Deployment failed:', error.message);
+  console.error('\nDeployment failed:', error.message);
   process.exit(1);
 });
