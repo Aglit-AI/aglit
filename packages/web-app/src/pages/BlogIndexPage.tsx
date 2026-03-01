@@ -32,7 +32,10 @@ export function BlogIndexPage(): React.JSX.Element {
         </header>
 
         <main className="space-y-8">
-          <section className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6">
+          <section
+            className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6"
+            data-analytics-section="blog_topics"
+          >
             <h2 className="text-2xl font-semibold text-white">Topic Clusters</h2>
             <p className="mt-2 max-w-3xl text-sm text-blue-200/80">
               Explore grouped guides by intent so teams can go deeper on the exact automation
@@ -52,7 +55,7 @@ export function BlogIndexPage(): React.JSX.Element {
             </div>
           </section>
 
-          <section className="grid gap-5">
+          <section className="grid gap-5" data-analytics-section="blog_articles">
             {BLOG_POSTS.map(post => (
               <article
                 key={post.slug}

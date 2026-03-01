@@ -4,6 +4,7 @@ import { clearAglitCookies } from '../utils/fetchWithAuth';
 import { clearRemoteSession } from '../utils/remoteSessionApi';
 import { clearAllSigningKeys } from '../utils/requestSigning';
 import { clearEncryptionKey } from '../utils/requestEncryption';
+import { setAnalyticsUserIdentity } from '../utils/analytics';
 
 interface User {
   id: string;
@@ -168,6 +169,7 @@ export function useAuth(): UseAuthResult {
 
   const clearAuth = useCallback(() => {
     setUser(null);
+    setAnalyticsUserIdentity(null);
   }, []);
 
   const checkAuth = useCallback(async () => {
@@ -181,6 +183,7 @@ export function useAuth(): UseAuthResult {
         const data = await response.json();
         if (data.user) {
           setUser(data.user);
+          setAnalyticsUserIdentity(data.user.id);
           return;
         }
       }

@@ -575,7 +575,10 @@ function MarketingHomePage() {
       {/* ── Main ── */}
       <main className="relative z-10 flex flex-1 flex-col items-center px-4 pb-28 pt-28 sm:px-6 sm:pt-32">
         {/* ── Hero ── */}
-        <section className="animate-fade-in-up w-full max-w-4xl text-center">
+        <section
+          className="animate-fade-in-up w-full max-w-4xl text-center"
+          data-analytics-section="hero"
+        >
           {/* Headline */}
           <h1 className="mb-5 text-5xl font-black leading-none tracking-[-0.04em] text-white sm:text-6xl lg:text-[5.5rem]">
             Let your computer <br className="hidden sm:block" />
@@ -655,6 +658,7 @@ function MarketingHomePage() {
         {/* ── Product Showcase ── */}
         <section
           className="mt-20 w-full max-w-6xl"
+          data-analytics-section="product_showcase"
           onMouseEnter={() => setIsShowcasePaused(true)}
           onMouseLeave={() => setIsShowcasePaused(false)}
         >
@@ -740,7 +744,7 @@ function MarketingHomePage() {
         </section>
 
         {/* ── Features ── */}
-        <section className="mt-28 w-full max-w-5xl">
+        <section className="mt-28 w-full max-w-5xl" data-analytics-section="trust_features">
           <div className="mb-12 text-center">
             <h2 className="mb-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
               Full control. Full trust.
@@ -791,7 +795,10 @@ function MarketingHomePage() {
           </div>
         </section>
 
-        <section className="mt-16 w-full max-w-5xl rounded-2xl border border-blue-400/20 bg-slate-900/45 p-6 sm:p-8">
+        <section
+          className="mt-16 w-full max-w-5xl rounded-2xl border border-blue-400/20 bg-slate-900/45 p-6 sm:p-8"
+          data-analytics-section="security_resources"
+        >
           <h2 className="text-2xl font-semibold text-white">Explore Security Resources</h2>
           <p className="mt-3 max-w-3xl text-blue-200/80">
             Follow structured topic clusters to evaluate secure computer agents, browser and

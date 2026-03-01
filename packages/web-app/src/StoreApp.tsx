@@ -1,7 +1,10 @@
+import { useEffect } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
+import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { AgentPage } from './pages/AgentPage';
+import { initAnalytics, trackPageView } from './utils/analytics';
 
 const STORE_TITLE = 'Aglit AI Agent Store | Download Secure AI Agents';
 const STORE_DESCRIPTION =
@@ -67,6 +70,19 @@ function StoreSeoListener() {
   );
 }
 
+function StoreAnalyticsListener() {
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!initAnalytics()) {
+      return;
+    }
+    trackPageView(`${location.pathname}${location.search}`);
+  }, [location]);
+
+  return null;
+}
+
 /**
  * Store App - Agent Store (store.aglit.ai)
  *
@@ -77,6 +93,7 @@ function StoreApp() {
   return (
     <Router>
       <StoreSeoListener />
+      <StoreAnalyticsListener />
       <div className="h-screen flex flex-col app-background">
         <Routes>
           {/* Agent display page: /agents/:agentId */}
@@ -87,6 +104,7 @@ function StoreApp() {
           <Route path="/" element={<StoreLandingPage />} />
         </Routes>
       </div>
+      <CookieConsentBanner />
     </Router>
   );
 }
@@ -96,7 +114,10 @@ function StoreApp() {
  */
 function StoreLandingPage() {
   return (
-    <div className="bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4 flex-grow">
+    <div
+      className="bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4 flex-grow"
+      data-analytics-section="store_landing"
+    >
       <div className="text-center max-w-md">
         <div className="w-20 h-20 bg-gradient-to-br from-blue-500/20 to-cyan-500/20 rounded-2xl flex items-center justify-center mx-auto mb-6 border border-blue-400/20">
           <svg

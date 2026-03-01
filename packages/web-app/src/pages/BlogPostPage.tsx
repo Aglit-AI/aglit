@@ -60,7 +60,10 @@ export function BlogPostPage(): React.JSX.Element {
           <p className="text-lg text-blue-200/80">{post.summary}</p>
         </header>
 
-        <main className="space-y-8 rounded-3xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_60px_rgba(59,130,246,0.12)] backdrop-blur">
+        <main
+          className="space-y-8 rounded-3xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_60px_rgba(59,130,246,0.12)] backdrop-blur"
+          data-analytics-section="article_content"
+        >
           {post.sections.map(section => (
             <section key={section.heading} className="space-y-3">
               <h2 className="text-2xl font-semibold text-white">{section.heading}</h2>
@@ -80,7 +83,10 @@ export function BlogPostPage(): React.JSX.Element {
           ))}
 
           {topic && (
-            <section className="space-y-3 border-t border-blue-400/20 pt-8">
+            <section
+              className="space-y-3 border-t border-blue-400/20 pt-8"
+              data-analytics-section="topic_cluster"
+            >
               <h2 className="text-2xl font-semibold text-white">Explore this topic cluster</h2>
               <p className="text-blue-200/80">{topic.summary}</p>
               <Link
@@ -93,7 +99,10 @@ export function BlogPostPage(): React.JSX.Element {
           )}
 
           {relatedPosts.length > 0 && (
-            <section className="space-y-3 border-t border-blue-400/20 pt-8">
+            <section
+              className="space-y-3 border-t border-blue-400/20 pt-8"
+              data-analytics-section="related_guides"
+            >
               <h2 className="text-2xl font-semibold text-white">Related guides</h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 {relatedPosts.map(related => (

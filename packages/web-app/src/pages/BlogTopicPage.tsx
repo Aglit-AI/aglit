@@ -57,7 +57,7 @@ export function BlogTopicPage(): React.JSX.Element {
         </header>
 
         <main className="space-y-8">
-          <section className="grid gap-5">
+          <section className="grid gap-5" data-analytics-section="topic_articles">
             {posts.map(post => (
               <article
                 key={post.slug}
@@ -84,7 +84,10 @@ export function BlogTopicPage(): React.JSX.Element {
             ))}
           </section>
 
-          <section className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6">
+          <section
+            className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6"
+            data-analytics-section="related_topics"
+          >
             <h2 className="text-xl font-semibold text-white">Explore related topic clusters</h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {relatedTopics.map(relatedTopic => (

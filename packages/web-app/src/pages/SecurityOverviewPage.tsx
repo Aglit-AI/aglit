@@ -30,7 +30,7 @@ export function SecurityOverviewPage(): React.JSX.Element {
         </header>
 
         <main className="space-y-8 rounded-3xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_80px_rgba(59,130,246,0.12)] backdrop-blur">
-          <section className="space-y-3">
+          <section className="space-y-3" data-analytics-section="approval_first_execution">
             <h2 className="text-2xl font-semibold text-white">Approval-first execution</h2>
             <p className="text-blue-200/80">
               Sensitive operations can be gated behind explicit approval prompts so users can review
@@ -43,7 +43,7 @@ export function SecurityOverviewPage(): React.JSX.Element {
             </ul>
           </section>
 
-          <section className="space-y-3">
+          <section className="space-y-3" data-analytics-section="scoped_access_boundaries">
             <h2 className="text-2xl font-semibold text-white">Scoped access boundaries</h2>
             <p className="text-blue-200/80">
               Agents should only receive the access required for the task they are performing. Scope
@@ -56,7 +56,7 @@ export function SecurityOverviewPage(): React.JSX.Element {
             </ul>
           </section>
 
-          <section className="space-y-3">
+          <section className="space-y-3" data-analytics-section="observability_and_review">
             <h2 className="text-2xl font-semibold text-white">Observability and review</h2>
             <p className="text-blue-200/80">
               Action history and operational telemetry help teams review behavior, troubleshoot
@@ -64,7 +64,10 @@ export function SecurityOverviewPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4 border-t border-blue-400/20 pt-8">
+          <section
+            className="space-y-4 border-t border-blue-400/20 pt-8"
+            data-analytics-section="recommended_next_reads"
+          >
             <h2 className="text-2xl font-semibold text-white">Recommended next reads</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <Link

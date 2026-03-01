@@ -41,7 +41,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
         </header>
 
         <main className="space-y-10 rounded-3xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_80px_rgba(59,130,246,0.12)] backdrop-blur">
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="information_we_collect">
             <h2 className="text-2xl font-semibold text-white">1. Information We Collect</h2>
             <p className="text-blue-200/80">
               We collect the minimum data necessary to operate and continually improve Aglit AI:
@@ -55,7 +55,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </ul>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="how_we_use_data">
             <h2 className="text-2xl font-semibold text-white">2. How We Use Your Data</h2>
             <p className="text-blue-200/80">We use collected information to:</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
@@ -67,7 +67,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </ul>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="data_sharing">
             <h2 className="text-2xl font-semibold text-white">3. Data Sharing</h2>
             <p className="text-blue-200/80">
               We share data only with trusted partners when necessary:
@@ -80,21 +80,21 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </ul>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="analytics_and_cookies">
             <h2 className="text-2xl font-semibold text-white">4. Analytics &amp; Cookies</h2>
             <p className="text-blue-200/80">
-              We use the following analytics services to understand how visitors interact with our
-              website:
+              We use Google Analytics 4 (Google tag / gtag.js) to understand how visitors interact
+              with our website and improve product experience.
             </p>
 
             <div className="mt-4 space-y-4">
               <div>
                 <h3 className="text-lg font-medium text-white">Google Analytics</h3>
                 <p className="mt-1 text-blue-200/80">
-                  Google Analytics collects information such as pages visited, time on page,
-                  geographic location (country/city level), device type, browser, operating system,
-                  and referring websites. Google Analytics may set cookies to distinguish unique
-                  users and sessions.
+                  Google Analytics collects page views, engagement metrics, click interactions,
+                  scroll depth, section visibility, country/city level location, device type,
+                  browser, operating system, and referral sources. We use first-party identifiers to
+                  measure sessions and product usage.
                 </p>
                 <p className="mt-2 text-blue-200/80">
                   For more information, visit{' '}
@@ -118,44 +118,29 @@ export function PrivacyPolicyPage(): React.JSX.Element {
                   .
                 </p>
               </div>
-
-              <div>
-                <h3 className="text-lg font-medium text-white">Cloudflare Web Analytics</h3>
-                <p className="mt-1 text-blue-200/80">
-                  Cloudflare Web Analytics is a privacy-focused analytics service that collects
-                  aggregate data about page views, performance metrics, and visitor patterns.
-                  Cloudflare does not use cookies or track users across websites. IP addresses are
-                  anonymized.
-                </p>
-                <p className="mt-2 text-blue-200/80">
-                  For more information, visit{' '}
-                  <a
-                    href="https://www.cloudflare.com/privacypolicy/"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-cyan-300 hover:text-cyan-200"
-                  >
-                    Cloudflare&apos;s Privacy Policy
-                  </a>
-                  .
-                </p>
-              </div>
             </div>
+
+            <p className="mt-4 text-blue-200/80">
+              <strong className="text-white">Identity handling:</strong> Before login, we assign a
+              pseudonymous anonymous identifier. After login, we associate analytics events with
+              your authenticated user identifier and keep the anonymous identifier for attribution
+              continuity.
+            </p>
 
             <p className="mt-4 text-blue-200/80">
               <strong className="text-white">Your Consent:</strong>
             </p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
               <li>
-                <strong className="text-white">Website:</strong> Analytics is disabled by default
-                on our website. We only enable tracking after you explicitly opt in via our cookie
+                <strong className="text-white">Website:</strong> Analytics is disabled by default on
+                our website. We only enable tracking after you explicitly opt in via our cookie
                 consent dialog in compliance with GDPR.
               </li>
               <li>
                 <strong className="text-white">Desktop App:</strong> By downloading and installing
-                the Aglit AI desktop application, you consent to analytics tracking as stated in
-                the download notice. The desktop app collects usage analytics to help us improve
-                the product.
+                the Aglit AI desktop application, you consent to analytics tracking as stated in the
+                download notice. The desktop app collects usage analytics to help us improve the
+                product.
               </li>
             </ul>
             <p className="mt-2 text-blue-200/80">
@@ -165,7 +150,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="choices_and_rights">
             <h2 className="text-2xl font-semibold text-white">5. Your Choices &amp; Rights</h2>
             <p className="text-blue-200/80">
               Under GDPR and similar privacy regulations, you have specific rights regarding your
@@ -189,8 +174,8 @@ export function PrivacyPolicyPage(): React.JSX.Element {
                 limitation of how we use your data
               </li>
               <li>
-                <strong className="text-white">Right to Data Portability:</strong> Receive your
-                data in a structured, machine-readable format
+                <strong className="text-white">Right to Data Portability:</strong> Receive your data
+                in a structured, machine-readable format
               </li>
               <li>
                 <strong className="text-white">Right to Object:</strong> Object to processing of
@@ -214,7 +199,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="data_security">
             <h2 className="text-2xl font-semibold text-white">6. Data Security</h2>
             <p className="text-blue-200/80">
               We employ industry-standard security controls, encryption, and monitoring. No system
@@ -223,7 +208,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="data_retention">
             <h2 className="text-2xl font-semibold text-white">7. Data Retention</h2>
             <p className="text-blue-200/80">
               We retain data only for as long as necessary to provide the service, comply with legal
@@ -232,7 +217,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="policy_changes">
             <h2 className="text-2xl font-semibold text-white">8. Changes to this Policy</h2>
             <p className="text-blue-200/80">
               We may update this policy to reflect product changes or regulatory requirements. We
@@ -240,7 +225,7 @@ export function PrivacyPolicyPage(): React.JSX.Element {
             </p>
           </section>
 
-          <section className="space-y-4">
+          <section className="space-y-4" data-analytics-section="contact_us">
             <h2 className="text-2xl font-semibold text-white">9. Contact Us</h2>
             <p className="text-blue-200/80">
               Have questions or requests? Reach our team at{' '}
