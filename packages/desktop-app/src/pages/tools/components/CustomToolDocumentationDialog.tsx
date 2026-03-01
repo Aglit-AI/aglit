@@ -1,5 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { DocsExamples } from '@/components/docs/DocsExamples';
+import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useMemo, useState } from 'react';
 
@@ -7,11 +8,17 @@ import { Wrench } from 'lucide-react';
 
 type CustomDocTabId = 'overview' | 'apis' | 'example';
 
-const CUSTOM_DOC_TABS: Array<{ id: CustomDocTabId; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'apis', label: 'APIs' },
-  { id: 'example', label: 'Example' },
-];
+const CUSTOM_DOC_TABS = [
+  { id: 'overview', labelKey: 'toolManagement.customDocs.tabs.overview' },
+  { id: 'apis', labelKey: 'toolManagement.customDocs.tabs.apis' },
+  { id: 'example', labelKey: 'toolManagement.customDocs.tabs.example' },
+] as const satisfies ReadonlyArray<{
+  id: CustomDocTabId;
+  labelKey:
+    | 'toolManagement.customDocs.tabs.overview'
+    | 'toolManagement.customDocs.tabs.apis'
+    | 'toolManagement.customDocs.tabs.example';
+}>;
 
 interface CustomToolDocumentationDialogProps {
   isOpen: boolean;
@@ -22,6 +29,7 @@ export function CustomToolDocumentationDialog({
   isOpen,
   onClose,
 }: CustomToolDocumentationDialogProps) {
+  const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<CustomDocTabId>('overview');
 
   const serverPortHint = useMemo(() => {
@@ -74,7 +82,7 @@ export function CustomToolDocumentationDialog({
             <div>
               <h2 className="text-xl font-semibold text-white">Custom Tools</h2>
               <p className="text-xs text-slate-400">
-                Learn how to create, manage, and invoke custom tools programmatically.
+                {t('toolManagement.customDocs.headerDescription')}
               </p>
             </div>
           </div>
@@ -99,7 +107,7 @@ export function CustomToolDocumentationDialog({
                         : 'border-transparent text-slate-400 hover:text-slate-200'
                     }`}
                   >
-                    {tab.label}
+                    {t(tab.labelKey)}
                   </button>
                 );
               })}
@@ -112,43 +120,57 @@ export function CustomToolDocumentationDialog({
         {activeTab === 'overview' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">What are custom tools?</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.overview.whatAreCustomTools.title')}
+              </h3>
               <p>
-                Custom tools are user-defined actions that extend your agent's capabilities. They
-                can be shell scripts, API calls, or compositions of built-in tools. Custom tools
-                live in{' '}
+                {t('toolManagement.customDocs.overview.whatAreCustomTools.descriptionPrefix')}{' '}
                 <code className="font-mono text-sky-200 bg-slate-800/50 px-1.5 py-0.5 rounded">
                   ~/.aglit-ai/tools/&lt;tool-id&gt;/
                 </code>{' '}
-                and are version-controlled with git.
+                {t('toolManagement.customDocs.overview.whatAreCustomTools.descriptionSuffix')}
               </p>
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Tool categories</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.overview.toolCategories.title')}
+              </h3>
               <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                 <li>
-                  <span className="font-semibold text-white">Shell.</span> Execute shell commands
-                  and scripts with full access to system utilities.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.overview.toolCategories.shellLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.overview.toolCategories.shellDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Browser.</span> Compose browser
-                  automation workflows using built-in browser tools.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.overview.toolCategories.browserLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.overview.toolCategories.browserDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">App.</span> Automate macOS applications
-                  and system interactions.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.overview.toolCategories.appLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.overview.toolCategories.appDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">MCP.</span> Create tools that bridge to
-                  external MCP servers.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.overview.toolCategories.mcpLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.overview.toolCategories.mcpDescription')}
                 </li>
               </ul>
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Tool structure</h3>
-              <p className="mb-2">Each custom tool contains:</p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.overview.toolStructure.title')}
+              </h3>
+              <p className="mb-2">
+                {t('toolManagement.customDocs.overview.toolStructure.description')}
+              </p>
               <div className="rounded-lg bg-slate-950/60 p-3 font-mono text-xs text-slate-300">
                 <pre>
                   {`~/.aglit-ai/tools/<tool-id>/
@@ -160,12 +182,10 @@ export function CustomToolDocumentationDialog({
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Getting started</h3>
-              <p>
-                Use the Tool Builder in the app to create custom tools visually, or use the REST API
-                to manage them programmatically. Check the <strong>APIs</strong> tab for endpoint
-                documentation and the <strong>Example</strong> tab for a complete working script.
-              </p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.overview.gettingStarted.title')}
+              </h3>
+              <p>{t('toolManagement.customDocs.overview.gettingStarted.description')}</p>
             </section>
           </>
         )}
@@ -173,9 +193,11 @@ export function CustomToolDocumentationDialog({
         {activeTab === 'apis' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Create a tool</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.apis.createTool.title')}
+              </h3>
               <p className="mb-2 text-slate-400">
-                Create a new custom tool with metadata and input/output schemas:
+                {t('toolManagement.customDocs.apis.createTool.description')}
               </p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
@@ -185,9 +207,11 @@ export function CustomToolDocumentationDialog({
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Update a tool</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.apis.updateTool.title')}
+              </h3>
               <p className="mb-2 text-slate-400">
-                Update an existing tool's metadata, description, or script:
+                {t('toolManagement.customDocs.apis.updateTool.description')}
               </p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
@@ -195,15 +219,18 @@ export function CustomToolDocumentationDialog({
                 exampleGroup="tools"
               />
               <p className="mt-2 text-xs text-slate-400">
-                Replace <code className="text-sky-200">TOOL_ID</code> with the actual tool
-                identifier.
+                {t('toolManagement.customDocs.apis.updateTool.replaceToolIdPrefix')}{' '}
+                <code className="text-sky-200">TOOL_ID</code>{' '}
+                {t('toolManagement.customDocs.apis.updateTool.replaceToolIdSuffix')}
               </p>
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Invoke a tool</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.apis.invokeTool.title')}
+              </h3>
               <p className="mb-2 text-slate-400">
-                Execute a custom tool with arguments via JSON-RPC:
+                {t('toolManagement.customDocs.apis.invokeTool.description')}
               </p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
@@ -214,16 +241,21 @@ export function CustomToolDocumentationDialog({
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Delete a tool</h3>
-              <p className="mb-2 text-slate-400">Remove a custom tool from the system:</p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.apis.deleteTool.title')}
+              </h3>
+              <p className="mb-2 text-slate-400">
+                {t('toolManagement.customDocs.apis.deleteTool.description')}
+              </p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
                 operationIds={toolOperationIds.remove}
                 exampleGroup="tools"
               />
               <p className="mt-2 text-xs text-slate-400">
-                Replace <code className="text-sky-200">TOOL_ID</code> with the actual tool
-                identifier.
+                {t('toolManagement.customDocs.apis.deleteTool.replaceToolIdPrefix')}{' '}
+                <code className="text-sky-200">TOOL_ID</code>{' '}
+                {t('toolManagement.customDocs.apis.deleteTool.replaceToolIdSuffix')}
               </p>
             </section>
           </>
@@ -232,11 +264,13 @@ export function CustomToolDocumentationDialog({
         {activeTab === 'example' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Example: main.sh</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.example.mainSh.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Upload a working <code className="text-sky-200">main.sh</code> implementation for
-                the tool you created. The example below writes a simple shell script into the tool
-                directory so it can be executed immediately.
+                {t('toolManagement.customDocs.example.mainSh.descriptionPrefix')}{' '}
+                <code className="text-sky-200">main.sh</code>{' '}
+                {t('toolManagement.customDocs.example.mainSh.descriptionSuffix')}
               </p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
@@ -246,27 +280,39 @@ export function CustomToolDocumentationDialog({
             </section>
 
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Key concepts</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.customDocs.example.keyConcepts.title')}
+              </h3>
               <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                 <li>
-                  <span className="font-semibold text-white">invoke_tool helper.</span> Wraps the
-                  JSON-RPC call to execute any built-in tool.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.example.keyConcepts.invokeToolHelperLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.example.keyConcepts.invokeToolHelperDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Session ID.</span> Groups related tool
-                  invocations for context and logging.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.example.keyConcepts.sessionIdLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.example.keyConcepts.sessionIdDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Browser tools.</span> Use{' '}
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.example.keyConcepts.browserToolsLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.example.keyConcepts.browserToolsDescriptionPrefix')}{' '}
                   <code className="text-sky-200">p1_browser</code> (action=navigate),{' '}
                   <code className="text-sky-200">p1_desktop</code> (action=view), and{' '}
                   <code className="text-sky-200">p1_browser</code>{' '}
-                  (action=execute_javascript) for web automation.
+                  {t('toolManagement.customDocs.example.keyConcepts.browserToolsDescriptionSuffix')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">App tools.</span> Use{' '}
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.customDocs.example.keyConcepts.appToolsLabel')}
+                  </span>{' '}
+                  {t('toolManagement.customDocs.example.keyConcepts.appToolsDescriptionPrefix')}{' '}
                   <code className="text-sky-200">p1_desktop</code> (action=open) to launch macOS
-                  apps with files.
+                  {t('toolManagement.customDocs.example.keyConcepts.appToolsDescriptionSuffix')}
                 </li>
               </ul>
             </section>

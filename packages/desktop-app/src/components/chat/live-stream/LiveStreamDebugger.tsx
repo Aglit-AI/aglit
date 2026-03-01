@@ -105,6 +105,7 @@ const CopyableField = memo(function CopyableField({
   label: string;
   value: string | number | null | undefined;
 }) {
+  const { t } = useTypedTranslation();
   const [copied, setCopied] = useState(false);
   const displayValue = value?.toString() ?? '—';
 
@@ -132,7 +133,7 @@ const CopyableField = memo(function CopyableField({
             type="button"
             onClick={handleCopy}
             className="p-1 rounded text-slate-500 hover:text-slate-300 hover:bg-slate-800 transition-colors"
-            title="Copy to clipboard"
+            title={t('liveStream.debugger.actions.copyToClipboard')}
           >
             {copied ? (
               <Check className="h-3.5 w-3.5 text-green-400" />
@@ -150,26 +151,37 @@ const CopyableField = memo(function CopyableField({
  * Overview tab content.
  */
 const OverviewTab = memo(function OverviewTab({ stream }: { stream: LiveStream }) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-1">
-      <CopyableField label="Stream ID" value={stream.streamId} />
-      <CopyableField label="Session ID" value={stream.sessionId} />
-      <CopyableField label="Agent ID" value={stream.agentId} />
-      <CopyableField label="App ID" value={stream.appId} />
-      <CopyableField label="App Name" value={stream.appName} />
-      <CopyableField label="Window ID" value={stream.windowId} />
-      <CopyableField label="Window Name" value={stream.windowName} />
-      <CopyableField label="Status" value={stream.status} />
+      <CopyableField label={t('liveStream.debugger.overview.streamId')} value={stream.streamId} />
+      <CopyableField label={t('liveStream.debugger.overview.sessionId')} value={stream.sessionId} />
+      <CopyableField label={t('liveStream.debugger.overview.agentId')} value={stream.agentId} />
+      <CopyableField label={t('liveStream.debugger.overview.appId')} value={stream.appId} />
+      <CopyableField label={t('liveStream.debugger.overview.appName')} value={stream.appName} />
+      <CopyableField label={t('liveStream.debugger.overview.windowId')} value={stream.windowId} />
       <CopyableField
-        label="Created At"
+        label={t('liveStream.debugger.overview.windowName')}
+        value={stream.windowName}
+      />
+      <CopyableField label={t('liveStream.debugger.overview.status')} value={stream.status} />
+      <CopyableField
+        label={t('liveStream.debugger.overview.createdAt')}
         value={stream.createdAt ? new Date(stream.createdAt).toISOString() : null}
       />
       <CopyableField
-        label="Updated At"
+        label={t('liveStream.debugger.overview.updatedAt')}
         value={stream.updatedAt ? new Date(stream.updatedAt).toISOString() : null}
       />
-      <CopyableField label="Total Frames" value={stream.frames?.length ?? 0} />
-      <CopyableField label="Total Annotations" value={stream.annotations?.length ?? 0} />
+      <CopyableField
+        label={t('liveStream.debugger.overview.totalFrames')}
+        value={stream.frames?.length ?? 0}
+      />
+      <CopyableField
+        label={t('liveStream.debugger.overview.totalAnnotations')}
+        value={stream.annotations?.length ?? 0}
+      />
     </div>
   );
 });
@@ -178,13 +190,14 @@ const OverviewTab = memo(function OverviewTab({ stream }: { stream: LiveStream }
  * Tools/Annotations tab content - shows aggregated tool counts similar to session settings.
  */
 const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
+  const { t } = useTypedTranslation();
   const annotations = stream.annotations ?? [];
 
   // Aggregate annotations by action type
   const toolSummary = useMemo(() => {
     const counts = new Map<string, { action: string; count: number }>();
     for (const annotation of annotations) {
-      const action = annotation.action || 'unknown';
+      const action = annotation.action || t('liveStream.debugger.tools.unknownAction');
       const existing = counts.get(action);
       if (existing) {
         existing.count++;
@@ -198,7 +211,7 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
   if (annotations.length === 0) {
     return (
       <div className="flex items-center justify-center py-12 text-slate-500 text-sm">
-        No tool annotations available
+        {t('liveStream.debugger.tools.empty')}
       </div>
     );
   }
@@ -235,7 +248,7 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
                 <span className="font-semibold text-slate-100 capitalize">{item.action}</span>
               </div>
               <span className="text-xs text-slate-400">
-                {item.count} run{item.count === 1 ? '' : 's'}
+                {t('liveStream.debugger.tools.runCount', { count: item.count })}
               </span>
             </li>
           ))}
@@ -245,7 +258,10 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
       {/* Recent annotations detail list */}
       <div>
         <h4 className="text-xs text-slate-400 uppercase tracking-wide mb-2">
-          Recent Actions ({Math.min(5, annotations.length)} of {annotations.length})
+          {t('liveStream.debugger.tools.recentActions', {
+            shown: Math.min(5, annotations.length),
+            total: annotations.length,
+          })}
         </h4>
         <div className="space-y-2 max-h-[200px] overflow-y-auto">
           {annotations
@@ -258,7 +274,7 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-xs text-slate-300 capitalize">
-                    {annotation.action || 'Action'}
+                    {annotation.action || t('liveStream.debugger.tools.actionFallback')}
                   </span>
                   <span className="text-xs text-slate-500">
                     {new Date(annotation.timestamp).toLocaleTimeString()}
@@ -281,6 +297,7 @@ const ToolsTab = memo(function ToolsTab({ stream }: { stream: LiveStream }) {
  * Frames tab content with 3-image preview grid.
  */
 const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
+  const { t } = useTypedTranslation();
   const frames = stream.frames ?? [];
   const [page, setPage] = useState(0);
   const pageSize = 2; // Show 2 frames at a time as image previews
@@ -313,7 +330,7 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
   if (frames.length === 0) {
     return (
       <div className="flex items-center justify-center py-12 text-slate-500 text-sm">
-        No frames available
+        {t('liveStream.debugger.frames.empty')}
       </div>
     );
   }
@@ -323,7 +340,9 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
       {/* Current URL display */}
       {currentUrl && (
         <div className="mb-4 p-3 rounded-lg bg-slate-800/50 border border-slate-700/50">
-          <div className="text-xs text-slate-400 mb-1">Current URL</div>
+          <div className="text-xs text-slate-400 mb-1">
+            {t('liveStream.debugger.frames.currentUrl')}
+          </div>
           <a
             href={currentUrl}
             target="_blank"
@@ -356,12 +375,12 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
               {imageSrc ? (
                 <SecureImage
                   src={imageSrc}
-                  alt={`Frame ${globalIdx + 1}`}
+                  alt={t('liveStream.debugger.frames.frameAlt', { index: globalIdx + 1 })}
                   className="w-full h-full object-cover"
                 />
               ) : (
                 <div className="flex items-center justify-center h-full text-slate-600 text-xs">
-                  No preview
+                  {t('liveStream.debugger.frames.noPreview')}
                 </div>
               )}
               <div className="absolute bottom-0 left-0 right-0 px-2 py-1 bg-slate-900/80 text-xs text-slate-300">
@@ -383,7 +402,7 @@ const FramesTab = memo(function FramesTab({ stream }: { stream: LiveStream }) {
       {/* Pagination controls */}
       <div className="flex items-center justify-between pt-3 border-t border-slate-700">
         <span className="text-sm text-slate-400">
-          {frames.length} frame{frames.length === 1 ? '' : 's'} total
+          {t('liveStream.debugger.frames.totalCount', { count: frames.length })}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -465,7 +484,7 @@ const SettingsTab = memo(function SettingsTab({
   if (stream.appId !== 'browser') {
     return (
       <div className="rounded-xl border border-slate-800/70 bg-slate-900/70 p-4 text-sm text-slate-300">
-        No stream-specific settings are available for this resource yet.
+        {t('liveStream.debugger.settings.unavailable')}
       </div>
     );
   }
@@ -476,12 +495,10 @@ const SettingsTab = memo(function SettingsTab({
         <div className="space-y-3">
           <div>
             <h3 className="text-sm font-semibold uppercase tracking-wide text-slate-200">
-              Manage credentials
+              {t('liveStream.debugger.settings.manageCredentialsTitle')}
             </h3>
             <p className="mt-1 text-sm text-slate-300">
-              Open the shared browser profile used for this session to sign in directly. This uses
-              the same profile instance shown on the Browser page (no forking), so any saved cookies
-              or logins persist.
+              {t('liveStream.debugger.settings.manageCredentialsDescription')}
             </p>
           </div>
 
@@ -492,24 +509,26 @@ const SettingsTab = memo(function SettingsTab({
               disabled={!browserProfileId || launching}
               className="inline-flex items-center justify-center rounded-lg border border-sky-500/60 bg-sky-500/10 px-4 py-2 text-sm font-semibold text-sky-100 transition-colors hover:border-sky-400 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {launching ? 'Opening…' : 'Open browser'}
+              {launching
+                ? t('liveStream.debugger.settings.opening')
+                : t('liveStream.debugger.settings.openBrowser')}
             </button>
             {browserProfileId ? (
               <span className="text-xs text-slate-400">
-                Profile ID:{' '}
+                {t('liveStream.debugger.settings.profileIdLabel')}{' '}
                 <code className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] text-slate-200">
                   {browserProfileId}
                 </code>
               </span>
             ) : (
               <span className="text-xs text-amber-300">
-                This session did not capture a browser profile ID.
+                {t('liveStream.debugger.settings.missingProfileId')}
               </span>
             )}
           </div>
 
           <p className="text-xs text-slate-400">
-            When you log in here, authorization cookies will be re-used in subsequent sessions.
+            {t('liveStream.debugger.settings.reuseCookiesHint')}
           </p>
         </div>
       </div>
@@ -527,6 +546,7 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
   isOpen,
   onClose,
 }: LiveStreamDebuggerProps) {
+  const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<DebuggerTab>('overview');
   const [copied, setCopied] = useState(false);
 
@@ -557,7 +577,7 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Live Stream Debugger"
+      title={t('liveStream.debugger.title')}
       maxWidth="md"
       showCloseButton
       zIndex={100005}
@@ -567,25 +587,25 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
         <div className="flex items-center justify-between border-b border-slate-700 mb-4">
           <div className="flex">
             <TabButton
-              label="Overview"
+              label={t('liveStream.debugger.tabs.overview')}
               isActive={activeTab === 'overview'}
               onClick={() => setActiveTab('overview')}
             />
             <TabButton
-              label="Tools"
+              label={t('liveStream.debugger.tabs.tools')}
               isActive={activeTab === 'tools'}
               onClick={() => setActiveTab('tools')}
               count={annotationsCount}
             />
             <TabButton
-              label="Frames"
+              label={t('liveStream.debugger.tabs.frames')}
               isActive={activeTab === 'frames'}
               onClick={() => setActiveTab('frames')}
               count={framesCount}
             />
             {isBrowserStream && (
               <TabButton
-                label="Settings"
+                label={t('liveStream.debugger.tabs.settings')}
                 isActive={activeTab === 'settings'}
                 onClick={() => setActiveTab('settings')}
               />
@@ -596,23 +616,27 @@ export const LiveStreamDebugger = memo(function LiveStreamDebugger({
               type="button"
               onClick={handleCopyAll}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-slate-100 transition-colors border border-slate-700"
-              title="Copy entire stream object"
+              title={t('liveStream.debugger.actions.copyEntireObject')}
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5 text-green-400" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>{copied ? 'Copied!' : 'Copy JSON'}</span>
+              <span>
+                {copied
+                  ? t('liveStream.debugger.actions.copied')
+                  : t('liveStream.debugger.actions.copyJson')}
+              </span>
             </button>
             <button
               type="button"
               onClick={handleDownload}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs rounded-lg bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-slate-100 transition-colors border border-slate-700"
-              title="Download stream as JSON file"
+              title={t('liveStream.debugger.actions.downloadJsonTitle')}
             >
               <Download className="h-3.5 w-3.5" />
-              <span>Download</span>
+              <span>{t('common.action.download')}</span>
             </button>
           </div>
         </div>
@@ -639,6 +663,7 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
   stream: LiveStream;
   browserProfileId?: string;
 }) {
+  const { t } = useTypedTranslation();
   const [isOpen, setIsOpen] = useState(false);
 
   return (
@@ -647,7 +672,7 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
         type="button"
         onClick={() => setIsOpen(true)}
         className="p-1.5 rounded-md text-slate-400 hover:text-slate-100 hover:bg-slate-800 transition-colors"
-        title="Stream settings"
+        title={t('liveStream.debugger.actions.streamSettings')}
       >
         <MoreVertical className="h-4 w-4" />
       </button>

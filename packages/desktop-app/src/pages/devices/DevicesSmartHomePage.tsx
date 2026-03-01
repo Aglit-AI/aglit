@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { PlugZap } from 'lucide-react';
@@ -33,33 +35,45 @@ type ProviderListItem = BaseListItem & {
 };
 
 const DeviceDetailsPanel = ({ item }: { item: SmartHomeListItem }) => {
+  const { t } = useTypedTranslation();
   const device = item.device;
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Device summary" description="Home Assistant device details.">
+      <DetailSectionCard
+        title={t('devicesPage.smartHome.deviceSummary.title')}
+        description={t('devicesPage.smartHome.deviceSummary.description')}
+      >
         <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Name</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.smartHome.labels.name')}
+            </p>
             <p className="mt-1 text-slate-100">{device.name}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Manufacturer</p>
-            <p className="mt-1 text-slate-100">{device.manufacturer ?? '—'}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.smartHome.labels.manufacturer')}
+            </p>
+            <p className="mt-1 text-slate-100">{device.manufacturer ?? t('common.na')}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Model</p>
-            <p className="mt-1 text-slate-100">{device.model ?? '—'}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.smartHome.labels.model')}
+            </p>
+            <p className="mt-1 text-slate-100">{device.model ?? t('common.na')}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Entities</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.smartHome.labels.entities')}
+            </p>
             <p className="mt-1 text-slate-100">{device.entities.length}</p>
           </div>
         </div>
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Recommended services"
-        description="Suggested actions for this device."
+        title={t('devicesPage.smartHome.recommended.title')}
+        description={t('devicesPage.smartHome.recommended.description')}
       >
         {device.recommended && device.recommended.length > 0 ? (
           <div className="flex flex-wrap gap-2 text-xs text-slate-300">
@@ -73,7 +87,9 @@ const DeviceDetailsPanel = ({ item }: { item: SmartHomeListItem }) => {
             ))}
           </div>
         ) : (
-          <div className="text-sm text-slate-400">No recommended services yet.</div>
+          <div className="text-sm text-slate-400">
+            {t('devicesPage.smartHome.recommended.empty')}
+          </div>
         )}
       </DetailSectionCard>
     </div>
@@ -81,12 +97,16 @@ const DeviceDetailsPanel = ({ item }: { item: SmartHomeListItem }) => {
 };
 
 const DeviceEntitiesPanel = ({ item }: { item: SmartHomeListItem }) => {
+  const { t } = useTypedTranslation();
   const device = item.device;
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Entities" description="States reported by Home Assistant.">
+      <DetailSectionCard
+        title={t('devicesPage.smartHome.entities.title')}
+        description={t('devicesPage.smartHome.entities.description')}
+      >
         {device.entities.length === 0 ? (
-          <div className="text-sm text-slate-400">No entities available.</div>
+          <div className="text-sm text-slate-400">{t('devicesPage.smartHome.entities.empty')}</div>
         ) : (
           <div className="grid gap-2">
             {device.entities.map(entity => (
@@ -106,6 +126,7 @@ const DeviceEntitiesPanel = ({ item }: { item: SmartHomeListItem }) => {
 };
 
 export function DevicesSmartHomePage() {
+  const { t } = useTypedTranslation();
   const [devices, setDevices] = useState<SmartHomeDevice[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +172,7 @@ export function DevicesSmartHomePage() {
         });
 
         if (!result.success || !result.data) {
-          throw new Error(result.error || 'Unable to load smart home devices.');
+          throw new Error(result.error || t('devicesPage.smartHome.errors.loadDevicesFailed'));
         }
 
         const payload = result.data as {
@@ -178,7 +199,7 @@ export function DevicesSmartHomePage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadDevices();
@@ -220,10 +241,18 @@ export function DevicesSmartHomePage() {
   const detailTabs = useMemo<TabConfig[]>(() => {
     if (!selectedItem) return [];
     return [
-      { id: 'details', label: 'Details', component: DeviceDetailsPanel },
-      { id: 'entities', label: 'Entities', component: DeviceEntitiesPanel },
+      {
+        id: 'details',
+        label: t('devicesPage.smartHome.tabs.details'),
+        component: DeviceDetailsPanel,
+      },
+      {
+        id: 'entities',
+        label: t('devicesPage.smartHome.tabs.entities'),
+        component: DeviceEntitiesPanel,
+      },
     ];
-  }, [selectedItem]);
+  }, [selectedItem, t]);
 
   const loadProviders = useCallback(async () => {
     setProviderLoading(true);
@@ -243,7 +272,7 @@ export function DevicesSmartHomePage() {
       });
 
       if (!result.success || !result.data) {
-        throw new Error(result.error || 'Unable to load providers.');
+        throw new Error(result.error || t('devicesPage.smartHome.errors.loadProvidersFailed'));
       }
 
       const payload = result.data as {
@@ -254,11 +283,11 @@ export function DevicesSmartHomePage() {
         payload.providers?.map(provider => ({
           id: provider.id,
           name: provider.name,
-          summary: provider.description || 'Available via Home Assistant integration.',
+          summary: provider.description || t('devicesPage.smartHome.providers.defaultSummary'),
           steps: [
-            'Start the integration flow in Home Assistant',
-            'Complete any required OAuth or pairing steps',
-            'Return here to see devices listed',
+            t('devicesPage.smartHome.providers.defaultSteps.step1'),
+            t('devicesPage.smartHome.providers.defaultSteps.step2'),
+            t('devicesPage.smartHome.providers.defaultSteps.step3'),
           ],
         })) ?? [];
 
@@ -269,7 +298,7 @@ export function DevicesSmartHomePage() {
     } finally {
       setProviderLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (enableDialogOpen) {
@@ -331,27 +360,39 @@ export function DevicesSmartHomePage() {
               ? String(flowResponse?.reason || flowResponse?.flow?.reason)
               : null;
 
-          let statusLabel = 'Not started';
-          let statusDescription = 'Start the integration to begin linking this provider.';
+          let statusLabel = t('devicesPage.smartHome.providerDetails.status.notStarted.title');
+          let statusDescription = t(
+            'devicesPage.smartHome.providerDetails.status.notStarted.description'
+          );
           let statusTone = 'border-slate-700/60 bg-slate-900/60 text-slate-200';
 
           if (flowResponse) {
             if (flowType === 'abort') {
-              statusLabel = 'Needs attention';
+              statusLabel = t('devicesPage.smartHome.providerDetails.status.needsAttention.title');
               statusDescription =
                 flowReason === 'single_instance_allowed'
-                  ? 'Already connected. Refresh devices to sync the latest list.'
+                  ? t(
+                      'devicesPage.smartHome.providerDetails.status.needsAttention.alreadyConnected'
+                    )
                   : flowReason
-                    ? `Flow stopped: ${flowReason.replace(/_/g, ' ')}.`
-                    : 'Home Assistant stopped the flow.';
+                    ? t('devicesPage.smartHome.providerDetails.status.needsAttention.flowStopped', {
+                        reason: flowReason.replace(/_/g, ' '),
+                      })
+                    : t(
+                        'devicesPage.smartHome.providerDetails.status.needsAttention.flowStoppedNoReason'
+                      );
               statusTone = 'border-amber-500/40 bg-amber-500/10 text-amber-100';
             } else if (flowType === 'create_entry') {
-              statusLabel = 'Connected';
-              statusDescription = 'Integration finished. Refresh to sync devices.';
+              statusLabel = t('devicesPage.smartHome.providerDetails.status.connected.title');
+              statusDescription = t(
+                'devicesPage.smartHome.providerDetails.status.connected.description'
+              );
               statusTone = 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100';
             } else {
-              statusLabel = 'Action required';
-              statusDescription = 'Complete the flow in Home Assistant to finish setup.';
+              statusLabel = t('devicesPage.smartHome.providerDetails.status.actionRequired.title');
+              statusDescription = t(
+                'devicesPage.smartHome.providerDetails.status.actionRequired.description'
+              );
               statusTone = 'border-sky-500/40 bg-sky-500/10 text-sky-100';
             }
           }
@@ -359,19 +400,25 @@ export function DevicesSmartHomePage() {
           return (
             <div className="space-y-6 py-6">
               <DetailSectionCard
-                title="Integration status"
-                description="Track the current setup state for this provider."
+                title={t('devicesPage.smartHome.providerDetails.integrationStatus.title')}
+                description={t(
+                  'devicesPage.smartHome.providerDetails.integrationStatus.description'
+                )}
               >
                 <div className={`rounded-xl border px-4 py-3 text-sm ${statusTone}`}>
-                  <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Status</p>
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-400">
+                    {t('devicesPage.smartHome.providerDetails.integrationStatus.label')}
+                  </p>
                   <p className="mt-1 text-base font-semibold">{statusLabel}</p>
                   <p className="mt-2 text-xs text-slate-300">{statusDescription}</p>
                 </div>
               </DetailSectionCard>
 
               <DetailSectionCard
-                title="Integration steps"
-                description="Complete these steps in Home Assistant."
+                title={t('devicesPage.smartHome.providerDetails.integrationSteps.title')}
+                description={t(
+                  'devicesPage.smartHome.providerDetails.integrationSteps.description'
+                )}
               >
                 <ol className="space-y-3 text-sm text-slate-300">
                   {item.provider.steps.map((step, index) => (
@@ -387,8 +434,10 @@ export function DevicesSmartHomePage() {
 
               {flowResponse && (
                 <DetailSectionCard
-                  title="Home Assistant flow"
-                  description="Review the raw flow response from Home Assistant."
+                  title={t('devicesPage.smartHome.providerDetails.homeAssistantFlow.title')}
+                  description={t(
+                    'devicesPage.smartHome.providerDetails.homeAssistantFlow.description'
+                  )}
                 >
                   <div className="flex flex-wrap items-center gap-2">
                     {typeof flowResponse?.url === 'string' && flowResponse.url.length > 0 && (
@@ -398,7 +447,9 @@ export function DevicesSmartHomePage() {
                         rel="noreferrer"
                         className="inline-flex items-center justify-center rounded-xl border border-sky-400/40 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:border-sky-300/70 hover:text-sky-50"
                       >
-                        Open authentication
+                        {t(
+                          'devicesPage.smartHome.providerDetails.homeAssistantFlow.openAuthentication'
+                        )}
                       </a>
                     )}
                     {flowReason && (
@@ -413,7 +464,10 @@ export function DevicesSmartHomePage() {
                 </DetailSectionCard>
               )}
 
-              <DetailSectionCard title="About" description="Provider details.">
+              <DetailSectionCard
+                title={t('devicesPage.smartHome.providerDetails.about.title')}
+                description={t('devicesPage.smartHome.providerDetails.about.description')}
+              >
                 <p className="text-sm text-slate-300">{item.provider.summary}</p>
               </DetailSectionCard>
             </div>
@@ -421,7 +475,7 @@ export function DevicesSmartHomePage() {
         },
       },
     ];
-  }, [flowResponse, selectedProviderItem]);
+  }, [flowResponse, selectedProviderItem, t]);
 
   const providerFooterActions = useMemo<FooterAction[]>(
     () =>
@@ -429,7 +483,7 @@ export function DevicesSmartHomePage() {
         ? [
             {
               id: 'start-integration',
-              label: 'Start integration',
+              label: t('devicesPage.smartHome.actions.startIntegration'),
               variant: 'primary',
               loading: integrationLoading,
               onClick: async () => {
@@ -448,7 +502,9 @@ export function DevicesSmartHomePage() {
                   });
 
                   if (!result.success || !result.data) {
-                    throw new Error(result.error || 'Unable to start integration flow.');
+                    throw new Error(
+                      result.error || t('devicesPage.smartHome.errors.startIntegrationFailed')
+                    );
                   }
 
                   const payload = result.data as { flow?: any };
@@ -463,13 +519,13 @@ export function DevicesSmartHomePage() {
             },
             {
               id: 'refresh-devices',
-              label: 'Refresh devices',
+              label: t('devicesPage.smartHome.actions.refreshDevices'),
               variant: 'secondary',
               onClick: () => void loadDevices(),
             },
           ]
         : [],
-    [integrationLoading, loadDevices, selectedProviderItem]
+    [integrationLoading, loadDevices, selectedProviderItem, t]
   );
 
   return (
@@ -483,16 +539,16 @@ export function DevicesSmartHomePage() {
           error={error}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search devices"
-          pageTitle="Smart Home"
-          pageDescription="Home Assistant devices available to automation tools."
+          searchPlaceholder={t('devicesPage.smartHome.list.searchPlaceholder')}
+          pageTitle={t('devicesPage.smartHome.list.pageTitle')}
+          pageDescription={t('devicesPage.smartHome.list.pageDescription')}
           headerPrimaryActions={
             <button
               type="button"
               onClick={() => setEnableDialogOpen(true)}
               className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
             >
-              Add
+              {t('common.action.add')}
             </button>
           }
           renderItem={(item, isSelected, onClick) => (
@@ -509,10 +565,10 @@ export function DevicesSmartHomePage() {
               }
             />
           )}
-          emptyStateTitle="No devices"
-          emptyStateDescription="Add a provider to see devices here."
-          noResultsTitle="No matching devices"
-          noResultsDescription="Try another search term."
+          emptyStateTitle={t('devicesPage.smartHome.list.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.smartHome.list.emptyStateDescription')}
+          noResultsTitle={t('devicesPage.smartHome.list.noResultsTitle')}
+          noResultsDescription={t('devicesPage.smartHome.list.noResultsDescription')}
         />
 
         <DetailView<SmartHomeListItem>
@@ -521,8 +577,8 @@ export function DevicesSmartHomePage() {
           actions={[]}
           title={selectedItem?.name}
           subtitle={selectedItem?.description}
-          emptyStateTitle="Select a device"
-          emptyStateDescription="Choose a device to view details."
+          emptyStateTitle={t('devicesPage.smartHome.detail.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.smartHome.detail.emptyStateDescription')}
           onBack={() => setSelectedId(null)}
         />
       </SearchListLayout>
@@ -530,8 +586,8 @@ export function DevicesSmartHomePage() {
       <Dialog
         isOpen={enableDialogOpen}
         onClose={() => setEnableDialogOpen(false)}
-        title="Add smart home providers"
-        description="Search providers and follow their integration steps."
+        title={t('devicesPage.smartHome.providersDialog.title')}
+        description={t('devicesPage.smartHome.providersDialog.description')}
         showHeaderIcon={false}
         maxWidth="5xl"
       >
@@ -543,10 +599,10 @@ export function DevicesSmartHomePage() {
               </div>
               <div>
                 <p className="text-sm font-semibold text-slate-100">
-                  Connect Home Assistant providers
+                  {t('devicesPage.smartHome.providersDialog.bannerTitle')}
                 </p>
                 <p className="mt-1 text-xs text-slate-400">
-                  Pick an integration, then complete the setup in Home Assistant to unlock devices.
+                  {t('devicesPage.smartHome.providersDialog.bannerDescription')}
                 </p>
               </div>
             </div>
@@ -567,24 +623,27 @@ export function DevicesSmartHomePage() {
                 setProviderSearch(query);
                 setProviderPage(1);
               }}
-              searchPlaceholder="Search providers (e.g., Govee)"
-              pageTitle="Providers"
-              pageDescription="Choose a provider to see integration steps."
-              emptyStateTitle="No providers"
-              emptyStateDescription="Try another search."
-              noResultsTitle="No matching providers"
-              noResultsDescription="Try another search term."
+              searchPlaceholder={t('devicesPage.smartHome.providersList.searchPlaceholder')}
+              pageTitle={t('devicesPage.smartHome.providersList.pageTitle')}
+              pageDescription={t('devicesPage.smartHome.providersList.pageDescription')}
+              emptyStateTitle={t('devicesPage.smartHome.providersList.emptyStateTitle')}
+              emptyStateDescription={t('devicesPage.smartHome.providersList.emptyStateDescription')}
+              noResultsTitle={t('devicesPage.smartHome.providersList.noResultsTitle')}
+              noResultsDescription={t('devicesPage.smartHome.providersList.noResultsDescription')}
               footerActions={[
                 {
                   id: 'providers-prev',
-                  label: 'Previous',
+                  label: t('common.action.previous'),
                   variant: 'secondary',
                   disabled: clampedProviderPage <= 1,
                   onClick: () => setProviderPage(page => Math.max(1, page - 1)),
                 },
                 {
                   id: 'providers-next',
-                  label: `Next (${clampedProviderPage}/${totalProviderPages})`,
+                  label: t('devicesPage.smartHome.providersList.nextWithPage', {
+                    current: clampedProviderPage,
+                    total: totalProviderPages,
+                  }),
                   variant: 'secondary',
                   disabled: clampedProviderPage >= totalProviderPages,
                   onClick: () => setProviderPage(page => Math.min(totalProviderPages, page + 1)),
@@ -598,8 +657,10 @@ export function DevicesSmartHomePage() {
               actions={[]}
               title={selectedProviderItem?.name}
               subtitle={selectedProviderItem?.description}
-              emptyStateTitle="Select a provider"
-              emptyStateDescription="Choose a provider to view integration steps."
+              emptyStateTitle={t('devicesPage.smartHome.providersDetail.emptyStateTitle')}
+              emptyStateDescription={t(
+                'devicesPage.smartHome.providersDetail.emptyStateDescription'
+              )}
               onBack={() => setSelectedProviderId(null)}
               footerRightActions={providerFooterActions}
             />
@@ -631,10 +692,10 @@ export function DevicesSmartHomePage() {
                     ? entry.value.join(', ')
                     : typeof entry.value === 'boolean'
                       ? entry.value
-                        ? 'supported'
-                        : 'not supported'
+                        ? t('devicesPage.smartHome.capabilities.supported')
+                        : t('devicesPage.smartHome.capabilities.notSupported')
                       : entry.value === null || entry.value === undefined
-                        ? '—'
+                        ? t('common.na')
                         : String(entry.value)}
                 </p>
               </div>

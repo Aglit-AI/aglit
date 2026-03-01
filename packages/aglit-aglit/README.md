@@ -30,3 +30,30 @@ import { AGLIT_AGLIT_PACKAGE } from '@aglit-ai/aglit-aglit';
 
 console.log(AGLIT_AGLIT_PACKAGE.resources.tasks.map(t => t.id));
 ```
+
+## Import (local macOS path example)
+
+```ts
+import { AGLIT_AGLIT_PACKAGE } from '/Users/<your-user>/Projects/aglit-ai/packages/aglit-aglit/dist/src/index.js';
+
+console.log(AGLIT_AGLIT_PACKAGE.slug);
+```
+
+## macOS defaults export/import path example
+
+```bash
+pnpm --filter @aglit-ai/aglit-aglit run build
+pnpm --filter @aglit-ai/aglit-aglit run export:defaults \
+  "$HOME/Library/Application Support/Aglit AI (Dev)/agents/root-agent/imports/aglit-aglit/defaults"
+```
+
+## Aglit-Aglit Example (always in sync)
+
+```ts
+import { createAglitAglitExample } from '@aglit-ai/aglit-aglit';
+
+const example = createAglitAglitExample();
+console.log(example);
+```
+
+`createAglitAglitExample()` is derived directly from `AGLIT_AGLIT_PACKAGE`, so the example data stays in sync with the imported package resources.

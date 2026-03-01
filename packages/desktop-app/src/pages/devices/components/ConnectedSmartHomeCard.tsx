@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Home, RefreshCcw } from 'lucide-react';
@@ -40,7 +42,17 @@ type CapabilityDialogState = {
   entries: CapabilityEntry[];
 };
 
-const CAPABILITY_LABELS: Record<string, string> = {
+const CAPABILITY_LABEL_KEYS = {
+  color_modes: 'devicesPage.connectedSmartHome.capabilityLabels.colorModes',
+  effect_list: 'devicesPage.connectedSmartHome.capabilityLabels.effects',
+  min_mireds: 'devicesPage.connectedSmartHome.capabilityLabels.minMireds',
+  max_mireds: 'devicesPage.connectedSmartHome.capabilityLabels.maxMireds',
+  brightness: 'devicesPage.connectedSmartHome.capabilityLabels.brightness',
+  temperature: 'devicesPage.connectedSmartHome.capabilityLabels.colorTemp',
+  supports_on_off: 'devicesPage.connectedSmartHome.capabilityLabels.onOff',
+} as const;
+
+const CAPABILITY_FALLBACK_LABELS: Record<string, string> = {
   color_modes: 'Color modes',
   effect_list: 'Effects',
   min_mireds: 'Min mireds',
@@ -50,9 +62,9 @@ const CAPABILITY_LABELS: Record<string, string> = {
   supports_on_off: 'On/Off',
 };
 
-const formatLastUpdated = (value: Date | null): string => {
+const formatLastUpdated = (value: Date | null, fallbackValue: string): string => {
   if (!value) {
-    return '—';
+    return fallbackValue;
   }
   try {
     return new Intl.DateTimeFormat(undefined, {
@@ -72,21 +84,24 @@ const buildSearchText = (device: SmartHomeDeviceSummary): string => {
     .toLowerCase();
 };
 
-const formatCapabilityValue = (value: unknown): string => {
+const formatCapabilityValue = (
+  value: unknown,
+  labels: { supported: string; notSupported: string; na: string; unavailable: string }
+): string => {
   if (value === null || value === undefined) {
-    return '—';
+    return labels.na;
   }
   if (Array.isArray(value)) {
     return value.join(', ');
   }
   if (typeof value === 'boolean') {
-    return value ? 'supported' : 'not supported';
+    return value ? labels.supported : labels.notSupported;
   }
   if (typeof value === 'object') {
     try {
       return JSON.stringify(value);
     } catch {
-      return '…';
+      return labels.unavailable;
     }
   }
   return String(value);
@@ -106,6 +121,7 @@ const buildCapabilityMap = (entities: SmartHomeEntitySummary[]) => {
 };
 
 export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number }) {
+  const { t } = useTypedTranslation();
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -139,7 +155,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
         });
 
         if (!result.success || !result.data) {
-          throw new Error(result.error || 'Unable to load smart home devices.');
+          throw new Error(result.error || t('devicesPage.connectedSmartHome.errors.loadFailed'));
         }
 
         const payload = result.data as ListDevicesResponse;
@@ -156,7 +172,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
         setLoadingMore(false);
       }
     },
-    [nextCursor]
+    [nextCursor, t]
   );
 
   useEffect(() => {
@@ -173,24 +189,41 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
 
   const emptyState = useMemo(() => {
     if (loading) {
-      return 'Scanning for smart home devices…';
+      return t('devicesPage.connectedSmartHome.emptyState.loading');
     }
     if (error) {
-      return 'Unable to load smart home devices.';
+      return t('devicesPage.connectedSmartHome.emptyState.error');
     }
     if (searchQuery.trim().length > 0) {
-      return 'No matching devices.';
+      return t('devicesPage.connectedSmartHome.emptyState.noMatches');
     }
-    return 'No smart home devices detected.';
-  }, [error, loading, searchQuery]);
+    return t('devicesPage.connectedSmartHome.emptyState.noneDetected');
+  }, [error, loading, searchQuery, t]);
+
+  const capabilityLabels = useMemo(
+    () => ({
+      color_modes: t(CAPABILITY_LABEL_KEYS.color_modes),
+      effect_list: t(CAPABILITY_LABEL_KEYS.effect_list),
+      min_mireds: t(CAPABILITY_LABEL_KEYS.min_mireds),
+      max_mireds: t(CAPABILITY_LABEL_KEYS.max_mireds),
+      brightness: t(CAPABILITY_LABEL_KEYS.brightness),
+      temperature: t(CAPABILITY_LABEL_KEYS.temperature),
+      supports_on_off: t(CAPABILITY_LABEL_KEYS.supports_on_off),
+    }),
+    [t]
+  );
 
   return (
     <DetailSectionCard
-      title="Smart Home"
-      description="Home Assistant devices available to automation tools."
+      title={t('devicesPage.connectedSmartHome.title')}
+      description={t('devicesPage.connectedSmartHome.description')}
       headerRight={
         <div className="flex items-center gap-3 text-xs text-slate-400">
-          <span>Updated: {formatLastUpdated(lastUpdated)}</span>
+          <span>
+            {t('devicesPage.connectedSmartHome.updatedAt', {
+              value: formatLastUpdated(lastUpdated, t('common.na')),
+            })}
+          </span>
           <button
             type="button"
             onClick={() => void loadDevices('replace')}
@@ -198,7 +231,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
             className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-2.5 py-1 text-xs font-medium text-slate-200 transition hover:border-slate-500/70 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
           >
             <RefreshCcw className="h-3.5 w-3.5" />
-            Refresh
+            {t('common.action.refresh')}
           </button>
         </div>
       }
@@ -208,7 +241,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
           type="text"
           value={searchQuery}
           onChange={event => setSearchQuery(event.target.value)}
-          placeholder="Search devices or entities"
+          placeholder={t('devicesPage.connectedSmartHome.searchPlaceholder')}
           className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-4 py-2 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-400/60 focus:outline-none"
         />
 
@@ -268,18 +301,25 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
                           onClick={() =>
                             setCapabilityDialog({
                               deviceName: device.name,
-                              label: CAPABILITY_LABELS[key] ?? key,
+                              label:
+                                capabilityLabels[key as keyof typeof capabilityLabels] ??
+                                CAPABILITY_FALLBACK_LABELS[key] ??
+                                key,
                               entries,
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800/60"
                         >
-                          {CAPABILITY_LABELS[key] ?? key} ({entries.length})
+                          {(capabilityLabels[key as keyof typeof capabilityLabels] ??
+                            CAPABILITY_FALLBACK_LABELS[key] ??
+                            key) + ` (${entries.length})`}
                         </button>
                       ))}
                       {capabilityMap.size > MAX_CAPABILITIES && (
                         <span className="inline-flex items-center rounded-full border border-slate-700/60 px-2 py-0.5 text-[10px] text-slate-400">
-                          +{capabilityMap.size - MAX_CAPABILITIES} more
+                          {t('devicesPage.connectedSmartHome.moreCount', {
+                            count: capabilityMap.size - MAX_CAPABILITIES,
+                          })}
                         </span>
                       )}
                     </div>
@@ -297,7 +337,9 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
             disabled={loadingMore}
             className="inline-flex items-center justify-center rounded-xl border border-slate-700/60 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {loadingMore ? 'Loading…' : 'Load more'}
+            {loadingMore
+              ? t('devicesPage.connectedSmartHome.loadingMore')
+              : t('devicesPage.connectedSmartHome.loadMore')}
           </button>
         )}
       </div>
@@ -322,7 +364,12 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
               >
                 <p className="text-xs text-slate-400">{entry.entityId}</p>
                 <p className="text-sm text-slate-100 break-words">
-                  {formatCapabilityValue(entry.value)}
+                  {formatCapabilityValue(entry.value, {
+                    supported: t('devicesPage.connectedSmartHome.capabilityValue.supported'),
+                    notSupported: t('devicesPage.connectedSmartHome.capabilityValue.notSupported'),
+                    na: t('common.na'),
+                    unavailable: t('devicesPage.connectedSmartHome.capabilityValue.unavailable'),
+                  })}
                 </p>
               </div>
             ))}

@@ -12,6 +12,7 @@ export const en = {
         create: 'Create',
         close: 'Close',
         refresh: 'Refresh',
+        configure: 'Configure',
         copy: 'Copy',
         launch: 'Launch',
         build: 'Build',
@@ -20,6 +21,7 @@ export const en = {
         update: 'Update',
         confirm: 'Confirm',
         back: 'Back',
+        previous: 'Previous',
         next: 'Next',
         done: 'Done',
         apply: 'Apply',
@@ -384,6 +386,7 @@ export const en = {
       // Simple keys used across the app
       yes: 'Yes',
       no: 'No',
+      na: '—',
       tool: 'tool',
       unknown: 'Unknown',
       export: 'Export',
@@ -960,6 +963,230 @@ export const en = {
         originalAgentId: 'Original Agent ID',
         sourceUrl: 'Source URL',
       },
+      detailsTab: {
+        imported: 'Imported',
+        externalSource: 'external source',
+        importedPillTitle: 'Imported from {{source}}',
+        agentOverview: {
+          title: 'Agent Overview',
+          description: 'Update how teammates discover and launch this agent.',
+          placeholders: {
+            name: 'Enter agent name...',
+            shortDescription: 'Brief description of what this agent does...',
+            startDirectory: '~/Projects/my-app',
+            categories: 'Support, Development',
+          },
+        },
+        shortDescription: 'Short Description',
+        startDirectory: 'Start Directory',
+        categories: 'Categories',
+        chatProvider: 'Chat Provider',
+        chatModel: 'Chat Model',
+        visionProvider: 'Vision Provider',
+        visionModel: 'Vision Model',
+        providerIconAlt: 'Provider',
+        visionProviderIconAlt: 'Vision Provider',
+        systemDefault: 'System Default',
+        systemDefaultLower: 'system default',
+        uses: 'Uses',
+        overrides: 'Overrides',
+        usesSystemDefault: 'Uses system default.',
+        overridesSystemDefault: 'Overrides system default.',
+        avatarFile: 'Avatar File',
+        avatarFilePlaceholder: '~/.aglit-ai/models/custom-avatar.model',
+        avatarFileHint:
+          'Optional path to a custom avatar asset. Leave empty to use the system default.',
+        securityProfiles: {
+          title: 'Security Profiles',
+          description:
+            'Choose which browser, terminal, and desktop profiles this agent should use.',
+        },
+        assets: {
+          title: 'Assets',
+          description:
+            'Provide files or URLs that the agent should reference when it starts working. Include a short description so the model knows how to use each asset.',
+          empty: {
+            systemAgent: 'System agents ship without editable assets.',
+            userAgent:
+              'Attach relevant files or URLs so the agent can reference them in its initial prompt.',
+          },
+          fields: {
+            label: 'Label',
+            type: 'Type',
+            url: 'URL',
+            filePath: 'File Path',
+            description: 'Description',
+          },
+          placeholders: {
+            label: 'Design Brief',
+            url: 'https://example.com/handbook',
+            filePath: '~/Projects/brief.pdf',
+            description: 'Explain how this asset should be used.',
+          },
+          types: {
+            file: 'File',
+            url: 'URL',
+          },
+          removeAsset: 'Remove asset',
+          addAsset: 'Add asset',
+        },
+        examplePhrases: {
+          title: 'Example Phrases',
+          description:
+            'Provide ready-made prompts and tags so teammates can launch the agent quickly.',
+          empty: 'No example phrases yet. Add one to help teammates launch this agent quickly.',
+          of: 'of',
+          phraseSingular: 'example phrase',
+          phrasePlural: 'example phrases',
+          pageOf: 'Page {{page}} of {{total}}',
+          fields: {
+            prompt: 'Prompt',
+            tags: 'Tags (comma separated)',
+          },
+          placeholders: {
+            prompt: 'Build an onboarding checklist',
+            tags: 'company-acme, onboarding',
+          },
+          add: 'Add example phrase',
+        },
+        introductionPhrases: {
+          title: 'Introduction Phrases',
+          description: 'Short greetings the agent can use when entering voice/avatar mode.',
+          empty: {
+            systemAgent: 'System agents do not expose introduction phrases.',
+            userAgent: 'No introduction phrases yet. Add greetings for voice mode.',
+          },
+          placeholder: 'Enter an introduction phrase...',
+          add: 'Add introduction phrase',
+        },
+        avatarTraits: {
+          title: 'Avatar Emotions & Actions',
+          description:
+            'Control which emotions and actions the avatar can express. System defaults can be toggled, and you can add custom entries.',
+          emotionsTitle: 'Emotions',
+          emotionsDescription: 'System defaults map to p1_avatar action=emotion.',
+          addEmotionPlaceholder: 'Add emotion (e.g., curious)',
+          addEmotion: 'Add emotion',
+          actionsTitle: 'Actions',
+          actionsDescription: 'System defaults map to p1_avatar action=animation.',
+          addActionPlaceholder: 'Add action (e.g., clap)',
+          addAction: 'Add action',
+        },
+        wakeWords: {
+          title: 'Wake Words',
+          description:
+            'Phrases that wake this agent in voice mode. Include common ASR variations (e.g., “Aglit”, “Aglet”).',
+          empty: {
+            systemAgent: 'System agents do not expose wake words.',
+            userAgent: 'No wake words yet. Add one or more activation phrases.',
+          },
+          placeholder: 'e.g., Aglit',
+          removeTitle: 'Remove wake word',
+          add: 'Add wake word',
+        },
+        fillerPhrases: {
+          title: 'Filler Phrases',
+          description:
+            'Quick acknowledgment phrases the agent uses while processing complex tasks in voice mode.',
+          empty: {
+            systemAgent: 'System agents do not expose filler phrases.',
+            userAgent:
+              'No filler phrases yet. Add phrases like "One moment..." or "Let me check..."',
+          },
+          placeholder: 'Enter a filler phrase...',
+          add: 'Add filler phrase',
+        },
+        removePhraseTitle: 'Remove phrase',
+        systemPromptDescription: 'Define the behavior and responsibilities of this agent.',
+        systemPromptPlaceholder:
+          'Describe what this agent does, its purpose, and how it should behave...',
+        versionHistory: {
+          title: 'Version History',
+          description: 'Review previous drafts of this agent and compare changes between versions.',
+        },
+      },
+      docs: {
+        tabs: {
+          overview: 'Overview',
+          apis: 'APIs',
+        },
+        header: {
+          title: 'Agents reference',
+          description: 'Programmatic workflows for creating, updating, and orchestrating agents.',
+        },
+        overview: {
+          whatIsAgentTitle: 'What is an agent?',
+          whatIsAgentDescription:
+            'Agents bundle a system prompt, security policy, tool loadout, and sharing preferences into a reusable copilot. Each agent preserves its own example phrases, default provider, categories, and system instructions so the people you invite get the same workflow every time they launch it.',
+          whatIsAgentHint:
+            'Copy the StdIO snippet into clients like Claude Desktop/CLI, Cursor, or Codex to run the same toolchain locally while the HTTP endpoint services remote devices.',
+          whatYouCanOfferTitle: 'What you can offer',
+          offer: {
+            publicAndRemoteChatsLabel: 'Public & remote chats.',
+            publicAndRemoteChatsDescription:
+              'Publish an agent to share curated public chats or grant Anywhere Access so collaborators can reach your desktop securely.',
+            easySharingLabel: 'Easy sharing.',
+            easySharingDescription:
+              'Generate signed ZIPs or remote download links so other desktops can import the exact same agent configuration, tools, and guardrails.',
+            aggregatedMcpLabel: 'Aggregated MCP server.',
+            aggregatedMcpDescription:
+              'Every agent can talk to the standalone MCP stdio bridge, so Claude, Codex, Gemini, Qwen, and other providers see the same merged toolchain without extra setup.',
+            systemPromptsLabel: 'System prompts & context.',
+            systemPromptsDescription:
+              'Tune prompts, instructions, example phrases, and categories to lock down how the agent behaves before you hand it off to teammates or share it publicly.',
+          },
+          whenToCreateTitle: 'When to create a new agent',
+          whenToCreateDescription:
+            'Spin up a dedicated agent whenever you need a fresh security boundary, a different MCP toolbox, or a new set of instructions for a workflow (e.g., production incidents, design QA, or research assistants). Build once, share everywhere.',
+          schemaReferenceTitle: 'Schema reference',
+          schemaReferenceDescription:
+            'The desktop app syncs this TypeScript interface into the OpenAPI spec we publish for provider adapters and remote tooling. Use it as the contract when importing/exporting agent definitions.',
+        },
+        apis: {
+          createAgentTitle: 'Create an agent via HTTP',
+          createAgentDescriptionPrefix: 'Create agents directly through the REST API using',
+          createAgentDescriptionSuffix:
+            '. The example payload below is fully compatible with the agent builder.',
+          createAgentResponsePrefix: 'The response contains a summary plus the new',
+          createAgentResponseMiddle: 'List agents any time with',
+          createAgentResponseSuffix: 'to confirm it was persisted.',
+          createChatsTitle: 'Create chats via HTTP',
+          createChatsDescription:
+            'Start a chat session and send follow-ups by invoking the system chat tools via the JSON-RPC execute endpoint.',
+          createChatsResponsePrefix: 'The response includes a',
+          createChatsResponseSuffix: 'you can reuse for follow-ups.',
+          listAgentsTitle: 'List all agents',
+          listAgentsDescription: 'Fetch all agents registered in the desktop app.',
+          listAgentsHint:
+            'Returns an array of agent objects with their IDs, names, and configuration.',
+          getAgentTitle: 'Get a single agent',
+          getAgentDescriptionPrefix: 'Fetch the full configuration for a specific agent. Replace',
+          getAgentHint:
+            'Returns the complete agent object including system prompt, tools, and metadata.',
+          remoteMcpTitle: 'Remote MCP endpoints',
+          remoteMcpDescriptionPrefix: 'The',
+          remoteMcpConnectorsLabel: 'Connectors',
+          remoteMcpDescriptionMiddle1: 'tab on the root agent exposes two pills:',
+          remoteMcpDescriptionMiddle2:
+            'provides a Cloudflare-proxied HTTPS endpoint for Claude, ChatGPT, Cursor, etc., while',
+          remoteMcpDescriptionSuffix:
+            'streams the exact same toolset locally via the standalone stdio server.',
+          chatCreationHintPrefix: 'When automating chat creation, pass a',
+          chatCreationHintSuffix:
+            'so the provider receives hidden guidance (the session docs in the chat header show a verbatim payload).',
+          publishingTitle: 'Publishing & Anywhere Access',
+          publishingDescriptionPrefix: 'The',
+          publishingLabel: 'Publishing',
+          publishingDescriptionMiddle:
+            'tab issues signed Anywhere Access domains and remote chat links. Toggle',
+          requireApiKeyLabel: 'Require API key',
+          publishingDescriptionSuffix:
+            'to gate shared chats and generate scoped keys for remote automations. You can also publish local bundles for Sharing (ZIP download) flows.',
+          openRootAgentConnectors: 'Open Root Agent -> Connectors',
+          openRootAgentPublishing: 'Open Root Agent -> Publishing',
+          tip: 'Tip: keep the root agent selected when wiring up remote MCP so the aggregator merges your full toolset before exposing it over HTTP/StdIO.',
+        },
+      },
       memories: {
         updated: 'Memories updated.',
         updateFailed: 'Unable to update memories.',
@@ -969,6 +1196,78 @@ export const en = {
         createFailed: 'Failed to create memory',
         deleted: 'Memory deleted',
         deleteFailed: 'Failed to delete memory',
+        entityCount: '{{count}} memory',
+        entityCount_other: '{{count}} memories',
+        type: {
+          app: 'App',
+          website: 'Website',
+        },
+        dialog: {
+          header: '{{type}} memories ({{count}})',
+        },
+        actions: {
+          addMemory: 'Add Memory',
+        },
+        placeholders: {
+          content: 'Enter memory content...',
+        },
+        empty: {
+          title: 'No memories yet',
+          description: 'Click "Add Memory" to create one',
+        },
+        updatedAt: 'Updated {{date}}',
+        deleteDialog: {
+          title: 'Delete Memory',
+          message: 'Are you sure you want to delete this memory? This action cannot be undone.',
+        },
+        settings: {
+          title: 'Memory Settings',
+          description:
+            'Configure whether this agent can store and retrieve memories across sessions.',
+          enable: 'Enable Memory',
+          enableDescription:
+            'When enabled, this agent can save learnings, session IDs, and asset references so future runs can reference what happened.',
+        },
+        agent: {
+          title: 'Agent Memories',
+          description: 'General learnings and context for this agent. Stored as plain text.',
+          placeholder: 'Summaries, IDs, and lessons go here...',
+          clearAll: 'Clear All',
+          saveMemories: 'Save Memories',
+        },
+        app: {
+          title: 'App Memories',
+          description: 'Memories associated with specific applications (by bundle ID).',
+          emptyTitle: 'No app memories',
+          emptyDescription:
+            'App memories are created when the agent learns about specific applications.',
+          moreApps: '+{{count}} more apps',
+        },
+        website: {
+          title: 'Website Memories',
+          description: 'Memories associated with specific websites (by domain).',
+          emptyTitle: 'No website memories',
+          emptyDescription:
+            'Website memories are created when the agent learns about specific domains.',
+          moreWebsites: '+{{count}} more websites',
+        },
+        dialogTitle: 'Memory',
+        proposals: {
+          loading: 'Loading proposals...',
+        },
+        facts: {
+          description: 'Facts the agent will always remember.',
+          contentPlaceholder: "e.g., My dog's name is Max",
+          categoryOptionalPlaceholder: 'Category (optional)',
+          categoryPlaceholder: 'Category',
+          empty: 'No facts yet.',
+        },
+        mishearings: {
+          description: 'Fix misheard words in speech recognition.',
+          misheardPlaceholder: 'Misheard',
+          correctPlaceholder: 'Correct',
+          empty: 'No corrections yet.',
+        },
       },
       publish: {
         selectFirst: 'Select an agent to publish first.',
@@ -1004,6 +1303,119 @@ export const en = {
         success_other: 'Imported {{count}} agents.',
         complete: 'Import complete.',
       },
+      toolConfigureDialog: {
+        title: 'Configure {{toolName}}',
+        tabs: {
+          overview: 'Overview',
+          customization: 'Customization',
+          approval: 'Approval',
+        },
+        actions: {
+          resetToSaved: 'Reset to saved',
+          close: 'Close',
+          cancel: 'Cancel',
+          saveChanges: 'Save changes',
+        },
+        labels: {
+          provider: 'Provider',
+          toolId: 'Tool ID',
+          category: 'Category',
+          tags: 'Tags',
+        },
+        badges: {
+          required: 'Required',
+          fixed: 'Fixed',
+        },
+        placeholders: {
+          category: 'Category…',
+          tags: 'Press Enter to add tag',
+        },
+        fallback: {
+          noDescription: 'No description available for this tool.',
+          customProvider: 'custom',
+          anyType: 'any',
+          toolName: 'Tool',
+        },
+        sections: {
+          description: {
+            title: 'Description',
+          },
+          security: {
+            title: 'Security',
+            description:
+              'This tool has security configurations. Review the approval settings tab for more control.',
+          },
+          parameters: {
+            title: 'Parameters',
+          },
+          modelGuidance: {
+            title: 'Model Guidance',
+            description:
+              'Hints and instructions to help the model understand when and how to use this tool.',
+            placeholder: 'Describe how the agent should use this tool…',
+          },
+          delegateTargets: {
+            title: 'Delegate Targets',
+            description:
+              'Choose which agents this tool can delegate work to. The selected order determines the attempted sequence.',
+            empty: 'No additional agents are available for delegation yet.',
+            currentAgentBlocked: 'The current agent cannot be added as a delegation target.',
+            executionOrder: 'Execution order',
+          },
+          descriptionOverrides: {
+            title: 'Description Overrides',
+            description:
+              'Override tool or field descriptions to give the model better guidance. Leave blank to use defaults.',
+            toolDescription: 'Tool Description',
+            toolDescriptionPlaceholder: 'Override tool description...',
+            fieldDescriptions: 'Field Descriptions',
+            defaultPrefix: 'Default:',
+            fieldDescriptionPlaceholder: 'Override description...',
+          },
+          fixedInputs: {
+            title: 'Fixed Inputs',
+            description:
+              'Populate a field to hardcode its value. When set, this value is always used regardless of what the model attempts to pass. Clear the field to let the model control it.',
+            templateVariablesPrefix: 'Template variables like',
+            templateVariablesSuffix:
+              'will be substituted with real values from the session context.',
+            notFixedOption: 'Not fixed (model decides)',
+            leaveEmptyPlaceholder: 'Leave empty for model to decide',
+          },
+          approval: {
+            requireAllTitle: 'Require Approval for All Actions',
+            requireTitle: 'Require Approval',
+            requireAllDescription:
+              'Toggle to require approval for every action. Otherwise, choose which actions can auto-execute below.',
+            requireDescription:
+              'Pause execution and request human approval before this tool runs when it could modify files, access production data, or trigger new agents.',
+            actionsTitle: 'Actions',
+            actionsDescription: 'Toggle approval requirements per action.',
+            actionBadgeRequired: 'Approval Required',
+            actionBadgeAuto: 'Auto',
+            reasonTitle: 'Ask for a Reason',
+            reasonDescription:
+              'Collect a short explanation from the model whenever it requests approval.',
+            reasonPlaceholder: 'Explain what kind of justification the model should provide…',
+            defaultReason: 'This tool needs approval because…',
+          },
+        },
+      },
+    },
+    chatHeader: {
+      settings: 'Chat settings',
+      settingsForChat: 'Chat settings for {{chatTitle}}',
+      interactiveSession: 'Interactive session',
+      goBack: 'Go back',
+      autopilot: 'Autopilot',
+      autopilotOn: 'Autopilot On',
+      autopilotOff: 'Autopilot Off',
+      popOutToOverlay: 'Pop out to overlay',
+      agentMemory: 'Agent Memory',
+      openTerminal: 'Open terminal',
+      openComputer: 'Open computer',
+      preparing: 'Preparing…',
+      publish: 'Publish',
     },
     tasks: {
       title: 'Tasks',
@@ -1021,6 +1433,390 @@ export const en = {
       lastRun: 'Last run',
       runNow: 'Run Now',
       history: 'Run History',
+    },
+    skillsEditor: {
+      common: {
+        never: 'Never',
+      },
+      details: {
+        title: 'Details',
+        description: 'Skill metadata and scope.',
+        fields: {
+          name: 'Name',
+          description: 'Description',
+          kind: 'Kind',
+          website: 'Website',
+          appId: 'App ID',
+          tags: 'Tags',
+        },
+        kinds: {
+          general: 'General',
+          website: 'Website',
+          app: 'App',
+        },
+        placeholders: {
+          tags: 'meshy, image-editing, upload',
+        },
+        created: 'Created {{date}}',
+      },
+      actions: {
+        title: 'Actions',
+        description:
+          'Define individual actions so search and recommendations can target exact workflows.',
+        addAction: 'Add Action',
+        empty: 'No actions yet. Add at least one action workflow.',
+        actionIndex: 'Action {{index}}',
+        fields: {
+          name: 'Action Name',
+          tags: 'Action Tags',
+          description: 'Action Description',
+          steps: 'Action Steps',
+        },
+        placeholders: {
+          name: 'create_3d_from_image',
+          tags: 'upload, generate, download',
+          description: 'Uploads an image and generates a textured 3D model',
+          steps:
+            '1. p1_browser navigate https://www.meshy.ai/workspace\n2. p1_browser select_file ...',
+        },
+      },
+      notes: {
+        title: 'Notes',
+        description: 'Optional top-level context shared by all actions.',
+      },
+      agents: {
+        title: 'Agents',
+        description:
+          'Agents linked here receive this skill for recommendation and macro injection.',
+      },
+    },
+    devicesPage: {
+      tv: {
+        platform: {
+          roku: 'Roku',
+          androidTv: 'Android TV',
+        },
+        setupChecklist: {
+          title: 'Setup checklist',
+          description: 'Enable control for this device before automations run.',
+          roku: {
+            step1: 'Settings → System → Advanced system settings',
+            step2: 'Control by mobile apps → Permissive',
+            step3: 'Keep the Roku and desktop on the same network',
+          },
+          android: {
+            step1: 'Settings → Device Preferences → About → tap Build 7x',
+            step2: 'Developer options → Wireless debugging → Pair device',
+            step3: 'Use the pairing code with action=pair, then action=connect',
+          },
+        },
+        deviceStatus: {
+          title: 'Device status',
+          description: 'Current device details.',
+        },
+        labels: {
+          name: 'Name',
+          status: 'Status',
+          platform: 'Platform',
+          adb: 'ADB',
+          mac: 'MAC',
+        },
+        installedApps: {
+          title: 'Installed apps',
+          description: 'Apps discovered on this device.',
+          empty: 'No apps listed yet. Ensure device discovery includes app enumeration.',
+          open: 'Open',
+          tools: 'Tools',
+        },
+        tabs: {
+          details: 'Details',
+          apps: 'Apps',
+        },
+        list: {
+          actionPair: 'Pair',
+          badgeNeedsPairing: 'Needs Pairing',
+          searchPlaceholder: 'Search devices',
+          pageTitle: 'Devices',
+          pageDescription: 'Connected TVs available to automation tools.',
+          emptyStateTitle: 'No devices',
+          emptyStateDescription: 'Connect a TV to see it here.',
+          noResultsTitle: 'No matching devices',
+          noResultsDescription: 'Try another search term.',
+        },
+        detail: {
+          emptyStateTitle: 'Select a TV',
+          emptyStateDescription: 'Choose a device to view details and apps.',
+        },
+        pair: {
+          dialogTitleWithName: 'Pair {{name}}',
+          dialogTitleDefault: 'Pair Android TV',
+          instructions:
+            'Pair from Android TV: Settings → Developer options → Wireless debugging → Pair device.',
+          ipAddress: 'IP Address',
+          ipPlaceholder: '192.168.1.50',
+          pairingPort: 'Pairing Port',
+          pairingPortPlaceholder: 'Pairing port',
+          pairingCode: 'Pairing Code',
+          pairingCodePlaceholder: '6-digit code',
+          connectPort: 'Connect Port',
+          connectPortPlaceholder: '5555',
+          connectPortHint: 'Use the wireless debugging connect port shown on the TV.',
+          pairingBusy: 'Pairing...',
+          pair: 'Pair',
+          checkPairing: 'Check pairing',
+          status: {
+            enterIpPairPortCode: 'Enter the IP, pairing port, and pairing code first.',
+            remoteSent: 'Remote pairing sent. Approve on TV, then click "Check pairing".',
+            requestSent: 'Pairing request sent. Click "Check pairing" once the TV confirms.',
+            enterIpConnectPort: 'Enter the IP and connect port to check pairing.',
+            remoteComplete: 'Remote pairing complete.',
+            pairingComplete: 'Pairing complete. ADB is connected.',
+            notConnectedYet: 'Still not connected. Confirm pairing on the TV, then try again.',
+          },
+        },
+      },
+      printers: {
+        unknownPrinter: 'Unknown printer',
+        statusCard: {
+          title: 'Printer status',
+          description: 'Current printer details.',
+        },
+        labels: {
+          name: 'Name',
+          status: 'Status',
+          default: 'Default',
+          online: 'Online',
+          driver: 'Driver',
+          location: 'Location',
+          port: 'Port',
+          uri: 'URI',
+        },
+        print: {
+          title: 'Print a file',
+          description: 'Submit a print job from a local file path.',
+          fields: {
+            filePath: 'File path',
+            jobName: 'Job name',
+            copies: 'Copies',
+            duplex: 'Duplex',
+            color: 'Color',
+            quality: 'Quality',
+            dpi: 'DPI',
+            paperSize: 'Paper size',
+            orientation: 'Orientation',
+            collate: 'Collate',
+            fitToPage: 'Fit to page',
+            pageRanges: 'Page ranges',
+            extraOptions: 'Extra options (key=value per line)',
+          },
+          placeholders: {
+            filePath: '/path/to/document.pdf',
+            jobName: 'Optional job label',
+            dpi: 'e.g. 300',
+            paperSize: 'Letter, A4',
+            pageRanges: '1-3,5',
+            extraOptions: 'media=Letter&#10;fit-to-page',
+          },
+          options: {
+            duplex: {
+              none: 'Single-sided',
+              longEdge: 'Double-sided (long edge)',
+              shortEdge: 'Double-sided (short edge)',
+            },
+            color: {
+              color: 'Color',
+              mono: 'Monochrome',
+            },
+            quality: {
+              draft: 'Draft',
+              normal: 'Normal',
+              high: 'High',
+            },
+            orientation: {
+              portrait: 'Portrait',
+              landscape: 'Landscape',
+            },
+          },
+          status: {
+            provideFilePath: 'Provide a file path to print.',
+            requestFailed: 'Print request failed.',
+            submitted: 'Print submitted.',
+            submittedWithJobId: 'Print submitted. Job ID: {{jobId}}',
+          },
+          printing: 'Printing...',
+          print: 'Print',
+        },
+        tabs: {
+          details: 'Details',
+          print: 'Print',
+        },
+        list: {
+          searchPlaceholder: 'Search printers',
+          pageTitle: 'Printers',
+          pageDescription: 'Connected printers available to automation tools.',
+          emptyStateTitle: 'No printers',
+          emptyStateDescription: 'Connect a printer to see it here.',
+          noResultsTitle: 'No matching printers',
+          noResultsDescription: 'Try another search term.',
+        },
+        detail: {
+          emptyStateTitle: 'Select a printer',
+          emptyStateDescription: 'Choose a printer to view details and print.',
+        },
+      },
+      smartHome: {
+        labels: {
+          name: 'Name',
+          manufacturer: 'Manufacturer',
+          model: 'Model',
+          entities: 'Entities',
+        },
+        deviceSummary: {
+          title: 'Device summary',
+          description: 'Home Assistant device details.',
+        },
+        recommended: {
+          title: 'Recommended services',
+          description: 'Suggested actions for this device.',
+          empty: 'No recommended services yet.',
+        },
+        entities: {
+          title: 'Entities',
+          description: 'States reported by Home Assistant.',
+          empty: 'No entities available.',
+        },
+        tabs: {
+          details: 'Details',
+          entities: 'Entities',
+        },
+        errors: {
+          loadDevicesFailed: 'Unable to load smart home devices.',
+          loadProvidersFailed: 'Unable to load providers.',
+          startIntegrationFailed: 'Unable to start integration flow.',
+        },
+        list: {
+          searchPlaceholder: 'Search devices',
+          pageTitle: 'Smart Home',
+          pageDescription: 'Home Assistant devices available to automation tools.',
+          emptyStateTitle: 'No devices',
+          emptyStateDescription: 'Add a provider to see devices here.',
+          noResultsTitle: 'No matching devices',
+          noResultsDescription: 'Try another search term.',
+        },
+        detail: {
+          emptyStateTitle: 'Select a device',
+          emptyStateDescription: 'Choose a device to view details.',
+        },
+        providers: {
+          defaultSummary: 'Available via Home Assistant integration.',
+          defaultSteps: {
+            step1: 'Start the integration flow in Home Assistant',
+            step2: 'Complete any required OAuth or pairing steps',
+            step3: 'Return here to see devices listed',
+          },
+        },
+        providerDetails: {
+          status: {
+            notStarted: {
+              title: 'Not started',
+              description: 'Start the integration to begin linking this provider.',
+            },
+            needsAttention: {
+              title: 'Needs attention',
+              alreadyConnected: 'Already connected. Refresh devices to sync the latest list.',
+              flowStopped: 'Flow stopped: {{reason}}.',
+              flowStoppedNoReason: 'Home Assistant stopped the flow.',
+            },
+            connected: {
+              title: 'Connected',
+              description: 'Integration finished. Refresh to sync devices.',
+            },
+            actionRequired: {
+              title: 'Action required',
+              description: 'Complete the flow in Home Assistant to finish setup.',
+            },
+          },
+          integrationStatus: {
+            title: 'Integration status',
+            description: 'Track the current setup state for this provider.',
+            label: 'Status',
+          },
+          integrationSteps: {
+            title: 'Integration steps',
+            description: 'Complete these steps in Home Assistant.',
+          },
+          homeAssistantFlow: {
+            title: 'Home Assistant flow',
+            description: 'Review the raw flow response from Home Assistant.',
+            openAuthentication: 'Open authentication',
+          },
+          about: {
+            title: 'About',
+            description: 'Provider details.',
+          },
+        },
+        actions: {
+          startIntegration: 'Start integration',
+          refreshDevices: 'Refresh devices',
+        },
+        providersDialog: {
+          title: 'Add smart home providers',
+          description: 'Search providers and follow their integration steps.',
+          bannerTitle: 'Connect Home Assistant providers',
+          bannerDescription:
+            'Pick an integration, then complete the setup in Home Assistant to unlock devices.',
+        },
+        providersList: {
+          searchPlaceholder: 'Search providers (e.g., Govee)',
+          pageTitle: 'Providers',
+          pageDescription: 'Choose a provider to see integration steps.',
+          emptyStateTitle: 'No providers',
+          emptyStateDescription: 'Try another search.',
+          noResultsTitle: 'No matching providers',
+          noResultsDescription: 'Try another search term.',
+          nextWithPage: 'Next ({{current}}/{{total}})',
+        },
+        providersDetail: {
+          emptyStateTitle: 'Select a provider',
+          emptyStateDescription: 'Choose a provider to view integration steps.',
+        },
+        capabilities: {
+          supported: 'supported',
+          notSupported: 'not supported',
+        },
+      },
+      connectedSmartHome: {
+        title: 'Smart Home',
+        description: 'Home Assistant devices available to automation tools.',
+        updatedAt: 'Updated: {{value}}',
+        searchPlaceholder: 'Search devices or entities',
+        errors: {
+          loadFailed: 'Unable to load smart home devices.',
+        },
+        emptyState: {
+          loading: 'Scanning for smart home devices…',
+          error: 'Unable to load smart home devices.',
+          noMatches: 'No matching devices.',
+          noneDetected: 'No smart home devices detected.',
+        },
+        loadMore: 'Load more',
+        loadingMore: 'Loading…',
+        moreCount: '+{{count}} more',
+        capabilityLabels: {
+          colorModes: 'Color modes',
+          effects: 'Effects',
+          minMireds: 'Min mireds',
+          maxMireds: 'Max mireds',
+          brightness: 'Brightness',
+          colorTemp: 'Color temp',
+          onOff: 'On/Off',
+        },
+        capabilityValue: {
+          supported: 'supported',
+          notSupported: 'not supported',
+          unavailable: '…',
+        },
+      },
     },
     tools: {
       title: 'Tools',
@@ -2079,6 +2875,50 @@ export const en = {
         deviceLocationDescription: 'Location based on IP address',
         docsDescription: 'Learn about security sessions',
         docsTitle: 'Documentation',
+        docs: {
+          whatAreSessionsDescription:
+            'The Sessions page is a live feed of every browser, desktop, or mobile device that has connected to your desktop app. Each entry tracks the device fingerprint, recent IP, approximate location, and any pending two-factor prompts so you can quickly revoke compromised hardware.',
+          liveUpdatesDescription:
+            'Updates arrive through the streaming endpoint, which means the list mirrors what Anywhere Access clients see. If a teammate reports an unknown login, search here by email or city and revoke the matching session before auditing the host.',
+          revokeAccessDescription:
+            'Immediately terminates the session and forces the device to re-authenticate.',
+          twoFactorChallengesDescription:
+            'Pending 2FA prompts appear inline. Cancel suspicious challenges to block unauthorized access attempts.',
+          locationTrackingDescription:
+            'Approximate city and IP address help identify suspicious login patterns.',
+          requestSigningDescriptionPrefix:
+            "Sessions created after 2FA verification include an Ed25519 signing key. The client generates a keypair during authentication-the private key stays in the browser's IndexedDB (non-extractable), while the public key is registered with the session. Every mutating request is signed with a unique nonce, preventing replay attacks and ensuring only the original authenticated browser can issue commands. Sessions with signing enabled show a",
+          requestSigningDescriptionSuffix: 'shield icon.',
+          historyDescription:
+            'Historical entries stay until the device signs out or you revoke it manually. The list updates automatically as sessions change.',
+          apis: {
+            listActiveSessionsTitle: 'List active sessions',
+            listActiveSessionsDescription:
+              'Fetch a snapshot of all authenticated devices and pending two-factor challenges.',
+            listActiveSessionsHintPrefix: 'Returns',
+            listActiveSessionsHintMiddle: 'array and',
+            listActiveSessionsHintSuffix:
+              'array. Each session includes device fingerprint, IP, location, and timestamps.',
+            streamSessionUpdatesTitle: 'Stream session updates',
+            streamSessionUpdatesDescription:
+              'Subscribe to real-time session changes via Server-Sent Events.',
+            streamSessionUpdatesHintPrefix: 'Events include',
+            streamSessionUpdatesHintMiddle: 'and',
+            revokeSessionTitle: 'Revoke a session',
+            revokeSessionDescriptionPrefix:
+              'Immediately terminate a device session and invalidate its authentication token. Replace',
+            revokeSessionDescriptionSuffix: 'with the target session.',
+            revokeSessionHintPrefix: 'Returns',
+            revokeSessionHintSuffix:
+              'on success. The device will need to re-authenticate to regain access.',
+            cancelChallengeTitle: 'Cancel 2FA challenge',
+            cancelChallengeDescriptionPrefix:
+              'Reject a pending two-factor authentication request. Replace',
+            cancelChallengeDescriptionSuffix: 'with the target challenge.',
+            cancelChallengeHint:
+              'Use this to block suspicious authentication attempts before they complete.',
+          },
+        },
         errorLoadingSessions: 'Failed to load sessions',
         errorRevokingAllSessions: 'Failed to revoke all sessions',
         errorRevokingSession: 'Failed to revoke session',
@@ -2340,28 +3180,113 @@ export const en = {
       taskDetails: 'Task Details',
       taskNamePlaceholder: 'Weekly status digest',
       taskDescriptionPlaceholder: 'Summarize the latest engineering updates...',
+      categoriesLabel: 'Categories',
       categoriesPlaceholder: 'Automation, Reporting',
       provideDetails: 'Provide a descriptive name, categories, and summary...',
+      chatBehavior: {
+        title: 'Chat behavior',
+        openWindowedChat: 'Open windowed chat',
+        openWindowedChatDescription: 'Keep this on to open the task run in a chat window.',
+        autoApproveTools: 'Auto-approve tools',
+        autoApproveToolsDescription:
+          'Off by default. Turn on only when you want unattended execution.',
+      },
       draft: 'Draft',
       active: 'Active',
       paused: 'Paused',
       oneTime: 'One time',
+      everyHour: 'Every hour',
       everyDay: 'Every day',
       everyWeek: 'Every week',
       everyMonth: 'Every month',
       cronExpression: 'Cron expression',
+      cronExpressionHint: 'Provide a standard cron expression in UTC.',
       schedule: 'Schedule',
+      scheduleDescription:
+        'Configure a recurring cadence. Time-based triggers will automatically wake this task up.',
+      frequency: 'Frequency',
+      startDate: 'Start Date',
+      time24Hour: 'Time (24 hour)',
+      timezone: 'Timezone',
+      hourlyPresetHint: 'Runs at minute 0 of every hour from the selected start date/time.',
+      daysOfWeek: 'Days of week',
       webhookTriggers: 'Webhook triggers',
+      webhookTriggersDescription:
+        'Listen for incoming webhook events and run this task when they match.',
+      webhookEndpoint: 'Webhook endpoint',
+      webhookPreparingUrl: 'Preparing webhook URL...',
+      webhookClickRefresh: 'Click Refresh to load webhook status.',
+      copyUrl: 'Copy URL',
       toolAction: 'Tool action',
+      cancelRun: 'Cancel run',
       runHistory: 'Run history',
+      runHistoryDescription: 'Monitor when this task executed and the outcome.',
       runDetails: 'Run details',
+      runDetailsDescription: 'Inspect status, snapshots, and logs for the selected execution.',
+      runDetailsLabels: {
+        triggerContext: 'Trigger context',
+        actionSnapshot: 'Action snapshot',
+        logs: 'Logs',
+      },
+      loadingRuns: 'Loading runs…',
+      noRunsYet: 'This task has not run yet.',
+      noSummaryProvided: 'No summary provided',
+      noSummaryProvidedDetailed: 'No summary provided.',
+      completedAt: 'Completed {{time}}',
+      inProgress: 'In progress',
       runTaskNow: 'Run task now',
       cloneTask: 'Clone Task',
       key: 'Key',
+      apiKeyLabel: 'API key',
+      apiKeyPlaceholder: 'e.g. Production Webhook',
+      generateKey: 'Generate key',
+      noWebhookTriggers: 'No webhook triggers yet. Add one to respond to external events.',
+      eventType: 'Event type',
+      eventTypePlaceholder: 'github.push',
+      addWebhookTrigger: 'Add webhook trigger',
+      webhookDocs: {
+        title: 'Webhook trigger docs',
+        sendPostDescription:
+          'Send a POST request with an API key to trigger tasks that subscribe to the matching event type.',
+        exampleRequest: 'Example request',
+        usePayloadInToolArguments: 'Use payload in tool arguments',
+        usePayloadDescriptionPrefix:
+          'Tool arguments support template tokens that resolve from workflow context. The webhook payload is available at',
+        customToolExample: 'Custom tool example',
+        customToolDescription:
+          'Configure the task to invoke one custom tool, then keep business logic inside that tool (including conditional debug chat calls).',
+      },
       status: 'Status',
       duration: 'Duration',
       started: 'Started',
       finished: 'Finished',
+      action: {
+        title: 'Task action',
+        description:
+          'Choose one entry point: create chat, inline lambda snippet, or script entry path.',
+        rootAgentFallback: 'Root Agent',
+        entryPoint: 'Entry point',
+        modes: {
+          createChat: 'Create chat',
+          lambdaInline: 'Lambda snippet (inline)',
+          lambdaEntryPath: 'Lambda module (entry path)',
+        },
+        noVisibleAgents: 'No non-hidden user agents available. Falling back to `root-agent`.',
+        message: 'Message',
+        inlineCode: 'Inline code',
+        inlineCodeHintPrefix: 'The snippet executes as',
+        inlineCodeHintUse: 'Use',
+        inlineCodeHintSuffix: 'to call tools.',
+        entryPath: 'Entry path',
+        entryPathPlaceholder: '/absolute/path/to/main.ts',
+        entryPathHintPrefix: 'Module should export',
+        entryPathHintOr: 'or',
+        entryPathHintSuffix: 'function.',
+        environmentVariables: 'Environment variables',
+        addVariable: 'Add variable',
+        keyPlaceholder: 'KEY',
+        valuePlaceholder: 'value',
+      },
       selectRunToView: 'Select a run from the list to view details.',
       failedToLoadTools: 'Failed to load tools.',
       noInputParameters: 'No input parameters.',
@@ -2442,6 +3367,191 @@ export const en = {
     toolManagement: {
       build: 'Build',
       integrate: 'Integrate',
+      customDocs: {
+        tabs: {
+          overview: 'Overview',
+          apis: 'APIs',
+          example: 'Example',
+        },
+        headerDescription: 'Learn how to create, manage, and invoke custom tools programmatically.',
+        overview: {
+          whatAreCustomTools: {
+            title: 'What are custom tools?',
+            descriptionPrefix:
+              "Custom tools are user-defined actions that extend your agent's capabilities. They can be shell scripts, API calls, or compositions of built-in tools. Custom tools live in",
+            descriptionSuffix: 'and are version-controlled with git.',
+          },
+          toolCategories: {
+            title: 'Tool categories',
+            shellLabel: 'Shell.',
+            shellDescription:
+              'Execute shell commands and scripts with full access to system utilities.',
+            browserLabel: 'Browser.',
+            browserDescription:
+              'Compose browser automation workflows using built-in browser tools.',
+            appLabel: 'App.',
+            appDescription: 'Automate macOS applications and system interactions.',
+            mcpLabel: 'MCP.',
+            mcpDescription: 'Create tools that bridge to external MCP servers.',
+          },
+          toolStructure: {
+            title: 'Tool structure',
+            description: 'Each custom tool contains:',
+          },
+          gettingStarted: {
+            title: 'Getting started',
+            description:
+              'Use the Tool Builder in the app to create custom tools visually, or use the REST API to manage them programmatically. Check the APIs tab for endpoint documentation and the Example tab for a complete working script.',
+          },
+        },
+        apis: {
+          createTool: {
+            title: 'Create a tool',
+            description: 'Create a new custom tool with metadata and input/output schemas:',
+          },
+          updateTool: {
+            title: 'Update a tool',
+            description: "Update an existing tool's metadata, description, or script:",
+            replaceToolIdPrefix: 'Replace',
+            replaceToolIdSuffix: 'with the actual tool identifier.',
+          },
+          invokeTool: {
+            title: 'Invoke a tool',
+            description: 'Execute a custom tool with arguments via JSON-RPC:',
+          },
+          deleteTool: {
+            title: 'Delete a tool',
+            description: 'Remove a custom tool from the system:',
+            replaceToolIdPrefix: 'Replace',
+            replaceToolIdSuffix: 'with the actual tool identifier.',
+          },
+        },
+        example: {
+          mainSh: {
+            title: 'Example: main.sh',
+            descriptionPrefix: 'Upload a working',
+            descriptionSuffix:
+              'implementation for the tool you created. The example below writes a simple shell script into the tool directory so it can be executed immediately.',
+          },
+          keyConcepts: {
+            title: 'Key concepts',
+            invokeToolHelperLabel: 'invoke_tool helper.',
+            invokeToolHelperDescription: 'Wraps the JSON-RPC call to execute any built-in tool.',
+            sessionIdLabel: 'Session ID.',
+            sessionIdDescription: 'Groups related tool invocations for context and logging.',
+            browserToolsLabel: 'Browser tools.',
+            browserToolsDescriptionPrefix: 'Use',
+            browserToolsDescriptionSuffix: '(action=execute_javascript) for web automation.',
+            appToolsLabel: 'App tools.',
+            appToolsDescriptionPrefix: 'Use',
+            appToolsDescriptionSuffix: 'apps with files.',
+          },
+        },
+      },
+      docs: {
+        tabs: {
+          overview: 'Overview',
+          browser: 'Browser API',
+          terminal: 'Terminal API',
+          app: 'App API',
+          desktop: 'Desktop API',
+          file: 'File API',
+          system: 'System API',
+          other: 'Other',
+        },
+        loadingTools: 'Loading tools...',
+        commonOutputSchemaPatterns: 'Common Output Schema Patterns',
+        toolCard: {
+          description: 'Description',
+          inputSchema: 'Input Schema',
+          outputSchema: 'Output Schema',
+        },
+        header: {
+          title: 'Built-In Tools',
+          description: 'Browse built-in tools and learn how to invoke them programmatically.',
+        },
+        overview: {
+          whatIsToolTitle: 'What is a tool?',
+          whatIsToolDescription:
+            'Tools are reusable actions that agents can invoke to interact with browsers, terminals, desktop apps, and system services. Built-in tools are first-party capabilities bundled with the desktop app.',
+          toolCategoriesTitle: 'Tool categories',
+          categories: {
+            browserLabel: 'Browser.',
+            browserDescription:
+              'Automate web browsers with navigation, clicking, typing, screenshots, and JavaScript execution.',
+            terminalLabel: 'Terminal.',
+            terminalDescription: 'Open terminal sessions, execute commands, and capture output.',
+            appLabel: 'App.',
+            appDescription:
+              'Control macOS applications via accessibility APIs, menus, and UI automation.',
+            desktopLabel: 'Desktop.',
+            desktopDescription:
+              'Low-level desktop control including cursor movement, clicking, and screen recording.',
+            mcpLabel: 'MCP.',
+            mcpDescription:
+              "Tools provided by connected MCP servers that extend the agent's capabilities.",
+          },
+          customToolsTitle: 'Custom tools',
+          customToolsDescription:
+            'You can create custom script-based tools that compose multiple built-in tools. For example, a custom tool could navigate to a website, extract data, then save it to a file-all by invoking the appropriate built-in tools via the execute API.',
+          customToolsPathPrefix: 'Custom tools live in',
+          customToolsPathSuffix: 'and are version-controlled with git.',
+          listAllToolsTitle: 'List all tools',
+          listAllToolsDescription: 'Fetch all available tools via the REST API:',
+          invokingToolsTitle: 'Invoking tools',
+          invokingToolsDescription:
+            'All tools (built-in, custom, and MCP) are invoked through the same JSON-RPC endpoint:',
+          invokingToolsHintPrefix: 'Replace',
+          invokingToolsHintSuffix:
+            'with the tool ID and provide the appropriate arguments for that tool.',
+        },
+        sections: {
+          browser: {
+            title: 'Browser APIs',
+            description:
+              'Automate web browsers with Playwright-powered tools for navigation, interaction, and capture. Click on a tool to see its schema and example.',
+          },
+          terminal: {
+            title: 'Terminal APIs',
+            description:
+              'Open terminal sessions, execute commands, and capture output with container isolation support. Click on a tool to see its schema and example.',
+          },
+          app: {
+            title: 'App APIs',
+            description:
+              'Control macOS applications via accessibility APIs, menu automation, and UI interaction. Click on a tool to see its schema and example.',
+          },
+          desktop: {
+            title: 'Desktop APIs',
+            description:
+              'Low-level desktop control including cursor movement, clicking, dragging, and screen recording. Click on a tool to see its schema and example.',
+          },
+          file: {
+            title: 'File APIs',
+            description:
+              'File operations including reading, writing, updating, and analyzing files. Click on a tool to see its schema and example.',
+          },
+          system: {
+            title: 'System APIs',
+            description:
+              'System-level tools for chat management, memory storage, file operations, agent building, and other internal services. Click on a tool to see its schema and example.',
+          },
+          other: {
+            title: 'Other APIs (Dev Only)',
+            description:
+              "Uncategorized tools that don't fall under any of the standard categories. This tab is only visible in development mode to help identify tools that need proper categorization.",
+          },
+        },
+        empty: {
+          browser: 'No browser tools available',
+          terminal: 'No terminal tools available',
+          app: 'No app tools available',
+          desktop: 'No desktop tools available',
+          file: 'No file tools available',
+          system: 'No system tools available',
+          other: 'No uncategorized tools - all tools are properly categorized!',
+        },
+      },
       loadingContainerProfiles: 'Loading container profiles…',
       toolOverview: 'Tool Overview',
       briefSummary: 'Brief tool summary...',
@@ -2720,6 +3830,73 @@ export const en = {
         avatarDocs: 'VRM Avatars & Scenes Documentation',
         voiceSection: 'Voice',
         removeEndpoint: 'Remove endpoint',
+        dialogTitles: {
+          tts: 'Text to Speech Settings',
+          stt: 'Speech Recognition Settings',
+          avatar: 'Avatar Settings',
+        },
+        toasts: {
+          saved: 'Voice settings saved',
+          saveFailed: 'Failed to save voice settings: {{message}}',
+        },
+        shared: {
+          customEndpointLabel: 'Custom Endpoint',
+          configureNewEndpoint: 'Configure New Endpoint',
+        },
+        preview: {
+          tts: {
+            defaultText: 'Hello! This is a test of the text to speech system.',
+            testVoice: 'Test Voice',
+            placeholder: 'Enter text to test...',
+            synthesizing: 'Synthesizing...',
+          },
+          stt: {
+            testMicrophone: 'Test Microphone',
+            transcribing: 'Transcribing...',
+            stopRecording: 'Stop Recording (5s max)',
+            recordAndTranscribe: 'Record & Transcribe',
+            transcription: 'Transcription:',
+            noSpeech: '(No speech detected)',
+            errorPrefix: 'Error: {{message}}',
+            transcriptionFailed: 'Error: Transcription failed',
+          },
+        },
+        tts: {
+          builtinLabel: 'Kokoro (Local)',
+          modelTitle: 'Text-to-Speech Model',
+          modelDescription: 'Kokoro is a fast, local TTS model that runs on your machine.',
+          voiceTitle: 'Voice',
+          selectEndpoint: 'Select TTS Endpoint',
+          addEndpoint: 'Add New TTS Endpoint',
+        },
+        stt: {
+          builtinLabel: 'Whisper (Local)',
+          modelTitle: 'Speech Recognition Model',
+          modelDescription:
+            'Whisper is a local speech recognition model. Larger models are more accurate but slower.',
+          selectEndpoint: 'Select STT Endpoint',
+          addEndpoint: 'Add New STT Endpoint',
+          modelHints: {
+            base: 'Fast, good for most use cases',
+            small: 'Better accuracy, moderate speed',
+            medium: 'High accuracy, slower',
+            largeV3: 'Best accuracy, requires more resources',
+          },
+        },
+        avatar: {
+          modelTitle: 'Avatar Model',
+          modelDescription: 'Select a VRM avatar for voice interactions.',
+          casualStyle: 'Casual style',
+          customPathTitle: 'Custom VRM Path',
+          customPathDescription: 'Enter a path to a custom VRM file (overrides selection above)',
+          customPathPlaceholder: '/path/to/custom-avatar.vrm',
+          findCustomAvatars: 'Find custom VRM avatars:',
+          previewTitle: 'Preview',
+          preset: {
+            female: 'Female',
+            male: 'Male',
+          },
+        },
       },
       geminiSetup: {
         title: 'Quick start with Gemini',
@@ -2733,6 +3910,121 @@ export const en = {
       browserProfileFailed: 'Failed to open browser profile.',
       browserProfileUnreachable:
         'Failed to open browser profile. Ensure the browser agent is reachable.',
+      debugger: {
+        title: 'Live Stream Debugger',
+        tabs: {
+          overview: 'Overview',
+          tools: 'Tools',
+          frames: 'Frames',
+          settings: 'Settings',
+        },
+        actions: {
+          copyToClipboard: 'Copy to clipboard',
+          copyEntireObject: 'Copy entire stream object',
+          copied: 'Copied!',
+          copyJson: 'Copy JSON',
+          downloadJsonTitle: 'Download stream as JSON file',
+          streamSettings: 'Stream settings',
+        },
+        overview: {
+          streamId: 'Stream ID',
+          sessionId: 'Session ID',
+          agentId: 'Agent ID',
+          appId: 'App ID',
+          appName: 'App Name',
+          windowId: 'Window ID',
+          windowName: 'Window Name',
+          status: 'Status',
+          createdAt: 'Created At',
+          updatedAt: 'Updated At',
+          totalFrames: 'Total Frames',
+          totalAnnotations: 'Total Annotations',
+        },
+        tools: {
+          unknownAction: 'unknown',
+          actionFallback: 'Action',
+          empty: 'No tool annotations available',
+          runCount: '{{count}} run',
+          runCount_other: '{{count}} runs',
+          recentActions: 'Recent Actions ({{shown}} of {{total}})',
+        },
+        frames: {
+          empty: 'No frames available',
+          currentUrl: 'Current URL',
+          frameAlt: 'Frame {{index}}',
+          noPreview: 'No preview',
+          totalCount: '{{count}} frame total',
+          totalCount_other: '{{count}} frames total',
+        },
+        settings: {
+          unavailable: 'No stream-specific settings are available for this resource yet.',
+          manageCredentialsTitle: 'Manage credentials',
+          manageCredentialsDescription:
+            'Open the shared browser profile used for this session to sign in directly. This uses the same profile instance shown on the Browser page (no forking), so any saved cookies or logins persist.',
+          opening: 'Opening…',
+          openBrowser: 'Open browser',
+          profileIdLabel: 'Profile ID:',
+          missingProfileId: 'This session did not capture a browser profile ID.',
+          reuseCookiesHint:
+            'When you log in here, authorization cookies will be re-used in subsequent sessions.',
+        },
+      },
+    },
+    toolPreviews: {
+      browser: {
+        navigateToUrl: 'Navigate to URL',
+        pageTitleLabel: 'Page title: {{title}}',
+        pageLoaded: 'Page loaded',
+        navigationFailed: 'Navigation failed',
+        titleLabel: 'Title:',
+        browserLabel: 'Browser:',
+        pageScreenshotAlt: 'Page screenshot',
+        clickElement: 'Click element',
+        coordinatesLabel: 'Coordinates:',
+        selectorLabel: 'Selector:',
+        typeText: 'Type text',
+        targetLabel: 'Target:',
+        scrollPage: 'Scroll page',
+        directionLabel: 'Direction:',
+        amountLabel: 'Amount:',
+        executeJavaScript: 'Execute JavaScript',
+        noOutput: 'No output',
+        browserSnapshot: 'Browser snapshot',
+        urlLabel: 'URL:',
+        downloadFile: 'Download file',
+        fileLabel: 'File:',
+        pathLabel: 'Path:',
+        streamIdLabel: 'Stream ID:',
+        downloadComplete: 'Download complete',
+        downloadFailed: 'Download failed',
+        downloadProgress: 'Download in progress',
+        progressLabel: 'Progress:',
+        savedToLabel: 'Saved to:',
+        sizeLabel: 'Size:',
+      },
+      app: {
+        viewAppWithName: 'View App: {{name}}',
+        viewApp: 'View App',
+        appIdLabel: 'App ID:',
+        windowLabel: 'Window:',
+        coordinatesLabel: 'Coordinates:',
+        clickInWithName: 'Click in {{name}}',
+        appClick: 'App Click',
+        typeInWithName: 'Type in {{name}}',
+        appType: 'App Type',
+        scrollInWithName: 'Scroll in {{name}}',
+        appScroll: 'App Scroll',
+        directionLabel: 'Direction:',
+        amountLabel: 'Amount:',
+        openApplication: 'Open Application',
+        appNameLabel: 'App name',
+        bundleIdLabel: 'Bundle ID',
+        waitForLaunchLabel: 'Wait for launch',
+        bringToFrontLabel: 'Bring app to front',
+        booleanYes: 'Yes',
+        booleanNo: 'No',
+        appStream: 'App Stream',
+      },
     },
     toolStatus: {
       // Common status

@@ -1,6 +1,7 @@
 import { Dialog } from '@/components/Dialog';
 import { DocsExamples } from '@/components/docs/DocsExamples';
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -30,15 +31,15 @@ type DocTabId =
   | 'system'
   | 'other';
 
-const DOC_TABS: Array<{ id: DocTabId; label: string; devOnly?: boolean }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'browser', label: 'Browser API' },
-  { id: 'terminal', label: 'Terminal API' },
-  { id: 'app', label: 'App API' },
-  { id: 'desktop', label: 'Desktop API' },
-  { id: 'file', label: 'File API' },
-  { id: 'system', label: 'System API' },
-  { id: 'other', label: 'Other', devOnly: true },
+const DOC_TABS: Array<{ id: DocTabId; devOnly?: boolean }> = [
+  { id: 'overview' },
+  { id: 'browser' },
+  { id: 'terminal' },
+  { id: 'app' },
+  { id: 'desktop' },
+  { id: 'file' },
+  { id: 'system' },
+  { id: 'other', devOnly: true },
 ];
 
 // Provider categories for categorizing tools
@@ -187,6 +188,7 @@ function formatSchema(schema: any): string {
 
 // Tool card component with expandable details
 function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
+  const { t } = useTypedTranslation();
   const [expanded, setExpanded] = useState(false);
 
   // Get schema from generated map if tool doesn't have one
@@ -227,7 +229,7 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           {(tool.description || tool.shortDescription) && (
             <div className="pt-3">
               <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-1">
-                Description
+                {t('toolManagement.docs.toolCard.description')}
               </h4>
               <p className="text-sm text-slate-400">{tool.description || tool.shortDescription}</p>
             </div>
@@ -237,7 +239,7 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           {effectiveInputSchema && Object.keys(effectiveInputSchema).length > 0 && (
             <div>
               <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
-                Input Schema
+                {t('toolManagement.docs.toolCard.inputSchema')}
               </h4>
               <div className="rounded-lg bg-slate-950/60 p-3 overflow-x-auto">
                 <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
@@ -251,7 +253,7 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
           {effectiveOutputSchema && Object.keys(effectiveOutputSchema).length > 0 && (
             <div>
               <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wide mb-2">
-                Output Schema
+                {t('toolManagement.docs.toolCard.outputSchema')}
               </h4>
               <div className="rounded-lg bg-slate-950/60 p-3 overflow-x-auto">
                 <pre className="text-xs text-slate-300 font-mono whitespace-pre-wrap">
@@ -286,13 +288,16 @@ interface OutputPattern {
 }
 
 function OutputSchemaPatterns({ patterns }: { patterns: OutputPattern }) {
+  const { t } = useTypedTranslation();
   if (!patterns?.examples || patterns.examples.length === 0) {
     return null;
   }
 
   return (
     <div className="mt-6 pt-4 border-t border-slate-700/40">
-      <h4 className="text-sm font-semibold text-sky-200 mb-3">Common Output Schema Patterns</h4>
+      <h4 className="text-sm font-semibold text-sky-200 mb-3">
+        {t('toolManagement.docs.commonOutputSchemaPatterns')}
+      </h4>
       {patterns.description && (
         <p className="text-xs text-slate-400 mb-4">{patterns.description.trim()}</p>
       )}
@@ -322,6 +327,7 @@ export function ToolDocumentationDialog({
   onClose,
   sectionId,
 }: ToolDocumentationDialogProps) {
+  const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<DocTabId>('overview');
   const [tools, setTools] = useState<ToolListItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -418,6 +424,32 @@ export function ToolDocumentationDialog({
     return { browser, terminal, app, desktop, file, system, other };
   }, [tools]);
 
+  const getTabLabel = useCallback(
+    (tabId: DocTabId): string => {
+      switch (tabId) {
+        case 'overview':
+          return t('toolManagement.docs.tabs.overview');
+        case 'browser':
+          return t('toolManagement.docs.tabs.browser');
+        case 'terminal':
+          return t('toolManagement.docs.tabs.terminal');
+        case 'app':
+          return t('toolManagement.docs.tabs.app');
+        case 'desktop':
+          return t('toolManagement.docs.tabs.desktop');
+        case 'file':
+          return t('toolManagement.docs.tabs.file');
+        case 'system':
+          return t('toolManagement.docs.tabs.system');
+        case 'other':
+          return t('toolManagement.docs.tabs.other');
+        default:
+          return tabId;
+      }
+    },
+    [t]
+  );
+
   // Update tab counts (filter out dev-only tabs in production)
   const isDevMode = import.meta.env.DEV;
   const tabsWithCounts = useMemo(() => {
@@ -431,10 +463,10 @@ export function ToolDocumentationDialog({
         else if (tab.id === 'file') count = categorizedTools.file.length;
         else if (tab.id === 'system') count = categorizedTools.system.length;
         else if (tab.id === 'other') count = categorizedTools.other.length;
-        return { ...tab, count };
+        return { ...tab, count, label: getTabLabel(tab.id) };
       })
       .filter(tab => tab.id !== 'other' || tab.count > 0);
-  }, [categorizedTools, isDevMode]);
+  }, [categorizedTools, getTabLabel, isDevMode]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -479,7 +511,7 @@ export function ToolDocumentationDialog({
         <div className="flex items-center justify-center py-8">
           <div className="flex items-center gap-3 text-slate-500">
             <div className="w-5 h-5 border-2 border-slate-700 border-t-sky-400 rounded-full animate-spin" />
-            <span className="text-sm">Loading tools...</span>
+            <span className="text-sm">{t('toolManagement.docs.loadingTools')}</span>
           </div>
         </div>
       );
@@ -512,9 +544,11 @@ export function ToolDocumentationDialog({
           <div className="flex items-center gap-3">
             <Sparkles className="h-5 w-5 text-cyan-300" />
             <div>
-              <h2 className="text-xl font-semibold text-white">Built-In Tools</h2>
+              <h2 className="text-xl font-semibold text-white">
+                {t('toolManagement.docs.header.title')}
+              </h2>
               <p className="text-xs text-slate-400">
-                Browse built-in tools and learn how to invoke them programmatically.
+                {t('toolManagement.docs.header.description')}
               </p>
             </div>
           </div>
@@ -561,54 +595,64 @@ export function ToolDocumentationDialog({
         {activeTab === 'overview' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">What is a tool?</h3>
-              <p>
-                Tools are reusable actions that agents can invoke to interact with browsers,
-                terminals, desktop apps, and system services. Built-in tools are first-party
-                capabilities bundled with the desktop app.
-              </p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.overview.whatIsToolTitle')}
+              </h3>
+              <p>{t('toolManagement.docs.overview.whatIsToolDescription')}</p>
             </section>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Tool categories</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.overview.toolCategoriesTitle')}
+              </h3>
               <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                 <li>
-                  <span className="font-semibold text-white">Browser.</span> Automate web browsers
-                  with navigation, clicking, typing, screenshots, and JavaScript execution.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.docs.overview.categories.browserLabel')}
+                  </span>{' '}
+                  {t('toolManagement.docs.overview.categories.browserDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Terminal.</span> Open terminal
-                  sessions, execute commands, and capture output.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.docs.overview.categories.terminalLabel')}
+                  </span>{' '}
+                  {t('toolManagement.docs.overview.categories.terminalDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">App.</span> Control macOS applications
-                  via accessibility APIs, menus, and UI automation.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.docs.overview.categories.appLabel')}
+                  </span>{' '}
+                  {t('toolManagement.docs.overview.categories.appDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">Desktop.</span> Low-level desktop
-                  control including cursor movement, clicking, and screen recording.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.docs.overview.categories.desktopLabel')}
+                  </span>{' '}
+                  {t('toolManagement.docs.overview.categories.desktopDescription')}
                 </li>
                 <li>
-                  <span className="font-semibold text-white">MCP.</span> Tools provided by connected
-                  MCP servers that extend the agent's capabilities.
+                  <span className="font-semibold text-white">
+                    {t('toolManagement.docs.overview.categories.mcpLabel')}
+                  </span>{' '}
+                  {t('toolManagement.docs.overview.categories.mcpDescription')}
                 </li>
               </ul>
             </section>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Custom tools</h3>
-              <p>
-                You can create custom script-based tools that compose multiple built-in tools. For
-                example, a custom tool could navigate to a website, extract data, then save it to a
-                file—all by invoking the appropriate built-in tools via the execute API.
-              </p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.overview.customToolsTitle')}
+              </h3>
+              <p>{t('toolManagement.docs.overview.customToolsDescription')}</p>
               <p className="mt-2 text-xs text-slate-400">
-                Custom tools live in{' '}
+                {t('toolManagement.docs.overview.customToolsPathPrefix')}{' '}
                 <code className="font-mono text-sky-200">~/.aglit-ai/tools/&lt;tool-id&gt;/</code>{' '}
-                and are version-controlled with git.
+                {t('toolManagement.docs.overview.customToolsPathSuffix')}
               </p>
             </section>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">List all tools</h3>
-              <p className="mb-2">Fetch all available tools via the REST API:</p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.overview.listAllToolsTitle')}
+              </h3>
+              <p className="mb-2">{t('toolManagement.docs.overview.listAllToolsDescription')}</p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
                 operationIds={toolOperationIds.list}
@@ -616,11 +660,10 @@ export function ToolDocumentationDialog({
               />
             </section>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Invoking tools</h3>
-              <p className="mb-2">
-                All tools (built-in, custom, and MCP) are invoked through the same JSON-RPC
-                endpoint:
-              </p>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.overview.invokingToolsTitle')}
+              </h3>
+              <p className="mb-2">{t('toolManagement.docs.overview.invokingToolsDescription')}</p>
               <DocsExamples
                 baseUrl={toolApiBaseUrl}
                 operationIds={toolOperationIds.invoke}
@@ -628,8 +671,9 @@ export function ToolDocumentationDialog({
                 exampleGroup="tools"
               />
               <p className="mt-2 text-xs text-slate-400">
-                Replace <code className="text-sky-200">TOOL_NAME</code> with the tool ID and provide
-                the appropriate arguments for that tool.
+                {t('toolManagement.docs.overview.invokingToolsHintPrefix')}{' '}
+                <code className="text-sky-200">TOOL_NAME</code>{' '}
+                {t('toolManagement.docs.overview.invokingToolsHintSuffix')}
               </p>
             </section>
           </>
@@ -638,12 +682,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'browser' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Browser APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.browser.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Automate web browsers with Playwright-powered tools for navigation, interaction, and
-                capture. Click on a tool to see its schema and example.
+                {t('toolManagement.docs.sections.browser.description')}
               </p>
-              {renderToolList(categorizedTools.browser, 'No browser tools available')}
+              {renderToolList(categorizedTools.browser, t('toolManagement.docs.empty.browser'))}
               <OutputSchemaPatterns patterns={BROWSER_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
@@ -652,12 +697,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'terminal' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Terminal APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.terminal.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Open terminal sessions, execute commands, and capture output with container
-                isolation support. Click on a tool to see its schema and example.
+                {t('toolManagement.docs.sections.terminal.description')}
               </p>
-              {renderToolList(categorizedTools.terminal, 'No terminal tools available')}
+              {renderToolList(categorizedTools.terminal, t('toolManagement.docs.empty.terminal'))}
               <OutputSchemaPatterns patterns={TERMINAL_TOOL_OUTPUT_PATTERNS} />
               <OutputSchemaPatterns patterns={SHELL_TOOL_OUTPUT_PATTERNS} />
             </section>
@@ -667,12 +713,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'app' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">App APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.app.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Control macOS applications via accessibility APIs, menu automation, and UI
-                interaction. Click on a tool to see its schema and example.
+                {t('toolManagement.docs.sections.app.description')}
               </p>
-              {renderToolList(categorizedTools.app, 'No app tools available')}
+              {renderToolList(categorizedTools.app, t('toolManagement.docs.empty.app'))}
               <OutputSchemaPatterns patterns={APP_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
@@ -681,12 +728,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'desktop' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Desktop APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.desktop.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Low-level desktop control including cursor movement, clicking, dragging, and screen
-                recording. Click on a tool to see its schema and example.
+                {t('toolManagement.docs.sections.desktop.description')}
               </p>
-              {renderToolList(categorizedTools.desktop, 'No desktop tools available')}
+              {renderToolList(categorizedTools.desktop, t('toolManagement.docs.empty.desktop'))}
               <OutputSchemaPatterns patterns={DESKTOP_APP_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
@@ -695,12 +743,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'file' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">File APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.file.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                File operations including reading, writing, updating, and analyzing files. Click on
-                a tool to see its schema and example.
+                {t('toolManagement.docs.sections.file.description')}
               </p>
-              {renderToolList(categorizedTools.file, 'No file tools available')}
+              {renderToolList(categorizedTools.file, t('toolManagement.docs.empty.file'))}
               <OutputSchemaPatterns patterns={FILE_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
@@ -709,13 +758,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'system' && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">System APIs</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.system.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                System-level tools for chat management, memory storage, file operations, agent
-                building, and other internal services. Click on a tool to see its schema and
-                example.
+                {t('toolManagement.docs.sections.system.description')}
               </p>
-              {renderToolList(categorizedTools.system, 'No system tools available')}
+              {renderToolList(categorizedTools.system, t('toolManagement.docs.empty.system'))}
               <OutputSchemaPatterns patterns={SYSTEM_TOOL_OUTPUT_PATTERNS} />
             </section>
           </>
@@ -724,16 +773,13 @@ export function ToolDocumentationDialog({
         {activeTab === 'other' && isDevMode && (
           <>
             <section>
-              <h3 className="text-base font-semibold text-sky-200 mb-2">Other APIs (Dev Only)</h3>
+              <h3 className="text-base font-semibold text-sky-200 mb-2">
+                {t('toolManagement.docs.sections.other.title')}
+              </h3>
               <p className="mb-4 text-slate-400">
-                Uncategorized tools that don't fall under any of the standard categories. This tab
-                is only visible in development mode to help identify tools that need proper
-                categorization.
+                {t('toolManagement.docs.sections.other.description')}
               </p>
-              {renderToolList(
-                categorizedTools.other,
-                'No uncategorized tools - all tools are properly categorized!'
-              )}
+              {renderToolList(categorizedTools.other, t('toolManagement.docs.empty.other'))}
             </section>
           </>
         )}

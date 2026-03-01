@@ -65,9 +65,10 @@ interface TTSPreviewProps {
 }
 
 function TTSPreview({ voice }: TTSPreviewProps) {
+  const { t } = useTypedTranslation();
   const [isLoading, setIsLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [testText, setTestText] = useState('Hello! This is a test of the text to speech system.');
+  const [testText, setTestText] = useState(t('dialogs.voiceSetup.preview.tts.defaultText'));
   const audioContextRef = useRef<AudioContext | null>(null);
   const sourceRef = useRef<AudioBufferSourceNode | null>(null);
 
@@ -138,13 +139,15 @@ function TTSPreview({ voice }: TTSPreviewProps) {
 
   return (
     <div className="space-y-3 p-3 bg-slate-800/50 rounded-lg border border-slate-700">
-      <h4 className="text-xs font-medium text-slate-400 uppercase tracking-wide">Test Voice</h4>
+      <h4 className="text-xs font-medium text-slate-400 uppercase tracking-wide">
+        {t('dialogs.voiceSetup.preview.tts.testVoice')}
+      </h4>
       <textarea
         value={testText}
         onChange={e => setTestText(e.target.value)}
         className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 resize-none"
         rows={2}
-        placeholder="Enter text to test..."
+        placeholder={t('dialogs.voiceSetup.preview.tts.placeholder')}
       />
       <button
         onClick={handleTest}
@@ -166,7 +169,11 @@ function TTSPreview({ voice }: TTSPreviewProps) {
         ) : (
           <Play size={16} />
         )}
-        {isLoading ? 'Synthesizing...' : isPlaying ? 'Stop' : 'Test Voice'}
+        {isLoading
+          ? t('dialogs.voiceSetup.preview.tts.synthesizing')
+          : isPlaying
+            ? t('common.action.stop')
+            : t('dialogs.voiceSetup.preview.tts.testVoice')}
       </button>
     </div>
   );
@@ -174,6 +181,7 @@ function TTSPreview({ voice }: TTSPreviewProps) {
 
 // STT Preview Component
 function STTPreview() {
+  const { t } = useTypedTranslation();
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [transcribedText, setTranscribedText] = useState<string | null>(null);
@@ -221,13 +229,15 @@ function STTPreview() {
 
           const data = await response.json();
           if (data.success) {
-            setTranscribedText(data.text || '(No speech detected)');
+            setTranscribedText(data.text || t('dialogs.voiceSetup.preview.stt.noSpeech'));
           } else {
-            setTranscribedText(`Error: ${data.error}`);
+            setTranscribedText(
+              t('dialogs.voiceSetup.preview.stt.errorPrefix', { message: String(data.error) })
+            );
           }
         } catch (error) {
           console.error('STT preview failed:', error);
-          setTranscribedText('Error: Transcription failed');
+          setTranscribedText(t('dialogs.voiceSetup.preview.stt.transcriptionFailed'));
         } finally {
           setIsTranscribing(false);
         }
@@ -259,7 +269,7 @@ function STTPreview() {
   return (
     <div className="space-y-3 p-3 bg-slate-800/50 rounded-lg border border-slate-700">
       <h4 className="text-xs font-medium text-slate-400 uppercase tracking-wide">
-        Test Microphone
+        {t('dialogs.voiceSetup.preview.stt.testMicrophone')}
       </h4>
       <button
         onClick={isRecording ? stopRecording : startRecording}
@@ -276,26 +286,22 @@ function STTPreview() {
       >
         {isTranscribing ? <Loader2 size={16} className="animate-spin" /> : <Mic size={16} />}
         {isTranscribing
-          ? 'Transcribing...'
+          ? t('dialogs.voiceSetup.preview.stt.transcribing')
           : isRecording
-            ? 'Stop Recording (5s max)'
-            : 'Record & Transcribe'}
+            ? t('dialogs.voiceSetup.preview.stt.stopRecording')
+            : t('dialogs.voiceSetup.preview.stt.recordAndTranscribe')}
       </button>
       {transcribedText && (
         <div className="p-2 bg-slate-900 rounded border border-slate-600">
-          <p className="text-xs text-slate-400 mb-1">Transcription:</p>
+          <p className="text-xs text-slate-400 mb-1">
+            {t('dialogs.voiceSetup.preview.stt.transcription')}
+          </p>
           <p className="text-sm text-white">{transcribedText}</p>
         </div>
       )}
     </div>
   );
 }
-
-const DIALOG_TITLES: Record<DialogMode, string> = {
-  tts: 'Text to Speech Settings',
-  stt: 'Speech Recognition Settings',
-  avatar: 'Avatar Settings',
-};
 
 export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProviderSetupDialogProps) {
   const { t } = useTypedTranslation();
@@ -546,10 +552,13 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
       // TODO: Call API to save settings
       // await typedApi.put('/system/user-settings', { providerSettings: settings });
 
-      addToast('Voice settings saved', 'success');
+      addToast(t('dialogs.voiceSetup.toasts.saved'), 'success');
       onClose();
     } catch (error: any) {
-      addToast(`Failed to save voice settings: ${error.message}`, 'error');
+      addToast(
+        t('dialogs.voiceSetup.toasts.saveFailed', { message: String(error?.message || '') }),
+        'error'
+      );
     } finally {
       setIsSaving(false);
     }
@@ -577,9 +586,18 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
   const voices = currentTTSModel?.voices ?? [];
 
   const sttModels = STT_MODELS['whisper'] ?? [];
+  const dialogTitle = useMemo(
+    () =>
+      mode === 'tts'
+        ? t('dialogs.voiceSetup.dialogTitles.tts')
+        : mode === 'stt'
+          ? t('dialogs.voiceSetup.dialogTitles.stt')
+          : t('dialogs.voiceSetup.dialogTitles.avatar'),
+    [mode, t]
+  );
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title={DIALOG_TITLES[mode]} className="max-w-2xl">
+    <Dialog isOpen={isOpen} onClose={onClose} title={dialogTitle} className="max-w-2xl">
       <div className="flex flex-col gap-6">
         {/* Content based on mode */}
         <div className="min-h-[200px]">
@@ -649,16 +667,16 @@ export function VoiceProviderSetupDialog({ isOpen, onClose, mode }: VoiceProvide
               onClick={onClose}
               className="px-4 py-2 text-sm text-slate-400 hover:text-white transition-colors"
             >
-              Cancel
+              {t('common.action.cancel')}
             </button>
             <GradientButton onClick={handleSave} disabled={isSaving}>
               {isSaving ? (
                 <>
                   <Loader2 className="animate-spin mr-2" size={16} />
-                  Saving...
+                  {t('common.status.saving')}
                 </>
               ) : (
-                'Save'
+                t('common.action.save')
               )}
             </GradientButton>
           </div>
@@ -782,16 +800,18 @@ function TTSSettings({
       <ModeToggle
         mode={mode}
         onModeChange={onModeChange}
-        builtinLabel="Kokoro (Local)"
-        customLabel="Custom Endpoint"
+        builtinLabel={t('dialogs.voiceSetup.tts.builtinLabel')}
+        customLabel={t('dialogs.voiceSetup.shared.customEndpointLabel')}
       />
 
       {mode === 'builtin' ? (
         <>
           <div>
-            <h3 className="text-sm font-medium text-slate-300 mb-3">Text-to-Speech Model</h3>
+            <h3 className="text-sm font-medium text-slate-300 mb-3">
+              {t('dialogs.voiceSetup.tts.modelTitle')}
+            </h3>
             <p className="text-xs text-slate-500 mb-4">
-              Kokoro is a fast, local TTS model that runs on your machine.
+              {t('dialogs.voiceSetup.tts.modelDescription')}
             </p>
             <div className="grid grid-cols-2 gap-3">
               {models.map(model => (
@@ -818,7 +838,9 @@ function TTSSettings({
 
           {voices.length > 0 && (
             <div>
-              <h3 className="text-sm font-medium text-slate-300 mb-3">Voice</h3>
+              <h3 className="text-sm font-medium text-slate-300 mb-3">
+                {t('dialogs.voiceSetup.tts.voiceTitle')}
+              </h3>
               <div className="grid grid-cols-3 gap-2">
                 {voices.map(voice => (
                   <button
@@ -848,7 +870,9 @@ function TTSSettings({
           {/* Registered Endpoints List */}
           {registeredEndpoints.length > 0 && !isAddingEndpoint && (
             <div>
-              <h3 className="text-sm font-medium text-slate-300 mb-3">Select TTS Endpoint</h3>
+              <h3 className="text-sm font-medium text-slate-300 mb-3">
+                {t('dialogs.voiceSetup.tts.selectEndpoint')}
+              </h3>
               <div className="space-y-2">
                 {registeredEndpoints.map(endpoint => (
                   <div
@@ -898,18 +922,20 @@ function TTSSettings({
               className="w-full flex items-center justify-center gap-2 p-3 border border-dashed border-slate-600 hover:border-purple-500 rounded-lg text-slate-400 hover:text-purple-400 transition-colors"
             >
               <Plus size={16} />
-              Add New TTS Endpoint
+              {t('dialogs.voiceSetup.tts.addEndpoint')}
             </button>
           ) : (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium text-slate-300">Configure New Endpoint</h3>
+                <h3 className="text-sm font-medium text-slate-300">
+                  {t('dialogs.voiceSetup.shared.configureNewEndpoint')}
+                </h3>
                 {registeredEndpoints.length > 0 && (
                   <button
                     onClick={() => onToggleAddEndpoint(false)}
                     className="text-xs text-slate-400 hover:text-white"
                   >
-                    Cancel
+                    {t('common.action.cancel')}
                   </button>
                 )}
               </div>
@@ -965,15 +991,17 @@ function STTSettings({
       <ModeToggle
         mode={mode}
         onModeChange={onModeChange}
-        builtinLabel="Whisper (Local)"
-        customLabel="Custom Endpoint"
+        builtinLabel={t('dialogs.voiceSetup.stt.builtinLabel')}
+        customLabel={t('dialogs.voiceSetup.shared.customEndpointLabel')}
       />
 
       {mode === 'builtin' ? (
         <div>
-          <h3 className="text-sm font-medium text-slate-300 mb-3">Speech Recognition Model</h3>
+          <h3 className="text-sm font-medium text-slate-300 mb-3">
+            {t('dialogs.voiceSetup.stt.modelTitle')}
+          </h3>
           <p className="text-xs text-slate-500 mb-4">
-            Whisper is a local speech recognition model. Larger models are more accurate but slower.
+            {t('dialogs.voiceSetup.stt.modelDescription')}
           </p>
           <div className="grid grid-cols-2 gap-3">
             {models.map(model => (
@@ -994,10 +1022,10 @@ function STTSettings({
                   {selectedModel === model.id && <Check size={16} className="text-blue-500" />}
                 </div>
                 <p className="text-xs text-slate-500 mt-1">
-                  {model.id === 'base' && 'Fast, good for most use cases'}
-                  {model.id === 'small' && 'Better accuracy, moderate speed'}
-                  {model.id === 'medium' && 'High accuracy, slower'}
-                  {model.id === 'large-v3' && 'Best accuracy, requires more resources'}
+                  {model.id === 'base' && t('dialogs.voiceSetup.stt.modelHints.base')}
+                  {model.id === 'small' && t('dialogs.voiceSetup.stt.modelHints.small')}
+                  {model.id === 'medium' && t('dialogs.voiceSetup.stt.modelHints.medium')}
+                  {model.id === 'large-v3' && t('dialogs.voiceSetup.stt.modelHints.largeV3')}
                 </p>
               </button>
             ))}
@@ -1011,7 +1039,9 @@ function STTSettings({
           {/* Registered Endpoints List */}
           {registeredEndpoints.length > 0 && !isAddingEndpoint && (
             <div>
-              <h3 className="text-sm font-medium text-slate-300 mb-3">Select STT Endpoint</h3>
+              <h3 className="text-sm font-medium text-slate-300 mb-3">
+                {t('dialogs.voiceSetup.stt.selectEndpoint')}
+              </h3>
               <div className="space-y-2">
                 {registeredEndpoints.map(endpoint => (
                   <div
@@ -1061,18 +1091,20 @@ function STTSettings({
               className="w-full flex items-center justify-center gap-2 p-3 border border-dashed border-slate-600 hover:border-purple-500 rounded-lg text-slate-400 hover:text-purple-400 transition-colors"
             >
               <Plus size={16} />
-              Add New STT Endpoint
+              {t('dialogs.voiceSetup.stt.addEndpoint')}
             </button>
           ) : (
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-medium text-slate-300">Configure New Endpoint</h3>
+                <h3 className="text-sm font-medium text-slate-300">
+                  {t('dialogs.voiceSetup.shared.configureNewEndpoint')}
+                </h3>
                 {registeredEndpoints.length > 0 && (
                   <button
                     onClick={() => onToggleAddEndpoint(false)}
                     className="text-xs text-slate-400 hover:text-white"
                   >
-                    Cancel
+                    {t('common.action.cancel')}
                   </button>
                 )}
               </div>
@@ -1349,10 +1381,11 @@ function AvatarSettings({
   customPath,
   onCustomPathChange,
 }: AvatarSettingsProps) {
+  const { t } = useTypedTranslation();
   // Display names for a cleaner UI
   const getDisplayName = (id: string) => {
-    if (id === 'avatar-sample-a') return 'Female';
-    if (id === 'avatar-sample-c') return 'Male';
+    if (id === 'avatar-sample-a') return t('dialogs.voiceSetup.avatar.preset.female');
+    if (id === 'avatar-sample-c') return t('dialogs.voiceSetup.avatar.preset.male');
     return id;
   };
 
@@ -1365,8 +1398,12 @@ function AvatarSettings({
       {/* Left side - Selection */}
       <div className="flex-1 space-y-4">
         <div>
-          <h3 className="text-sm font-medium text-slate-300 mb-2">Avatar Model</h3>
-          <p className="text-xs text-slate-500 mb-4">Select a VRM avatar for voice interactions.</p>
+          <h3 className="text-sm font-medium text-slate-300 mb-2">
+            {t('dialogs.voiceSetup.avatar.modelTitle')}
+          </h3>
+          <p className="text-xs text-slate-500 mb-4">
+            {t('dialogs.voiceSetup.avatar.modelDescription')}
+          </p>
           <div className="space-y-2">
             {models.map(model => (
               <button
@@ -1391,7 +1428,9 @@ function AvatarSettings({
                     </div>
                     <div>
                       <span className="font-medium text-white">{getDisplayName(model.id)}</span>
-                      <p className="text-xs text-slate-500">Casual style</p>
+                      <p className="text-xs text-slate-500">
+                        {t('dialogs.voiceSetup.avatar.casualStyle')}
+                      </p>
                     </div>
                   </div>
                   {selectedModel === model.id && !customPath.trim() && (
@@ -1405,22 +1444,26 @@ function AvatarSettings({
 
         {/* Custom VRM Path */}
         <div className="space-y-2">
-          <h3 className="text-sm font-medium text-slate-300">Custom VRM Path</h3>
+          <h3 className="text-sm font-medium text-slate-300">
+            {t('dialogs.voiceSetup.avatar.customPathTitle')}
+          </h3>
           <p className="text-xs text-slate-500">
-            Enter a path to a custom VRM file (overrides selection above)
+            {t('dialogs.voiceSetup.avatar.customPathDescription')}
           </p>
           <input
             type="text"
             value={customPath}
             onChange={e => onCustomPathChange(e.target.value)}
-            placeholder="/path/to/custom-avatar.vrm"
+            placeholder={t('dialogs.voiceSetup.avatar.customPathPlaceholder')}
             className="w-full px-3 py-2 text-sm bg-slate-900 border border-slate-600 rounded-lg text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
           />
         </div>
 
         {/* Custom Avatars Info */}
         <div className="rounded-xl border border-slate-700 bg-slate-800/30 p-3">
-          <p className="text-xs text-slate-400 mb-2">Find custom VRM avatars:</p>
+          <p className="text-xs text-slate-400 mb-2">
+            {t('dialogs.voiceSetup.avatar.findCustomAvatars')}
+          </p>
           <div className="flex flex-wrap gap-1.5">
             <a
               href="https://hub.vroid.com/"
@@ -1446,7 +1489,9 @@ function AvatarSettings({
 
       {/* Right side - Preview */}
       <div className="w-48 flex flex-col">
-        <h3 className="text-sm font-medium text-slate-300 mb-2">Preview</h3>
+        <h3 className="text-sm font-medium text-slate-300 mb-2">
+          {t('dialogs.voiceSetup.avatar.previewTitle')}
+        </h3>
         <div className="flex-1 min-h-[200px]">
           <VRMAvatarPreview modelPath={previewPath} />
         </div>

@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useState } from 'react';
 
 import {
@@ -29,34 +31,41 @@ interface BrowserNavigatePreviewProps {
 
 /** Request preview for p1_browser (action=navigate) */
 export const BrowserNavigatePreview = memo(
-  ({ url, reason, title, screenshotUrl }: BrowserNavigatePreviewProps) => (
-    <ScreenshotPreview
-      title="Navigate to URL"
-      icon={<Globe size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
-        <div className="flex items-center gap-2">
-          <ExternalLink size={14} className="text-blue-400 shrink-0" />
-          <a
-            href={url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sm font-mono text-blue-200 hover:text-blue-100 underline break-all"
-            onClick={event => {
-              if (openExternalUrl(url)) {
-                event.preventDefault();
-              }
-            }}
-          >
-            {url}
-          </a>
+  ({ url, reason, title, screenshotUrl }: BrowserNavigatePreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.browser.navigateToUrl')}
+        icon={<Globe size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <ExternalLink size={14} className="text-blue-400 shrink-0" />
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sm font-mono text-blue-200 hover:text-blue-100 underline break-all"
+              onClick={event => {
+                if (openExternalUrl(url)) {
+                  event.preventDefault();
+                }
+              }}
+            >
+              {url}
+            </a>
+          </div>
+          {title && (
+            <div className="mt-2 text-xs text-slate-400">
+              {t('toolPreviews.browser.pageTitleLabel', { title })}
+            </div>
+          )}
         </div>
-        {title && <div className="mt-2 text-xs text-slate-400">Page title: {title}</div>}
-      </div>
-    </ScreenshotPreview>
-  )
+      </ScreenshotPreview>
+    );
+  }
 );
 BrowserNavigatePreview.displayName = 'BrowserNavigatePreview';
 
@@ -77,6 +86,7 @@ export const BrowserNavigateResponsePreview = memo(
     windowId,
     success = true,
   }: BrowserNavigateResponsePreviewProps) => {
+    const { t } = useTypedTranslation();
     const [imageError, setImageError] = useState(false);
 
     return (
@@ -85,7 +95,11 @@ export const BrowserNavigateResponsePreview = memo(
           className={`flex items-center gap-2 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
         >
           {success ? <CheckCircle size={16} /> : <XCircle size={16} />}
-          <span className="font-medium">{success ? 'Page Loaded' : 'Navigation Failed'}</span>
+          <span className="font-medium">
+            {success
+              ? t('toolPreviews.browser.pageLoaded')
+              : t('toolPreviews.browser.navigationFailed')}
+          </span>
         </div>
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 px-4 py-3 space-y-2">
           <div className="flex items-start gap-2 text-sm">
@@ -106,13 +120,13 @@ export const BrowserNavigateResponsePreview = memo(
           </div>
           {title && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Title:</span>
+              <span className="text-slate-500">{t('toolPreviews.browser.titleLabel')}</span>
               <span className="text-slate-300 truncate">{title}</span>
             </div>
           )}
           {windowId && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Browser:</span>
+              <span className="text-slate-500">{t('toolPreviews.browser.browserLabel')}</span>
               <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
                 {windowId}
               </code>
@@ -123,7 +137,7 @@ export const BrowserNavigateResponsePreview = memo(
           <div className="rounded-lg border border-slate-700/60 overflow-hidden">
             <SecureImage
               src={screenshotUrl}
-              alt={title || 'Page screenshot'}
+              alt={title || t('toolPreviews.browser.pageScreenshotAlt')}
               className="w-full h-auto max-h-[300px] object-contain bg-slate-900"
               onError={() => setImageError(true)}
             />
@@ -144,33 +158,36 @@ interface BrowserClickPreviewProps {
 }
 
 export const BrowserClickPreview = memo(
-  ({ reason, x, y, selector, screenshotUrl }: BrowserClickPreviewProps) => (
-    <ScreenshotPreview
-      title="Click Element"
-      icon={<MousePointer size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {x !== undefined && y !== undefined && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Coordinates:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
-              ({x}, {y})
-            </code>
-          </div>
-        )}
-        {selector && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Selector:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs truncate max-w-[300px]">
-              {selector}
-            </code>
-          </div>
-        )}
-      </div>
-    </ScreenshotPreview>
-  )
+  ({ reason, x, y, selector, screenshotUrl }: BrowserClickPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.browser.clickElement')}
+        icon={<MousePointer size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {x !== undefined && y !== undefined && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.browser.coordinatesLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
+                ({x}, {y})
+              </code>
+            </div>
+          )}
+          {selector && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.browser.selectorLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs truncate max-w-[300px]">
+                {selector}
+              </code>
+            </div>
+          )}
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 BrowserClickPreview.displayName = 'BrowserClickPreview';
 
@@ -182,28 +199,31 @@ interface BrowserTypePreviewProps {
 }
 
 export const BrowserTypePreview = memo(
-  ({ text, reason, selector, screenshotUrl }: BrowserTypePreviewProps) => (
-    <ScreenshotPreview
-      title="Type Text"
-      icon={<Type size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {selector && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Target:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs truncate max-w-[300px]">
-              {selector}
-            </code>
+  ({ text, reason, selector, screenshotUrl }: BrowserTypePreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.browser.typeText')}
+        icon={<Type size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {selector && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.browser.targetLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs truncate max-w-[300px]">
+                {selector}
+              </code>
+            </div>
+          )}
+          <div className="rounded bg-purple-500/20 border border-purple-500/40 px-3 py-2">
+            <span className="text-sm text-purple-200 font-mono">{text}</span>
           </div>
-        )}
-        <div className="rounded bg-purple-500/20 border border-purple-500/40 px-3 py-2">
-          <span className="text-sm text-purple-200 font-mono">{text}</span>
         </div>
-      </div>
-    </ScreenshotPreview>
-  )
+      </ScreenshotPreview>
+    );
+  }
 );
 BrowserTypePreview.displayName = 'BrowserTypePreview';
 
@@ -215,31 +235,34 @@ interface BrowserScrollPreviewProps {
 }
 
 export const BrowserScrollPreview = memo(
-  ({ reason, direction, amount, screenshotUrl }: BrowserScrollPreviewProps) => (
-    <ScreenshotPreview
-      title="Scroll Page"
-      icon={<Scroll size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      {(direction || amount !== undefined) && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {direction && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Direction:</span>
-              <span className="text-slate-300 capitalize">{direction}</span>
-            </div>
-          )}
-          {amount !== undefined && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Amount:</span>
-              <span className="text-slate-300">{amount}px</span>
-            </div>
-          )}
-        </div>
-      )}
-    </ScreenshotPreview>
-  )
+  ({ reason, direction, amount, screenshotUrl }: BrowserScrollPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.browser.scrollPage')}
+        icon={<Scroll size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        {(direction || amount !== undefined) && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+            {direction && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.browser.directionLabel')}</span>
+                <span className="text-slate-300 capitalize">{direction}</span>
+              </div>
+            )}
+            {amount !== undefined && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.browser.amountLabel')}</span>
+                <span className="text-slate-300">{amount}px</span>
+              </div>
+            )}
+          </div>
+        )}
+      </ScreenshotPreview>
+    );
+  }
 );
 BrowserScrollPreview.displayName = 'BrowserScrollPreview';
 
@@ -250,20 +273,29 @@ interface BrowserJavaScriptPreviewProps {
 
 /** Request preview - shows only the code */
 export const BrowserJavaScriptPreview = memo(({ code }: BrowserJavaScriptPreviewProps) => (
-  <div className="space-y-1">
-    <div className="flex items-center gap-1.5 text-amber-300">
-      <Code size={12} />
-      <span className="font-medium text-[11px]">Execute JavaScript</span>
-    </div>
-    <CodePreview
-      value={code}
-      language="javascript"
-      textSize="xs"
-      className="max-h-[120px] rounded border border-slate-700/60"
-    />
-  </div>
+  <JavaScriptPreviewInner code={code} />
 ));
 BrowserJavaScriptPreview.displayName = 'BrowserJavaScriptPreview';
+
+const JavaScriptPreviewInner = ({ code }: { code: string }) => {
+  const { t } = useTypedTranslation();
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-1.5 text-amber-300">
+        <Code size={12} />
+        <span className="font-medium text-[11px]">
+          {t('toolPreviews.browser.executeJavaScript')}
+        </span>
+      </div>
+      <CodePreview
+        value={code}
+        language="javascript"
+        textSize="xs"
+        className="max-h-[120px] rounded border border-slate-700/60"
+      />
+    </div>
+  );
+};
 
 interface BrowserJavaScriptResponsePreviewProps {
   stdout: string | null;
@@ -273,6 +305,7 @@ interface BrowserJavaScriptResponsePreviewProps {
 /** Response preview - shows stdout/stderr from JS execution */
 export const BrowserJavaScriptResponsePreview = memo(
   ({ stdout, stderr }: BrowserJavaScriptResponsePreviewProps) => {
+    const { t } = useTypedTranslation();
     return (
       <div className="space-y-1">
         {stderr && (
@@ -291,7 +324,11 @@ export const BrowserJavaScriptResponsePreview = memo(
             className="max-h-[120px] rounded border border-slate-700/60"
           />
         )}
-        {!stdout && !stderr && <div className="text-slate-500 text-[10px] italic">No output</div>}
+        {!stdout && !stderr && (
+          <div className="text-slate-500 text-[10px] italic">
+            {t('toolPreviews.browser.noOutput')}
+          </div>
+        )}
       </div>
     );
   }
@@ -306,33 +343,36 @@ interface BrowserSnapshotPreviewProps {
 }
 
 export const BrowserSnapshotPreview = memo(
-  ({ reason, url, title, screenshotUrl }: BrowserSnapshotPreviewProps) => (
-    <ScreenshotPreview
-      title="Browser Snapshot"
-      icon={<Camera size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      {(url || title) && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {url && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">URL:</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-blue-300 font-mono text-xs truncate max-w-[400px]">
-                {url}
-              </code>
-            </div>
-          )}
-          {title && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Title:</span>
-              <span className="text-slate-300 truncate max-w-[400px]">{title}</span>
-            </div>
-          )}
-        </div>
-      )}
-    </ScreenshotPreview>
-  )
+  ({ reason, url, title, screenshotUrl }: BrowserSnapshotPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.browser.browserSnapshot')}
+        icon={<Camera size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        {(url || title) && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+            {url && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.browser.urlLabel')}</span>
+                <code className="px-2 py-0.5 rounded bg-slate-800 text-blue-300 font-mono text-xs truncate max-w-[400px]">
+                  {url}
+                </code>
+              </div>
+            )}
+            {title && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.browser.titleLabel')}</span>
+                <span className="text-slate-300 truncate max-w-[400px]">{title}</span>
+              </div>
+            )}
+          </div>
+        )}
+      </ScreenshotPreview>
+    );
+  }
 );
 BrowserSnapshotPreview.displayName = 'BrowserSnapshotPreview';
 
@@ -356,15 +396,39 @@ export const BrowserDownloadPreview = memo(
     isError,
     errorMessage,
   }: BrowserDownloadPreviewProps) => (
+    <BrowserDownloadPreviewInner
+      url={url}
+      fileName={fileName}
+      reason={reason}
+      streamId={streamId}
+      filePath={filePath}
+      isError={isError}
+      errorMessage={errorMessage}
+    />
+  )
+);
+BrowserDownloadPreview.displayName = 'BrowserDownloadPreview';
+
+const BrowserDownloadPreviewInner = ({
+  url,
+  fileName,
+  reason,
+  streamId,
+  filePath,
+  isError,
+  errorMessage,
+}: BrowserDownloadPreviewProps) => {
+  const { t } = useTypedTranslation();
+  return (
     <div className="space-y-3">
       <div className={`flex items-center gap-2 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
         <Download size={16} />
-        <span className="font-medium">Download File</span>
+        <span className="font-medium">{t('toolPreviews.browser.downloadFile')}</span>
       </div>
       {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
       <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-3">
         <div className="flex items-start gap-2 text-sm">
-          <span className="text-slate-500 shrink-0">URL:</span>
+          <span className="text-slate-500 shrink-0">{t('toolPreviews.browser.urlLabel')}</span>
           <a
             href={url}
             target="_blank"
@@ -382,7 +446,7 @@ export const BrowserDownloadPreview = memo(
         {fileName && (
           <div className="flex items-center gap-2 text-sm">
             <File size={14} className="text-slate-500 shrink-0" />
-            <span className="text-slate-500">File:</span>
+            <span className="text-slate-500">{t('toolPreviews.browser.fileLabel')}</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
               {fileName}
             </code>
@@ -390,7 +454,7 @@ export const BrowserDownloadPreview = memo(
         )}
         {filePath && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Path:</span>
+            <span className="text-slate-500">{t('toolPreviews.browser.pathLabel')}</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs break-all">
               {filePath}
             </code>
@@ -398,7 +462,7 @@ export const BrowserDownloadPreview = memo(
         )}
         {streamId && (
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Stream ID:</span>
+            <span className="text-slate-500">{t('toolPreviews.browser.streamIdLabel')}</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
               {streamId}
             </code>
@@ -414,9 +478,8 @@ export const BrowserDownloadPreview = memo(
         </div>
       )}
     </div>
-  )
-);
-BrowserDownloadPreview.displayName = 'BrowserDownloadPreview';
+  );
+};
 
 interface BrowserCheckDownloadProgressPreviewProps {
   streamId: string;
@@ -440,6 +503,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
     downloadedBytes,
     errorMessage,
   }: BrowserCheckDownloadProgressPreviewProps) => {
+    const { t } = useTypedTranslation();
     const statusIcon =
       status === 'completed' ? (
         <CheckCircle size={16} className="text-emerald-400" />
@@ -477,10 +541,10 @@ export const BrowserCheckDownloadProgressPreview = memo(
           {statusIcon}
           <span className="font-medium">
             {status === 'completed'
-              ? 'Download Complete'
+              ? t('toolPreviews.browser.downloadComplete')
               : status === 'error'
-                ? 'Download Failed'
-                : 'Download Progress'}
+                ? t('toolPreviews.browser.downloadFailed')
+                : t('toolPreviews.browser.downloadProgress')}
           </span>
         </div>
         <div
@@ -493,7 +557,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
             </div>
           )}
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Stream ID:</span>
+            <span className="text-slate-500">{t('toolPreviews.browser.streamIdLabel')}</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-amber-300 font-mono text-xs">
               {streamId}
             </code>
@@ -501,7 +565,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
           {status === 'running' && progress !== undefined && (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-sm">
-                <span className="text-slate-400">Progress</span>
+                <span className="text-slate-400">{t('toolPreviews.browser.progressLabel')}</span>
                 <span className="text-blue-300 font-medium">{progress}%</span>
               </div>
               <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden">
@@ -519,7 +583,9 @@ export const BrowserCheckDownloadProgressPreview = memo(
           )}
           {status === 'completed' && filePath && (
             <div className="flex items-start gap-2 text-sm">
-              <span className="text-slate-500 shrink-0">Saved to:</span>
+              <span className="text-slate-500 shrink-0">
+                {t('toolPreviews.browser.savedToLabel')}
+              </span>
               <code className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-xs break-all">
                 {filePath}
               </code>
@@ -527,7 +593,7 @@ export const BrowserCheckDownloadProgressPreview = memo(
           )}
           {status === 'completed' && downloadedBytes !== undefined && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Size:</span>
+              <span className="text-slate-500">{t('toolPreviews.browser.sizeLabel')}</span>
               <span className="text-emerald-300">{formatBytes(downloadedBytes)}</span>
             </div>
           )}

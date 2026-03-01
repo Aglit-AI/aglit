@@ -19,28 +19,68 @@ import { ru } from './ru';
 import { pl } from './pl';
 import { nl } from './nl';
 import { yue } from './yue';
+import { manualAdditions } from './manual-additions';
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function deepMerge<T extends Record<string, unknown>>(
+  base: T,
+  override: Record<string, unknown> | undefined
+): T {
+  if (!override) {
+    return base;
+  }
+
+  const output: Record<string, unknown> = { ...base };
+  for (const [key, overrideValue] of Object.entries(override)) {
+    const baseValue = output[key];
+    if (isPlainObject(baseValue) && isPlainObject(overrideValue)) {
+      output[key] = deepMerge(baseValue, overrideValue);
+    } else {
+      output[key] = overrideValue;
+    }
+  }
+  return output as T;
+}
+
+function applyManualAdditions<T extends { translation: Record<string, unknown> }>(
+  language: keyof typeof manualAdditions | string,
+  resource: T
+): T {
+  const additions = manualAdditions[language as keyof typeof manualAdditions];
+  if (!additions) {
+    return resource;
+  }
+
+  return {
+    ...resource,
+    translation: deepMerge(resource.translation, additions.translation),
+  };
+}
 
 /**
  * All translations organized by language code
  * Ready for use with i18next resources configuration
  */
 export const translations = {
-  en,
-  'en-us': enUS,
-  'en-gb': enGB,
-  zh,
-  ja,
-  ko,
-  hi,
-  es,
-  fr,
-  de,
-  it,
-  pt,
-  ru,
-  pl,
-  nl,
-  yue,
+  en: applyManualAdditions('en', en),
+  'en-us': applyManualAdditions('en-us', enUS),
+  'en-gb': applyManualAdditions('en-gb', enGB),
+  zh: applyManualAdditions('zh', zh),
+  ja: applyManualAdditions('ja', ja),
+  ko: applyManualAdditions('ko', ko),
+  hi: applyManualAdditions('hi', hi),
+  es: applyManualAdditions('es', es),
+  fr: applyManualAdditions('fr', fr),
+  de: applyManualAdditions('de', de),
+  it: applyManualAdditions('it', it),
+  pt: applyManualAdditions('pt', pt),
+  ru: applyManualAdditions('ru', ru),
+  pl: applyManualAdditions('pl', pl),
+  nl: applyManualAdditions('nl', nl),
+  yue: applyManualAdditions('yue', yue),
 } as const;
 
 // Re-export individual translations for direct imports

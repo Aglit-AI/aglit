@@ -752,97 +752,103 @@ export function SecuritySessionsPage() {
             {docsTab === 'overview' && (
               <>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">What are sessions?</h3>
-                  <p>
-                    The <strong>Sessions</strong> page is a live feed of every browser, desktop, or
-                    mobile device that has connected to your desktop app. Each entry tracks the
-                    device fingerprint, recent IP, approximate location, and any pending two-factor
-                    prompts so you can quickly revoke compromised hardware.
-                  </p>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('security.sessions.whatAreSessions')}
+                  </h3>
+                  <p>{t('security.sessions.docs.whatAreSessionsDescription')}</p>
                 </section>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">Live updates</h3>
-                  <p>
-                    Updates arrive through the streaming endpoint, which means the list mirrors what
-                    Anywhere Access clients see. If a teammate reports an unknown login, search here
-                    by email or city and revoke the matching session before auditing the host.
-                  </p>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('security.sessions.liveUpdates')}
+                  </h3>
+                  <p>{t('security.sessions.docs.liveUpdatesDescription')}</p>
                 </section>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">Security actions</h3>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('security.sessions.securityActions')}
+                  </h3>
                   <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                     <li>
-                      <span className="font-semibold text-white">Revoke access.</span> Immediately
-                      terminates the session and forces the device to re-authenticate.
+                      <span className="font-semibold text-white">
+                        {t('security.sessions.revokeAccess')}
+                      </span>{' '}
+                      {t('security.sessions.docs.revokeAccessDescription')}
                     </li>
                     <li>
-                      <span className="font-semibold text-white">Two-factor challenges.</span>{' '}
-                      Pending 2FA prompts appear inline. Cancel suspicious challenges to block
-                      unauthorized access attempts.
+                      <span className="font-semibold text-white">
+                        {t('security.sessions.twoFactorChallenges')}
+                      </span>{' '}
+                      {t('security.sessions.docs.twoFactorChallengesDescription')}
                     </li>
                     <li>
-                      <span className="font-semibold text-white">Location tracking.</span>{' '}
-                      Approximate city and IP address help identify suspicious login patterns.
+                      <span className="font-semibold text-white">
+                        {t('security.sessions.locationTracking')}
+                      </span>{' '}
+                      {t('security.sessions.docs.locationTrackingDescription')}
                     </li>
                   </ul>
                 </section>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">Request signing</h3>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('security.sessions.requestSigning')}
+                  </h3>
                   <p>
-                    Sessions created after 2FA verification include an Ed25519 signing key. The
-                    client generates a keypair during authentication—the private key stays in the
-                    browser's IndexedDB (non-extractable), while the public key is registered with
-                    the session. Every mutating request is signed with a unique nonce, preventing
-                    replay attacks and ensuring only the original authenticated browser can issue
-                    commands. Sessions with signing enabled show a{' '}
+                    {t('security.sessions.docs.requestSigningDescriptionPrefix')}{' '}
                     <ShieldCheck className="inline-block h-3.5 w-3.5 text-emerald-400" /> shield
-                    icon.
+                    {t('security.sessions.docs.requestSigningDescriptionSuffix')}
                   </p>
                 </section>
                 <p className="text-xs text-slate-400">
-                  Historical entries stay until the device signs out or you revoke it manually. The
-                  list updates automatically as sessions change.
+                  {t('security.sessions.docs.historyDescription')}
                 </p>
               </>
             )}
             {docsTab === 'apis' && (
               <>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">List active sessions</h3>
-                  <p>
-                    Fetch a snapshot of all authenticated devices and pending two-factor challenges.
-                  </p>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('security.sessions.docs.apis.listActiveSessionsTitle')}
+                  </h3>
+                  <p>{t('security.sessions.docs.apis.listActiveSessionsDescription')}</p>
                   <DocsExamples
                     baseUrl={sessionsApiBaseUrl}
                     operationIds={securityOperationIds.list}
                     exampleGroup="api"
                   />
                   <p className="text-xs text-slate-400">
-                    Returns <code className="text-sky-200">sessions</code> array and{' '}
-                    <code className="text-sky-200">challenges</code> array. Each session includes
-                    device fingerprint, IP, location, and timestamps.
+                    {t('security.sessions.docs.apis.listActiveSessionsHintPrefix')}{' '}
+                    <code className="text-sky-200">sessions</code>{' '}
+                    {t('security.sessions.docs.apis.listActiveSessionsHintMiddle')}{' '}
+                    <code className="text-sky-200">challenges</code>{' '}
+                    {t('security.sessions.docs.apis.listActiveSessionsHintSuffix')}
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Stream session updates</h3>
-                  <p>Subscribe to real-time session changes via Server-Sent Events.</p>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('security.sessions.docs.apis.streamSessionUpdatesTitle')}
+                  </h3>
+                  <p>{t('security.sessions.docs.apis.streamSessionUpdatesDescription')}</p>
                   <DocsExamples
                     baseUrl={sessionsApiBaseUrl}
                     operationIds={securityOperationIds.stream}
                     exampleGroup="api"
                   />
                   <p className="text-xs text-slate-400">
-                    Events include <code className="text-sky-200">session_created</code>,{' '}
-                    <code className="text-sky-200">session_updated</code>, and{' '}
+                    {t('security.sessions.docs.apis.streamSessionUpdatesHintPrefix')}{' '}
+                    <code className="text-sky-200">session_created</code>,{' '}
+                    <code className="text-sky-200">session_updated</code>,{' '}
+                    {t('security.sessions.docs.apis.streamSessionUpdatesHintMiddle')}{' '}
                     <code className="text-sky-200">session_revoked</code>.
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Revoke a session</h3>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('security.sessions.docs.apis.revokeSessionTitle')}
+                  </h3>
                   <p>
-                    Immediately terminate a device session and invalidate its authentication token.
-                    Replace <code className="text-sky-200">SESSION_ID</code> with the target
-                    session.
+                    {t('security.sessions.docs.apis.revokeSessionDescriptionPrefix')}{' '}
+                    <code className="text-sky-200">SESSION_ID</code>{' '}
+                    {t('security.sessions.docs.apis.revokeSessionDescriptionSuffix')}
                   </p>
                   <DocsExamples
                     baseUrl={sessionsApiBaseUrl}
@@ -850,15 +856,19 @@ export function SecuritySessionsPage() {
                     exampleGroup="api"
                   />
                   <p className="text-xs text-slate-400">
-                    Returns <code className="text-sky-200">204 No Content</code> on success. The
-                    device will need to re-authenticate to regain access.
+                    {t('security.sessions.docs.apis.revokeSessionHintPrefix')}{' '}
+                    <code className="text-sky-200">204 No Content</code>{' '}
+                    {t('security.sessions.docs.apis.revokeSessionHintSuffix')}
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Cancel 2FA challenge</h3>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('security.sessions.docs.apis.cancelChallengeTitle')}
+                  </h3>
                   <p>
-                    Reject a pending two-factor authentication request. Replace{' '}
-                    <code className="text-sky-200">CHALLENGE_ID</code> with the target challenge.
+                    {t('security.sessions.docs.apis.cancelChallengeDescriptionPrefix')}{' '}
+                    <code className="text-sky-200">CHALLENGE_ID</code>{' '}
+                    {t('security.sessions.docs.apis.cancelChallengeDescriptionSuffix')}
                   </p>
                   <DocsExamples
                     baseUrl={sessionsApiBaseUrl}
@@ -866,7 +876,7 @@ export function SecuritySessionsPage() {
                     exampleGroup="api"
                   />
                   <p className="text-xs text-slate-400">
-                    Use this to block suspicious authentication attempts before they complete.
+                    {t('security.sessions.docs.apis.cancelChallengeHint')}
                   </p>
                 </section>
               </>

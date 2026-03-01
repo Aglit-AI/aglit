@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -15,31 +17,38 @@ interface AppViewPreviewProps {
 }
 
 export const AppViewPreview = memo(
-  ({ appId, appName, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => (
-    <ScreenshotPreview
-      title={appName ? `View App: ${appName}` : 'View App'}
-      icon={<AppWindow size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {appId && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App ID:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {appId}
-            </code>
-          </div>
-        )}
-        {windowTitle && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Window:</span>
-            <span className="text-slate-300 truncate max-w-[300px]">{windowTitle}</span>
-          </div>
-        )}
-      </div>
-    </ScreenshotPreview>
-  )
+  ({ appId, appName, reason, screenshotUrl, windowTitle }: AppViewPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={
+          appName
+            ? t('toolPreviews.app.viewAppWithName', { name: appName })
+            : t('toolPreviews.app.viewApp')
+        }
+        icon={<AppWindow size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {appId && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {appId}
+              </code>
+            </div>
+          )}
+          {windowTitle && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.app.windowLabel')}</span>
+              <span className="text-slate-300 truncate max-w-[300px]">{windowTitle}</span>
+            </div>
+          )}
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 AppViewPreview.displayName = 'AppViewPreview';
 
@@ -77,10 +86,11 @@ export const AppClickPreview = memo(
     resolveStreamById,
     resolveAssetUrl,
   }: AppClickPreviewProps) => {
+    const { t } = useTypedTranslation();
     const coordinateBlock =
       x !== undefined && y !== undefined ? (
         <div className="flex items-center gap-2 text-sm">
-          <span className="text-slate-500">Coordinates:</span>
+          <span className="text-slate-500">{t('toolPreviews.app.coordinatesLabel')}</span>
           <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
             ({x}, {y})
           </code>
@@ -91,7 +101,11 @@ export const AppClickPreview = memo(
       return (
         <div className="space-y-2">
           <ToolLiveStreamPreview
-            title={appName ? `Click in ${appName}` : 'App Click'}
+            title={
+              appName
+                ? t('toolPreviews.app.clickInWithName', { name: appName })
+                : t('toolPreviews.app.appClick')
+            }
             frameSrc={frameSrc ?? undefined}
             overlay={overlay ?? null}
             streamLabel={streamLabel ?? undefined}
@@ -109,7 +123,7 @@ export const AppClickPreview = memo(
             <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
               {appId && (
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-500">App ID:</span>
+                  <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
                   <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
                     {appId}
                   </code>
@@ -124,7 +138,11 @@ export const AppClickPreview = memo(
 
     return (
       <ScreenshotPreview
-        title={appName ? `Click in ${appName}` : 'App Click'}
+        title={
+          appName
+            ? t('toolPreviews.app.clickInWithName', { name: appName })
+            : t('toolPreviews.app.appClick')
+        }
         icon={<MousePointer size={16} />}
         reason={reason}
         screenshotUrl={screenshotUrl}
@@ -132,7 +150,7 @@ export const AppClickPreview = memo(
         <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
           {appId && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">App ID:</span>
+              <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
               <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
                 {appId}
               </code>
@@ -155,18 +173,25 @@ interface AppTypePreviewProps {
 }
 
 export const AppTypePreview = memo(
-  ({ appName, text, reason, screenshotUrl }: AppTypePreviewProps) => (
-    <ScreenshotPreview
-      title={appName ? `Type in ${appName}` : 'App Type'}
-      icon={<Type size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded bg-sky-500/20 border border-sky-500/40 px-3 py-2">
-        <span className="text-xs text-sky-200 font-mono">{text}</span>
-      </div>
-    </ScreenshotPreview>
-  )
+  ({ appName, text, reason, screenshotUrl }: AppTypePreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={
+          appName
+            ? t('toolPreviews.app.typeInWithName', { name: appName })
+            : t('toolPreviews.app.appType')
+        }
+        icon={<Type size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded bg-sky-500/20 border border-sky-500/40 px-3 py-2">
+          <span className="text-xs text-sky-200 font-mono">{text}</span>
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 AppTypePreview.displayName = 'AppTypePreview';
 
@@ -180,37 +205,44 @@ interface AppScrollPreviewProps {
 }
 
 export const AppScrollPreview = memo(
-  ({ appId, appName, reason, direction, amount, screenshotUrl }: AppScrollPreviewProps) => (
-    <ScreenshotPreview
-      title={appName ? `Scroll in ${appName}` : 'App Scroll'}
-      icon={<Scroll size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-        {appId && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">App ID:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {appId}
-            </code>
-          </div>
-        )}
-        {direction && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Direction:</span>
-            <span className="text-slate-300 capitalize">{direction}</span>
-          </div>
-        )}
-        {amount !== undefined && (
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Amount:</span>
-            <span className="text-slate-300">{amount}px</span>
-          </div>
-        )}
-      </div>
-    </ScreenshotPreview>
-  )
+  ({ appId, appName, reason, direction, amount, screenshotUrl }: AppScrollPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={
+          appName
+            ? t('toolPreviews.app.scrollInWithName', { name: appName })
+            : t('toolPreviews.app.appScroll')
+        }
+        icon={<Scroll size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+          {appId && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.app.appIdLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {appId}
+              </code>
+            </div>
+          )}
+          {direction && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.app.directionLabel')}</span>
+              <span className="text-slate-300 capitalize">{direction}</span>
+            </div>
+          )}
+          {amount !== undefined && (
+            <div className="flex items-center gap-2 text-sm">
+              <span className="text-slate-500">{t('toolPreviews.app.amountLabel')}</span>
+              <span className="text-slate-300">{amount}px</span>
+            </div>
+          )}
+        </div>
+      </ScreenshotPreview>
+    );
+  }
 );
 AppScrollPreview.displayName = 'AppScrollPreview';
 
@@ -229,39 +261,46 @@ export const AppOpenRequestPreview = memo(
     reason,
     waitForLaunch = true,
     activateApp = false,
-  }: AppOpenRequestPreviewProps) => (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2 text-blue-300">
-        <AppWindow size={16} />
-        <span className="font-medium">Open Application</span>
-      </div>
-      {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
-      <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
-        {appName && (
-          <div className="flex flex-col">
-            <span className="text-slate-500">App name</span>
-            <span className="text-slate-200 font-medium">{appName}</span>
-          </div>
-        )}
-        {appId && (
-          <div className="flex flex-col">
-            <span className="text-slate-500">Bundle ID</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
-              {appId}
-            </code>
-          </div>
-        )}
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Wait for launch</span>
-          <span className="text-slate-200 font-medium">{waitForLaunch ? 'Yes' : 'No'}</span>
+  }: AppOpenRequestPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-blue-300">
+          <AppWindow size={16} />
+          <span className="font-medium">{t('toolPreviews.app.openApplication')}</span>
         </div>
-        <div className="flex items-center justify-between">
-          <span className="text-slate-500">Bring app to front</span>
-          <span className="text-slate-200 font-medium">{activateApp ? 'Yes' : 'No'}</span>
+        {reason && <div className="text-sm text-slate-400 italic">{reason}</div>}
+        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2 text-sm">
+          {appName && (
+            <div className="flex flex-col">
+              <span className="text-slate-500">{t('toolPreviews.app.appNameLabel')}</span>
+              <span className="text-slate-200 font-medium">{appName}</span>
+            </div>
+          )}
+          {appId && (
+            <div className="flex flex-col">
+              <span className="text-slate-500">{t('toolPreviews.app.bundleIdLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
+                {appId}
+              </code>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500">{t('toolPreviews.app.waitForLaunchLabel')}</span>
+            <span className="text-slate-200 font-medium">
+              {waitForLaunch ? t('toolPreviews.app.booleanYes') : t('toolPreviews.app.booleanNo')}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
+            <span className="text-slate-500">{t('toolPreviews.app.bringToFrontLabel')}</span>
+            <span className="text-slate-200 font-medium">
+              {activateApp ? t('toolPreviews.app.booleanYes') : t('toolPreviews.app.booleanNo')}
+            </span>
+          </div>
         </div>
       </div>
-    </div>
-  )
+    );
+  }
 );
 AppOpenRequestPreview.displayName = 'AppOpenRequestPreview';
 
@@ -329,6 +368,7 @@ export const AppOpenResponsePreview = memo(
     resolveStreamById,
     resolveAssetUrl,
   }: AppOpenResponsePreviewProps) => {
+    const { t } = useTypedTranslation();
     const statuses: StatusEntry[] = [];
     statuses.push({
       label: 'Status',
@@ -379,7 +419,7 @@ export const AppOpenResponsePreview = memo(
         </div>
         {showStreamPreview && (
           <ToolLiveStreamPreview
-            title="App Stream"
+            title={t('toolPreviews.app.appStream')}
             frameSrc={previewSource}
             overlay={streamOverlay ?? null}
             streamLabel={streamLabel ?? undefined}
@@ -402,13 +442,13 @@ export const AppOpenResponsePreview = memo(
             <div className="space-y-1 text-sm">
               {appName && (
                 <div className="flex flex-col">
-                  <span className="text-slate-500">App name</span>
+                  <span className="text-slate-500">{t('toolPreviews.app.appNameLabel')}</span>
                   <span className="text-slate-200 font-medium">{appName}</span>
                 </div>
               )}
               {appId && (
                 <div className="flex flex-col">
-                  <span className="text-slate-500">Bundle ID</span>
+                  <span className="text-slate-500">{t('toolPreviews.app.bundleIdLabel')}</span>
                   <code className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono text-xs">
                     {appId}
                   </code>

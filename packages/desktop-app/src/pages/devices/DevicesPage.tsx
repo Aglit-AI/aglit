@@ -1,3 +1,5 @@
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { AppWindow, Monitor, PlayCircle } from 'lucide-react';
@@ -28,8 +30,11 @@ const formatDeviceName = (device: TvDevice): string => {
   return device.name || device.model || device.product || device.device || device.id;
 };
 
-const formatDeviceSubtitle = (device: TvDevice): string => {
-  const platform = device.platform === 'roku' ? 'Roku' : 'Android TV';
+const formatDeviceSubtitle = (device: TvDevice, t: TypedTFunction): string => {
+  const platform =
+    device.platform === 'roku'
+      ? t('devicesPage.tv.platform.roku')
+      : t('devicesPage.tv.platform.androidTv');
   const connection = device.ip ? `${device.ip}${device.port ? `:${device.port}` : ''}` : device.id;
   return `${platform} · ${connection}`;
 };
@@ -59,51 +64,74 @@ const resolveCrunchyrollTool = (app: TvApp, device: TvDevice): string | null => 
 };
 
 const DeviceDetailsPanel = ({ item }: { item: DevicesListItem }) => {
+  const { t } = useTypedTranslation();
   const device = item.tvDevice;
+  const platformLabel =
+    device.platform === 'roku'
+      ? t('devicesPage.tv.platform.roku')
+      : device.platform === 'androidtv'
+        ? t('devicesPage.tv.platform.androidTv')
+        : (device.platform ?? t('common.status.unknown'));
+
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Setup checklist"
-        description="Enable control for this device before automations run."
+        title={t('devicesPage.tv.setupChecklist.title')}
+        description={t('devicesPage.tv.setupChecklist.description')}
       >
         {device.platform === 'roku' ? (
           <ul className="space-y-1 text-sm text-slate-300">
-            <li>Settings → System → Advanced system settings</li>
-            <li>Control by mobile apps → Permissive</li>
-            <li>Keep the Roku and desktop on the same network</li>
+            <li>{t('devicesPage.tv.setupChecklist.roku.step1')}</li>
+            <li>{t('devicesPage.tv.setupChecklist.roku.step2')}</li>
+            <li>{t('devicesPage.tv.setupChecklist.roku.step3')}</li>
           </ul>
         ) : (
           <ul className="space-y-1 text-sm text-slate-300">
-            <li>Settings → Device Preferences → About → tap Build 7x</li>
-            <li>Developer options → Wireless debugging → Pair device</li>
-            <li>Use the pairing code with action=pair, then action=connect</li>
+            <li>{t('devicesPage.tv.setupChecklist.android.step1')}</li>
+            <li>{t('devicesPage.tv.setupChecklist.android.step2')}</li>
+            <li>{t('devicesPage.tv.setupChecklist.android.step3')}</li>
           </ul>
         )}
       </DetailSectionCard>
 
-      <DetailSectionCard title="Device status" description="Current device details.">
+      <DetailSectionCard
+        title={t('devicesPage.tv.deviceStatus.title')}
+        description={t('devicesPage.tv.deviceStatus.description')}
+      >
         <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Name</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.tv.labels.name')}
+            </p>
             <p className="mt-1 text-slate-100">{formatDeviceName(device)}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Status</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.tv.labels.status')}
+            </p>
             <p className="mt-1 text-slate-100">{device.status}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Platform</p>
-            <p className="mt-1 text-slate-100">{device.platform ?? 'unknown'}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.tv.labels.platform')}
+            </p>
+            <p className="mt-1 text-slate-100">{platformLabel}</p>
           </div>
           {device.platform === 'androidtv' && (
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">ADB</p>
-              <p className="mt-1 text-slate-100">{device.adbEnabled ? 'Enabled' : 'Disabled'}</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.tv.labels.adb')}
+              </p>
+              <p className="mt-1 text-slate-100">
+                {device.adbEnabled ? t('common.status.enabled') : t('common.status.disabled')}
+              </p>
             </div>
           )}
           {device.mac && (
             <div className="sm:col-span-2">
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">MAC</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.tv.labels.mac')}
+              </p>
               <p className="mt-1 text-slate-100">{device.mac}</p>
             </div>
           )}
@@ -114,6 +142,7 @@ const DeviceDetailsPanel = ({ item }: { item: DevicesListItem }) => {
 };
 
 const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
+  const { t } = useTypedTranslation();
   const device = item.tvDevice;
   const apps = useMemo(() => getDeviceApps(device), [device]);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -139,11 +168,12 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
 
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Installed apps" description="Apps discovered on this device.">
+      <DetailSectionCard
+        title={t('devicesPage.tv.installedApps.title')}
+        description={t('devicesPage.tv.installedApps.description')}
+      >
         {apps.length === 0 ? (
-          <div className="text-sm text-slate-400">
-            No apps listed yet. Ensure device discovery includes app enumeration.
-          </div>
+          <div className="text-sm text-slate-400">{t('devicesPage.tv.installedApps.empty')}</div>
         ) : (
           <div className="grid gap-3">
             {apps.map(app => {
@@ -164,7 +194,7 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
                       className="inline-flex items-center gap-2 rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
                     >
                       <PlayCircle className="h-3.5 w-3.5" />
-                      Open
+                      {t('devicesPage.tv.installedApps.open')}
                     </button>
                     {toolId && (
                       <button
@@ -176,7 +206,7 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
                         className="inline-flex items-center gap-2 rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
                       >
                         <AppWindow className="h-3.5 w-3.5" />
-                        Tools
+                        {t('devicesPage.tv.installedApps.tools')}
                       </button>
                     )}
                   </div>
@@ -191,6 +221,7 @@ const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
 };
 
 export function DevicesPage() {
+  const { t } = useTypedTranslation();
   const devices = useTvStore(state => state.devices);
   const loading = useTvStore(state => state.loading);
   const error = useTvStore(state => state.error);
@@ -224,12 +255,12 @@ export function DevicesPage() {
     return devices.map(device => ({
       id: device.id,
       name: formatDeviceName(device),
-      description: formatDeviceSubtitle(device),
+      description: formatDeviceSubtitle(device, t),
       icon: <Monitor className="h-4 w-4" />,
       createdAt: now,
       tvDevice: device,
     }));
-  }, [devices]);
+  }, [devices, t]);
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -253,16 +284,16 @@ export function DevicesPage() {
     return [
       {
         id: 'details',
-        label: 'Details',
+        label: t('devicesPage.tv.tabs.details'),
         component: DeviceDetailsPanel,
       },
       {
         id: 'apps',
-        label: 'Apps',
+        label: t('devicesPage.tv.tabs.apps'),
         component: DeviceAppsPanel,
       },
     ];
-  }, [selectedItem]);
+  }, [selectedItem, t]);
 
   const openPairDialog = useCallback((item: DevicesListItem) => {
     const device = item.tvDevice;
@@ -286,7 +317,7 @@ export function DevicesPage() {
 
   const handlePairDevice = useCallback(async () => {
     if (!pairingIp || !pairingPort || !pairingCode) {
-      setPairingStatus('Enter the IP, pairing port, and pairing code first.');
+      setPairingStatus(t('devicesPage.tv.pair.status.enterIpPairPortCode'));
       return;
     }
 
@@ -312,8 +343,8 @@ export function DevicesPage() {
       });
       setPairingStatus(
         isRemotePairing
-          ? 'Remote pairing sent. Approve on TV, then click "Check pairing".'
-          : 'Pairing request sent. Click "Check pairing" once the TV confirms.'
+          ? t('devicesPage.tv.pair.status.remoteSent')
+          : t('devicesPage.tv.pair.status.requestSent')
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -321,11 +352,11 @@ export function DevicesPage() {
     } finally {
       setPairingBusy(false);
     }
-  }, [pairingCode, pairingDevice, pairingIp, pairingPort]);
+  }, [pairingCode, pairingDevice, pairingIp, pairingPort, t]);
 
   const handleCheckPairing = useCallback(async () => {
     if (!pairingIp || !connectPort) {
-      setPairingStatus('Enter the IP and connect port to check pairing.');
+      setPairingStatus(t('devicesPage.tv.pair.status.enterIpConnectPort'));
       return;
     }
 
@@ -356,10 +387,12 @@ export function DevicesPage() {
       const matched = refreshed.find(device => device.ip === pairingIp);
       if (matched && (matched.status === 'device' || matched.remotePaired)) {
         setPairingStatus(
-          matched.remotePaired ? 'Remote pairing complete.' : 'Pairing complete. ADB is connected.'
+          matched.remotePaired
+            ? t('devicesPage.tv.pair.status.remoteComplete')
+            : t('devicesPage.tv.pair.status.pairingComplete')
         );
       } else {
-        setPairingStatus('Still not connected. Confirm pairing on the TV, then try again.');
+        setPairingStatus(t('devicesPage.tv.pair.status.notConnectedYet'));
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -367,14 +400,16 @@ export function DevicesPage() {
     } finally {
       setCheckingBusy(false);
     }
-  }, [connectPort, loadTvs, pairingDevice, pairingIp]);
+  }, [connectPort, loadTvs, pairingDevice, pairingIp, t]);
 
   const renderDeviceItem = useCallback(
     (item: DevicesListItem, _isSelected: boolean, onClick: () => void) => {
       const device = item.tvDevice;
       const requiresPairing = needsPairing(device);
-      const actionLabel = requiresPairing ? 'Pair' : 'Configure';
-      const badges = requiresPairing ? ['Needs Pairing'] : undefined;
+      const actionLabel = requiresPairing
+        ? t('devicesPage.tv.list.actionPair')
+        : t('common.action.configure');
+      const badges = requiresPairing ? [t('devicesPage.tv.list.badgeNeedsPairing')] : undefined;
       return (
         <ListCard
           key={item.id}
@@ -394,7 +429,7 @@ export function DevicesPage() {
         />
       );
     },
-    [openPairDialog]
+    [openPairDialog, t]
   );
 
   return (
@@ -408,13 +443,13 @@ export function DevicesPage() {
           error={error}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search devices"
-          pageTitle="Devices"
-          pageDescription="Connected TVs available to automation tools."
-          emptyStateTitle="No devices"
-          emptyStateDescription="Connect a TV to see it here."
-          noResultsTitle="No matching devices"
-          noResultsDescription="Try another search term."
+          searchPlaceholder={t('devicesPage.tv.list.searchPlaceholder')}
+          pageTitle={t('devicesPage.tv.list.pageTitle')}
+          pageDescription={t('devicesPage.tv.list.pageDescription')}
+          emptyStateTitle={t('devicesPage.tv.list.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.tv.list.emptyStateDescription')}
+          noResultsTitle={t('devicesPage.tv.list.noResultsTitle')}
+          noResultsDescription={t('devicesPage.tv.list.noResultsDescription')}
           renderItem={renderDeviceItem}
         />
 
@@ -423,9 +458,9 @@ export function DevicesPage() {
           tabs={detailTabs}
           actions={[]}
           title={selectedItem?.name}
-          subtitle={selectedItem ? formatDeviceSubtitle(selectedItem.tvDevice) : undefined}
-          emptyStateTitle="Select a TV"
-          emptyStateDescription="Choose a device to view details and apps."
+          subtitle={selectedItem ? formatDeviceSubtitle(selectedItem.tvDevice, t) : undefined}
+          emptyStateTitle={t('devicesPage.tv.detail.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.tv.detail.emptyStateDescription')}
           onBack={() => setSelectedId(null)}
         />
       </SearchListLayout>
@@ -434,67 +469,71 @@ export function DevicesPage() {
         isOpen={isPairDialogOpen}
         onClose={closePairDialog}
         title={
-          pairingDevice ? `Pair ${formatDeviceName(pairingDevice.tvDevice)}` : 'Pair Android TV'
+          pairingDevice
+            ? t('devicesPage.tv.pair.dialogTitleWithName', {
+                name: formatDeviceName(pairingDevice.tvDevice),
+              })
+            : t('devicesPage.tv.pair.dialogTitleDefault')
         }
         maxWidth="sm"
       >
         <div className="space-y-4">
           <div className="rounded-xl border border-slate-800/70 bg-slate-950/70 p-4 text-xs text-slate-400">
-            Pair from Android TV: Settings → Developer options → Wireless debugging → Pair device.
+            {t('devicesPage.tv.pair.instructions')}
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              IP Address
+              {t('devicesPage.tv.pair.ipAddress')}
             </label>
             <input
               type="text"
               value={pairingIp}
               onChange={e => setPairingIp(e.target.value)}
-              placeholder="192.168.1.50"
+              placeholder={t('devicesPage.tv.pair.ipPlaceholder')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              Pairing Port
+              {t('devicesPage.tv.pair.pairingPort')}
             </label>
             <input
               type="text"
               value={pairingPort}
               onChange={e => setPairingPort(e.target.value)}
-              placeholder="Pairing port"
+              placeholder={t('devicesPage.tv.pair.pairingPortPlaceholder')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              Pairing Code
+              {t('devicesPage.tv.pair.pairingCode')}
             </label>
             <input
               type="text"
               value={pairingCode}
               onChange={e => setPairingCode(e.target.value)}
-              placeholder="6-digit code"
+              placeholder={t('devicesPage.tv.pair.pairingCodePlaceholder')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              Connect Port
+              {t('devicesPage.tv.pair.connectPort')}
             </label>
             <input
               type="text"
               value={connectPort}
               onChange={e => setConnectPort(e.target.value)}
-              placeholder="5555"
+              placeholder={t('devicesPage.tv.pair.connectPortPlaceholder')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
             <p className="mt-1 text-xs text-slate-500">
-              Use the wireless debugging connect port shown on the TV.
+              {t('devicesPage.tv.pair.connectPortHint')}
             </p>
           </div>
 
@@ -510,7 +549,7 @@ export function DevicesPage() {
               onClick={closePairDialog}
               className="rounded-xl border border-slate-700/60 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800/80 transition-colors duration-200"
             >
-              Close
+              {t('common.action.close')}
             </button>
             <button
               type="button"
@@ -518,7 +557,7 @@ export function DevicesPage() {
               disabled={pairingBusy || !pairingIp || !pairingPort || !pairingCode}
               className="rounded-xl border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-100 transition-colors duration-200 hover:border-sky-400/60 hover:bg-sky-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {pairingBusy ? 'Pairing...' : 'Pair'}
+              {pairingBusy ? t('devicesPage.tv.pair.pairingBusy') : t('devicesPage.tv.pair.pair')}
             </button>
             <button
               type="button"
@@ -526,7 +565,7 @@ export function DevicesPage() {
               disabled={checkingBusy || !pairingIp || !connectPort}
               className="rounded-xl border border-slate-700/60 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/80 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {checkingBusy ? 'Checking...' : 'Check pairing'}
+              {checkingBusy ? t('common.status.checking') : t('devicesPage.tv.pair.checkPairing')}
             </button>
           </div>
         </div>

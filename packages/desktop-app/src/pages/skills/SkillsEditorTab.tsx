@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { Plus, Trash2 } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
@@ -54,24 +56,31 @@ interface SkillsAgentsTabProps extends SkillsBaseTabProps {
   onToggleAgentLink: (agentId: string) => void;
 }
 
-const formatDate = (value?: string): string => {
+const formatDate = (value?: string, neverLabel = 'Never'): string => {
   if (!value) {
-    return 'Never';
+    return neverLabel;
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
-    return 'Never';
+    return neverLabel;
   }
   return date.toLocaleString();
 };
 
 export function SkillsDetailsTab({ item, draft, onDraftChange }: SkillsDetailsTabProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Details" description="Skill metadata and scope.">
+      <DetailSectionCard
+        title={t('skillsEditor.details.title')}
+        description={t('skillsEditor.details.description')}
+      >
         <div className="grid gap-3 md:grid-cols-2">
           <label className="block md:col-span-2">
-            <span className="mb-1 block text-xs text-slate-300">Name</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.name')}
+            </span>
             <input
               value={draft.name}
               onChange={event => onDraftChange({ name: event.target.value })}
@@ -80,7 +89,9 @@ export function SkillsDetailsTab({ item, draft, onDraftChange }: SkillsDetailsTa
           </label>
 
           <label className="block md:col-span-2">
-            <span className="mb-1 block text-xs text-slate-300">Description</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.description')}
+            </span>
             <input
               value={draft.description}
               onChange={event => onDraftChange({ description: event.target.value })}
@@ -89,20 +100,24 @@ export function SkillsDetailsTab({ item, draft, onDraftChange }: SkillsDetailsTa
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-xs text-slate-300">Kind</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.kind')}
+            </span>
             <select
               value={draft.kind}
               onChange={event => onDraftChange({ kind: event.target.value as SkillKind })}
               className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
             >
-              <option value="general">General</option>
-              <option value="website">Website</option>
-              <option value="app">App</option>
+              <option value="general">{t('skillsEditor.details.kinds.general')}</option>
+              <option value="website">{t('skillsEditor.details.kinds.website')}</option>
+              <option value="app">{t('skillsEditor.details.kinds.app')}</option>
             </select>
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-xs text-slate-300">Website</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.website')}
+            </span>
             <input
               value={draft.website}
               onChange={event => onDraftChange({ website: event.target.value })}
@@ -111,7 +126,9 @@ export function SkillsDetailsTab({ item, draft, onDraftChange }: SkillsDetailsTa
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-xs text-slate-300">App ID</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.appId')}
+            </span>
             <input
               value={draft.appId}
               onChange={event => onDraftChange({ appId: event.target.value })}
@@ -120,18 +137,24 @@ export function SkillsDetailsTab({ item, draft, onDraftChange }: SkillsDetailsTa
           </label>
 
           <label className="block">
-            <span className="mb-1 block text-xs text-slate-300">Tags</span>
+            <span className="mb-1 block text-xs text-slate-300">
+              {t('skillsEditor.details.fields.tags')}
+            </span>
             <input
               value={draft.tagsInput}
               onChange={event => onDraftChange({ tagsInput: event.target.value })}
-              placeholder="meshy, image-editing, upload"
+              placeholder={t('skillsEditor.details.placeholders.tags')}
               className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
             />
           </label>
         </div>
       </DetailSectionCard>
 
-      <div className="text-[11px] text-slate-500">Created {formatDate(item.skill.createdAt)}</div>
+      <div className="text-[11px] text-slate-500">
+        {t('skillsEditor.details.created', {
+          date: formatDate(item.skill.createdAt, t('skillsEditor.common.never')),
+        })}
+      </div>
     </div>
   );
 }
@@ -142,11 +165,13 @@ export function SkillsActionsTab({
   onAddAction,
   onRemoveAction,
 }: SkillsActionsTabProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Actions"
-        description="Define individual actions so search and recommendations can target exact workflows."
+        title={t('skillsEditor.actions.title')}
+        description={t('skillsEditor.actions.description')}
         headerRight={
           <button
             type="button"
@@ -154,13 +179,13 @@ export function SkillsActionsTab({
             className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-xs text-slate-200 hover:border-slate-500"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add Action
+            {t('skillsEditor.actions.addAction')}
           </button>
         }
       >
         {draft.actions.length === 0 ? (
           <div className="rounded-lg border border-slate-700/70 bg-slate-950/40 p-3 text-xs text-slate-400">
-            No actions yet. Add at least one action workflow.
+            {t('skillsEditor.actions.empty')}
           </div>
         ) : (
           <div className="space-y-3">
@@ -171,7 +196,7 @@ export function SkillsActionsTab({
               >
                 <div className="mb-2 flex items-center gap-2">
                   <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
-                    Action {index + 1}
+                    {t('skillsEditor.actions.actionIndex', { index: index + 1 })}
                   </span>
                   <button
                     type="button"
@@ -179,51 +204,59 @@ export function SkillsActionsTab({
                     className="ml-auto inline-flex items-center gap-1 rounded-md border border-rose-800/70 bg-rose-900/30 px-2 py-0.5 text-[11px] text-rose-200 hover:border-rose-600"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    Remove
+                    {t('common.action.remove')}
                   </button>
                 </div>
 
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="block">
-                    <span className="mb-1 block text-xs text-slate-300">Action Name</span>
+                    <span className="mb-1 block text-xs text-slate-300">
+                      {t('skillsEditor.actions.fields.name')}
+                    </span>
                     <input
                       value={action.name}
                       onChange={event => onActionChange(action.id, { name: event.target.value })}
-                      placeholder="create_3d_from_image"
+                      placeholder={t('skillsEditor.actions.placeholders.name')}
                       className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                     />
                   </label>
 
                   <label className="block">
-                    <span className="mb-1 block text-xs text-slate-300">Action Tags</span>
+                    <span className="mb-1 block text-xs text-slate-300">
+                      {t('skillsEditor.actions.fields.tags')}
+                    </span>
                     <input
                       value={action.tagsInput}
                       onChange={event =>
                         onActionChange(action.id, { tagsInput: event.target.value })
                       }
-                      placeholder="upload, generate, download"
+                      placeholder={t('skillsEditor.actions.placeholders.tags')}
                       className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                     />
                   </label>
 
                   <label className="block md:col-span-2">
-                    <span className="mb-1 block text-xs text-slate-300">Action Description</span>
+                    <span className="mb-1 block text-xs text-slate-300">
+                      {t('skillsEditor.actions.fields.description')}
+                    </span>
                     <input
                       value={action.description}
                       onChange={event =>
                         onActionChange(action.id, { description: event.target.value })
                       }
-                      placeholder="Uploads an image and generates a textured 3D model"
+                      placeholder={t('skillsEditor.actions.placeholders.description')}
                       className="w-full rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                     />
                   </label>
 
                   <label className="block md:col-span-2">
-                    <span className="mb-1 block text-xs text-slate-300">Action Steps</span>
+                    <span className="mb-1 block text-xs text-slate-300">
+                      {t('skillsEditor.actions.fields.steps')}
+                    </span>
                     <textarea
                       value={action.content}
                       onChange={event => onActionChange(action.id, { content: event.target.value })}
-                      placeholder="1. p1_browser navigate https://www.meshy.ai/workspace\n2. p1_browser select_file ..."
+                      placeholder={t('skillsEditor.actions.placeholders.steps')}
                       className="min-h-[140px] w-full resize-y rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 font-mono text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
                     />
                   </label>
@@ -238,11 +271,13 @@ export function SkillsActionsTab({
 }
 
 export function SkillsNotesTab({ draft, onDraftChange }: SkillsNotesTabProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Notes"
-        description="Optional top-level context shared by all actions."
+        title={t('skillsEditor.notes.title')}
+        description={t('skillsEditor.notes.description')}
       >
         <textarea
           value={draft.content}
@@ -259,11 +294,13 @@ export function SkillsLinkedAgentsTab({
   sortedAgents,
   onToggleAgentLink,
 }: SkillsAgentsTabProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Agents"
-        description="Agents linked here receive this skill for recommendation and macro injection."
+        title={t('skillsEditor.agents.title')}
+        description={t('skillsEditor.agents.description')}
       >
         <div className="grid gap-1 md:grid-cols-2">
           {sortedAgents.map(agent => {

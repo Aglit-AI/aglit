@@ -6,7 +6,7 @@ import { typedApi } from '../../api/desktop-api';
 import { Dialog } from '../Dialog';
 import { UpgradePlanDialog } from '../UpgradePlanDialog';
 
-type SharePlatform = 'facebook' | 'messages' | 'tiktok' | 'instagram';
+type SharePlatform = 'facebook' | 'messages' | 'tiktok' | 'instagram' | 'share_link';
 type UserTier = 'free' | 'pro' | 'business' | 'enterprise';
 
 interface AnywhereAccessUnlockDialogProps {
@@ -23,6 +23,7 @@ const SHARE_LABELS: Record<SharePlatform, string> = {
   messages: 'Messages',
   tiktok: 'TikTok',
   instagram: 'Instagram',
+  share_link: 'Share Link',
 };
 
 const SHARE_ORDER: SharePlatform[] = ['facebook', 'messages', 'tiktok', 'instagram'];
@@ -41,6 +42,8 @@ const buildShareUrl = (platform: SharePlatform, shareText: string, shareLink: st
       return 'https://www.tiktok.com/upload?lang=en';
     case 'instagram':
       return 'https://www.instagram.com/';
+    case 'share_link':
+      return shareLink;
     default:
       return shareLink;
   }
@@ -120,6 +123,28 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
       window.open(shareUrl, '_blank', 'noopener,noreferrer');
       setShareIntentOpenedAt(openedAt);
       setShareIntentPlatform(platform);
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    const openedAt = Date.now();
+    const shareCopyPayload = `${shareText} ${shareLink}`.trim();
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+      await navigator.clipboard.writeText(shareCopyPayload);
+      setSelectedPlatform('share_link');
+      setShareIntentOpenedAt(openedAt);
+      setShareIntentPlatform('share_link');
+      setInfoMessage('Shareable link copied. Share it anywhere, then claim your 1-month unlock.');
+      setErrorMessage(null);
+    } catch (error) {
+      setErrorMessage(
+        error instanceof Error
+          ? `${error.message}. You can still share manually: ${shareLink}`
+          : `Could not copy link. You can still share manually: ${shareLink}`
+      );
     }
   };
 
@@ -234,6 +259,15 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
               );
             })}
           </div>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyShareLink()}
+            className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-slate-500 hover:bg-slate-700/70"
+          >
+            <Share2 size={13} />
+            Copy shareable link
+          </button>
 
           <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
             <div className="inline-flex items-center gap-1 rounded-full border border-slate-600/60 px-2 py-1">

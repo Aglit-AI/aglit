@@ -50,6 +50,7 @@ interface EntityCardProps {
 }
 
 function EntityCard({ entityId, entityType, memoryCount, onClick }: EntityCardProps) {
+  const { t } = useTypedTranslation();
   const Icon = entityType === 'app' ? Package : Globe;
 
   return (
@@ -67,7 +68,7 @@ function EntityCard({ entityId, entityType, memoryCount, onClick }: EntityCardPr
             {entityId}
           </p>
           <p className="text-xs text-slate-500">
-            {memoryCount} {memoryCount === 1 ? 'memory' : 'memories'}
+            {t('agents.memories.entityCount', { count: memoryCount })}
           </p>
         </div>
       </div>
@@ -195,7 +196,8 @@ function MemoryDialog({
     updateWebsiteMemory.isPending;
 
   const Icon = entityType === 'app' ? Package : Globe;
-  const typeLabel = entityType === 'app' ? 'App' : 'Website';
+  const typeLabel =
+    entityType === 'app' ? t('agents.memories.type.app') : t('agents.memories.type.website');
 
   // Reset state when dialog closes
   const handleClose = useCallback(() => {
@@ -218,7 +220,7 @@ function MemoryDialog({
             <div>
               <h2 className="text-lg font-semibold text-white">{entityId}</h2>
               <p className="text-sm text-slate-400">
-                {typeLabel} memories ({memories.length})
+                {t('agents.memories.dialog.header', { type: typeLabel, count: memories.length })}
               </p>
             </div>
           </div>
@@ -230,7 +232,7 @@ function MemoryDialog({
               onClick={() => setIsCreating(true)}
               className="mb-4 inline-flex items-center gap-2 px-3 py-2 text-sm text-sky-400 hover:text-sky-300 border border-sky-500/30 rounded-lg hover:bg-sky-500/10 transition-colors"
             >
-              <Plus size={16} /> Add Memory
+              <Plus size={16} /> {t('agents.memories.actions.addMemory')}
             </button>
           )}
 
@@ -240,7 +242,7 @@ function MemoryDialog({
               <textarea
                 value={newContent}
                 onChange={e => setNewContent(e.target.value)}
-                placeholder="Enter memory content..."
+                placeholder={t('agents.memories.placeholders.content')}
                 className="w-full p-3 text-sm border border-slate-700/60 rounded-lg min-h-[100px] resize-none bg-slate-950 text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-400/50"
                 autoFocus
               />
@@ -253,7 +255,7 @@ function MemoryDialog({
                   }}
                   className="px-3 py-1.5 text-sm border border-slate-700/60 rounded-lg text-slate-300 hover:bg-slate-800"
                 >
-                  Cancel
+                  {t('common.action.cancel')}
                 </button>
                 <button
                   type="button"
@@ -261,7 +263,7 @@ function MemoryDialog({
                   disabled={!newContent.trim() || isPending}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
                 >
-                  <Save size={14} /> Save
+                  <Save size={14} /> {t('common.action.save')}
                 </button>
               </div>
             </div>
@@ -272,8 +274,8 @@ function MemoryDialog({
             {memories.length === 0 && !isCreating ? (
               <div className="flex flex-col items-center justify-center py-12 text-slate-500">
                 <Icon className="h-10 w-10 mb-3 opacity-40" />
-                <p className="text-sm">No memories yet</p>
-                <p className="text-xs mt-1">Click "Add Memory" to create one</p>
+                <p className="text-sm">{t('agents.memories.empty.title')}</p>
+                <p className="text-xs mt-1">{t('agents.memories.empty.description')}</p>
               </div>
             ) : (
               memories.map(memory => (
@@ -298,7 +300,7 @@ function MemoryDialog({
                           }}
                           className="px-3 py-1.5 text-sm border border-slate-700/60 rounded-lg text-slate-300 hover:bg-slate-800"
                         >
-                          Cancel
+                          {t('common.action.cancel')}
                         </button>
                         <button
                           type="button"
@@ -306,7 +308,7 @@ function MemoryDialog({
                           disabled={!editingContent.trim() || isPending}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm rounded-lg border border-sky-400/30 bg-sky-500/20 text-sky-100 hover:bg-sky-500/30 disabled:opacity-50"
                         >
-                          <Save size={14} /> Save
+                          <Save size={14} /> {t('common.action.save')}
                         </button>
                       </div>
                     </div>
@@ -314,7 +316,11 @@ function MemoryDialog({
                     <>
                       <p className="text-sm text-slate-300 whitespace-pre-wrap">{memory.content}</p>
                       <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-700/40 text-xs text-slate-500">
-                        <span>Updated {new Date(memory.updatedAt).toLocaleDateString()}</span>
+                        <span>
+                          {t('agents.memories.updatedAt', {
+                            date: new Date(memory.updatedAt).toLocaleDateString(),
+                          })}
+                        </span>
                         <div className="flex gap-1">
                           <button
                             type="button"
@@ -323,7 +329,7 @@ function MemoryDialog({
                               setEditingContent(memory.content);
                             }}
                             className="p-1.5 hover:bg-slate-800 rounded-lg transition-colors"
-                            title="Edit"
+                            title={t('common.action.edit')}
                           >
                             <Edit2 size={14} />
                           </button>
@@ -331,7 +337,7 @@ function MemoryDialog({
                             type="button"
                             onClick={() => setMemoryToDelete(memory.id)}
                             className="p-1.5 hover:bg-red-500/20 hover:text-red-400 rounded-lg transition-colors"
-                            title="Delete"
+                            title={t('common.action.delete')}
                           >
                             <Trash2 size={14} />
                           </button>
@@ -350,10 +356,10 @@ function MemoryDialog({
         isOpen={!!memoryToDelete}
         onClose={() => setMemoryToDelete(null)}
         onConfirm={handleDelete}
-        title="Delete Memory"
-        message="Are you sure you want to delete this memory? This action cannot be undone."
-        confirmText="Delete"
-        cancelText="Cancel"
+        title={t('agents.memories.deleteDialog.title')}
+        message={t('agents.memories.deleteDialog.message')}
+        confirmText={t('common.action.delete')}
+        cancelText={t('common.action.cancel')}
         variant="danger"
       />
     </>
@@ -380,6 +386,7 @@ export function MemoriesTab({
   agentMemoriesDeleting,
   agentMemoriesError,
 }: MemoriesTabProps) {
+  const { t } = useTypedTranslation();
   const agentId = item.id;
 
   // App and website memories
@@ -439,15 +446,16 @@ export function MemoriesTab({
     <div className="space-y-6 py-8">
       {/* Memory Enable Toggle */}
       <DetailSectionCard
-        title="Memory Settings"
-        description="Configure whether this agent can store and retrieve memories across sessions."
+        title={t('agents.memories.settings.title')}
+        description={t('agents.memories.settings.description')}
       >
         <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-700/70 bg-slate-950/60 px-4 py-3">
           <div className="flex-1">
-            <p className="text-sm font-medium text-slate-100">Enable Memory</p>
+            <p className="text-sm font-medium text-slate-100">
+              {t('agents.memories.settings.enable')}
+            </p>
             <p className="text-xs text-slate-400 mt-1">
-              When enabled, this agent can save learnings, session IDs, and asset references so
-              future runs can reference what happened.
+              {t('agents.memories.settings.enableDescription')}
             </p>
           </div>
           <button
@@ -470,12 +478,16 @@ export function MemoriesTab({
 
       {/* Agent-Level Memories */}
       <DetailSectionCard
-        title="Agent Memories"
-        description="General learnings and context for this agent. Stored as plain text."
+        title={t('agents.memories.agent.title')}
+        description={t('agents.memories.agent.description')}
         headerRight={
           <div className="flex items-center gap-2 text-xs text-slate-500">
             {agentMemoriesUpdatedAt && (
-              <span>Updated {new Date(agentMemoriesUpdatedAt).toLocaleDateString()}</span>
+              <span>
+                {t('agents.memories.updatedAt', {
+                  date: new Date(agentMemoriesUpdatedAt).toLocaleDateString(),
+                })}
+              </span>
             )}
             {agentMemoriesByteLimit && (
               <span className="px-2 py-0.5 rounded bg-slate-800/60 border border-slate-700/40">
@@ -501,7 +513,7 @@ export function MemoriesTab({
               className="min-h-[200px] w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-4 py-3 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500"
               value={agentMemoriesText}
               onChange={event => onAgentMemoriesTextChange(event.target.value)}
-              placeholder="Summaries, IDs, and lessons go here..."
+              placeholder={t('agents.memories.agent.placeholder')}
               disabled={agentMemoriesLoading || agentMemoriesActionInProgress}
             />
             <div className="flex justify-between mt-4">
@@ -511,7 +523,9 @@ export function MemoriesTab({
                 disabled={agentMemoriesActionInProgress || !agentMemoriesText.trim()}
                 className="px-4 py-2 text-sm font-semibold text-red-400 hover:text-red-300 border border-red-500/30 rounded-lg hover:bg-red-500/10 disabled:opacity-50 transition-colors"
               >
-                {agentMemoriesDeleting ? 'Deleting...' : 'Clear All'}
+                {agentMemoriesDeleting
+                  ? t('common.status.deleting')
+                  : t('agents.memories.agent.clearAll')}
               </button>
               <button
                 type="button"
@@ -519,7 +533,9 @@ export function MemoriesTab({
                 disabled={agentMemoriesActionInProgress}
                 className="px-4 py-2 text-sm font-semibold text-sky-100 border border-sky-400/30 bg-sky-500/20 rounded-lg hover:bg-sky-500/30 disabled:opacity-50 transition-colors"
               >
-                {agentMemoriesSaving ? 'Saving...' : 'Save Memories'}
+                {agentMemoriesSaving
+                  ? t('common.status.saving')
+                  : t('agents.memories.agent.saveMemories')}
               </button>
             </div>
           </>
@@ -528,14 +544,14 @@ export function MemoriesTab({
 
       {/* App-Specific Memories */}
       <DetailSectionCard
-        title="App Memories"
-        description="Memories associated with specific applications (by bundle ID)."
+        title={t('agents.memories.app.title')}
+        description={t('agents.memories.app.description')}
         headerRight={
           <button
             type="button"
             onClick={handleRefresh}
             className="p-1.5 text-slate-500 hover:text-slate-300 hover:bg-slate-700 rounded transition-colors"
-            title="Refresh"
+            title={t('common.action.refresh')}
           >
             <RefreshCcw size={14} className={isRefreshing ? 'animate-spin' : ''} />
           </button>
@@ -548,10 +564,8 @@ export function MemoriesTab({
         ) : appMemoriesList.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-slate-500">
             <Package className="h-8 w-8 mb-2 opacity-50" />
-            <p className="text-sm">No app memories</p>
-            <p className="text-xs mt-1">
-              App memories are created when the agent learns about specific applications.
-            </p>
+            <p className="text-sm">{t('agents.memories.app.emptyTitle')}</p>
+            <p className="text-xs mt-1">{t('agents.memories.app.emptyDescription')}</p>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
@@ -566,7 +580,7 @@ export function MemoriesTab({
             ))}
             {appMemoriesList.length > 6 && (
               <div className="col-span-2 text-center text-xs text-slate-500 pt-2">
-                +{appMemoriesList.length - 6} more apps
+                {t('agents.memories.app.moreApps', { count: appMemoriesList.length - 6 })}
               </div>
             )}
           </div>
@@ -575,8 +589,8 @@ export function MemoriesTab({
 
       {/* Website-Specific Memories */}
       <DetailSectionCard
-        title="Website Memories"
-        description="Memories associated with specific websites (by domain)."
+        title={t('agents.memories.website.title')}
+        description={t('agents.memories.website.description')}
       >
         {isLoadingWebsites ? (
           <div className="flex items-center justify-center py-8">
@@ -585,10 +599,8 @@ export function MemoriesTab({
         ) : websiteMemoriesList.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-slate-500">
             <Globe className="h-8 w-8 mb-2 opacity-50" />
-            <p className="text-sm">No website memories</p>
-            <p className="text-xs mt-1">
-              Website memories are created when the agent learns about specific domains.
-            </p>
+            <p className="text-sm">{t('agents.memories.website.emptyTitle')}</p>
+            <p className="text-xs mt-1">{t('agents.memories.website.emptyDescription')}</p>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3">
@@ -603,7 +615,9 @@ export function MemoriesTab({
             ))}
             {websiteMemoriesList.length > 6 && (
               <div className="col-span-2 text-center text-xs text-slate-500 pt-2">
-                +{websiteMemoriesList.length - 6} more websites
+                {t('agents.memories.website.moreWebsites', {
+                  count: websiteMemoriesList.length - 6,
+                })}
               </div>
             )}
           </div>

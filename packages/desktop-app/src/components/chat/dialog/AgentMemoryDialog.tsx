@@ -742,7 +742,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     <div className="flex items-center justify-between px-3 sm:px-4 py-2 sm:py-2.5 bg-slate-800/60 border-b border-slate-700/40 flex-shrink-0">
       <div className="flex items-center gap-2">
         <Brain className="h-4 w-4 text-sky-400" />
-        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">Memory</h2>
+        <h2 className="text-[11px] sm:text-xs font-semibold text-slate-200">
+          {t('agents.memories.dialogTitle')}
+        </h2>
       </div>
       <button
         type="button"
@@ -800,7 +802,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                   onClick={handleStartEditOverall}
                   disabled={saving}
                   className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
-                  title="Edit"
+                  title={t('common.action.edit')}
                 >
                   <Pencil className="w-3 h-3" />
                 </button>
@@ -809,7 +811,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                   onClick={handleDeleteOverall}
                   disabled={saving}
                   className="p-1 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
-                  title="Delete"
+                  title={t('common.action.delete')}
                 >
                   <Trash2 className="w-3 h-3" />
                 </button>
@@ -920,7 +922,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                                   onClick={() => handleStartEditMemory('app', appId, memory)}
                                   disabled={saving}
                                   className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
-                                  title="Edit"
+                                  title={t('common.action.edit')}
                                 >
                                   <Pencil className="w-2.5 h-2.5" />
                                 </button>
@@ -929,7 +931,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                                   onClick={() => handleDeleteMemory('app', appId, memory.id)}
                                   disabled={saving}
                                   className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
-                                  title="Delete"
+                                  title={t('common.action.delete')}
                                 >
                                   <Trash2 className="w-2.5 h-2.5" />
                                 </button>
@@ -1008,7 +1010,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                                   onClick={() => handleStartEditMemory('website', urlKey, memory)}
                                   disabled={saving}
                                   className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors disabled:opacity-50"
-                                  title="Edit"
+                                  title={t('common.action.edit')}
                                 >
                                   <Pencil className="w-2.5 h-2.5" />
                                 </button>
@@ -1017,7 +1019,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                                   onClick={() => handleDeleteMemory('website', urlKey, memory.id)}
                                   disabled={saving}
                                   className="p-0.5 rounded hover:bg-slate-700/50 text-slate-400 hover:text-rose-400 transition-colors disabled:opacity-50"
-                                  title="Delete"
+                                  title={t('common.action.delete')}
                                 >
                                   <Trash2 className="w-2.5 h-2.5" />
                                 </button>
@@ -1058,7 +1060,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
         </div>
 
         {loadingProposals && !learningProposals && (
-          <div className="text-center py-6 text-slate-400 text-xs">Loading proposals...</div>
+          <div className="text-center py-6 text-slate-400 text-xs">
+            {t('agents.memories.proposals.loading')}
+          </div>
         )}
 
         {proposalsError && (
@@ -1225,9 +1229,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     return (
       <div className="space-y-2">
         <TabHeader
-          description="Facts the agent will always remember."
+          description={t('agents.memories.facts.description')}
           onCreateClick={handleCreateFact}
-          createLabel="Add"
+          createLabel={t('common.action.add')}
         />
 
         {/* Create form */}
@@ -1237,7 +1241,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
               type="text"
               value={newFactContent}
               onChange={e => setNewFactContent(e.target.value)}
-              placeholder="e.g., My dog's name is Max"
+              placeholder={t('agents.memories.facts.contentPlaceholder')}
               className="w-full rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
               autoFocus
             />
@@ -1246,7 +1250,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                 type="text"
                 value={newFactCategory}
                 onChange={e => setNewFactCategory(e.target.value)}
-                placeholder="Category (optional)"
+                placeholder={t('agents.memories.facts.categoryOptionalPlaceholder')}
                 className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
               />
               <button
@@ -1270,7 +1274,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
         {/* Facts list */}
         {facts.length === 0 ? (
-          <div className="text-center py-4 text-slate-500 text-[11px]">No facts yet.</div>
+          <div className="text-center py-4 text-slate-500 text-[11px]">
+            {t('agents.memories.facts.empty')}
+          </div>
         ) : (
           <>
             <div className="space-y-1">
@@ -1292,7 +1298,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                           type="text"
                           value={editCategory}
                           onChange={e => setEditCategory(e.target.value)}
-                          placeholder="Category"
+                          placeholder={t('agents.memories.facts.categoryPlaceholder')}
                           className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
                         />
                         <button
@@ -1327,7 +1333,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                           type="button"
                           onClick={() => handleStartEdit(fact)}
                           className="p-0.5 text-slate-400 hover:text-slate-200"
-                          title="Edit"
+                          title={t('common.action.edit')}
                         >
                           <Pencil className="w-2.5 h-2.5" />
                         </button>
@@ -1336,7 +1342,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                           onClick={() => handleDeleteFact(fact.id)}
                           disabled={saving}
                           className="p-0.5 text-slate-400 hover:text-rose-400 disabled:opacity-50"
-                          title="Delete"
+                          title={t('common.action.delete')}
                         >
                           <Trash2 className="w-2.5 h-2.5" />
                         </button>
@@ -1380,9 +1386,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
     return (
       <div className="space-y-2">
         <TabHeader
-          description="Fix misheard words in speech recognition."
+          description={t('agents.memories.mishearings.description')}
           onCreateClick={handleCreateMishearing}
-          createLabel="Add"
+          createLabel={t('common.action.add')}
         />
 
         {/* Create form */}
@@ -1392,7 +1398,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
               type="text"
               value={newMisheard}
               onChange={e => setNewMisheard(e.target.value)}
-              placeholder="Misheard"
+              placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
               className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
               autoFocus
               onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
@@ -1402,7 +1408,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
               type="text"
               value={newCorrected}
               onChange={e => setNewCorrected(e.target.value)}
-              placeholder="Correct"
+              placeholder={t('agents.memories.mishearings.correctPlaceholder')}
               className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-1 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
               onKeyDown={e => e.key === 'Enter' && handleSubmitMishearing()}
             />
@@ -1426,7 +1432,9 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
 
         {/* Corrections list */}
         {editingSttCorrections.length === 0 ? (
-          <div className="text-center py-4 text-slate-500 text-[11px]">No corrections yet.</div>
+          <div className="text-center py-4 text-slate-500 text-[11px]">
+            {t('agents.memories.mishearings.empty')}
+          </div>
         ) : (
           <>
             <div className="space-y-1">
@@ -1443,7 +1451,7 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                       onChange={e =>
                         handleUpdateSttCorrection(actualIndex, 'misheard', e.target.value)
                       }
-                      placeholder="Misheard"
+                      placeholder={t('agents.memories.mishearings.misheardPlaceholder')}
                       className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
                     />
                     <span className="text-slate-500 text-[10px]">→</span>
@@ -1453,14 +1461,14 @@ export const AgentMemoryDialog = memo(function AgentMemoryDialog({
                       onChange={e =>
                         handleUpdateSttCorrection(actualIndex, 'corrected', e.target.value)
                       }
-                      placeholder="Correct"
+                      placeholder={t('agents.memories.mishearings.correctPlaceholder')}
                       className="flex-1 rounded border border-slate-700/70 bg-slate-900/60 px-2 py-0.5 text-[11px] text-slate-100 placeholder:text-slate-500 focus:border-sky-500/50 focus:outline-none"
                     />
                     <button
                       type="button"
                       onClick={() => handleRemoveSttCorrection(actualIndex)}
                       className="p-0.5 text-slate-400 hover:text-rose-400 opacity-0 group-hover:opacity-100 transition-opacity"
-                      title="Remove"
+                      title={t('common.action.remove')}
                     >
                       <Trash2 className="w-2.5 h-2.5" />
                     </button>

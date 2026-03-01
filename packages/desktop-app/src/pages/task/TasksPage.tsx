@@ -189,32 +189,34 @@ const upsertTimeTrigger = (
 };
 
 const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onChange }) => {
+  const { t } = useTypedTranslation();
+
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Task Details"
-        description="Provide a descriptive name, categories, and summary so people understand what this task automates."
+        title={t('taskManagement.taskDetails')}
+        description={t('taskManagement.provideDetails')}
       >
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-            Name
+            {t('tasks.name')}
           </label>
           <input
             value={form.name}
             onChange={e => onChange({ name: e.target.value })}
-            placeholder="Weekly status digest"
+            placeholder={t('taskManagement.taskNamePlaceholder')}
             className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-            Description
+            {t('tasks.description')}
           </label>
           <textarea
             value={form.description}
             onChange={e => onChange({ description: e.target.value })}
-            placeholder="Summarize the latest engineering updates and share them with the leadership team."
+            placeholder={t('taskManagement.taskDescriptionPlaceholder')}
             rows={4}
             className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
@@ -222,7 +224,7 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-            Categories
+            {t('taskManagement.categoriesLabel')}
           </label>
           <input
             value={form.categories.join(', ')}
@@ -238,29 +240,29 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
                 ),
               })
             }
-            placeholder="Automation, Reporting"
+            placeholder={t('taskManagement.categoriesPlaceholder')}
             className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
           />
         </div>
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-            Status
+            {t('taskManagement.status')}
           </label>
           <select
             value={form.status}
             onChange={e => onChange({ status: e.target.value as TaskStatus })}
             className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
           >
-            <option value="draft">Draft</option>
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
+            <option value="draft">{t('taskManagement.draft')}</option>
+            <option value="active">{t('taskManagement.active')}</option>
+            <option value="paused">{t('taskManagement.paused')}</option>
           </select>
         </div>
 
         <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Chat behavior
+            {t('taskManagement.chatBehavior.title')}
           </p>
           <div className="mt-3 space-y-3">
             <label className="flex items-start gap-3">
@@ -271,9 +273,11 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
                 className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
               />
               <span>
-                <span className="block text-sm text-slate-100">Open windowed chat</span>
+                <span className="block text-sm text-slate-100">
+                  {t('taskManagement.chatBehavior.openWindowedChat')}
+                </span>
                 <span className="block text-xs text-slate-400">
-                  Keep this on to open the task run in a chat window.
+                  {t('taskManagement.chatBehavior.openWindowedChatDescription')}
                 </span>
               </span>
             </label>
@@ -285,9 +289,11 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
                 className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-sky-500"
               />
               <span>
-                <span className="block text-sm text-slate-100">Auto-approve tools</span>
+                <span className="block text-sm text-slate-100">
+                  {t('taskManagement.chatBehavior.autoApproveTools')}
+                </span>
                 <span className="block text-xs text-slate-400">
-                  Off by default. Turn on only when you want unattended execution.
+                  {t('taskManagement.chatBehavior.autoApproveToolsDescription')}
                 </span>
               </span>
             </label>
@@ -470,13 +476,13 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Schedule"
-        description="Configure a recurring cadence. Time-based triggers will automatically wake this task up."
+        title={t('taskManagement.schedule')}
+        description={t('taskManagement.scheduleDescription')}
       >
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Frequency
+              {t('taskManagement.frequency')}
             </label>
             <select
               value={selectedFrequency}
@@ -499,18 +505,18 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
               }}
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             >
-              <option value="once">One time</option>
-              <option value="hourly">Every hour</option>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week</option>
-              <option value="monthly">Every month</option>
-              <option value="custom">Cron expression</option>
+              <option value="once">{t('taskManagement.oneTime')}</option>
+              <option value="hourly">{t('taskManagement.everyHour')}</option>
+              <option value="daily">{t('taskManagement.everyDay')}</option>
+              <option value="weekly">{t('taskManagement.everyWeek')}</option>
+              <option value="monthly">{t('taskManagement.everyMonth')}</option>
+              <option value="custom">{t('taskManagement.cronExpression')}</option>
             </select>
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Start Date
+              {t('taskManagement.startDate')}
             </label>
             <input
               type="date"
@@ -524,7 +530,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             <>
               <div>
                 <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Time (24 hour)
+                  {t('taskManagement.time24Hour')}
                 </label>
                 <input
                   type="time"
@@ -536,7 +542,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
 
               <div>
                 <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Timezone
+                  {t('taskManagement.timezone')}
                 </label>
                 <select
                   value={form.timezone}
@@ -555,15 +561,13 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
         </div>
 
         {isHourlyPreset && (
-          <p className="text-xs text-slate-500">
-            Runs at minute 0 of every hour from the selected start date/time.
-          </p>
+          <p className="text-xs text-slate-500">{t('taskManagement.hourlyPresetHint')}</p>
         )}
 
         {showWeeklyControls && (
           <div className="pt-2">
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Days of week
+              {t('taskManagement.daysOfWeek')}
             </label>
             <div className="mt-2 flex flex-wrap gap-2">
               {WEEKDAY_OPTIONS.map(day => {
@@ -590,7 +594,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
         {showCronField && (
           <div className="pt-2">
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Cron Expression
+              {t('taskManagement.cronExpression')}
             </label>
             <input
               value={form.cronExpression || ''}
@@ -598,16 +602,14 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
               placeholder="0 9 * * 1-5"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             />
-            <p className="mt-2 text-xs text-slate-500">
-              Provide a standard cron expression in UTC.
-            </p>
+            <p className="mt-2 text-xs text-slate-500">{t('taskManagement.cronExpressionHint')}</p>
           </div>
         )}
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Webhook triggers"
-        description="Listen for incoming webhook events and run this task when they match."
+        title={t('taskManagement.webhookTriggers')}
+        description={t('taskManagement.webhookTriggersDescription')}
         headerRight={
           <div className="flex items-center gap-2">
             <button
@@ -616,7 +618,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
               className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
             >
               <RefreshCcw size={14} />
-              Refresh
+              {t('common.action.refresh')}
             </button>
             <DocsButton onClick={() => setShowWebhookDocs(true)} variant="header" />
           </div>
@@ -627,14 +629,14 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                  Webhook endpoint
+                  {t('taskManagement.webhookEndpoint')}
                 </p>
                 <p className="mt-1 text-sm text-slate-100">
                   {webhookConfig
                     ? webhookConfig.enabled
-                      ? webhookUrl || 'Preparing webhook URL...'
-                      : 'Disabled'
-                    : 'Click Refresh to load webhook status.'}
+                      ? webhookUrl || t('taskManagement.webhookPreparingUrl')
+                      : t('common.status.disabled')
+                    : t('taskManagement.webhookClickRefresh')}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -644,7 +646,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
                   >
                     <Copy size={14} />
-                    Copy URL
+                    {t('taskManagement.copyUrl')}
                   </button>
                 ) : null}
                 {webhookConfig?.enabled ? (
@@ -653,7 +655,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     disabled={webhookConfigStatus === 'loading'}
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40 disabled:opacity-60"
                   >
-                    Disable
+                    {t('common.action.disable')}
                   </button>
                 ) : (
                   <button
@@ -661,20 +663,20 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     disabled={webhookConfigStatus === 'loading'}
                     className="inline-flex items-center gap-1 rounded-xl border border-emerald-500/40 bg-emerald-950/40 px-3 py-2 text-xs font-medium text-emerald-100 hover:border-emerald-400/60 hover:bg-emerald-900/40 disabled:opacity-60"
                   >
-                    Enable
+                    {t('common.action.enable')}
                   </button>
                 )}
               </div>
             </div>
             <div className="mt-4">
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                API key
+                {t('taskManagement.apiKeyLabel')}
               </label>
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <input
                   value={webhookKeyName}
                   onChange={e => setWebhookKeyName(e.target.value)}
-                  placeholder="e.g. Production Webhook"
+                  placeholder={t('taskManagement.apiKeyPlaceholder')}
                   disabled={!webhookConfig?.enabled}
                   className="flex-1 rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-sky-400 focus:outline-none disabled:opacity-60"
                 />
@@ -683,28 +685,26 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                   disabled={!webhookConfig?.enabled || webhookKeyStatus === 'loading'}
                   className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80 disabled:opacity-60"
                 >
-                  Generate key
+                  {t('taskManagement.generateKey')}
                 </button>
               </div>
               {generatedWebhookKey ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-slate-800/60 bg-slate-950/70 px-3 py-2">
-                  <span className="text-xs text-slate-400">Key</span>
+                  <span className="text-xs text-slate-400">{t('taskManagement.key')}</span>
                   <code className="text-xs text-slate-100 break-all">{generatedWebhookKey}</code>
                   <button
                     onClick={() => handleCopyWebhookValue(generatedWebhookKey)}
                     className="ml-auto inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-2 py-1 text-[10px] font-medium text-slate-200 hover:bg-slate-900/80"
                   >
                     <Copy size={12} />
-                    Copy
+                    {t('common.action.copy')}
                   </button>
                 </div>
               ) : null}
             </div>
           </div>
           {webhookTriggers.length === 0 ? (
-            <p className="text-sm text-slate-400">
-              No webhook triggers yet. Add one to respond to external events.
-            </p>
+            <p className="text-sm text-slate-400">{t('taskManagement.noWebhookTriggers')}</p>
           ) : (
             webhookTriggers.map((trigger, index) => (
               <div
@@ -714,12 +714,12 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                      Event type
+                      {t('taskManagement.eventType')}
                     </label>
                     <input
                       value={trigger.eventType}
                       onChange={e => onUpdateWebhookTrigger(index, { eventType: e.target.value })}
-                      placeholder="github.push"
+                      placeholder={t('taskManagement.eventTypePlaceholder')}
                       className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-400 focus:outline-none"
                     />
                   </div>
@@ -730,7 +730,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
                   >
                     <Trash2 size={14} />
-                    Remove
+                    {t('common.action.remove')}
                   </button>
                 </div>
               </div>
@@ -741,23 +741,20 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
           >
             <Copy size={14} />
-            Add webhook trigger
+            {t('taskManagement.addWebhookTrigger')}
           </button>
         </div>
         <Dialog
           isOpen={showWebhookDocs}
           onClose={() => setShowWebhookDocs(false)}
-          title="Webhook trigger docs"
+          title={t('taskManagement.webhookDocs.title')}
           maxWidth="3xl"
         >
           <div className="space-y-4 text-sm text-slate-200">
-            <p>
-              Send a POST request with an API key to trigger tasks that subscribe to the matching
-              event type.
-            </p>
+            <p>{t('taskManagement.webhookDocs.sendPostDescription')}</p>
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Example request
+                {t('taskManagement.webhookDocs.exampleRequest')}
               </p>
               <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`curl -X POST "${webhookDocsUrl.replace('{eventType}', 'example.event')}" \\
   -H "Content-Type: application/json" \\
@@ -770,11 +767,11 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </div>
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Use payload in tool arguments
+                {t('taskManagement.webhookDocs.usePayloadInToolArguments')}
               </p>
               <p className="mt-2 text-xs text-slate-300">
-                Tool arguments support template tokens that resolve from workflow context. The
-                webhook payload is available at <code>results.webhook.payload</code>.
+                {t('taskManagement.webhookDocs.usePayloadDescriptionPrefix')}{' '}
+                <code>results.webhook.payload</code>.
               </p>
               <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`{
   "toolId": "p1_system_wait",
@@ -786,11 +783,10 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
             </div>
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/70 p-3">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Custom tool example
+                {t('taskManagement.webhookDocs.customToolExample')}
               </p>
               <p className="mt-2 text-xs text-slate-300">
-                Configure the task to invoke one custom tool, then keep business logic inside that
-                tool (including conditional debug chat calls).
+                {t('taskManagement.webhookDocs.customToolDescription')}
               </p>
               <pre className="mt-2 whitespace-pre-wrap text-xs text-slate-100">{`{
   "toolId": "p1_custom_open_url",
@@ -1232,6 +1228,7 @@ const buildTaskEntryPointNode = (
 };
 
 const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
+  const { t } = useTypedTranslation();
   const toolNode = useMemo(() => workflow.tool as ToolActionNode | undefined, [workflow.tool]);
   const agents = useAgentStore(state => state.agents);
   const visibleAgents = useMemo(
@@ -1251,10 +1248,10 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
         : [
             {
               id: DEFAULT_CHAT_AGENT_ID,
-              label: 'Root Agent',
+              label: t('taskManagement.action.rootAgentFallback'),
             },
           ],
-    [visibleAgents]
+    [visibleAgents, t]
   );
   const entryPointConfig = useMemo(() => parseTaskEntryPointConfig(toolNode ?? null), [toolNode]);
   const mode = entryPointConfig.mode;
@@ -1362,29 +1359,31 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Task action"
-        description="Choose one entry point: create chat, inline lambda snippet, or script entry path."
+        title={t('taskManagement.action.title')}
+        description={t('taskManagement.action.description')}
       >
         <div className="space-y-5">
           <div>
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Entry point
+              {t('taskManagement.action.entryPoint')}
             </label>
             <select
               value={mode}
               onChange={event => updateMode(event.target.value as TaskEntryPointMode)}
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-400 focus:outline-none"
             >
-              <option value="createChat">Create chat</option>
-              <option value="lambdaInline">Lambda snippet (inline)</option>
-              <option value="lambdaEntryPath">Lambda module (entry path)</option>
+              <option value="createChat">{t('taskManagement.action.modes.createChat')}</option>
+              <option value="lambdaInline">{t('taskManagement.action.modes.lambdaInline')}</option>
+              <option value="lambdaEntryPath">
+                {t('taskManagement.action.modes.lambdaEntryPath')}
+              </option>
             </select>
           </div>
 
           {mode === 'createChat' ? (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Agent
+                {t('tasks.agent')}
               </label>
               <select
                 value={selectedAgentId}
@@ -1399,11 +1398,11 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
               </select>
               {visibleAgents.length === 0 ? (
                 <p className="mt-2 text-xs text-slate-500">
-                  No non-hidden user agents available. Falling back to `root-agent`.
+                  {t('taskManagement.action.noVisibleAgents')}
                 </p>
               ) : null}
               <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Message
+                {t('taskManagement.action.message')}
               </label>
               <textarea
                 value={entryPointConfig.chat.message}
@@ -1415,7 +1414,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
           ) : mode === 'lambdaInline' ? (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Inline code
+                {t('taskManagement.action.inlineCode')}
               </label>
               <textarea
                 value={lambdaConfig.inlineCode}
@@ -1424,32 +1423,33 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                 className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-3 font-mono text-xs text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
               <p className="mt-2 text-xs text-slate-500">
-                The snippet executes as{' '}
+                {t('taskManagement.action.inlineCodeHintPrefix')}{' '}
                 <code>
                   async ({`{ env, workflow, aglit }`}) =&gt; {`{ ... }`}
                 </code>
-                . Use{' '}
+                . {t('taskManagement.action.inlineCodeHintUse')}{' '}
                 <code>
                   await aglit.executeTool('p1_browser',{' '}
                   {`{ action: 'navigate', url: 'https://example.com' }`})
                 </code>{' '}
-                to call tools.
+                {t('taskManagement.action.inlineCodeHintSuffix')}
               </p>
             </div>
           ) : (
             <div>
               <label className="block text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Entry path
+                {t('taskManagement.action.entryPath')}
               </label>
               <input
                 value={lambdaConfig.entryPath}
                 onChange={event => updateEntryPath(event.target.value)}
-                placeholder="/absolute/path/to/main.ts"
+                placeholder={t('taskManagement.action.entryPathPlaceholder')}
                 className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
               <p className="mt-2 text-xs text-slate-500">
-                Module should export <code>default</code>, <code>handler</code>, or{' '}
-                <code>main</code> function.
+                {t('taskManagement.action.entryPathHintPrefix')} <code>default</code>,{' '}
+                <code>handler</code>, {t('taskManagement.action.entryPathHintOr')} <code>main</code>{' '}
+                {t('taskManagement.action.entryPathHintSuffix')}
               </p>
             </div>
           )}
@@ -1458,7 +1458,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
             <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  Environment variables
+                  {t('taskManagement.action.environmentVariables')}
                 </p>
                 <button
                   type="button"
@@ -1474,7 +1474,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                   }
                   className="rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-[11px] font-medium text-slate-200 hover:bg-slate-900"
                 >
-                  Add variable
+                  {t('taskManagement.action.addVariable')}
                 </button>
               </div>
               <div className="mt-3 space-y-2">
@@ -1491,7 +1491,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                           )
                         )
                       }
-                      placeholder="KEY"
+                      placeholder={t('taskManagement.action.keyPlaceholder')}
                       className="rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                     />
                     <input
@@ -1505,7 +1505,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                           )
                         )
                       }
-                      placeholder="value"
+                      placeholder={t('taskManagement.action.valuePlaceholder')}
                       className="rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
                     />
                     <button
@@ -1519,7 +1519,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
                       }
                       className="rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40"
                     >
-                      Remove
+                      {t('common.action.remove')}
                     </button>
                   </div>
                 ))}
@@ -1577,6 +1577,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   selectedRunId,
   onSelectRun,
 }) => {
+  const { t } = useTypedTranslation();
   const selectedRun = useMemo(
     () => runs.find(run => run.id === selectedRunId) ?? null,
     [runs, selectedRunId]
@@ -1585,7 +1586,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
   const renderActionSnapshot = (run: TaskRun | null) => {
     if (!run?.actionSnapshot) {
-      return <p className="text-sm text-slate-400">No action details captured.</p>;
+      return <p className="text-sm text-slate-400">{t('taskManagement.noActionDetails')}</p>;
     }
 
     const snapshot = run.actionSnapshot as Record<string, unknown>;
@@ -1616,7 +1617,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
     return (
       <div className="mt-4">
         <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-          Trigger context
+          {t('taskManagement.runDetailsLabels.triggerContext')}
         </h4>
         <dl className="mt-2 space-y-1 text-xs text-slate-400">
           {Object.entries(snapshot).map(([key, value]) => (
@@ -1635,8 +1636,8 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Run history"
-        description="Monitor when this task executed and the outcome."
+        title={t('taskManagement.runHistory')}
+        description={t('taskManagement.runHistoryDescription')}
         headerRight={
           <div className="flex items-center gap-2">
             <button
@@ -1645,14 +1646,14 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
               className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-950/40 px-3 py-2 text-xs font-medium text-rose-100 hover:border-rose-400/60 hover:bg-rose-900/40 disabled:cursor-not-allowed disabled:opacity-60"
             >
               <RotateCcw size={14} />
-              Cancel run
+              {t('taskManagement.cancelRun')}
             </button>
             <button
               onClick={onRefresh}
               className="inline-flex items-center gap-1 rounded-xl border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-900/80"
             >
               <RefreshCcw size={14} />
-              Refresh
+              {t('common.action.refresh')}
             </button>
           </div>
         }
@@ -1660,12 +1661,12 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
         {isLoading ? (
           <div className="flex items-center gap-3 text-sm text-slate-400">
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-            Loading runs…
+            {t('taskManagement.loadingRuns')}
           </div>
         ) : runs.length === 0 ? (
           <div className="flex items-center gap-3 text-sm text-slate-400">
             <AlertCircle size={16} />
-            This task has not run yet.
+            {t('taskManagement.noRunsYet')}
           </div>
         ) : (
           <div className="space-y-4">
@@ -1692,7 +1693,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
                     {new Date(run.startedAt).toLocaleString()}
                   </div>
                   <div className="mt-1 text-xs text-slate-400">
-                    {run.summary || 'No summary provided'}
+                    {run.summary || t('taskManagement.noSummaryProvided')}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1709,7 +1710,9 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
                   </span>
                   {run.finishedAt && (
                     <span className="text-xs text-slate-400">
-                      Completed {new Date(run.finishedAt).toLocaleTimeString()}
+                      {t('taskManagement.completedAt', {
+                        time: new Date(run.finishedAt).toLocaleTimeString(),
+                      })}
                     </span>
                   )}
                 </div>
@@ -1720,39 +1723,47 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Run details"
-        description="Inspect status, snapshots, and logs for the selected execution."
+        title={t('taskManagement.runDetails')}
+        description={t('taskManagement.runDetailsDescription')}
       >
         {selectedRun ? (
           <div className="space-y-6">
             <div>
               <p className="text-xs text-slate-400">
-                {selectedRun.summary || 'No summary provided.'}
+                {selectedRun.summary || t('taskManagement.noSummaryProvidedDetailed')}
               </p>
               <div className="mt-4 grid gap-4 text-xs text-slate-400 sm:grid-cols-2">
                 <div>
-                  <span className="block font-semibold text-slate-300">Status</span>
+                  <span className="block font-semibold text-slate-300">
+                    {t('taskManagement.status')}
+                  </span>
                   <span className="mt-1 inline-flex items-center rounded-full bg-slate-900/60 px-2 py-1 text-[11px] font-medium text-slate-200">
                     {selectedRun.status.charAt(0).toUpperCase() + selectedRun.status.slice(1)}
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-slate-300">Duration</span>
+                  <span className="block font-semibold text-slate-300">
+                    {t('taskManagement.duration')}
+                  </span>
                   <span className="mt-1 block text-slate-200">
                     {selectedRun.finishedAt
                       ? `${Math.max(0, (new Date(selectedRun.finishedAt).getTime() - new Date(selectedRun.startedAt).getTime()) / 1000).toFixed(1)}s`
-                      : 'In progress'}
+                      : t('taskManagement.inProgress')}
                   </span>
                 </div>
                 <div>
-                  <span className="block font-semibold text-slate-300">Started</span>
+                  <span className="block font-semibold text-slate-300">
+                    {t('taskManagement.started')}
+                  </span>
                   <span className="mt-1 block text-slate-200">
                     {new Date(selectedRun.startedAt).toLocaleString()}
                   </span>
                 </div>
                 {selectedRun.finishedAt && (
                   <div>
-                    <span className="block font-semibold text-slate-300">Finished</span>
+                    <span className="block font-semibold text-slate-300">
+                      {t('taskManagement.finished')}
+                    </span>
                     <span className="mt-1 block text-slate-200">
                       {new Date(selectedRun.finishedAt).toLocaleString()}
                     </span>
@@ -1763,7 +1774,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
 
             <div>
               <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                Action snapshot
+                {t('taskManagement.runDetailsLabels.actionSnapshot')}
               </h4>
               <div className="mt-2 rounded-xl border border-slate-800/60 bg-slate-950/50 p-4">
                 {renderActionSnapshot(selectedRun)}
@@ -1775,7 +1786,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             {selectedRunDetail?.logs && selectedRunDetail.logs.length > 0 && (
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  Logs
+                  {t('taskManagement.runDetailsLabels.logs')}
                 </h4>
                 <div className="mt-2 space-y-2">
                   {selectedRunDetail.logs.map((log, index) => (
@@ -1804,7 +1815,7 @@ const TaskRunsTab: React.FC<TaskRunsTabProps> = ({
             )}
           </div>
         ) : (
-          <div className="text-sm text-slate-400">Select a run from the list to view details.</div>
+          <div className="text-sm text-slate-400">{t('taskManagement.selectRunToView')}</div>
         )}
       </DetailSectionCard>
     </div>

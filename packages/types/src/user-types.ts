@@ -5,7 +5,12 @@ export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 
 // OAuth provider types
 export type OAuthProvider = 'google' | 'apple';
-export type AnywhereAccessSharePlatform = 'facebook' | 'messages' | 'tiktok' | 'instagram';
+export type AnywhereAccessSharePlatform =
+  | 'facebook'
+  | 'messages'
+  | 'tiktok'
+  | 'instagram'
+  | 'share_link';
 
 export type User = {
   /**

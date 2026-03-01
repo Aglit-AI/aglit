@@ -1,3 +1,5 @@
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Printer } from 'lucide-react';
@@ -12,60 +14,90 @@ type DevicesListItem = BaseListItem & {
   printer: PrinterDevice;
 };
 
-const formatPrinterName = (printer: PrinterDevice): string =>
-  printer.name || printer.id || 'Unknown printer';
+const formatPrinterName = (printer: PrinterDevice, t: TypedTFunction): string =>
+  printer.name || printer.id || t('devicesPage.printers.unknownPrinter');
 
-const formatPrinterSubtitle = (printer: PrinterDevice): string => {
-  const status = printer.status ? printer.status : printer.online === false ? 'Offline' : 'Unknown';
+const formatPrinterSubtitle = (printer: PrinterDevice, t: TypedTFunction): string => {
+  const status = printer.status
+    ? printer.status
+    : printer.online === false
+      ? t('common.status.offline')
+      : t('common.status.unknown');
   const location = printer.location ? printer.location : undefined;
   return [status, location].filter(Boolean).join(' · ');
 };
 
 const PrinterDetailsPanel = ({ item }: { item: DevicesListItem }) => {
+  const { t } = useTypedTranslation();
   const printer = item.printer;
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard title="Printer status" description="Current printer details.">
+      <DetailSectionCard
+        title={t('devicesPage.printers.statusCard.title')}
+        description={t('devicesPage.printers.statusCard.description')}
+      >
         <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Name</p>
-            <p className="mt-1 text-slate-100">{formatPrinterName(printer)}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.printers.labels.name')}
+            </p>
+            <p className="mt-1 text-slate-100">{formatPrinterName(printer, t)}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Status</p>
-            <p className="mt-1 text-slate-100">{printer.status ?? 'Unknown'}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.printers.labels.status')}
+            </p>
+            <p className="mt-1 text-slate-100">{printer.status ?? t('common.status.unknown')}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Default</p>
-            <p className="mt-1 text-slate-100">{printer.isDefault ? 'Yes' : 'No'}</p>
-          </div>
-          <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Online</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.printers.labels.default')}
+            </p>
             <p className="mt-1 text-slate-100">
-              {printer.online === undefined ? 'Unknown' : printer.online ? 'Yes' : 'No'}
+              {printer.isDefault ? t('common.yes') : t('common.no')}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+              {t('devicesPage.printers.labels.online')}
+            </p>
+            <p className="mt-1 text-slate-100">
+              {printer.online === undefined
+                ? t('common.status.unknown')
+                : printer.online
+                  ? t('common.yes')
+                  : t('common.no')}
             </p>
           </div>
           {printer.driver && (
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Driver</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.printers.labels.driver')}
+              </p>
               <p className="mt-1 text-slate-100">{printer.driver}</p>
             </div>
           )}
           {printer.location && (
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Location</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.printers.labels.location')}
+              </p>
               <p className="mt-1 text-slate-100">{printer.location}</p>
             </div>
           )}
           {printer.port && (
             <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Port</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.printers.labels.port')}
+              </p>
               <p className="mt-1 text-slate-100">{printer.port}</p>
             </div>
           )}
           {printer.uri && (
             <div className="sm:col-span-2">
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">URI</p>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                {t('devicesPage.printers.labels.uri')}
+              </p>
               <p className="mt-1 break-all text-slate-100">{printer.uri}</p>
             </div>
           )}
@@ -76,6 +108,7 @@ const PrinterDetailsPanel = ({ item }: { item: DevicesListItem }) => {
 };
 
 const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
+  const { t } = useTypedTranslation();
   const printer = item.printer;
   const [filePath, setFilePath] = useState('');
   const [jobName, setJobName] = useState('');
@@ -127,7 +160,7 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
 
   const handlePrint = useCallback(async () => {
     if (!filePath.trim()) {
-      setPrintStatus('Provide a file path to print.');
+      setPrintStatus(t('devicesPage.printers.print.status.provideFilePath'));
       return;
     }
 
@@ -167,13 +200,15 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
       });
 
       if (!result.success) {
-        throw new Error(result.error || 'Print request failed.');
+        throw new Error(result.error || t('devicesPage.printers.print.status.requestFailed'));
       }
 
       const message =
         result.data && typeof result.data === 'object' && 'jobId' in result.data
-          ? `Print submitted. Job ID: ${(result.data as { jobId?: string }).jobId ?? 'unknown'}`
-          : 'Print submitted.';
+          ? t('devicesPage.printers.print.status.submittedWithJobId', {
+              jobId: (result.data as { jobId?: string }).jobId ?? t('common.status.unknown'),
+            })
+          : t('devicesPage.printers.print.status.submitted');
       setPrintStatus(message);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -196,24 +231,25 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
     parseExtraOptions,
     printer.id,
     quality,
+    t,
   ]);
 
   return (
     <div className="space-y-6 py-6">
       <DetailSectionCard
-        title="Print a file"
-        description="Submit a print job from a local file path."
+        title={t('devicesPage.printers.print.title')}
+        description={t('devicesPage.printers.print.description')}
       >
         <div className="grid gap-4 text-sm text-slate-300">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              File path
+              {t('devicesPage.printers.print.fields.filePath')}
             </label>
             <input
               type="text"
               value={filePath}
               onChange={e => setFilePath(e.target.value)}
-              placeholder="/path/to/document.pdf"
+              placeholder={t('devicesPage.printers.print.placeholders.filePath')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
           </div>
@@ -221,19 +257,19 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Job name
+                {t('devicesPage.printers.print.fields.jobName')}
               </label>
               <input
                 type="text"
                 value={jobName}
                 onChange={e => setJobName(e.target.value)}
-                placeholder="Optional job label"
+                placeholder={t('devicesPage.printers.print.placeholders.jobName')}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Copies
+                {t('devicesPage.printers.print.fields.copies')}
               </label>
               <input
                 type="number"
@@ -248,29 +284,33 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Duplex
+                {t('devicesPage.printers.print.fields.duplex')}
               </label>
               <select
                 value={duplex}
                 onChange={e => setDuplex(e.target.value as typeof duplex)}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               >
-                <option value="none">Single-sided</option>
-                <option value="long-edge">Double-sided (long edge)</option>
-                <option value="short-edge">Double-sided (short edge)</option>
+                <option value="none">{t('devicesPage.printers.print.options.duplex.none')}</option>
+                <option value="long-edge">
+                  {t('devicesPage.printers.print.options.duplex.longEdge')}
+                </option>
+                <option value="short-edge">
+                  {t('devicesPage.printers.print.options.duplex.shortEdge')}
+                </option>
               </select>
             </div>
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Color
+                {t('devicesPage.printers.print.fields.color')}
               </label>
               <select
                 value={color}
                 onChange={e => setColor(e.target.value as typeof color)}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               >
-                <option value="color">Color</option>
-                <option value="mono">Monochrome</option>
+                <option value="color">{t('devicesPage.printers.print.options.color.color')}</option>
+                <option value="mono">{t('devicesPage.printers.print.options.color.mono')}</option>
               </select>
             </div>
           </div>
@@ -278,28 +318,32 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Quality
+                {t('devicesPage.printers.print.fields.quality')}
               </label>
               <select
                 value={quality}
                 onChange={e => setQuality(e.target.value as typeof quality)}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               >
-                <option value="draft">Draft</option>
-                <option value="normal">Normal</option>
-                <option value="high">High</option>
+                <option value="draft">
+                  {t('devicesPage.printers.print.options.quality.draft')}
+                </option>
+                <option value="normal">
+                  {t('devicesPage.printers.print.options.quality.normal')}
+                </option>
+                <option value="high">{t('devicesPage.printers.print.options.quality.high')}</option>
               </select>
             </div>
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                DPI
+                {t('devicesPage.printers.print.fields.dpi')}
               </label>
               <input
                 type="number"
                 min={75}
                 value={dpi}
                 onChange={e => setDpi(e.target.value)}
-                placeholder="e.g. 300"
+                placeholder={t('devicesPage.printers.print.placeholders.dpi')}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               />
             </div>
@@ -308,27 +352,31 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Paper size
+                {t('devicesPage.printers.print.fields.paperSize')}
               </label>
               <input
                 type="text"
                 value={paperSize}
                 onChange={e => setPaperSize(e.target.value)}
-                placeholder="Letter, A4"
+                placeholder={t('devicesPage.printers.print.placeholders.paperSize')}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-                Orientation
+                {t('devicesPage.printers.print.fields.orientation')}
               </label>
               <select
                 value={orientation}
                 onChange={e => setOrientation(e.target.value as typeof orientation)}
                 className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
               >
-                <option value="portrait">Portrait</option>
-                <option value="landscape">Landscape</option>
+                <option value="portrait">
+                  {t('devicesPage.printers.print.options.orientation.portrait')}
+                </option>
+                <option value="landscape">
+                  {t('devicesPage.printers.print.options.orientation.landscape')}
+                </option>
               </select>
             </div>
           </div>
@@ -341,7 +389,7 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
                 onChange={e => setCollate(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-700 bg-slate-900"
               />
-              Collate
+              {t('devicesPage.printers.print.fields.collate')}
             </label>
             <label className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
               <input
@@ -350,31 +398,31 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
                 onChange={e => setFitToPage(e.target.checked)}
                 className="h-4 w-4 rounded border-slate-700 bg-slate-900"
               />
-              Fit to page
+              {t('devicesPage.printers.print.fields.fitToPage')}
             </label>
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              Page ranges
+              {t('devicesPage.printers.print.fields.pageRanges')}
             </label>
             <input
               type="text"
               value={pageRanges}
               onChange={e => setPageRanges(e.target.value)}
-              placeholder="1-3,5"
+              placeholder={t('devicesPage.printers.print.placeholders.pageRanges')}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              Extra options (key=value per line)
+              {t('devicesPage.printers.print.fields.extraOptions')}
             </label>
             <textarea
               value={extraOptions}
               onChange={e => setExtraOptions(e.target.value)}
-              placeholder="media=Letter&#10;fit-to-page"
+              placeholder={t('devicesPage.printers.print.placeholders.extraOptions')}
               rows={3}
               className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
             />
@@ -393,7 +441,9 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
               disabled={printBusy || !filePath.trim()}
               className="rounded-xl border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-100 transition-colors duration-200 hover:border-sky-400/60 hover:bg-sky-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {printBusy ? 'Printing...' : 'Print'}
+              {printBusy
+                ? t('devicesPage.printers.print.printing')
+                : t('devicesPage.printers.print.print')}
             </button>
           </div>
         </div>
@@ -403,6 +453,7 @@ const PrinterPrintPanel = ({ item }: { item: DevicesListItem }) => {
 };
 
 export function DevicesPrintersPage() {
+  const { t } = useTypedTranslation();
   const printers = usePrinterStore(state => state.printers);
   const loading = usePrinterStore(state => state.loading);
   const error = usePrinterStore(state => state.error);
@@ -426,13 +477,13 @@ export function DevicesPrintersPage() {
     const now = new Date().toISOString();
     return printers.map(printer => ({
       id: printer.id,
-      name: formatPrinterName(printer),
-      description: formatPrinterSubtitle(printer),
+      name: formatPrinterName(printer, t),
+      description: formatPrinterSubtitle(printer, t),
       icon: <Printer className="h-4 w-4" />,
       createdAt: now,
       printer,
     }));
-  }, [printers]);
+  }, [printers, t]);
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -456,16 +507,16 @@ export function DevicesPrintersPage() {
     return [
       {
         id: 'details',
-        label: 'Details',
+        label: t('devicesPage.printers.tabs.details'),
         component: PrinterDetailsPanel,
       },
       {
         id: 'print',
-        label: 'Print',
+        label: t('devicesPage.printers.tabs.print'),
         component: PrinterPrintPanel,
       },
     ];
-  }, [selectedItem]);
+  }, [selectedItem, t]);
 
   return (
     <div className="flex h-full flex-col">
@@ -478,13 +529,13 @@ export function DevicesPrintersPage() {
           error={error}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search printers"
-          pageTitle="Printers"
-          pageDescription="Connected printers available to automation tools."
-          emptyStateTitle="No printers"
-          emptyStateDescription="Connect a printer to see it here."
-          noResultsTitle="No matching printers"
-          noResultsDescription="Try another search term."
+          searchPlaceholder={t('devicesPage.printers.list.searchPlaceholder')}
+          pageTitle={t('devicesPage.printers.list.pageTitle')}
+          pageDescription={t('devicesPage.printers.list.pageDescription')}
+          emptyStateTitle={t('devicesPage.printers.list.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.printers.list.emptyStateDescription')}
+          noResultsTitle={t('devicesPage.printers.list.noResultsTitle')}
+          noResultsDescription={t('devicesPage.printers.list.noResultsDescription')}
         />
 
         <DetailView<DevicesListItem>
@@ -492,9 +543,9 @@ export function DevicesPrintersPage() {
           tabs={detailTabs}
           actions={[]}
           title={selectedItem?.name}
-          subtitle={selectedItem ? formatPrinterSubtitle(selectedItem.printer) : undefined}
-          emptyStateTitle="Select a printer"
-          emptyStateDescription="Choose a printer to view details and print."
+          subtitle={selectedItem ? formatPrinterSubtitle(selectedItem.printer, t) : undefined}
+          emptyStateTitle={t('devicesPage.printers.detail.emptyStateTitle')}
+          emptyStateDescription={t('devicesPage.printers.detail.emptyStateDescription')}
           onBack={() => setSelectedId(null)}
         />
       </SearchListLayout>

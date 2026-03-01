@@ -1,4 +1,5 @@
 export * from './manifest.js';
+export * from './example.js';
 
 export * from './conventions/index.js';
 export * from './agents/index.js';

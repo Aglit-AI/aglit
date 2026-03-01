@@ -1,4 +1,5 @@
 import AdmZip from 'adm-zip';
+import { createHash } from 'crypto';
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as os from 'os';
@@ -610,12 +611,12 @@ export class AgentSyncService {
 
   /**
    * Generates a unique prefix for imported resources to avoid conflicts.
-   * Format: imported:{agentId}:
+   * Format: import<hash>_
    */
   private generateImportPrefix(agentId: string): string {
-    // Use short version of agent ID for the prefix (agent IDs are UUIDs)
-    const shortAgent = agentId.slice(0, 12);
-    return `imported:${shortAgent}:`;
+    const nonce = `${agentId}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
+    const hash = createHash('sha256').update(nonce).digest('hex').slice(0, 10);
+    return `import${hash}_`;
   }
 
   /**
@@ -641,12 +642,17 @@ export class AgentSyncService {
     importSource: { agentId: string; sourceUrl?: string }
   ): AgentConfig {
     const clone = serializeRecord(agent);
+    const originalId = clone.id;
 
-    delete (clone as any).id;
     delete (clone as any).version;
     delete (clone as any).createdAt;
     delete (clone as any).updatedAt;
     delete (clone as any).deletedAt;
+
+    // Keep imported agent IDs namespaced to avoid collisions with local agents.
+    if (originalId) {
+      clone.id = `${importPrefix}${originalId}`;
+    }
 
     // Add [Imported] prefix to name
     clone.name = this.prefixResourceName(clone.name);

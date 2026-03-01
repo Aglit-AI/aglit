@@ -5,6 +5,7 @@ import { Code2, FileText, Lock, Shield, Tag, X } from 'lucide-react';
 
 import { Dialog } from '../../../../components/Dialog';
 import { GradientButton } from '../../../../components/GradientButton';
+import { useTypedTranslation } from '../../../../i18n';
 import type { AgentToolContext } from '../../../../stores/agentStore';
 import { MCPTool } from '../../../../types/toolTypes';
 
@@ -37,6 +38,7 @@ export function ToolConfigureDialog({
   defaultRequireReason = false,
   readOnly = false,
 }: ToolConfigureDialogProps) {
+  const { t } = useTypedTranslation();
   const [activeTab, setActiveTab] = useState<TabType>('description');
   const [localToolContext, setLocalToolContext] = useState<AgentToolContext>({});
   const [toolDescriptionOverride, setToolDescriptionOverride] = useState('');
@@ -464,22 +466,26 @@ export function ToolConfigureDialog({
       <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
         <div className="space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-sky-300 mb-2">Description</h3>
+            <h3 className="text-sm font-semibold text-sky-300 mb-2">
+              {t('agents.toolConfigureDialog.sections.description.title')}
+            </h3>
             <p className="text-sm text-slate-300 leading-relaxed">
-              {tool?.description || 'No description available for this tool.'}
+              {tool?.description || t('agents.toolConfigureDialog.fallback.noDescription')}
             </p>
           </div>
 
           <div className="grid grid-cols-2 gap-4 pt-3 border-t border-blue-800/30">
             <div>
               <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Provider
+                {t('agents.toolConfigureDialog.labels.provider')}
               </span>
-              <p className="text-sm text-slate-300 mt-0.5">{tool?.providerId || 'custom'}</p>
+              <p className="text-sm text-slate-300 mt-0.5">
+                {tool?.providerId || t('agents.toolConfigureDialog.fallback.customProvider')}
+              </p>
             </div>
             <div>
               <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Tool ID
+                {t('agents.toolConfigureDialog.labels.toolId')}
               </span>
               <p className="text-sm text-slate-300 mt-0.5 font-mono">{tool?.id}</p>
             </div>
@@ -488,7 +494,7 @@ export function ToolConfigureDialog({
           {tool?.category && (
             <div className="pt-3 border-t border-blue-800/30">
               <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Category
+                {t('agents.toolConfigureDialog.labels.category')}
               </span>
               <p className="text-sm text-slate-300 mt-0.5">{tool.category}</p>
             </div>
@@ -502,10 +508,11 @@ export function ToolConfigureDialog({
           <div className="flex items-start gap-3">
             <Shield size={18} className="text-amber-400 mt-0.5 flex-shrink-0" />
             <div>
-              <h3 className="text-sm font-semibold text-amber-300 mb-1">Security</h3>
+              <h3 className="text-sm font-semibold text-amber-300 mb-1">
+                {t('agents.toolConfigureDialog.sections.security.title')}
+              </h3>
               <p className="text-sm text-slate-400">
-                This tool has security configurations. Review the approval settings tab for more
-                control.
+                {t('agents.toolConfigureDialog.sections.security.description')}
               </p>
             </div>
           </div>
@@ -518,7 +525,9 @@ export function ToolConfigureDialog({
         'properties' in tool.inputSchema &&
         Object.keys((tool.inputSchema as any).properties || {}).length > 0 && (
           <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
-            <h3 className="text-sm font-semibold text-sky-300 mb-3">Parameters</h3>
+            <h3 className="text-sm font-semibold text-sky-300 mb-3">
+              {t('agents.toolConfigureDialog.sections.parameters.title')}
+            </h3>
             <div className="space-y-2">
               {Object.entries((tool.inputSchema as any).properties || {}).map(
                 ([key, schema]: [string, any]) => (
@@ -530,11 +539,11 @@ export function ToolConfigureDialog({
                       <div className="flex items-center gap-2">
                         <span className="text-sm font-medium text-slate-200">{key}</span>
                         <span className="text-xs text-blue-400 font-mono">
-                          {schema.type || 'any'}
+                          {schema.type || t('agents.toolConfigureDialog.fallback.anyType')}
                         </span>
                         {(tool.inputSchema as any).required?.includes(key) && (
                           <span className="text-[10px] font-medium uppercase text-rose-400">
-                            required
+                            {t('agents.toolConfigureDialog.badges.required')}
                           </span>
                         )}
                       </div>
@@ -608,8 +617,10 @@ export function ToolConfigureDialog({
       return;
     }
     setReasonRequired(true);
-    setReasonText(reasonText.trim() || 'This tool needs approval because…');
-  }, [approvalRequired, reasonRequired, reasonText]);
+    setReasonText(
+      reasonText.trim() || t('agents.toolConfigureDialog.sections.approval.defaultReason')
+    );
+  }, [approvalRequired, reasonRequired, reasonText, t]);
 
   const isReadOnlyActions = useMemo(() => {
     if (actionOptions.length === 0) {
@@ -628,9 +639,11 @@ export function ToolConfigureDialog({
     <div className="space-y-6">
       <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
         <div>
-          <h3 className="text-sm font-semibold text-sky-300">Model Guidance</h3>
+          <h3 className="text-sm font-semibold text-sky-300">
+            {t('agents.toolConfigureDialog.sections.modelGuidance.title')}
+          </h3>
           <p className="text-xs text-slate-400 mt-1">
-            Hints and instructions to help the model understand when and how to use this tool.
+            {t('agents.toolConfigureDialog.sections.modelGuidance.description')}
           </p>
         </div>
 
@@ -649,13 +662,13 @@ export function ToolConfigureDialog({
               ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
               : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
           }`}
-          placeholder="Describe how the agent should use this tool…"
+          placeholder={t('agents.toolConfigureDialog.sections.modelGuidance.placeholder')}
         />
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
-              Category
+              {t('agents.toolConfigureDialog.labels.category')}
             </label>
             <input
               type="text"
@@ -672,13 +685,15 @@ export function ToolConfigureDialog({
                   ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
                   : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
               }`}
-              placeholder={tool?.providerId || 'Category…'}
+              placeholder={
+                tool?.providerId || t('agents.toolConfigureDialog.placeholders.category')
+              }
             />
           </div>
           <div>
             <label className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-slate-500">
               <Tag size={12} className="text-sky-500" />
-              Tags
+              {t('agents.toolConfigureDialog.labels.tags')}
             </label>
             <input
               type="text"
@@ -696,7 +711,7 @@ export function ToolConfigureDialog({
                   ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
                   : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
               }`}
-              placeholder="Press Enter to add tag"
+              placeholder={t('agents.toolConfigureDialog.placeholders.tags')}
             />
             {localToolContext.tags && localToolContext.tags.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
@@ -724,16 +739,17 @@ export function ToolConfigureDialog({
       {isDelegateTool && (
         <section className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5 space-y-4">
           <div>
-            <h3 className="text-sm font-semibold text-sky-300">Delegate Targets</h3>
+            <h3 className="text-sm font-semibold text-sky-300">
+              {t('agents.toolConfigureDialog.sections.delegateTargets.title')}
+            </h3>
             <p className="text-xs text-slate-400 mt-1">
-              Choose which agents this tool can delegate work to. The selected order determines the
-              attempted sequence.
+              {t('agents.toolConfigureDialog.sections.delegateTargets.description')}
             </p>
           </div>
 
           {delegateOptions.length === 0 ? (
             <div className="rounded-lg border border-dashed border-blue-800/40 px-3 py-6 text-center text-sm text-slate-400">
-              No additional agents are available for delegation yet.
+              {t('agents.toolConfigureDialog.sections.delegateTargets.empty')}
             </div>
           ) : (
             <div className="space-y-2">
@@ -763,7 +779,9 @@ export function ToolConfigureDialog({
                       {option.name}
                       {isCurrentAgent && !isSelected && (
                         <p className="text-xs text-slate-500 mt-0.5">
-                          The current agent cannot be added as a delegation target.
+                          {t(
+                            'agents.toolConfigureDialog.sections.delegateTargets.currentAgentBlocked'
+                          )}
                         </p>
                       )}
                     </div>
@@ -775,7 +793,7 @@ export function ToolConfigureDialog({
 
           {localToolContext.delegateTargets && localToolContext.delegateTargets.length > 0 && (
             <div className="pt-2 border-t border-blue-800/30 text-xs text-slate-400">
-              Execution order:{' '}
+              {t('agents.toolConfigureDialog.sections.delegateTargets.executionOrder')}:{' '}
               <span className="text-sky-300">
                 {localToolContext.delegateTargets.map(target => target.name).join(' → ')}
               </span>
@@ -788,18 +806,19 @@ export function ToolConfigureDialog({
         <div>
           <div className="flex items-center gap-2">
             <Code2 size={16} className="text-sky-500" />
-            <h3 className="text-sm font-semibold text-sky-300">Description Overrides</h3>
+            <h3 className="text-sm font-semibold text-sky-300">
+              {t('agents.toolConfigureDialog.sections.descriptionOverrides.title')}
+            </h3>
           </div>
           <p className="text-xs text-slate-400 mt-1">
-            Override tool or field descriptions to give the model better guidance. Leave blank to
-            use defaults.
+            {t('agents.toolConfigureDialog.sections.descriptionOverrides.description')}
           </p>
         </div>
 
         {/* Tool description override */}
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-slate-500 mb-1.5">
-            Tool Description
+            {t('agents.toolConfigureDialog.sections.descriptionOverrides.toolDescription')}
           </label>
           <textarea
             value={toolDescriptionOverride}
@@ -811,7 +830,12 @@ export function ToolConfigureDialog({
                 ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
                 : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
             }`}
-            placeholder={tool?.description || 'Override tool description...'}
+            placeholder={
+              tool?.description ||
+              t(
+                'agents.toolConfigureDialog.sections.descriptionOverrides.toolDescriptionPlaceholder'
+              )
+            }
           />
         </div>
 
@@ -822,7 +846,7 @@ export function ToolConfigureDialog({
           Object.keys((tool.inputSchema as any).properties || {}).length > 0 && (
             <div className="space-y-3">
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-500">
-                Field Descriptions
+                {t('agents.toolConfigureDialog.sections.descriptionOverrides.fieldDescriptions')}
               </label>
               {Object.entries((tool.inputSchema as any).properties || {}).map(
                 ([key, schema]: [string, any]) => (
@@ -833,11 +857,16 @@ export function ToolConfigureDialog({
                     <div className="flex items-center gap-2 mb-1.5">
                       <span className="text-sm font-medium text-slate-200">{key}</span>
                       <span className="text-xs text-blue-400 font-mono">
-                        {schema.type || 'any'}
+                        {schema.type || t('agents.toolConfigureDialog.fallback.anyType')}
                       </span>
                     </div>
                     {schema.description && (
-                      <p className="text-xs text-slate-500 mb-2">Default: {schema.description}</p>
+                      <p className="text-xs text-slate-500 mb-2">
+                        {t(
+                          'agents.toolConfigureDialog.sections.descriptionOverrides.defaultPrefix'
+                        )}{' '}
+                        {schema.description}
+                      </p>
                     )}
                     <input
                       type="text"
@@ -849,7 +878,9 @@ export function ToolConfigureDialog({
                           ? 'border-blue-800/30 bg-blue-950/10 text-slate-500 cursor-not-allowed'
                           : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
                       }`}
-                      placeholder="Override description..."
+                      placeholder={t(
+                        'agents.toolConfigureDialog.sections.descriptionOverrides.fieldDescriptionPlaceholder'
+                      )}
                     />
                   </div>
                 )
@@ -863,18 +894,19 @@ export function ToolConfigureDialog({
           <div>
             <div className="flex items-center gap-2">
               <Lock size={14} className="text-sky-500" />
-              <h3 className="text-sm font-semibold text-sky-300">Fixed Inputs</h3>
+              <h3 className="text-sm font-semibold text-sky-300">
+                {t('agents.toolConfigureDialog.sections.fixedInputs.title')}
+              </h3>
             </div>
             <p className="text-xs text-slate-400 mt-1">
-              Populate a field to hardcode its value. When set, this value is always used regardless
-              of what the model attempts to pass. Clear the field to let the model control it.
+              {t('agents.toolConfigureDialog.sections.fixedInputs.description')}
             </p>
             <p className="text-xs text-amber-400/80 mt-2">
-              Template variables like{' '}
+              {t('agents.toolConfigureDialog.sections.fixedInputs.templateVariablesPrefix')}{' '}
               <code className="px-1 py-0.5 rounded bg-amber-950/40 font-mono text-[11px]">
                 {'${session.context.userId}'}
               </code>{' '}
-              will be substituted with real values from the session context.
+              {t('agents.toolConfigureDialog.sections.fixedInputs.templateVariablesSuffix')}
             </p>
           </div>
           <div className="space-y-3">
@@ -895,16 +927,16 @@ export function ToolConfigureDialog({
                     <div className="flex items-center gap-2 mb-1.5">
                       <span className="text-sm font-medium text-slate-200">{paramKey}</span>
                       <span className="text-xs text-blue-400 font-mono">
-                        {paramSchema.type || 'any'}
+                        {paramSchema.type || t('agents.toolConfigureDialog.fallback.anyType')}
                       </span>
                       {inputSchema.required?.includes(paramKey) && (
                         <span className="rounded-full border border-rose-500/50 bg-rose-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-300">
-                          Required
+                          {t('agents.toolConfigureDialog.badges.required')}
                         </span>
                       )}
                       {hasValue && (
                         <span className="rounded-full border border-emerald-500/50 bg-emerald-950/30 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-300">
-                          Fixed
+                          {t('agents.toolConfigureDialog.badges.fixed')}
                         </span>
                       )}
                     </div>
@@ -929,7 +961,9 @@ export function ToolConfigureDialog({
                             : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
                         }`}
                       >
-                        <option value="">Not fixed (model decides)</option>
+                        <option value="">
+                          {t('agents.toolConfigureDialog.sections.fixedInputs.notFixedOption')}
+                        </option>
                         <option value="false">false</option>
                         <option value="true">true</option>
                       </select>
@@ -952,7 +986,9 @@ export function ToolConfigureDialog({
                             ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
                             : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
                         }`}
-                        placeholder="Leave empty for model to decide"
+                        placeholder={t(
+                          'agents.toolConfigureDialog.sections.fixedInputs.leaveEmptyPlaceholder'
+                        )}
                       />
                     ) : paramSchema.enum ? (
                       <select
@@ -972,7 +1008,9 @@ export function ToolConfigureDialog({
                             : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
                         }`}
                       >
-                        <option value="">Not fixed (model decides)</option>
+                        <option value="">
+                          {t('agents.toolConfigureDialog.sections.fixedInputs.notFixedOption')}
+                        </option>
                         {paramSchema.enum.map((option: any) => (
                           <option key={option} value={option}>
                             {option}
@@ -997,7 +1035,9 @@ export function ToolConfigureDialog({
                             ? 'border-blue-800/30 bg-blue-950/20 text-slate-500 cursor-not-allowed'
                             : 'border-blue-700/50 bg-blue-950/40 text-slate-200 focus:border-blue-400 focus:ring-blue-500/40'
                         }`}
-                        placeholder="Leave empty for model to decide"
+                        placeholder={t(
+                          'agents.toolConfigureDialog.sections.fixedInputs.leaveEmptyPlaceholder'
+                        )}
                       />
                     )}
                   </div>
@@ -1017,12 +1057,14 @@ export function ToolConfigureDialog({
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-sky-300">
-                {actionOptions.length > 0 ? 'Require Approval for All Actions' : 'Require Approval'}
+                {actionOptions.length > 0
+                  ? t('agents.toolConfigureDialog.sections.approval.requireAllTitle')
+                  : t('agents.toolConfigureDialog.sections.approval.requireTitle')}
               </h3>
               <p className="text-xs text-slate-400 mt-1">
                 {actionOptions.length > 0
-                  ? 'Toggle to require approval for every action. Otherwise, choose which actions can auto-execute below.'
-                  : 'Pause execution and request human approval before this tool runs when it could modify files, access production data, or trigger new agents.'}
+                  ? t('agents.toolConfigureDialog.sections.approval.requireAllDescription')
+                  : t('agents.toolConfigureDialog.sections.approval.requireDescription')}
               </p>
             </div>
             <button
@@ -1051,9 +1093,11 @@ export function ToolConfigureDialog({
         {actionOptions.length > 0 && (
           <div className="rounded-xl border border-blue-800/40 bg-blue-950/20 p-5">
             <div>
-              <h3 className="text-sm font-semibold text-sky-300">Actions</h3>
+              <h3 className="text-sm font-semibold text-sky-300">
+                {t('agents.toolConfigureDialog.sections.approval.actionsTitle')}
+              </h3>
               <p className="text-xs text-slate-400 mt-1">
-                Toggle approval requirements per action.
+                {t('agents.toolConfigureDialog.sections.approval.actionsDescription')}
               </p>
             </div>
             <div className="mt-4 grid gap-2">
@@ -1076,7 +1120,9 @@ export function ToolConfigureDialog({
                             requiresApproval ? 'text-amber-300' : 'text-slate-400'
                           }`}
                         >
-                          {requiresApproval ? 'Approval Required' : 'Auto'}
+                          {requiresApproval
+                            ? t('agents.toolConfigureDialog.sections.approval.actionBadgeRequired')
+                            : t('agents.toolConfigureDialog.sections.approval.actionBadgeAuto')}
                         </span>
                       </div>
                       {option.description && (
@@ -1108,9 +1154,11 @@ export function ToolConfigureDialog({
         >
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="text-sm font-semibold text-sky-300">Ask for a Reason</p>
+              <p className="text-sm font-semibold text-sky-300">
+                {t('agents.toolConfigureDialog.sections.approval.reasonTitle')}
+              </p>
               <p className="text-xs text-slate-400 mt-1">
-                Collect a short explanation from the model whenever it requests approval.
+                {t('agents.toolConfigureDialog.sections.approval.reasonDescription')}
               </p>
             </div>
             <button
@@ -1146,7 +1194,7 @@ export function ToolConfigureDialog({
                 ? 'cursor-not-allowed border-blue-800/30 bg-blue-950/10 text-slate-500'
                 : 'border-blue-700/50 bg-blue-950/40 text-slate-100 focus:border-blue-400 focus:ring-blue-500/40'
             }`}
-            placeholder="Explain what kind of justification the model should provide…"
+            placeholder={t('agents.toolConfigureDialog.sections.approval.reasonPlaceholder')}
           />
         </div>
       </section>
@@ -1230,17 +1278,17 @@ export function ToolConfigureDialog({
   const tabs = [
     {
       id: 'description' as TabType,
-      name: 'Overview',
+      name: t('agents.toolConfigureDialog.tabs.overview'),
       icon: <FileText size={14} className="text-sky-500" />,
     },
     {
       id: 'schema' as TabType,
-      name: 'Customization',
+      name: t('agents.toolConfigureDialog.tabs.customization'),
       icon: <Code2 size={14} className="text-sky-500" />,
     },
     {
       id: 'approval' as TabType,
-      name: 'Approval',
+      name: t('agents.toolConfigureDialog.tabs.approval'),
       icon: <Shield size={14} className="text-sky-500" />,
     },
   ];
@@ -1249,7 +1297,9 @@ export function ToolConfigureDialog({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={`Configure ${tool?.name || tool?.id || 'Tool'}`}
+      title={t('agents.toolConfigureDialog.title', {
+        toolName: tool?.name || tool?.id || t('agents.toolConfigureDialog.fallback.toolName'),
+      })}
       maxWidth="xl"
       showCloseButton={true}
     >
@@ -1287,7 +1337,7 @@ export function ToolConfigureDialog({
                 onClick={handleReset}
                 className="inline-flex items-center justify-center rounded-lg border border-blue-700/50 px-4 py-2 text-sm font-medium text-slate-300 transition hover:border-blue-500 hover:bg-blue-950/40"
               >
-                Reset to saved
+                {t('agents.toolConfigureDialog.actions.resetToSaved')}
               </button>
             )}
             <div className={`flex gap-2 ${readOnly ? 'ml-auto' : ''}`}>
@@ -1296,11 +1346,13 @@ export function ToolConfigureDialog({
                 onClick={onClose}
                 className="inline-flex items-center justify-center rounded-lg border border-transparent px-4 py-2 text-sm font-medium text-slate-400 transition hover:bg-blue-950/40"
               >
-                {readOnly ? 'Close' : 'Cancel'}
+                {readOnly
+                  ? t('agents.toolConfigureDialog.actions.close')
+                  : t('agents.toolConfigureDialog.actions.cancel')}
               </button>
               {!readOnly && (
                 <GradientButton variant="primary" onClick={handleSave}>
-                  Save changes
+                  {t('agents.toolConfigureDialog.actions.saveChanges')}
                 </GradientButton>
               )}
             </div>

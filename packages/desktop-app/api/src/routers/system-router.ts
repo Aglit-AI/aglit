@@ -96,6 +96,7 @@ const ANYWHERE_ACCESS_SHARE_PLATFORMS: readonly AnywhereAccessSharePlatform[] = 
   'messages',
   'tiktok',
   'instagram',
+  'share_link',
 ];
 const ANYWHERE_ACCESS_SHARE_INTENT_MIN_WAIT_MS = 7_000;
 const ANYWHERE_ACCESS_SHARE_INTENT_MAX_AGE_MS = 30 * 60 * 1000;
@@ -2316,7 +2317,8 @@ export function createSystemRouter(
       if (!isAnywhereAccessSharePlatform(platform)) {
         return res.status(400).json({
           success: false,
-          error: 'Invalid platform. Must be one of facebook, messages, tiktok, instagram.',
+          error:
+            'Invalid platform. Must be one of facebook, messages, tiktok, instagram, share_link.',
         });
       }
 

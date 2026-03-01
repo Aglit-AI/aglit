@@ -1617,10 +1617,10 @@ export function AgentsPage() {
   const agentApiBaseUrl = useMemo(() => `http://localhost:${serverPortHint}`, [serverPortHint]);
   const docTabConfig = useMemo(
     () => [
-      { id: 'overview', label: 'Overview' },
-      { id: 'apis', label: 'APIs' },
+      { id: 'overview', label: t('agents.docs.tabs.overview') },
+      { id: 'apis', label: t('agents.docs.tabs.apis') },
     ],
-    []
+    [t]
   );
   const agentDocsOperationIds = useMemo(
     () => ({
@@ -3888,10 +3888,10 @@ export function AgentsPage() {
               <div className="flex items-center gap-3">
                 <Sparkles className="h-5 w-5 text-cyan-300" />
                 <div>
-                  <h2 className="text-xl font-semibold text-white">Agents reference</h2>
-                  <p className="text-xs text-slate-400">
-                    Programmatic workflows for creating, updating, and orchestrating agents.
-                  </p>
+                  <h2 className="text-xl font-semibold text-white">
+                    {t('agents.docs.header.title')}
+                  </h2>
+                  <p className="text-xs text-slate-400">{t('agents.docs.header.description')}</p>
                 </div>
               </div>
               <div>
@@ -3928,62 +3928,57 @@ export function AgentsPage() {
             {docsTab === 'overview' && (
               <>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">What is an agent?</h3>
-                  <p>
-                    Agents bundle a system prompt, security policy, tool loadout, and sharing
-                    preferences into a reusable copilot. Each agent preserves its own example
-                    phrases, default provider, categories, and system instructions so the people you
-                    invite get the same workflow every time they launch it.
-                  </p>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('agents.docs.overview.whatIsAgentTitle')}
+                  </h3>
+                  <p>{t('agents.docs.overview.whatIsAgentDescription')}</p>
                   <p className="text-xs text-slate-400">
-                    Copy the StdIO snippet into clients like Claude Desktop/CLI, Cursor, or Codex to
-                    run the same toolchain locally while the HTTP endpoint services remote devices.
+                    {t('agents.docs.overview.whatIsAgentHint')}
                   </p>
                 </section>
                 <section>
-                  <h3 className="text-base font-semibold text-sky-200 mb-2">What you can offer</h3>
+                  <h3 className="text-base font-semibold text-sky-200 mb-2">
+                    {t('agents.docs.overview.whatYouCanOfferTitle')}
+                  </h3>
                   <ul className="list-disc space-y-2 pl-5 text-blue-50/80">
                     <li>
-                      <span className="font-semibold text-white">Public & remote chats.</span>{' '}
-                      Publish an agent to share curated public chats or grant Anywhere Access so
-                      collaborators can reach your desktop securely.
+                      <span className="font-semibold text-white">
+                        {t('agents.docs.overview.offer.publicAndRemoteChatsLabel')}
+                      </span>{' '}
+                      {t('agents.docs.overview.offer.publicAndRemoteChatsDescription')}
                     </li>
                     <li>
-                      <span className="font-semibold text-white">Easy sharing.</span> Generate
-                      signed ZIPs or remote download links so other desktops can import the exact
-                      same agent configuration, tools, and guardrails.
+                      <span className="font-semibold text-white">
+                        {t('agents.docs.overview.offer.easySharingLabel')}
+                      </span>{' '}
+                      {t('agents.docs.overview.offer.easySharingDescription')}
                     </li>
                     <li>
-                      <span className="font-semibold text-white">Aggregated MCP server.</span> Every
-                      agent can talk to the standalone MCP stdio bridge, so Claude, Codex, Gemini,
-                      Qwen, and other providers see the same merged toolchain without extra setup.
+                      <span className="font-semibold text-white">
+                        {t('agents.docs.overview.offer.aggregatedMcpLabel')}
+                      </span>{' '}
+                      {t('agents.docs.overview.offer.aggregatedMcpDescription')}
                     </li>
                     <li>
-                      <span className="font-semibold text-white">System prompts & context.</span>{' '}
-                      Tune prompts, instructions, example phrases, and categories to lock down how
-                      the agent behaves before you hand it off to teammates or share it publicly.
+                      <span className="font-semibold text-white">
+                        {t('agents.docs.overview.offer.systemPromptsLabel')}
+                      </span>{' '}
+                      {t('agents.docs.overview.offer.systemPromptsDescription')}
                     </li>
                   </ul>
                 </section>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">
-                    When to create a new agent
+                    {t('agents.docs.overview.whenToCreateTitle')}
                   </h3>
-                  <p>
-                    Spin up a dedicated agent whenever you need a fresh security boundary, a
-                    different MCP toolbox, or a new set of instructions for a workflow (e.g.,
-                    production incidents, design QA, or research assistants). Build once, share
-                    everywhere.
-                  </p>
+                  <p>{t('agents.docs.overview.whenToCreateDescription')}</p>
                 </section>
                 <section className="space-y-3">
                   <div>
-                    <h3 className="text-base font-semibold text-sky-200">Schema reference</h3>
-                    <p className="mt-1">
-                      The desktop app syncs this TypeScript interface into the OpenAPI spec we
-                      publish for provider adapters and remote tooling. Use it as the contract when
-                      importing/exporting agent definitions.
-                    </p>
+                    <h3 className="text-base font-semibold text-sky-200">
+                      {t('agents.docs.overview.schemaReferenceTitle')}
+                    </h3>
+                    <p className="mt-1">{t('agents.docs.overview.schemaReferenceDescription')}</p>
                   </div>
                   <CopyableCodeSnippet code={agentSchemaText} language="ts" className="mt-1" />
                 </section>
@@ -3992,13 +3987,15 @@ export function AgentsPage() {
             {docsTab === 'apis' && (
               <>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Create an agent via HTTP</h3>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('agents.docs.apis.createAgentTitle')}
+                  </h3>
                   <p>
-                    Create agents directly through the REST API using{' '}
+                    {t('agents.docs.apis.createAgentDescriptionPrefix')}{' '}
                     <code className="rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
                       POST {agentApiBaseUrl}/agents
                     </code>
-                    . The example payload below is fully compatible with the agent builder.
+                    {t('agents.docs.apis.createAgentDescriptionSuffix')}
                   </p>
                   <DocsExamples
                     baseUrl={agentApiBaseUrl}
@@ -4006,21 +4003,20 @@ export function AgentsPage() {
                     exampleGroup="api"
                   />
                   <p>
-                    The response contains a summary plus the new{' '}
+                    {t('agents.docs.apis.createAgentResponsePrefix')}{' '}
                     <code className="font-mono text-[11px] text-sky-200">agentId</code>. List agents
-                    any time with{' '}
+                    {t('agents.docs.apis.createAgentResponseMiddle')}{' '}
                     <code className="font-mono text-[11px] text-sky-200">
                       curl {agentApiBaseUrl}/agents
                     </code>{' '}
-                    to confirm it was persisted.
+                    {t('agents.docs.apis.createAgentResponseSuffix')}
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Create chats via HTTP</h3>
-                  <p>
-                    Start a chat session and send follow-ups by invoking the system chat tools via
-                    the JSON-RPC execute endpoint.
-                  </p>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('agents.docs.apis.createChatsTitle')}
+                  </h3>
+                  <p>{t('agents.docs.apis.createChatsDescription')}</p>
                   <DocsExamples
                     baseUrl={agentApiBaseUrl}
                     operationIds={agentDocsOperationIds.chat}
@@ -4028,27 +4024,29 @@ export function AgentsPage() {
                     exampleGroup="tools"
                   />
                   <p className="text-xs text-slate-400">
-                    The response includes a{' '}
+                    {t('agents.docs.apis.createChatsResponsePrefix')}{' '}
                     <code className="font-mono text-[11px] text-sky-200">sessionId</code> you can
-                    reuse for follow-ups.
+                    {t('agents.docs.apis.createChatsResponseSuffix')}
                   </p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">List all agents</h3>
-                  <p>Fetch all agents registered in the desktop app.</p>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('agents.docs.apis.listAgentsTitle')}
+                  </h3>
+                  <p>{t('agents.docs.apis.listAgentsDescription')}</p>
                   <DocsExamples
                     baseUrl={agentApiBaseUrl}
                     operationIds={agentDocsOperationIds.list}
                     exampleGroup="api"
                   />
-                  <p className="text-xs text-slate-400">
-                    Returns an array of agent objects with their IDs, names, and configuration.
-                  </p>
+                  <p className="text-xs text-slate-400">{t('agents.docs.apis.listAgentsHint')}</p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Get a single agent</h3>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('agents.docs.apis.getAgentTitle')}
+                  </h3>
                   <p>
-                    Fetch the full configuration for a specific agent. Replace{' '}
+                    {t('agents.docs.apis.getAgentDescriptionPrefix')}{' '}
                     <code className="text-sky-200">your-agent-id</code> with the target agent.
                   </p>
                   <DocsExamples
@@ -4056,42 +4054,44 @@ export function AgentsPage() {
                     operationIds={agentDocsOperationIds.get}
                     exampleGroup="api"
                   />
-                  <p className="text-xs text-slate-400">
-                    Returns the complete agent object including system prompt, tools, and metadata.
-                  </p>
+                  <p className="text-xs text-slate-400">{t('agents.docs.apis.getAgentHint')}</p>
                 </section>
                 <section className="space-y-2">
-                  <h3 className="text-base font-semibold text-sky-200">Remote MCP endpoints</h3>
+                  <h3 className="text-base font-semibold text-sky-200">
+                    {t('agents.docs.apis.remoteMcpTitle')}
+                  </h3>
                   <p>
-                    The <strong>Connectors</strong> tab on the root agent exposes two pills:
+                    {t('agents.docs.apis.remoteMcpDescriptionPrefix')}{' '}
+                    <strong>{t('agents.docs.apis.remoteMcpConnectorsLabel')}</strong>{' '}
+                    {t('agents.docs.apis.remoteMcpDescriptionMiddle1')}
                     <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
                       MCP HTTP
                     </code>{' '}
-                    provides a Cloudflare-proxied HTTPS endpoint for Claude, ChatGPT, Cursor, etc.,
-                    while
+                    {t('agents.docs.apis.remoteMcpDescriptionMiddle2')}
                     <code className="mx-1 rounded bg-slate-900/70 px-1 py-0.5 text-[11px]">
                       MCP StdIO
                     </code>{' '}
-                    streams the exact same toolset locally via the standalone stdio server.
+                    {t('agents.docs.apis.remoteMcpDescriptionSuffix')}
                   </p>
                 </section>
                 <p className="text-xs text-slate-400">
-                  When automating chat creation, pass a{' '}
+                  {t('agents.docs.apis.chatCreationHintPrefix')}{' '}
                   <code className="font-mono text-[11px] text-sky-200">context</code> string to
                   <code className="mx-1 font-mono text-[11px] text-sky-200">p1_chat</code> so the
-                  provider receives hidden guidance (the session docs in the chat header show a
-                  verbatim payload).
+                  {t('agents.docs.apis.chatCreationHintSuffix')}
                 </p>
                 <section className="space-y-2">
                   <h3 className="text-base font-semibold text-sky-200">
-                    Publishing & Anywhere Access
+                    {t('agents.docs.apis.publishingTitle')}
                   </h3>
                   <p>
-                    The <strong>Publishing</strong> tab issues signed Anywhere Access domains and
-                    remote chat links. Toggle{' '}
-                    <code className="font-mono text-[11px]">Require API key</code> to gate shared
-                    chats and generate scoped keys for remote automations. You can also publish
-                    local bundles for Sharing (ZIP download) flows.
+                    {t('agents.docs.apis.publishingDescriptionPrefix')}{' '}
+                    <strong>{t('agents.docs.apis.publishingLabel')}</strong>{' '}
+                    {t('agents.docs.apis.publishingDescriptionMiddle')}{' '}
+                    <code className="font-mono text-[11px]">
+                      {t('agents.docs.apis.requireApiKeyLabel')}
+                    </code>{' '}
+                    {t('agents.docs.apis.publishingDescriptionSuffix')}
                   </p>
                   <div className="flex flex-wrap gap-2">
                     <button
@@ -4099,20 +4099,17 @@ export function AgentsPage() {
                       onClick={() => handleOpenRootAgentTab('connectors')}
                       className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                     >
-                      Open Root Agent → Connectors
+                      {t('agents.docs.apis.openRootAgentConnectors')}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleOpenRootAgentTab('publishing')}
                       className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs font-semibold text-slate-100 transition hover:border-sky-400/40 hover:text-sky-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
                     >
-                      Open Root Agent → Publishing
+                      {t('agents.docs.apis.openRootAgentPublishing')}
                     </button>
                   </div>
-                  <p className="text-xs text-slate-400">
-                    Tip: keep the root agent selected when wiring up remote MCP so the aggregator
-                    merges your full toolset before exposing it over HTTP/StdIO.
-                  </p>
+                  <p className="text-xs text-slate-400">{t('agents.docs.apis.tip')}</p>
                 </section>
               </>
             )}

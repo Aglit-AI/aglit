@@ -122,14 +122,17 @@ function ImportedPill({
   importSource: ImportSource;
   onShowDetails: () => void;
 }) {
+  const { t } = useTypedTranslation();
   return (
     <button
       onClick={onShowDetails}
       className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-950/30 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-amber-300 hover:bg-amber-950/50 hover:border-amber-500/70 transition-colors cursor-pointer"
-      title={`Imported from ${importSource.sourceUrl || 'external source'}`}
+      title={t('agents.detailsTab.importedPillTitle', {
+        source: importSource.sourceUrl || t('agents.detailsTab.externalSource'),
+      })}
     >
       <ExternalLink size={10} />
-      Imported
+      {t('agents.detailsTab.imported')}
     </button>
   );
 }
@@ -206,6 +209,7 @@ export function DetailsTab({
   const [showImportSourceDialog, setShowImportSourceDialog] = React.useState(false);
   const [showWakeWordUpsell, setShowWakeWordUpsell] = React.useState(false);
   const wakeWordUpsellShownRef = React.useRef(false);
+  const { t } = useTypedTranslation();
   const { openSettings } = useSettingsStore();
   const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = useProviderSettingsStore(
@@ -234,8 +238,10 @@ export function DetailsTab({
   const defaultVisionModel = getDefaultVisionModelForProvider(effectiveVisionProvider);
 
   // Display values for model dropdowns
-  const chatModelDisplayValue = formData.chatModel || defaultChatModel || 'System Default';
-  const visionModelDisplayValue = formData.visionModel || defaultVisionModel || 'System Default';
+  const chatModelDisplayValue =
+    formData.chatModel || defaultChatModel || t('agents.detailsTab.systemDefault');
+  const visionModelDisplayValue =
+    formData.visionModel || defaultVisionModel || t('agents.detailsTab.systemDefault');
 
   const maybeShowWakeWordUpsell = React.useCallback(() => {
     if (wakeWordSummonEnabled || wakeWordUpsellShownRef.current) return;
@@ -362,8 +368,8 @@ export function DetailsTab({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Agent Overview"
-        description="Update how teammates discover and launch this agent."
+        title={t('agents.detailsTab.agentOverview.title')}
+        description={t('agents.detailsTab.agentOverview.description')}
         titleBadge={
           item.importSource ? (
             <ImportedPill
@@ -376,14 +382,14 @@ export function DetailsTab({
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Name
+              {t('agents.name')}
             </label>
             <input
               type="text"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
               value={formData.name}
               onChange={e => onFormChange('name', e.target.value)}
-              placeholder="Enter agent name..."
+              placeholder={t('agents.detailsTab.agentOverview.placeholders.name')}
               maxLength={50}
               disabled={isSystemAgent}
             />
@@ -391,13 +397,13 @@ export function DetailsTab({
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Short Description
+              {t('agents.detailsTab.shortDescription')}
             </label>
             <textarea
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
               value={formData.shortDescription}
               onChange={e => onFormChange('shortDescription', e.target.value)}
-              placeholder="Brief description of what this agent does..."
+              placeholder={t('agents.detailsTab.agentOverview.placeholders.shortDescription')}
               maxLength={100}
               disabled={isSystemAgent}
             />
@@ -406,21 +412,21 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Start Directory
+                {t('agents.detailsTab.startDirectory')}
               </label>
               <input
                 type="text"
                 className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                 value={formData.startDirectory}
                 onChange={e => onFormChange('startDirectory', e.target.value)}
-                placeholder="~/Projects/my-app"
+                placeholder={t('agents.detailsTab.agentOverview.placeholders.startDirectory')}
                 disabled={isSystemAgent}
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Categories
+                {t('agents.detailsTab.categories')}
               </label>
               <input
                 type="text"
@@ -435,7 +441,7 @@ export function DetailsTab({
                       .filter(Boolean)
                   )
                 }
-                placeholder="Support, Development"
+                placeholder={t('agents.detailsTab.agentOverview.placeholders.categories')}
                 disabled={isSystemAgent}
               />
             </div>
@@ -444,7 +450,7 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Chat Provider
+                {t('agents.detailsTab.chatProvider')}
               </label>
               <div className="relative mt-1">
                 <button
@@ -460,7 +466,7 @@ export function DetailsTab({
                           ? getProviderIcon(effectiveSystemChatProvider)
                           : getProviderIcon(formData.chatProvider)
                       }
-                      alt="Provider"
+                      alt={t('agents.detailsTab.providerIconAlt')}
                       className="h-4 w-4 object-contain"
                     />
                     {getProviderLabel(formData.chatProvider, false)}
@@ -509,25 +515,25 @@ export function DetailsTab({
               <p className="mt-2 text-xs text-slate-400">
                 {formData.chatProvider === 'system' || isSystemAgent ? (
                   <>
-                    Uses{' '}
+                    {t('agents.detailsTab.uses')}{' '}
                     <button
                       type="button"
                       onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
-                      system default
+                      {t('agents.detailsTab.systemDefaultLower')}
                     </button>{' '}
                     ({providerDisplayLabel(effectiveSystemChatProvider)}).
                   </>
                 ) : (
                   <>
-                    Overrides{' '}
+                    {t('agents.detailsTab.overrides')}{' '}
                     <button
                       type="button"
                       onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
-                      system default
+                      {t('agents.detailsTab.systemDefaultLower')}
                     </button>{' '}
                     ({providerDisplayLabel(effectiveSystemChatProvider)}).
                   </>
@@ -537,7 +543,7 @@ export function DetailsTab({
 
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Chat Model
+                {t('agents.detailsTab.chatModel')}
               </label>
               <div className="relative mt-1">
                 <button
@@ -563,7 +569,10 @@ export function DetailsTab({
                           : 'text-slate-200 hover:bg-slate-900/40'
                       }`}
                     >
-                      <span>System Default{defaultChatModel ? ` (${defaultChatModel})` : ''}</span>
+                      <span>
+                        {t('agents.detailsTab.systemDefault')}
+                        {defaultChatModel ? ` (${defaultChatModel})` : ''}
+                      </span>
                     </button>
                     {getAvailableModels(formData.chatProvider || 'system', false).map(model => (
                       <button
@@ -587,8 +596,8 @@ export function DetailsTab({
               </div>
               <p className="mt-2 text-xs text-slate-400">
                 {!formData.chatModel || formData.chatModel.trim() === ''
-                  ? 'Uses system default.'
-                  : 'Overrides system default.'}
+                  ? t('agents.detailsTab.usesSystemDefault')
+                  : t('agents.detailsTab.overridesSystemDefault')}
               </p>
             </div>
           </div>
@@ -596,7 +605,7 @@ export function DetailsTab({
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Vision Provider
+                {t('agents.detailsTab.visionProvider')}
               </label>
               <div className="relative mt-1">
                 <button
@@ -612,7 +621,7 @@ export function DetailsTab({
                           ? getProviderIcon(effectiveSystemVisionProvider)
                           : getProviderIcon(formData.visionProvider)
                       }
-                      alt="Vision Provider"
+                      alt={t('agents.detailsTab.visionProviderIconAlt')}
                       className="h-4 w-4 object-contain"
                     />
                     {getProviderLabel(formData.visionProvider, true)}
@@ -661,25 +670,25 @@ export function DetailsTab({
               <p className="mt-2 text-xs text-slate-400">
                 {formData.visionProvider === 'system' || isSystemAgent ? (
                   <>
-                    Uses{' '}
+                    {t('agents.detailsTab.uses')}{' '}
                     <button
                       type="button"
                       onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
-                      system default
+                      {t('agents.detailsTab.systemDefaultLower')}
                     </button>{' '}
                     ({providerDisplayLabel(effectiveSystemVisionProvider)}).
                   </>
                 ) : (
                   <>
-                    Overrides{' '}
+                    {t('agents.detailsTab.overrides')}{' '}
                     <button
                       type="button"
                       onClick={() => openSettings('ai')}
                       className="text-sky-400 hover:text-sky-300 hover:underline"
                     >
-                      system default
+                      {t('agents.detailsTab.systemDefaultLower')}
                     </button>{' '}
                     ({providerDisplayLabel(effectiveSystemVisionProvider)}).
                   </>
@@ -689,7 +698,7 @@ export function DetailsTab({
 
             <div>
               <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                Vision Model
+                {t('agents.detailsTab.visionModel')}
               </label>
               <div className="relative mt-1">
                 <button
@@ -716,7 +725,8 @@ export function DetailsTab({
                       }`}
                     >
                       <span>
-                        System Default{defaultVisionModel ? ` (${defaultVisionModel})` : ''}
+                        {t('agents.detailsTab.systemDefault')}
+                        {defaultVisionModel ? ` (${defaultVisionModel})` : ''}
                       </span>
                     </button>
                     {getAvailableModels(formData.visionProvider || 'system', true).map(model => (
@@ -741,27 +751,25 @@ export function DetailsTab({
               </div>
               <p className="mt-2 text-xs text-slate-400">
                 {!formData.visionModel || formData.visionModel.trim() === ''
-                  ? 'Uses system default.'
-                  : 'Overrides system default.'}
+                  ? t('agents.detailsTab.usesSystemDefault')
+                  : t('agents.detailsTab.overridesSystemDefault')}
               </p>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Avatar File
+              {t('agents.detailsTab.avatarFile')}
             </label>
             <input
               type="text"
               className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50 font-mono"
               value={formData.avatarPath || ''}
               onChange={e => onFormChange('avatarPath', e.target.value)}
-              placeholder="~/.aglit-ai/models/custom-avatar.model"
+              placeholder={t('agents.detailsTab.avatarFilePlaceholder')}
               disabled={isSystemAgent}
             />
-            <p className="mt-2 text-xs text-slate-400">
-              Optional path to a custom avatar asset. Leave empty to use the system default.
-            </p>
+            <p className="mt-2 text-xs text-slate-400">{t('agents.detailsTab.avatarFileHint')}</p>
           </div>
         </div>
       </DetailSectionCard>
@@ -769,10 +777,10 @@ export function DetailsTab({
       <div className="space-y-2">
         <div>
           <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            Security Profiles
+            {t('agents.detailsTab.securityProfiles.title')}
           </h3>
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Choose which browser, terminal, and desktop profiles this agent should use.
+            {t('agents.detailsTab.securityProfiles.description')}
           </p>
         </div>
         <AgentSecurity
@@ -787,15 +795,15 @@ export function DetailsTab({
       </div>
 
       <DetailSectionCard
-        title="Assets"
-        description="Provide files or URLs that the agent should reference when it starts working. Include a short description so the model knows how to use each asset."
+        title={t('agents.detailsTab.assets.title')}
+        description={t('agents.detailsTab.assets.description')}
       >
         <div className="space-y-4">
           {(formData.assets || []).length === 0 && (
             <p className="text-xs text-slate-400">
               {isSystemAgent
-                ? 'System agents ship without editable assets.'
-                : 'Attach relevant files or URLs so the agent can reference them in its initial prompt.'}
+                ? t('agents.detailsTab.assets.empty.systemAgent')
+                : t('agents.detailsTab.assets.empty.userAgent')}
             </p>
           )}
 
@@ -813,21 +821,21 @@ export function DetailsTab({
                   <div className="grid gap-3 sm:grid-cols-[1fr_minmax(120px,140px)] sm:items-end">
                     <div>
                       <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                        Label
+                        {t('agents.detailsTab.assets.fields.label')}
                       </label>
                       <input
                         type="text"
                         className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                         value={asset.label}
                         onChange={e => handleAssetChange(index, { label: e.target.value })}
-                        placeholder="Design Brief"
+                        placeholder={t('agents.detailsTab.assets.placeholders.label')}
                         disabled={isSystemAgent}
                       />
                     </div>
 
                     <div>
                       <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                        Type
+                        {t('agents.detailsTab.assets.fields.type')}
                       </label>
                       <select
                         className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
@@ -837,35 +845,41 @@ export function DetailsTab({
                         }
                         disabled={isSystemAgent}
                       >
-                        <option value="file">File</option>
-                        <option value="url">URL</option>
+                        <option value="file">{t('agents.detailsTab.assets.types.file')}</option>
+                        <option value="url">{t('agents.detailsTab.assets.types.url')}</option>
                       </select>
                     </div>
                   </div>
 
                   <div className="mt-3">
                     <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                      {isUrl ? 'URL' : 'File Path'}
+                      {isUrl
+                        ? t('agents.detailsTab.assets.fields.url')
+                        : t('agents.detailsTab.assets.fields.filePath')}
                     </label>
                     <input
                       type="text"
                       className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                       value={asset.uri}
                       onChange={e => handleAssetChange(index, { uri: e.target.value })}
-                      placeholder={isUrl ? 'https://example.com/handbook' : '~/Projects/brief.pdf'}
+                      placeholder={
+                        isUrl
+                          ? t('agents.detailsTab.assets.placeholders.url')
+                          : t('agents.detailsTab.assets.placeholders.filePath')
+                      }
                       disabled={isSystemAgent}
                     />
                   </div>
 
                   <div className="mt-3">
                     <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-                      Description
+                      {t('agents.detailsTab.assets.fields.description')}
                     </label>
                     <textarea
                       className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
                       value={descriptionValue}
                       onChange={e => handleAssetChange(index, { description: e.target.value })}
-                      placeholder="Explain how this asset should be used."
+                      placeholder={t('agents.detailsTab.assets.placeholders.description')}
                       rows={2}
                       disabled={isSystemAgent}
                     />
@@ -879,7 +893,7 @@ export function DetailsTab({
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-700/60 px-3 py-1.5 text-xs text-slate-300 hover:text-red-400 hover:border-red-500"
                       >
                         <X size={14} />
-                        Remove asset
+                        {t('agents.detailsTab.assets.removeAsset')}
                       </button>
                     </div>
                   )}
@@ -896,7 +910,7 @@ export function DetailsTab({
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
               >
                 <Plus size={14} />
-                Add asset
+                {t('agents.detailsTab.assets.addAsset')}
               </button>
             </div>
           )}
@@ -904,14 +918,12 @@ export function DetailsTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Example Phrases"
-        description="Provide ready-made prompts and tags so teammates can launch the agent quickly."
+        title={t('agents.detailsTab.examplePhrases.title')}
+        description={t('agents.detailsTab.examplePhrases.description')}
       >
         <div className="space-y-4">
           {(formData.examplePhrases || []).length === 0 && (
-            <p className="text-xs text-slate-400">
-              {'No example phrases yet. Add one to help teammates launch this agent quickly.'}
-            </p>
+            <p className="text-xs text-slate-400">{t('agents.detailsTab.examplePhrases.empty')}</p>
           )}
 
           {(formData.examplePhrases || []).length > 0 && (
@@ -925,8 +937,11 @@ export function DetailsTab({
                   )}{' '}
                   - {Math.min(examplePhrasesPage * EXAMPLE_PHRASES_PER_PAGE, totalExamplePhrases)}
                 </span>{' '}
-                of <span className="font-medium text-slate-200">{totalExamplePhrases}</span> example{' '}
-                {totalExamplePhrases === 1 ? 'phrase' : 'phrases'}
+                {t('agents.detailsTab.examplePhrases.of')}{' '}
+                <span className="font-medium text-slate-200">{totalExamplePhrases}</span>{' '}
+                {totalExamplePhrases === 1
+                  ? t('agents.detailsTab.examplePhrases.phraseSingular')
+                  : t('agents.detailsTab.examplePhrases.phrasePlural')}
               </span>
 
               {totalExamplePhrasePages > 1 && (
@@ -937,10 +952,13 @@ export function DetailsTab({
                     onClick={() => setExamplePhrasesPage(page => Math.max(1, page - 1))}
                     className="rounded-lg border border-slate-700/60 px-2 py-1 text-xs text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-900/40"
                   >
-                    Prev
+                    {t('common.action.previous')}
                   </button>
                   <span className="tabular-nums">
-                    Page {examplePhrasesPage} of {totalExamplePhrasePages}
+                    {t('agents.detailsTab.examplePhrases.pageOf', {
+                      page: examplePhrasesPage,
+                      total: totalExamplePhrasePages,
+                    })}
                   </span>
                   <button
                     type="button"
@@ -950,7 +968,7 @@ export function DetailsTab({
                     }
                     className="rounded-lg border border-slate-700/60 px-2 py-1 text-xs text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-900/40"
                   >
-                    Next
+                    {t('common.action.next')}
                   </button>
                 </div>
               )}
@@ -970,7 +988,7 @@ export function DetailsTab({
                 >
                   <div className="w-full sm:flex-1">
                     <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                      Prompt
+                      {t('agents.detailsTab.examplePhrases.fields.prompt')}
                     </label>
                     <input
                       type="text"
@@ -984,12 +1002,12 @@ export function DetailsTab({
                         };
                         onFormChange('examplePhrases', newPhrases);
                       }}
-                      placeholder="Build an onboarding checklist"
+                      placeholder={t('agents.detailsTab.examplePhrases.placeholders.prompt')}
                     />
                   </div>
                   <div className="w-full sm:w-44">
                     <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                      Tags (comma separated)
+                      {t('agents.detailsTab.examplePhrases.fields.tags')}
                     </label>
                     <input
                       type="text"
@@ -1022,7 +1040,7 @@ export function DetailsTab({
                           [globalIndex]: normalized,
                         }));
                       }}
-                      placeholder="company-acme, onboarding"
+                      placeholder={t('agents.detailsTab.examplePhrases.placeholders.tags')}
                     />
                   </div>
                   <button
@@ -1045,7 +1063,7 @@ export function DetailsTab({
                       });
                     }}
                     className="inline-flex h-9 w-9 shrink-0 items-center justify-center self-end rounded-lg border border-slate-700/60 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed sm:self-auto"
-                    title="Remove phrase"
+                    title={t('agents.detailsTab.removePhraseTitle')}
                   >
                     <X size={14} />
                   </button>
@@ -1064,22 +1082,22 @@ export function DetailsTab({
               }}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
             >
-              <Plus size={14} /> Add example phrase
+              <Plus size={14} /> {t('agents.detailsTab.examplePhrases.add')}
             </button>
           </div>
         </div>
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Introduction Phrases"
-        description="Short greetings the agent can use when entering voice/avatar mode."
+        title={t('agents.detailsTab.introductionPhrases.title')}
+        description={t('agents.detailsTab.introductionPhrases.description')}
       >
         <div className="space-y-4">
           {(formData.introductionPhrases || []).length === 0 && (
             <p className="text-xs text-slate-400">
               {isSystemAgent
-                ? 'System agents do not expose introduction phrases.'
-                : 'No introduction phrases yet. Add greetings for voice mode.'}
+                ? t('agents.detailsTab.introductionPhrases.empty.systemAgent')
+                : t('agents.detailsTab.introductionPhrases.empty.userAgent')}
             </p>
           )}
 
@@ -1095,7 +1113,7 @@ export function DetailsTab({
                     newPhrases[index] = e.target.value;
                     onFormChange('introductionPhrases', newPhrases);
                   }}
-                  placeholder="Enter an introduction phrase..."
+                  placeholder={t('agents.detailsTab.introductionPhrases.placeholder')}
                   disabled={isSystemAgent}
                 />
                 {!isSystemAgent && (
@@ -1109,7 +1127,7 @@ export function DetailsTab({
                     }}
                     disabled={isSystemAgent}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Remove phrase"
+                    title={t('agents.detailsTab.removePhraseTitle')}
                   >
                     <X size={14} />
                   </button>
@@ -1129,7 +1147,7 @@ export function DetailsTab({
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
                 disabled={isSystemAgent}
               >
-                <Plus size={14} /> Add introduction phrase
+                <Plus size={14} /> {t('agents.detailsTab.introductionPhrases.add')}
               </button>
             </div>
           )}
@@ -1137,43 +1155,43 @@ export function DetailsTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Avatar Emotions & Actions"
-        description="Control which emotions and actions the avatar can express. System defaults can be toggled, and you can add custom entries."
+        title={t('agents.detailsTab.avatarTraits.title')}
+        description={t('agents.detailsTab.avatarTraits.description')}
       >
         <div className="space-y-6">
           <AvatarTraitsSection
-            title="Emotions"
-            description="System defaults map to p1_avatar action=emotion."
+            title={t('agents.detailsTab.avatarTraits.emotionsTitle')}
+            description={t('agents.detailsTab.avatarTraits.emotionsDescription')}
             items={formData.avatarEmotions || []}
             systemDefaults={systemAvatarEmotions}
             onChange={next => onFormChange('avatarEmotions', next)}
             disabled={isSystemAgent}
-            addPlaceholder="Add emotion (e.g., curious)"
-            addLabel="Add emotion"
+            addPlaceholder={t('agents.detailsTab.avatarTraits.addEmotionPlaceholder')}
+            addLabel={t('agents.detailsTab.avatarTraits.addEmotion')}
           />
           <AvatarTraitsSection
-            title="Actions"
-            description="System defaults map to p1_avatar action=animation."
+            title={t('agents.detailsTab.avatarTraits.actionsTitle')}
+            description={t('agents.detailsTab.avatarTraits.actionsDescription')}
             items={formData.avatarActions || []}
             systemDefaults={systemAvatarActions}
             onChange={next => onFormChange('avatarActions', next)}
             disabled={isSystemAgent}
-            addPlaceholder="Add action (e.g., clap)"
-            addLabel="Add action"
+            addPlaceholder={t('agents.detailsTab.avatarTraits.addActionPlaceholder')}
+            addLabel={t('agents.detailsTab.avatarTraits.addAction')}
           />
         </div>
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Wake Words"
-        description="Phrases that wake this agent in voice mode. Include common ASR variations (e.g., “Aglit”, “Aglet”)."
+        title={t('agents.detailsTab.wakeWords.title')}
+        description={t('agents.detailsTab.wakeWords.description')}
       >
         <div className="space-y-4">
           {(formData.wakeWords || []).length === 0 && (
             <p className="text-xs text-slate-400">
               {isSystemAgent
-                ? 'System agents do not expose wake words.'
-                : 'No wake words yet. Add one or more activation phrases.'}
+                ? t('agents.detailsTab.wakeWords.empty.systemAgent')
+                : t('agents.detailsTab.wakeWords.empty.userAgent')}
             </p>
           )}
 
@@ -1190,7 +1208,7 @@ export function DetailsTab({
                     onFormChange('wakeWords', newPhrases);
                   }}
                   onFocus={maybeShowWakeWordUpsell}
-                  placeholder="e.g., Aglit"
+                  placeholder={t('agents.detailsTab.wakeWords.placeholder')}
                   disabled={isSystemAgent}
                 />
                 {!isSystemAgent && (
@@ -1202,7 +1220,7 @@ export function DetailsTab({
                     }}
                     disabled={isSystemAgent}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Remove wake word"
+                    title={t('agents.detailsTab.wakeWords.removeTitle')}
                   >
                     <X size={14} />
                   </button>
@@ -1223,7 +1241,7 @@ export function DetailsTab({
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
                 disabled={isSystemAgent}
               >
-                <Plus size={14} /> Add wake word
+                <Plus size={14} /> {t('agents.detailsTab.wakeWords.add')}
               </button>
             </div>
           )}
@@ -1231,15 +1249,15 @@ export function DetailsTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Filler Phrases"
-        description="Quick acknowledgment phrases the agent uses while processing complex tasks in voice mode."
+        title={t('agents.detailsTab.fillerPhrases.title')}
+        description={t('agents.detailsTab.fillerPhrases.description')}
       >
         <div className="space-y-4">
           {(formData.fillerPhrases || []).length === 0 && (
             <p className="text-xs text-slate-400">
               {isSystemAgent
-                ? 'System agents do not expose filler phrases.'
-                : 'No filler phrases yet. Add phrases like "One moment..." or "Let me check..."'}
+                ? t('agents.detailsTab.fillerPhrases.empty.systemAgent')
+                : t('agents.detailsTab.fillerPhrases.empty.userAgent')}
             </p>
           )}
 
@@ -1255,7 +1273,7 @@ export function DetailsTab({
                     newPhrases[index] = e.target.value;
                     onFormChange('fillerPhrases', newPhrases);
                   }}
-                  placeholder="Enter a filler phrase..."
+                  placeholder={t('agents.detailsTab.fillerPhrases.placeholder')}
                   disabled={isSystemAgent}
                 />
                 {!isSystemAgent && (
@@ -1269,7 +1287,7 @@ export function DetailsTab({
                     }}
                     disabled={isSystemAgent}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                    title="Remove phrase"
+                    title={t('agents.detailsTab.removePhraseTitle')}
                   >
                     <X size={14} />
                   </button>
@@ -1289,7 +1307,7 @@ export function DetailsTab({
                 className="inline-flex items-center gap-2 rounded-xl border border-slate-700/60 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-900/40"
                 disabled={isSystemAgent}
               >
-                <Plus size={14} /> Add filler phrase
+                <Plus size={14} /> {t('agents.detailsTab.fillerPhrases.add')}
               </button>
             </div>
           )}
@@ -1297,22 +1315,22 @@ export function DetailsTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="System Prompt"
-        description="Define the behavior and responsibilities of this agent."
+        title={t('agents.systemPrompt')}
+        description={t('agents.detailsTab.systemPromptDescription')}
       >
         <textarea
           className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/60 px-3 py-3 text-sm text-slate-100 shadow-inner focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-50"
           value={formData.systemPrompt}
           onChange={e => onFormChange('systemPrompt', e.target.value)}
-          placeholder="Describe what this agent does, its purpose, and how it should behave..."
+          placeholder={t('agents.detailsTab.systemPromptPlaceholder')}
           disabled={isSystemAgent}
           rows={8}
         />
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Version History"
-        description="Review previous drafts of this agent and compare changes between versions."
+        title={t('agents.detailsTab.versionHistory.title')}
+        description={t('agents.detailsTab.versionHistory.description')}
       >
         <AgentVersions agent={item} />
       </DetailSectionCard>

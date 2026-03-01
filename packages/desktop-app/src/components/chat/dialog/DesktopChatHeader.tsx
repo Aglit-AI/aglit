@@ -2,6 +2,7 @@ import { memo, useCallback, useState } from 'react';
 
 import { Bot, Brain, Maximize2, Monitor, Settings, Terminal } from 'lucide-react';
 
+import { useTypedTranslation } from '../../../i18n';
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
@@ -58,10 +59,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   terminalDisabled = false,
   onExpand,
 }: DesktopChatHeaderBarProps) {
+  const { t } = useTypedTranslation();
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
   const showSettingsButton = typeof onOpenSettings === 'function';
-  const settingsLabel = chatTitle ? `Chat settings for ${chatTitle}` : 'Chat settings';
+  const settingsLabel = chatTitle
+    ? t('chatHeader.settingsForChat', { chatTitle })
+    : t('chatHeader.settings');
 
   const isPublicChat = variant === 'publicChat';
   const isWindowed = variant === 'windowed';
@@ -72,7 +76,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
     normalizedChatTitle ||
     agent?.shortDescription ||
     agent?.description ||
-    'Interactive session';
+    t('chatHeader.interactiveSession');
   const useCompactSizing = isPublicChat || isWindowed;
   const showDocsButton = !isPublicChat && typeof onDocsClick === 'function';
   const showPublishButton = !isPublicChat;
@@ -116,7 +120,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
               type="button"
               onClick={onBack!}
               className="inline-flex items-center justify-center text-slate-300 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 text-xl leading-none px-3 py-1"
-              aria-label="Go back"
+              aria-label={t('chatHeader.goBack')}
               style={noDrag}
             >
               ‹
@@ -168,8 +172,12 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                         ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                         : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
                     }`}
-                    title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
-                    aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                    title={
+                      autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                    }
+                    aria-label={
+                      autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                    }
                     style={noDrag}
                   >
                     <span
@@ -179,7 +187,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                           : 'bg-slate-500'
                       }`}
                     />
-                    Autopilot
+                    {t('chatHeader.autopilot')}
                   </button>
                 ) : null}
                 {/* Settings button for non-public chat variants (public chat shows it on the right) */}
@@ -200,8 +208,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     type="button"
                     onClick={onExpand}
                     className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-sky-400/40 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60"
-                    title="Pop out to overlay"
-                    aria-label="Pop out to overlay"
+                    title={t('chatHeader.popOutToOverlay')}
+                    aria-label={t('chatHeader.popOutToOverlay')}
                     style={noDrag}
                   >
                     <Maximize2 className="h-3.5 w-3.5" />
@@ -226,8 +234,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 type="button"
                 onClick={onOpenMemory}
                 className="flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
-                title="Agent Memory"
-                aria-label="Agent Memory"
+                title={t('chatHeader.agentMemory')}
+                aria-label={t('chatHeader.agentMemory')}
                 style={noDrag}
               >
                 <Brain className="h-4 w-4" />
@@ -253,8 +261,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                   terminalDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''
                 }`}
-                title="Open terminal"
-                aria-label="Open terminal"
+                title={t('chatHeader.openTerminal')}
+                aria-label={t('chatHeader.openTerminal')}
                 style={noDrag}
               >
                 <Terminal className="h-4 w-4" />
@@ -268,8 +276,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                   computerDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''
                 }`}
-                title="Open computer"
-                aria-label="Open computer"
+                title={t('chatHeader.openComputer')}
+                aria-label={t('chatHeader.openComputer')}
                 style={noDrag}
               >
                 <Monitor className="h-4 w-4" />
@@ -348,8 +356,12 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                     : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
                 }`}
-                title={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
-                aria-label={autopilotEnabled ? 'Autopilot On' : 'Autopilot Off'}
+                title={
+                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                }
+                aria-label={
+                  autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
+                }
                 style={noDrag}
               >
                 <span
@@ -359,7 +371,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                       : 'bg-slate-500'
                   }`}
                 />
-                Autopilot
+                {t('chatHeader.autopilot')}
               </button>
             ) : null}
 
@@ -369,8 +381,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 type="button"
                 onClick={onOpenMemory}
                 className="flex-shrink-0 inline-flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-900/60 p-1.5 text-slate-300 transition hover:border-purple-400/40 hover:text-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-400/60"
-                title="Agent Memory"
-                aria-label="Agent Memory"
+                title={t('chatHeader.agentMemory')}
+                aria-label={t('chatHeader.agentMemory')}
                 style={noDrag}
               >
                 <Brain className="h-3.5 w-3.5" />
@@ -384,7 +396,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 size="md"
                 className="px-3 py-2 shadow-[0_0_28px_rgba(59,130,246,0.35)]"
               >
-                {publishLoading ? 'Preparing…' : 'Publish'}
+                {publishLoading ? t('chatHeader.preparing') : t('chatHeader.publish')}
               </GradientButton>
             ) : null}
           </div>
