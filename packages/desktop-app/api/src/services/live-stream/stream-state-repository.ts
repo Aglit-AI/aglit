@@ -54,9 +54,10 @@ const ALLOWED_STREAM_TYPES = new Set<LiveStreamType>([
 
 @singleton()
 export class StreamStateRepository {
-  // Increased from 20KB to 10MB to preserve complete terminal history
-  // Terminal sessions can have extensive output that should be preserved for replay
-  private static readonly MAX_LIVE_STREAM_TEXT_LENGTH = 10000000; // 10MB
+  private static readonly MAX_FRAMES_PER_STREAM = 120;
+  private static readonly MAX_ANNOTATIONS_PER_STREAM = 200;
+  private static readonly MAX_GENERAL_TEXT_CHARS = 8_192;
+  private static readonly MAX_HEAVY_TEXT_CHARS = 1_536;
   private static readonly fileWriteQueues = new Map<string, Promise<void>>();
   private static readonly STATE_WRITE_DEBOUNCE_MS = 5000; // 5 seconds - UI uses SSE, not polling
   private static readonly REMOTE_SNAPSHOT_MIN_INTERVAL_MS = 1500;
@@ -105,6 +106,97 @@ export class StreamStateRepository {
       return String(streamId);
     }
     return null;
+  }
+
+  private truncateText(value: string, maxChars: number): string {
+    if (value.length <= maxChars) {
+      return value;
+    }
+    const truncatedChars = value.length - maxChars;
+    return `${value.slice(0, maxChars)}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
+  }
+
+  private sanitizeLiveStreamValue(value: unknown, key?: string): unknown {
+    if (typeof value === 'string') {
+      if (key === 'appIcon' && value.startsWith('data:image/')) {
+        return value;
+      }
+      const maxChars =
+        key === 'frame' ||
+        key === 'before' ||
+        key === 'after' ||
+        key === 'diff' ||
+        key === 'snapshotText' ||
+        key === 'beforeSnapshot' ||
+        key === 'diffText'
+          ? StreamStateRepository.MAX_HEAVY_TEXT_CHARS
+          : StreamStateRepository.MAX_GENERAL_TEXT_CHARS;
+      return this.truncateText(value, maxChars);
+    }
+
+    if (Array.isArray(value)) {
+      return value.map(item => this.sanitizeLiveStreamValue(item));
+    }
+
+    if (value && typeof value === 'object') {
+      const record = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [childKey, childValue] of Object.entries(record)) {
+        if (childKey === 'snapshot') {
+          continue;
+        }
+        out[childKey] = this.sanitizeLiveStreamValue(childValue, childKey);
+      }
+      return out;
+    }
+
+    return value;
+  }
+
+  private sanitizeFramesForState(frames: unknown[]): any[] {
+    if (!Array.isArray(frames) || frames.length === 0) {
+      return [];
+    }
+    const sanitized = frames.map(frame => this.sanitizeLiveStreamValue(frame));
+    if (sanitized.length <= StreamStateRepository.MAX_FRAMES_PER_STREAM) {
+      return sanitized;
+    }
+    return sanitized.slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
+  }
+
+  private sanitizeAnnotationsForState(annotations: ToolAnnotation[]): ToolAnnotation[] {
+    if (!Array.isArray(annotations) || annotations.length === 0) {
+      return [];
+    }
+    const sanitized = annotations.map(
+      annotation => this.sanitizeLiveStreamValue(annotation) as ToolAnnotation
+    );
+    if (sanitized.length <= StreamStateRepository.MAX_ANNOTATIONS_PER_STREAM) {
+      return sanitized;
+    }
+    return sanitized.slice(-StreamStateRepository.MAX_ANNOTATIONS_PER_STREAM);
+  }
+
+  private sanitizeStateForLoad(state: Record<string, any>): Record<string, any> {
+    if (!state || typeof state !== 'object') {
+      return {};
+    }
+    const sanitized: Record<string, any> = {};
+    for (const [streamId, entry] of Object.entries(state)) {
+      if (!entry || typeof entry !== 'object') {
+        sanitized[streamId] = entry;
+        continue;
+      }
+      const next = this.sanitizeLiveStreamValue(entry) as Record<string, unknown>;
+      if (Array.isArray(next.frames)) {
+        next.frames = this.sanitizeFramesForState(next.frames);
+      }
+      if (Array.isArray(next.annotations)) {
+        next.annotations = this.sanitizeAnnotationsForState(next.annotations as ToolAnnotation[]);
+      }
+      sanitized[streamId] = next;
+    }
+    return sanitized;
   }
 
   private sanitizeFilenameSegment(value: string | undefined, fallback: string): string {
@@ -549,20 +641,30 @@ export class StreamStateRepository {
     // Annotations list: if updates provides annotations, use it directly (already includes history)
     // This replaces the old actionHistory pattern in media.metadata
     if (Array.isArray(safeUpdates.annotations)) {
-      merged.annotations = safeUpdates.annotations;
+      merged.annotations = this.sanitizeAnnotationsForState(
+        safeUpdates.annotations as ToolAnnotation[]
+      );
     }
 
     // Frames array: merge by appending new frames (dedupe by content)
     // All frame types now accumulate for history scrubbing
     if (Array.isArray(safeUpdates.frames) && safeUpdates.frames.length > 0) {
-      const currentFrames = Array.isArray(current.frames) ? current.frames : [];
-      const newFrames = safeUpdates.frames;
+      const currentFrames = this.sanitizeFramesForState(
+        Array.isArray(current.frames) ? current.frames : []
+      );
+      const newFrames = this.sanitizeFramesForState(safeUpdates.frames);
 
       const existingKeys = new Set(currentFrames.map((frame: any) => this.buildFrameKey(frame)));
       const uniqueNewFrames = newFrames.filter(
         (frame: any) => !existingKeys.has(this.buildFrameKey(frame))
       );
-      merged.frames = [...currentFrames, ...uniqueNewFrames];
+      const mergedFrames = [...currentFrames, ...uniqueNewFrames];
+      merged.frames =
+        mergedFrames.length <= StreamStateRepository.MAX_FRAMES_PER_STREAM
+          ? mergedFrames
+          : mergedFrames.slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
+    } else if (Array.isArray(current.frames)) {
+      merged.frames = this.sanitizeFramesForState(current.frames);
     }
 
     return scrubSnapshots(merged);
@@ -786,7 +888,8 @@ export class StreamStateRepository {
       }
       const raw = fs.readFileSync(statePath, 'utf-8');
       const parsed = raw.trim() ? (JSON.parse(raw) as Record<string, any>) : {};
-      return this.normalizeLegacyTerminalStateKeys(parsed);
+      const normalized = this.normalizeLegacyTerminalStateKeys(parsed);
+      return this.sanitizeStateForLoad(normalized);
     } catch (error) {
       console.warn(
         `⚠️ [StreamStateRepository] Failed to read live stream state for ${agent}/${session}:`,
@@ -976,8 +1079,12 @@ export class StreamStateRepository {
 
       // Merge frames: all frame types now accumulate for history scrubbing
       let mergedFrames: any[] | undefined;
-      const existingFrames = Array.isArray(existing.frames) ? existing.frames : [];
-      const incomingFrames = Array.isArray(update.frames) ? update.frames : [];
+      const existingFrames = this.sanitizeFramesForState(
+        Array.isArray(existing.frames) ? existing.frames : []
+      );
+      const incomingFrames = this.sanitizeFramesForState(
+        Array.isArray(update.frames) ? update.frames : []
+      );
 
       if (incomingFrames.length > 0) {
         // All frames accumulate (dedupe by content)
@@ -985,7 +1092,11 @@ export class StreamStateRepository {
         const uniqueNewFrames = incomingFrames.filter(
           (frame: any) => !existingKeys.has(this.buildFrameKey(frame))
         );
-        mergedFrames = [...existingFrames, ...uniqueNewFrames];
+        const merged = [...existingFrames, ...uniqueNewFrames];
+        mergedFrames =
+          merged.length <= StreamStateRepository.MAX_FRAMES_PER_STREAM
+            ? merged
+            : merged.slice(-StreamStateRepository.MAX_FRAMES_PER_STREAM);
       } else if (existingFrames.length > 0) {
         mergedFrames = existingFrames;
       }
@@ -1008,7 +1119,7 @@ export class StreamStateRepository {
         ? (existing.annotations as ToolAnnotation[])
         : [];
       const annotationsInput = Array.isArray(update.annotations)
-        ? (update.annotations as ToolAnnotation[])
+        ? this.sanitizeAnnotationsForState(update.annotations as ToolAnnotation[])
         : undefined;
       const lastAnnotation =
         (annotationsInput && annotationsInput[annotationsInput.length - 1]) ||
@@ -1040,7 +1151,11 @@ export class StreamStateRepository {
         timestamp,
         createdAt,
         frames: mergedFrames ?? [],
-        annotations: update.annotations ?? existing.annotations ?? [],
+        annotations:
+          annotationsInput ??
+          (Array.isArray(existing.annotations)
+            ? this.sanitizeAnnotationsForState(existing.annotations as ToolAnnotation[])
+            : []),
         sessionId: update.sessionId ?? existing.sessionId ?? session,
         agentId: update.agentId ?? existing.agentId ?? agent,
         latestAnnotationTimestamp: resolvedLatestAnnotationTimestamp,
