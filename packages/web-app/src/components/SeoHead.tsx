@@ -19,11 +19,16 @@ type SeoHeadProps = {
 const STRUCTURED_DATA_SCRIPT_ID = 'aglit-seo-structured-data';
 
 const upsertMetaByName = (name: string, content?: string) => {
-  if (!content || typeof document === 'undefined') {
+  if (typeof document === 'undefined') {
     return;
   }
 
   let tag = document.head.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (!content) {
+    tag?.remove();
+    return;
+  }
+
   if (!tag) {
     tag = document.createElement('meta');
     tag.setAttribute('name', name);
@@ -33,11 +38,16 @@ const upsertMetaByName = (name: string, content?: string) => {
 };
 
 const upsertMetaByProperty = (property: string, content?: string) => {
-  if (!content || typeof document === 'undefined') {
+  if (typeof document === 'undefined') {
     return;
   }
 
   let tag = document.head.querySelector<HTMLMetaElement>(`meta[property="${property}"]`);
+  if (!content) {
+    tag?.remove();
+    return;
+  }
+
   if (!tag) {
     tag = document.createElement('meta');
     tag.setAttribute('property', property);
@@ -47,11 +57,16 @@ const upsertMetaByProperty = (property: string, content?: string) => {
 };
 
 const upsertCanonicalLink = (href?: string) => {
-  if (!href || typeof document === 'undefined') {
+  if (typeof document === 'undefined') {
     return;
   }
 
   let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+  if (!href) {
+    link?.remove();
+    return;
+  }
+
   if (!link) {
     link = document.createElement('link');
     link.setAttribute('rel', 'canonical');
@@ -108,6 +123,7 @@ export function SeoHead({
     upsertMetaByName('description', description);
     upsertMetaByName('keywords', keywords);
     upsertMetaByName('robots', robots);
+    upsertMetaByName('googlebot', robots);
     upsertMetaByName('twitter:card', twitterCard);
     upsertMetaByName('twitter:title', title);
     upsertMetaByName('twitter:description', description);
@@ -122,6 +138,8 @@ export function SeoHead({
     upsertMetaByProperty('og:url', canonicalUrl);
     upsertMetaByProperty('og:image', ogImage);
     upsertMetaByProperty('og:image:alt', ogImageAlt);
+    upsertMetaByProperty('og:site_name', 'Aglit AI');
+    upsertMetaByProperty('og:locale', 'en_US');
 
     upsertCanonicalLink(canonicalUrl);
     upsertStructuredData(structuredData);

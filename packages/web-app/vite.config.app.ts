@@ -2,15 +2,84 @@ import react from '@vitejs/plugin-react-swc';
 import { defineConfig } from 'vite';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import fs from 'node:fs';
+import type { Plugin } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+function appHtmlPlugin(): Plugin {
+  return {
+    name: 'app-html-fallback',
+    configureServer(server) {
+      server.middlewares.use((req, _res, next) => {
+        const url = req.url || '';
+        const isAsset = url.includes('.') && !url.endsWith('.html');
+        const isApiOrInternal =
+          url.startsWith('/@') ||
+          url.startsWith('/node_modules') ||
+          url.startsWith('/api') ||
+          url.startsWith('/remote-access') ||
+          url.startsWith('/agents') ||
+          url.startsWith('/chats') ||
+          url.startsWith('/models') ||
+          url.startsWith('/health');
+
+        if (!isAsset && !isApiOrInternal) {
+          req.url = '/app.html';
+        }
+        next();
+      });
+    },
+    closeBundle() {
+      const outDir = resolve(__dirname, 'dist-app');
+      const appHtml = resolve(outDir, 'app.html');
+      const indexHtml = resolve(outDir, 'index.html');
+      if (fs.existsSync(appHtml)) {
+        fs.renameSync(appHtml, indexHtml);
+        console.log('Renamed app.html to index.html for Cloudflare Pages');
+      }
+
+      const robotsPath = resolve(outDir, 'robots.txt');
+      fs.writeFileSync(
+        robotsPath,
+        [
+          '# https://www.robotstxt.org/robotstxt.html',
+          'User-agent: *',
+          'Disallow: /',
+          '',
+          '# app.aglit.ai is intentionally excluded from search indexing.',
+          '',
+        ].join('\n'),
+        'utf8'
+      );
+
+      const headersPath = resolve(outDir, '_headers');
+      const xRobotsHeader = 'X-Robots-Tag: noindex, nofollow, noarchive, nosnippet, noimageindex';
+      if (fs.existsSync(headersPath)) {
+        const current = fs.readFileSync(headersPath, 'utf8');
+        if (!current.includes('X-Robots-Tag:')) {
+          const updated = `${current.trimEnd()}\n  ${xRobotsHeader}\n`;
+          fs.writeFileSync(headersPath, updated, 'utf8');
+        }
+      } else {
+        fs.writeFileSync(headersPath, `/*\n  ${xRobotsHeader}\n`, 'utf8');
+      }
+
+      const sitemapPath = resolve(outDir, 'sitemap.xml');
+      if (fs.existsSync(sitemapPath)) {
+        fs.rmSync(sitemapPath);
+      }
+    },
+  };
+}
 
 // Vite configuration for app.aglit.ai (authenticated app)
 // Runs on port 6173 in development
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   plugins: [
+    appHtmlPlugin(),
     react({
       jsxRuntime: 'automatic',
       // Ensure production JSX runtime in production builds
@@ -94,8 +163,8 @@ export default defineConfig(({ mode }) => ({
       include: [/node_modules/],
     },
     rollupOptions: {
-      // Use same index.html - domain separation is for cookie isolation only
-      input: './index.html',
+      // Use app.html as entry point and rename to index.html after build.
+      input: './app.html',
     },
   },
   esbuild: {

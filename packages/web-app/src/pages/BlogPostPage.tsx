@@ -1,11 +1,16 @@
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
-import { BLOG_POSTS_BY_SLUG } from '../content/blogPosts';
+import { BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from '../content/blogPosts';
 
 export function BlogPostPage(): React.JSX.Element {
   const { slug } = useParams<{ slug: string }>();
   const post = slug ? BLOG_POSTS_BY_SLUG[slug] : undefined;
+  const topic = post ? BLOG_TOPICS_BY_SLUG[post.topic] : undefined;
+  const relatedPosts =
+    post?.relatedSlugs
+      .map(relatedSlug => BLOG_POSTS_BY_SLUG[relatedSlug])
+      .filter(related => Boolean(related) && related.slug !== post.slug) ?? [];
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -73,6 +78,37 @@ export function BlogPostPage(): React.JSX.Element {
               )}
             </section>
           ))}
+
+          {topic && (
+            <section className="space-y-3 border-t border-blue-400/20 pt-8">
+              <h2 className="text-2xl font-semibold text-white">Explore this topic cluster</h2>
+              <p className="text-blue-200/80">{topic.summary}</p>
+              <Link
+                to={`/blog/topic/${topic.slug}`}
+                className="inline-flex items-center gap-2 text-sm font-semibold text-cyan-300 transition-colors hover:text-cyan-200"
+              >
+                View {topic.title} cluster <span aria-hidden="true">→</span>
+              </Link>
+            </section>
+          )}
+
+          {relatedPosts.length > 0 && (
+            <section className="space-y-3 border-t border-blue-400/20 pt-8">
+              <h2 className="text-2xl font-semibold text-white">Related guides</h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {relatedPosts.map(related => (
+                  <Link
+                    key={related.slug}
+                    to={`/blog/${related.slug}`}
+                    className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+                  >
+                    <h3 className="text-sm font-semibold text-cyan-200">{related.title}</h3>
+                    <p className="mt-2 text-sm text-blue-200/80">{related.summary}</p>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
         </main>
       </article>
     </div>

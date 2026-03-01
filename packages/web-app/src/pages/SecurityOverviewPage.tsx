@@ -63,6 +63,30 @@ export function SecurityOverviewPage(): React.JSX.Element {
               issues, and maintain accountability across automated workflows.
             </p>
           </section>
+
+          <section className="space-y-4 border-t border-blue-400/20 pt-8">
+            <h2 className="text-2xl font-semibold text-white">Recommended next reads</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Link
+                to="/blog/topic/secure-computer-agent"
+                className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+              >
+                <h3 className="text-sm font-semibold text-cyan-200">Secure Computer Agent</h3>
+                <p className="mt-2 text-sm text-blue-200/80">
+                  Security-first rollout patterns and controls.
+                </p>
+              </Link>
+              <Link
+                to="/blog/topic/browser-automation-security"
+                className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+              >
+                <h3 className="text-sm font-semibold text-cyan-200">Automation Guardrails</h3>
+                <p className="mt-2 text-sm text-blue-200/80">
+                  Browser and terminal checklists for production safety.
+                </p>
+              </Link>
+            </div>
+          </section>
         </main>
       </div>
     </div>

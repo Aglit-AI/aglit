@@ -1,0 +1,7 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+COPY gsc-daily-report.mjs /app/gsc-daily-report.mjs
+
+ENTRYPOINT ["node", "/app/gsc-daily-report.mjs"]

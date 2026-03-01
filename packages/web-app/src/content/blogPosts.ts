@@ -4,15 +4,32 @@ export type BlogPostSection = {
   bullets?: string[];
 };
 
+export type BlogTopicSlug =
+  | 'secure-computer-agent'
+  | 'browser-automation-security'
+  | 'enterprise-agent-governance';
+
 export type BlogPostEntry = {
   slug: string;
   title: string;
   summary: string;
   description: string;
+  topic: BlogTopicSlug;
+  targetKeywords: string[];
+  relatedSlugs: string[];
   publishedAt: string;
   updatedAt: string;
   readTime: string;
   sections: BlogPostSection[];
+};
+
+export type BlogTopicEntry = {
+  slug: BlogTopicSlug;
+  title: string;
+  summary: string;
+  description: string;
+  keywords: string;
+  featuredSlugs: string[];
 };
 
 export const BLOG_POSTS: BlogPostEntry[] = [
@@ -23,6 +40,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'A practical guide to running computer agents safely with approvals, scoped permissions, and auditability.',
     description:
       'Learn a practical security model for computer agents, including approval gates, scoped permissions, and audit trails for safe automation.',
+    topic: 'secure-computer-agent',
+    targetKeywords: [
+      'secure computer agent',
+      'computer agent security',
+      'safe AI automation',
+      'approval-first automation',
+    ],
+    relatedSlugs: ['openclaw-alternative-secure-agent', 'terminal-agent-guardrails'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '6 min read',
@@ -81,6 +106,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'How to evaluate OpenClaw alternatives with a security-first checklist before you automate critical workflows.',
     description:
       'Use this checklist to evaluate OpenClaw alternatives and choose a secure computer agent with approvals, scoped access, and traceability.',
+    topic: 'secure-computer-agent',
+    targetKeywords: [
+      'OpenClaw alternative',
+      'secure OpenClaw alternative',
+      'AI computer agent comparison',
+      'secure computer agent platform',
+    ],
+    relatedSlugs: ['secure-computer-agent-guide', 'enterprise-ai-agent-governance'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '5 min read',
@@ -126,6 +159,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'A practical checklist for safely automating browser workflows with AI agents in production.',
     description:
       'Use this browser automation security checklist to deploy AI computer agents with safer approvals, scope boundaries, and observability.',
+    topic: 'browser-automation-security',
+    targetKeywords: [
+      'browser automation security',
+      'AI browser agent security checklist',
+      'secure browser automation AI',
+      'browser agent approvals',
+    ],
+    relatedSlugs: ['secure-computer-agent-guide', 'terminal-agent-guardrails'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '6 min read',
@@ -173,6 +214,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'How to let AI agents run terminal workflows while reducing breakage and privilege risk.',
     description:
       'Learn command-level guardrails for AI terminal agents, including approvals, policy scopes, and safe defaults for high-impact operations.',
+    topic: 'browser-automation-security',
+    targetKeywords: [
+      'terminal agent guardrails',
+      'AI terminal automation safety',
+      'safe command automation AI',
+      'terminal agent approvals',
+    ],
+    relatedSlugs: ['browser-automation-security-checklist', 'secure-computer-agent-guide'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '5 min read',
@@ -211,6 +260,14 @@ export const BLOG_POSTS: BlogPostEntry[] = [
       'A governance blueprint for teams deploying AI agents across security, engineering, and operations.',
     description:
       'Implement enterprise AI agent governance with policy controls, auditability, and ownership models that scale safely.',
+    topic: 'enterprise-agent-governance',
+    targetKeywords: [
+      'enterprise AI agent governance',
+      'AI agent policy controls',
+      'agent governance framework',
+      'enterprise automation governance',
+    ],
+    relatedSlugs: ['secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
     publishedAt: '2026-02-20',
     updatedAt: '2026-02-20',
     readTime: '7 min read',
@@ -246,4 +303,43 @@ export const BLOG_POSTS: BlogPostEntry[] = [
 
 export const BLOG_POSTS_BY_SLUG = Object.fromEntries(
   BLOG_POSTS.map(post => [post.slug, post] as const)
+);
+
+export const BLOG_TOPICS: BlogTopicEntry[] = [
+  {
+    slug: 'secure-computer-agent',
+    title: 'Secure Computer Agent',
+    summary:
+      'Foundational guides for selecting and deploying secure computer agents with clear approvals and scope controls.',
+    description:
+      'Explore secure computer agent best practices, platform comparisons, and rollout guidance for controlled automation.',
+    keywords:
+      'secure computer agent, OpenClaw alternative, AI computer agent security, approval-first automation',
+    featuredSlugs: ['secure-computer-agent-guide', 'openclaw-alternative-secure-agent'],
+  },
+  {
+    slug: 'browser-automation-security',
+    title: 'Browser and Terminal Automation Security',
+    summary:
+      'Operational checklists and guardrails for running browser and terminal automations safely in production.',
+    description:
+      'Use browser and terminal security checklists to reduce risk and improve reliability for AI automation workflows.',
+    keywords:
+      'browser automation security, terminal agent guardrails, AI browser agent security checklist',
+    featuredSlugs: ['browser-automation-security-checklist', 'terminal-agent-guardrails'],
+  },
+  {
+    slug: 'enterprise-agent-governance',
+    title: 'Enterprise AI Agent Governance',
+    summary:
+      'Policy, ownership, and control frameworks for scaling AI agents across teams and environments.',
+    description:
+      'Implement enterprise AI agent governance with policy tiers, ownership models, and auditability that scale.',
+    keywords: 'enterprise AI agent governance, AI agent policy, automation governance framework',
+    featuredSlugs: ['enterprise-ai-agent-governance', 'secure-computer-agent-guide'],
+  },
+];
+
+export const BLOG_TOPICS_BY_SLUG = Object.fromEntries(
+  BLOG_TOPICS.map(topic => [topic.slug, topic] as const)
 );

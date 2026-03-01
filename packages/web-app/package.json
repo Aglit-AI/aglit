@@ -11,7 +11,7 @@
     "dev:app": "vite --config vite.config.app.ts",
     "dev:app:local": "VITE_PUBLIC_API_BASE_URL=http://localhost:8787/api VITE_PUBLIC_CHAT_BASE_URL=http://localhost:8787 vite --config vite.config.app.ts",
     "dev:store": "vite --config vite.config.store.ts",
-    "build": "tsc && pnpm exec cross-env NODE_ENV=production vite build",
+    "build": "tsc && pnpm exec cross-env NODE_ENV=production vite build && node --experimental-strip-types ./scripts/build-seo-artifacts.ts",
     "build:app": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.app.ts",
     "build:store": "tsc && pnpm exec cross-env NODE_ENV=production vite build --config vite.config.store.ts",
     "preview": "vite preview",

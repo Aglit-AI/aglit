@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 
 import productAppUsageScreenshot from '../assets/product-app-usage.png';
 import productBrowserUsageScreenshot from '../assets/product-browser-usage.png';
@@ -29,7 +29,10 @@ import {
   findReleaseAsset,
   getDesktopReleaseTargetFor,
 } from '../utils/desktopRelease';
-import { AppPortalHomePage } from './AppPortalHomePage';
+
+const AppPortalHomePage = lazy(() =>
+  import('./AppPortalHomePage').then(module => ({ default: module.AppPortalHomePage }))
+);
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
 const HERO_BENEFITS = [
@@ -630,19 +633,19 @@ function MarketingHomePage() {
               {/* Legal */}
               <p className="text-xs text-slate-600">
                 By downloading, you agree to our{' '}
-                <a
-                  href="https://aglit.ai/terms"
+                <Link
+                  to="/terms"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
                   Terms of Service
-                </a>
+                </Link>
                 ,{' '}
-                <a
-                  href="https://aglit.ai/privacy"
+                <Link
+                  to="/privacy"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
                   Privacy Policy
-                </a>
+                </Link>
                 , and consent to analytics tracking.
               </p>
             </div>
@@ -719,6 +722,10 @@ function MarketingHomePage() {
                       objectFit: activeSlide.imageFit,
                       objectPosition: activeSlide.imagePosition,
                     }}
+                    decoding="async"
+                    fetchPriority={activeSlideIndex === 0 ? 'high' : 'auto'}
+                    width={1600}
+                    height={1000}
                     loading="eager"
                   />
                 ) : (
@@ -783,6 +790,52 @@ function MarketingHomePage() {
             ))}
           </div>
         </section>
+
+        <section className="mt-16 w-full max-w-5xl rounded-2xl border border-blue-400/20 bg-slate-900/45 p-6 sm:p-8">
+          <h2 className="text-2xl font-semibold text-white">Explore Security Resources</h2>
+          <p className="mt-3 max-w-3xl text-blue-200/80">
+            Follow structured topic clusters to evaluate secure computer agents, browser and
+            terminal guardrails, and governance best practices.
+          </p>
+          <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Link
+              to="/security"
+              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+            >
+              <h3 className="text-sm font-semibold text-cyan-200">Security Overview</h3>
+              <p className="mt-2 text-sm text-blue-200/80">
+                Approval-first controls and scoped permissions.
+              </p>
+            </Link>
+            <Link
+              to="/blog/topic/secure-computer-agent"
+              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+            >
+              <h3 className="text-sm font-semibold text-cyan-200">Secure Computer Agent</h3>
+              <p className="mt-2 text-sm text-blue-200/80">
+                Foundation guides and evaluation checklists.
+              </p>
+            </Link>
+            <Link
+              to="/blog/topic/browser-automation-security"
+              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+            >
+              <h3 className="text-sm font-semibold text-cyan-200">Browser and Terminal Security</h3>
+              <p className="mt-2 text-sm text-blue-200/80">
+                Production guardrails for high-impact automation.
+              </p>
+            </Link>
+            <Link
+              to="/blog/topic/enterprise-agent-governance"
+              className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
+            >
+              <h3 className="text-sm font-semibold text-cyan-200">Enterprise Governance</h3>
+              <p className="mt-2 text-sm text-blue-200/80">
+                Ownership, policy tiers, and auditable change controls.
+              </p>
+            </Link>
+          </div>
+        </section>
       </main>
 
       <Footer />
@@ -814,5 +867,11 @@ export function HomePage() {
     setIsAppHost(computeIsAppHost());
   }, []);
 
-  return isAppHost ? <AppPortalHomePage /> : <MarketingHomePage />;
+  return isAppHost ? (
+    <Suspense fallback={<div className="min-h-screen app-background" aria-hidden="true" />}>
+      <AppPortalHomePage />
+    </Suspense>
+  ) : (
+    <MarketingHomePage />
+  );
 }

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Aglit AI App | Secure Computer Agent Workspace</title>
+
+    <!-- App Meta Tags -->
+    <meta
+      name="description"
+      content="Use the Aglit AI app to run secure computer agents with controlled access, explicit approvals, and local-first workflow automation."
+    />
+    <meta name="author" content="Aglit AI Inc." />
+    <meta
+      name="robots"
+      content="noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0"
+    />
+    <meta
+      name="googlebot"
+      content="noindex, nofollow, noarchive, nosnippet, noimageindex, max-image-preview:none, max-snippet:0, max-video-preview:0"
+    />
+    <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#020617" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#020617" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://app.aglit.ai/" />
+    <meta property="og:title" content="Aglit AI App | Secure Computer Agent Workspace" />
+    <meta
+      property="og:description"
+      content="Run secure computer agents with explicit approvals and scoped permissions in the Aglit AI app."
+    />
+    <meta property="og:image" content="https://aglit.ai/logo.png" />
+    <meta property="og:image:alt" content="Aglit AI secure computer agent workspace" />
+    <meta property="og:site_name" content="Aglit AI App" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:url" content="https://app.aglit.ai/" />
+    <meta name="twitter:title" content="Aglit AI App | Secure Computer Agent Workspace" />
+    <meta
+      name="twitter:description"
+      content="Run secure computer agents with explicit approvals and scoped permissions in the Aglit AI app."
+    />
+    <meta name="twitter:image" content="https://aglit.ai/logo.png" />
+    <meta name="twitter:site" content="@aglitai" />
+    <meta name="twitter:creator" content="@aglitai" />
+
+    <!-- Favicons -->
+    <link rel="icon" type="image/png" href="./favicon.png" />
+    <link rel="apple-touch-icon" href="./favicon.png" />
+    <link rel="canonical" href="https://app.aglit.ai/" />
+    <script>
+      (function () {
+        var host = window.location.hostname || '';
+        var shouldShowSplash =
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === 'app.aglit.ai' ||
+          host.endsWith('.trycloudflare.com') ||
+          host.startsWith('app.');
+        if (shouldShowSplash) {
+          document.documentElement.dataset.startupSplash = '1';
+        }
+        window.__AGLIT_SHOW_STARTUP_SPLASH__ = shouldShowSplash;
+      })();
+    </script>
+    <!-- Inline critical styles to prevent white flash before CSS loads -->
+    <style>
+      :root {
+        font-family: 'Inter Tight', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+      html,
+      body {
+        background-color: #020617;
+        margin: 0;
+        padding: 0;
+        min-height: 100vh;
+        color: #cbd5f5;
+      }
+      body {
+        position: relative;
+        overflow: hidden;
+      }
+      .startup-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        background: #020617;
+        color: #cdd4f7;
+        overflow: hidden;
+        transition: opacity 320ms ease-out, visibility 320ms ease-out;
+      }
+      html[data-startup-splash='1'] .startup-screen {
+        display: flex;
+      }
+      .startup-screen.startup-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .startup-screen .startup-grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
+          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+        background-size: 120px 120px;
+        opacity: 0.8;
+      }
+      .startup-screen .startup-content {
+        position: relative;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 20px;
+        text-align: center;
+        padding: 2rem;
+      }
+      .startup-screen .startup-logo {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, #3b82f6, #22d3ee);
+        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .startup-screen .startup-logo img {
+        width: 36px;
+        height: 36px;
+        filter: brightness(0) invert(1);
+      }
+      .startup-screen .startup-progress {
+        width: 200px;
+        height: 4px;
+        border-radius: 999px;
+        background: rgba(226, 232, 240, 0.16);
+        overflow: hidden;
+      }
+      .startup-screen .startup-progress .bar {
+        width: 95%;
+        height: 100%;
+        background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
+        background-size: 200% 100%;
+        transform-origin: left;
+        animation: startup-progress-initial 5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
+      }
+      @keyframes startup-progress-initial {
+        0% {
+          transform: scaleX(0.5);
+          transform-origin: left;
+        }
+        100% {
+          transform: scaleX(1);
+        }
+      }
+      @keyframes startup-shimmer {
+        0%,
+        100% {
+          background-position: 200% 0;
+        }
+        50% {
+          background-position: -200% 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="initial-startup-screen" class="startup-screen">
+      <div class="startup-grid"></div>
+      <div class="startup-content">
+        <div class="startup-logo">
+          <img src="/logo-icon.png" alt="Aglit AI logo" />
+        </div>
+        <div class="startup-progress">
+          <div class="bar"></div>
+        </div>
+      </div>
+    </div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+    <!-- Cloudflare Web Analytics is loaded dynamically via analytics.ts after user consent -->
+  </body>
+</html>

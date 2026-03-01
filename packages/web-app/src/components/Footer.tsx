@@ -31,6 +31,18 @@ export function Footer({ fixed = false }: FooterProps) {
               Blog
             </a>
             <a
+              href="https://aglit.ai/blog/topic/secure-computer-agent"
+              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+            >
+              Secure Agent Guides
+            </a>
+            <a
+              href="https://aglit.ai/blog/topic/browser-automation-security"
+              className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
+            >
+              Automation Checklist
+            </a>
+            <a
               href="https://aglit.ai/privacy"
               className="text-sm font-medium text-blue-300/70 transition-colors duration-300 hover:text-cyan-300 hover:underline"
             >

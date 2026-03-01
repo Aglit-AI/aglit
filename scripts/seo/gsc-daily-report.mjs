@@ -6,9 +6,13 @@ import path from 'node:path';
 const OAUTH_TOKEN_URI = 'https://oauth2.googleapis.com/token';
 const WEBMASTERS_SCOPE = 'https://www.googleapis.com/auth/webmasters.readonly';
 const SEARCH_ANALYTICS_URL = 'https://www.googleapis.com/webmasters/v3/sites';
+const IAM_CREDENTIALS_URL =
+  'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts';
 const DEFAULT_DAYS = 7;
 const DEFAULT_ROW_LIMIT = 25000;
 const DEFAULT_MIN_IMPRESSIONS = 20;
+const DEFAULT_TOP_LIMIT = 10;
+const DEFAULT_LOW_CTR_THRESHOLD = 0.03;
 
 const toBase64Url = input =>
   Buffer.from(input)
@@ -24,17 +28,74 @@ const formatDate = date => {
   return `${year}-${month}-${day}`;
 };
 
+const parseOptionalNumber = value => {
+  if (value === undefined || value === null || value === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+};
+
+const printHelp = () => {
+  console.log(`Google Search Console Daily Report
+
+Usage:
+  pnpm run seo:gsc:report -- --site-url sc-domain:aglit.ai [options]
+
+Required:
+  --site-url <value>               GSC property (e.g. sc-domain:aglit.ai or https://aglit.ai/)
+
+Auth:
+  GSC_SERVICE_ACCOUNT_KEY_PATH     Path to service-account JSON
+  GSC_SERVICE_ACCOUNT_JSON         Inline service-account JSON
+  GSC_ACCESS_TOKEN                 Optional explicit OAuth token
+                                  (Cloud Run metadata credentials are auto-detected)
+
+Core options:
+  --days <1-90>                    Reporting window (default: ${DEFAULT_DAYS})
+  --min-impressions <n>            Min impressions for low-CTR opportunities (default: ${DEFAULT_MIN_IMPRESSIONS})
+  --row-limit <100-25000>          API pagination size (default: ${DEFAULT_ROW_LIMIT})
+  --low-ctr-threshold <0-1>        CTR threshold (default: ${DEFAULT_LOW_CTR_THRESHOLD})
+  --top <n>                        Number of rows shown in console summary (default: ${DEFAULT_TOP_LIMIT})
+  --output <path>                  JSON output path
+  --markdown-output <path>         Optional markdown report output path
+
+Deploy gate options (optional):
+  --max-low-ctr-pages <n>          Fail with exit code 2 if low-CTR pages exceed limit
+  --max-low-ctr-impressions <n>    Fail with exit code 2 if low-CTR impressions exceed limit
+
+Validation:
+  --dry-run                        Validate config/date range without API calls
+  -h, --help                       Show this help
+`);
+};
+
 const parseArgs = argv => {
   const args = {
     siteUrl: process.env.GSC_SITE_URL || '',
     days: Number(process.env.GSC_DAYS || DEFAULT_DAYS),
     minImpressions: Number(process.env.GSC_MIN_IMPRESSIONS || DEFAULT_MIN_IMPRESSIONS),
     rowLimit: Number(process.env.GSC_ROW_LIMIT || DEFAULT_ROW_LIMIT),
+    lowCtrThreshold: Number(process.env.GSC_LOW_CTR_THRESHOLD || DEFAULT_LOW_CTR_THRESHOLD),
+    topLimit: Number(process.env.GSC_TOP_LIMIT || DEFAULT_TOP_LIMIT),
+    maxLowCtrPages: parseOptionalNumber(process.env.GSC_MAX_LOW_CTR_PAGES),
+    maxLowCtrImpressions: parseOptionalNumber(process.env.GSC_MAX_LOW_CTR_IMPRESSIONS),
     outputPath: process.env.GSC_OUTPUT_PATH || '',
+    markdownOutputPath: process.env.GSC_MARKDOWN_OUTPUT_PATH || '',
+    dryRun: false,
+    help: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
     const token = argv[i];
+    if (token === '--help' || token === '-h') {
+      args.help = true;
+      continue;
+    }
+    if (token === '--dry-run') {
+      args.dryRun = true;
+      continue;
+    }
     if (token === '--site-url') {
       args.siteUrl = argv[i + 1] || '';
       i += 1;
@@ -55,10 +116,39 @@ const parseArgs = argv => {
       i += 1;
       continue;
     }
+    if (token === '--low-ctr-threshold') {
+      args.lowCtrThreshold = Number(argv[i + 1]);
+      i += 1;
+      continue;
+    }
+    if (token === '--top') {
+      args.topLimit = Number(argv[i + 1]);
+      i += 1;
+      continue;
+    }
+    if (token === '--max-low-ctr-pages') {
+      args.maxLowCtrPages = Number(argv[i + 1]);
+      i += 1;
+      continue;
+    }
+    if (token === '--max-low-ctr-impressions') {
+      args.maxLowCtrImpressions = Number(argv[i + 1]);
+      i += 1;
+      continue;
+    }
     if (token === '--output') {
       args.outputPath = argv[i + 1] || '';
       i += 1;
+      continue;
     }
+    if (token === '--markdown-output') {
+      args.markdownOutputPath = argv[i + 1] || '';
+      i += 1;
+    }
+  }
+
+  if (args.help) {
+    return { help: true };
   }
 
   if (!args.siteUrl || !args.siteUrl.trim()) {
@@ -79,19 +169,54 @@ const parseArgs = argv => {
     throw new Error('--row-limit must be between 100 and 25000.');
   }
 
+  if (!Number.isFinite(args.lowCtrThreshold) || args.lowCtrThreshold < 0 || args.lowCtrThreshold > 1) {
+    throw new Error('--low-ctr-threshold must be between 0 and 1.');
+  }
+
+  if (!Number.isFinite(args.topLimit) || args.topLimit < 1 || args.topLimit > 200) {
+    throw new Error('--top must be between 1 and 200.');
+  }
+
+  if (
+    args.maxLowCtrPages !== null &&
+    (!Number.isFinite(args.maxLowCtrPages) || args.maxLowCtrPages < 0)
+  ) {
+    throw new Error('--max-low-ctr-pages must be >= 0.');
+  }
+
+  if (
+    args.maxLowCtrImpressions !== null &&
+    (!Number.isFinite(args.maxLowCtrImpressions) || args.maxLowCtrImpressions < 0)
+  ) {
+    throw new Error('--max-low-ctr-impressions must be >= 0.');
+  }
+
   return {
+    help: false,
+    dryRun: args.dryRun,
     siteUrl: args.siteUrl.trim(),
     days: Math.floor(args.days),
     minImpressions: Math.floor(args.minImpressions),
     rowLimit: Math.floor(args.rowLimit),
+    lowCtrThreshold: args.lowCtrThreshold,
+    topLimit: Math.floor(args.topLimit),
+    maxLowCtrPages: args.maxLowCtrPages === null ? null : Math.floor(args.maxLowCtrPages),
+    maxLowCtrImpressions:
+      args.maxLowCtrImpressions === null ? null : Math.floor(args.maxLowCtrImpressions),
     outputPath: args.outputPath.trim(),
+    markdownOutputPath: args.markdownOutputPath.trim(),
   };
 };
 
-const loadServiceAccount = () => {
+const loadServiceAccount = ({ allowMissing = false } = {}) => {
   const inline = process.env.GSC_SERVICE_ACCOUNT_JSON?.trim();
   if (inline) {
-    const parsed = JSON.parse(inline);
+    let parsed;
+    try {
+      parsed = JSON.parse(inline);
+    } catch {
+      throw new Error('GSC_SERVICE_ACCOUNT_JSON is not valid JSON.');
+    }
     if (!parsed.client_email || !parsed.private_key) {
       throw new Error('GSC_SERVICE_ACCOUNT_JSON is missing client_email or private_key.');
     }
@@ -104,20 +229,117 @@ const loadServiceAccount = () => {
     '';
 
   if (!keyPath) {
+    if (allowMissing) {
+      return null;
+    }
     throw new Error(
       'Missing service account key. Set GSC_SERVICE_ACCOUNT_KEY_PATH or GSC_SERVICE_ACCOUNT_JSON.'
     );
   }
 
   const resolvedPath = path.resolve(keyPath);
+  if (!fs.existsSync(resolvedPath)) {
+    throw new Error(`Service account key not found at ${resolvedPath}.`);
+  }
   const raw = fs.readFileSync(resolvedPath, 'utf8');
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`Service account key at ${resolvedPath} is not valid JSON.`);
+  }
 
   if (!parsed.client_email || !parsed.private_key) {
     throw new Error(`Service account key at ${resolvedPath} is missing client_email or private_key.`);
   }
 
   return parsed;
+};
+
+const fetchAccessTokenFromMetadata = async () => {
+  const metadataUrl =
+    process.env.GSC_METADATA_TOKEN_URL ||
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token';
+
+  let response;
+  try {
+    response = await fetch(metadataUrl, {
+      method: 'GET',
+      headers: {
+        'Metadata-Flavor': 'Google',
+      },
+    });
+  } catch {
+    return null;
+  }
+
+  if (!response.ok) {
+    return null;
+  }
+
+  const json = await response.json();
+  if (typeof json.access_token === 'string' && json.access_token.length > 0) {
+    return json.access_token;
+  }
+
+  return null;
+};
+
+const fetchScopedMetadataAccessToken = async () => {
+  const baseToken = await fetchAccessTokenFromMetadata();
+  if (!baseToken) {
+    return null;
+  }
+
+  let emailResponse;
+  try {
+    emailResponse = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email',
+      {
+        method: 'GET',
+        headers: {
+          'Metadata-Flavor': 'Google',
+        },
+      }
+    );
+  } catch {
+    return null;
+  }
+
+  if (!emailResponse.ok) {
+    return null;
+  }
+
+  const serviceAccountEmail = (await emailResponse.text()).trim();
+  if (!serviceAccountEmail) {
+    return null;
+  }
+
+  const response = await fetch(
+    `${IAM_CREDENTIALS_URL}/${encodeURIComponent(serviceAccountEmail)}:generateAccessToken`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${baseToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        scope: [WEBMASTERS_SCOPE],
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`Failed to mint scoped metadata access token: ${response.status} ${text}`);
+  }
+
+  const json = await response.json();
+  if (typeof json.accessToken !== 'string' || json.accessToken.length === 0) {
+    throw new Error('IAMCredentials response missing accessToken.');
+  }
+
+  return json.accessToken;
 };
 
 const createJwtAssertion = ({ client_email, private_key, token_uri }, scope) => {
@@ -165,6 +387,37 @@ const fetchAccessToken = async serviceAccount => {
   }
 
   return json.access_token;
+};
+
+const resolveAccessToken = async () => {
+  const explicitToken = process.env.GSC_ACCESS_TOKEN?.trim();
+  if (explicitToken) {
+    return {
+      accessToken: explicitToken,
+      authMode: 'explicit-token',
+    };
+  }
+
+  const serviceAccount = loadServiceAccount({ allowMissing: true });
+  if (serviceAccount) {
+    const accessToken = await fetchAccessToken(serviceAccount);
+    return {
+      accessToken,
+      authMode: 'service-account-key',
+    };
+  }
+
+  const scopedMetadataToken = await fetchScopedMetadataAccessToken();
+  if (scopedMetadataToken) {
+    return {
+      accessToken: scopedMetadataToken,
+      authMode: 'gcp-metadata-service-account',
+    };
+  }
+
+  throw new Error(
+    'No auth method available. Provide GSC_SERVICE_ACCOUNT_KEY_PATH/GSC_SERVICE_ACCOUNT_JSON, GSC_ACCESS_TOKEN, or run on GCP with metadata service account credentials.'
+  );
 };
 
 const querySearchAnalytics = async ({
@@ -387,36 +640,138 @@ const ensureOutputPath = explicitPath => {
   return path.join(outDir, `gsc-report-${timestamp}.json`);
 };
 
-const printSummary = ({ startDate, endDate, pageRows, queryRows, lowCtrPages }) => {
+const buildMarkdownReport = ({
+  siteUrl,
+  startDate,
+  endDate,
+  topLimit,
+  pageRows,
+  queryRows,
+  lowCtrPages,
+  lowCtrThreshold,
+  qualityGate,
+}) => {
+  const lines = [];
+  lines.push('# Google Search Console Daily Report');
+  lines.push('');
+  lines.push(`- Site: \`${siteUrl}\``);
+  lines.push(`- Date range: \`${startDate}\` -> \`${endDate}\``);
+  lines.push(`- Pages: ${pageRows.length}`);
+  lines.push(`- Queries: ${queryRows.length}`);
+  lines.push(`- Low CTR threshold: ${(lowCtrThreshold * 100).toFixed(2)}%`);
+  lines.push(`- Low-CTR opportunities: ${lowCtrPages.length}`);
+  lines.push('');
+
+  if (qualityGate) {
+    lines.push(`## Quality Gate: ${qualityGate.passed ? 'PASS' : 'FAIL'}`);
+    lines.push('');
+    lines.push(`- Low-CTR page count: ${qualityGate.metrics.lowCtrPageCount}`);
+    lines.push(`- Low-CTR impression total: ${qualityGate.metrics.lowCtrImpressions}`);
+    if (qualityGate.limits.maxLowCtrPages !== null) {
+      lines.push(`- Limit max low-CTR pages: ${qualityGate.limits.maxLowCtrPages}`);
+    }
+    if (qualityGate.limits.maxLowCtrImpressions !== null) {
+      lines.push(
+        `- Limit max low-CTR impressions: ${qualityGate.limits.maxLowCtrImpressions}`
+      );
+    }
+    lines.push('');
+    if (qualityGate.failures.length > 0) {
+      lines.push('### Gate Failures');
+      lines.push('');
+      for (const failure of qualityGate.failures) {
+        lines.push(`- ${failure}`);
+      }
+      lines.push('');
+    }
+  }
+
+  lines.push(`## Top ${Math.min(topLimit, pageRows.length)} Pages by Impressions`);
+  lines.push('');
+  for (const row of pageRows.slice(0, topLimit)) {
+    lines.push(
+      `- ${row.page} | clicks=${row.clicks.toFixed(1)} | impressions=${row.impressions.toFixed(1)} | ctr=${(row.ctr * 100).toFixed(2)}% | position=${row.avgPosition.toFixed(2)}`
+    );
+  }
+  lines.push('');
+
+  lines.push(`## Top ${Math.min(topLimit, queryRows.length)} Queries by Impressions`);
+  lines.push('');
+  for (const row of queryRows.slice(0, topLimit)) {
+    lines.push(
+      `- ${row.query} | clicks=${row.clicks.toFixed(1)} | impressions=${row.impressions.toFixed(1)} | ctr=${(row.ctr * 100).toFixed(2)}% | position=${row.avgPosition.toFixed(2)}`
+    );
+  }
+  lines.push('');
+
+  lines.push(`## Low-CTR Opportunities (Top ${Math.min(topLimit, lowCtrPages.length)})`);
+  lines.push('');
+  for (const row of lowCtrPages.slice(0, topLimit)) {
+    lines.push(
+      `- ${row.page} | impressions=${row.impressions.toFixed(1)} | ctr=${(row.ctr * 100).toFixed(2)}%`
+    );
+    lines.push(`  - Suggested title: ${row.suggestion.title}`);
+    lines.push(`  - Suggested description: ${row.suggestion.description}`);
+  }
+  lines.push('');
+
+  return `${lines.join('\n')}\n`;
+};
+
+const printSummary = ({
+  startDate,
+  endDate,
+  topLimit,
+  lowCtrThreshold,
+  pageRows,
+  queryRows,
+  lowCtrPages,
+  qualityGate,
+}) => {
   console.log('Google Search Console Daily Report');
   console.log(`Date range: ${startDate} -> ${endDate}`);
   console.log(`Rows: ${pageRows.length} pages, ${queryRows.length} queries`);
+  console.log(`Low CTR threshold: ${(lowCtrThreshold * 100).toFixed(2)}%`);
 
-  console.log('\nTop pages by impressions:');
-  for (const row of pageRows.slice(0, 10)) {
+  console.log(`\nTop pages by impressions (top ${Math.min(topLimit, pageRows.length)}):`);
+  for (const row of pageRows.slice(0, topLimit)) {
     console.log(
       `- ${row.page} | clicks=${row.clicks.toFixed(1)} impressions=${row.impressions.toFixed(1)} ctr=${(row.ctr * 100).toFixed(2)}% position=${row.avgPosition.toFixed(2)}`
     );
   }
 
-  console.log('\nTop queries by impressions:');
-  for (const row of queryRows.slice(0, 10)) {
+  console.log(`\nTop queries by impressions (top ${Math.min(topLimit, queryRows.length)}):`);
+  for (const row of queryRows.slice(0, topLimit)) {
     console.log(
       `- ${row.query} | clicks=${row.clicks.toFixed(1)} impressions=${row.impressions.toFixed(1)} ctr=${(row.ctr * 100).toFixed(2)}% position=${row.avgPosition.toFixed(2)}`
     );
   }
 
-  console.log('\nLow-CTR opportunities (high impressions):');
-  for (const row of lowCtrPages.slice(0, 10)) {
+  console.log(
+    `\nLow-CTR opportunities (top ${Math.min(topLimit, lowCtrPages.length)}, impressions >= filter):`
+  );
+  for (const row of lowCtrPages.slice(0, topLimit)) {
     console.log(
       `- ${row.page} | impressions=${row.impressions.toFixed(1)} ctr=${(row.ctr * 100).toFixed(2)}% suggestedTitle="${row.suggestion.title}"`
     );
+  }
+
+  if (qualityGate) {
+    console.log(`\nQuality gate: ${qualityGate.passed ? 'PASS' : 'FAIL'}`);
+    if (qualityGate.failures.length > 0) {
+      for (const failure of qualityGate.failures) {
+        console.log(`- ${failure}`);
+      }
+    }
   }
 };
 
 const run = async () => {
   const args = parseArgs(process.argv.slice(2));
-  const serviceAccount = loadServiceAccount();
+  if (args.help) {
+    printHelp();
+    return;
+  }
 
   const endDate = new Date();
   endDate.setUTCDate(endDate.getUTCDate() - 1);
@@ -426,7 +781,31 @@ const run = async () => {
   const startDateString = formatDate(startDate);
   const endDateString = formatDate(endDate);
 
-  const accessToken = await fetchAccessToken(serviceAccount);
+  if (args.dryRun) {
+    const account = loadServiceAccount({ allowMissing: true });
+    const hasExplicitToken =
+      typeof process.env.GSC_ACCESS_TOKEN === 'string' &&
+      process.env.GSC_ACCESS_TOKEN.trim().length > 0;
+    const authHint = hasExplicitToken
+      ? 'explicit-token'
+      : account
+        ? 'service-account-key'
+        : 'gcp-metadata-if-available';
+    console.log('gsc-daily-report dry-run');
+    console.log(`- siteUrl: ${args.siteUrl}`);
+    console.log(`- dateRange: ${startDateString} -> ${endDateString} (${args.days} day(s))`);
+    console.log(`- rowLimit: ${args.rowLimit}`);
+    console.log(`- minImpressions: ${args.minImpressions}`);
+    console.log(`- lowCtrThreshold: ${(args.lowCtrThreshold * 100).toFixed(2)}%`);
+    console.log(`- authModeHint: ${authHint}`);
+    console.log(`- jsonOutput: ${ensureOutputPath(args.outputPath)}`);
+    if (args.markdownOutputPath) {
+      console.log(`- markdownOutput: ${path.resolve(args.markdownOutputPath)}`);
+    }
+    return;
+  }
+
+  const { accessToken, authMode } = await resolveAccessToken();
   const rows = await querySearchAnalytics({
     accessToken,
     siteUrl: args.siteUrl,
@@ -439,12 +818,40 @@ const run = async () => {
   const queryRows = aggregateByQuery(rows);
 
   const lowCtrPages = pageRows
-    .filter(row => row.impressions >= args.minImpressions && row.ctr < 0.03)
+    .filter(row => row.impressions >= args.minImpressions && row.ctr < args.lowCtrThreshold)
     .map(row => ({
       ...row,
       suggestion: buildTitleMetaSuggestion(row.page),
     }))
     .sort((a, b) => b.impressions - a.impressions);
+
+  const lowCtrImpressions = lowCtrPages.reduce((sum, row) => sum + row.impressions, 0);
+  const qualityGateFailures = [];
+
+  if (args.maxLowCtrPages !== null && lowCtrPages.length > args.maxLowCtrPages) {
+    qualityGateFailures.push(
+      `lowCtrPages=${lowCtrPages.length} exceeded maxLowCtrPages=${args.maxLowCtrPages}`
+    );
+  }
+
+  if (args.maxLowCtrImpressions !== null && lowCtrImpressions > args.maxLowCtrImpressions) {
+    qualityGateFailures.push(
+      `lowCtrImpressions=${lowCtrImpressions.toFixed(1)} exceeded maxLowCtrImpressions=${args.maxLowCtrImpressions}`
+    );
+  }
+
+  const qualityGate = {
+    passed: qualityGateFailures.length === 0,
+    limits: {
+      maxLowCtrPages: args.maxLowCtrPages,
+      maxLowCtrImpressions: args.maxLowCtrImpressions,
+    },
+    metrics: {
+      lowCtrPageCount: lowCtrPages.length,
+      lowCtrImpressions,
+    },
+    failures: qualityGateFailures,
+  };
 
   const report = {
     generatedAt: new Date().toISOString(),
@@ -458,7 +865,16 @@ const run = async () => {
       pages: pageRows.length,
       queries: queryRows.length,
       lowCtrPages: lowCtrPages.length,
+      lowCtrImpressions,
     },
+    thresholds: {
+      minImpressions: args.minImpressions,
+      lowCtrThreshold: args.lowCtrThreshold,
+      maxLowCtrPages: args.maxLowCtrPages,
+      maxLowCtrImpressions: args.maxLowCtrImpressions,
+    },
+    qualityGate,
+    authMode,
     pageRows,
     queryRows,
     lowCtrPages,
@@ -471,12 +887,38 @@ const run = async () => {
   printSummary({
     startDate: startDateString,
     endDate: endDateString,
+    topLimit: args.topLimit,
+    lowCtrThreshold: args.lowCtrThreshold,
     pageRows,
     queryRows,
     lowCtrPages,
+    qualityGate,
   });
 
+  if (args.markdownOutputPath) {
+    const markdownPath = path.resolve(args.markdownOutputPath);
+    fs.mkdirSync(path.dirname(markdownPath), { recursive: true });
+    const markdown = buildMarkdownReport({
+      siteUrl: args.siteUrl,
+      startDate: startDateString,
+      endDate: endDateString,
+      topLimit: args.topLimit,
+      pageRows,
+      queryRows,
+      lowCtrPages,
+      lowCtrThreshold: args.lowCtrThreshold,
+      qualityGate,
+    });
+    fs.writeFileSync(markdownPath, markdown, 'utf8');
+    console.log(`Saved markdown report: ${markdownPath}`);
+  }
+
   console.log(`\nSaved report: ${outputPath}`);
+
+  if (!qualityGate.passed) {
+    console.error('\nDeploy gate failed based on configured limits.');
+    process.exit(2);
+  }
 };
 
 run().catch(error => {

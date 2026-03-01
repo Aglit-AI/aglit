@@ -62,6 +62,8 @@
     "deploy:local": "pnpm --filter @aglit-ai/desktop-app run deploy:local",
     "deploy:local:reuse": "pnpm --filter @aglit-ai/desktop-app run deploy:local:reuse",
     "seo:gsc:report": "node scripts/seo/gsc-daily-report.mjs",
+    "seo:gsc:dry-run": "node scripts/seo/gsc-daily-report.mjs --dry-run",
+    "seo:gsc:deploy:gcloud": "bash scripts/seo/deploy-gsc-cloud-run.sh",
     "analytics:ga:funnel-report": "node scripts/analytics/ga-funnel-report.mjs",
     "rebuild": "npx electron-rebuild -f -w better-sqlite3 --force-abi",
     "postinstall": "node scripts/install/install-dotnet-sdk.js && pnpm --filter @aglit-ai/desktop-app run rebuild",
