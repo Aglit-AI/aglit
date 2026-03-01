@@ -275,4 +275,85 @@ describe('ChatTimeline', () => {
 
     await cleanup();
   });
+
+  it('keeps the final assistant response visible when later thought is metadata-only', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'hi',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: "Hi! I'm here and ready to help. What would you like to do?",
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          metadata: { messageType: 'message', fromRespondToUserTool: true },
+        },
+        {
+          role: 'assistant',
+          content: "I'll greet you right away.",
+          timestamp: new Date('2026-02-25T16:52:30.488Z'),
+          metadata: { messageType: 'thought' },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    expect(host.textContent).toContain(
+      "Hi! I'm here and ready to help. What would you like to do?"
+    );
+    expect(host.textContent).not.toContain("I'll greet you right away.");
+
+    await cleanup();
+  });
+
+  it('treats metadata-tagged respond_to_user messages as final styling', async () => {
+    const session = {
+      id: 'session-1',
+      agentId: 'test-agent',
+      agentName: 'Test Agent',
+      sessionPath: '',
+      startTime: new Date('2026-02-25T16:52:10.000Z'),
+      lastActivity: new Date('2026-02-25T16:53:00.000Z'),
+      title: 'Test Session',
+      messages: [
+        {
+          role: 'user',
+          content: 'help',
+          timestamp: new Date('2026-02-25T16:52:15.081Z'),
+        },
+        {
+          role: 'assistant',
+          content: 'Final answer line one.\nFinal answer line two.',
+          timestamp: new Date('2026-02-25T16:52:29.771Z'),
+          metadata: { messageType: 'message', fromRespondToUserTool: true },
+        },
+      ],
+      toolExecutions: [],
+      sessionContext: {},
+    };
+
+    const { host, cleanup } = await renderTimeline(
+      <ChatTimeline {...baseProps()} sessionProp={session as any} />
+    );
+
+    const thoughtClamped = host.querySelector('.line-clamp-3');
+    expect(thoughtClamped).toBeNull();
+    expect(host.textContent).toContain('Final answer line two.');
+
+    await cleanup();
+  });
 });

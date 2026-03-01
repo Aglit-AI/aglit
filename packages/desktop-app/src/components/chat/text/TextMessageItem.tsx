@@ -335,6 +335,14 @@ export const MessageItem = memo(function MessageItem({
   const labelText = isAssistantMessage ? agentName || session.agentName : 'You';
 
   const messageType = (message as any)?.messageType as 'thought' | 'message' | undefined;
+  const messageMetadata =
+    message?.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  const metadataMessageType =
+    typeof messageMetadata?.messageType === 'string'
+      ? messageMetadata.messageType.trim().toLowerCase()
+      : '';
   const hasPendingRespondToUser = useMemo(() => {
     if (!isAssistantMessage) {
       return false;
@@ -373,9 +381,13 @@ export const MessageItem = memo(function MessageItem({
       );
     });
   }, [isAssistantMessage, message.tools]);
+  const isFinalMessage =
+    isAssistantMessage &&
+    (messageType === 'message' ||
+      metadataMessageType === 'message' ||
+      messageMetadata?.fromRespondToUserTool === true);
   const suppressThinkingStyle = isAssistantMessage && isLatestAssistant && hasPendingRespondToUser;
-  const isThought = isAssistantMessage && messageType !== 'message' && !suppressThinkingStyle;
-  const isFinalMessage = isAssistantMessage && messageType === 'message';
+  const isThought = isAssistantMessage && !isFinalMessage && !suppressThinkingStyle;
 
   const shouldGlow = Boolean(isThought && isLatestAssistant && isSessionActive && !isFinalMessage);
   const showAssistantThinkingStyle =

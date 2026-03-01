@@ -11,6 +11,7 @@ import {
 
 import type {
   SessionConversation,
+  SessionMessage,
   SessionPausedAction,
   ToolExecutionRecord,
 } from '@aglit-ai/types';
@@ -205,20 +206,44 @@ const parseToolTimestampFromFileName = (fileName: string | null | undefined): nu
   return Number.isFinite(ms) ? ms : null;
 };
 
+const isAssistantFinalMessage = (
+  message: SessionConversation['messages'][number] | null | undefined
+): boolean => {
+  if (!message || message.role !== 'assistant') {
+    return false;
+  }
+  const metadata =
+    message.metadata && typeof message.metadata === 'object'
+      ? (message.metadata as Record<string, unknown>)
+      : undefined;
+  const metadataMessageType =
+    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  return (
+    message.messageType === 'message' ||
+    metadataMessageType === 'message' ||
+    metadata?.fromRespondToUserTool === true
+  );
+};
+
 const isAssistantThoughtMessage = (
   message: SessionConversation['messages'][number] | null | undefined
 ): boolean => {
   if (!message || message.role !== 'assistant') {
     return false;
   }
-  if (message.messageType === 'thought') {
-    return true;
+  if (isAssistantFinalMessage(message)) {
+    return false;
   }
   const metadata =
     message.metadata && typeof message.metadata === 'object'
       ? (message.metadata as Record<string, unknown>)
       : undefined;
-  return metadata?.isReasoning === true;
+  const metadataMessageType =
+    typeof metadata?.messageType === 'string' ? metadata.messageType.trim().toLowerCase() : '';
+  if (message.messageType === 'thought') {
+    return true;
+  }
+  return metadataMessageType === 'thought' || metadata?.isReasoning === true;
 };
 
 const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
@@ -346,11 +371,7 @@ export function buildTimelineItems(
       ...(includeHiddenMessages
         ? visibleMessages
         : visibleMessages.filter(message => {
-            if (message.messageType === 'thought') {
-              return false;
-            }
-            const metadata = message.metadata as Record<string, unknown> | undefined;
-            if (metadata?.isReasoning === true) {
+            if (isAssistantThoughtMessage(message)) {
               return false;
             }
             return true;
@@ -897,13 +918,7 @@ export function buildTimelineItems(
   const lastAssistantMessage = lastAssistantEntry?.data as
     | SessionConversation['messages'][number]
     | undefined;
-  const lastAssistantMetadata =
-    lastAssistantMessage && typeof lastAssistantMessage === 'object'
-      ? (lastAssistantMessage.metadata as Record<string, unknown> | undefined)
-      : undefined;
-  const lastAssistantIsFinal =
-    lastAssistantMessage?.messageType === 'message' ||
-    lastAssistantMetadata?.fromRespondToUserTool === true;
+  const lastAssistantIsFinal = isAssistantFinalMessage(lastAssistantMessage);
   const shouldAppendToolReasonAfterAssistant =
     toolsAfterLastAssistant.length > 0 && !lastAssistantIsFinal;
   const shouldShowPendingToolThought =
@@ -2308,7 +2323,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         latestAssistantMessage as AssistantChainMessage
       )
     );
-    const isFinalAnswer = (messageData as any)?.messageType === 'message';
+    const isFinalAnswer = isAssistantFinalMessage(messageData as SessionMessage);
     const isActivelyStreaming = isLatest && isSessionActive && isLastTimelineEntry;
     const shouldTruncate =
       isAssistant && !isFinalAnswer && !isActivelyStreaming && !showHiddenMessages;
@@ -2464,10 +2479,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     lastRenderedAssistantKeyRef.current = latestRenderedAssistantKey;
 
-    const messageType =
-      (latestRenderedAssistantMessage as { messageType?: string }).messageType === 'message'
-        ? 'final'
-        : 'thought';
+    const messageType = isAssistantFinalMessage(latestRenderedAssistantMessage as SessionMessage)
+      ? 'final'
+      : 'thought';
     const toolCount = Array.isArray(latestRenderedAssistantMessage.tools)
       ? latestRenderedAssistantMessage.tools.length
       : 0;
