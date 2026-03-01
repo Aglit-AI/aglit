@@ -5715,6 +5715,18 @@ async function initializeServices() {
 
                 let streamBuffer = '';
                 let writableEnded = false;
+                let streamTerminated = false;
+                let sendFailureLogged = false;
+
+                const terminateStream = () => {
+                  if (streamTerminated) {
+                    return;
+                  }
+                  streamTerminated = true;
+                  writableEnded = true;
+                  requestEmitter.emit('aborted');
+                  responseEmitter.emit('close');
+                };
 
                 const sendToRenderer = (payload: any) => {
                   if (!streamId) {
@@ -5722,6 +5734,7 @@ async function initializeServices() {
                   }
 
                   if (webContents?.isDestroyed?.()) {
+                    terminateStream();
                     return;
                   }
 
@@ -5732,16 +5745,23 @@ async function initializeServices() {
                       ? (mainFrame as any).isDestroyed()
                       : (mainFrame as any)?.destroyed === true);
                   if (frameDestroyed) {
+                    terminateStream();
                     return;
                   }
 
                   try {
                     webContents.send(streamId, payload);
                   } catch (sendError) {
+                    if (sendFailureLogged) {
+                      terminateStream();
+                      return;
+                    }
+                    sendFailureLogged = true;
                     console.warn(
-                      '⚠️ [IPC] Failed to deliver active sessions stream payload:',
+                      '[IPC] Failed to deliver active sessions stream payload:',
                       sendError
                     );
+                    terminateStream();
                   }
                 };
 
@@ -5774,7 +5794,7 @@ async function initializeServices() {
                       sendToRenderer(JSON.parse(payload));
                     } catch (parseError) {
                       console.warn(
-                        '⚠️ [IPC] Failed to parse active sessions stream event:',
+                        '[IPC] Failed to parse active sessions stream event:',
                         parseError
                       );
                     }
@@ -5806,7 +5826,7 @@ async function initializeServices() {
                   },
                   flushHeaders: () => {},
                   write: (chunk: string) => {
-                    if (writableEnded) {
+                    if (writableEnded || streamTerminated) {
                       return false;
                     }
                     streamBuffer += chunk;
@@ -5814,6 +5834,7 @@ async function initializeServices() {
                     return true;
                   },
                   end: (chunk?: string) => {
+                    streamTerminated = true;
                     writableEnded = true;
                     if (chunk) {
                       streamBuffer += chunk;
@@ -5836,15 +5857,19 @@ async function initializeServices() {
                 responseEmitter.on('finish', () => sendDisconnect('stream_end'));
                 responseEmitter.on('close', () => sendDisconnect('stream_end'));
                 requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
+                const handleRendererDestroyed = () => terminateStream();
+                webContents?.once?.('destroyed', handleRendererDestroyed);
 
                 try {
                   await route.handler(mockRequest, mockResponse);
                 } catch (error) {
-                  console.error('❌ [IPC] Active sessions stream error:', error);
+                  console.error('[IPC] Active sessions stream error:', error);
                   sendToRenderer({
                     type: 'error',
                     error: error instanceof Error ? error.message : 'Unknown error',
                   });
+                } finally {
+                  webContents?.removeListener?.('destroyed', handleRendererDestroyed);
                 }
               }
             );
@@ -5876,6 +5901,18 @@ async function initializeServices() {
                 let streamBuffer = '';
                 let writableEnded = false;
                 let parsedCount = 0;
+                let streamTerminated = false;
+                let sendFailureLogged = false;
+
+                const terminateStream = () => {
+                  if (streamTerminated) {
+                    return;
+                  }
+                  streamTerminated = true;
+                  writableEnded = true;
+                  requestEmitter.emit('aborted');
+                  responseEmitter.emit('close');
+                };
 
                 const sendToRenderer = (payload: any) => {
                   if (!sessionId) {
@@ -5883,6 +5920,7 @@ async function initializeServices() {
                   }
 
                   if (webContents?.isDestroyed?.()) {
+                    terminateStream();
                     return;
                   }
 
@@ -5893,16 +5931,23 @@ async function initializeServices() {
                       ? (mainFrame as any).isDestroyed()
                       : (mainFrame as any)?.destroyed === true);
                   if (frameDestroyed) {
+                    terminateStream();
                     return;
                   }
 
                   try {
                     webContents.send(sessionId, payload);
                   } catch (sendError) {
+                    if (sendFailureLogged) {
+                      terminateStream();
+                      return;
+                    }
+                    sendFailureLogged = true;
                     console.warn(
-                      '⚠️ [IPC] Failed to deliver session events stream payload:',
+                      '[IPC] Failed to deliver session events stream payload:',
                       sendError
                     );
+                    terminateStream();
                   }
                 };
 
@@ -5935,7 +5980,7 @@ async function initializeServices() {
                       const parsedPayload = JSON.parse(payload);
                       if (parsedCount < 5) {
                         parsedCount += 1;
-                        console.log('📨 [IPC] Session events payload', {
+                        console.log('[IPC] Session events payload', {
                           sessionId,
                           type:
                             parsedPayload && typeof parsedPayload === 'object'
@@ -5946,7 +5991,7 @@ async function initializeServices() {
                       sendToRenderer(parsedPayload);
                     } catch (parseError) {
                       console.warn(
-                        '⚠️ [IPC] Failed to parse session events stream event:',
+                        '[IPC] Failed to parse session events stream event:',
                         parseError
                       );
                     }
@@ -5978,7 +6023,7 @@ async function initializeServices() {
                   },
                   flushHeaders: () => {},
                   write: (chunk: string) => {
-                    if (writableEnded) {
+                    if (writableEnded || streamTerminated) {
                       return false;
                     }
                     streamBuffer += chunk;
@@ -5986,6 +6031,7 @@ async function initializeServices() {
                     return true;
                   },
                   end: (chunk?: string) => {
+                    streamTerminated = true;
                     writableEnded = true;
                     if (chunk) {
                       streamBuffer += chunk;
@@ -6008,19 +6054,23 @@ async function initializeServices() {
                 responseEmitter.on('finish', () => sendDisconnect('stream_end'));
                 responseEmitter.on('close', () => sendDisconnect('stream_end'));
                 requestEmitter.on('aborted', () => sendDisconnect('stream_aborted'));
+                const handleRendererDestroyed = () => terminateStream();
+                webContents?.once?.('destroyed', handleRendererDestroyed);
 
                 try {
                   await route.handler(mockRequest, mockResponse);
                 } catch (error) {
-                  console.error('❌ [IPC] Session events stream error:', error);
+                  console.error('[IPC] Session events stream error:', error);
                   sendToRenderer({
                     type: 'error',
                     error: error instanceof Error ? error.message : 'Unknown error',
                   });
+                } finally {
+                  webContents?.removeListener?.('destroyed', handleRendererDestroyed);
                 }
               }
             );
-            console.log('✅ [IPC] Session events stream handler registered (local API mode)');
+            console.log('[IPC] Session events stream handler registered (local API mode)');
 
             // Register shared app-level handlers (version, focus, quit)
             registerAppLevelIpcHandlers();

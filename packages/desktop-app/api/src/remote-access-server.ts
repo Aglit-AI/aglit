@@ -156,6 +156,18 @@ const logSsePayloadPreview = (_context: string, _payload: unknown): void => {
   // Logging disabled - SSE payloads are very frequent
 };
 
+const isExpectedSseTermination = (error: unknown): boolean => {
+  const message =
+    error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase();
+  return (
+    message.includes('terminated') ||
+    message.includes('aborted') ||
+    message.includes('premature close') ||
+    message.includes('socket hang up') ||
+    message.includes('econnreset')
+  );
+};
+
 const pipeEncryptedSseStream = async (
   reader: ReadableStreamDefaultReader<Uint8Array>,
   res: Response,
@@ -195,7 +207,11 @@ const pipeEncryptedSseStream = async (
       }
     }
   } catch (error) {
-    console.error('❌ [RemoteAccess] Encrypted SSE stream failure:', error);
+    if (isExpectedSseTermination(error)) {
+      console.warn('[RemoteAccess] Encrypted SSE stream closed by client/network');
+    } else {
+      console.error('[RemoteAccess] Encrypted SSE stream failure:', error);
+    }
     if (!res.writableEnded) {
       res.end();
     }

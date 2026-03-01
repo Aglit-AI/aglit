@@ -632,7 +632,6 @@ export function RemoteChatPage() {
   const deviceLabelRef = useRef(twoFactorDeviceLabel);
   const isAuthenticatedRef = useRef(isAuthenticated);
   const requiresTwoFactorRef = useRef(requiresTwoFactor);
-  const missingChallengeRetryRef = useRef(false);
   const retryTimerRef = useRef<number | null>(null);
   const validationRetryAttemptRef = useRef(0);
   const reconnectableAuthRetryRef = useRef(0);
@@ -662,6 +661,7 @@ export function RemoteChatPage() {
     null
   );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
+  const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
   const cacheHydratedRef = useRef(false);
   // Track whether signing key restoration from React Native is complete
   // This prevents session validation from racing ahead before keys are available
@@ -2100,6 +2100,57 @@ export function RemoteChatPage() {
         }
 
         if (requiresTwoFactorAuth) {
+          const hasChallengePayload = Boolean(payload?.challenge);
+          const isReconnectableReason = Boolean(reason && RECONNECTABLE_AUTH_REASONS.has(reason));
+
+          // Do not switch to the 2FA waiting screen on reconnectable auth errors when
+          // the backend did not provide a challenge payload. These are commonly transient
+          // desktop/tunnel hiccups and should stay on reconnect/retry flow.
+          if (!hasChallengePayload && isReconnectableReason) {
+            setRequiresTwoFactor(false);
+            setTwoFactorChallenge(null);
+            setTwoFactorError(null);
+            setError(null);
+            setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+
+            const didScheduleRetry = scheduleValidationRetry({
+              reason: `reconnectable-auth-${reason}`,
+              responseStatus: response.status,
+            });
+            if (!didScheduleRetry && isAuthenticatedRef.current && typeof window !== 'undefined') {
+              validationRetryAttemptRef.current = 0;
+              retryTimerRef.current = window.setTimeout(() => {
+                retryTimerRef.current = null;
+                void runSessionValidation({ silent: true });
+              }, 1500);
+            }
+            return;
+          }
+
+          // Remote chat no longer supports a "waiting for code" state. If the backend
+          // claims 2FA is required, it must include an active challenge payload.
+          if (!hasChallengePayload) {
+            console.warn('[RemoteChatPage] 2FA required without challenge payload; retrying', {
+              status: response.status,
+              reason,
+              forceReset: options?.forceChallengeReset === true,
+            });
+            setRequiresTwoFactor(false);
+            setTwoFactorChallenge(null);
+            setTwoFactorError(null);
+            setError(null);
+            setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+
+            const didScheduleRetry = scheduleValidationRetry({
+              reason: `missing-2fa-challenge-${reason ?? 'unknown'}`,
+              responseStatus: response.status,
+            });
+            if (!didScheduleRetry) {
+              setError('Unable to start device verification. Reload this page and try again.');
+            }
+            return;
+          }
+
           if (
             isAuthenticatedRef.current &&
             reason &&
@@ -2142,26 +2193,10 @@ export function RemoteChatPage() {
           setTwoFactorError(null);
           setVerifyingTwoFactor(false);
 
-          if (!payload?.challenge) {
-            console.warn('[RemoteChatPage] 2FA required but no challenge payload', {
-              status: response.status,
-              reason,
-              forceReset: options?.forceChallengeReset === true,
-              hasRemoteSessionToken: Boolean(existingToken),
-              hasAuthHeader: Boolean(headers.Authorization || headers['X-Aglit-Authorization']),
-              hasUserEmailHeader: Boolean(headers['X-Aglit-User-Email']),
-              hasSignature: Boolean(headers['x-aglit-request-signature']),
-            });
-          }
-
-          if (payload?.challenge) {
-            const challengePayload = payload.challenge as TwoFactorChallengePayload;
-            setTwoFactorChallenge(challengePayload);
-            if (challengePayload.deviceLabel && challengePayload.deviceLabel.trim().length > 0) {
-              setTwoFactorDeviceLabel(challengePayload.deviceLabel.trim());
-            }
-          } else {
-            setTwoFactorChallenge(null);
+          const challengePayload = payload.challenge as TwoFactorChallengePayload;
+          setTwoFactorChallenge(challengePayload);
+          if (challengePayload.deviceLabel && challengePayload.deviceLabel.trim().length > 0) {
+            setTwoFactorDeviceLabel(challengePayload.deviceLabel.trim());
           }
 
           if (reason === 'invalid_session') {
@@ -2316,35 +2351,6 @@ export function RemoteChatPage() {
       validationRetryAttemptRef.current = 0;
     };
   }, []);
-
-  // Auto-request 2FA challenge if we're on 2FA screen but don't have a challenge yet
-  useEffect(() => {
-    if (!requiresTwoFactor || twoFactorChallenge || requestingNewCode || verifyingTwoFactor) {
-      missingChallengeRetryRef.current = false;
-      return;
-    }
-
-    if (missingChallengeRetryRef.current) {
-      return;
-    }
-
-    missingChallengeRetryRef.current = true;
-    console.warn('[RemoteChatPage] No 2FA challenge yet. Requesting a new code.');
-    setRequestingNewCode(true);
-    const shouldForceReset = !isMobileEmbed;
-    void runSessionValidation({ silent: true, forceChallengeReset: shouldForceReset }).finally(
-      () => {
-        setRequestingNewCode(false);
-      }
-    );
-  }, [
-    requiresTwoFactor,
-    twoFactorChallenge,
-    requestingNewCode,
-    verifyingTwoFactor,
-    runSessionValidation,
-    isMobileEmbed,
-  ]);
 
   useEffect(() => {
     // Wait for signing key restoration from React Native before validating session
@@ -2560,7 +2566,7 @@ export function RemoteChatPage() {
       event?.preventDefault();
       trackRemoteEvent('remote_chat_two_factor_submit');
       if (!twoFactorChallenge) {
-        void runSessionValidation();
+        setTwoFactorError('Unable to verify yet. Request a new code and try again.');
         return;
       }
 
@@ -3356,15 +3362,18 @@ export function RemoteChatPage() {
     if (!sessionIdParam || !agentId) {
       setInitialSessionSnapshot(null);
       setIsInitialSessionSnapshotLoading(false);
+      setIsInitialSessionSnapshotReady(true);
       return;
     }
     if (!explicitSessionIdsRef.current.has(sessionIdParam)) {
       setInitialSessionSnapshot(null);
       setIsInitialSessionSnapshotLoading(false);
+      setIsInitialSessionSnapshotReady(true);
       return;
     }
     if (!isAuthenticated) {
       setIsInitialSessionSnapshotLoading(false);
+      setIsInitialSessionSnapshotReady(true);
       return;
     }
 
@@ -3382,6 +3391,7 @@ export function RemoteChatPage() {
     };
 
     setInitialSessionSnapshot(preloadSnapshot);
+    setIsInitialSessionSnapshotReady(false);
     setIsInitialSessionSnapshotLoading(true);
 
     let cancelled = false;
@@ -3416,6 +3426,7 @@ export function RemoteChatPage() {
       } finally {
         if (!cancelled) {
           setIsInitialSessionSnapshotLoading(false);
+          setIsInitialSessionSnapshotReady(true);
         }
       }
     };
@@ -3628,7 +3639,6 @@ export function RemoteChatPage() {
   }, [activeSessions, getLatestVisualFrameUrl]);
 
   if (requiresTwoFactor) {
-    const challenge = twoFactorChallenge;
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
         <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
@@ -3646,86 +3656,79 @@ export function RemoteChatPage() {
             </div>
           </div>
 
-          {challenge ? (
-            <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <label
-                    htmlFor={twoFactorCodeInputId}
-                    className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
-                  >
-                    {t('security.twoFactor.sixDigitCode')}
-                  </label>
-                  <button
-                    type="button"
-                    onClick={handleResendTwoFactor}
-                    disabled={verifyingTwoFactor || requestingNewCode}
-                    className="text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-                  >
-                    {requestingNewCode
-                      ? t('security.twoFactor.sending')
-                      : t('security.twoFactor.sendNewCode')}
-                  </button>
-                </div>
-                <input
-                  id={twoFactorCodeInputId}
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  autoComplete="one-time-code"
-                  placeholder="000000"
-                  value={twoFactorCode}
-                  onChange={event => handleTwoFactorCodeChange(event.target.value)}
-                  maxLength={TWO_FACTOR_CODE_LENGTH}
-                  disabled={verifyingTwoFactor}
-                  className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
-                  {t('security.twoFactor.deviceName')}
+          <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label
+                  htmlFor={twoFactorCodeInputId}
+                  className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70"
+                >
+                  {t('security.twoFactor.sixDigitCode')}
                 </label>
-                <input
-                  type="text"
-                  placeholder={t('security.twoFactor.deviceNamePlaceholder')}
-                  value={twoFactorDeviceLabel}
-                  onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
-                  disabled={verifyingTwoFactor}
-                  className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
-                />
-                <p className="text-[11px] text-blue-200/60">
-                  {t('security.twoFactor.deviceNameHelp')}
-                </p>
+                <button
+                  type="button"
+                  onClick={handleResendTwoFactor}
+                  disabled={verifyingTwoFactor || requestingNewCode}
+                  className="text-[11px] font-semibold uppercase tracking-[0.2em] text-blue-200/80 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                >
+                  {requestingNewCode
+                    ? t('security.twoFactor.sending')
+                    : t('security.twoFactor.sendNewCode')}
+                </button>
               </div>
-
-              {twoFactorError ? (
-                <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
-                  {twoFactorError}
-                </div>
-              ) : null}
-
-              <button
-                type="submit"
+              <input
+                id={twoFactorCodeInputId}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="one-time-code"
+                placeholder="000000"
+                value={twoFactorCode}
+                onChange={event => handleTwoFactorCodeChange(event.target.value)}
+                maxLength={TWO_FACTOR_CODE_LENGTH}
                 disabled={verifyingTwoFactor}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {verifyingTwoFactor ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    {t('security.twoFactor.verifying')}
-                  </>
-                ) : (
-                  t('security.twoFactor.verifyAndConnect')
-                )}
-              </button>
-            </form>
-          ) : (
-            <div className="flex items-center gap-3 rounded-2xl border border-blue-400/40 bg-blue-500/10 px-4 py-3 text-sm text-blue-100/80">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              {t('security.twoFactor.waitingForCode')}
+                className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
+              />
             </div>
-          )}
+
+            <div className="space-y-2">
+              <label className="text-xs font-semibold uppercase tracking-[0.15em] text-blue-200/70">
+                {t('security.twoFactor.deviceName')}
+              </label>
+              <input
+                type="text"
+                placeholder={t('security.twoFactor.deviceNamePlaceholder')}
+                value={twoFactorDeviceLabel}
+                onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
+                disabled={verifyingTwoFactor}
+                className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
+              />
+              <p className="text-[11px] text-blue-200/60">
+                {t('security.twoFactor.deviceNameHelp')}
+              </p>
+            </div>
+
+            {twoFactorError ? (
+              <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
+                {twoFactorError}
+              </div>
+            ) : null}
+
+            <button
+              type="submit"
+              disabled={verifyingTwoFactor}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {verifyingTwoFactor ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  {t('security.twoFactor.verifying')}
+                </>
+              ) : (
+                t('security.twoFactor.verifyAndConnect')
+              )}
+            </button>
+          </form>
 
           <p className="text-[11px] text-blue-200/60">{t('security.twoFactor.needCode')}</p>
         </div>
@@ -3791,11 +3794,24 @@ export function RemoteChatPage() {
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+  const isWaitingForSessionHydration = Boolean(
+    sessionIdParam &&
+    explicitSessionIdsRef.current.has(sessionIdParam) &&
+    isAuthenticated &&
+    hasMainContent &&
+    !isInitialSessionSnapshotReady
+  );
   const showSessionLoading = Boolean(
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
-    isInitialSessionSnapshotLoading &&
+    (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
     !hasInitialSessionData
+  );
+  const showBootstrapLoading = Boolean(
+    !showLoginDialog &&
+    !requiresTwoFactor &&
+    !error &&
+    (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
   );
 
   return (
@@ -3845,6 +3861,17 @@ export function RemoteChatPage() {
             allowAppCapture={true}
           />
         </main>
+      ) : showBootstrapLoading ? (
+        <div className="flex flex-1 items-center justify-center">
+          <div className="flex flex-col items-center gap-3 text-center">
+            <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
+            <p className="text-sm text-slate-300">
+              {isInitializing || !isAuthenticated
+                ? t('common.status.loading')
+                : t('webApp.loadingConversations')}
+            </p>
+          </div>
+        </div>
       ) : null}
     </div>
   );
