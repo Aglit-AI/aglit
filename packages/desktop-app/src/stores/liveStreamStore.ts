@@ -24,6 +24,9 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
+const MAX_FRAME_HISTORY_PER_STREAM = 120;
+const MAX_ANNOTATION_HISTORY_PER_STREAM = 200;
+
 // ============================================================================
 // Types
 // ============================================================================
@@ -143,7 +146,11 @@ function mergeFrames(
     return true;
   });
 
-  return [...currentFrames, ...uniqueNewFrames].sort((a, b) => a.timestamp - b.timestamp);
+  const merged = [...currentFrames, ...uniqueNewFrames].sort((a, b) => a.timestamp - b.timestamp);
+  if (merged.length <= MAX_FRAME_HISTORY_PER_STREAM) {
+    return merged;
+  }
+  return merged.slice(-MAX_FRAME_HISTORY_PER_STREAM);
 }
 
 /**
@@ -159,7 +166,11 @@ function mergeAnnotations(
   const currentAnnotations = existing || [];
   const existingTimestamps = new Set(currentAnnotations.map(a => a.timestamp));
   const uniqueNew = incoming.filter(a => !existingTimestamps.has(a.timestamp));
-  return [...currentAnnotations, ...uniqueNew].sort((a, b) => a.timestamp - b.timestamp);
+  const merged = [...currentAnnotations, ...uniqueNew].sort((a, b) => a.timestamp - b.timestamp);
+  if (merged.length <= MAX_ANNOTATION_HISTORY_PER_STREAM) {
+    return merged;
+  }
+  return merged.slice(-MAX_ANNOTATION_HISTORY_PER_STREAM);
 }
 
 /**

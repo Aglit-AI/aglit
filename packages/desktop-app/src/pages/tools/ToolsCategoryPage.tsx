@@ -4,7 +4,7 @@ import { useTypedTranslation } from '@/i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, RootAgentContextId } from '@aglit-ai/types';
-import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import {
   BarChart3,
@@ -113,31 +113,6 @@ const formatProviderLabel = (providerId: string) => {
     .filter(Boolean)
     .map(segment => segment.charAt(0).toUpperCase() + segment.slice(1))
     .join(' ');
-};
-
-const PAGE_COPY: Record<
-  ToolsPageCategory,
-  {
-    title: string;
-    description: string;
-  }
-> = {
-  all: {
-    title: BUILDER_SHORTCUT_COPY['build-tools'].title,
-    description: BUILDER_SHORTCUT_COPY['build-tools'].description,
-  },
-  builtin: {
-    title: BUILDER_SHORTCUT_COPY['build-tools-builtin'].title,
-    description: BUILDER_SHORTCUT_COPY['build-tools-builtin'].description,
-  },
-  custom: {
-    title: BUILDER_SHORTCUT_COPY['build-tools-custom'].title,
-    description: BUILDER_SHORTCUT_COPY['build-tools-custom'].description,
-  },
-  mcp: {
-    title: BUILDER_SHORTCUT_COPY['build-tools-mcp'].title,
-    description: BUILDER_SHORTCUT_COPY['build-tools-mcp'].description,
-  },
 };
 
 const SHELL_TEMPLATE = '#!/bin/bash\n\n';
@@ -2759,7 +2734,30 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     : null;
   const selectedServerTools = selectedServer?.tools ?? [];
 
-  const pageCopy = PAGE_COPY[category] ?? PAGE_COPY.all;
+  const pageCopy = useMemo(() => {
+    switch (category) {
+      case 'builtin':
+        return {
+          title: t('builder.toolsBuiltin.title'),
+          description: t('builder.toolsBuiltin.description'),
+        };
+      case 'custom':
+        return {
+          title: t('builder.toolsCustom.title'),
+          description: t('builder.toolsCustom.description'),
+        };
+      case 'mcp':
+        return {
+          title: t('builder.toolsMcp.title'),
+          description: t('builder.toolsMcp.description'),
+        };
+      default:
+        return {
+          title: t('builder.tools.title'),
+          description: t('builder.tools.description'),
+        };
+    }
+  }, [category, t]);
 
   const sidebarElement = isMcpCategory ? (
     <SearchList

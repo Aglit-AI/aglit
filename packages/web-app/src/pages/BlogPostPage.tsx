@@ -2,8 +2,10 @@ import { useEffect } from 'react';
 import { Link, useParams } from 'react-router-dom';
 
 import { BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from '../content/blogPosts';
+import { useTypedTranslation } from '../i18n';
 
 export function BlogPostPage(): React.JSX.Element {
+  const { t } = useTypedTranslation();
   const { slug } = useParams<{ slug: string }>();
   const post = slug ? BLOG_POSTS_BY_SLUG[slug] : undefined;
   const topic = post ? BLOG_TOPICS_BY_SLUG[post.topic] : undefined;
@@ -28,12 +30,12 @@ export function BlogPostPage(): React.JSX.Element {
             to="/blog"
             className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
           >
-            <span aria-hidden="true">←</span> Back to Blog
+            <span aria-hidden="true">←</span> {t('webApp.blog.post.backToBlog')}
           </Link>
-          <h1 className="text-4xl font-semibold text-white">Article not found</h1>
-          <p className="text-blue-200/80">
-            This article may have moved. Browse all posts on the blog index.
-          </p>
+          <h1 className="text-4xl font-semibold text-white">
+            {t('webApp.blog.post.notFoundTitle')}
+          </h1>
+          <p className="text-blue-200/80">{t('webApp.blog.post.notFoundBody')}</p>
         </div>
       </div>
     );
@@ -47,7 +49,7 @@ export function BlogPostPage(): React.JSX.Element {
             to="/blog"
             className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
           >
-            <span aria-hidden="true">←</span> Back to Blog
+            <span aria-hidden="true">←</span> {t('webApp.blog.post.backToBlog')}
           </Link>
           <div className="flex flex-wrap items-center gap-3 text-xs text-blue-200/70">
             <span>{new Date(post.publishedAt).toLocaleDateString()}</span>
@@ -87,13 +89,16 @@ export function BlogPostPage(): React.JSX.Element {
               className="space-y-3 border-t border-blue-400/20 pt-8"
               data-analytics-section="topic_cluster"
             >
-              <h2 className="text-2xl font-semibold text-white">Explore this topic cluster</h2>
+              <h2 className="text-2xl font-semibold text-white">
+                {t('webApp.blog.post.topicClusterTitle')}
+              </h2>
               <p className="text-blue-200/80">{topic.summary}</p>
               <Link
                 to={`/blog/topic/${topic.slug}`}
                 className="inline-flex items-center gap-2 text-sm font-semibold text-cyan-300 transition-colors hover:text-cyan-200"
               >
-                View {topic.title} cluster <span aria-hidden="true">→</span>
+                {t('webApp.blog.post.viewCluster', { title: topic.title })}{' '}
+                <span aria-hidden="true">→</span>
               </Link>
             </section>
           )}
@@ -103,7 +108,9 @@ export function BlogPostPage(): React.JSX.Element {
               className="space-y-3 border-t border-blue-400/20 pt-8"
               data-analytics-section="related_guides"
             >
-              <h2 className="text-2xl font-semibold text-white">Related guides</h2>
+              <h2 className="text-2xl font-semibold text-white">
+                {t('webApp.blog.post.relatedGuidesTitle')}
+              </h2>
               <div className="grid gap-3 sm:grid-cols-2">
                 {relatedPosts.map(related => (
                   <Link

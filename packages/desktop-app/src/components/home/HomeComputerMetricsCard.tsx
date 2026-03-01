@@ -1,4 +1,5 @@
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useTypedTranslation } from '@/i18n';
 
 import React from 'react';
 
@@ -33,9 +34,18 @@ type MetricCardProps = {
   totalValue: string;
   aglitValue: string;
   icon: React.ComponentType<{ className?: string }>;
+  totalLabel: string;
+  aglitLabel: string;
 };
 
-const MetricCard = ({ title, totalValue, aglitValue, icon: Icon }: MetricCardProps) => (
+const MetricCard = ({
+  title,
+  totalValue,
+  aglitValue,
+  icon: Icon,
+  totalLabel,
+  aglitLabel,
+}: MetricCardProps) => (
   <article className="min-w-[180px] flex-1 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-3">
     <div className="flex items-center gap-2">
       <Icon className="h-3.5 w-3.5 text-sky-300" />
@@ -43,11 +53,11 @@ const MetricCard = ({ title, totalValue, aglitValue, icon: Icon }: MetricCardPro
     </div>
     <div className="mt-2 space-y-1">
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-slate-500">Total</span>
+        <span className="text-slate-500">{totalLabel}</span>
         <span className="font-medium text-slate-200">{totalValue}</span>
       </div>
       <div className="flex items-center justify-between gap-2 text-[11px]">
-        <span className="text-slate-500">Aglit</span>
+        <span className="text-slate-500">{aglitLabel}</span>
         <span className="font-medium text-sky-200">{aglitValue}</span>
       </div>
     </div>
@@ -63,6 +73,7 @@ type ComputerMetricsCardsProps = {
 };
 
 export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMetricsCardsProps) {
+  const { t } = useTypedTranslation();
   const [metrics, setMetrics] = React.useState<ComputerMetricsToolResult | null>(null);
 
   React.useEffect(() => {
@@ -111,28 +122,36 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
     <section className={containerClassName}>
       <div className="mb-3 flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-50">Computer Metrics</h2>
-          <p className="text-xs text-slate-400">Live total usage vs how much Aglit is consuming.</p>
+          <h2 className="text-base font-semibold text-slate-50">
+            {t('home.computerMetrics.title')}
+          </h2>
+          <p className="text-xs text-slate-400">{t('home.computerMetrics.subtitle')}</p>
         </div>
       </div>
       <div className="flex gap-3 overflow-x-auto pb-1 md:overflow-visible">
         <MetricCard
-          title="CPU Utilization"
+          title={t('home.computerMetrics.cpuUtilization')}
           icon={Cpu}
           totalValue={formatPercent(metrics?.system.cpuPercent)}
           aglitValue={formatPercent(metrics?.aglit.cpuPercent)}
+          totalLabel={t('home.computerMetrics.total')}
+          aglitLabel={t('home.computerMetrics.aglit')}
         />
         <MetricCard
-          title="Memory"
+          title={t('home.computerMetrics.memory')}
           icon={Server}
           totalValue={memoryTotal}
           aglitValue={formatBytes(metrics?.aglit.memoryUsedBytes)}
+          totalLabel={t('home.computerMetrics.total')}
+          aglitLabel={t('home.computerMetrics.aglit')}
         />
         <MetricCard
-          title="Disk Usage"
+          title={t('home.computerMetrics.diskUsage')}
           icon={HardDrive}
           totalValue={diskTotal}
           aglitValue={formatBytes(metrics?.aglit.diskUsedBytes)}
+          totalLabel={t('home.computerMetrics.total')}
+          aglitLabel={t('home.computerMetrics.aglit')}
         />
       </div>
     </section>

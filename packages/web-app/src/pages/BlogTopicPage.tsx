@@ -7,8 +7,10 @@ import {
   BLOG_TOPICS_BY_SLUG,
   type BlogTopicSlug,
 } from '../content/blogPosts';
+import { useTypedTranslation } from '../i18n';
 
 export function BlogTopicPage(): React.JSX.Element {
+  const { t } = useTypedTranslation();
   const { topicSlug } = useParams<{ topicSlug: BlogTopicSlug }>();
   const topic = topicSlug ? BLOG_TOPICS_BY_SLUG[topicSlug] : undefined;
 
@@ -28,10 +30,12 @@ export function BlogTopicPage(): React.JSX.Element {
             to="/blog"
             className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
           >
-            <span aria-hidden="true">←</span> Back to Blog
+            <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
           </Link>
-          <h1 className="text-4xl font-semibold text-white">Topic not found</h1>
-          <p className="text-blue-200/80">Browse all topic clusters from the main blog index.</p>
+          <h1 className="text-4xl font-semibold text-white">
+            {t('webApp.blog.topic.notFoundTitle')}
+          </h1>
+          <p className="text-blue-200/80">{t('webApp.blog.topic.notFoundBody')}</p>
         </div>
       </div>
     );
@@ -48,7 +52,7 @@ export function BlogTopicPage(): React.JSX.Element {
             to="/blog"
             className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
           >
-            <span aria-hidden="true">←</span> Back to Blog
+            <span aria-hidden="true">←</span> {t('webApp.blog.topic.backToBlog')}
           </Link>
           <h1 className="text-4xl font-semibold tracking-tight text-white sm:text-5xl">
             {topic.title}
@@ -78,7 +82,7 @@ export function BlogTopicPage(): React.JSX.Element {
                   to={`/blog/${post.slug}`}
                   className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-cyan-300 transition-colors hover:text-cyan-200"
                 >
-                  Read article <span aria-hidden="true">→</span>
+                  {t('webApp.blog.topic.readArticle')} <span aria-hidden="true">→</span>
                 </Link>
               </article>
             ))}
@@ -88,7 +92,9 @@ export function BlogTopicPage(): React.JSX.Element {
             className="rounded-2xl border border-blue-400/20 bg-slate-900/50 p-6"
             data-analytics-section="related_topics"
           >
-            <h2 className="text-xl font-semibold text-white">Explore related topic clusters</h2>
+            <h2 className="text-xl font-semibold text-white">
+              {t('webApp.blog.topic.relatedTopicsTitle')}
+            </h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               {relatedTopics.map(relatedTopic => (
                 <Link

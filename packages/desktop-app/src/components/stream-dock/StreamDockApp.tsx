@@ -177,7 +177,7 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
 
   return (
     <div
-      className="stream-dock-item w-full flex-shrink-0 rounded-md overflow-hidden cursor-pointer hover:ring-2 hover:ring-blue-500/50 transition-all"
+      className="stream-dock-item relative w-full flex-shrink-0 rounded-md overflow-hidden cursor-pointer hover:ring-2 hover:ring-blue-500/50 transition-all"
       style={{
         // Match PREVIEW_HEIGHT_SIDE_COMPACT (170px) which LiveStreamWindow expects
         height: '160px',
@@ -190,12 +190,12 @@ const MemoizedStreamDockItem = memo(function StreamDockItem({
       onMouseEnter={() => setIgnoreMouse(false)}
       onMouseLeave={() => setIgnoreMouse(true)}
     >
-          <LiveStreamWindow
-            event={liveEntry}
-            variant="preview"
-            showControls={false}
-            compact={true}
-          />
+      {typeof liveEntry.appIcon === 'string' && liveEntry.appIcon.trim().length > 0 ? (
+        <div className="pointer-events-none absolute left-1.5 top-1.5 z-20 rounded-md border border-slate-700/80 bg-slate-900/90 p-1 shadow-sm">
+          <img src={liveEntry.appIcon} alt="" className="h-4 w-4 object-contain" />
+        </div>
+      ) : null}
+      <LiveStreamWindow event={liveEntry} variant="preview" showControls={false} compact={true} />
     </div>
   );
 });

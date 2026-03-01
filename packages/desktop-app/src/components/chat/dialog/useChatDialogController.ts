@@ -80,6 +80,7 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
+const LIVE_STREAM_HYDRATION_TAIL = 250;
 const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
 const OLDER_SESSION_HISTORY_PAGE_SIZE = 80;
 const QUOTA_ERROR_TOKENS = [
@@ -4240,7 +4241,10 @@ export function useChatDialogController({
       let hydrationHasVisualCandidates = false;
       try {
         // Use chatAPI for context-aware routing (handles public chat without agentId)
-        const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId);
+        const response = await chatAPI.getLiveStreamSnapshots(targetSessionId, targetAgentId, {
+          tail: LIVE_STREAM_HYDRATION_TAIL,
+          includeSnapshots: false,
+        });
 
         const events: LiveStream[] = Array.isArray(response?.events)
           ? response.events.map(event => event as unknown as LiveStream)

@@ -1,7 +1,10 @@
 import { useEffect } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 
+import { useTypedTranslation } from '../i18n';
+
 export function PrivacyPolicyPage(): React.JSX.Element {
+  const { t } = useTypedTranslation();
   const lastUpdated = new Date().toLocaleDateString();
   const location = useLocation();
   const params = new URLSearchParams(location.search);
@@ -25,217 +28,227 @@ export function PrivacyPolicyPage(): React.JSX.Element {
                 to="/"
                 className="inline-flex items-center gap-2 text-sm font-semibold text-blue-300/80 transition-colors hover:text-cyan-300"
               >
-                <span aria-hidden="true">←</span> Back to Aglit
+                <span aria-hidden="true">←</span> {t('webApp.legal.privacy.backToAglit')}
               </Link>
             )}
-            <p className="text-sm text-blue-200/60">Last Updated: {lastUpdated}</p>
+            <p className="text-sm text-blue-200/60">
+              {t('webApp.legal.privacy.lastUpdated', { date: lastUpdated })}
+            </p>
           </div>
           <h1 className="mt-6 text-4xl font-semibold tracking-tight text-white sm:text-5xl">
-            Privacy Policy
+            {t('webApp.legal.privacy.title')}
           </h1>
           <p className="mt-4 max-w-3xl text-lg text-blue-200/80">
-            We are committed to safeguarding your information while delivering a powerful AI agent
-            experience. This policy explains what we collect, how it is used, and the choices you
-            have.
+            {t('webApp.legal.privacy.subtitle')}
           </p>
         </header>
 
         <main className="space-y-10 rounded-3xl border border-blue-400/20 bg-slate-900/60 p-6 shadow-[0_0_80px_rgba(59,130,246,0.12)] backdrop-blur">
           <section className="space-y-4" data-analytics-section="information_we_collect">
-            <h2 className="text-2xl font-semibold text-white">1. Information We Collect</h2>
-            <p className="text-blue-200/80">
-              We collect the minimum data necessary to operate and continually improve Aglit AI:
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.collect.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.collect.intro')}</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
-              <li>Usage data and interactions with AI agents</li>
-              <li>System information and performance metrics</li>
-              <li>Agent activities, commands, and results</li>
-              <li>Browser data and automation logs</li>
-              <li>Error reports and diagnostic information</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.usageData')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.systemInfo')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.agentActivities')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.browserData')}</li>
+              <li>{t('webApp.legal.privacy.sections.collect.items.errorReports')}</li>
             </ul>
           </section>
 
           <section className="space-y-4" data-analytics-section="how_we_use_data">
-            <h2 className="text-2xl font-semibold text-white">2. How We Use Your Data</h2>
-            <p className="text-blue-200/80">We use collected information to:</p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.useData.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.useData.intro')}</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
-              <li>Improve reliability and performance of Aglit AI</li>
-              <li>Train and refine agent capabilities</li>
-              <li>Personalize features and recommendations</li>
-              <li>Maintain platform security and detect abuse</li>
-              <li>Communicate updates, security notices, and support messages</li>
+              <li>{t('webApp.legal.privacy.sections.useData.items.reliability')}</li>
+              <li>{t('webApp.legal.privacy.sections.useData.items.trainAgents')}</li>
+              <li>{t('webApp.legal.privacy.sections.useData.items.personalize')}</li>
+              <li>{t('webApp.legal.privacy.sections.useData.items.security')}</li>
+              <li>{t('webApp.legal.privacy.sections.useData.items.communications')}</li>
             </ul>
           </section>
 
           <section className="space-y-4" data-analytics-section="data_sharing">
-            <h2 className="text-2xl font-semibold text-white">3. Data Sharing</h2>
-            <p className="text-blue-200/80">
-              We share data only with trusted partners when necessary:
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.sharing.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.sharing.intro')}</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
-              <li>AI model providers who process agent workloads</li>
-              <li>Vetted service vendors that support our operations</li>
-              <li>Law enforcement or regulators when legally required</li>
-              <li>Other parties with your explicit consent</li>
+              <li>{t('webApp.legal.privacy.sections.sharing.items.modelProviders')}</li>
+              <li>{t('webApp.legal.privacy.sections.sharing.items.vendors')}</li>
+              <li>{t('webApp.legal.privacy.sections.sharing.items.lawEnforcement')}</li>
+              <li>{t('webApp.legal.privacy.sections.sharing.items.consent')}</li>
             </ul>
           </section>
 
           <section className="space-y-4" data-analytics-section="analytics_and_cookies">
-            <h2 className="text-2xl font-semibold text-white">4. Analytics &amp; Cookies</h2>
-            <p className="text-blue-200/80">
-              We use Google Analytics 4 (Google tag / gtag.js) to understand how visitors interact
-              with our website and improve product experience.
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.analytics.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.analytics.intro')}</p>
 
             <div className="mt-4 space-y-4">
               <div>
-                <h3 className="text-lg font-medium text-white">Google Analytics</h3>
+                <h3 className="text-lg font-medium text-white">
+                  {t('webApp.legal.privacy.sections.analytics.googleTitle')}
+                </h3>
                 <p className="mt-1 text-blue-200/80">
-                  Google Analytics collects page views, engagement metrics, click interactions,
-                  scroll depth, section visibility, country/city level location, device type,
-                  browser, operating system, and referral sources. We use first-party identifiers to
-                  measure sessions and product usage.
+                  {t('webApp.legal.privacy.sections.analytics.googleBody')}
                 </p>
                 <p className="mt-2 text-blue-200/80">
-                  For more information, visit{' '}
+                  {t('webApp.legal.privacy.sections.analytics.learnMorePrefix')}{' '}
                   <a
                     href="https://policies.google.com/privacy"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="font-semibold text-cyan-300 hover:text-cyan-200"
                   >
-                    Google&apos;s Privacy Policy
+                    {t('webApp.legal.privacy.sections.analytics.googlePolicy')}
                   </a>
-                  . You can opt out using the{' '}
+                  {t('webApp.legal.privacy.sections.analytics.learnMoreMiddle')}{' '}
                   <a
                     href="https://tools.google.com/dlpage/gaoptout"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="font-semibold text-cyan-300 hover:text-cyan-200"
                   >
-                    Google Analytics Opt-out Browser Add-on
+                    {t('webApp.legal.privacy.sections.analytics.optOutAddon')}
                   </a>
-                  .
+                  {t('webApp.legal.privacy.sections.analytics.learnMoreSuffix')}
                 </p>
               </div>
             </div>
 
             <p className="mt-4 text-blue-200/80">
-              <strong className="text-white">Identity handling:</strong> Before login, we assign a
-              pseudonymous anonymous identifier. After login, we associate analytics events with
-              your authenticated user identifier and keep the anonymous identifier for attribution
-              continuity.
+              <strong className="text-white">
+                {t('webApp.legal.privacy.sections.analytics.identityHandlingLabel')}
+              </strong>{' '}
+              {t('webApp.legal.privacy.sections.analytics.identityHandlingBody')}
             </p>
 
             <p className="mt-4 text-blue-200/80">
-              <strong className="text-white">Your Consent:</strong>
+              <strong className="text-white">
+                {t('webApp.legal.privacy.sections.analytics.yourConsentLabel')}
+              </strong>
             </p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
               <li>
-                <strong className="text-white">Website:</strong> Analytics is disabled by default on
-                our website. We only enable tracking after you explicitly opt in via our cookie
-                consent dialog in compliance with GDPR.
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.analytics.websiteLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.analytics.websiteBody')}
               </li>
               <li>
-                <strong className="text-white">Desktop App:</strong> By downloading and installing
-                the Aglit AI desktop application, you consent to analytics tracking as stated in the
-                download notice. The desktop app collects usage analytics to help us improve the
-                product.
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.analytics.desktopLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.analytics.desktopBody')}
               </li>
             </ul>
             <p className="mt-2 text-blue-200/80">
-              You can change your website preference at any time by clearing your browser&apos;s
-              local storage. For the desktop app, you can disable analytics in the application
-              settings or contact us.
+              {t('webApp.legal.privacy.sections.analytics.preferencesBody')}
             </p>
           </section>
 
           <section className="space-y-4" data-analytics-section="choices_and_rights">
-            <h2 className="text-2xl font-semibold text-white">5. Your Choices &amp; Rights</h2>
-            <p className="text-blue-200/80">
-              Under GDPR and similar privacy regulations, you have specific rights regarding your
-              personal data:
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.rights.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.rights.intro')}</p>
             <ul className="ml-4 list-disc space-y-2 text-blue-100/80">
               <li>
-                <strong className="text-white">Right to Access:</strong> Request a copy of the
-                personal data we hold about you
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.accessLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.accessBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Rectification:</strong> Request correction
-                of inaccurate personal data
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.rectificationLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.rectificationBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Erasure:</strong> Request deletion of your
-                personal data ("right to be forgotten")
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.erasureLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.erasureBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Restrict Processing:</strong> Request
-                limitation of how we use your data
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.restrictLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.restrictBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Data Portability:</strong> Receive your data
-                in a structured, machine-readable format
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.portabilityLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.portabilityBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Object:</strong> Object to processing of
-                your data for certain purposes, including AI model training
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.objectLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.objectBody')}
               </li>
               <li>
-                <strong className="text-white">Right to Withdraw Consent:</strong> Withdraw your
-                consent for analytics tracking at any time by clearing your browser&apos;s local
-                storage
+                <strong className="text-white">
+                  {t('webApp.legal.privacy.sections.rights.items.withdrawLabel')}
+                </strong>{' '}
+                {t('webApp.legal.privacy.sections.rights.items.withdrawBody')}
               </li>
             </ul>
             <p className="mt-4 text-blue-200/80">
-              To exercise any of these rights, contact us at{' '}
+              {t('webApp.legal.privacy.sections.rights.contactPrefix')}{' '}
               <a
                 href="mailto:legal@aglit.ai"
                 className="font-semibold text-cyan-300 hover:text-cyan-200"
               >
                 legal@aglit.ai
               </a>
-              . We will respond to your request within 30 days.
+              {t('webApp.legal.privacy.sections.rights.contactSuffix')}
             </p>
           </section>
 
           <section className="space-y-4" data-analytics-section="data_security">
-            <h2 className="text-2xl font-semibold text-white">6. Data Security</h2>
-            <p className="text-blue-200/80">
-              We employ industry-standard security controls, encryption, and monitoring. No system
-              is infallible, and we encourage you to keep your devices secure and credentials
-              private.
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.security.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.security.body')}</p>
           </section>
 
           <section className="space-y-4" data-analytics-section="data_retention">
-            <h2 className="text-2xl font-semibold text-white">7. Data Retention</h2>
-            <p className="text-blue-200/80">
-              We retain data only for as long as necessary to provide the service, comply with legal
-              obligations, or resolve disputes. You can request deletion of your account data at any
-              time.
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.retention.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.retention.body')}</p>
           </section>
 
           <section className="space-y-4" data-analytics-section="policy_changes">
-            <h2 className="text-2xl font-semibold text-white">8. Changes to this Policy</h2>
-            <p className="text-blue-200/80">
-              We may update this policy to reflect product changes or regulatory requirements. We
-              will post updates on this page and revise the “Last Updated” date above.
-            </p>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.changes.title')}
+            </h2>
+            <p className="text-blue-200/80">{t('webApp.legal.privacy.sections.changes.body')}</p>
           </section>
 
           <section className="space-y-4" data-analytics-section="contact_us">
-            <h2 className="text-2xl font-semibold text-white">9. Contact Us</h2>
+            <h2 className="text-2xl font-semibold text-white">
+              {t('webApp.legal.privacy.sections.contact.title')}
+            </h2>
             <p className="text-blue-200/80">
-              Have questions or requests? Reach our team at{' '}
+              {t('webApp.legal.privacy.sections.contact.prefix')}{' '}
               <a
                 href="mailto:legal@aglit.ai"
                 className="font-semibold text-cyan-300 hover:text-cyan-200"
               >
                 legal@aglit.ai
               </a>
-              .
+              {t('webApp.legal.privacy.sections.contact.suffix')}
             </p>
           </section>
         </main>

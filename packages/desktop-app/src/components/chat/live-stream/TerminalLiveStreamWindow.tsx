@@ -2,7 +2,7 @@ import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useS
 
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { Keyboard } from 'lucide-react';
+import { Keyboard, Terminal } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
@@ -21,6 +21,14 @@ import {
 import { useTerminalStream } from './useTerminalStream';
 
 const TERMINAL_FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
+// eslint-disable-next-line no-control-regex
+const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
+// eslint-disable-next-line no-control-regex
+const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+// eslint-disable-next-line no-control-regex
+const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
 
 const terminalModifierKeyRows = (platform: 'mac' | 'windows') => {
   if (platform === 'mac') {
@@ -148,6 +156,15 @@ function getFirstLine(text: string): string {
   if (!text) return '';
   const lines = text.split('\n').filter(line => line.trim().length > 0);
   return lines[0] ?? '';
+}
+
+function hasVisibleTerminalText(value: string): boolean {
+  if (!value) return false;
+  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
+  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
+  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
+  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
+  return withoutControls.trim().length > 0;
 }
 
 /**
@@ -531,6 +548,10 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     }
     return loadedFrameContent;
   }, [shouldStreamLiveTerminal, terminalStream.content, loadedFrameContent]);
+  const hasTerminalPreviewContent = useMemo(
+    () => hasVisibleTerminalText(terminalContent),
+    [terminalContent]
+  );
 
   // Handle terminal input
   useEffect(() => {
@@ -600,7 +621,10 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     const platform: 'mac' | 'windows' = isMacClient() ? 'mac' : 'windows';
     return terminalModifierKeyRows(platform);
   }, []);
-  const modifierPanelKeys = useMemo(() => panelKeys.filter(item => item.key !== 'escape'), [panelKeys]);
+  const modifierPanelKeys = useMemo(
+    () => panelKeys.filter(item => item.key !== 'escape'),
+    [panelKeys]
+  );
   const pendingModifierLabel = useMemo(() => {
     if (!pendingModifier) return null;
     return panelKeys.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
@@ -653,7 +677,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                     handleTypeSubmit();
                   }
                 }}
-                placeholder={pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type terminal input'}
+                placeholder={
+                  pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type terminal input'
+                }
                 className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
               />
               <button
@@ -762,17 +788,26 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             : undefined
         }
       >
-        <TerminalStreamView
-          content={terminalContent}
-          className="h-full w-full"
-          variant={isPreview ? 'compact' : 'full'}
-          showHeader={false}
-          interactive={isInteractive}
-          onInput={handleInput}
-          streamId={streamId}
-          autoScroll={isRunning || isInteractive}
-          disableScroll={isPreview}
-        />
+        {isPreview && !hasTerminalPreviewContent ? (
+          <div className="flex h-full w-full items-center justify-center px-3 text-center">
+            <div className="flex flex-col items-center gap-2 text-slate-400">
+              <Terminal className="h-4 w-4 text-slate-500" />
+              <span className="text-[11px]">No terminal output yet</span>
+            </div>
+          </div>
+        ) : (
+          <TerminalStreamView
+            content={terminalContent}
+            className="h-full w-full"
+            variant={isPreview ? 'compact' : 'full'}
+            showHeader={false}
+            interactive={isInteractive}
+            onInput={handleInput}
+            streamId={streamId}
+            autoScroll={isRunning || isInteractive}
+            disableScroll={isPreview}
+          />
+        )}
       </div>
 
       {/* Frame timeline (full variant only, with multiple frames, in replay mode) */}

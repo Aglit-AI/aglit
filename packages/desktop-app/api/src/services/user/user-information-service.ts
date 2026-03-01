@@ -10,6 +10,7 @@ import {
   Plan,
   Provider,
   OAuthProvider,
+  AnywhereAccessSharePlatform,
 } from '@aglit-ai/types';
 import { StorageInterface } from '@aglit-ai/types';
 import { SystemSettingsService } from '../system-settings-service';
@@ -28,6 +29,8 @@ import {
  */
 @singleton()
 export class UserInformationService {
+  static readonly ANYWHERE_ACCESS_SHARE_UNLOCK_DURATION_MS = 30 * 24 * 60 * 60 * 1000;
+
   constructor(@inject('StorageInterface') private storage: StorageInterface) {}
 
   private resolveSystemSettingsService(): SystemSettingsService | null {
@@ -417,6 +420,63 @@ export class UserInformationService {
       }
       throw error;
     }
+  }
+
+  hasActiveAnywhereAccessShareUnlock(user: User | null | undefined, nowMs = Date.now()): boolean {
+    if (!user || typeof user.anywhereAccessShareUnlockExpiresAt !== 'number') {
+      return false;
+    }
+    return user.anywhereAccessShareUnlockExpiresAt > nowMs;
+  }
+
+  hasPaidPlan(user: User | null | undefined, nowMs = Date.now()): boolean {
+    if (!user || !user.plan || user.plan === 'Free') {
+      return false;
+    }
+    if (typeof user.planExpirationDate === 'number' && user.planExpirationDate <= nowMs) {
+      return false;
+    }
+    return true;
+  }
+
+  async claimAnywhereAccessShareUnlock(
+    userId: string,
+    platform: AnywhereAccessSharePlatform
+  ): Promise<{
+    user: User;
+    created: boolean;
+    reason?: 'already_active' | 'already_claimed';
+  }> {
+    const { user } = await this.getUser(userId);
+    const now = Date.now();
+
+    if (this.hasActiveAnywhereAccessShareUnlock(user, now)) {
+      return {
+        user,
+        created: false,
+        reason: 'already_active',
+      };
+    }
+
+    if (typeof user.anywhereAccessShareUnlockClaimedAt === 'number') {
+      return {
+        user,
+        created: false,
+        reason: 'already_claimed',
+      };
+    }
+
+    const response = await this.updateUser(userId, {
+      anywhereAccessShareUnlockClaimedAt: now,
+      anywhereAccessShareUnlockExpiresAt:
+        now + UserInformationService.ANYWHERE_ACCESS_SHARE_UNLOCK_DURATION_MS,
+      anywhereAccessShareUnlockPlatform: platform,
+    });
+
+    return {
+      user: response.user,
+      created: true,
+    };
   }
 
   /**

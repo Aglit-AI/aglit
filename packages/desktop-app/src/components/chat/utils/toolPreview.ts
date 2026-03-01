@@ -193,6 +193,13 @@ const toTrimmedString = (value: unknown): string | null => {
   return trimmed.length > 0 ? trimmed : null;
 };
 
+const isTerminalAnsiAssetPath = (value: string): boolean => value.toLowerCase().endsWith('.ansi');
+
+export const isRenderablePreviewFramePath = (value: unknown): value is string => {
+  const normalized = toTrimmedString(value);
+  return Boolean(normalized && !isTerminalAnsiAssetPath(normalized));
+};
+
 const buildVisualFrameFromPath = (path: string, timestamp?: number | null): VisualFrame => ({
   type: 'visual',
   path,
@@ -204,10 +211,10 @@ const coerceVisualFrame = (value: unknown): VisualFrame | null => {
     return null;
   }
   const record = value as Record<string, unknown>;
-  const path =
-    toTrimmedString(record.path) ??
-    toTrimmedString(record.screenshotPath) ??
-    toTrimmedString(record.assetPath);
+  const pathCandidates = [record.path, record.screenshotPath, record.assetPath];
+  const path = pathCandidates.find(candidate => isRenderablePreviewFramePath(candidate)) as
+    | string
+    | undefined;
   if (!path) {
     return null;
   }
@@ -277,7 +284,7 @@ const resolveFrameFromMetadata = (metadata?: Record<string, any>): VisualFrame |
     }
   }
   for (const key of METADATA_PATH_KEYS) {
-    const pathValue = toTrimmedString(metadata[key]);
+    const pathValue = isRenderablePreviewFramePath(metadata[key]) ? metadata[key] : null;
     if (pathValue) {
       const timestamp = toTimestampNumber(metadata.timestamp);
       return buildVisualFrameFromPath(pathValue, timestamp);
@@ -421,7 +428,12 @@ const getLatestVisualFrameEntry = (stream?: LiveStream | null): VisualFrame | nu
   }
   for (let i = stream.frames.length - 1; i >= 0; i -= 1) {
     const frame = stream.frames[i];
-    if (frame && frame.type === 'visual') {
+    if (
+      frame &&
+      frame.type === 'visual' &&
+      typeof (frame as VisualFrame).path === 'string' &&
+      isRenderablePreviewFramePath((frame as VisualFrame).path)
+    ) {
       return frame as VisualFrame;
     }
   }

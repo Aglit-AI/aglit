@@ -50,4 +50,20 @@ describe('resolveToolPreviewFrame', () => {
     expect(result.streamId).toBe('stream-1');
     expect(result.metadataLabel).toBe('Browser');
   });
+
+  it('ignores terminal ansi metadata paths for image previews', () => {
+    const framePath = path.join(os.tmpdir(), 'frame.ansi');
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'p1_terminal_type',
+      args: {},
+      metadata: {
+        latestFramePath: framePath,
+        streamId: 'stream-2',
+      },
+      streams: [],
+    });
+
+    expect(result.frame).toBeNull();
+    expect(result.streamId).toBe('stream-2');
+  });
 });

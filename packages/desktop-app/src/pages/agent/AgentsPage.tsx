@@ -8,7 +8,6 @@ import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  BUILDER_SHORTCUT_COPY,
   DEFAULT_AVATAR_ACTIONS,
   DEFAULT_AVATAR_EMOTIONS,
   Provider,
@@ -3745,21 +3744,21 @@ export function AgentsPage() {
           error={agentsErrorMessage}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          searchPlaceholder="Search agents..."
+          searchPlaceholder={t('agents.searchPlaceholder')}
           filters={categoryFilters}
           activeFilter={activeCategory}
           onFilterChange={filterId => setActiveCategory(filterId as AgentCategoryTab)}
           onCreateAction={handleCreateAgent}
-          createButtonText="Create"
+          createButtonText={t('common.action.create')}
           headerPrimaryActions={headerPrimaryActions}
           headerActions={importHeaderAction}
-          pageTitle={BUILDER_SHORTCUT_COPY['build-agents'].title}
-          pageDescription={BUILDER_SHORTCUT_COPY['build-agents'].description}
+          pageTitle={t('builder.agents.title')}
+          pageDescription={t('builder.agents.description')}
           titleAction={docsButton}
-          emptyStateTitle="No agents yet"
-          emptyStateDescription="Create your first agent to get started"
-          noResultsTitle="No agents match your search"
-          noResultsDescription="Try adjusting your search or filters"
+          emptyStateTitle={t('agents.noAgents')}
+          emptyStateDescription={t('agents.createFirst')}
+          noResultsTitle={t('agents.noResultsTitle')}
+          noResultsDescription={t('agents.noResultsDescription')}
         />
 
         <DetailView
@@ -3768,10 +3767,10 @@ export function AgentsPage() {
           actions={actions}
           quickActions={agentQuickActions}
           loading={agentLoading}
-          title={current?.name || 'Select an agent'}
-          subtitle={current?.shortDescription || 'Choose an agent from the list'}
-          emptyStateTitle="Agent not found"
-          emptyStateDescription="The selected agent could not be loaded"
+          title={current?.name || t('agents.selectAgent')}
+          subtitle={current?.shortDescription || t('agents.chooseFromList')}
+          emptyStateTitle={t('agents.agentNotFound')}
+          emptyStateDescription={t('agents.selectedAgentLoadError')}
           footerLeftActions={leftFooterActions}
           footerRightActions={rightFooterActions}
           footerClassName="bg-slate-950/50"
@@ -3788,12 +3787,12 @@ export function AgentsPage() {
             <div className="flex items-center gap-3 mb-4">
               <Copy className="w-5 h-5 text-blue-600 dark:text-blue-400" />
               <h3 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-                Clone Agent
+                {t('agents.clone.modalTitle')}
               </h3>
             </div>
 
             <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
-              Create a copy of "{current?.name}" with all its configurations, tools, and settings.
+              {t('agents.clone.modalDescription', { name: current?.name ?? '' })}
             </p>
 
             <div className="flex gap-3 justify-end">
@@ -3801,7 +3800,7 @@ export function AgentsPage() {
                 onClick={() => setShowCloneModal(false)}
                 className="px-4 py-2 text-sm font-medium text-neutral-700 dark:text-neutral-300 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 rounded-lg transition-colors"
               >
-                Cancel
+                {t('common.action.cancel')}
               </button>
               <button
                 onClick={async () => {
@@ -3855,7 +3854,7 @@ export function AgentsPage() {
                 }}
                 className="px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-colors"
               >
-                Clone Agent
+                {t('agents.clone.modalAction')}
               </button>
             </div>
           </div>

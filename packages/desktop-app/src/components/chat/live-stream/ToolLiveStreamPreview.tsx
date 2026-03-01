@@ -78,13 +78,29 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   resolveAssetUrl,
   preferLiveStreamFrames = false,
 }: ToolLiveStreamPreviewProps) {
-  const logPreview = useCallback((message: string, payload?: Record<string, unknown>) => {
-    const serialized = payload ? ` ${JSON.stringify(payload)}` : '';
-    log.info(`[ToolLiveStreamPreview] ${message}${serialized}`);
-    if (typeof window !== 'undefined') {
-      console.log(`[ToolLiveStreamPreview] ${message}`, payload ?? {});
+  const shouldLogPreview = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
     }
+    return (
+      (window as unknown as { __AGLIT_DEBUG_TOOL_LIVE_STREAM_PREVIEW__?: boolean })
+        .__AGLIT_DEBUG_TOOL_LIVE_STREAM_PREVIEW__ === true
+    );
   }, []);
+
+  const logPreview = useCallback(
+    (message: string, payload?: Record<string, unknown>) => {
+      if (!shouldLogPreview) {
+        return;
+      }
+      const serialized = payload ? ` ${JSON.stringify(payload)}` : '';
+      log.info(`[ToolLiveStreamPreview] ${message}${serialized}`);
+      if (typeof window !== 'undefined') {
+        console.log(`[ToolLiveStreamPreview] ${message}`, payload ?? {});
+      }
+    },
+    [shouldLogPreview]
+  );
 
   const resolvedSessionIdFromResolver = useMemo(() => {
     if (!streamId || !resolveStreamById) {

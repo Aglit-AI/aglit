@@ -493,6 +493,10 @@ function FormattedToolRequestAndResponseComponent({
 
   const diff =
     (resultMeta?.diffText as string | undefined) ??
+    (previewMeta?.diffText as string | undefined) ??
+    (result && typeof result === 'object'
+      ? ((result as Record<string, unknown>).diff as string | undefined)
+      : undefined) ??
     (args.previewDiff as string | undefined) ??
     (args.diff as string | undefined);
   const assetEventMetadata = (previewMeta?.assetEvent as Record<string, unknown> | undefined)

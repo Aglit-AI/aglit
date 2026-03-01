@@ -98,7 +98,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
         type="button"
         className="absolute inset-0"
         onClick={onClose}
-        aria-label="Close tool selection"
+        aria-label={t('dialogs.closeDialog')}
       />
       <div className="relative z-10 w-full max-w-5xl overflow-hidden rounded-3xl border border-blue-400/20 bg-slate-900/95 shadow-2xl">
         <div className="flex items-start justify-between border-b border-blue-400/10 px-6 pt-6 pb-4">
@@ -110,7 +110,7 @@ export function ToolBuilderModal({ isOpen, onClose, onSelect }: ToolBuilderModal
             type="button"
             onClick={onClose}
             className="rounded-full border border-blue-400/20 bg-slate-800/80 p-2 text-blue-200/80 transition hover:text-white hover:border-blue-400/40"
-            aria-label="Dismiss tool selection"
+            aria-label={t('dialogs.closeDialog')}
           >
             <X className="h-4 w-4" />
           </button>

@@ -8,10 +8,7 @@ import type {
   SessionConversation,
   Provider as SessionProvider,
 } from '@aglit-ai/types';
-import {
-  BUILDER_SHORTCUT_COPY,
-  TerminalSecuritySettings as ContainerSecuritySettings,
-} from '@aglit-ai/types';
+import { TerminalSecuritySettings as ContainerSecuritySettings } from '@aglit-ai/types';
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   Copy,
@@ -1963,7 +1960,7 @@ export function ContainersPage() {
               <button
                 onClick={() => setShowSettingsModal(true)}
                 className="p-1.5 text-neutral-400 hover:text-neutral-600 dark:text-neutral-500 dark:hover:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-700 rounded transition-colors"
-                title="Container Settings"
+                title={t('profiles.containers.settings.title')}
               >
                 <Settings size={16} />
               </button>
@@ -1980,8 +1977,8 @@ export function ContainersPage() {
             onFilterChange={() => {}}
             onCreateAction={handleQuickCreateProfile}
             createButtonText={t('common.action.create')}
-            pageTitle={BUILDER_SHORTCUT_COPY['build-containers'].title}
-            pageDescription={BUILDER_SHORTCUT_COPY['build-containers'].description}
+            pageTitle={t('builder.containers.title')}
+            pageDescription={t('builder.containers.description')}
             emptyStateTitle={t('profiles.containers.emptyState.title')}
             emptyStateDescription={t('profiles.containers.emptyState.description')}
           />

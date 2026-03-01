@@ -1,6 +1,9 @@
 import React from 'react';
 import ReactDOM from 'react-dom';
+
 import { X } from 'lucide-react';
+
+import { useTypedTranslation } from '../i18n';
 
 interface WebDialogProps {
   isOpen: boolean;
@@ -17,6 +20,7 @@ export function WebDialog({
   url,
   maxWidth = '5xl', // Default to a larger size for web content
 }: WebDialogProps) {
+  const { t } = useTypedTranslation();
   React.useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -68,7 +72,7 @@ export function WebDialog({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 text-slate-300"
-            aria-label="Close dialog"
+            aria-label={t('dialogs.closeDialog')}
           >
             <X className="h-4 w-4" />
           </button>

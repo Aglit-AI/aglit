@@ -4,13 +4,12 @@ import { useNavigate } from 'react-router-dom';
 
 import {
   type AgentScenario,
-  BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   type CreateUserWithOAuthRequest,
-  HOME_PAGE_COPY,
   type Provider,
   type ProviderModelInfo,
   type RootAgentContextId,
+  SOCIAL_LINKS,
   formatDesktopUnreachableError,
   providerDisplayLabel,
 } from '@aglit-ai/types';
@@ -85,12 +84,6 @@ import {
 
 const ROOT_AGENT_ID = 'root-agent';
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
-const ROOT_AGENT_FALLBACK: RemoteAgentSummary = {
-  id: ROOT_AGENT_ID,
-  name: 'Root Agent',
-  shortDescription: 'Finish device verification and encryption setup.',
-  description: '',
-};
 
 const detectMobileEmbed = (): boolean => {
   if (typeof window === 'undefined') {
@@ -168,31 +161,6 @@ type BuildShortcut = {
   description: string;
   icon: IconComponent;
   onPress: () => void;
-};
-
-const formatRelativeTime = (isoString: string) => {
-  const target = new Date(isoString).getTime();
-  if (Number.isNaN(target)) {
-    return '';
-  }
-
-  const diffMs = Date.now() - target;
-  const diffMinutes = Math.round(diffMs / 60_000);
-
-  if (Math.abs(diffMinutes) < 60) {
-    const value = Math.max(0, Math.abs(diffMinutes));
-    return `${value} min${value === 1 ? '' : 's'} ago`;
-  }
-
-  const diffHours = Math.round(diffMinutes / 60);
-  if (Math.abs(diffHours) < 24) {
-    const value = Math.max(0, Math.abs(diffHours));
-    return `${value} hr${value === 1 ? '' : 's'} ago`;
-  }
-
-  const diffDays = Math.round(diffHours / 24);
-  const value = Math.max(0, Math.abs(diffDays));
-  return `${value} day${value === 1 ? '' : 's'} ago`;
 };
 
 export function AppPortalHomePage() {
@@ -345,6 +313,44 @@ export function AppPortalHomePage() {
     return meta?.nativeName || languagePreference;
   }, [languagePreference, browserLanguage, t]);
 
+  const rootAgentFallback = useMemo<RemoteAgentSummary>(
+    () => ({
+      id: ROOT_AGENT_ID,
+      name: t('webApp.appPortal.rootAgentName'),
+      shortDescription: t('webApp.appPortal.rootAgentDescription'),
+      description: '',
+    }),
+    [t]
+  );
+
+  const formatRelativeTime = useCallback(
+    (isoString: string) => {
+      const target = new Date(isoString).getTime();
+      if (Number.isNaN(target)) {
+        return '';
+      }
+
+      const diffMs = Date.now() - target;
+      const diffMinutes = Math.round(diffMs / 60_000);
+
+      if (Math.abs(diffMinutes) < 60) {
+        const value = Math.max(0, Math.abs(diffMinutes));
+        return t('common.time.minutesAgo', { count: value });
+      }
+
+      const diffHours = Math.round(diffMinutes / 60);
+      if (Math.abs(diffHours) < 24) {
+        const value = Math.max(0, Math.abs(diffHours));
+        return t('common.time.hoursAgo', { count: value });
+      }
+
+      const diffDays = Math.round(diffHours / 24);
+      const value = Math.max(0, Math.abs(diffDays));
+      return t('common.time.daysAgo', { count: value });
+    },
+    [t]
+  );
+
   // Only wait for auth to complete before showing the page
   // Agents and chats sections have their own loading indicators
   useStartupSplash(!authLoading);
@@ -383,41 +389,41 @@ export function AppPortalHomePage() {
     () => [
       {
         key: 'build-agents',
-        title: BUILDER_SHORTCUT_COPY['build-agents'].title,
-        description: BUILDER_SHORTCUT_COPY['build-agents'].description,
+        title: t('builder.agents.title'),
+        description: t('builder.agents.description'),
         icon: Bot,
         onPress: () => openBuilderChat(builderContextIds.agents),
       },
       {
         key: 'build-tools',
-        title: BUILDER_SHORTCUT_COPY['build-tools'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tools'].description,
+        title: t('builder.tools.title'),
+        description: t('builder.tools.description'),
         icon: Wrench,
         onPress: () => openBuilderChat(builderContextIds.tools),
       },
       {
         key: 'build-tasks',
-        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+        title: t('builder.tasks.title'),
+        description: t('builder.tasks.description'),
         icon: CalendarClock,
         onPress: () => openBuilderChat(builderContextIds.tasks),
       },
       {
         key: 'build-browsers',
-        title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
-        description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
+        title: t('builder.browsers.title'),
+        description: t('builder.browsers.description'),
         icon: Globe,
         onPress: () => openBuilderChat(builderContextIds.browsers),
       },
       {
         key: 'build-containers',
-        title: BUILDER_SHORTCUT_COPY['build-containers'].title,
-        description: BUILDER_SHORTCUT_COPY['build-containers'].description,
+        title: t('builder.containers.title'),
+        description: t('builder.containers.description'),
         icon: Container,
         onPress: () => openBuilderChat(builderContextIds.terminals),
       },
     ],
-    [builderContextIds, openBuilderChat]
+    [builderContextIds, openBuilderChat, t]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -522,7 +528,7 @@ export function AppPortalHomePage() {
             title:
               stripPastedTags(conversation.title ?? '') ||
               conversation.agentName ||
-              'Untitled chat',
+              t('webApp.sidebar.untitled'),
             preview: (conversation as any).preview ?? null,
             lastActivity: conversation.lastActivity ?? new Date().toISOString(),
             hasPendingApproval: conversation.hasPendingApproval,
@@ -550,7 +556,7 @@ export function AppPortalHomePage() {
         const message =
           error instanceof Error
             ? error.message
-            : 'Unable to load recent chats. Please try again later.';
+            : t('webApp.appPortal.errors.unableLoadRecentChats');
         const resolvedMessage = requiresSetup
           ? DEVICE_SETUP_REQUIRED
           : status >= 500
@@ -572,7 +578,7 @@ export function AppPortalHomePage() {
         chatFetchInFlightRef.current = false;
       }
     },
-    [chatFetchLimit, user]
+    [chatFetchLimit, t, user]
   );
 
   const handleChatNext = useCallback(() => {
@@ -747,7 +753,7 @@ export function AppPortalHomePage() {
           </button>
           <button
             type="button"
-            aria-label={`${label} scenarios`}
+            aria-label={t('webApp.appPortal.scenariosAriaLabel', { label })}
             disabled={!scenarios.length}
             onClick={() =>
               setOpenScenarioMenu(prev =>
@@ -772,7 +778,9 @@ export function AppPortalHomePage() {
                   className="w-full px-3 py-2 text-left text-sm text-slate-100 transition hover:bg-slate-800"
                 >
                   <div className="font-semibold">{scenario.name}</div>
-                  <div className="text-xs text-slate-400">{scenario.description || 'Scenario'}</div>
+                  <div className="text-xs text-slate-400">
+                    {scenario.description || t('webApp.appPortal.scenarioFallback')}
+                  </div>
                 </button>
               ))}
             </div>
@@ -815,13 +823,13 @@ export function AppPortalHomePage() {
           agent && typeof agent.id === 'string' && !builderAgentIds.has(agent.id)
       );
       const hasRoot = filtered.some(agent => agent.id === ROOT_AGENT_ID);
-      setAgents(hasRoot || filtered.length === 0 ? filtered : [ROOT_AGENT_FALLBACK, ...filtered]);
+      setAgents(hasRoot || filtered.length === 0 ? filtered : [rootAgentFallback, ...filtered]);
     } catch (error) {
       console.error('Failed to load agents', error);
       const status = (error as any)?.status;
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
       const message =
-        error instanceof Error ? error.message : 'Unable to load agents. Please try again later.';
+        error instanceof Error ? error.message : t('webApp.appPortal.errors.unableLoadAgents');
       if (requiresSetup) {
         setAgentsError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
@@ -836,7 +844,7 @@ export function AppPortalHomePage() {
     } finally {
       setAgentsLoading(false);
     }
-  }, [user]);
+  }, [rootAgentFallback, t, user]);
 
   // Initial data load when user changes - using refs to avoid dependency loops
   const loadAgentsRef = useRef(loadAgents);
@@ -1049,7 +1057,7 @@ export function AppPortalHomePage() {
       // Handle Apple error
       if (appleError) {
         console.error('🍎 [OAuth] Apple Sign In error:', appleError);
-        setAuthError('Apple Sign In failed. Please try again.');
+        setAuthError(t('webApp.appPortal.errors.appleSignInFailed'));
         navigate('/', { replace: true });
         return;
       }
@@ -1064,7 +1072,7 @@ export function AppPortalHomePage() {
 
           if (!isNativeFlow && savedState && savedState !== appleState) {
             console.error('🍎 [OAuth] Invalid Apple OAuth state');
-            setAuthError('Invalid OAuth state. Please try signing in again.');
+            setAuthError(t('webApp.appPortal.errors.invalidOauthState'));
             oauthProcessingRef.current = false;
             navigate('/', { replace: true });
             return;
@@ -1086,7 +1094,7 @@ export function AppPortalHomePage() {
 
           if (!response.ok) {
             const message = await response.text();
-            setAuthError(message || 'Apple Sign In failed. Please try again.');
+            setAuthError(message || t('webApp.appPortal.errors.appleSignInFailed'));
             oauthProcessingRef.current = false;
             return;
           }
@@ -1117,7 +1125,7 @@ export function AppPortalHomePage() {
           return;
         } catch (error) {
           console.error('🍎 [OAuth] Apple callback error:', error);
-          setAuthError('Apple Sign In failed. Please try again.');
+          setAuthError(t('webApp.appPortal.errors.appleSignInFailed'));
           oauthProcessingRef.current = false;
           return;
         }
@@ -1144,7 +1152,7 @@ export function AppPortalHomePage() {
         const savedState = consumeOAuthState();
 
         if (!isNativeFlow && savedState && savedState !== state) {
-          setAuthError('Invalid OAuth state. Please try signing in again.');
+          setAuthError(t('webApp.appPortal.errors.invalidOauthState'));
           oauthProcessingRef.current = false;
           return;
         }
@@ -1176,9 +1184,7 @@ export function AppPortalHomePage() {
 
         if (!response.ok) {
           const message = await response.text();
-          setAuthError(
-            message || 'We could not complete Google sign-in. Please try again in a moment.'
-          );
+          setAuthError(message || t('webApp.appPortal.errors.googleSignInFailed'));
           oauthProcessingRef.current = false;
           return;
         }
@@ -1233,13 +1239,13 @@ export function AppPortalHomePage() {
         oauthProcessingRef.current = false;
       } catch (error) {
         console.error('OAuth callback error:', error);
-        setAuthError('Something went wrong during sign-in. Please try again.');
+        setAuthError(t('webApp.appPortal.errors.signInGeneric'));
         oauthProcessingRef.current = false;
       }
     };
 
     void handleOAuthCallback();
-  }, [checkAuth, navigate]);
+  }, [checkAuth, navigate, t]);
 
   useEffect(() => {
     if (!user) {
@@ -1293,7 +1299,7 @@ export function AppPortalHomePage() {
 
   const handleDeleteAccount = useCallback(async () => {
     if (!user) {
-      alert('Sign in to delete your account.');
+      alert(t('settings.signInRequiredToDelete'));
       return;
     }
     if (isDeletingAccount) {
@@ -1303,9 +1309,7 @@ export function AppPortalHomePage() {
     trackEvent('delete_account_click', {
       surface: 'account_drawer',
     });
-    const confirmed = window.confirm(
-      'Deleting your account will remove all published agent configs and cancel your subscription at the end of the current billing period. This action cannot be undone. Continue?'
-    );
+    const confirmed = window.confirm(t('webApp.appPortal.deleteAccountConfirm'));
 
     if (!confirmed) {
       trackEvent('delete_account_cancelled', {
@@ -1324,8 +1328,7 @@ export function AppPortalHomePage() {
       });
 
       const contentType = response.headers.get('content-type') || '';
-      let message =
-        'Your account has been deleted. Published agents were removed and any active subscription remains active until the end of the current billing period.';
+      let message = t('webApp.appPortal.deleteAccountSuccess');
 
       if (contentType.includes('application/json')) {
         const data = await response.json();
@@ -1359,13 +1362,13 @@ export function AppPortalHomePage() {
       });
       alert(
         error instanceof Error
-          ? `Failed to delete account: ${error.message}`
-          : 'Failed to delete account. Please try again.'
+          ? `${t('webApp.appPortal.deleteAccountFailedPrefix')}: ${error.message}`
+          : t('webApp.appPortal.deleteAccountFailed')
       );
     } finally {
       setIsDeletingAccount(false);
     }
-  }, [user, isDeletingAccount, signOut]);
+  }, [user, isDeletingAccount, signOut, t]);
 
   // Load provider settings and models from desktop API
   const loadProviderSettings = useCallback(async () => {
@@ -1396,7 +1399,7 @@ export function AppPortalHomePage() {
       if (!settingsResponse.ok) {
         if (settingsResponse.status === 404 || settingsResponse.status >= 500) {
           // Desktop unreachable - show message but don't block
-          setProviderSettingsError('Desktop app not reachable. Settings will sync when connected.');
+          setProviderSettingsError(t('webApp.appPortal.errors.desktopNotReachableSettings'));
           return;
         }
         throw new Error(`HTTP ${settingsResponse.status}`);
@@ -1420,11 +1423,11 @@ export function AppPortalHomePage() {
       }
     } catch (error) {
       console.warn('Failed to load provider settings:', error);
-      setProviderSettingsError('Unable to load settings from desktop app.');
+      setProviderSettingsError(t('webApp.appPortal.errors.unableLoadSettings'));
     } finally {
       setProviderSettingsLoading(false);
     }
-  }, [user]);
+  }, [t, user]);
 
   // Save provider settings to desktop API
   const saveProviderSettings = useCallback(
@@ -1631,7 +1634,7 @@ export function AppPortalHomePage() {
           <div className="flex items-start justify-between border-slate-800/60 px-6 pb-6 pt-8">
             <div>
               <p className="text-sm font-semibold uppercase tracking-[0.32em] text-slate-400">
-                Chats
+                {t('common.nav.chat')}
               </p>
             </div>
             <button
@@ -1648,7 +1651,9 @@ export function AppPortalHomePage() {
               <header className="flex items-center justify-between gap-3">
                 <div>
                   {displayedChatTotal > 0 ? (
-                    <p className="mt-1 text-xs text-slate-500">{displayedChatTotal} total</p>
+                    <p className="mt-1 text-xs text-slate-500">
+                      {t('webApp.appPortal.totalCount', { count: displayedChatTotal })}
+                    </p>
                   ) : null}
                 </div>
                 <button
@@ -1667,7 +1672,7 @@ export function AppPortalHomePage() {
                       : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
                   }`}
                 >
-                  Refresh
+                  {t('common.action.refresh')}
                 </button>
               </header>
 
@@ -1689,7 +1694,7 @@ export function AppPortalHomePage() {
                       }}
                       className="text-amber-100"
                     >
-                      Finish verification to enable Anywhere Access on this device.
+                      {t('webApp.sidebar.finishVerification')}
                     </AnywhereAccessHint>
                   </div>
                 ) : (
@@ -1699,8 +1704,7 @@ export function AppPortalHomePage() {
                 )
               ) : chats.length === 0 ? (
                 <div className="rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-6 text-sm text-slate-400">
-                  No conversations yet. Start chatting with an agent from the Build section to see
-                  them here.
+                  {t('webApp.appPortal.noConversationsYet')}
                 </div>
               ) : (
                 <>
@@ -1756,7 +1760,7 @@ export function AppPortalHomePage() {
                             <p className="text-sm font-semibold text-slate-100">
                               {stripPastedTags(conversation.title ?? '') ||
                                 conversation.agentName ||
-                                'Untitled chat'}
+                                t('webApp.sidebar.untitled')}
                             </p>
                             {conversation.preview ? (
                               <p className="mt-0.5 line-clamp-2 text-sm text-slate-400">
@@ -1775,7 +1779,11 @@ export function AppPortalHomePage() {
                   </div>
                   <div className="mt-6 flex flex-col gap-3 rounded-2xl border border-slate-800/60 bg-slate-900/60 px-4 py-3 text-xs text-slate-400 md:flex-row md:items-center md:justify-between">
                     <span className="text-slate-500">
-                      Showing {chatRangeStart}-{chatRangeEnd} of {displayedChatTotal} chats
+                      {t('webApp.appPortal.showingChatsRange', {
+                        start: chatRangeStart,
+                        end: chatRangeEnd,
+                        total: displayedChatTotal,
+                      })}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -1788,7 +1796,7 @@ export function AppPortalHomePage() {
                             : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
                         }`}
                       >
-                        Previous
+                        {t('common.action.back')}
                       </button>
                       <button
                         type="button"
@@ -1800,10 +1808,12 @@ export function AppPortalHomePage() {
                             : 'border-sky-400/30 text-sky-200 hover:border-sky-400/50 hover:text-white'
                         }`}
                       >
-                        Next
+                        {t('common.action.next')}
                       </button>
                       {isLoadingMoreChats ? (
-                        <span className="text-[11px] font-medium text-sky-200">Loading…</span>
+                        <span className="text-[11px] font-medium text-sky-200">
+                          {t('common.status.loading')}
+                        </span>
                       ) : null}
                     </div>
                   </div>
@@ -1831,15 +1841,13 @@ export function AppPortalHomePage() {
           <div className="flex items-start justify-between border-b border-slate-800/60 px-4 pb-4 pt-6">
             <div className="min-w-0 flex-1 space-y-1">
               <p className="text-xs font-semibold uppercase tracking-[0.32em] text-slate-500">
-                Account
+                {t('common.nav.profile')}
               </p>
               <h2 className="truncate text-lg font-semibold text-slate-100">
-                {user?.email ? user.email : 'Not signed in'}
+                {user?.email ? user.email : t('common.auth.notSignedIn')}
               </h2>
               {!user && (
-                <p className="text-sm text-slate-400">
-                  Sign in with Google to publish agents and chat anywhere.
-                </p>
+                <p className="text-sm text-slate-400">{t('webApp.appPortal.signInHint')}</p>
               )}
             </div>
             <button
@@ -1854,6 +1862,41 @@ export function AppPortalHomePage() {
           <div className="flex-1 overflow-y-auto px-4 pb-12 pt-4">
             {user ? (
               <div className="space-y-4">
+                <div className="rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full border border-sky-400/35 bg-sky-500/20 text-xs font-semibold uppercase text-sky-100">
+                      {userInitials}
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                        {t('common.auth.signIn')}
+                      </p>
+                      <p className="truncate text-sm font-medium text-slate-100">
+                        {user.email ?? t('common.auth.signInWithGoogle')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-slate-600/40 bg-slate-900/60 p-4">
+                  <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
+                    {t('webApp.appPortal.community')}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {SOCIAL_LINKS.map(link => (
+                      <a
+                        key={link.key}
+                        href={link.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-full border border-sky-400/30 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-400/60 hover:bg-sky-500/20"
+                      >
+                        {link.label}
+                      </a>
+                    ))}
+                  </div>
+                </div>
+
                 {/* Provider API Settings */}
                 <div className="space-y-3 rounded-2xl border border-slate-700/60 bg-slate-900/70 p-4">
                   <div className="flex items-center gap-2">
@@ -1866,7 +1909,7 @@ export function AppPortalHomePage() {
                     )}
                   </div>
                   <p className="text-xs text-slate-400">
-                    Configure your preferred AI providers for chat and vision capabilities.
+                    {t('webApp.appPortal.providerDescription')}
                   </p>
 
                   {/* Error message when desktop is unreachable */}
@@ -1876,7 +1919,7 @@ export function AppPortalHomePage() {
 
                   {/* Chat AI Section */}
                   <p className="mt-2 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Chat AI
+                    {t('settings.chatAi')}
                   </p>
 
                   {/* Chat Provider Dropdown */}
@@ -1901,7 +1944,7 @@ export function AppPortalHomePage() {
                           )}
                           {selectedProvider
                             ? providerDisplayLabel(selectedProvider)
-                            : 'Select provider'}
+                            : t('webApp.appPortal.selectProvider')}
                         </span>
                         <ChevronDown
                           className={`h-4 w-4 text-slate-400 transition ${showProviderDropdown ? 'rotate-180' : ''}`}
@@ -1949,7 +1992,7 @@ export function AppPortalHomePage() {
                         <span>
                           {modelName
                             ? chatModels.find(m => m.id === modelName)?.name || modelName
-                            : 'Select model'}
+                            : t('webApp.appPortal.selectModel')}
                         </span>
                         <ChevronDown
                           className={`h-4 w-4 text-slate-400 transition ${showModelDropdown ? 'rotate-180' : ''}`}
@@ -1975,7 +2018,7 @@ export function AppPortalHomePage() {
 
                   {/* Vision AI Section */}
                   <p className="mt-4 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    Vision AI
+                    {t('settings.visionAi')}
                   </p>
 
                   {/* Vision Provider Dropdown */}
@@ -2000,7 +2043,7 @@ export function AppPortalHomePage() {
                           )}
                           {visionProvider
                             ? providerDisplayLabel(visionProvider)
-                            : 'Select provider'}
+                            : t('webApp.appPortal.selectProvider')}
                         </span>
                         <ChevronDown
                           className={`h-4 w-4 text-slate-400 transition ${showVisionProviderDropdown ? 'rotate-180' : ''}`}
@@ -2049,7 +2092,7 @@ export function AppPortalHomePage() {
                           {visionModelName
                             ? visionModels.find(m => m.id === visionModelName)?.name ||
                               visionModelName
-                            : 'Select model'}
+                            : t('webApp.appPortal.selectModel')}
                         </span>
                         <ChevronDown
                           className={`h-4 w-4 text-slate-400 transition ${showVisionModelDropdown ? 'rotate-180' : ''}`}
@@ -2185,8 +2228,8 @@ export function AppPortalHomePage() {
                     </svg>
                   )}
                   {isSigningIn && signingInProvider === 'google'
-                    ? 'Signing in...'
-                    : 'Sign in with Google'}
+                    ? t('common.status.loading')
+                    : t('common.auth.signInWithGoogle')}
                 </button>
                 {/* Apple Sign In Button */}
                 <button
@@ -2206,8 +2249,8 @@ export function AppPortalHomePage() {
                     </svg>
                   )}
                   {isSigningIn && signingInProvider === 'apple'
-                    ? 'Signing in...'
-                    : 'Sign in with Apple'}
+                    ? t('common.status.loading')
+                    : t('common.auth.signInWithApple')}
                 </button>
               </div>
             )}
@@ -2222,7 +2265,7 @@ export function AppPortalHomePage() {
                 className="flex w-full items-center justify-center gap-2 rounded-2xl border border-sky-400/30 bg-sky-500/10 px-4 py-3 text-sm font-semibold text-sky-200 transition hover:border-sky-400/50 hover:bg-sky-500/20 hover:text-sky-100"
               >
                 <LogOut className="h-4 w-4" />
-                Sign Out
+                {t('common.action.signOut')}
               </button>
             </div>
           )}
@@ -2254,9 +2297,7 @@ export function AppPortalHomePage() {
               <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
                 <div className="flex items-center gap-3 text-sm">
                   <Sparkles className="h-4 w-4 text-sky-300" />
-                  <span>
-                    Install the desktop app to build agents and the mobile app to use anywhere
-                  </span>
+                  <span>{t('webApp.appPortal.installAppsBanner')}</span>
                 </div>
                 <div className="flex items-center gap-2">
                   <button
@@ -2265,7 +2306,7 @@ export function AppPortalHomePage() {
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Apple className="h-4 w-4" />
-                    Mac Download
+                    {t('webApp.appPortal.downloadMac')}
                   </button>
                   <button
                     type="button"
@@ -2273,7 +2314,7 @@ export function AppPortalHomePage() {
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Windows className="h-4 w-4" />
-                    Windows Download
+                    {t('webApp.appPortal.downloadWindows')}
                   </button>
                   <a
                     href={iosDownloadUrl}
@@ -2293,7 +2334,7 @@ export function AppPortalHomePage() {
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
-                    iOS Download
+                    {t('webApp.appPortal.downloadIos')}
                   </a>
                   <a
                     href={androidDownloadUrl}
@@ -2313,7 +2354,7 @@ export function AppPortalHomePage() {
                     className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
                   >
                     <Download className="h-4 w-4" />
-                    Android Download
+                    {t('webApp.appPortal.downloadAndroid')}
                   </a>
                 </div>
               </div>
@@ -2329,7 +2370,7 @@ export function AppPortalHomePage() {
                 type="button"
                 onClick={() => openNavDrawer('mobile_header')}
                 className="relative flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-200 shadow-lg shadow-slate-950/40 backdrop-blur"
-                aria-label="Open navigation menu"
+                aria-label={t('webApp.appPortal.openNavigationMenu')}
               >
                 <MessageSquare className="h-5 w-5" />
                 {sessionIndicatorStatus === 'error' && (
@@ -2366,7 +2407,9 @@ export function AppPortalHomePage() {
                 type="button"
                 onClick={() => openAccountDrawer('mobile_header')}
                 className="flex h-11 w-11 items-center justify-center rounded-2xl border border-sky-400/30 bg-slate-950/80 text-sky-100 shadow-lg shadow-slate-950/40 backdrop-blur"
-                aria-label={user ? 'Open account settings' : 'Sign in'}
+                aria-label={
+                  user ? t('webApp.appPortal.openAccountSettings') : t('common.action.signIn')
+                }
               >
                 {user ? (
                   <span className="text-xs font-semibold uppercase">{userInitials}</span>
@@ -2382,7 +2425,7 @@ export function AppPortalHomePage() {
                   type="button"
                   onClick={() => openNavDrawer('desktop_header')}
                   className="relative flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-200 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-sky-100"
-                  aria-label="Open navigation menu"
+                  aria-label={t('webApp.appPortal.openNavigationMenu')}
                 >
                   <MessageSquare className="h-5 w-5" />
                   {/* Session status indicator */}
@@ -2433,7 +2476,7 @@ export function AppPortalHomePage() {
                     className="hidden items-center gap-2 rounded-full border border-sky-400/20 bg-sky-500/10 px-4 py-2 text-xs font-medium text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:flex"
                   >
                     <LogIn className="h-4 w-4" />
-                    Sign in
+                    {t('common.action.signIn')}
                   </button>
                 )}
 
@@ -2441,7 +2484,9 @@ export function AppPortalHomePage() {
                   type="button"
                   onClick={() => openAccountDrawer('desktop_header_mobile_button')}
                   className="flex h-10 w-10 items-center justify-center rounded-2xl border border-sky-400/20 bg-sky-500/10 text-sky-100 transition hover:border-sky-400/40 hover:bg-sky-500/20 hover:text-white sm:hidden"
-                  aria-label={user ? 'Open account settings' : 'Sign in'}
+                  aria-label={
+                    user ? t('webApp.appPortal.openAccountSettings') : t('common.action.signIn')
+                  }
                 >
                   {user ? (
                     <span className="text-xs font-semibold uppercase">{userInitials}</span>
@@ -2457,7 +2502,7 @@ export function AppPortalHomePage() {
             <div className="relative z-20 border-b border-amber-400/30 bg-amber-500/10">
               <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 py-3 text-sm text-amber-200 sm:px-6">
                 <span className="font-semibold uppercase tracking-[0.3em] text-amber-300">
-                  Alert
+                  {t('common.status.error')}
                 </span>
                 <span className="text-amber-100">{authError}</span>
               </div>
@@ -2476,11 +2521,9 @@ export function AppPortalHomePage() {
                     <Sparkles className="h-4 w-4 text-sky-400" />
                     <div>
                       <h2 className="text-base font-semibold text-slate-50">
-                        {HOME_PAGE_COPY.buildSection.title}
+                        {t('home.buildSection.title')}
                       </h2>
-                      <p className="text-xs text-slate-400">
-                        {HOME_PAGE_COPY.buildSection.subtitle}
-                      </p>
+                      <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
                     </div>
                   </div>
                   <div className="grid w-full gap-3 max-w-2xl grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -2523,11 +2566,9 @@ export function AppPortalHomePage() {
                     <Sparkles className="h-4 w-4 text-sky-400" />
                     <div>
                       <h2 className="text-base font-semibold text-slate-50">
-                        {HOME_PAGE_COPY.agentsSection.title}
+                        {t('home.agentsSection.title')}
                       </h2>
-                      <p className="text-xs text-slate-400">
-                        {HOME_PAGE_COPY.agentsSection.subtitle}
-                      </p>
+                      <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
                     </div>
                   </div>
 
@@ -2549,7 +2590,7 @@ export function AppPortalHomePage() {
                           }}
                           className="text-amber-100"
                         >
-                          Finish verification to enable Anywhere Access on this device.
+                          {t('webApp.sidebar.finishVerification')}
                         </AnywhereAccessHint>
                       </div>
                     ) : (
@@ -2559,10 +2600,8 @@ export function AppPortalHomePage() {
                     )
                   ) : agents.length === 0 ? (
                     <div className="rounded-2xl border border-sky-400/25 bg-slate-950/70 px-5 py-6 text-sm text-slate-400">
-                      <p className="font-medium text-slate-300">
-                        {HOME_PAGE_COPY.emptyAgents.title}
-                      </p>
-                      <p className="mt-1">{HOME_PAGE_COPY.emptyAgents.description}</p>
+                      <p className="font-medium text-slate-300">{t('home.emptyAgents.title')}</p>
+                      <p className="mt-1">{t('home.emptyAgents.description')}</p>
                     </div>
                   ) : (
                     <div className="overflow-x-auto pb-2 -mx-6 px-6 sm:-mx-10 sm:px-10 lg:-mx-16 lg:px-16">
@@ -2579,14 +2618,14 @@ export function AppPortalHomePage() {
                               <p className="text-sm text-slate-300 line-clamp-3">
                                 {agent.shortDescription ||
                                   agent.description ||
-                                  'Ready to help anywhere you need it.'}
+                                  t('home.defaultAgentDescription')}
                               </p>
                             </div>
                             <div className="mt-5 grid grid-cols-2 gap-2">
                               {renderScenarioSplitButton(
                                 agent,
                                 'text',
-                                'Chat',
+                                t('common.nav.chat'),
                                 <MessageSquare className="h-4 w-4" />,
                                 'inline-flex w-full items-center justify-center gap-2 border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]',
                                 'inline-flex items-center justify-center border border-blue-400/40 border-l-0 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]'
@@ -2594,7 +2633,7 @@ export function AppPortalHomePage() {
                               {renderScenarioSplitButton(
                                 agent,
                                 'voice',
-                                'Speak',
+                                t('webApp.appPortal.speak'),
                                 <VoiceBars className="h-4 w-4" />,
                                 'inline-flex w-full items-center justify-center gap-2 border border-slate-700/70 bg-slate-900/80 px-3 py-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900',
                                 'inline-flex items-center justify-center border border-slate-700/70 border-l-0 bg-slate-900/80 px-2 text-xs font-semibold text-slate-100 shadow-[0_8px_18px_-12px_rgba(15,23,42,0.8)] transition hover:-translate-y-[1px] hover:border-slate-500/70 hover:bg-slate-900'

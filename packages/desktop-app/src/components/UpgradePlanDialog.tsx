@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { memo, useCallback, useEffect, useState } from 'react';
 
 import {
@@ -21,9 +23,7 @@ import { Dialog } from './Dialog';
 import { GradientButton } from './GradientButton';
 import { AuthProviderButtons } from './shared/AuthProviderButtons';
 
-// Plan type as string literals
 type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
-
 interface UpgradePlanDialogProps {
   currentTier: UserTier;
   currentPlan?: Plan;
@@ -35,7 +35,6 @@ interface UpgradePlanDialogProps {
   onOpenChange?: (open: boolean) => void;
   hideTrigger?: boolean;
 }
-
 interface PlanOption {
   id: Plan;
   name: string;
@@ -47,60 +46,6 @@ interface PlanOption {
   gradient: string;
   isPopular?: boolean;
 }
-
-const planOptions: PlanOption[] = [
-  {
-    id: 'Free',
-    name: 'Free Trial',
-    tier: 'free',
-    price: '$0/month',
-    description: 'Free 1 month trial to test out features',
-    features: ['Desktop app access'],
-    icon: <Star className="h-6 w-6" />,
-    gradient: 'from-gray-400 to-gray-500',
-  },
-  {
-    id: 'Pro',
-    name: 'Pro Plan',
-    tier: 'pro',
-    price: '$5/month',
-    description: 'For individual creators and power users',
-    features: [
-      'Agents and chats can be enabled for personal use',
-      'Anywhere access for agents and chats',
-    ],
-    icon: <Crown className="h-6 w-6" />,
-    gradient: 'from-blue-400 to-indigo-500',
-    isPopular: true,
-  },
-  {
-    id: 'Business',
-    name: 'Business Plan',
-    tier: 'business',
-    price: '$20/month',
-    description: 'Pet seat. For teams applying agents in their business',
-    features: ['Agents can be used for business purposes', 'Anywhere access for agents and chats'],
-    icon: <Users className="h-6 w-6" />,
-    gradient: 'from-purple-400 to-pink-500',
-  },
-  {
-    id: 'Enterprise',
-    name: 'Enterprise Plan',
-    tier: 'enterprise',
-    price: '$50/month',
-    description:
-      'Per seat. Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
-    features: [
-      'Full rights to resell, license, or embed agents or chats into commercial offerings',
-      'Self hosting and on premise management',
-      '3 starter agents created for you per year',
-      'Configurable MDM policies',
-    ],
-    icon: <Building className="h-6 w-6" />,
-    gradient: 'from-amber-400 to-orange-500',
-  },
-];
-
 export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   currentTier,
   currentPlan,
@@ -112,6 +57,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
   onOpenChange,
   hideTrigger = false,
 }: UpgradePlanDialogProps) {
+  const { t } = useTypedTranslation();
   const [internalIsOpen, setInternalIsOpen] = useState(false);
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState<string | null>(null);
@@ -149,7 +95,6 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     }
     window.open(url, '_blank', 'noopener,noreferrer');
   }, []);
-
   const openDialog = () => {
     setDialogOpen(true);
     setIsProcessingCheckout(false);
@@ -157,43 +102,30 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
     setSeatQuantityInput('1');
     trackSubscriptionFunnel('dialog_opened');
   };
-
   useEffect(() => {
     if (!isOpen || !isAuthenticated) {
       return;
     }
-
-    void syncNow().catch(() => {
-      // Ignore sync errors - subscription status will use cached data
-    });
+    void syncNow().catch(() => {});
   }, [isOpen, isAuthenticated, syncNow]);
-
   const closeDialog = () => {
     setDialogOpen(false);
     setIsProcessingCheckout(false);
     setCheckoutPlan(null);
     setSeatQuantityInput('1');
   };
-
-  // Check if user already has an active subscription for the requested tier
-  const hasActiveSubscription = currentTier !== 'free';
   const isMaxTier = currentTier === 'enterprise';
-
-  // Don't show upgrade button for enterprise users (max tier)
   if (isMaxTier && !isOpen) {
     return null;
   }
-
   if (!isOpen) {
     if (hideTrigger) {
       return null;
     }
-
     const buttonLabel =
       children ??
-      (isEnterpriseUser ? 'Add More Seats' : hasActiveSubscription ? 'Update Plan' : 'Update Plan');
+      (isEnterpriseUser ? t('common.plans.addMoreSeats') : t('common.plans.updatePlan'));
     const ButtonIcon = isEnterpriseUser ? UserPlus : Crown;
-
     return (
       <GradientButton
         variant={variant}
@@ -207,35 +139,78 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       </GradientButton>
     );
   }
-
-  const availablePlans = planOptions; // Always show all plans
-
+  const availablePlans: PlanOption[] = [
+    {
+      id: 'Free',
+      name: t('common.plans.free.name'),
+      tier: 'free',
+      price: t('common.plans.free.price'),
+      description: t('common.plans.free.description'),
+      features: [t('common.plans.free.features.desktopAccess')],
+      icon: <Star className="h-6 w-6" />,
+      gradient: 'from-gray-400 to-gray-500',
+    },
+    {
+      id: 'Pro',
+      name: t('common.plans.pro.name'),
+      tier: 'pro',
+      price: t('common.plans.pro.price'),
+      description: t('common.plans.pro.description'),
+      features: [
+        t('common.plans.pro.features.personalUse'),
+        t('common.plans.pro.features.anywhereAccess'),
+      ],
+      icon: <Crown className="h-6 w-6" />,
+      gradient: 'from-blue-400 to-indigo-500',
+      isPopular: true,
+    },
+    {
+      id: 'Business',
+      name: t('common.plans.business.name'),
+      tier: 'business',
+      price: t('common.plans.business.price'),
+      description: t('common.plans.business.description'),
+      features: [
+        t('common.plans.business.features.businessUse'),
+        t('common.plans.business.features.anywhereAccess'),
+      ],
+      icon: <Users className="h-6 w-6" />,
+      gradient: 'from-purple-400 to-pink-500',
+    },
+    {
+      id: 'Enterprise',
+      name: t('common.plans.enterprise.name'),
+      tier: 'enterprise',
+      price: t('common.plans.enterprise.price'),
+      description: t('common.plans.enterprise.description'),
+      features: [
+        t('common.plans.enterprise.features.resellRights'),
+        t('common.plans.enterprise.features.selfHosting'),
+        t('common.plans.enterprise.features.starterAgents'),
+        t('common.plans.enterprise.features.mdmPolicies'),
+      ],
+      icon: <Building className="h-6 w-6" />,
+      gradient: 'from-amber-400 to-orange-500',
+    },
+  ];
   const canUpgradeTo = (plan: PlanOption) => {
     if (!currentPlan) return true;
-
     const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
     const currentIndex = planHierarchy.indexOf(currentPlan);
     const targetIndex = planHierarchy.indexOf(plan.id);
-
     return targetIndex > currentIndex;
   };
-
   const canDowngradeTo = (plan: PlanOption) => {
     if (!currentPlan) return false;
-
     const planHierarchy = ['Free', 'Pro', 'Business', 'Enterprise'];
     const currentIndex = planHierarchy.indexOf(currentPlan);
     const targetIndex = planHierarchy.indexOf(plan.id);
-
     return targetIndex < currentIndex;
   };
-
   const isCurrentPlan = (plan: PlanOption) => {
     return currentPlan === plan.id;
   };
-
   const parsedSeatQuantity = Math.max(1, Number.parseInt(seatQuantityInput, 10) || 1);
-
   const adjustSeatQuantity = (delta: number) => {
     setSeatQuantityInput(prev => {
       const current = Number.parseInt(prev, 10);
@@ -243,13 +218,11 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       return String(next);
     });
   };
-
   const dialogTitle = isEnterpriseUser
-    ? 'Manage Enterprise Seats'
+    ? t('common.plans.dialog.manageEnterpriseSeats')
     : isAuthenticated
-      ? 'Update Your Plan'
-      : 'Sign In to Upgrade';
-
+      ? t('common.plans.dialog.updateYourPlan')
+      : t('common.plans.dialog.signInToUpgrade');
   const handleSeatTopUp = async () => {
     const quantity = parsedSeatQuantity;
     trackSubscriptionFunnel('checkout_initiated', {
@@ -257,17 +230,14 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
       checkout_mode: 'add_seats',
       seat_quantity: quantity,
     });
-
     try {
       setIsProcessingCheckout(true);
-      setCheckoutPlan('Enterprise Seats');
-
+      setCheckoutPlan(t('common.plans.enterprise.seatsLabel'));
       const response = await typedApi.post('/subscriptions/checkout', {
         plan: 'Enterprise',
         seatAction: 'addSeats',
         seatQuantity: quantity,
       });
-
       if (response.url) {
         trackSubscriptionFunnel('checkout_redirected', {
           target_plan: 'Enterprise',
@@ -280,26 +250,22 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         window.open(response.url, '_blank');
         return;
       }
-
       if (response.errorCode === 'INVALID_UPGRADE') {
         trackSubscriptionFunnel('checkout_rejected', {
           target_plan: 'Enterprise',
           checkout_mode: 'add_seats',
           reason: 'invalid_upgrade',
         });
-        alert(
-          'Seat upgrades are unavailable at the moment. Please contact support@aglit.ai for assistance.'
-        );
+        alert(t('common.plans.alerts.seatUpgradesUnavailable'));
         return;
       }
-
       trackSubscriptionFunnel('checkout_failed', {
         target_plan: 'Enterprise',
         checkout_mode: 'add_seats',
         reason: 'missing_checkout_url',
       });
       alert(
-        response.message || response.error || 'Failed to create checkout session. Please try again.'
+        response.message || response.error || t('common.plans.alerts.failedCreateCheckoutSession')
       );
     } catch (error: any) {
       const isAuthExpired =
@@ -307,7 +273,6 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         error?.error === 'NO_ACCESS_TOKEN' ||
         error?.requiresReauth ||
         (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
       if (isAuthExpired) {
         trackSubscriptionFunnel('checkout_reauth_required', {
           target_plan: 'Enterprise',
@@ -315,55 +280,49 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
         });
         try {
           await signIn();
-        } catch {
-          // Sign-in failed or cancelled
-        }
+        } catch {}
       } else {
         trackSubscriptionFunnel('checkout_failed', {
           target_plan: 'Enterprise',
           checkout_mode: 'add_seats',
           reason: 'request_error',
         });
-        alert(error?.message || 'Failed to add seats. Please try again.');
+        alert(error?.message || t('common.plans.alerts.failedToAddSeats'));
       }
     } finally {
       setIsProcessingCheckout(false);
       setCheckoutPlan(null);
     }
   };
-
   return (
     <Dialog isOpen={isOpen} onClose={closeDialog} title={dialogTitle} maxWidth="7xl">
       <div className="mb-4">
         <p className="text-sm text-blue-100/70">
           {isEnterpriseUser
-            ? 'Allocate additional enterprise seats for your organization.'
+            ? t('common.plans.dialog.allocateEnterpriseSeats')
             : isAuthenticated
-              ? 'Choose the plan that best fits your needs'
-              : 'Sign in to access premium plans and features'}
+              ? t('common.plans.dialog.chooseBestPlan')
+              : t('common.plans.dialog.signInForPremium')}
         </p>
       </div>
       {!isAuthenticated ? (
-        // Sign-in prompt
         <div className="text-center py-12">
           <div className="inline-flex p-4 rounded-full bg-gradient-to-r from-blue-400 to-indigo-500 text-white mb-6">
             <LogIn className="h-8 w-8" />
           </div>
-          <h3 className="text-xl font-bold text-blue-100 mb-4">Sign In Required</h3>
+          <h3 className="text-xl font-bold text-blue-100 mb-4">
+            {t('common.plans.dialog.signInRequiredTitle')}
+          </h3>
           <p className="text-blue-100/70 mb-8 max-w-md mx-auto">
-            To upgrade your plan and access premium features, please sign in to your account first.
+            {t('common.plans.dialog.signInRequiredDescription')}
           </p>
           <AuthProviderButtons
             isSigningIn={isSigningIn}
             onGoogleSignIn={() => {
-              void signIn().catch(() => {
-                // Surface errors through existing auth flow and logs.
-              });
+              void signIn().catch(() => {});
             }}
             onAppleSignIn={() => {
-              void signInWithApple().catch(() => {
-                // Surface errors through existing auth flow and logs.
-              });
+              void signInWithApple().catch(() => {});
             }}
             className="justify-center"
           />
@@ -377,14 +336,14 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                   <UserPlus className="h-6 w-6" />
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold text-amber-100">Add Enterprise Seats</h3>
+                  <h3 className="text-lg font-semibold text-amber-100">
+                    {t('common.plans.enterprise.addSeatsTitle')}
+                  </h3>
                   <p className="text-sm text-amber-100/80">
-                    Increase your organization&apos;s seat allocation. Billing is prorated and
-                    tracks the total seat quantity on your Enterprise subscription.
+                    {t('common.plans.enterprise.addSeatsDescription')}
                   </p>
                 </div>
               </div>
-
               <div className="flex flex-col gap-4 rounded-xl border border-amber-400/20 bg-amber-500/10 p-4 md:flex-row md:items-center md:justify-between">
                 <div className="flex items-center gap-3">
                   <button
@@ -417,15 +376,14 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                   </button>
                 </div>
                 <div className="text-sm text-amber-100/80">
-                  Signed in as{' '}
+                  {t('common.plans.dialog.signedInAs')}{' '}
                   <span className="font-semibold text-amber-50">
-                    {user?.email ?? 'enterprise user'}
+                    {user?.email ?? t('common.plans.dialog.enterpriseUserFallback')}
                   </span>
                 </div>
               </div>
             </div>
           </div>
-
           <div className="flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
             <GradientButton
               variant="secondary"
@@ -433,7 +391,7 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
               onClick={closeDialog}
               disabled={isProcessingCheckout}
             >
-              Cancel
+              {t('common.action.cancel')}
             </GradientButton>
             <GradientButton
               variant="primary"
@@ -444,19 +402,17 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
             >
               <UserPlus className="h-4 w-4" />
               {isProcessingCheckout
-                ? 'Opening Checkout...'
-                : `Add ${parsedSeatQuantity} ${parsedSeatQuantity === 1 ? 'Seat' : 'Seats'}`}
+                ? t('common.plans.dialog.openingCheckout')
+                : t('common.plans.enterprise.addSeatsCta', { count: parsedSeatQuantity })}
             </GradientButton>
           </div>
         </div>
       ) : (
-        // Plan Grid (only show when authenticated)
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {availablePlans.map(plan => {
             const canUpgrade = canUpgradeTo(plan);
             const canDowngrade = canDowngradeTo(plan);
             const isCurrent = isCurrentPlan(plan);
-
             return (
               <div
                 key={plan.id}
@@ -469,11 +425,10 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                   <div className="absolute -top-3 left-1/2 transform -translate-x-1/2">
                     <div className="bg-gradient-to-r from-purple-500 to-pink-500 text-white text-xs font-bold px-3 py-1 rounded-full flex items-center gap-1">
                       <Star className="h-3 w-3" />
-                      Most Popular
+                      {t('common.plans.mostPopular')}
                     </div>
                   </div>
                 )}
-
                 <div className="p-6 flex-1 flex flex-col">
                   {/* Plan Header */}
                   <div className="text-center mb-6">
@@ -486,7 +441,6 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                     <div className="text-3xl font-bold text-blue-100 mb-2">{plan.price}</div>
                     <p className="text-sm text-blue-100/70">{plan.description}</p>
                   </div>
-
                   {/* Features List */}
                   <ul className="space-y-3 mb-6 flex-1">
                     {plan.features.map((feature, index) => (
@@ -496,7 +450,6 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                       </li>
                     ))}
                   </ul>
-
                   {/* Action Button */}
                   {isCurrent ? (
                     plan.id === 'Free' ? (
@@ -504,33 +457,50 @@ export const UpgradePlanDialog = memo(function UpgradePlanDialog({
                         className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100 border-2 border-blue-400/30 rounded-lg font-medium cursor-not-allowed transition-colors flex items-center justify-center gap-2"
                         disabled
                       >
-                        Current Plan
+                        {t('common.plans.currentPlan')}
                       </button>
                     ) : (
                       <button
                         className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100 border-2 border-blue-400/30 rounded-lg font-medium hover:bg-slate-800/70 transition-colors flex items-center justify-center gap-2"
                         onClick={async () => {
                           try {
-                            // Get current subscription status and receipts
                             const [statusResponse, receiptsResponse] = await Promise.all([
                               typedApi.get('/subscriptions/status'),
                               typedApi
                                 .get('/subscriptions/receipts')
                                 .catch(() => ({ receipts: [] as never[] })),
                             ]);
-
-                            // Show subscription management information in an alert
-                            // This could be enhanced with a proper management modal in the future
                             const subscription = statusResponse.subscription;
                             const receipts = receiptsResponse.receipts || [];
-
-                            const message = `Current Subscription: ${subscription.plan}
-Status: ${subscription.isActive ? 'Active' : 'Inactive'}
-${subscription.planExpirationDate ? `Expires: ${new Date(subscription.planExpirationDate).toLocaleDateString()}` : ''}
-${receipts.length > 0 ? `\nRecent Receipts: ${receipts.length} available` : ''}
-
-To manage payment methods or cancel your subscription, please contact support@aglit.ai`;
-
+                            const lines = [
+                              t('common.plans.manageDetails.currentSubscription', {
+                                plan: subscription.plan,
+                              }),
+                              t('common.plans.manageDetails.statusLine', {
+                                status: subscription.isActive
+                                  ? t('common.status.active')
+                                  : t('common.status.inactive'),
+                              }),
+                            ];
+                            if (subscription.planExpirationDate) {
+                              lines.push(
+                                t('common.plans.manageDetails.expiresLine', {
+                                  date: new Date(
+                                    subscription.planExpirationDate
+                                  ).toLocaleDateString(),
+                                })
+                              );
+                            }
+                            if (receipts.length > 0) {
+                              lines.push(
+                                t('common.plans.manageDetails.recentReceiptsLine', {
+                                  count: receipts.length,
+                                })
+                              );
+                            }
+                            lines.push('');
+                            lines.push(t('common.plans.manageDetails.contactSupport'));
+                            const message = lines.join('\n');
                             trackSubscriptionFunnel('manage_subscription_opened', {
                               target_plan: plan.id,
                             });
@@ -540,14 +510,12 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             trackSubscriptionFunnel('manage_subscription_failed', {
                               target_plan: plan.id,
                             });
-                            alert(
-                              'Unable to load subscription information. Please try again or contact support@aglit.ai'
-                            );
+                            alert(t('common.plans.alerts.unableToLoadSubscriptionInfo'));
                           }
                         }}
                       >
                         <Settings className="h-4 w-4" />
-                        Manage
+                        {t('common.plans.manage')}
                       </button>
                     )
                   ) : canUpgrade && plan.id !== 'Free' ? (
@@ -564,12 +532,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                         try {
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
-
-                          // Always use checkout flow for both new subscriptions and upgrades
                           const response = await typedApi.post('/subscriptions/checkout', {
                             plan: plan.id,
                           });
-
                           if (response.url) {
                             trackSubscriptionFunnel('checkout_redirected', {
                               target_plan: plan.id,
@@ -579,9 +544,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
-                            // Open Stripe checkout in external browser
                             openExternalUrl(response.url);
-                            // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             trackSubscriptionFunnel('checkout_rejected', {
                               target_plan: plan.id,
@@ -590,7 +553,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               reason: 'invalid_upgrade',
                             });
                             alert(
-                              `You cannot upgrade to ${plan.name} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.`
+                              t('common.plans.alerts.cannotUpgradeToPlan', { plan: plan.name })
                             );
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
@@ -602,21 +565,17 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               direction: 'upgrade',
                               reason: 'missing_checkout_url',
                             });
-                            alert('Failed to create checkout session. Please try again.');
+                            alert(t('common.plans.alerts.failedCreateCheckoutSession'));
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
                           }
                         } catch (error: any) {
                           console.error('Failed to create checkout:', error);
-
-                          // Check if the error indicates expired authentication
-                          // Handle both structured error objects and Error messages from IPC
                           const isAuthExpired =
                             error?.error === 'ACCESS_TOKEN_EXPIRED' ||
                             error?.error === 'NO_ACCESS_TOKEN' ||
                             error?.requiresReauth ||
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
                           if (isAuthExpired) {
                             trackSubscriptionFunnel('checkout_reauth_required', {
                               target_plan: plan.id,
@@ -625,18 +584,15 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             });
                             try {
                               await signIn();
-                            } catch {
-                              // Sign-in failed or cancelled
-                            }
+                            } catch {}
                           } else {
-                            // Handle other errors
                             trackSubscriptionFunnel('checkout_failed', {
                               target_plan: plan.id,
                               checkout_mode: 'plan_change',
                               direction: 'upgrade',
                               reason: 'request_error',
                             });
-                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                            alert(error?.message || t('common.plans.alerts.failedCreateCheckout'));
                           }
                           setIsProcessingCheckout(false);
                           setCheckoutPlan(null);
@@ -644,7 +600,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                       }}
                     >
                       <Crown className="h-4 w-4" />
-                      Upgrade
+                      {t('common.plans.upgrade')}
                     </GradientButton>
                   ) : canDowngrade ? (
                     <GradientButton
@@ -660,12 +616,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                         try {
                           setIsProcessingCheckout(true);
                           setCheckoutPlan(plan.name);
-
-                          // Use checkout flow for downgrades too
                           const response = await typedApi.post('/subscriptions/checkout', {
                             plan: plan.id,
                           });
-
                           if (response.url) {
                             trackSubscriptionFunnel('checkout_redirected', {
                               target_plan: plan.id,
@@ -675,9 +628,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             if (response.seatWarning) {
                               alert(response.seatWarning);
                             }
-                            // Open Stripe checkout in external browser
                             openExternalUrl(response.url);
-                            // Don't close dialog - keep it open while user completes checkout
                           } else if (response.errorCode === 'INVALID_UPGRADE') {
                             trackSubscriptionFunnel('checkout_rejected', {
                               target_plan: plan.id,
@@ -686,7 +637,9 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               reason: 'invalid_upgrade',
                             });
                             alert(
-                              `You cannot downgrade to ${plan.name} at this time. Please contact support@aglit.ai for assistance with plan changes.`
+                              t('common.plans.alerts.cannotDowngradeToPlan', {
+                                plan: plan.name,
+                              })
                             );
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
@@ -698,20 +651,17 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               direction: 'downgrade',
                               reason: 'missing_checkout_url',
                             });
-                            alert('Failed to create checkout session. Please try again.');
+                            alert(t('common.plans.alerts.failedCreateCheckoutSession'));
                             setIsProcessingCheckout(false);
                             setCheckoutPlan(null);
                           }
                         } catch (error: any) {
                           console.error('Failed to create checkout:', error);
-
-                          // Check if the error indicates expired authentication
                           const isAuthExpired =
                             error?.error === 'ACCESS_TOKEN_EXPIRED' ||
                             error?.error === 'NO_ACCESS_TOKEN' ||
                             error?.requiresReauth ||
                             (error?.message && error.message.includes('ACCESS_TOKEN_EXPIRED'));
-
                           if (isAuthExpired) {
                             trackSubscriptionFunnel('checkout_reauth_required', {
                               target_plan: plan.id,
@@ -720,9 +670,7 @@ To manage payment methods or cancel your subscription, please contact support@ag
                             });
                             try {
                               await signIn();
-                            } catch {
-                              // Sign-in failed or cancelled
-                            }
+                            } catch {}
                           } else {
                             trackSubscriptionFunnel('checkout_failed', {
                               target_plan: plan.id,
@@ -730,21 +678,23 @@ To manage payment methods or cancel your subscription, please contact support@ag
                               direction: 'downgrade',
                               reason: 'request_error',
                             });
-                            alert(error?.message || 'Failed to create checkout. Please try again.');
+                            alert(error?.message || t('common.plans.alerts.failedCreateCheckout'));
                           }
                           setIsProcessingCheckout(false);
                           setCheckoutPlan(null);
                         }
                       }}
                     >
-                      Downgrade
+                      {t('common.plans.downgrade')}
                     </GradientButton>
                   ) : (
                     <button
                       className="w-full mt-auto px-6 py-3 bg-slate-800/50 text-blue-100/50 border-2 border-blue-400/20 rounded-lg font-medium cursor-not-allowed flex items-center justify-center gap-2"
                       disabled
                     >
-                      {plan.id === 'Free' ? 'Free Trial' : 'Not Available'}
+                      {plan.id === 'Free'
+                        ? t('common.plans.free.name')
+                        : t('common.plans.dialog.notAvailable')}
                     </button>
                   )}
                 </div>
@@ -753,7 +703,6 @@ To manage payment methods or cancel your subscription, please contact support@ag
           })}
         </div>
       )}
-
       {/* Checkout Processing Overlay */}
       {isProcessingCheckout && checkoutPlan && (
         <div className="mt-6 p-6 bg-blue-500/10 border-2 border-blue-400/30 rounded-xl">
@@ -763,31 +712,29 @@ To manage payment methods or cancel your subscription, please contact support@ag
             </div>
             <div className="flex-1">
               <h3 className="text-lg font-bold text-blue-100 mb-1">
-                Processing {checkoutPlan} Upgrade
+                {t('common.plans.dialog.processingUpgrade', { plan: checkoutPlan })}
               </h3>
               <p className="text-sm text-blue-100/70">
-                Please complete the checkout in the new window. This dialog will remain open until
-                you finish or close it.
+                {t('common.plans.dialog.completeCheckoutInWindow')}
               </p>
             </div>
           </div>
         </div>
       )}
-
       {/* Footer */}
       <div className="mt-6 pt-4 border-t border-blue-400/20">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="text-xs text-blue-100/60">Questions? Contact support@aglit.ai</div>
+          <div className="text-xs text-blue-100/60">
+            {t('common.plans.dialog.questionsContact')}
+          </div>
           <button
             onClick={closeDialog}
             className="text-sm text-blue-100/70 hover:text-blue-100 transition-colors"
           >
-            Cancel
+            {t('common.action.cancel')}
           </button>
         </div>
       </div>
     </Dialog>
   );
 });
-
-// Export just the upgrade button without dialog for use in other components

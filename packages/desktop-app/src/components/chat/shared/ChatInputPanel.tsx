@@ -1,15 +1,3 @@
-/**
- * ChatInputPanel Component
- *
- * Unified chat input panel with voice, attachments, suggestions, and todo management.
- *
- * This component uses sessionId-based store reads for:
- * - Voice state (recordingState, audioLevel) from voiceSessionStore
- * - Attachment summary from attachmentStore
- * - Streaming state from sessionStreamingStore
- *
- * Essential callbacks that require parent context are still passed as props.
- */
 import { useTypedTranslation } from '@/i18n';
 
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -31,7 +19,6 @@ import { TodoListDialog, type TodoListDialogProps } from './TodoListDialog';
 import { formatFileSize } from './chatInputAttachmentUtils';
 
 export type { AttachmentProps } from './ChatAttachmentControls';
-
 export type RecordingState =
   | 'idle'
   | 'starting'
@@ -39,114 +26,56 @@ export type RecordingState =
   | 'recording'
   | 'processing'
   | 'error';
-
-/** Todo/queue related props */
 export interface TodoProps {
-  /** Callback when queue button is clicked */
   onQueueClick?: () => void | Promise<void>;
-  /** Callback when user clicks the + button to enqueue current message */
   onEnqueueClick?: () => void | Promise<void>;
-  /** Callback when user clicks send during active session to queue pending message */
   onQueuePendingMessage?: () => void | Promise<void>;
-  /** Whether queueing is disabled */
   queueDisabled?: boolean;
-  /** Whether a queueing operation is in progress */
   queueing?: boolean;
-  /** Queued todo items */
   queuedMessages?: SessionTodoItem[];
-  /** Number of pending items in the queue */
   queuedPendingCount?: number;
-  /** External trigger to force open the todo dialog (increment to trigger) */
   queueDialogSignal?: number;
-  /** Props for the TodoListDialog (proof, execution, stream viewing) */
   dialogProps?: Omit<TodoListDialogProps, 'isOpen' | 'onClose' | 'todos'>;
 }
-
-/** Suggestion chip props */
 export interface SuggestionProps {
-  /** Suggested follow-up messages */
   suggestedFollowUps?: string[];
-  /** Callback when a suggestion is clicked */
   onSuggestionClick?: (value: string) => void;
 }
-
 export interface QuotaNoticeProps {
   label: string;
   onClick: () => void;
 }
-
-/** Provider selection props (optional) */
 export interface ProviderSelectorProps {
-  /** Available provider options */
   providerOptions: ProviderSelectorOption[];
-  /** Currently selected provider */
   currentProvider?: Provider;
-  /** Callback when provider is changed */
   onProviderChange?: (provider: Provider) => void;
 }
-
-// ============================================================================
-// Main Component
-// ============================================================================
-
 export interface ChatInputPanelProps {
-  // Session identification - primary props for store lookups
-  /** Session ID for store lookups (voice state, attachments, streaming) */
   sessionId: string;
-
-  // Core message props (kept flat for simplicity)
-  /** Whether to show the data sharing warning */
   showUnsafeWarning: boolean;
-  /** Current message text */
   followUpMessage: string;
-  /** Input placeholder text */
   placeholder: string;
-  /** Callback when message text changes */
   onMessageChange: (value: string) => void;
-  /** Callback to abort the current request */
   onAbort?: () => void;
-  /** Callback when send button is clicked */
   onSendClick: () => void;
-  /** Whether the send button is disabled */
   followUpDisabled: boolean;
-  /** Override visibility for the pending-message (+) button */
   showEnqueueButtonOverride?: boolean;
-  /** Helper text shown below the input */
   followUpHelperText?: string;
-  /** Layout mode */
   layout?: 'default' | 'inline';
-  /** Behavior for mic click when not in voice mode */
   voiceInputMode?: 'dictation' | 'voice';
-  /** Optional explicit voice-mode UI state from parent (used when session IDs are transitioning) */
   voiceModeActiveOverride?: boolean;
-  /**
-   * Override for isSending/isStreaming state. When provided, uses this instead of
-   * reading from sessionStreamingStore. Useful for local loading states (hydration).
-   */
   isLoadingOverride?: boolean;
-  // Grouped props
-  /** Attachment props (optional, defaults to built-in attachment controller) */
   attachment?: AttachmentProps;
-  /** When false, hides the app capture option from the attachment menu. */
   allowAppCapture?: boolean;
-  /** When false, hides the camera capture option from the attachment menu. */
   allowCameraCapture?: boolean;
-  /** When false, hides the audio capture option from the attachment menu. */
   allowAudioCapture?: boolean;
-  /** When false, hides the video capture option from the attachment menu. */
   allowVideoCapture?: boolean;
-  /** When false, hides the sketch option from the attachment menu. */
   allowSketchCapture?: boolean;
-  /** Todo/queue props (optional) */
   todo?: TodoProps;
-  /** Suggestion props (optional) */
   suggestions?: SuggestionProps;
-  /** Provider quota notice (optional) */
   quotaNotice?: QuotaNoticeProps;
-  /** Provider selector props (optional) */
   provider?: ProviderSelectorProps;
 }
-
 export const ChatInputPanel = memo(function ChatInputPanel({
   sessionId,
   showUnsafeWarning,
@@ -178,15 +107,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const requestVoiceStop = useVoiceSessionStore(state => state.requestVoiceStop);
   const requestDictationStart = useVoiceSessionStore(state => state.requestDictationStart);
   const requestDictationStop = useVoiceSessionStore(state => state.requestDictationStop);
-
-  // ============================================================================
-  // Store-based state reads
-  // ============================================================================
-
-  // Voice state from voiceSessionStore (keyed by sessionId)
   const voiceState = useVoiceSession(sessionId);
   const recordingState = useMemo((): RecordingState => {
-    // Map voice store recording state to component RecordingState type
     const storeState = voiceState.recordingState;
     if (storeState === 'recording') return 'recording';
     if (storeState === 'processing') return 'processing';
@@ -196,14 +118,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const isVoiceMode = voiceModeActiveOverride ?? voiceState.isVoiceMode;
   const isDictating = voiceState.isDictating;
   const isVoiceActive = isVoiceMode || (recordingState !== 'idle' && !isDictating);
-
-  // Session streaming state from sessionStreamingStore
   const activeSessionEntry = useSessionStreamingStore(state => state.activeSessions[sessionId]);
   const pendingAttachment = useAttachmentStore(state => state.attachments[sessionId] ?? null);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
-
   const isStreaming = useMemo(() => {
-    // Use override if provided (for local loading states like hydration)
     if (isLoadingOverride !== undefined) return isLoadingOverride;
     return Boolean(
       activeSessionEntry?.status === 'active' ||
@@ -216,20 +134,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     activeSessionEntry?.isStreaming,
     activeSessionEntry?.hasPendingApproval,
   ]);
-
-  // isSending is effectively the same as isStreaming for UI purposes
   const isSending = isStreaming;
-
-  // ============================================================================
-  // Component state
-  // ============================================================================
-
   const [queueDialogOpen, setQueueDialogOpen] = useState(false);
   const externalQueueSignalRef = useRef<number | null>(null);
   const lastInputLagTrackedAtRef = useRef<number>(0);
   const handleInputLatencySample = useCallback(
     ({ latencyMs, textLength }: { latencyMs: number; textLength: number }) => {
-      // Track rare high-latency typing samples to investigate input freezes.
       if (!Number.isFinite(latencyMs) || latencyMs < 120) {
         return;
       }
@@ -247,7 +157,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     },
     [isStreaming, sessionId]
   );
-
   const handleMicrophoneClick = useCallback(() => {
     console.log('[ChatInputPanel] microphone click', {
       sessionId,
@@ -256,7 +165,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       voiceInputMode,
       recordingState,
     });
-    // If in voice mode, stop voice mode
     if (isVoiceActive) {
       analyticsService.trackEvent('chat_mic_clicked', {
         session_id: sessionId,
@@ -265,7 +173,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       requestVoiceStop(sessionId);
       return;
     }
-    // If currently dictating in text mode, stop dictation
     if (isDictating) {
       analyticsService.trackEvent('chat_mic_clicked', {
         session_id: sessionId,
@@ -282,7 +189,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       requestVoiceStart(sessionId);
       return;
     }
-    // Start dictation in text mode (transcription appends to input field)
     analyticsService.trackEvent('chat_mic_clicked', {
       session_id: sessionId,
       action: 'start_dictation',
@@ -298,14 +204,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     requestDictationStop,
     sessionId,
   ]);
-
   const trimmedMessage = followUpMessage.trim();
   const hasSuggestedFollowUps = Boolean(suggestions?.suggestedFollowUps?.length);
   const canQueueCurrentMessage =
     !todo?.queueing && todo?.queueDisabled !== true && trimmedMessage.length > 0;
   const enqueuePendingMessage = todo?.onQueuePendingMessage ?? todo?.onEnqueueClick;
-
-  // Handle external queue dialog signal
   useEffect(() => {
     if (typeof todo?.queueDialogSignal !== 'number') return;
     if (externalQueueSignalRef.current === null) {
@@ -321,10 +224,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       setQueueDialogOpen(true);
     }
   }, [todo?.queueDialogSignal, sessionId]);
-
   const handleQueueButton = useCallback(() => {
-    // If there's a message, send/enqueue it (backend decides based on session state)
-    // Otherwise, open the todo dialog to view queued items
     if (canQueueCurrentMessage && todo?.onEnqueueClick) {
       analyticsService.trackEvent('chat_queue_button_clicked', {
         session_id: sessionId,
@@ -344,7 +244,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       setQueueDialogOpen(true);
     }
   }, [canQueueCurrentMessage, sessionId, todo, trimmedMessage.length]);
-
   const shouldShowEnqueueButton = Boolean(
     enqueuePendingMessage &&
     trimmedMessage.length > 0 &&
@@ -381,7 +280,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     todo?.queueing,
     trimmedMessage.length,
   ]);
-
   const handleKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (event.key === 'Enter' && !event.shiftKey) {
@@ -398,14 +296,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     },
     [followUpDisabled, followUpMessage, onSendClick, sessionId]
   );
-
   const handleCloseQueueDialog = useCallback(() => {
     analyticsService.trackEvent('chat_queue_dialog_closed', {
       session_id: sessionId,
     });
     setQueueDialogOpen(false);
   }, [sessionId]);
-
   const isInlineLayout = layout === 'inline';
   const textareaBaseClasses =
     'flex-1 bg-slate-700/40 border border-slate-500/50 rounded-xl text-sm text-slate-50 placeholder-slate-200/80 focus:outline-none focus:border-sky-400/70 focus:ring-2 focus:ring-sky-500/30 resize-none shadow-inner transition-colors pointer-events-auto';
@@ -420,12 +316,10 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasAttachment = Boolean(pendingAttachment);
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
   const actionIconSize = isInlineLayout ? 15 : 14;
-
   const attachedInput = useMemo(() => {
     if (!pendingAttachment) {
       return null;
     }
-
     const rawName =
       typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
         ? pendingAttachment.name.trim()
@@ -434,7 +328,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     const size = pendingAttachment.size;
     const sizeLabel =
       typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
-
     return {
       name,
       sizeLabel,
@@ -442,7 +335,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
     };
   }, [pendingAttachment]);
-
   const handleAttachmentRemove = useCallback(() => {
     analyticsService.trackEvent('chat_attachment_removed', {
       session_id: sessionId,
@@ -453,7 +345,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     }
     clearPendingAttachment(sessionId);
   }, [attachment, clearPendingAttachment, sessionId]);
-
   const sketchStreamId = useMemo(() => {
     if (!pendingAttachment) {
       return null;
@@ -469,7 +360,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       typeof pendingAttachment.windowId === 'string' ? pendingAttachment.windowId.trim() : '';
     return normalizedWindowId.length > 0 ? normalizedWindowId : null;
   }, [pendingAttachment]);
-
   const handleAttachmentChipClick = useCallback(() => {
     if (!sketchStreamId) {
       return;
@@ -489,7 +379,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       })
     );
   }, [sessionId, sketchStreamId]);
-
   const handleAttachmentChipKeyDown = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
       if (!sketchStreamId) {
@@ -502,10 +391,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
     },
     [handleAttachmentChipClick, sketchStreamId]
   );
-
   const renderSuggestionChips = () => {
     if (!hasSuggestedFollowUps || !suggestions?.onSuggestionClick) return null;
-
     return (
       <div className="flex flex-col gap-2">
         <div className="-mx-1 flex overflow-x-auto pb-1">
@@ -532,7 +419,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
       </div>
     );
   };
-
   return (
     <div className={`flex-shrink-0 ${isInlineLayout ? 'space-y-2 pb-2' : 'space-y-4'}`}>
       {/* Provider selector */}
@@ -551,7 +437,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           }}
         />
       )}
-
       <div className={isInlineLayout ? 'space-y-2' : 'space-y-2'}>
         {quotaNotice && (
           <button
@@ -611,7 +496,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </div>
           </div>
         ) : null}
-
         {showUnsafeWarning && (
           <div className="px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg">
             <p className="text-xs text-amber-200/90">
@@ -626,7 +510,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             </p>
           </div>
         )}
-
         {/* Messenger-style input bar */}
         <div className={`flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}>
           {/* Left buttons */}
@@ -653,7 +536,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
               />
             }
           />
-
           {/* Input */}
           <PastedContentInput
             value={followUpMessage}
@@ -663,7 +545,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             placeholder={placeholder}
             className={`${textareaBaseClasses} ${textareaSizeClasses}`}
           />
-
           {/* Right buttons */}
           <div className="flex items-center gap-1">
             {/* + button to enqueue message during active session */}
@@ -685,7 +566,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 <Plus size={actionIconSize} />
               </button>
             )}
-
             {/* Todo list button (always visible) */}
             {todo?.onQueueClick && (
               <button
@@ -712,7 +592,6 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                 ) : null}
               </button>
             )}
-
             {/* Stop button or Send button */}
             {onAbort ? (
               <button
@@ -754,10 +633,8 @@ export const ChatInputPanel = memo(function ChatInputPanel({
             )}
           </div>
         </div>
-
         {followUpHelperText ? <p className="text-xs text-slate-400">{followUpHelperText}</p> : null}
       </div>
-
       {/* Todo List Dialog */}
       {todo && (
         <TodoListDialog

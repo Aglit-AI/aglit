@@ -9,6 +9,11 @@ import { FileStorageManager } from '../core/file-storage-manager';
 
 @singleton()
 export class LiveStreamEventStore {
+  private static readonly MAX_CACHED_EVENTS_PER_SESSION = 500;
+  private static readonly MAX_EVENT_SERIALIZED_BYTES = 64 * 1024;
+  private static readonly MAX_STRING_CHARS = 8_192;
+  private static readonly MAX_HEAVY_STRING_CHARS = 1_536;
+
   private readonly eventCache = new Map<string, LiveStream[]>();
   private readonly writeQueues = new Map<string, Promise<void>>();
 
@@ -17,34 +22,18 @@ export class LiveStreamEventStore {
   async appendEvent(agentId: string, sessionId: string, event: LiveStream): Promise<void> {
     const key = this.cacheKey(agentId, sessionId);
 
-    const eventType = event.type ?? event.appId ?? '';
-    const shouldTrimFrame =
-      typeof event?.frame === 'string' && event.frame.length > 0 && /_frame$/.test(eventType);
-    // Drop heavy snapshot payloads and inline preview paths from events; state.json tracks current state.
-    const { metadata, ...rest } = event as LiveStream & { metadata?: Record<string, unknown> };
-    const sanitizedMetadata =
-      metadata && typeof metadata === 'object'
-        ? (() => {
-            const { snapshot, ...metaRest } = metadata;
-            return metaRest;
-          })()
-        : metadata;
-
-    const eventToPersist: LiveStream = shouldTrimFrame
-      ? ({ ...rest, metadata: sanitizedMetadata, frame: undefined } as LiveStream)
-      : ({ ...rest, metadata: sanitizedMetadata } as LiveStream);
+    const eventToPersist = this.prepareEventForPersistence(event);
 
     const events = this.eventCache.get(key) ?? [];
     events.push(eventToPersist);
+    if (events.length > LiveStreamEventStore.MAX_CACHED_EVENTS_PER_SESSION) {
+      events.splice(0, events.length - LiveStreamEventStore.MAX_CACHED_EVENTS_PER_SESSION);
+    }
     this.eventCache.set(key, events);
 
-    if (shouldTrimFrame) {
-      // Skip persisting raw frame payloads to avoid large disk writes; metadata is kept in state.json
-      return;
-    }
-
     const logPath = this.getEventLogPath(agentId, sessionId);
-    await this.enqueueWrite(logPath, JSON.stringify(eventToPersist) + '\n');
+    const serialized = this.serializeEventWithinBudget(eventToPersist);
+    await this.enqueueWrite(logPath, `${serialized}\n`);
   }
 
   loadEvents(agentId: string, sessionId: string): LiveStream[] {
@@ -71,8 +60,11 @@ export class LiveStreamEventStore {
           }
         })
         .filter((entry): entry is LiveStream => entry !== null);
-      this.eventCache.set(key, parsed);
-      return [...parsed];
+      const sanitized = this.limitEventList(
+        parsed.map(entry => this.prepareEventForPersistence(entry))
+      );
+      this.eventCache.set(key, sanitized);
+      return [...sanitized];
     } catch (error) {
       console.warn(
         `⚠️ [LiveStreamEventStore] Failed to load events for ${agentId}/${sessionId}:`,
@@ -209,5 +201,143 @@ export class LiveStreamEventStore {
         this.writeQueues.delete(filePath);
       }
     }
+  }
+
+  private limitEventList(events: LiveStream[]): LiveStream[] {
+    if (events.length <= LiveStreamEventStore.MAX_CACHED_EVENTS_PER_SESSION) {
+      return events;
+    }
+    return events.slice(-LiveStreamEventStore.MAX_CACHED_EVENTS_PER_SESSION);
+  }
+
+  private prepareEventForPersistence(event: LiveStream): LiveStream {
+    const sanitizeValue = (value: unknown, key?: string): unknown => {
+      if (typeof value === 'string') {
+        if (key === 'appIcon' && value.startsWith('data:image/')) {
+          return null;
+        }
+        const maxChars =
+          key === 'frame' ||
+          key === 'before' ||
+          key === 'after' ||
+          key === 'diff' ||
+          key === 'snapshotText' ||
+          key === 'beforeSnapshot' ||
+          key === 'diffText'
+            ? LiveStreamEventStore.MAX_HEAVY_STRING_CHARS
+            : LiveStreamEventStore.MAX_STRING_CHARS;
+        if (value.length <= maxChars) {
+          return value;
+        }
+        const truncatedChars = value.length - maxChars;
+        return `${value.slice(0, maxChars)}\n\n[Truncated ${truncatedChars.toLocaleString()} characters for live stream]`;
+      }
+
+      if (Array.isArray(value)) {
+        const maxEntries =
+          key === 'frames'
+            ? 4
+            : key === 'annotations'
+              ? 20
+              : LiveStreamEventStore.MAX_CACHED_EVENTS_PER_SESSION;
+        const sliced = value.length > maxEntries ? value.slice(value.length - maxEntries) : value;
+        return sliced.map(item => sanitizeValue(item));
+      }
+
+      if (value && typeof value === 'object') {
+        const record = value as Record<string, unknown>;
+        const out: Record<string, unknown> = {};
+        for (const [childKey, childValue] of Object.entries(record)) {
+          if (childKey === 'snapshot') {
+            continue;
+          }
+          if (childKey === 'frame') {
+            // Deprecated raw frame payload can be very large.
+            continue;
+          }
+          out[childKey] = sanitizeValue(childValue, childKey);
+        }
+        return out;
+      }
+
+      return value;
+    };
+
+    const sanitized = sanitizeValue(event) as LiveStream;
+    return sanitized;
+  }
+
+  private serializeEventWithinBudget(event: LiveStream): string {
+    const serialized = JSON.stringify(event);
+    if (Buffer.byteLength(serialized, 'utf8') <= LiveStreamEventStore.MAX_EVENT_SERIALIZED_BYTES) {
+      return serialized;
+    }
+
+    const withoutFrames: LiveStream = {
+      ...event,
+      frame: undefined,
+      appIcon: null,
+      frames: event.frames?.length
+        ? event.frames.map(frame => {
+            if (frame.type !== 'file') {
+              return frame;
+            }
+            return {
+              ...frame,
+              before: null,
+              diff: null,
+              after:
+                typeof frame.after === 'string'
+                  ? frame.after.slice(0, LiveStreamEventStore.MAX_HEAVY_STRING_CHARS)
+                  : frame.after,
+              metadata: frame.metadata
+                ? {
+                    filePath:
+                      typeof frame.metadata.filePath === 'string'
+                        ? frame.metadata.filePath
+                        : undefined,
+                    sessionReadPath:
+                      typeof frame.metadata.sessionReadPath === 'string'
+                        ? frame.metadata.sessionReadPath
+                        : undefined,
+                    sharedPath:
+                      typeof frame.metadata.sharedPath === 'string'
+                        ? frame.metadata.sharedPath
+                        : undefined,
+                    snapshotFormat:
+                      typeof frame.metadata.snapshotFormat === 'string'
+                        ? frame.metadata.snapshotFormat
+                        : undefined,
+                  }
+                : frame.metadata,
+            };
+          })
+        : event.frames,
+    };
+
+    const compactSerialized = JSON.stringify(withoutFrames);
+    if (
+      Buffer.byteLength(compactSerialized, 'utf8') <=
+      LiveStreamEventStore.MAX_EVENT_SERIALIZED_BYTES
+    ) {
+      return compactSerialized;
+    }
+
+    const minimal: LiveStream = {
+      streamId: event.streamId,
+      sessionId: event.sessionId,
+      agentId: event.agentId,
+      appId: event.appId,
+      appName: event.appName,
+      appIcon: null,
+      windowId: event.windowId,
+      windowName: event.windowName,
+      timestamp: event.timestamp,
+      createdAt: event.createdAt,
+      updatedAt: event.updatedAt,
+      status: event.status,
+      type: event.type,
+    };
+    return JSON.stringify(minimal);
   }
 }

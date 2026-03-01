@@ -28,6 +28,7 @@ export const en = {
         filter: 'Filter',
         sort: 'Sort',
         view: 'View',
+        open: 'Open',
         download: 'Download',
         upload: 'Upload',
         share: 'Share',
@@ -260,10 +261,11 @@ export const en = {
         pro: {
           name: 'Pro Plan',
           price: '$5/month',
-          description: 'For power users and professionals',
+          description: 'For individual creators and power users',
           features: {
+            personalUse: 'Agents and chats can be enabled for personal use',
             allFree: 'Everything in Free',
-            anywhereAccess: 'Anywhere Access (mobile + web)',
+            anywhereAccess: 'Anywhere access for agents and chats',
             unlimitedAgents: 'Unlimited agents & tools',
             prioritySupport: 'Priority support',
           },
@@ -271,8 +273,10 @@ export const en = {
         business: {
           name: 'Business Plan',
           price: '$20/month',
-          description: 'For teams and organizations',
+          description: 'Pet seat. For teams applying agents in their business',
           features: {
+            businessUse: 'Agents can be used for business purposes',
+            anywhereAccess: 'Anywhere access for agents and chats',
             allPro: 'Everything in Pro',
             teamSeats: 'Up to 5 team seats',
             teamManagement: 'Team management',
@@ -282,8 +286,19 @@ export const en = {
         enterprise: {
           name: 'Enterprise Plan',
           price: '$50/month',
-          description: 'For large organizations',
+          description:
+            'Per seat. Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
+          seatsLabel: 'Enterprise Seats',
+          addSeatsTitle: 'Add Enterprise Seats',
+          addSeatsDescription:
+            "Increase your organization's seat allocation. Billing is prorated and tracks the total seat quantity on your Enterprise subscription.",
+          addSeatsCta: 'Add {{count}} Seat',
+          addSeatsCta_other: 'Add {{count}} Seats',
           features: {
+            resellRights:
+              'Full rights to resell, license, or embed agents or chats into commercial offerings',
+            selfHosting: 'Self hosting and on premise management',
+            starterAgents: '3 starter agents created for you per year',
             allBusiness: 'Everything in Business',
             unlimitedSeats: 'Unlimited team seats',
             dedicatedSupport: 'Dedicated support',
@@ -291,6 +306,46 @@ export const en = {
             sso: 'SSO & advanced auth',
             mdmPolicies: 'Configurable MDM policies',
           },
+        },
+        dialog: {
+          manageEnterpriseSeats: 'Manage Enterprise Seats',
+          updateYourPlan: 'Update Your Plan',
+          signInToUpgrade: 'Sign In to Upgrade',
+          allocateEnterpriseSeats: 'Allocate additional enterprise seats for your organization.',
+          chooseBestPlan: 'Choose the plan that best fits your needs',
+          signInForPremium: 'Sign in to access premium plans and features',
+          signInRequiredTitle: 'Sign In Required',
+          signInRequiredDescription:
+            'To upgrade your plan and access premium features, please sign in to your account first.',
+          signedInAs: 'Signed in as',
+          enterpriseUserFallback: 'enterprise user',
+          openingCheckout: 'Opening Checkout...',
+          notAvailable: 'Not Available',
+          processingUpgrade: 'Processing {{plan}} Upgrade',
+          completeCheckoutInWindow:
+            'Please complete the checkout in the new window. This dialog will remain open until you finish or close it.',
+          questionsContact: 'Questions? Contact support@aglit.ai',
+        },
+        manageDetails: {
+          currentSubscription: 'Current Subscription: {{plan}}',
+          statusLine: 'Status: {{status}}',
+          expiresLine: 'Expires: {{date}}',
+          recentReceiptsLine: 'Recent Receipts: {{count}} available',
+          contactSupport:
+            'To manage payment methods or cancel your subscription, please contact support@aglit.ai',
+        },
+        alerts: {
+          seatUpgradesUnavailable:
+            'Seat upgrades are unavailable at the moment. Please contact support@aglit.ai for assistance.',
+          failedCreateCheckoutSession: 'Failed to create checkout session. Please try again.',
+          failedToAddSeats: 'Failed to add seats. Please try again.',
+          unableToLoadSubscriptionInfo:
+            'Unable to load subscription information. Please try again or contact support@aglit.ai',
+          cannotUpgradeToPlan:
+            'You cannot upgrade to {{plan}} because you already have this plan or a higher tier. Please refresh the page to see your current subscription status.',
+          cannotDowngradeToPlan:
+            'You cannot downgrade to {{plan}} at this time. Please contact support@aglit.ai for assistance with plan changes.',
+          failedCreateCheckout: 'Failed to create checkout. Please try again.',
         },
       },
       toolDetail: {
@@ -488,6 +543,15 @@ export const en = {
         title: 'Build Something New',
         subtitle: 'Spin up an agent, automation, or tool in seconds.',
       },
+      computerMetrics: {
+        title: 'Computer Metrics',
+        subtitle: 'Live total usage vs how much Aglit is consuming.',
+        cpuUtilization: 'CPU Utilization',
+        memory: 'Memory',
+        diskUsage: 'Disk Usage',
+        total: 'Total',
+        aglit: 'Aglit',
+      },
       agentsSection: {
         title: 'Your Agents',
         subtitle: 'Tap an agent to launch it on your computer.',
@@ -503,7 +567,22 @@ export const en = {
         enablePrompt:
           'Enable Anywhere Access to use Lucas and all your agents from mobile and web.',
         downloadApp: 'Download our iOS app',
+        downloadAndroidApp: 'Android app',
+        or: 'or',
         bestExperience: 'for the best mobile experience.',
+      },
+      tasks: {
+        title: 'Your Tasks',
+        untitledTask: 'Untitled Task',
+        launchTask: 'Launch {{name}}',
+        launching: 'Launching…',
+        launchedToast: 'Launched "{{name}}".',
+        launchFailedToast: 'Failed to launch "{{name}}".',
+      },
+      builderFallback: {
+        agent: 'Build an agent for me',
+        task: 'Create an automated task for me',
+        tool: 'Help me build a tool',
       },
       welcome: {
         title: 'Welcome to Aglit',
@@ -513,6 +592,7 @@ export const en = {
       launch: 'Launch',
       build: 'Build',
       keyboardShortcutTip: 'Open a chat from anywhere with',
+      wakeWordSummonHint: 'or say "{{phrase}}"',
     },
     settings: {
       title: 'Settings',
@@ -594,6 +674,179 @@ export const en = {
       modelSpiDocs: 'Custom Endpoint Docs',
       avatarDocs: 'Avatar Documentation',
     },
+    settingsDialog: {
+      tabs: {
+        accessibility: 'Accessibility',
+        system: 'System',
+        developer: 'Developer',
+      },
+      failedLoadBugReports: 'Failed to load bug reports.',
+      accountDeletionScheduled:
+        'Your account deletion has been scheduled. Your active subscription will remain until the current billing period ends.',
+      accountDeletionFailed: 'Failed to delete account.',
+      anywhereAccessUpdateFailed: 'Failed to update Anywhere Access settings.',
+      twoFactorUpdateFailed: 'Failed to update two-factor settings.',
+      authenticationFailed: 'Authentication failed.',
+      authenticationRequired: 'Authentication required: {{error}}',
+      submitApiExampleName: 'Desktop app crash',
+      submitApiExampleDescription: 'App crashed while opening settings.',
+      submitApiExampleStacktrace: 'Error: Unexpected token in JSON at position 0',
+      submitApiCopied: 'Submit API snippet copied.',
+      copyFailedUpdatePayload: 'Failed to copy API payload.',
+      openedGetApi: 'Opened Get API endpoint.',
+      failedOpenGetApi: 'Failed to open Get API endpoint.',
+      subscription: 'Subscription',
+      subscriptionPlan: 'Plan: {{plan}}',
+      signInToManage: 'Sign in to manage',
+      anywhereAccessDescription:
+        'Access your agents and chats from mobile and web when your desktop app is online.',
+      twoFactorTooltip: 'Two-factor authentication is required to enable Anywhere Access.',
+      twoFactorRequired: 'Two-factor required',
+      anywhereAccessToggleTooltip: 'Toggle Anywhere Access for this account.',
+      deleteAccountDescription:
+        'Permanently delete your account, remove published agents, and cancel your subscription at the end of the current billing period.',
+      openAs: 'Open as',
+      openAsDescription: 'Choose which mode opens when wake word summon triggers.',
+      voiceMode: 'Voice',
+      textMode: 'Text',
+      shareFrontmostAppContext: 'Share frontmost app context',
+      agentLearningTitle: 'Agent learning',
+      agentLearningDescription:
+        'Allow Aglit to generate learning proposals based on your workflows.',
+      enableLearningProposals: 'Enable learning proposals',
+      biometricAuthentication: 'Biometric authentication',
+      biometricRequireTouchId: 'Require Touch ID before sensitive settings actions.',
+      biometricVerifyIdentity: 'Verify identity for protected actions',
+      speakReasoningTitle: 'Speak reasoning',
+      speakReasoningDescription: 'Read reasoning details aloud during voice interactions.',
+      speakReasoningHint: 'Can increase verbosity during voice responses.',
+      voiceApprovalsTitle: 'Voice approvals',
+      voiceApprovalsDescription:
+        'Require explicit approval for sensitive voice-triggered tool actions.',
+      voiceApprovalsHint: 'Recommended for shared or high-risk environments.',
+      versionLabel: 'Version {{version}}',
+      appUpdates: 'App updates',
+      versionAvailable: 'Version {{version}} available',
+      upToDate: 'Up to date',
+      desktopAppRequired: 'Desktop app required',
+      guidedSetup: 'Guided setup',
+      guidedSetupDescription: 'Run setup to configure providers, access, and defaults.',
+      systemSetup: 'System setup',
+      clearSessionData: 'Clear session data',
+      clearSessionDataDescription: 'Delete all local session history and pending state.',
+      clearSessionDataConfirm: 'Clear all session data?',
+      sessionDataCleared: 'Session data cleared.',
+      clearAllSessions: 'Clear all sessions',
+      emergencyKillSwitch: 'Emergency kill switch',
+      emergencyKillSwitchDescription:
+        'Immediately stop active sessions and block new executions until manually reset.',
+      emergencyKillSwitchConfirm: 'Activate emergency kill switch now?',
+      emergencyKillSwitchRequestFailed: 'Emergency kill switch request failed.',
+      emergencyKillSwitchActivated: 'Emergency kill switch activated.',
+      emergencyKillSwitchFailed: 'Failed to activate emergency kill switch.',
+      activating: 'Activating...',
+      activateEmergencyKillSwitch: 'Activate emergency kill switch',
+      bugReports: 'Bug reports',
+      bugReportsDescription: 'Review incoming desktop bug reports.',
+      viewBugReports: 'View bug reports',
+      aglitPackages: 'Aglit packages',
+      aglitPackagesDescription: 'Import package resources for local tooling.',
+      importPackages: 'Import packages',
+      sttDebugging: 'STT debugging',
+      sttDebuggingDescription: 'Open the speech review window for debugging transcription.',
+      openReviewWindow: 'Open review window',
+      diarization: 'Diarization',
+      experimental: 'Experimental',
+      diarizationDescription: 'Attempt to separate speakers during transcription review sessions.',
+      hiddenChats: 'Hidden chats',
+      hiddenChatsDescription: 'Show or hide chats marked as hidden.',
+      showHiddenChats: 'Show hidden chats',
+      enterpriseExtensionSetup: 'Enterprise extension setup',
+      enterpriseExtensionSetupDescription:
+        'Show setup prompts for enterprise browser extension flows.',
+      viewEnterpriseExtensionSetup: 'View enterprise extension setup',
+      proactiveLearning: 'Proactive learning',
+      proactiveLearningDescription: 'Open proactive learning controls and diagnostics.',
+      openProactiveLearningWindow: 'Open proactive learning window',
+      noBugReportsFound: 'No bug reports found.',
+      copySubmitApi: 'Copy Submit API',
+      openGetApi: 'Open Get API',
+      authReasonUpdateChatModel: 'Update chat model settings',
+      authReasonUpdateVisionModel: 'Update vision model settings',
+      authReasonUpdateTts: 'Update text-to-speech settings',
+      authReasonUpdateStt: 'Update speech recognition settings',
+      sttModelWhisper: 'Whisper',
+      clipboardUnavailable: 'Clipboard unavailable',
+    },
+    mobileApp: {
+      biometric: {
+        unlockRequired: 'Unlock required',
+        subtitle: 'Use biometrics to unlock your account and continue.',
+        unlock: 'Unlock',
+      },
+      provider: {
+        notAuthenticated: 'Not authenticated',
+      },
+      account: {
+        computerMetrics: 'Computer metrics',
+        computerMetricsDescription: 'Live usage totals from your connected computer.',
+        total: 'Total',
+        aglit: 'Aglit',
+        shortcuts: 'Shortcuts',
+        noAgentsYet: 'No agents yet.',
+      },
+      errors: {
+        pleaseTryAgain: 'Please try again.',
+        pleaseTryAgainLater: 'Please try again later.',
+        unableLaunchTask: 'Unable to launch task',
+        unableRemoveComputer: 'Unable to remove computer',
+        signInAgainManageDevices: 'Sign in again to manage devices.',
+        failedRemoveComputer: 'Failed to remove computer.',
+      },
+      emergencyKill: {
+        activatedTitle: 'Emergency kill switch activated',
+        activatedMessage: 'All active sessions were stopped.',
+        failedTitle: 'Emergency kill switch failed',
+        failedMessage: 'We could not activate the emergency kill switch.',
+        confirmTitle: 'Activate emergency kill switch?',
+        confirmMessage: 'This will stop all active sessions immediately.',
+      },
+      hero: {
+        computer: 'computer',
+        workForYou: 'work for you.',
+        withLucas: 'With Lucas,',
+        anythingAnywhereAnytime: 'your computer can do anything, anytime, anywhere.',
+      },
+      tasks: {
+        title: 'Tasks',
+        subtitle: 'Run your saved automations instantly.',
+        accessibilityLabel: 'Task shortcuts',
+        untitledTask: 'Untitled task',
+        runNowHint: 'Run this task now.',
+        taskChat: 'Task Chat',
+        launchTask: 'Launch {{name}}',
+      },
+      agents: {
+        chatHint: 'Open chat mode for this agent.',
+        speakHint: 'Open voice mode for this agent.',
+        pagination: 'Page {{page}} of {{total}}',
+        goToPage: 'Go to page {{page}}',
+        openChatFor: 'Open chat for {{name}}',
+        openSpeakFor: 'Open speak for {{name}}',
+      },
+      computer: {
+        selected: 'Selected: {{name}}',
+        tapToSwitch: 'Tap to switch',
+      },
+      accessibility: {
+        openChats: 'Open chats',
+        builderShortcuts: 'Builder shortcuts',
+        publishedAgentsCarousel: 'Published agents carousel',
+      },
+      preview: {
+        assistant: 'Assistant',
+      },
+    },
     voice: {
       fillers: [
         'One moment...',
@@ -661,6 +914,7 @@ export const en = {
         stepKeepRunning: 'Keep the desktop app running while using mobile',
         reconnect: 'Reconnect',
         sixDigitCode: '6-DIGIT CODE',
+        codePlaceholder: '000000',
         deviceName: 'DEVICE NAME',
         deviceNamePlaceholder: 'Friendly name for this device',
         deviceNameHint: 'This name appears in the desktop app when approving remote devices.',
@@ -684,6 +938,13 @@ export const en = {
       provider: 'Provider',
       noAgents: 'No agents yet',
       createFirst: 'Create your first agent to get started.',
+      searchPlaceholder: 'Search agents...',
+      noResultsTitle: 'No agents match your search',
+      noResultsDescription: 'Try adjusting your search or filters',
+      selectAgent: 'Select an agent',
+      chooseFromList: 'Choose an agent from the list',
+      agentNotFound: 'Agent not found',
+      selectedAgentLoadError: 'The selected agent could not be loaded',
       lastUsed: 'Last used',
       createdAt: 'Created',
       modifiedAt: 'Modified',
@@ -729,6 +990,10 @@ export const en = {
         success: 'Cloned "{{name}}" successfully',
         failed: 'Failed to clone agent',
         parseFailed: 'Agent cloned but response could not be parsed.',
+        modalTitle: 'Clone Agent',
+        modalDescription:
+          'Create a copy of "{{name}}" with all its configurations, tools, and settings.',
+        modalAction: 'Clone Agent',
       },
       save: {
         success: 'Agent saved successfully',
@@ -2530,6 +2795,26 @@ export const en = {
       search: 'Search',
     },
     webApp: {
+      brandName: 'Aglit AI',
+      store: {
+        seo: {
+          siteName: 'Aglit AI Agent Store',
+          title: 'Aglit AI Agent Store | Download Secure AI Agents',
+          description:
+            'Browse and download secure AI agents from the Aglit AI Agent Store for productivity, operations, and developer workflows.',
+          keywords:
+            'AI agent store, secure AI agents, download AI agents, automation agents, computer agent marketplace',
+          agentDetailsTitle: 'Agent Details | Aglit AI Agent Store',
+          agentDetailsDescription:
+            'Review agent capabilities, security notes, and install instructions from the Aglit AI Agent Store.',
+          ogImageAlt: 'Aglit AI Agent Store',
+        },
+        landing: {
+          title: 'Aglit AI Agent Store',
+          subtitle: 'Browse and download AI agents to automate your workflows.',
+          learnMore: 'Learn more about Aglit AI',
+        },
+      },
       yourChats: 'Your Chats',
       loginToContinue: 'Login to continue',
       downloadForMac: 'Download for Mac',
@@ -2538,6 +2823,408 @@ export const en = {
       openNavigation: 'Open navigation',
       openNavigationMenu: 'Open navigation menu',
       closeMenu: 'Close menu',
+      marketing: {
+        nav: {
+          windows: 'Windows',
+          mac: 'Mac',
+        },
+        hero: {
+          titlePrefix: 'Let your computer',
+          titleHighlight: 'work for you.',
+          tagline: 'With Lucas, your computer can do anything, anytime, anywhere.',
+          downloadMac: 'Download for Mac',
+          downloadWindows: 'Download for Windows',
+        },
+        legal: {
+          prefix: 'By downloading, you agree to our',
+          terms: 'Terms of Service',
+          privacy: 'Privacy Policy',
+          suffix: 'and consent to analytics tracking.',
+        },
+        heroBenefits: {
+          explicitApprovals: 'Explicit approvals before sensitive actions.',
+          scopedAccess: 'Scoped browser, app, and shell access.',
+          dataControl: 'Your accounts and data stay under your control.',
+        },
+        heroProofPoints: {
+          freeForPersonalUse: 'Free for personal use',
+          noCreditCardRequired: 'No credit card required',
+          localFirstControl: 'Local-first control',
+        },
+        showcase: {
+          controlTerminal: {
+            title: 'Implement features and control your terminal',
+            shortTitle: 'Terminal',
+            imageAlt: 'Aglit AI terminal usage',
+          },
+          controlBrowser: {
+            title: 'Control your browser',
+            shortTitle: 'Browser',
+            imageAlt: 'Aglit AI browser usage',
+          },
+          controlApps: {
+            title: 'Control your apps',
+            shortTitle: 'Apps',
+            imageAlt: 'Aglit AI app usage',
+          },
+          secureApprovals: {
+            title: 'Secure Approvals for sensitive actions',
+            shortTitle: 'Approvals',
+            imageAlt: 'Aglit AI approval workflow',
+          },
+          voiceMode: {
+            title: 'Voice mode',
+            shortTitle: 'Voice',
+            imageAlt: 'Aglit AI voice mode interface',
+          },
+          scheduledTasks: {
+            title: 'Scheduled tasks and webhooks',
+            shortTitle: 'Tasks',
+            imageAlt: 'Aglit AI scheduled tasks and webhooks',
+          },
+          smartWakeWord: {
+            title: 'Smart wake word summon',
+            shortTitle: 'Wake Word',
+            text: 'Just say "hey Lucas..."',
+          },
+          anywhereAccessPhone: {
+            title: 'Anywhere access from your phone',
+            shortTitle: 'Mobile',
+            imageAlt: 'Aglit AI mobile app interface',
+          },
+          memoryLearning: {
+            title: 'Memory, learning, and custom agent creation',
+            shortTitle: 'Memory',
+            imageAlt: 'Aglit AI dashboard with custom agents',
+          },
+          integrateTools: {
+            title: 'Integrate with any of your existing tools and actions',
+            shortTitle: 'Tools',
+            imageAlt: 'Aglit browser extension setup',
+          },
+        },
+        features: {
+          title: 'Full control. Full trust.',
+          subtitle: 'Lucas does the work — you stay in command.',
+        },
+        securityResources: {
+          title: 'Explore Security Resources',
+          description:
+            'Follow structured topic clusters to evaluate secure computer agents, browser and terminal guardrails, and governance best practices.',
+          cards: {
+            overview: {
+              title: 'Security Overview',
+              description: 'Approval-first controls and scoped permissions.',
+            },
+            secureAgent: {
+              title: 'Secure Computer Agent',
+              description: 'Foundation guides and evaluation checklists.',
+            },
+            browserTerminal: {
+              title: 'Browser and Terminal Security',
+              description: 'Production guardrails for high-impact automation.',
+            },
+            enterpriseGovernance: {
+              title: 'Enterprise Governance',
+              description: 'Ownership, policy tiers, and auditable change controls.',
+            },
+          },
+        },
+      },
+      legal: {
+        terms: {
+          backToAglit: 'Back to Aglit',
+          lastUpdated: 'Last Updated: {{date}}',
+          title: 'Terms of Service',
+          subtitle:
+            'By using Aglit AI you agree to these terms, which are designed to set expectations and protect the safety of your systems when working with powerful AI agents.',
+          sections: {
+            acceptance: {
+              title: '1. Acceptance of Terms',
+              body: 'By downloading, installing, or using Aglit AI you agree to be bound by these Terms of Service. If you do not agree, you must not use the software.',
+            },
+            criticalWarnings: {
+              title: 'Critical Warnings',
+              intro:
+                'AI agents can automate powerful actions on your behalf. By using Aglit AI you acknowledge:',
+              items: {
+                unintendedConsequences:
+                  'Agents may cause unintended consequences, including data loss or system misconfiguration.',
+                modelProviderUsage:
+                  "Agent executions run against your configured model provider and will consume that provider's LLM credits or usage quotas.",
+                systemAccess:
+                  'Agents may read files, execute commands, access credentials, and modify your environment.',
+                unpredictableOutputs: 'AI outputs can be unpredictable or incorrect.',
+                assumeRisk:
+                  'You assume all risks associated with granting agents access to your systems.',
+                noGuarantee:
+                  'We do not guarantee the accuracy, reliability, or success of agent actions.',
+              },
+            },
+            disclaimer: {
+              title: '2. Disclaimer of Warranties',
+              body: 'Aglit AI is provided as-is without warranties of any kind, including implied warranties of merchantability, fitness for a particular purpose, or non-infringement. We do not warrant that the software will be error-free or uninterrupted.',
+            },
+            limitation: {
+              title: '3. Limitation of Liability',
+              body: 'To the full extent permitted by law, Aglit AI Inc. is not liable for any direct, indirect, incidental, special, consequential, or exemplary damages arising from the use of the software. Our total liability is limited to fees paid in the preceding 12 months.',
+            },
+            responsibilities: {
+              title: '4. User Responsibilities',
+              intro: 'You agree to:',
+              items: {
+                backups: 'Maintain recent backups of important data.',
+                monitorActions:
+                  'Review and monitor agent actions, especially those that affect your systems.',
+                providerCredits:
+                  'Monitor usage with your LLM provider and ensure sufficient credits for agent activity.',
+                safeguardSecrets: 'Safeguard credentials, API keys, and sensitive information.',
+                complyLaws: 'Use the software responsibly and in compliance with applicable laws.',
+              },
+            },
+            indemnification: {
+              title: '5. Indemnification',
+              body: 'You agree to indemnify and hold harmless Aglit AI Inc., its officers, employees, and partners from any claims, losses, or damages arising out of your use of the software or the actions of agents you configure.',
+            },
+            termination: {
+              title: '6. Termination',
+              body: 'We may suspend or terminate access to Aglit AI at any time if you violate these terms or misuse the platform.',
+            },
+            changes: {
+              title: '7. Changes to Terms',
+              body: 'We may update these terms periodically. Continued use after changes take effect constitutes acceptance of the revised terms.',
+            },
+            dataUsage: {
+              title: '8. Data Usage and Service Improvement',
+              intro: 'To improve our services and enhance agent capabilities, we may:',
+              items: {
+                anonymizedData:
+                  'Send anonymized or aggregated usage data to third-party LLM providers to optimize response quality and reduce latency.',
+                patterns:
+                  'Use interaction patterns and agent performance metrics to train and improve our agent systems.',
+                conversationProcessing:
+                  'Process conversation data to enhance model fine-tuning, prompt optimization, and overall system performance.',
+              },
+              optOut:
+                'You may opt out of certain data collection for training purposes in your account settings. Note that opting out may limit some personalization features.',
+            },
+            governingLaw: {
+              title: '9. Governing Law',
+              body: 'These terms are governed by the laws of the State of California, USA, without regard to conflict-of-law principles.',
+            },
+            contact: {
+              title: '10. Contact',
+              prefix: 'Questions about these terms? Reach us at',
+              suffix: '.',
+            },
+          },
+        },
+        privacy: {
+          backToAglit: 'Back to Aglit',
+          lastUpdated: 'Last Updated: {{date}}',
+          title: 'Privacy Policy',
+          subtitle:
+            'We are committed to safeguarding your information while delivering a powerful AI agent experience. This policy explains what we collect, how it is used, and the choices you have.',
+          sections: {
+            collect: {
+              title: '1. Information We Collect',
+              intro:
+                'We collect the minimum data necessary to operate and continually improve Aglit AI:',
+              items: {
+                usageData: 'Usage data and interactions with AI agents',
+                systemInfo: 'System information and performance metrics',
+                agentActivities: 'Agent activities, commands, and results',
+                browserData: 'Browser data and automation logs',
+                errorReports: 'Error reports and diagnostic information',
+              },
+            },
+            useData: {
+              title: '2. How We Use Your Data',
+              intro: 'We use collected information to:',
+              items: {
+                reliability: 'Improve reliability and performance of Aglit AI',
+                trainAgents: 'Train and refine agent capabilities',
+                personalize: 'Personalize features and recommendations',
+                security: 'Maintain platform security and detect abuse',
+                communications: 'Communicate updates, security notices, and support messages',
+              },
+            },
+            sharing: {
+              title: '3. Data Sharing',
+              intro: 'We share data only with trusted partners when necessary:',
+              items: {
+                modelProviders: 'AI model providers who process agent workloads',
+                vendors: 'Vetted service vendors that support our operations',
+                lawEnforcement: 'Law enforcement or regulators when legally required',
+                consent: 'Other parties with your explicit consent',
+              },
+            },
+            analytics: {
+              title: '4. Analytics & Cookies',
+              intro:
+                'We use Google Analytics 4 (Google tag / gtag.js) to understand how visitors interact with our website and improve product experience.',
+              googleTitle: 'Google Analytics',
+              googleBody:
+                'Google Analytics collects page views, engagement metrics, click interactions, scroll depth, section visibility, country/city level location, device type, browser, operating system, and referral sources. We use first-party identifiers to measure sessions and product usage.',
+              learnMorePrefix: 'For more information, visit',
+              googlePolicy: "Google's Privacy Policy",
+              learnMoreMiddle: '. You can opt out using the',
+              optOutAddon: 'Google Analytics Opt-out Browser Add-on',
+              learnMoreSuffix: '.',
+              identityHandlingLabel: 'Identity handling:',
+              identityHandlingBody:
+                'Before login, we assign a pseudonymous anonymous identifier. After login, we associate analytics events with your authenticated user identifier and keep the anonymous identifier for attribution continuity.',
+              yourConsentLabel: 'Your Consent:',
+              websiteLabel: 'Website:',
+              websiteBody:
+                'Analytics is disabled by default on our website. We only enable tracking after you explicitly opt in via our cookie consent dialog in compliance with GDPR.',
+              desktopLabel: 'Desktop App:',
+              desktopBody:
+                'By downloading and installing the Aglit AI desktop application, you consent to analytics tracking as stated in the download notice. The desktop app collects usage analytics to help us improve the product.',
+              preferencesBody:
+                "You can change your website preference at any time by clearing your browser's local storage. For the desktop app, you can disable analytics in the application settings or contact us.",
+            },
+            rights: {
+              title: '5. Your Choices & Rights',
+              intro:
+                'Under GDPR and similar privacy regulations, you have specific rights regarding your personal data:',
+              items: {
+                accessLabel: 'Right to Access:',
+                accessBody: 'Request a copy of the personal data we hold about you',
+                rectificationLabel: 'Right to Rectification:',
+                rectificationBody: 'Request correction of inaccurate personal data',
+                erasureLabel: 'Right to Erasure:',
+                erasureBody: 'Request deletion of your personal data ("right to be forgotten")',
+                restrictLabel: 'Right to Restrict Processing:',
+                restrictBody: 'Request limitation of how we use your data',
+                portabilityLabel: 'Right to Data Portability:',
+                portabilityBody: 'Receive your data in a structured, machine-readable format',
+                objectLabel: 'Right to Object:',
+                objectBody:
+                  'Object to processing of your data for certain purposes, including AI model training',
+                withdrawLabel: 'Right to Withdraw Consent:',
+                withdrawBody:
+                  "Withdraw your consent for analytics tracking at any time by clearing your browser's local storage",
+              },
+              contactPrefix: 'To exercise any of these rights, contact us at',
+              contactSuffix: '. We will respond to your request within 30 days.',
+            },
+            security: {
+              title: '6. Data Security',
+              body: 'We employ industry-standard security controls, encryption, and monitoring. No system is infallible, and we encourage you to keep your devices secure and credentials private.',
+            },
+            retention: {
+              title: '7. Data Retention',
+              body: 'We retain data only for as long as necessary to provide the service, comply with legal obligations, or resolve disputes. You can request deletion of your account data at any time.',
+            },
+            changes: {
+              title: '8. Changes to this Policy',
+              body: 'We may update this policy to reflect product changes or regulatory requirements. We will post updates on this page and revise the Last Updated date above.',
+            },
+            contact: {
+              title: '9. Contact Us',
+              prefix: 'Have questions or requests? Reach our team at',
+              suffix: '.',
+            },
+          },
+        },
+      },
+      securityOverview: {
+        backToAglit: 'Back to Aglit',
+        title: 'Security at Aglit AI',
+        subtitle:
+          'Let your computer work for you while staying in control. Aglit AI is built with approval-driven workflows, scoped access, and auditable actions.',
+        sections: {
+          approvalFirst: {
+            title: 'Approval-first execution',
+            body: 'Sensitive operations can be gated behind explicit approval prompts so users can review intent before execution.',
+            items: {
+              highImpact: 'Approval gates for high-impact actions',
+              clearContext: 'Clear context before confirming execution',
+              overrideControls: 'User override and cancellation controls',
+            },
+          },
+          scopedAccess: {
+            title: 'Scoped access boundaries',
+            body: 'Agents should only receive the access required for the task they are performing. Scope boundaries reduce blast radius and support safer automation.',
+            items: {
+              perTool: 'Per-tool permission design',
+              sessionIsolation: 'Session-level context isolation',
+              profileControls: 'Profile-specific browser and shell controls',
+            },
+          },
+          observability: {
+            title: 'Observability and review',
+            body: 'Action history and operational telemetry help teams review behavior, troubleshoot issues, and maintain accountability across automated workflows.',
+          },
+          nextReads: {
+            title: 'Recommended next reads',
+            cards: {
+              secureComputerAgent: {
+                title: 'Secure Computer Agent',
+                body: 'Security-first rollout patterns and controls.',
+              },
+              automationGuardrails: {
+                title: 'Automation Guardrails',
+                body: 'Browser and terminal checklists for production safety.',
+              },
+            },
+          },
+        },
+      },
+      blog: {
+        index: {
+          backToAglit: 'Back to Aglit',
+          title: 'Aglit Blog',
+          subtitle:
+            'Practical guides on secure computer agents, automation guardrails, and how to let your computer work for you without losing control.',
+          topicClustersTitle: 'Topic Clusters',
+          topicClustersSubtitle:
+            'Explore grouped guides by intent so teams can go deeper on the exact automation security problem they are solving.',
+        },
+        post: {
+          backToBlog: 'Back to Blog',
+          notFoundTitle: 'Article not found',
+          notFoundBody: 'This article may have moved. Browse all posts on the blog index.',
+          topicClusterTitle: 'Explore this topic cluster',
+          viewCluster: 'View {{title}} cluster',
+          relatedGuidesTitle: 'Related guides',
+        },
+        topic: {
+          backToBlog: 'Back to Blog',
+          notFoundTitle: 'Topic not found',
+          notFoundBody: 'Browse all topic clusters from the main blog index.',
+          readArticle: 'Read article',
+          relatedTopicsTitle: 'Explore related topic clusters',
+        },
+      },
+      agentPage: {
+        loading: 'Loading agent information...',
+        notFoundTitle: 'Agent Not Found',
+        goHome: 'Go Home',
+        downloadAgent: 'Download Agent',
+        securityNoticeLabel: 'Security Notice:',
+        securityNoticeBody:
+          'Only download agents from people you trust. Agents can have full access to your computer.',
+        availableFor: 'Available for {{platform}}',
+        defaultDescription:
+          'Install {{name}}, a secure computer agent from the Aglit AI Agent Store.',
+        errors: {
+          invalidUrl: 'Invalid agent URL. Agent ID is required.',
+          notFound: 'Agent not found. It may have been unpublished or the link is incorrect.',
+          timeout: 'Request timed out. Make sure the public-api worker is running on port 8787.',
+          loadFailed: 'Failed to load agent information',
+        },
+        seo: {
+          loadingTitle: 'Loading Agent | Aglit AI Agent Store',
+          loadingDescription: 'Loading agent details from the Aglit AI Agent Store.',
+          ogImageAlt: 'Aglit AI Agent Store',
+          notFoundTitle: 'Agent Not Found | Aglit AI Agent Store',
+          notFoundDescription: 'This agent could not be found in the Aglit AI Agent Store.',
+          agentTitle: '{{name}} | Aglit AI Agent Store',
+          agentOgAlt: '{{name}} in Aglit AI Agent Store',
+        },
+      },
       yourConversations: 'Your Conversations',
       yourAgents: 'Your Agents',
       noResults: 'No Results',
@@ -2547,6 +3234,7 @@ export const en = {
       noConversationsFound: 'No Conversations Found',
       startChatting: 'Start chatting with agents...',
       noRemoteAgentsFound: 'No Remote Agents Found',
+      or: 'or',
       searchConversations: 'Search conversations...',
       providerApi: 'Provider API',
       provider: 'Provider',
@@ -2577,6 +3265,48 @@ export const en = {
       anywhereAccess: {
         notSetUp: "Anywhere Access isn't set up for this device.",
         enable: 'Enable Anywhere Access',
+      },
+      appPortal: {
+        rootAgentName: 'Root Agent',
+        rootAgentDescription: 'Finish device verification and encryption setup.',
+        scenarioFallback: 'Scenario',
+        scenariosAriaLabel: '{{label}} scenarios',
+        totalCount: '{{count}} total',
+        noConversationsYet:
+          'No conversations yet. Start chatting with an agent from the Build section to see them here.',
+        showingChatsRange: 'Showing {{start}}-{{end}} of {{total}} chats',
+        community: 'Community',
+        providerDescription:
+          'Configure your preferred AI providers for chat and vision capabilities.',
+        selectProvider: 'Select provider',
+        selectModel: 'Select model',
+        installAppsBanner:
+          'Install the desktop app to build agents and the mobile app to use anywhere',
+        downloadMac: 'Mac Download',
+        downloadWindows: 'Windows Download',
+        downloadIos: 'iOS Download',
+        downloadAndroid: 'Android Download',
+        openNavigationMenu: 'Open navigation menu',
+        openAccountSettings: 'Open account settings',
+        signInHint: 'Sign in with Google to publish agents and chat anywhere.',
+        speak: 'Speak',
+        deleteAccountConfirm:
+          'Deleting your account will remove all published agent configs and cancel your subscription at the end of the current billing period. This action cannot be undone. Continue?',
+        deleteAccountSuccess:
+          'Your account has been deleted. Published agents were removed and any active subscription remains active until the end of the current billing period.',
+        deleteAccountFailedPrefix: 'Failed to delete account',
+        deleteAccountFailed: 'Failed to delete account. Please try again.',
+        errors: {
+          unableLoadRecentChats: 'Unable to load recent chats. Please try again later.',
+          unableLoadAgents: 'Unable to load agents. Please try again later.',
+          desktopNotReachableSettings:
+            'Desktop app not reachable. Settings will sync when connected.',
+          unableLoadSettings: 'Unable to load settings from desktop app.',
+          appleSignInFailed: 'Apple Sign In failed. Please try again.',
+          invalidOauthState: 'Invalid OAuth state. Please try signing in again.',
+          googleSignInFailed: 'We could not complete Google sign-in. Please try again in a moment.',
+          signInGeneric: 'Something went wrong during sign-in. Please try again.',
+        },
       },
       sidebar: {
         finishVerification: 'Finish verification to enable Anywhere Access on this device.',

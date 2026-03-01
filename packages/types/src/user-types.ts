@@ -5,6 +5,7 @@ export type Plan = 'Free' | 'Pro' | 'Business' | 'Enterprise';
 
 // OAuth provider types
 export type OAuthProvider = 'google' | 'apple';
+export type AnywhereAccessSharePlatform = 'facebook' | 'messages' | 'tiktok' | 'instagram';
 
 export type User = {
   /**
@@ -33,6 +34,9 @@ export type User = {
   isAutomaticRenewalDisabled?: boolean;
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
+  anywhereAccessShareUnlockExpiresAt?: number;
+  anywhereAccessShareUnlockClaimedAt?: number;
+  anywhereAccessShareUnlockPlatform?: AnywhereAccessSharePlatform;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
   // OAuth token metadata (Google)
@@ -65,6 +69,9 @@ export type UpdateUserRequest = {
   isAutomaticRenewalDisabled?: boolean;
   // Anywhere access (user-level toggle for Web/Mobile app access to all agents)
   enableAnywhereAccess?: boolean;
+  anywhereAccessShareUnlockExpiresAt?: number;
+  anywhereAccessShareUnlockClaimedAt?: number;
+  anywhereAccessShareUnlockPlatform?: AnywhereAccessSharePlatform;
   // Virtual machine settings
   runInVirtualMachine?: boolean;
   // OAuth token metadata (Google)

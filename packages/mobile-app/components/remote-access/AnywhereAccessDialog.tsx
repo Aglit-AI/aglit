@@ -85,10 +85,10 @@ export function AnywhereAccessDialog({
                   ]}
                 >
                   {isConnectionLost
-                    ? 'Connection Lost'
+                    ? t('mobile.twoFactor.connectionLost')
                     : isDesktopUnreachable
-                      ? 'Desktop Unreachable'
-                      : 'Verify this device'}
+                      ? t('mobile.twoFactor.desktopUnreachable')
+                      : t('mobile.twoFactor.verifyDevice')}
                 </Text>
                 <Text
                   style={[
@@ -97,10 +97,10 @@ export function AnywhereAccessDialog({
                   ]}
                 >
                   {isConnectionLost
-                    ? 'Your desktop app may have restarted'
+                    ? t('mobile.twoFactor.desktopMayHaveRestarted')
                     : isDesktopUnreachable
-                      ? 'Enable Anywhere Access on your desktop'
-                      : 'Enter the one-time code from your desktop app'}
+                      ? t('mobile.twoFactor.enableAnywhereAccess')
+                      : t('mobile.twoFactor.enterOneTimeCode')}
                 </Text>
               </View>
             </View>
@@ -122,60 +122,65 @@ export function AnywhereAccessDialog({
             {isConnectionLost ? (
               <>
                 <Text style={styles.twoFactorInstructions}>
-                  The connection to your desktop app was lost. This usually happens when the desktop
-                  app restarts.
+                  {t('mobile.twoFactor.connectionLostDescription')}
                 </Text>
                 <View style={styles.setupStepsList}>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>1</Text>
-                    <Text style={styles.setupStepText}>Make sure your desktop app is running</Text>
+                    <Text style={styles.setupStepText}>
+                      {t('mobile.twoFactor.stepMakeSureRunning')}
+                    </Text>
                   </View>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>2</Text>
                     <Text style={styles.setupStepText}>
-                      Tap "Reconnect" below to re-establish the connection
+                      {t('mobile.twoFactor.stepTapReconnect')}
                     </Text>
                   </View>
                 </View>
                 <View style={styles.anywhereAccessFooter}>
                   <TouchableOpacity style={styles.anywhereAccessRetryButton} onPress={onReconnect}>
                     <RefreshCw size={14} color="#fff" strokeWidth={2.2} />
-                    <Text style={styles.twoFactorVerifyButtonText}>Reconnect</Text>
+                    <Text style={styles.twoFactorVerifyButtonText}>
+                      {t('mobile.twoFactor.reconnect')}
+                    </Text>
                   </TouchableOpacity>
                 </View>
               </>
             ) : isDesktopUnreachable ? (
               <>
                 <Text style={styles.twoFactorInstructions}>
-                  Your desktop app is not reachable. To use Anywhere Access:
+                  {t('mobile.twoFactor.desktopUnreachableDescription')}
                 </Text>
                 <View style={styles.setupStepsList}>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>1</Text>
                     <Text style={styles.setupStepText}>
-                      Open the Aglit AI desktop app on your computer
+                      {t('mobile.twoFactor.stepOpenDesktop')}
                     </Text>
                   </View>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>2</Text>
                     <Text style={styles.setupStepText}>
-                      Login with the same account you use on mobile
+                      {t('mobile.twoFactor.stepLoginSameAccount')}
                     </Text>
                   </View>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>3</Text>
-                    <Text style={styles.setupStepText}>Go to Settings (gear icon in sidebar)</Text>
+                    <Text style={styles.setupStepText}>
+                      {t('mobile.twoFactor.stepGoToSettings')}
+                    </Text>
                   </View>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>4</Text>
                     <Text style={styles.setupStepText}>
-                      Find "Anywhere Access" and enable the toggle
+                      {t('mobile.twoFactor.stepEnableToggle')}
                     </Text>
                   </View>
                   <View style={styles.setupStep}>
                     <Text style={styles.setupStepNumber}>5</Text>
                     <Text style={styles.setupStepText}>
-                      Keep the desktop app running while using mobile
+                      {t('mobile.twoFactor.stepKeepRunning')}
                     </Text>
                   </View>
                 </View>
@@ -200,7 +205,9 @@ export function AnywhereAccessDialog({
                   <>
                     <View style={styles.twoFactorInputGroup}>
                       <View style={styles.twoFactorLabelRow}>
-                        <Text style={styles.twoFactorLabelBlue}>6-DIGIT CODE</Text>
+                        <Text style={styles.twoFactorLabelBlue}>
+                          {t('mobile.twoFactor.sixDigitCode')}
+                        </Text>
                         <TouchableOpacity
                           onPress={onRequestChallenge}
                           disabled={isTwoFactorLoading}
@@ -232,22 +239,24 @@ export function AnywhereAccessDialog({
                         autoCorrect={false}
                         autoCapitalize="none"
                         textContentType="oneTimeCode"
-                        placeholder="000000"
+                        placeholder={t('mobile.twoFactor.codePlaceholder')}
                         placeholderTextColor="rgba(96, 165, 250, 0.3)"
                       />
                     </View>
 
                     <View style={styles.twoFactorInputGroup}>
-                      <Text style={styles.twoFactorLabelBlue}>DEVICE NAME</Text>
+                      <Text style={styles.twoFactorLabelBlue}>
+                        {t('mobile.twoFactor.deviceName')}
+                      </Text>
                       <TextInput
                         style={styles.twoFactorDeviceInput}
                         value={twoFactorDeviceLabel}
                         onChangeText={setTwoFactorDeviceLabel}
-                        placeholder="Friendly name for this device"
+                        placeholder={t('mobile.twoFactor.deviceNamePlaceholder')}
                         placeholderTextColor="#64748b"
                       />
                       <Text style={styles.twoFactorHintBlue}>
-                        This name appears in the desktop app when approving remote devices.
+                        {t('mobile.twoFactor.deviceNameHint')}
                       </Text>
                     </View>
 
@@ -287,17 +296,20 @@ export function AnywhereAccessDialog({
                         {isTwoFactorVerifying ? (
                           <>
                             <ActivityIndicator size="small" color="#fff" />
-                            <Text style={styles.twoFactorGradientButtonText}>Verifying...</Text>
+                            <Text style={styles.twoFactorGradientButtonText}>
+                              {t('mobile.twoFactor.verifying')}
+                            </Text>
                           </>
                         ) : (
-                          <Text style={styles.twoFactorGradientButtonText}>Verify & Connect</Text>
+                          <Text style={styles.twoFactorGradientButtonText}>
+                            {t('mobile.twoFactor.verifyAndConnect')}
+                          </Text>
                         )}
                       </LinearGradient>
                     </TouchableOpacity>
 
                     <Text style={styles.twoFactorFooterHint}>
-                      Need the code? Open the Aglit desktop app and look for the Anywhere Access
-                      approval dialog.
+                      {t('mobile.twoFactor.needCodeHint')}
                     </Text>
                   </>
                 )}
@@ -309,7 +321,7 @@ export function AnywhereAccessDialog({
             <View style={styles.anywhereAccessFooter}>
               <TouchableOpacity style={styles.anywhereAccessRetryButton} onPress={onRetry}>
                 <SparklesIcon size={14} color="#fff" strokeWidth={2.2} />
-                <Text style={styles.twoFactorVerifyButtonText}>Try Again</Text>
+                <Text style={styles.twoFactorVerifyButtonText}>{t('common.action.tryAgain')}</Text>
               </TouchableOpacity>
             </View>
           )}

@@ -186,6 +186,12 @@ export interface ChatSearchParams {
   offset?: number;
 }
 
+export interface LiveStreamSnapshotQueryOptions {
+  tail?: number;
+  since?: number;
+  includeSnapshots?: boolean;
+}
+
 const REMOTE_SESSION_SETUP_REASONS = new Set([
   'challenge_required',
   'signing_key_missing',
@@ -953,7 +959,8 @@ export class ChatAPI {
    */
   async getLiveStreamSnapshots(
     sessionId: string,
-    agentId?: string
+    agentId?: string,
+    options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
     if (this.context === 'public-remote') {
       // Public chat: use state.json endpoint (agent determined by API key)
@@ -981,12 +988,27 @@ export class ChatAPI {
         agentId: targetAgentId,
         sessionId,
       });
+      const params = new URLSearchParams();
+      if (typeof options?.tail === 'number' && Number.isFinite(options.tail) && options.tail > 0) {
+        params.set('tail', String(Math.floor(options.tail)));
+      }
+      if (
+        typeof options?.since === 'number' &&
+        Number.isFinite(options.since) &&
+        options.since > 0
+      ) {
+        params.set('since', String(Math.floor(options.since)));
+      }
+      if (typeof options?.includeSnapshots === 'boolean') {
+        params.set('includeSnapshots', options.includeSnapshots ? 'true' : 'false');
+      }
+      const pathWithQuery = params.size > 0 ? `${path}?${params.toString()}` : path;
 
       try {
         return await makeRequest<{ events?: any[]; snapshots?: Record<string, any> }>(
           this.context,
           'GET',
-          path
+          pathWithQuery
         );
       } catch {
         return null;
@@ -1430,9 +1452,10 @@ export const chatAPI = {
 
   getLiveStreamSnapshots(
     sessionId: string,
-    agentId?: string
+    agentId?: string,
+    options?: LiveStreamSnapshotQueryOptions
   ): Promise<{ events?: any[]; snapshots?: Record<string, any> } | null> {
-    return getChatAPI().getLiveStreamSnapshots(sessionId, agentId);
+    return getChatAPI().getLiveStreamSnapshots(sessionId, agentId, options);
   },
 
   // Generic fetch method

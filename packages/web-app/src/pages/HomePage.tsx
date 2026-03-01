@@ -22,7 +22,7 @@ import {
   useAuth,
 } from '../hooks/useAuth';
 import { useStartupSplash } from '../hooks/useStartupSplash';
-import { useTypedTranslation } from '../i18n';
+import { type TranslationKey, useTypedTranslation } from '../i18n';
 import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/analytics';
 import {
   type DesktopPlatform,
@@ -35,12 +35,16 @@ const AppPortalHomePage = lazy(() =>
 );
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
-const HERO_BENEFITS = [
-  'Explicit approvals before sensitive actions.',
-  'Scoped browser, app, and shell access.',
-  'Your accounts and data stay under your control.',
-];
-const HERO_PROOF_POINTS = ['Free Trial', 'No credit card required', 'Local-first control'];
+const HERO_BENEFIT_KEYS = [
+  'webApp.marketing.heroBenefits.explicitApprovals',
+  'webApp.marketing.heroBenefits.scopedAccess',
+  'webApp.marketing.heroBenefits.dataControl',
+] as const;
+const HERO_PROOF_POINT_KEYS = [
+  'webApp.marketing.heroProofPoints.freeForPersonalUse',
+  'webApp.marketing.heroProofPoints.noCreditCardRequired',
+  'webApp.marketing.heroProofPoints.localFirstControl',
+] as const;
 
 const BACKGROUND_SPARKLES = [
   { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
@@ -64,19 +68,19 @@ const BACKGROUND_SPARKLES = [
 
 type ShowcaseImageSlide = {
   id: string;
-  title: string;
-  shortTitle: string;
+  titleKey: TranslationKey;
+  shortTitleKey: TranslationKey;
   image: string;
-  imageAlt: string;
+  imageAltKey: TranslationKey;
   imageFit: 'cover' | 'contain';
   imagePosition: string;
 };
 
 type ShowcaseTextSlide = {
   id: string;
-  title: string;
-  shortTitle: string;
-  text: string;
+  titleKey: TranslationKey;
+  shortTitleKey: TranslationKey;
+  textKey: TranslationKey;
   kind: 'text';
 };
 
@@ -89,89 +93,89 @@ const isImageSlide = (slide: ShowcaseSlide): slide is ShowcaseImageSlide => {
 const SHOWCASE_SLIDES: ShowcaseSlide[] = [
   {
     id: 'control-terminal',
-    title: 'Implement features and control your terminal',
-    shortTitle: 'Terminal',
+    titleKey: 'webApp.marketing.showcase.controlTerminal.title',
+    shortTitleKey: 'webApp.marketing.showcase.controlTerminal.shortTitle',
     image: productTerminalUsageScreenshot,
-    imageAlt: 'Aglit AI terminal usage',
+    imageAltKey: 'webApp.marketing.showcase.controlTerminal.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'control-browser',
-    title: 'Control your browser',
-    shortTitle: 'Browser',
+    titleKey: 'webApp.marketing.showcase.controlBrowser.title',
+    shortTitleKey: 'webApp.marketing.showcase.controlBrowser.shortTitle',
     image: productBrowserUsageScreenshot,
-    imageAlt: 'Aglit AI browser usage',
+    imageAltKey: 'webApp.marketing.showcase.controlBrowser.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'control-apps',
-    title: 'Control your apps',
-    shortTitle: 'Apps',
+    titleKey: 'webApp.marketing.showcase.controlApps.title',
+    shortTitleKey: 'webApp.marketing.showcase.controlApps.shortTitle',
     image: productAppUsageScreenshot,
-    imageAlt: 'Aglit AI app usage',
+    imageAltKey: 'webApp.marketing.showcase.controlApps.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'secure-approvals',
-    title: 'Secure Approvals for sensitive actions',
-    shortTitle: 'Approvals',
+    titleKey: 'webApp.marketing.showcase.secureApprovals.title',
+    shortTitleKey: 'webApp.marketing.showcase.secureApprovals.shortTitle',
     image: productSecurityScreenshot,
-    imageAlt: 'Aglit AI approval workflow',
+    imageAltKey: 'webApp.marketing.showcase.secureApprovals.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'voice-mode',
-    title: 'Voice mode',
-    shortTitle: 'Voice',
+    titleKey: 'webApp.marketing.showcase.voiceMode.title',
+    shortTitleKey: 'webApp.marketing.showcase.voiceMode.shortTitle',
     image: productDashboardScreenshot,
-    imageAlt: 'Aglit AI voice mode interface',
+    imageAltKey: 'webApp.marketing.showcase.voiceMode.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'scheduled-tasks-webhooks',
-    title: 'Scheduled tasks and webhooks',
-    shortTitle: 'Tasks',
+    titleKey: 'webApp.marketing.showcase.scheduledTasks.title',
+    shortTitleKey: 'webApp.marketing.showcase.scheduledTasks.shortTitle',
     image: productWebhooksTasksScreenshot,
-    imageAlt: 'Aglit AI scheduled tasks and webhooks',
+    imageAltKey: 'webApp.marketing.showcase.scheduledTasks.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'smart-wake-word-summon',
-    title: 'Smart wake word summon',
-    shortTitle: 'Wake Word',
-    text: 'Just say "hey Lucas..."',
+    titleKey: 'webApp.marketing.showcase.smartWakeWord.title',
+    shortTitleKey: 'webApp.marketing.showcase.smartWakeWord.shortTitle',
+    textKey: 'webApp.marketing.showcase.smartWakeWord.text',
     kind: 'text',
   },
   {
     id: 'anywhere-access-phone',
-    title: 'Anywhere access from your phone',
-    shortTitle: 'Mobile',
+    titleKey: 'webApp.marketing.showcase.anywhereAccessPhone.title',
+    shortTitleKey: 'webApp.marketing.showcase.anywhereAccessPhone.shortTitle',
     image: productMobileUsageScreenshot,
-    imageAlt: 'Aglit AI mobile app interface',
+    imageAltKey: 'webApp.marketing.showcase.anywhereAccessPhone.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'memory-learning-custom-agents',
-    title: 'Memory, learning, and custom agent creation',
-    shortTitle: 'Memory',
+    titleKey: 'webApp.marketing.showcase.memoryLearning.title',
+    shortTitleKey: 'webApp.marketing.showcase.memoryLearning.shortTitle',
     image: productMemoryAgentCreationScreenshot,
-    imageAlt: 'Aglit AI dashboard with custom agents',
+    imageAltKey: 'webApp.marketing.showcase.memoryLearning.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
   {
     id: 'integrate-existing-tools-actions',
-    title: 'Integrate with any of your existing tools and actions',
-    shortTitle: 'Tools',
+    titleKey: 'webApp.marketing.showcase.integrateTools.title',
+    shortTitleKey: 'webApp.marketing.showcase.integrateTools.shortTitle',
     image: productToolsScreenshot,
-    imageAlt: 'Aglit browser extension setup',
+    imageAltKey: 'webApp.marketing.showcase.integrateTools.imageAlt',
     imageFit: 'contain',
     imagePosition: 'center center',
   },
@@ -558,7 +562,7 @@ function MarketingHomePage() {
                 className="hidden items-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-800/60 px-3.5 py-2 text-xs font-medium text-slate-300 transition-all hover:border-slate-400/60 hover:bg-slate-700/60 hover:text-white sm:inline-flex"
               >
                 <Windows className="h-3.5 w-3.5" />
-                Windows
+                {t('webApp.marketing.nav.windows')}
               </button>
               <button
                 type="button"
@@ -567,7 +571,7 @@ function MarketingHomePage() {
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
                 <Apple className="h-3.5 w-3.5" />
-                Mac
+                {t('webApp.marketing.nav.mac')}
               </button>
             </div>
           )}
@@ -583,15 +587,15 @@ function MarketingHomePage() {
         >
           {/* Headline */}
           <h1 className="mb-5 text-5xl font-black leading-none tracking-[-0.04em] text-white sm:text-6xl lg:text-[5.5rem]">
-            Let your computer <br className="hidden sm:block" />
+            {t('webApp.marketing.hero.titlePrefix')} <br className="hidden sm:block" />
             <span className="bg-gradient-to-r from-cyan-200 via-sky-200 to-blue-100 bg-clip-text text-transparent drop-shadow-[0_0_40px_rgba(56,189,248,0.5)]">
-              work for you.
+              {t('webApp.marketing.hero.titleHighlight')}
             </span>
           </h1>
 
           {/* Tagline */}
           <p className="mx-auto mb-10 max-w-lg text-base leading-relaxed text-slate-400 sm:text-lg">
-            With Lucas, your computer can do anything, anytime, anywhere.
+            {t('webApp.marketing.hero.tagline')}
           </p>
 
           {/* CTAs */}
@@ -615,7 +619,7 @@ function MarketingHomePage() {
                   className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]"
                 >
                   <Apple className="h-4 w-4" />
-                  Download for Mac
+                  {t('webApp.marketing.hero.downloadMac')}
                 </button>
                 <button
                   type="button"
@@ -624,30 +628,30 @@ function MarketingHomePage() {
                   className="inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white"
                 >
                   <Windows className="h-4 w-4" />
-                  Download for Windows
+                  {t('webApp.marketing.hero.downloadWindows')}
                 </button>
               </div>
 
               {/* Proof points */}
               <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-slate-500">
-                {HERO_PROOF_POINTS.map((point, index) => (
-                  <span key={point} className="inline-flex items-center gap-2">
+                {HERO_PROOF_POINT_KEYS.map((proofPointKey, index) => (
+                  <span key={proofPointKey} className="inline-flex items-center gap-2">
                     {index > 0 && <span className="text-slate-700">•</span>}
-                    {point}
+                    {t(proofPointKey)}
                   </span>
                 ))}
               </div>
 
               {/* Legal */}
               <p className="text-xs text-slate-600">
-                By downloading, you agree to our{' '}
+                {t('webApp.marketing.legal.prefix')}{' '}
                 <Link
                   to="/terms"
                   data-analytics-event="terms_link_click"
                   data-analytics-label="hero_terms_link"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
-                  Terms of Service
+                  {t('webApp.marketing.legal.terms')}
                 </Link>
                 ,{' '}
                 <Link
@@ -656,9 +660,9 @@ function MarketingHomePage() {
                   data-analytics-label="hero_privacy_link"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
-                  Privacy Policy
+                  {t('webApp.marketing.legal.privacy')}
                 </Link>
-                , and consent to analytics tracking.
+                , {t('webApp.marketing.legal.suffix')}
               </p>
             </div>
           )}
@@ -702,7 +706,7 @@ function MarketingHomePage() {
                             : 'font-medium text-slate-500 group-hover:text-slate-400'
                         }`}
                       >
-                        {isActive ? slide.title : slide.shortTitle}
+                        {isActive ? t(slide.titleKey) : t(slide.shortTitleKey)}
                       </p>
                     </div>
                     {isActive && (
@@ -729,7 +733,7 @@ function MarketingHomePage() {
                   <img
                     key={activeSlide.id}
                     src={activeSlide.image}
-                    alt={activeSlide.imageAlt}
+                    alt={t(activeSlide.imageAltKey)}
                     className="h-full w-full transition-opacity duration-500"
                     style={{
                       objectFit: activeSlide.imageFit,
@@ -743,7 +747,7 @@ function MarketingHomePage() {
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(56,189,248,0.15),transparent_50%),radial-gradient(circle_at_80%_80%,rgba(14,165,233,0.12),transparent_50%),linear-gradient(135deg,rgba(15,23,42,0.98),rgba(2,6,23,0.99))] p-8 text-center">
-                    <p className="text-2xl font-bold text-cyan-100">{activeSlide.text}</p>
+                    <p className="text-2xl font-bold text-cyan-100">{t(activeSlide.textKey)}</p>
                   </div>
                 )}
                 <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-white/[0.05]" />
@@ -756,17 +760,17 @@ function MarketingHomePage() {
         <section className="mt-28 w-full max-w-5xl" data-analytics-section="trust_features">
           <div className="mb-12 text-center">
             <h2 className="mb-3 text-2xl font-bold tracking-tight text-white sm:text-3xl">
-              Full control. Full trust.
+              {t('webApp.marketing.features.title')}
             </h2>
             <p className="text-sm text-slate-500 sm:text-base">
-              Lucas does the work — you stay in command.
+              {t('webApp.marketing.features.subtitle')}
             </p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            {HERO_BENEFITS.map((benefit, index) => (
+            {HERO_BENEFIT_KEYS.map((benefitKey, index) => (
               <div
-                key={benefit}
+                key={benefitKey}
                 className="group rounded-2xl border border-white/[0.06] bg-white/[0.02] p-6 transition-all duration-200 hover:border-cyan-500/20 hover:bg-cyan-500/[0.03]"
               >
                 <div className="mb-4 inline-flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-500/12 text-cyan-400 ring-1 ring-cyan-400/20">
@@ -798,7 +802,7 @@ function MarketingHomePage() {
                     </svg>
                   )}
                 </div>
-                <p className="text-sm leading-relaxed text-slate-300">{benefit}</p>
+                <p className="text-sm leading-relaxed text-slate-300">{t(benefitKey)}</p>
               </div>
             ))}
           </div>
@@ -808,10 +812,11 @@ function MarketingHomePage() {
           className="mt-16 w-full max-w-5xl rounded-2xl border border-blue-400/20 bg-slate-900/45 p-6 sm:p-8"
           data-analytics-section="security_resources"
         >
-          <h2 className="text-2xl font-semibold text-white">Explore Security Resources</h2>
+          <h2 className="text-2xl font-semibold text-white">
+            {t('webApp.marketing.securityResources.title')}
+          </h2>
           <p className="mt-3 max-w-3xl text-blue-200/80">
-            Follow structured topic clusters to evaluate secure computer agents, browser and
-            terminal guardrails, and governance best practices.
+            {t('webApp.marketing.securityResources.description')}
           </p>
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Link
@@ -820,9 +825,11 @@ function MarketingHomePage() {
               data-analytics-label="security_resources_overview_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
-              <h3 className="text-sm font-semibold text-cyan-200">Security Overview</h3>
+              <h3 className="text-sm font-semibold text-cyan-200">
+                {t('webApp.marketing.securityResources.cards.overview.title')}
+              </h3>
               <p className="mt-2 text-sm text-blue-200/80">
-                Approval-first controls and scoped permissions.
+                {t('webApp.marketing.securityResources.cards.overview.description')}
               </p>
             </Link>
             <Link
@@ -831,9 +838,11 @@ function MarketingHomePage() {
               data-analytics-label="security_resources_secure_agent_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
-              <h3 className="text-sm font-semibold text-cyan-200">Secure Computer Agent</h3>
+              <h3 className="text-sm font-semibold text-cyan-200">
+                {t('webApp.marketing.securityResources.cards.secureAgent.title')}
+              </h3>
               <p className="mt-2 text-sm text-blue-200/80">
-                Foundation guides and evaluation checklists.
+                {t('webApp.marketing.securityResources.cards.secureAgent.description')}
               </p>
             </Link>
             <Link
@@ -842,9 +851,11 @@ function MarketingHomePage() {
               data-analytics-label="security_resources_browser_terminal_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
-              <h3 className="text-sm font-semibold text-cyan-200">Browser and Terminal Security</h3>
+              <h3 className="text-sm font-semibold text-cyan-200">
+                {t('webApp.marketing.securityResources.cards.browserTerminal.title')}
+              </h3>
               <p className="mt-2 text-sm text-blue-200/80">
-                Production guardrails for high-impact automation.
+                {t('webApp.marketing.securityResources.cards.browserTerminal.description')}
               </p>
             </Link>
             <Link
@@ -853,9 +864,11 @@ function MarketingHomePage() {
               data-analytics-label="security_resources_governance_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
-              <h3 className="text-sm font-semibold text-cyan-200">Enterprise Governance</h3>
+              <h3 className="text-sm font-semibold text-cyan-200">
+                {t('webApp.marketing.securityResources.cards.enterpriseGovernance.title')}
+              </h3>
               <p className="mt-2 text-sm text-blue-200/80">
-                Ownership, policy tiers, and auditable change controls.
+                {t('webApp.marketing.securityResources.cards.enterpriseGovernance.description')}
               </p>
             </Link>
           </div>

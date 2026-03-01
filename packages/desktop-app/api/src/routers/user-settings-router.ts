@@ -260,8 +260,6 @@ export function createUserSettingsRouter(
   /**
    * PUT /user/settings/anywhere-access
    * Update anywhere access setting (for Web/Mobile app access to all agents)
-   *
-   * Available to all signed-in users (no subscription requirement)
    */
   const updateAnywhereAccessHandler = async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -281,7 +279,19 @@ export function createUserSettingsRouter(
         });
       }
 
-      // Update setting - no subscription check required (available to all signed-in users)
+      const { user } = await userService.getUser(req.userId);
+      const isEligibleForEnable =
+        userService.hasPaidPlan(user) || userService.hasActiveAnywhereAccessShareUnlock(user);
+
+      if (enableAnywhereAccess && !isEligibleForEnable) {
+        return res.status(403).json({
+          success: false,
+          error: 'ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED',
+          message:
+            'Anywhere Access requires a paid plan or an active social share unlock from desktop settings.',
+        });
+      }
+
       const response = await userService.updateAnywhereAccessSetting(
         req.userId,
         enableAnywhereAccess

@@ -31,6 +31,60 @@ const filterByAppId = (events: LiveStream[], appId: string): LiveStream[] => {
   return events.filter(event => event.appId?.toLowerCase() === normalized);
 };
 
+const parsePositiveInt = (value: unknown, maxValue: number): number | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return Math.min(parsed, maxValue);
+};
+
+const parseTimestamp = (value: unknown): number | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return null;
+  }
+  return parsed;
+};
+
+const parseBooleanFlag = (value: unknown, defaultValue: boolean): boolean => {
+  if (typeof value !== 'string') {
+    return defaultValue;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === '1' || normalized === 'true' || normalized === 'yes') {
+    return true;
+  }
+  if (normalized === '0' || normalized === 'false' || normalized === 'no') {
+    return false;
+  }
+  return defaultValue;
+};
+
+const applyEventWindowing = (
+  events: LiveStream[],
+  options: { sinceTimestamp: number | null; tail: number | null }
+): LiveStream[] => {
+  const { sinceTimestamp, tail } = options;
+  let windowed = events;
+  if (sinceTimestamp !== null) {
+    windowed = windowed.filter(event => {
+      const ts = typeof event.timestamp === 'number' ? event.timestamp : 0;
+      return ts >= sinceTimestamp;
+    });
+  }
+  if (tail !== null && windowed.length > tail) {
+    windowed = windowed.slice(windowed.length - tail);
+  }
+  return windowed;
+};
+
 const filterSnapshotsByAppId = (
   snapshots: Record<string, LiveStream> | null,
   appId: string
@@ -74,11 +128,18 @@ export function createSessionLiveStreamRouter(
       return;
     }
 
+    const tail = parsePositiveInt(req.query.tail, 2000) ?? parsePositiveInt(req.query.limit, 2000);
+    const sinceTimestamp = parseTimestamp(req.query.since);
+    const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
+
     const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
+    const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
+
     // Use loadStateWithFrames to include frame history for visual streams (desktop, browser, app)
-    const snapshots = liveStreamStateService
-      ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
-      : null;
+    const snapshots =
+      includeSnapshots && liveStreamStateService
+        ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
+        : null;
 
     const requestedStreamId =
       specificStreamId ??
@@ -87,7 +148,7 @@ export function createSessionLiveStreamRouter(
         : undefined);
 
     if (requestedStreamId) {
-      const filtered = filterByStream(events, requestedStreamId);
+      const filtered = filterByStream(windowedEvents, requestedStreamId);
       if (filtered.length === 0) {
         res.status(404).json({
           success: false,
@@ -103,6 +164,8 @@ export function createSessionLiveStreamRouter(
         sessionId,
         streamId: requestedStreamId,
         events: filtered,
+        totalEvents: events.length,
+        returnedEvents: filtered.length,
       });
       return;
     }
@@ -111,8 +174,14 @@ export function createSessionLiveStreamRouter(
       success: true,
       agentId,
       sessionId,
-      events,
+      events: windowedEvents,
       snapshots,
+      totalEvents: events.length,
+      returnedEvents: windowedEvents.length,
+      eventWindow: {
+        tail,
+        since: sinceTimestamp,
+      },
     });
 
     return;
@@ -148,12 +217,19 @@ export function createSessionLiveStreamRouter(
         return;
       }
 
-      const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
-      const snapshots = liveStreamStateService
-        ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
-        : null;
+      const tail =
+        parsePositiveInt(req.query.tail, 2000) ?? parsePositiveInt(req.query.limit, 2000);
+      const sinceTimestamp = parseTimestamp(req.query.since);
+      const includeSnapshots = parseBooleanFlag(req.query.includeSnapshots, true);
 
-      const filteredEvents = filterByAppId(events, appId);
+      const events = sortEvents(liveStreamEventStore.loadEvents(agentId, sessionId));
+      const windowedEvents = applyEventWindowing(events, { sinceTimestamp, tail });
+      const snapshots =
+        includeSnapshots && liveStreamStateService
+          ? liveStreamStateService.loadStateWithFrames(agentId, sessionId)
+          : null;
+
+      const filteredEvents = filterByAppId(windowedEvents, appId);
       const filteredSnapshots = filterSnapshotsByAppId(snapshots, appId);
 
       res.json({
@@ -163,6 +239,12 @@ export function createSessionLiveStreamRouter(
         appId,
         events: filteredEvents,
         snapshots: filteredSnapshots,
+        totalEvents: events.length,
+        returnedEvents: filteredEvents.length,
+        eventWindow: {
+          tail,
+          since: sinceTimestamp,
+        },
       });
     },
   });

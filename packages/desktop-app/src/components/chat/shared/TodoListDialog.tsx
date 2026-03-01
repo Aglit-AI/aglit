@@ -10,6 +10,7 @@ import {
   type ReactNode,
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -40,6 +41,8 @@ import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
 } from '../FormattedToolRequestAndResponse';
+
+const TODOS_PER_PAGE = 12;
 
 // Helper functions
 const formatTimestamp = (value: string) => {
@@ -123,6 +126,14 @@ const TodoItemCard = memo(function TodoItemCard({
   const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
   const streamId = proofStream?.streamId ?? null;
+  const proofActionRaw =
+    proofExecution &&
+    proofExecution.arguments &&
+    typeof (proofExecution.arguments as Record<string, unknown>).action === 'string'
+      ? ((proofExecution.arguments as Record<string, unknown>).action as string)
+      : null;
+  const proofAction = proofActionRaw ? proofActionRaw.replace(/_/g, ' ') : null;
+  const proofLabel = item.proof?.displayName || item.proof?.toolName || 'Proof';
   const isManualUserCompletionProof =
     item.proof?.toolName === 'user_action' ||
     (typeof item.proof?.id === 'string' && item.proof.id.startsWith('user-completed-'));
@@ -240,12 +251,17 @@ const TodoItemCard = memo(function TodoItemCard({
                 }}
                 className="cursor-pointer p-2.5"
               >
+                <div className="mb-1.5 text-[10px] uppercase tracking-wide text-slate-400/90">
+                  {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
+                </div>
                 {hasFormattedProof ? (
-                  <FormattedToolRequestAndResponse execution={proofExecution} showResponse={true} />
+                  <FormattedToolRequestAndResponse
+                    execution={proofExecution}
+                    showResponse={false}
+                    hideStreamPreview={true}
+                  />
                 ) : (
-                  <div className="text-[11px] text-slate-400 text-center py-2">
-                    {item.proof.displayName || item.proof.toolName}
-                  </div>
+                  <div className="text-[11px] text-slate-400 text-center py-2">{proofLabel}</div>
                 )}
               </div>
               {streamId && onViewStream && (
@@ -283,7 +299,7 @@ const TodoItemCard = memo(function TodoItemCard({
               className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
             >
               <span className="text-[11px] text-slate-400">
-                {item.proof.displayName || item.proof.toolName}
+                {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
               </span>
             </div>
           ))}
@@ -340,26 +356,55 @@ export const TodoListDialog = memo(function TodoListDialog({
 
   const [newTodoContent, setNewTodoContent] = useState('');
   const [isAddingTodo, setIsAddingTodo] = useState(false);
+  const [currentPage, setCurrentPage] = useState(0);
   const addTodoInputRef = useRef<HTMLInputElement>(null);
   const todoListRef = useRef<HTMLDivElement>(null);
 
-  // Scroll to bottom when dialog opens or todos change
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    setCurrentPage(0);
+  }, [isOpen]);
+
+  useEffect(() => {
+    const total = todos?.length ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / TODOS_PER_PAGE));
+    setCurrentPage(prev => Math.min(prev, totalPages - 1));
+  }, [todos?.length]);
+
+  const pagination = useMemo(() => {
+    const allTodos = todos ?? [];
+    const total = allTodos.length;
+    const totalPages = Math.max(1, Math.ceil(total / TODOS_PER_PAGE));
+    const safePage = Math.min(Math.max(0, currentPage), totalPages - 1);
+    const end = total - safePage * TODOS_PER_PAGE;
+    const start = Math.max(0, end - TODOS_PER_PAGE);
+    return {
+      items: allTodos.slice(start, end),
+      total,
+      totalPages,
+      page: safePage,
+      start,
+      end,
+    };
+  }, [todos, currentPage]);
+
+  const visibleTodos = pagination.items;
+
+  // Scroll to newest page bottom, older pages top.
   useLayoutEffect(() => {
     if (isOpen && todoListRef.current) {
+      const node = todoListRef.current;
       requestAnimationFrame(() => {
-        todoListRef.current?.scrollTo({
-          top: todoListRef.current.scrollHeight,
-          behavior: 'smooth',
+        const targetTop = pagination.page === 0 ? node.scrollHeight : 0;
+        node.scrollTo({
+          top: targetTop,
+          behavior: 'auto',
         });
       });
     }
-  }, [isOpen, todos?.length]);
-
-  // Render all todos so scrolling behavior is deterministic.
-  const visibleTodos = useMemo(() => {
-    if (!todos || todos.length === 0) return [];
-    return todos;
-  }, [todos]);
+  }, [isOpen, visibleTodos.length, pagination.page]);
 
   const hasQueuedMessages = Array.isArray(todos) && todos.length > 0;
 
@@ -532,6 +577,9 @@ export const TodoListDialog = memo(function TodoListDialog({
     return { total, completed, cancelled, pending, inProgress, resolved: completed + cancelled };
   }, [todos]);
 
+  const canPageToOlder = pagination.page < pagination.totalPages - 1;
+  const canPageToNewer = pagination.page > 0;
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -601,15 +649,42 @@ export const TodoListDialog = memo(function TodoListDialog({
                 </div>
               </div>
               <div className="border-t border-slate-700/50 bg-slate-800/30 px-2.5 py-1.5 text-[10px] text-slate-400">
-                <span>
-                  {t('chat.todoSummary', {
-                    total: todoSummary.total,
-                    resolved: todoSummary.resolved,
-                    completed: todoSummary.completed,
-                    cancelled: todoSummary.cancelled,
-                    remaining: todoSummary.pending + todoSummary.inProgress,
-                  })}
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span>
+                    {t('chat.todoSummary', {
+                      total: todoSummary.total,
+                      resolved: todoSummary.resolved,
+                      completed: todoSummary.completed,
+                      cancelled: todoSummary.cancelled,
+                      remaining: todoSummary.pending + todoSummary.inProgress,
+                    })}
+                  </span>
+                  {pagination.totalPages > 1 && (
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCurrentPage(page => Math.min(page + 1, pagination.totalPages - 1))
+                        }
+                        disabled={!canPageToOlder}
+                        className="rounded border border-slate-600/60 px-1.5 py-0.5 text-[10px] text-slate-300 transition-colors hover:border-slate-500/70 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Older
+                      </button>
+                      <span className="text-[10px] text-slate-400">
+                        {pagination.start + 1}-{pagination.end} / {pagination.total}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCurrentPage(page => Math.max(page - 1, 0))}
+                        disabled={!canPageToNewer}
+                        className="rounded border border-slate-600/60 px-1.5 py-0.5 text-[10px] text-slate-300 transition-colors hover:border-slate-500/70 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Newer
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           ) : (

@@ -90,6 +90,9 @@ export default defineConfig(({ mode }) => ({
   ],
   base: '/',
   server: {
+    // Default to IPv4 loopback so local dev is reachable at 127.0.0.1 and localhost.
+    // Override with VITE_APP_HOST=0.0.0.0 when LAN/device access is needed.
+    host: process.env.VITE_APP_HOST || '127.0.0.1',
     port: parseInt(process.env.VITE_APP_PORT || '6173'),
     proxy: {
       // Proxy API routes to local public-api worker (port 8787) in dev

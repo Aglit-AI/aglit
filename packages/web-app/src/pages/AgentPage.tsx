@@ -10,6 +10,7 @@ import { SeoHead } from '../components/SeoHead';
 import { ArrowLeft, Bot } from '../components/icons';
 import { STORE_BASE_URL } from '../config';
 import { useStartupSplash } from '../hooks/useStartupSplash';
+import { useTypedTranslation } from '../i18n';
 
 // App URI scheme - defaults to aglit-ai, use aglit-ai-dev for local dev testing
 const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
@@ -36,6 +37,7 @@ interface AgentPageState {
  * URL pattern: /agents/:agentId (store.aglit.ai)
  */
 export function AgentPage() {
+  const { t } = useTypedTranslation();
   const { agentId } = useParams<{ agentId: string }>();
 
   // Hide startup splash immediately - this page doesn't need auth
@@ -53,7 +55,7 @@ export function AgentPage() {
     if (!agentId) {
       setState({
         loading: false,
-        error: 'Invalid agent URL. Agent ID is required.',
+        error: t('webApp.agentPage.errors.invalidUrl'),
         agent: null,
         evaluations: [],
         scenarios: [],
@@ -76,7 +78,7 @@ export function AgentPage() {
           if (response.status === 404) {
             setState({
               loading: false,
-              error: 'Agent not found. It may have been unpublished or the link is incorrect.',
+              error: t('webApp.agentPage.errors.notFound'),
               agent: null,
               evaluations: [],
               scenarios: [],
@@ -117,10 +119,10 @@ export function AgentPage() {
         setState({
           loading: false,
           error: isTimeout
-            ? 'Request timed out. Make sure the public-api worker is running on port 8787.'
+            ? t('webApp.agentPage.errors.timeout')
             : err instanceof Error
               ? err.message
-              : 'Failed to load agent information',
+              : t('webApp.agentPage.errors.loadFailed'),
           agent: null,
           evaluations: [],
           scenarios: [],
@@ -129,23 +131,23 @@ export function AgentPage() {
     };
 
     fetchAgentInfo();
-  }, [agentId]);
+  }, [agentId, t]);
 
   if (state.loading) {
     return (
       <>
         <SeoHead
-          title="Loading Agent | Aglit AI Agent Store"
-          description="Loading agent details from the Aglit AI Agent Store."
+          title={t('webApp.agentPage.seo.loadingTitle')}
+          description={t('webApp.agentPage.seo.loadingDescription')}
           canonicalUrl={getAgentCanonicalUrl(agentId)}
           robots="index, follow"
           ogImage={STORE_OG_IMAGE}
-          ogImageAlt="Aglit AI Agent Store"
+          ogImageAlt={t('webApp.agentPage.seo.ogImageAlt')}
         />
         <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center">
           <div className="text-center">
             <div className="animate-spin h-8 w-8 border-2 border-cyan-400 border-t-transparent rounded-full mx-auto mb-4" />
-            <p className="text-blue-200/70 text-sm">Loading agent information...</p>
+            <p className="text-blue-200/70 text-sm">{t('webApp.agentPage.loading')}</p>
           </div>
         </div>
       </>
@@ -156,26 +158,28 @@ export function AgentPage() {
     return (
       <>
         <SeoHead
-          title="Agent Not Found | Aglit AI Agent Store"
-          description="This agent could not be found in the Aglit AI Agent Store."
+          title={t('webApp.agentPage.seo.notFoundTitle')}
+          description={t('webApp.agentPage.seo.notFoundDescription')}
           canonicalUrl={STORE_CANONICAL_URL}
           robots="noindex, nofollow"
           ogImage={STORE_OG_IMAGE}
-          ogImageAlt="Aglit AI Agent Store"
+          ogImageAlt={t('webApp.agentPage.seo.ogImageAlt')}
         />
         <div className="min-h-screen bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4">
           <div className="text-center max-w-md">
             <div className="w-16 h-16 bg-blue-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
               <Bot className="h-8 w-8 text-blue-400" />
             </div>
-            <h1 className="text-xl font-bold text-white mb-2">Agent Not Found</h1>
+            <h1 className="text-xl font-bold text-white mb-2">
+              {t('webApp.agentPage.notFoundTitle')}
+            </h1>
             <p className="text-blue-200/70 text-sm mb-6">{state.error}</p>
             <a
               href="/"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-500/10 border border-blue-400/20 text-blue-300 text-sm font-medium hover:bg-blue-500/20 hover:border-blue-400/40 transition-colors"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Go Home</span>
+              <span>{t('webApp.agentPage.goHome')}</span>
             </a>
           </div>
         </div>
@@ -195,8 +199,7 @@ export function AgentPage() {
   const safeCategories = agent.categories?.map(c => sanitizeDisplayText(c, 64)) ?? [];
   const agentCanonicalUrl = getAgentCanonicalUrl(agentId);
   const agentDescription =
-    safeShortDescription ||
-    `Install ${safeName}, a secure computer agent from the Aglit AI Agent Store.`;
+    safeShortDescription || t('webApp.agentPage.defaultDescription', { name: safeName });
   const agentKeywords = ['secure AI agent', 'computer agent', 'agent store', ...safeCategories]
     .filter(Boolean)
     .join(', ');
@@ -230,13 +233,13 @@ export function AgentPage() {
   return (
     <>
       <SeoHead
-        title={`${safeName} | Aglit AI Agent Store`}
+        title={t('webApp.agentPage.seo.agentTitle', { name: safeName })}
         description={agentDescription}
         canonicalUrl={agentCanonicalUrl}
         keywords={agentKeywords}
         robots="index, follow"
         ogImage={STORE_OG_IMAGE}
-        ogImageAlt={`${safeName} in Aglit AI Agent Store`}
+        ogImageAlt={t('webApp.agentPage.seo.agentOgAlt', { name: safeName })}
         structuredData={agentStructuredData}
       />
       <div className="h-screen flex flex-col bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950">
@@ -269,7 +272,7 @@ export function AgentPage() {
                     d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
                   />
                 </svg>
-                <span>Download Agent</span>
+                <span>{t('webApp.agentPage.downloadAgent')}</span>
               </a>
             )}
           </div>
@@ -292,8 +295,10 @@ export function AgentPage() {
               />
             </svg>
             <p className="text-xs sm:text-sm text-yellow-200/90">
-              <span className="font-medium text-yellow-300">Security Notice:</span> Only download
-              agents from people you trust. Agents can have full access to your computer.
+              <span className="font-medium text-yellow-300">
+                {t('webApp.agentPage.securityNoticeLabel')}
+              </span>{' '}
+              {t('webApp.agentPage.securityNoticeBody')}
             </p>
           </div>
         </div>
@@ -318,7 +323,8 @@ export function AgentPage() {
               <div className="flex flex-wrap justify-center gap-2 mt-4">
                 {platformInfo && (
                   <span className="px-2.5 py-1 rounded-full bg-green-500/10 border border-green-400/20 text-green-300 text-xs font-medium">
-                    {platformInfo.icon} Available for {platformInfo.name}
+                    {platformInfo.icon}{' '}
+                    {t('webApp.agentPage.availableFor', { platform: platformInfo.name })}
                   </span>
                 )}
                 {safeCategories.length > 0 &&

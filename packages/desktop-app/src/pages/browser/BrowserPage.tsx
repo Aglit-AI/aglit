@@ -4,7 +4,7 @@ import { useTypedTranslation } from '@/i18n';
 import { type ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { AgentExamplePhrase, Provider, SessionConversation } from '@aglit-ai/types';
-import { BUILDER_SHORTCUT_COPY, normalizeExamplePhrase } from '@aglit-ai/types';
+import { normalizeExamplePhrase } from '@aglit-ai/types';
 import {
   Copy,
   Earth as Globe,
@@ -1443,8 +1443,8 @@ export function BrowserPage() {
           onFilterChange={() => {}}
           onCreateAction={handleQuickCreateBrowserProfile}
           createButtonText={t('common.action.create')}
-          pageTitle={BUILDER_SHORTCUT_COPY['build-browsers'].title}
-          pageDescription={BUILDER_SHORTCUT_COPY['build-browsers'].description}
+          pageTitle={t('builder.browsers.title')}
+          pageDescription={t('builder.browsers.description')}
           titleAction={<DocsButton onClick={handleOpenBrowserDocs} />}
           emptyStateTitle={t('profiles.status.noProfilesYet')}
           emptyStateDescription={t('profiles.status.createFirstProfile')}

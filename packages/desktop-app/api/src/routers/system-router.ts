@@ -1,4 +1,5 @@
 import {
+  AnywhereAccessSharePlatform,
   DEFAULT_TERMINAL_PROFILE_IDS,
   ProviderModelSettings,
   RemoteClientSession,
@@ -38,6 +39,7 @@ import {
   TunnelError,
 } from '../services/remote/remote-access-service';
 import { RemoteSessionService } from '../services/remote/remote-session-service';
+import { SubscriptionProxyService } from '../services/subscription/subscription-proxy-service';
 import { SystemSettings, SystemSettingsService } from '../services/system-settings-service';
 import { resolveToolDirectory, touchToolIndexEntry } from '../services/tool/shared/tool-filesystem';
 import { speak } from '../services/tool/first-party-providers/system/tools/kokoro-bridge';
@@ -86,6 +88,20 @@ const CHROME_EXTENSION_TARGET_PATH = path.join(
   PathManager.getUserDataPath(),
   CHROME_EXTENSION_FOLDER_NAME
 );
+const ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR = 'ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED';
+const ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED_ERROR =
+  'ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED';
+const ANYWHERE_ACCESS_SHARE_PLATFORMS: readonly AnywhereAccessSharePlatform[] = [
+  'facebook',
+  'messages',
+  'tiktok',
+  'instagram',
+];
+const ANYWHERE_ACCESS_SHARE_INTENT_MIN_WAIT_MS = 7_000;
+const ANYWHERE_ACCESS_SHARE_INTENT_MAX_AGE_MS = 30 * 60 * 1000;
+const isAnywhereAccessSharePlatform = (value: unknown): value is AnywhereAccessSharePlatform =>
+  typeof value === 'string' &&
+  (ANYWHERE_ACCESS_SHARE_PLATFORMS as readonly string[]).includes(value);
 
 const logResolvedOAuthUser = (userId: string, email?: string | null) => {
   const now = Date.now();
@@ -533,6 +549,138 @@ export function createSystemRouter(
       console.warn('[SystemRouter] Failed string-key terminal service resolve:', error);
     }
     return container.resolve(TerminalService);
+  };
+
+  const resolveAnywhereAccessSession = async (): Promise<{
+    userId: string;
+    email: string;
+    accessToken: string | null;
+  }> => {
+    const storageManager =
+      deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
+    const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
+      OAuthStorageHelper.STORAGE_KEY,
+      'sessions'
+    );
+
+    if (
+      !unifiedStorage ||
+      !unifiedStorage.userSessions ||
+      Object.keys(unifiedStorage.userSessions).length === 0
+    ) {
+      throw new Error('AUTHENTICATION_REQUIRED');
+    }
+
+    const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
+    if (!mostRecentSession || !mostRecentSession.user?.id) {
+      throw new Error('AUTHENTICATION_REQUIRED');
+    }
+
+    return {
+      userId: mostRecentSession.user.id,
+      email: mostRecentSession.user.email ?? '',
+      accessToken:
+        typeof mostRecentSession.tokens?.accessToken === 'string'
+          ? mostRecentSession.tokens.accessToken
+          : null,
+    };
+  };
+
+  const resolveAnywhereAccessEntitlement = async (
+    userId: string,
+    accessToken: string | null
+  ): Promise<{
+    eligible: boolean;
+    hasPaidPlan: boolean;
+    hasActiveShareUnlock: boolean;
+    canClaimShareUnlock: boolean;
+    shareUnlockExpiresAt: number | null;
+    shareUnlockClaimedAt: number | null;
+    shareUnlockPlatform: AnywhereAccessSharePlatform | null;
+  }> => {
+    const userService = container.resolve(UserInformationService);
+    const userResponse = await userService.getUser(userId).catch(() => null);
+    const user = userResponse?.user ?? null;
+    const nowMs = Date.now();
+
+    const localPaidPlan = userService.hasPaidPlan(user, nowMs);
+    let hasPaidPlan = localPaidPlan;
+
+    if (accessToken) {
+      try {
+        const subscriptionService = container.resolve(SubscriptionProxyService);
+        const remotePaidPlan = await subscriptionService.checkUserHasPaidPlan(accessToken);
+        hasPaidPlan = remotePaidPlan || localPaidPlan;
+      } catch (error) {
+        console.warn(
+          '⚠️ [SystemSettings] Failed to resolve paid plan from subscription service:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    const hasActiveShareUnlock = userService.hasActiveAnywhereAccessShareUnlock(user, nowMs);
+    const shareUnlockClaimedAt =
+      typeof user?.anywhereAccessShareUnlockClaimedAt === 'number'
+        ? user.anywhereAccessShareUnlockClaimedAt
+        : null;
+    const shareUnlockExpiresAt =
+      typeof user?.anywhereAccessShareUnlockExpiresAt === 'number'
+        ? user.anywhereAccessShareUnlockExpiresAt
+        : null;
+    const shareUnlockPlatform = isAnywhereAccessSharePlatform(
+      user?.anywhereAccessShareUnlockPlatform
+    )
+      ? user.anywhereAccessShareUnlockPlatform
+      : null;
+
+    return {
+      eligible: hasPaidPlan || hasActiveShareUnlock,
+      hasPaidPlan,
+      hasActiveShareUnlock,
+      canClaimShareUnlock: !hasPaidPlan && !hasActiveShareUnlock && shareUnlockClaimedAt === null,
+      shareUnlockExpiresAt,
+      shareUnlockClaimedAt,
+      shareUnlockPlatform,
+    };
+  };
+
+  const applyAnywhereAccessSetting = async (
+    userId: string,
+    enableAnywhereAccess: boolean,
+    requireTwoFactor: boolean | undefined
+  ): Promise<{ publicUrl?: string; requireTwoFactor: boolean }> => {
+    const systemSettingsService = container.resolve(SystemSettingsService);
+    await systemSettingsService.updateSettings({
+      enableAnywhereAccess,
+      ...(requireTwoFactor !== undefined
+        ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
+        : {}),
+    });
+
+    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+    const updateResult = await remoteAccessService.updateUserRemoteAccessSetting(
+      userId,
+      enableAnywhereAccess
+    );
+
+    try {
+      const remoteSessionService = container.resolve(RemoteSessionService);
+      remoteSessionService.publishSummaryUpdate();
+    } catch (notifyError) {
+      console.warn(
+        '⚠️ [SystemSettings] Unable to publish remote session update:',
+        notifyError instanceof Error ? notifyError.message : notifyError
+      );
+    }
+
+    return {
+      publicUrl:
+        typeof updateResult.publicUrl === 'string' && updateResult.publicUrl.length > 0
+          ? updateResult.publicUrl
+          : undefined,
+      requireTwoFactor: await systemSettingsService.isAnywhereAccessTwoFactorRequired(),
+    };
   };
 
   // Helper function to get current authenticated user from Google OAuth
@@ -2070,76 +2218,50 @@ export function createSystemRouter(
           });
         }
 
-        // Get OAuth user ID from current session
-        const storageManager =
-          deps?.storageManager || container.resolve<FileStorageManager>('FileStorageManager');
-        const unifiedStorage = await storageManager.get<UnifiedOAuthStorage>(
-          OAuthStorageHelper.STORAGE_KEY,
-          'sessions'
-        );
-
-        if (
-          !unifiedStorage ||
-          !unifiedStorage.userSessions ||
-          Object.keys(unifiedStorage.userSessions).length === 0
-        ) {
+        let session;
+        try {
+          session = await resolveAnywhereAccessSession();
+        } catch (sessionError) {
           return res.status(401).json({
             success: false,
             error: 'Not authenticated. Please sign in first.',
           });
         }
 
-        const mostRecentSession = OAuthStorageHelper.getMostRecentSession(unifiedStorage);
-        if (!mostRecentSession || !mostRecentSession.user?.id) {
-          return res.status(401).json({
-            success: false,
-            error: 'No active OAuth session found. Please sign in first.',
-          });
-        }
-
-        const userId = mostRecentSession.user.id;
+        const userId = session.userId;
         console.log(
-          `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${mostRecentSession.user.email})`
+          `🔐 [SystemSettings] Using OAuth user ID: ${userId} (${session.email || 'unknown'})`
         );
 
-        // Store setting in system settings (user-agnostic)
-        const systemSettingsService = container.resolve(SystemSettingsService);
-        await systemSettingsService.updateSettings({
-          enableAnywhereAccess,
-          ...(requireTwoFactor !== undefined
-            ? { requireAnywhereAccessTwoFactor: requireTwoFactor }
-            : {}),
-        });
+        const entitlement = await resolveAnywhereAccessEntitlement(userId, session.accessToken);
+        if (enableAnywhereAccess && !entitlement.eligible) {
+          return res.status(403).json({
+            success: false,
+            error: ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR,
+            message: 'Anywhere Access requires a paid plan or a one-time social share unlock.',
+            data: {
+              ...entitlement,
+              sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
+            },
+          } as any);
+        }
 
-        const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
-
-        // Register/deregister tunnel with Cloudflare Worker using OAuth user ID
-        const result = await remoteAccessService.updateUserRemoteAccessSetting(
+        const applyResult = await applyAnywhereAccessSetting(
           userId,
-          enableAnywhereAccess
+          enableAnywhereAccess,
+          requireTwoFactor
         );
 
         console.log(
           `✅ [SystemSettings] Anywhere access ${enableAnywhereAccess ? 'enabled' : 'disabled'} for ${userId}`
         );
 
-        const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
-        try {
-          const remoteSessionService = container.resolve(RemoteSessionService);
-          remoteSessionService.publishSummaryUpdate();
-        } catch (notifyError) {
-          console.warn(
-            '⚠️ [SystemSettings] Unable to publish remote session update:',
-            notifyError instanceof Error ? notifyError.message : notifyError
-          );
-        }
-
         res.json({
           success: true,
           message: 'Anywhere access setting updated successfully',
           enableAnywhereAccess,
-          publicUrl: result.publicUrl,
-          requireTwoFactor: twoFactorRequired,
+          publicUrl: applyResult.publicUrl,
+          requireTwoFactor: applyResult.requireTwoFactor,
         });
       } catch (error: any) {
         console.error('❌ [SystemSettings] Failed to update anywhere access:', error);
@@ -2150,6 +2272,176 @@ export function createSystemRouter(
       }
     }
   );
+
+  const getAnywhereAccessEligibilityHandler = async (_req: Request, res: Response) => {
+    try {
+      let session;
+      try {
+        session = await resolveAnywhereAccessSession();
+      } catch (_sessionError) {
+        return res.status(401).json({
+          success: false,
+          error: 'Not authenticated. Please sign in first.',
+        });
+      }
+
+      const entitlement = await resolveAnywhereAccessEntitlement(
+        session.userId,
+        session.accessToken
+      );
+      res.json({
+        success: true,
+        ...entitlement,
+        sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
+      });
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to load anywhere access eligibility:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to load anywhere access eligibility',
+      });
+    }
+  };
+
+  const claimAnywhereAccessShareUnlockHandler = async (req: Request, res: Response) => {
+    try {
+      const { platform, enableAnywhereAccess, requireTwoFactor } = req.body as {
+        platform?: string;
+        enableAnywhereAccess?: boolean;
+        requireTwoFactor?: boolean;
+        shareIntentOpenedAt?: number;
+        shareIntentWaitMs?: number;
+      };
+
+      if (!isAnywhereAccessSharePlatform(platform)) {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid platform. Must be one of facebook, messages, tiktok, instagram.',
+        });
+      }
+
+      if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid enableAnywhereAccess. Must be a boolean when provided',
+        });
+      }
+
+      if (requireTwoFactor !== undefined && typeof requireTwoFactor !== 'boolean') {
+        return res.status(400).json({
+          success: false,
+          error: 'Invalid requireTwoFactor. Must be a boolean when provided',
+        });
+      }
+
+      const shareIntentOpenedAtRaw =
+        typeof req.body?.shareIntentOpenedAt === 'number' ? req.body.shareIntentOpenedAt : null;
+      const shareIntentWaitMsRaw =
+        typeof req.body?.shareIntentWaitMs === 'number' ? req.body.shareIntentWaitMs : null;
+
+      let session;
+      try {
+        session = await resolveAnywhereAccessSession();
+      } catch (_sessionError) {
+        return res.status(401).json({
+          success: false,
+          error: 'Not authenticated. Please sign in first.',
+        });
+      }
+
+      const userService = container.resolve(UserInformationService);
+      const entitlementBefore = await resolveAnywhereAccessEntitlement(
+        session.userId,
+        session.accessToken
+      );
+      let claimed = false;
+
+      if (!entitlementBefore.hasPaidPlan && !entitlementBefore.hasActiveShareUnlock) {
+        if (shareIntentOpenedAtRaw === null || shareIntentWaitMsRaw === null) {
+          return res.status(400).json({
+            success: false,
+            error: 'SHARE_INTENT_REQUIRED',
+            message: 'Open a share action first, then claim your unlock.',
+          });
+        }
+
+        const now = Date.now();
+        const shareIntentAgeMs = now - shareIntentOpenedAtRaw;
+        const normalizedWaitMs = Math.max(0, Math.floor(shareIntentWaitMsRaw));
+        const isFreshIntent =
+          shareIntentAgeMs >= 0 && shareIntentAgeMs <= ANYWHERE_ACCESS_SHARE_INTENT_MAX_AGE_MS;
+        const waitedLongEnough = normalizedWaitMs >= ANYWHERE_ACCESS_SHARE_INTENT_MIN_WAIT_MS;
+        const elapsedLongEnough = shareIntentAgeMs >= ANYWHERE_ACCESS_SHARE_INTENT_MIN_WAIT_MS;
+
+        if (!isFreshIntent || !waitedLongEnough || !elapsedLongEnough) {
+          return res.status(400).json({
+            success: false,
+            error: 'SHARE_INTENT_NOT_CONFIRMED',
+            message:
+              'Best-effort share check not satisfied yet. Open the share flow and wait a few seconds before claiming.',
+          });
+        }
+
+        if (!entitlementBefore.canClaimShareUnlock) {
+          return res.status(409).json({
+            success: false,
+            error: ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED_ERROR,
+            message: 'This account has already used its one-time social share unlock.',
+          });
+        }
+
+        const claimResult = await userService.claimAnywhereAccessShareUnlock(
+          session.userId,
+          platform
+        );
+        if (!claimResult.created && claimResult.reason === 'already_claimed') {
+          return res.status(409).json({
+            success: false,
+            error: ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED_ERROR,
+            message: 'This account has already used its one-time social share unlock.',
+          });
+        }
+
+        claimed = claimResult.created;
+      }
+
+      const entitlement = await resolveAnywhereAccessEntitlement(
+        session.userId,
+        session.accessToken
+      );
+      if (!entitlement.eligible) {
+        return res.status(403).json({
+          success: false,
+          error: ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR,
+          message: 'Anywhere Access requires a paid plan or an active social share unlock.',
+          data: {
+            ...entitlement,
+            sharePlatforms: ANYWHERE_ACCESS_SHARE_PLATFORMS,
+          },
+        } as any);
+      }
+
+      let toggleResult: { publicUrl?: string; requireTwoFactor: boolean } | null = null;
+      if (enableAnywhereAccess === true) {
+        toggleResult = await applyAnywhereAccessSetting(session.userId, true, requireTwoFactor);
+      }
+
+      res.json({
+        success: true,
+        claimed,
+        entitlement,
+        enableAnywhereAccess: enableAnywhereAccess === true,
+        publicUrl: toggleResult?.publicUrl ?? null,
+        requireTwoFactor: toggleResult?.requireTwoFactor,
+      } as any);
+    } catch (error: any) {
+      console.error('❌ [SystemSettings] Failed to claim anywhere access social unlock:', error);
+      res.status(500).json({
+        success: false,
+        error: error?.message || 'Failed to claim anywhere access social unlock',
+      });
+    }
+  };
 
   const getRemoteSecuritySessionsHandler = createTypedHandler<
     '/system/security/remote-sessions',
@@ -2484,6 +2776,18 @@ export function createSystemRouter(
     path: '/settings/anywhere-access',
     method: 'PUT',
     handler: updateAnywhereAccessHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/anywhere-access/eligibility',
+    method: 'GET',
+    handler: getAnywhereAccessEligibilityHandler,
+  });
+
+  baseRouter.registerRoute({
+    path: '/settings/anywhere-access/share-unlock',
+    method: 'POST',
+    handler: claimAnywhereAccessShareUnlockHandler,
   });
 
   baseRouter.registerRoute({

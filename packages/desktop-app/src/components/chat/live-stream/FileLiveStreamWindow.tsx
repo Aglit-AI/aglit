@@ -1133,6 +1133,35 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     return null;
   }, [currentFrame, filePath]);
 
+  const latestPreviewDiff = useMemo(() => {
+    if (!isPreview || selectedFrameIndex >= 0 || fileFrames.length === 0) {
+      return null;
+    }
+    const latestFrame = fileFrames[fileFrames.length - 1];
+    if (!latestFrame) {
+      return null;
+    }
+    if (typeof latestFrame.diff === 'string' && latestFrame.diff.trim().length > 0) {
+      return latestFrame.diff;
+    }
+    if (latestFrame.before && latestFrame.after) {
+      return generateUnifiedDiff(latestFrame.before, latestFrame.after, filePath || 'file');
+    }
+    return null;
+  }, [fileFrames, filePath, isPreview, selectedFrameIndex]);
+
+  const latestPreviewDiffSnippet = useMemo(() => {
+    if (!latestPreviewDiff) {
+      return null;
+    }
+    return latestPreviewDiff.split('\n').slice(0, 80).join('\n');
+  }, [latestPreviewDiff]);
+
+  const latestPreviewDiffStats = useMemo(
+    () => extractDiffStats(latestPreviewDiff),
+    [latestPreviewDiff]
+  );
+
   const selectedFrameEventId = useMemo(() => {
     if (!currentFrame?.metadata || typeof currentFrame.metadata !== 'object') {
       return undefined;
@@ -1479,6 +1508,28 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   lineHighlights={textSpanLineHighlights}
                   compact={isPreview}
                   scrollToBottom={isTranscriptStream}
+                />
+              </div>
+            ) : isPreview && selectedFrameIndex < 0 && latestPreviewDiffSnippet ? (
+              <div className="h-full flex flex-col">
+                <div className="flex items-center justify-between border-b border-slate-800/60 bg-slate-900/70 px-2 py-1 text-[10px] text-slate-300">
+                  <span>Latest change</span>
+                  {latestPreviewDiffStats ? (
+                    <span className="font-mono">
+                      <span className="text-emerald-400">+{latestPreviewDiffStats.added}</span>{' '}
+                      <span className="text-rose-400">-{latestPreviewDiffStats.removed}</span>
+                    </span>
+                  ) : null}
+                </div>
+                <CodePreview
+                  value={latestPreviewDiffSnippet}
+                  language="diff"
+                  className="h-full"
+                  scrollable={false}
+                  textSize={previewTextSize}
+                  showLineNumbers={false}
+                  compact
+                  scrollToBottom={false}
                 />
               </div>
             ) : displayContent ? (

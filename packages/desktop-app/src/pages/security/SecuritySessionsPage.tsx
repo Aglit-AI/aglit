@@ -3,7 +3,6 @@ import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
-  BUILDER_SHORTCUT_COPY,
   RemoteClientSession,
   RemoteSessionLocation,
   RemoteSessionSummary,
@@ -662,8 +661,8 @@ export function SecuritySessionsPage() {
           filters={filters}
           activeFilter={activeFilter}
           onFilterChange={setActiveFilter}
-          pageTitle={BUILDER_SHORTCUT_COPY['build-security-sessions'].title}
-          pageDescription={BUILDER_SHORTCUT_COPY['build-security-sessions'].description}
+          pageTitle={t('builder.securitySessions.title')}
+          pageDescription={t('builder.securitySessions.description')}
           emptyStateTitle={t('security.sessions.noActiveSessions')}
           emptyStateDescription={t('security.sessions.noActiveSessionsDescription')}
           noResultsTitle={t('security.sessions.noResultsTitle')}

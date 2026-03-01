@@ -37,13 +37,6 @@ interface AgentsSidebarProps {
 
 const ROOT_AGENT_ID = 'root-agent';
 const DEVICE_SETUP_REQUIRED = 'device_setup_required';
-// Note: These are fallback values; actual display uses t() in component
-const ROOT_AGENT_FALLBACK: Agent = {
-  id: ROOT_AGENT_ID,
-  name: 'Root Agent',
-  shortDescription: '',
-  description: '',
-};
 
 export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const { t } = useTypedTranslation();
@@ -53,6 +46,12 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
   const [error, setError] = useState<string | null>(null);
   const [showAnywhereAccessDialog, setShowAnywhereAccessDialog] = useState(false);
   const openedAnywhereAccessDialogRef = useRef(false);
+  const rootAgentFallback: Agent = {
+    id: ROOT_AGENT_ID,
+    name: t('webApp.appPortal.rootAgentName'),
+    shortDescription: t('webApp.appPortal.rootAgentDescription'),
+    description: t('webApp.appPortal.rootAgentDescription'),
+  };
   const iosDownloadUrl = buildTrackedExternalUrl(
     'https://apps.apple.com/us/app/aglit-ai/id6754395814',
     {
@@ -94,7 +93,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
         // With user-level anywhere access, all agents are available
         const hasRoot = agentList.some(agent => agent.id === ROOT_AGENT_ID);
         setAgents(
-          hasRoot || agentList.length === 0 ? agentList : [ROOT_AGENT_FALLBACK, ...agentList]
+          hasRoot || agentList.length === 0 ? agentList : [rootAgentFallback, ...agentList]
         );
         return;
       }
@@ -104,7 +103,8 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
       console.error('Failed to load agents:', error);
       const status = (error as any)?.status;
       const requiresSetup = isRemoteSessionSetupRequiredError(error);
-      const message = error instanceof Error ? error.message : 'Failed to load agents';
+      const message =
+        error instanceof Error ? error.message : t('webApp.appPortal.errors.unableLoadAgents');
       if (requiresSetup) {
         setError(DEVICE_SETUP_REQUIRED);
       } else if (status === 404) {
@@ -216,7 +216,7 @@ export function AgentsSidebar({ isOpen, onClose }: AgentsSidebarProps) {
                 >
                   {t('home.anywhereAccess.downloadApp')}
                 </a>
-                <span className="mx-1">or</span>
+                <span className="mx-1">{t('webApp.or')}</span>
                 <a
                   href={androidDownloadUrl}
                   target="_blank"

@@ -3,69 +3,68 @@ import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-route
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
+import { useTypedTranslation } from './i18n';
 import { AgentPage } from './pages/AgentPage';
 import { initAnalytics, trackPageView } from './utils/analytics';
 
-const STORE_TITLE = 'Aglit AI Agent Store | Download Secure AI Agents';
-const STORE_DESCRIPTION =
-  'Browse and download secure AI agents from the Aglit AI Agent Store for productivity, operations, and developer workflows.';
-const STORE_KEYWORDS =
-  'AI agent store, secure AI agents, download AI agents, automation agents, computer agent marketplace';
 const STORE_CANONICAL_URL = 'https://store.aglit.ai/';
 const STORE_OG_IMAGE = 'https://aglit.ai/logo.png';
 
-const STORE_STRUCTURED_DATA = {
-  '@context': 'https://schema.org',
-  '@graph': [
-    {
-      '@type': 'WebSite',
-      name: 'Aglit AI Agent Store',
-      url: STORE_CANONICAL_URL,
-      description: STORE_DESCRIPTION,
-    },
-    {
-      '@type': 'CollectionPage',
-      name: 'Aglit AI Agent Store',
-      url: STORE_CANONICAL_URL,
-      description: STORE_DESCRIPTION,
-      isPartOf: {
-        '@type': 'WebSite',
-        name: 'Aglit AI',
-        url: 'https://aglit.ai',
-      },
-    },
-  ],
-};
-
 function StoreSeoListener() {
+  const { t } = useTypedTranslation();
   const location = useLocation();
   const path = location.pathname || '/';
   const canonicalUrl = path === '/' ? STORE_CANONICAL_URL : `https://store.aglit.ai${path}`;
+  const storeTitle = t('webApp.store.seo.title');
+  const storeDescription = t('webApp.store.seo.description');
+  const storeKeywords = t('webApp.store.seo.keywords');
+  const structuredData = {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        '@type': 'WebSite',
+        name: t('webApp.store.seo.siteName'),
+        url: STORE_CANONICAL_URL,
+        description: storeDescription,
+      },
+      {
+        '@type': 'CollectionPage',
+        name: t('webApp.store.seo.siteName'),
+        url: STORE_CANONICAL_URL,
+        description: storeDescription,
+        isPartOf: {
+          '@type': 'WebSite',
+          name: t('webApp.brandName'),
+          url: 'https://aglit.ai',
+        },
+      },
+    ],
+  };
 
   if (path.startsWith('/agents/')) {
     return (
       <SeoHead
-        title="Agent Details | Aglit AI Agent Store"
-        description="Review agent capabilities, security notes, and install instructions from the Aglit AI Agent Store."
+        title={t('webApp.store.seo.agentDetailsTitle')}
+        description={t('webApp.store.seo.agentDetailsDescription')}
         canonicalUrl={canonicalUrl}
-        keywords={STORE_KEYWORDS}
+        keywords={storeKeywords}
         robots="index, follow"
         ogImage={STORE_OG_IMAGE}
-        ogImageAlt="Aglit AI Agent Store"
+        ogImageAlt={t('webApp.store.seo.ogImageAlt')}
       />
     );
   }
 
   return (
     <SeoHead
-      title={STORE_TITLE}
-      description={STORE_DESCRIPTION}
+      title={storeTitle}
+      description={storeDescription}
       canonicalUrl={STORE_CANONICAL_URL}
-      keywords={STORE_KEYWORDS}
+      keywords={storeKeywords}
       robots="index, follow, max-image-preview:large"
       ogImage={STORE_OG_IMAGE}
-      ogImageAlt="Aglit AI Agent Store"
-      structuredData={STORE_STRUCTURED_DATA}
+      ogImageAlt={t('webApp.store.seo.ogImageAlt')}
+      structuredData={structuredData}
     />
   );
 }
@@ -113,6 +112,8 @@ function StoreApp() {
  * Simple landing page for the store
  */
 function StoreLandingPage() {
+  const { t } = useTypedTranslation();
+
   return (
     <div
       className="bg-gradient-to-br from-slate-950 via-slate-900 to-neutral-950 flex items-center justify-center px-4 flex-grow"
@@ -134,17 +135,15 @@ function StoreLandingPage() {
             />
           </svg>
         </div>
-        <h1 className="text-2xl font-bold text-white mb-3">Aglit AI Agent Store</h1>
-        <p className="text-blue-200/70 text-sm mb-6">
-          Browse and download AI agents to automate your workflows.
-        </p>
+        <h1 className="text-2xl font-bold text-white mb-3">{t('webApp.store.landing.title')}</h1>
+        <p className="text-blue-200/70 text-sm mb-6">{t('webApp.store.landing.subtitle')}</p>
         <a
           href="https://aglit.ai"
           data-analytics-event="store_learn_more_click"
           data-analytics-label="store_landing_learn_more"
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-500/10 border border-blue-400/20 text-blue-300 text-sm font-medium hover:bg-blue-500/20 hover:border-blue-400/40 transition-colors"
         >
-          Learn more about Aglit AI
+          {t('webApp.store.landing.learnMore')}
         </a>
       </div>
     </div>

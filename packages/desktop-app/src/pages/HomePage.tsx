@@ -26,7 +26,6 @@ import type {
   RootAgentContextId,
   SessionConversation,
 } from '@aglit-ai/types';
-import { BUILDER_SHORTCUT_COPY, HOME_PAGE_COPY } from '@aglit-ai/types';
 import {
   Bot,
   CalendarClock,
@@ -73,6 +72,7 @@ const AgentCard = memo(function AgentCard({
   examplePhraseTagFilter?: string | string[] | null;
   defaultDescription: string;
 }) {
+  const { t } = useTypedTranslation();
   const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
@@ -107,7 +107,7 @@ const AgentCard = memo(function AgentCard({
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)] sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
         >
           <MessageSquare size={13} />
-          Chat
+          {t('common.nav.chat')}
         </button>
         <button
           type="button"
@@ -115,7 +115,7 @@ const AgentCard = memo(function AgentCard({
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
         >
           <VoiceBarsIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-          Speak
+          {t('webApp.appPortal.speak')}
         </button>
       </div>
     </article>
@@ -137,16 +137,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
-    return context.defaultInitialMessage || 'Build an agent for me';
-  }, []);
+    return context.defaultInitialMessage || t('home.builderFallback.agent');
+  }, [t]);
   const taskBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.taskBuilder);
-    return context.defaultInitialMessage || 'Create an automated task for me';
-  }, []);
+    return context.defaultInitialMessage || t('home.builderFallback.task');
+  }, [t]);
   const toolBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.toolBuilder);
-    return context.defaultInitialMessage || 'Help me build a tool';
-  }, []);
+    return context.defaultInitialMessage || t('home.builderFallback.tool');
+  }, [t]);
   const agents = useAgentStore(state => state.agents);
   const { data: tasks = [] } = useTasks();
   const runTaskMutation = useRunTask();
@@ -543,15 +543,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       setRunningTaskId(taskId);
       try {
         await runTaskMutation.mutateAsync({ taskId, triggerSource: 'manual' });
-        toast.success(`Launched "${taskName}".`);
+        toast.success(t('home.tasks.launchedToast', { name: taskName }));
       } catch (error) {
-        toast.error(`Failed to launch "${taskName}".`);
+        toast.error(t('home.tasks.launchFailedToast', { name: taskName }));
         console.error('[HomePage] Failed to launch task:', error);
       } finally {
         setRunningTaskId(current => (current === taskId ? null : current));
       }
     },
-    [runTaskMutation, toast]
+    [runTaskMutation, t, toast]
   );
 
   return (
@@ -595,9 +595,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
                 <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
-                  {HOME_PAGE_COPY.buildSection.title}
+                  {t('home.buildSection.title')}
                 </h2>
-                <p className="text-xs text-slate-400">{HOME_PAGE_COPY.buildSection.subtitle}</p>
+                <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
               </div>
             </div>
             <div className="grid max-w-2xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -610,11 +610,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 <div className="flex items-center gap-2 mb-1.5">
                   <Bot className="h-3.5 w-3.5 text-slate-50" />
                   <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {BUILDER_SHORTCUT_COPY['build-agents'].title}
+                    {t('builder.agents.title')}
                   </span>
                 </div>
                 <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {BUILDER_SHORTCUT_COPY['build-agents'].description}
+                  {t('builder.agents.description')}
                 </p>
                 <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                   <span>{t('home.build')}</span>
@@ -631,11 +631,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 <div className="flex items-center gap-2 mb-1.5">
                   <Wrench className="h-3.5 w-3.5 text-slate-50" />
                   <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {BUILDER_SHORTCUT_COPY['build-tools'].title}
+                    {t('builder.tools.title')}
                   </span>
                 </div>
                 <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {BUILDER_SHORTCUT_COPY['build-tools'].description}
+                  {t('builder.tools.description')}
                 </p>
                 <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                   <span>{t('home.build')}</span>
@@ -652,11 +652,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 <div className="flex items-center gap-2 mb-1.5">
                   <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
                   <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {BUILDER_SHORTCUT_COPY['build-tasks'].title}
+                    {t('builder.tasks.title')}
                   </span>
                 </div>
                 <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {BUILDER_SHORTCUT_COPY['build-tasks'].description}
+                  {t('builder.tasks.description')}
                 </p>
                 <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
                   <span>{t('home.build')}</span>
@@ -671,12 +671,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="mb-2 flex items-center gap-2">
                 <CalendarClock className="h-3 w-3 text-sky-400 sm:h-3.5 sm:w-3.5" />
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-                  Your Tasks
+                  {t('home.tasks.title')}
                 </h3>
               </div>
               <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
                 {homeTasks.map(task => {
-                  const taskName = task.name?.trim() || 'Untitled Task';
+                  const taskName = task.name?.trim() || t('home.tasks.untitledTask');
                   const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
                   return (
                     <div
@@ -691,8 +691,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         onClick={() => void handleLaunchTask(task.id, taskName)}
                         disabled={runTaskMutation.isPending}
                         className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
-                        aria-label={`Launch ${taskName}`}
-                        title={isRunning ? 'Launching…' : `Launch ${taskName}`}
+                        aria-label={t('home.tasks.launchTask', { name: taskName })}
+                        title={
+                          isRunning
+                            ? t('home.tasks.launching')
+                            : t('home.tasks.launchTask', { name: taskName })
+                        }
                       >
                         <PlayCircle size={12} />
                       </button>
@@ -709,18 +713,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
                 <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
-                  {HOME_PAGE_COPY.agentsSection.title}
+                  {t('home.agentsSection.title')}
                 </h2>
-                <p className="text-xs text-slate-400">{HOME_PAGE_COPY.agentsSection.subtitle}</p>
+                <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
               </div>
             </div>
             {featuredAgents.length === 0 ? (
               <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
                 <div className="space-y-2 max-w-sm">
-                  <p>{HOME_PAGE_COPY.emptyAgents.title}</p>
-                  <p className="text-[11px] text-slate-500">
-                    {HOME_PAGE_COPY.emptyAgents.description}
-                  </p>
+                  <p>{t('home.emptyAgents.title')}</p>
+                  <p className="text-[11px] text-slate-500">{t('home.emptyAgents.description')}</p>
                   <button
                     type="button"
                     onClick={onNavigateToAgents}
@@ -780,7 +782,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   >
                     {t('home.anywhereAccess.downloadApp')}
                   </a>
-                  <span>or</span>
+                  <span>{t('home.anywhereAccess.or')}</span>
                   <a
                     href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
                     target="_blank"
@@ -788,7 +790,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                     className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
                     onClick={e => e.stopPropagation()}
                   >
-                    Android app
+                    {t('home.anywhereAccess.downloadAndroidApp')}
                   </a>{' '}
                   {t('home.anywhereAccess.bestExperience')}
                 </p>
@@ -811,7 +813,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               )}
               <span>L</span>
             </kbd>
-            {wakeWordSummonEnabled && <span>or say "Hey Lucas"</span>}
+            {wakeWordSummonEnabled && (
+              <span>{t('home.wakeWordSummonHint', { phrase: 'Hey Lucas' })}</span>
+            )}
           </div>
         </div>
       </div>

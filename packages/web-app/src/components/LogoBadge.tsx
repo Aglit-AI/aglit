@@ -1,9 +1,12 @@
+import { useTypedTranslation } from '../i18n';
+
 type LogoBadgeProps = {
   variant?: 'default' | 'hero';
   className?: string;
 };
 
 export const LogoBadge = ({ variant = 'default', className = '' }: LogoBadgeProps) => {
+  const { t } = useTypedTranslation();
   const isHero = variant === 'hero';
 
   const wrapperClasses = isHero
@@ -20,8 +23,8 @@ export const LogoBadge = ({ variant = 'default', className = '' }: LogoBadgeProp
 
   return (
     <span className={`group ${wrapperClasses} ${className}`}>
-      <img src="/logo-icon.png" alt="Aglit AI" className={imageClasses} />
-      <span className={textClasses}>Aglit AI</span>
+      <img src="/logo-icon.png" alt={t('webApp.brandName')} className={imageClasses} />
+      <span className={textClasses}>{t('webApp.brandName')}</span>
     </span>
   );
 };

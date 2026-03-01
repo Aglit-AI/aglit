@@ -40,7 +40,6 @@ import { WebView } from 'react-native-webview';
 import type { components } from '@aglit-ai/types';
 import {
   ActiveSessionSnapshot,
-  BUILDER_SHORTCUT_COPY,
   type BuilderShortcutKey,
   type ChatModeParam,
   type ChatUIMode,
@@ -48,7 +47,6 @@ import {
   type ComputerMetricsToolResult,
   ConversationSearchResult,
   type CreateUserWithOAuthRequest,
-  HOME_PAGE_COPY,
   PROVIDER_MODELS,
   type Provider,
   type ProviderModelInfo,
@@ -10072,8 +10070,8 @@ true;
     () => [
       {
         key: 'build-agents',
-        title: BUILDER_SHORTCUT_COPY['build-agents'].title,
-        description: BUILDER_SHORTCUT_COPY['build-agents'].description,
+        title: t('builder.agents.title'),
+        description: t('builder.agents.description'),
         icon: Bot,
         onPress: () => {
           logAppEvent('builder_shortcut_tapped', { shortcut: 'build_agents' });
@@ -10084,8 +10082,8 @@ true;
       },
       {
         key: 'build-tools',
-        title: BUILDER_SHORTCUT_COPY['build-tools'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tools'].description,
+        title: t('builder.tools.title'),
+        description: t('builder.tools.description'),
         icon: Wrench,
         onPress: () => {
           logAppEvent('builder_shortcut_tapped', { shortcut: 'build_tools' });
@@ -10097,8 +10095,8 @@ true;
       },
       {
         key: 'build-tasks',
-        title: BUILDER_SHORTCUT_COPY['build-tasks'].title,
-        description: BUILDER_SHORTCUT_COPY['build-tasks'].description,
+        title: t('builder.tasks.title'),
+        description: t('builder.tasks.description'),
         icon: CalendarClock,
         onPress: () => {
           logAppEvent('builder_shortcut_tapped', { shortcut: 'build_tasks' });
@@ -10109,8 +10107,8 @@ true;
       },
       {
         key: 'build-browsers',
-        title: BUILDER_SHORTCUT_COPY['build-browsers'].title,
-        description: BUILDER_SHORTCUT_COPY['build-browsers'].description,
+        title: t('builder.browsers.title'),
+        description: t('builder.browsers.description'),
         icon: Globe,
         onPress: () => {
           logAppEvent('builder_shortcut_tapped', { shortcut: 'build_browsers' });
@@ -10124,8 +10122,8 @@ true;
       },
       {
         key: 'build-containers',
-        title: BUILDER_SHORTCUT_COPY['build-containers'].title,
-        description: BUILDER_SHORTCUT_COPY['build-containers'].description,
+        title: t('builder.containers.title'),
+        description: t('builder.containers.description'),
         icon: Container,
         onPress: () => {
           logAppEvent('builder_shortcut_tapped', { shortcut: 'build_containers' });
@@ -10138,7 +10136,7 @@ true;
         },
       },
     ],
-    [createRootAgentChatTarget, logAppEvent, queueActiveChat]
+    [createRootAgentChatTarget, logAppEvent, queueActiveChat, t]
   );
 
   const homeBuildShortcuts = useMemo(() => {
@@ -10191,7 +10189,7 @@ true;
       activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null)
     );
   }, [activeRemoteDeviceName, remoteDevices]);
-  const agentsSectionTitle = HOME_PAGE_COPY.agentsSection.title;
+  const agentsSectionTitle = t('home.agentsSection.title');
 
   const tryReuseServerSessionForDevice = useCallback(
     async (deviceId: string): Promise<boolean> => {
@@ -11790,7 +11788,7 @@ true;
                   </View>
                   <View style={styles.footerCopyrightContainer}>
                     <Text style={styles.footerCopyright}>
-                      © {new Date().getFullYear()} Aglit AI
+                      {t('webApp.footer.copyright', { year: new Date().getFullYear() })}
                     </Text>
                   </View>
                 </View>
@@ -11804,10 +11802,8 @@ true;
                 <View style={styles.sectionHeader}>
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
-                    <Text style={styles.sectionTitle}>{HOME_PAGE_COPY.buildSection.title}</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      {HOME_PAGE_COPY.buildSection.subtitle}
-                    </Text>
+                    <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
+                    <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
                   </View>
                 </View>
 
@@ -11942,9 +11938,7 @@ true;
                   <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
                   <View>
                     <Text style={styles.sectionTitle}>{agentsSectionTitle}</Text>
-                    <Text style={styles.sectionSubtitle}>
-                      {HOME_PAGE_COPY.agentsSection.subtitle}
-                    </Text>
+                    <Text style={styles.sectionSubtitle}>{t('home.agentsSection.subtitle')}</Text>
                   </View>
                 </View>
 
@@ -11986,10 +11980,8 @@ true;
                   </TouchableOpacity>
                 ) : displayedAgents.length === 0 ? (
                   <View style={styles.menuEmpty}>
-                    <Text style={styles.menuEmptyTitle}>{HOME_PAGE_COPY.emptyAgents.title}</Text>
-                    <Text style={styles.menuEmptyBody}>
-                      {HOME_PAGE_COPY.emptyAgents.description}
-                    </Text>
+                    <Text style={styles.menuEmptyTitle}>{t('home.emptyAgents.title')}</Text>
+                    <Text style={styles.menuEmptyBody}>{t('home.emptyAgents.description')}</Text>
                   </View>
                 ) : (
                   <>
