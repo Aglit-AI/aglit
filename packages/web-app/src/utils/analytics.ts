@@ -1,7 +1,4 @@
-const GA_MEASUREMENT_ID =
-  (typeof import.meta !== 'undefined'
-    ? (import.meta.env?.VITE_WEB_GA_MEASUREMENT_ID ?? '').trim()
-    : '') || 'G-9BD7CF7579';
+const GA_MEASUREMENT_ID = 'G-9BD7CF7579';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';
@@ -10,12 +7,10 @@ const ANONYMOUS_ID_COOKIE_KEY = 'aglit_analytics_anonymous_id';
 const ANONYMOUS_ID_QUERY_PARAM = 'aglit_anonymous_id';
 const DEFAULT_ATTRIBUTION_MEDIUM = 'web_link';
 const DEFAULT_ATTRIBUTION_CAMPAIGN = 'web_navigation';
-const CROSS_DOMAIN_LINKER_DOMAINS = ['aglit.ai', 'app.aglit.ai', 'store.aglit.ai'] as const;
 const SCROLL_MILESTONES = [25, 50, 75, 90] as const;
 const SECTION_INTERSECTION_THRESHOLD = 0.35;
 const MAX_TRACKED_TEXT_LENGTH = 120;
 const ANONYMOUS_ID_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
-let missingMeasurementIdLogged = false;
 
 declare global {
   interface Window {
@@ -173,7 +168,6 @@ let identityHydrated = false;
 let anonymousIdCache: string | null = null;
 let currentUserId: string | null = null;
 let autoTrackingStarted = false;
-let webVitalsTrackingStarted = false;
 let currentScrollPath = '';
 let scrollMilestonesSeen = new Set<number>();
 let scrollTicking = false;
@@ -181,18 +175,6 @@ let sectionObserver: IntersectionObserver | null = null;
 let seenSectionKeys = new Set<string>();
 
 const canTrack = (): boolean => getConsentStatus() === 'granted' && analyticsLoaded;
-
-const hasValidGaMeasurementId = (): boolean => GA_MEASUREMENT_ID.length > 0;
-
-const logMissingMeasurementId = () => {
-  if (missingMeasurementIdLogged) {
-    return;
-  }
-  missingMeasurementIdLogged = true;
-  console.warn(
-    '[analytics] VITE_WEB_GA_MEASUREMENT_ID is not configured; skipping Google Analytics for web-app.'
-  );
-};
 
 const parseUrl = (rawUrl: string): URL | null => {
   if (typeof window === 'undefined') {
@@ -332,108 +314,6 @@ const registerPageContext = (pagePath?: string) => {
     window.requestAnimationFrame(() => {
       refreshSectionObservers(normalizedPath);
     });
-  }
-};
-
-const startWebVitalsTracking = () => {
-  if (webVitalsTrackingStarted || typeof window === 'undefined') {
-    return;
-  }
-  if (typeof PerformanceObserver === 'undefined') {
-    return;
-  }
-
-  webVitalsTrackingStarted = true;
-  const initialPath = getCurrentPath();
-  const reported = new Set<string>();
-  const reportMetric = (metricName: 'FCP' | 'LCP' | 'CLS', metricValue: number) => {
-    if (!Number.isFinite(metricValue) || reported.has(metricName)) {
-      return;
-    }
-    reported.add(metricName);
-    trackEvent('web_vital', {
-      metric_name: metricName,
-      metric_value: Number(metricValue.toFixed(4)),
-      page_path: initialPath,
-    });
-  };
-
-  try {
-    const paintObserver = new PerformanceObserver(list => {
-      for (const entry of list.getEntries()) {
-        if (entry.name === 'first-contentful-paint') {
-          reportMetric('FCP', entry.startTime);
-          paintObserver.disconnect();
-          break;
-        }
-      }
-    });
-    paintObserver.observe({ type: 'paint', buffered: true });
-  } catch {
-    // Ignore browser support issues.
-  }
-
-  try {
-    let latestLcp = 0;
-    const lcpObserver = new PerformanceObserver(list => {
-      const entries = list.getEntries();
-      const last = entries[entries.length - 1];
-      if (last) {
-        latestLcp = last.startTime;
-      }
-    });
-    lcpObserver.observe({ type: 'largest-contentful-paint', buffered: true });
-
-    const flushLcp = () => {
-      if (latestLcp > 0) {
-        reportMetric('LCP', latestLcp);
-      }
-      lcpObserver.disconnect();
-    };
-
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.visibilityState === 'hidden') {
-          flushLcp();
-        }
-      },
-      { once: true }
-    );
-    window.addEventListener('pagehide', flushLcp, { once: true });
-  } catch {
-    // Ignore browser support issues.
-  }
-
-  try {
-    let clsValue = 0;
-    const clsObserver = new PerformanceObserver(list => {
-      for (const entry of list.getEntries()) {
-        const shift = entry as PerformanceEntry & { hadRecentInput?: boolean; value?: number };
-        if (!shift.hadRecentInput && typeof shift.value === 'number') {
-          clsValue += shift.value;
-        }
-      }
-    });
-    clsObserver.observe({ type: 'layout-shift', buffered: true });
-
-    const flushCls = () => {
-      reportMetric('CLS', clsValue);
-      clsObserver.disconnect();
-    };
-
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.visibilityState === 'hidden') {
-          flushCls();
-        }
-      },
-      { once: true }
-    );
-    window.addEventListener('pagehide', flushCls, { once: true });
-  } catch {
-    // Ignore browser support issues.
   }
 };
 
@@ -585,11 +465,6 @@ const loadGoogleAnalytics = (): void => {
     return;
   }
 
-  if (!hasValidGaMeasurementId()) {
-    logMissingMeasurementId();
-    return;
-  }
-
   if (analyticsLoaded) {
     return;
   }
@@ -621,17 +496,11 @@ const loadGoogleAnalytics = (): void => {
     document.head?.appendChild(script);
   }
 
-  window.gtag('set', 'linker', {
-    domains: [...CROSS_DOMAIN_LINKER_DOMAINS],
-    accept_incoming: true,
-    decorate_forms: true,
-  });
   window.gtag('js', new Date());
   window.gtag('config', GA_MEASUREMENT_ID, { send_page_view: false });
   analyticsLoaded = true;
   applyIdentityToAnalytics();
   startAutoTracking();
-  startWebVitalsTracking();
   registerPageContext();
 };
 
@@ -676,11 +545,6 @@ export const setConsentStatus = (status: 'granted' | 'denied'): void => {
  */
 export const initAnalytics = (): boolean => {
   if (typeof window === 'undefined') {
-    return false;
-  }
-
-  if (!hasValidGaMeasurementId()) {
-    logMissingMeasurementId();
     return false;
   }
 
@@ -743,28 +607,14 @@ export const trackPageView = (path?: string) => {
     path ||
     (typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '/');
   registerPageContext(pagePath);
-  window.gtag?.(
-    'event',
-    'page_view',
-    withDomainContext({
-      page_path: pagePath,
-      send_to: GA_MEASUREMENT_ID,
-    })
-  );
+  window.gtag?.('event', 'page_view', withDomainContext({ page_path: pagePath }));
 };
 
 export const trackEvent = (action: string, params?: AnalyticsParams) => {
   if (!canTrack()) {
     return;
   }
-  window.gtag?.(
-    'event',
-    action,
-    withDomainContext({
-      ...params,
-      send_to: GA_MEASUREMENT_ID,
-    })
-  );
+  window.gtag?.('event', action, withDomainContext(params));
 };
 
 export const trackFunnelEvent = (eventName: FunnelEventName, params?: AnalyticsParams) => {
