@@ -554,6 +554,7 @@ function MarketingHomePage() {
               <button
                 type="button"
                 onClick={() => handleDownloadFor('win')}
+                data-analytics-skip="true"
                 className="hidden items-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-800/60 px-3.5 py-2 text-xs font-medium text-slate-300 transition-all hover:border-slate-400/60 hover:bg-slate-700/60 hover:text-white sm:inline-flex"
               >
                 <Windows className="h-3.5 w-3.5" />
@@ -562,6 +563,7 @@ function MarketingHomePage() {
               <button
                 type="button"
                 onClick={() => handleDownloadFor('mac')}
+                data-analytics-skip="true"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/50 bg-gradient-to-r from-blue-600 to-cyan-500 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(6,182,212,0.25)] transition-all hover:shadow-[0_0_28px_rgba(6,182,212,0.45)]"
               >
                 <Apple className="h-3.5 w-3.5" />
@@ -597,6 +599,7 @@ function MarketingHomePage() {
             <button
               type="button"
               onClick={startOAuthFlow}
+              data-analytics-skip="true"
               className="inline-flex w-full max-w-[280px] items-center justify-center gap-2 rounded-xl border border-cyan-300/35 bg-cyan-500/15 px-6 py-3 text-sm font-semibold text-cyan-100 transition-all hover:border-cyan-200/60 hover:bg-cyan-500/25 hover:text-white"
             >
               <Sparkles className="h-4 w-4" />
@@ -608,6 +611,7 @@ function MarketingHomePage() {
                 <button
                   type="button"
                   onClick={() => handleDownloadFor('mac')}
+                  data-analytics-skip="true"
                   className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]"
                 >
                   <Apple className="h-4 w-4" />
@@ -616,6 +620,7 @@ function MarketingHomePage() {
                 <button
                   type="button"
                   onClick={() => handleDownloadFor('win')}
+                  data-analytics-skip="true"
                   className="inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white"
                 >
                   <Windows className="h-4 w-4" />
@@ -638,6 +643,8 @@ function MarketingHomePage() {
                 By downloading, you agree to our{' '}
                 <Link
                   to="/terms"
+                  data-analytics-event="terms_link_click"
+                  data-analytics-label="hero_terms_link"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
                   Terms of Service
@@ -645,6 +652,8 @@ function MarketingHomePage() {
                 ,{' '}
                 <Link
                   to="/privacy"
+                  data-analytics-event="privacy_link_click"
+                  data-analytics-label="hero_privacy_link"
                   className="text-slate-500 underline transition-colors hover:text-slate-400"
                 >
                   Privacy Policy
@@ -807,6 +816,8 @@ function MarketingHomePage() {
           <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Link
               to="/security"
+              data-analytics-event="security_overview_click"
+              data-analytics-label="security_resources_overview_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
               <h3 className="text-sm font-semibold text-cyan-200">Security Overview</h3>
@@ -816,6 +827,8 @@ function MarketingHomePage() {
             </Link>
             <Link
               to="/blog/topic/secure-computer-agent"
+              data-analytics-event="security_topic_click"
+              data-analytics-label="security_resources_secure_agent_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
               <h3 className="text-sm font-semibold text-cyan-200">Secure Computer Agent</h3>
@@ -825,6 +838,8 @@ function MarketingHomePage() {
             </Link>
             <Link
               to="/blog/topic/browser-automation-security"
+              data-analytics-event="security_topic_click"
+              data-analytics-label="security_resources_browser_terminal_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
               <h3 className="text-sm font-semibold text-cyan-200">Browser and Terminal Security</h3>
@@ -834,6 +849,8 @@ function MarketingHomePage() {
             </Link>
             <Link
               to="/blog/topic/enterprise-agent-governance"
+              data-analytics-event="security_topic_click"
+              data-analytics-label="security_resources_governance_card"
               className="rounded-xl border border-blue-300/20 bg-slate-900/70 p-4 transition-colors hover:border-cyan-300/40 hover:bg-slate-800/70"
             >
               <h3 className="text-sm font-semibold text-cyan-200">Enterprise Governance</h3>

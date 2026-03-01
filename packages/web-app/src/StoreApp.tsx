@@ -140,6 +140,8 @@ function StoreLandingPage() {
         </p>
         <a
           href="https://aglit.ai"
+          data-analytics-event="store_learn_more_click"
+          data-analytics-label="store_landing_learn_more"
           className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-500/10 border border-blue-400/20 text-blue-300 text-sm font-medium hover:bg-blue-500/20 hover:border-blue-400/40 transition-colors"
         >
           Learn more about Aglit AI
