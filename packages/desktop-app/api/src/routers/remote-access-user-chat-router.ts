@@ -3246,6 +3246,67 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
+  apiRouter.get(
+    '/system/package-resources/home-widgets',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'GET /system/package-resources/home-widgets',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const searchParams = new URLSearchParams();
+          const referenceId =
+            typeof req.query?.referenceId === 'string' ? req.query.referenceId.trim() : '';
+          if (referenceId) {
+            searchParams.set('referenceId', referenceId);
+          }
+
+          if (typeof req.query?.includeData === 'string') {
+            const includeData = req.query.includeData.trim();
+            if (includeData.length > 0) {
+              searchParams.set('includeData', includeData);
+            }
+          }
+
+          const queryString = searchParams.toString();
+          const targetPath = `/system/package-resources/home-widgets${
+            queryString ? `?${queryString}` : ''
+          }`;
+          const targetUrl = `${getMainServerUrl()}${targetPath}`;
+
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to proxy home widgets:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to load home widgets',
+          });
+        }
+      }
+    )
+  );
+
   // Direct tool execution via AgentManagementService - no localhost HTTP proxy
   // This is more secure than exposing REST endpoints on localhost.
   // Support both:

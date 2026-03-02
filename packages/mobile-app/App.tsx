@@ -96,6 +96,10 @@ import {
 } from 'lucide-react-native';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
+import {
+  type MobileHomeWidgetItem,
+  MobileHomeWidgetsSection,
+} from './components/home/MobileHomeWidgetsSection';
 import { AnywhereAccessDialog } from './components/remote-access/AnywhereAccessDialog';
 import {
   type RemoteDevicePickerEntry,
@@ -1021,6 +1025,7 @@ const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Lucas';
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
+const HOME_WIDGET_REFRESH_INTERVAL_MS = 5_000;
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -1034,6 +1039,12 @@ type AuthPayload = {
 type AgentSummary = components['schemas']['RemoteAgentSummary'] & {};
 
 type TaskSummary = components['schemas']['Task'];
+
+type MobileHomeWidgetsResponse = {
+  success?: boolean;
+  widgets?: MobileHomeWidgetItem[];
+  generatedAt?: string;
+};
 
 type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
   preview?: string | null;
@@ -1880,6 +1891,9 @@ export default function App(): React.JSX.Element {
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
+  const [homeWidgets, setHomeWidgets] = useState<MobileHomeWidgetItem[]>([]);
+  const [homeWidgetsLoading, setHomeWidgetsLoading] = useState(false);
+  const homeWidgetsRefreshInFlightRef = useRef(false);
   const previewDebug = useCallback((message: string, details?: Record<string, unknown>) => {
     if (!__DEV__) {
       return;
@@ -8146,6 +8160,131 @@ true;
     }
   }, [executeTaskTool, hasSession, resetRemoteAccessCredentials]);
 
+  const loadHomeWidgets = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!hasSession) {
+        setHomeWidgets([]);
+        setHomeWidgetsLoading(false);
+        return;
+      }
+      if (homeWidgetsRefreshInFlightRef.current) {
+        return;
+      }
+
+      homeWidgetsRefreshInFlightRef.current = true;
+      const silent = options?.silent === true;
+
+      if (!silent) {
+        setHomeWidgetsLoading(true);
+      }
+      try {
+        const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+        const widgetsUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/system/package-resources/home-widgets?agentId=${encodeURIComponent(
+            resolvedAgent.baseAgentId
+          )}`,
+          resolvedAgent.deviceId
+        );
+        const response = await fetchWithRetry(
+          widgetsUrl,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders({}),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_, res) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+            onAccountDeleted: handleAccountDeleted,
+          }
+        );
+
+        if (!response.ok) {
+          const errorPayload = await response.json().catch(() => null);
+          const error = new Error(
+            errorPayload?.message ||
+              errorPayload?.error ||
+              `Widget request failed (${response.status})`
+          ) as Error & { status?: number; body?: unknown };
+          error.status = response.status;
+          error.body = errorPayload;
+          throw error;
+        }
+
+        const rawData = await response.json();
+        const data = decryptResponseData<MobileHomeWidgetsResponse>(rawData);
+        const nextWidgets = Array.isArray(data?.widgets) ? data.widgets : [];
+        if (__DEV__) {
+          const primitiveCounts = nextWidgets.reduce<Record<string, number>>((acc, widget) => {
+            const primitive = typeof widget?.primitive === 'string' ? widget.primitive : 'unknown';
+            acc[primitive] = (acc[primitive] ?? 0) + 1;
+            return acc;
+          }, {});
+          console.log('[home-widgets] Loaded widgets', {
+            count: nextWidgets.length,
+            primitiveCounts,
+          });
+        }
+        setHomeWidgets(nextWidgets);
+      } catch (error) {
+        console.warn('Failed to load home widgets', error);
+        const reason = getRemoteSessionErrorReason(error);
+        const needsKeyReset =
+          (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+          isEncryptionKeyMismatchError(error);
+        if (needsKeyReset) {
+          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        }
+      } finally {
+        if (!silent) {
+          setHomeWidgetsLoading(false);
+        }
+        homeWidgetsRefreshInFlightRef.current = false;
+      }
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildAuthHeaders,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      refreshAccessTokenSafely,
+      resetRemoteAccessCredentials,
+    ]
+  );
+
+  useEffect(() => {
+    if (!hasSession) {
+      return undefined;
+    }
+
+    const refreshWidgets = () => {
+      if (AppState.currentState !== 'active') {
+        return;
+      }
+      void loadHomeWidgets({ silent: true });
+    };
+
+    const appStateSubscription = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        void loadHomeWidgets({ silent: true });
+      }
+    });
+
+    const refreshInterval = setInterval(refreshWidgets, HOME_WIDGET_REFRESH_INTERVAL_MS);
+
+    return () => {
+      clearInterval(refreshInterval);
+      appStateSubscription.remove();
+    };
+  }, [hasSession, loadHomeWidgets]);
+
   const clearSessionData = useCallback(async () => {
     if (!hasSession) {
       Alert.alert(t('settings.signInRequired'), t('settings.signInRequiredToDelete'));
@@ -8428,6 +8567,7 @@ true;
       } finally {
         setRunningTaskId(current => (current === task.id ? null : current));
         void loadTasks();
+        void loadHomeWidgets();
       }
     },
     [
@@ -8435,6 +8575,7 @@ true;
       extractTaskRunId,
       extractTaskRunSessionId,
       isRestoringSession,
+      loadHomeWidgets,
       loadTasks,
       logAppEvent,
       queueActiveChat,
@@ -8497,8 +8638,10 @@ true;
             void loadAgents();
             void loadChats(CHAT_FETCH_LIMIT, { reset: true });
             void loadTasks();
+            void loadHomeWidgets();
           } else {
             setTasks([]);
+            setHomeWidgets([]);
           }
         }
         logAppEvent('remote_device_delete_completed', { has_device_id: Boolean(deviceId) });
@@ -8527,6 +8670,7 @@ true;
       applyRemoteSessionForDevice,
       loadAgents,
       loadChats,
+      loadHomeWidgets,
       loadTasks,
       logAppEvent,
       persistRemoteSessionMap,
@@ -9165,24 +9309,27 @@ true;
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
       void loadTasks();
+      void loadHomeWidgets();
     } else {
       setAgents([]);
       setChats([]);
       setTasks([]);
+      setHomeWidgets([]);
       setAgentsPage(0);
       setTotalChatCount(0);
       setChatFetchLimit(CHAT_FETCH_LIMIT);
       setChatPage(0);
     }
-  }, [hasSession, loadAgents, loadChats, loadTasks]);
+  }, [hasSession, loadAgents, loadChats, loadHomeWidgets, loadTasks]);
 
   useEffect(() => {
     if (hasSession && activeRemoteDeviceIdRef.current) {
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
       void loadTasks();
+      void loadHomeWidgets();
     }
-  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats, loadTasks]);
+  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats, loadHomeWidgets, loadTasks]);
 
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
@@ -9412,7 +9559,8 @@ true;
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
     void loadTasks();
-  }, [loadAgents, loadChats, loadTasks, logAppEvent, twoFactorChallenge]);
+    void loadHomeWidgets();
+  }, [loadAgents, loadChats, loadHomeWidgets, loadTasks, logAppEvent, twoFactorChallenge]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -10227,6 +10375,9 @@ true;
           loadTasks().catch(err => {
             console.warn('[handlePullToRefresh] loadTasks failed:', err);
           }),
+          loadHomeWidgets().catch(err => {
+            console.warn('[handlePullToRefresh] loadHomeWidgets failed:', err);
+          }),
         ]),
         timeout,
       ]).catch(err => {
@@ -10242,6 +10393,7 @@ true;
     isRestoringSession,
     loadAgents,
     loadChats,
+    loadHomeWidgets,
     loadTasks,
     logAppEvent,
   ]);
@@ -10369,6 +10521,8 @@ true;
       activeRemoteDeviceName ?? (fallbackName && fallbackName.length > 0 ? fallbackName : null)
     );
   }, [activeRemoteDeviceName, remoteDevices]);
+  const hasPersistentComputerFooter =
+    hasSession && (Boolean(currentComputerName) || canSwitchComputers);
   const agentsSectionTitle = t('home.agentsSection.title');
 
   const tryReuseServerSessionForDevice = useCallback(
@@ -10476,6 +10630,21 @@ true;
     // Keep horizontal scroll but reveal more task title text.
     return Math.max(172, Math.min(Math.round(buildCardSize * 1.3), 312));
   }, [buildCardSize]);
+
+  const widgetCardWidth = useMemo(
+    () => Math.max(200, Math.min(Math.round(buildCardSize * 1.2), 300)),
+    [buildCardSize]
+  );
+
+  const handleOpenHomeWidgetLink = useCallback((url: string) => {
+    const resolved = toAbsoluteUrl(url);
+    if (!resolved) {
+      return;
+    }
+    void Linking.openURL(resolved).catch(error => {
+      console.warn('[home-widgets] Failed to open widget link:', error);
+    });
+  }, []);
 
   const computerMetricCards = useMemo(
     () => [
@@ -10990,6 +11159,8 @@ true;
                 const isPaused = conversation.status === 'paused' || sseSession?.hasPendingApproval;
                 const isActive =
                   conversation.status === 'active' || sseSession?.status === 'active';
+                const previewFramePath = resolveConversationPreviewFramePath(conversation);
+                const hasPreviewFrame = Boolean(previewFramePath);
                 const previewImageDataUrl = chatPreviewImageBySessionId[conversation.id];
                 const previewParts = resolveConversationPreviewParts(conversation);
                 const hasPreviewText = Boolean(
@@ -11102,37 +11273,39 @@ true;
                         </View>
                       ) : null}
                     </View>
-                    <View style={styles.menuItemPreview}>
-                      {previewImageDataUrl ? (
-                        <Image
-                          source={{ uri: previewImageDataUrl }}
-                          style={styles.menuItemPreviewImage}
-                          resizeMode="cover"
-                          onLoadStart={() => {
-                            previewDebug('image load start', {
-                              sessionId: conversation.id,
-                              dataUrlLength: previewImageDataUrl.length,
-                            });
-                          }}
-                          onLoad={() => {
-                            previewDebug('image load success', {
-                              sessionId: conversation.id,
-                            });
-                          }}
-                          onError={event => {
-                            console.warn('[preview] image load error', {
-                              sessionId: conversation.id,
-                              error: event.nativeEvent.error,
-                              dataUrlLength: previewImageDataUrl.length,
-                            });
-                          }}
-                        />
-                      ) : (
-                        <View style={styles.menuItemPreviewFallback}>
-                          <MessageSquare size={14} color="#64748b" strokeWidth={2} />
-                        </View>
-                      )}
-                    </View>
+                    {hasPreviewFrame ? (
+                      <View style={styles.menuItemPreview}>
+                        {previewImageDataUrl ? (
+                          <Image
+                            source={{ uri: previewImageDataUrl }}
+                            style={styles.menuItemPreviewImage}
+                            resizeMode="cover"
+                            onLoadStart={() => {
+                              previewDebug('image load start', {
+                                sessionId: conversation.id,
+                                dataUrlLength: previewImageDataUrl.length,
+                              });
+                            }}
+                            onLoad={() => {
+                              previewDebug('image load success', {
+                                sessionId: conversation.id,
+                              });
+                            }}
+                            onError={event => {
+                              console.warn('[preview] image load error', {
+                                sessionId: conversation.id,
+                                error: event.nativeEvent.error,
+                                dataUrlLength: previewImageDataUrl.length,
+                              });
+                            }}
+                          />
+                        ) : (
+                          <View style={styles.menuItemPreviewFallback}>
+                            <MessageSquare size={14} color="#64748b" strokeWidth={2} />
+                          </View>
+                        )}
+                      </View>
+                    ) : null}
                   </TouchableOpacity>
                 );
               }}
@@ -11854,7 +12027,10 @@ true;
 
         <ScrollView
           ref={mainScrollViewRef}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[
+            styles.content,
+            hasPersistentComputerFooter ? styles.contentWithComputerFooter : null,
+          ]}
           refreshControl={
             hasSession ? (
               <RefreshControl
@@ -11979,6 +12155,14 @@ true;
 
           {hasSession ? (
             <>
+              <MobileHomeWidgetsSection
+                widgets={homeWidgets}
+                isLoading={homeWidgetsLoading}
+                maxWidth={sectionMaxWidth}
+                cardWidth={widgetCardWidth}
+                onOpenLink={handleOpenHomeWidgetLink}
+              />
+
               {homeTasks.length > 0 ? (
                 <View
                   style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}
@@ -12300,34 +12484,36 @@ true;
                   </View>
                 </ScrollView>
               </View>
-
-              {currentComputerName || canSwitchComputers ? (
-                <View style={[styles.homeSelectedComputerRow, { maxWidth: sectionMaxWidth }]}>
-                  {currentComputerName ? (
-                    <View style={styles.homeSelectedComputerMeta}>
-                      <Cpu size={14} color="#94a3b8" strokeWidth={2.2} />
-                      <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
-                        {t('mobileApp.computer.selected', { name: currentComputerName })}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {canSwitchComputers ? (
-                    <TouchableOpacity
-                      onPress={() => {
-                        setDevicePickerMode('switch');
-                        setShowDevicePicker(true);
-                      }}
-                    >
-                      <Text style={styles.homeSelectedComputerSwitchLink}>
-                        {t('mobileApp.computer.tapToSwitch')}
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              ) : null}
             </>
           ) : null}
         </ScrollView>
+
+        {hasPersistentComputerFooter ? (
+          <View pointerEvents="box-none" style={styles.homeSelectedComputerFooterContainer}>
+            <View style={[styles.homeSelectedComputerRow, { maxWidth: sectionMaxWidth }]}>
+              {currentComputerName ? (
+                <View style={styles.homeSelectedComputerMeta}>
+                  <Cpu size={14} color="#94a3b8" strokeWidth={2.2} />
+                  <Text style={styles.homeSelectedComputerLabel} numberOfLines={1}>
+                    {t('mobileApp.computer.selected', { name: currentComputerName })}
+                  </Text>
+                </View>
+              ) : null}
+              {canSwitchComputers ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    setDevicePickerMode('switch');
+                    setShowDevicePicker(true);
+                  }}
+                >
+                  <Text style={styles.homeSelectedComputerSwitchLink}>
+                    {t('mobileApp.computer.tapToSwitch')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        ) : null}
       </View>
 
       {renderNavigationDrawer()}
@@ -12441,6 +12627,9 @@ const styles = StyleSheet.create({
     paddingTop: 24,
     paddingBottom: Platform.OS === 'android' ? 24 : 48,
     gap: 16,
+  },
+  contentWithComputerFooter: {
+    paddingBottom: Platform.OS === 'android' ? 120 : 136,
   },
   sessionAlert: {
     flexDirection: 'row',
@@ -13220,12 +13409,25 @@ const styles = StyleSheet.create({
   homeTaskRunButtonDisabled: {
     opacity: 0.6,
   },
+  homeSelectedComputerFooterContainer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: Platform.OS === 'android' ? 12 : 18,
+    zIndex: 20,
+  },
   homeSelectedComputerRow: {
     width: '100%',
     alignSelf: 'center',
-    marginTop: -4,
-    marginBottom: 2,
-    paddingHorizontal: 2,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(2,6,23,0.94)',
+    paddingVertical: 8,
+    paddingHorizontal: 12,
     alignItems: 'center',
     gap: 4,
   },

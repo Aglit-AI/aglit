@@ -290,20 +290,48 @@ let cachedUserRoutes: Set<string> | null = null;
 let cachedPublicRoutes: Set<string> | null = null;
 let cachedUserPatterns: string[] | null = null;
 let cachedPublicPatterns: string[] | null = null;
+let lastCacheRefreshAt = 0;
+const DEV_CACHE_REFRESH_INTERVAL_MS = 1000;
 
 /**
  * Initialize the route cache at startup.
  * Uses generated types instead of parsing YAML.
  */
 export function initializeRouteCache(): void {
+  const previousUserSize = cachedUserRoutes?.size ?? null;
+  const previousPublicSize = cachedPublicRoutes?.size ?? null;
+
   cachedUserRoutes = getAllowedRoutes('user');
   cachedPublicRoutes = getAllowedRoutes('public');
   cachedUserPatterns = getAllPathPatterns('user');
   cachedPublicPatterns = getAllPathPatterns('public');
-  console.log(
-    `\u2705 [ChatApiRouteValidator] Route cache initialized: ` +
-      `${cachedUserRoutes.size} user routes, ${cachedPublicRoutes.size} public routes`
-  );
+  lastCacheRefreshAt = Date.now();
+
+  const userCount = cachedUserRoutes.size;
+  const publicCount = cachedPublicRoutes.size;
+  const shouldLog =
+    previousUserSize === null ||
+    previousPublicSize === null ||
+    previousUserSize !== userCount ||
+    previousPublicSize !== publicCount;
+
+  if (shouldLog) {
+    console.log(
+      `\u2705 [ChatApiRouteValidator] Route cache initialized: ` +
+        `${userCount} user routes, ${publicCount} public routes`
+    );
+  }
+}
+
+function maybeRefreshRouteCache(): void {
+  if (!shouldReloadRoutes) {
+    return;
+  }
+  const now = Date.now();
+  if (now - lastCacheRefreshAt < DEV_CACHE_REFRESH_INTERVAL_MS) {
+    return;
+  }
+  initializeRouteCache();
 }
 
 /**
@@ -386,6 +414,8 @@ export function createRouteValidationMiddleware(
   }
 
   return (req: Request, res: Response, next: NextFunction) => {
+    maybeRefreshRouteCache();
+
     const method = req.method;
     const path = req.path;
 

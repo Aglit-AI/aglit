@@ -2774,6 +2774,15 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
 
+  // Legacy mobile builds request this endpoint without ?agentId.
+  // Default to root-agent so routing and remote security can resolve the target agent.
+  if (
+    url.pathname === '/remote-access/user/api/system/package-resources/home-widgets' &&
+    !url.searchParams.has('agentId')
+  ) {
+    url.searchParams.set('agentId', 'root-agent');
+  }
+
   const publicChatMatch = url.pathname === '/chats' || url.pathname.startsWith('/chats/');
   const agentOptionalPaths = new Set([
     '/remote-access/user/api/agents',

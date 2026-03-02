@@ -600,6 +600,42 @@ paths:
                     type: object
 
   # ---------------------------------------------------------------------------
+  # Package Resources (user-only)
+  # ---------------------------------------------------------------------------
+  /system/package-resources/home-widgets:
+    get:
+      operationId: listHomeWidgets
+      summary: List package-managed home widgets
+      tags: [Management]
+      parameters:
+        - name: referenceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeData
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Home widgets payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  widgets:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+
+  # ---------------------------------------------------------------------------
   # User-Only Routes
   # ---------------------------------------------------------------------------
   /chats/{sessionId}/title:
