@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
+/* eslint-disable max-lines */
+
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Blocks,
