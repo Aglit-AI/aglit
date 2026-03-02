@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { spawn, execSync } = require('child_process');
 const dotenv = require('dotenv');
 
 function loadEnvFile(filePath, label) {
@@ -20,6 +20,194 @@ function loadEnvFile(filePath, label) {
 
 const repoRoot = path.resolve(__dirname, '..', '..', '..');
 const localRoot = path.resolve(__dirname, '..');
+const lockDir = path.join(repoRoot, '.dev-locks');
+const desktopDevLockPath = path.join(lockDir, 'desktop-dev.lock.json');
+
+function isPidAlive(pid) {
+  const numericPid = Number.parseInt(String(pid), 10);
+  if (!Number.isFinite(numericPid) || numericPid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(numericPid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function listRunningDesktopDevPids() {
+  if (process.platform === 'win32') {
+    try {
+      const psScript = [
+        '$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine;',
+        '$rows | ConvertTo-Json -Compress',
+      ].join(' ');
+      const escaped = psScript.replace(/"/g, '\\"');
+      const payload = execSync(`powershell -NoProfile -Command "${escaped}"`, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf-8',
+      }).trim();
+      if (!payload) {
+        return [];
+      }
+      const parsed = JSON.parse(payload);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      return rows
+        .map(row => ({
+          pid: Number.parseInt(row.ProcessId, 10),
+          commandLine: (row.CommandLine || '').replace(/\\/g, '/'),
+        }))
+        .filter(
+          row =>
+            Number.isFinite(row.pid) &&
+            row.pid > 0 &&
+            row.commandLine.includes('packages/desktop-app/scripts/run-dev.js')
+        )
+        .map(row => row.pid);
+    } catch {
+      return [];
+    }
+  }
+
+  try {
+    const rows = execSync('ps -axo pid=,command=', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+    const pids = [];
+    for (const row of rows) {
+      const match = row.match(/^(\d+)\s+(.*)$/);
+      if (!match) {
+        continue;
+      }
+      const pid = Number.parseInt(match[1], 10);
+      const commandLine = (match[2] || '').replace(/\\/g, '/');
+      if (
+        Number.isFinite(pid) &&
+        pid > 0 &&
+        commandLine.includes('/packages/desktop-app/scripts/run-dev.js')
+      ) {
+        pids.push(pid);
+      }
+    }
+    return pids;
+  } catch {
+    return [];
+  }
+}
+
+function listChildPidsUnix(pid) {
+  try {
+    const out = execSync(`pgrep -P ${pid}`, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split(/\s+/)
+      .map(value => Number.parseInt(value, 10))
+      .filter(value => Number.isFinite(value) && value > 0);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function killProcessTree(pid) {
+  const numericPid = Number.parseInt(String(pid), 10);
+  if (!Number.isFinite(numericPid) || numericPid <= 0 || numericPid === process.pid) {
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      execSync(`taskkill /PID ${numericPid} /T /F`, { stdio: 'ignore' });
+    } catch {
+      // Ignore if process is already gone.
+    }
+    return;
+  }
+  for (const childPid of listChildPidsUnix(numericPid)) {
+    killProcessTree(childPid);
+  }
+  try {
+    process.kill(numericPid, 'SIGTERM');
+  } catch {
+    // Ignore if process is already gone.
+  }
+  try {
+    process.kill(numericPid, 'SIGKILL');
+  } catch {
+    // Ignore if process is already gone.
+  }
+}
+
+function readJsonFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeDesktopDevLock() {
+  fs.mkdirSync(lockDir, { recursive: true });
+  fs.writeFileSync(
+    desktopDevLockPath,
+    JSON.stringify(
+      {
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        cwd: process.cwd(),
+      },
+      null,
+      2
+    ) + '\n',
+    'utf-8'
+  );
+}
+
+function clearDesktopDevLock() {
+  const current = readJsonFile(desktopDevLockPath);
+  if (!current || Number(current.pid) !== process.pid) {
+    return;
+  }
+  try {
+    fs.rmSync(desktopDevLockPath, { force: true });
+  } catch {
+    // Ignore lock cleanup errors during shutdown.
+  }
+}
+
+function ensureSingleDesktopDevInstance() {
+  for (const pid of listRunningDesktopDevPids()) {
+    if (pid !== process.pid && isPidAlive(pid)) {
+      console.log(`[run-dev] Stopping pre-existing desktop dev instance (pid=${pid})`);
+      killProcessTree(pid);
+    }
+  }
+
+  const current = readJsonFile(desktopDevLockPath);
+  const existingPid = Number(current?.pid);
+  if (
+    Number.isFinite(existingPid) &&
+    existingPid > 0 &&
+    existingPid !== process.pid &&
+    isPidAlive(existingPid)
+  ) {
+    console.log(`[run-dev] Found existing desktop dev instance (pid=${existingPid}); stopping it`);
+    killProcessTree(existingPid);
+  }
+  writeDesktopDevLock();
+}
+
+ensureSingleDesktopDevInstance();
 
 loadEnvFile(path.join(repoRoot, '.env.shared'), '.env.shared');
 loadEnvFile(path.join(repoRoot, '.env.development'), '.env.development');
@@ -61,6 +249,31 @@ const child = spawn(command, args, {
   shell: false,
 });
 
+process.on('SIGINT', () => {
+  clearDesktopDevLock();
+  try {
+    child.kill('SIGINT');
+  } catch {
+    // Ignore shutdown errors.
+  }
+  process.exit(130);
+});
+
+process.on('SIGTERM', () => {
+  clearDesktopDevLock();
+  try {
+    child.kill('SIGTERM');
+  } catch {
+    // Ignore shutdown errors.
+  }
+  process.exit(143);
+});
+
+process.on('exit', () => {
+  clearDesktopDevLock();
+});
+
 child.on('exit', code => {
+  clearDesktopDevLock();
   process.exit(code ?? 1);
 });

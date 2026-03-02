@@ -203,6 +203,102 @@ const isAlive = pid => {
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+const listProcessRowsUnix = () => {
+  try {
+    const output = execSync('ps -axo pid=,ppid=,command=', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    }).trim();
+    if (!output) {
+      return [];
+    }
+    return output
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean)
+      .map(line => {
+        const match = line.match(/^(\d+)\s+(\d+)\s+(.*)$/);
+        if (!match) {
+          return null;
+        }
+        return {
+          pid: Number.parseInt(match[1], 10),
+          ppid: Number.parseInt(match[2], 10),
+          commandLine: match[3] || '',
+        };
+      })
+      .filter(entry => entry && Number.isFinite(entry.pid));
+  } catch {
+    return [];
+  }
+};
+
+const listProcessRowsWindows = () => {
+  try {
+    const psScript = [
+      '$procs = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine;',
+      '$items = @();',
+      'foreach ($proc in $procs) {',
+      '  $items += [pscustomobject]@{',
+      '    pid = $proc.ProcessId;',
+      '    ppid = $proc.ParentProcessId;',
+      '    commandLine = $proc.CommandLine',
+      '  };',
+      '}',
+      '$items | ConvertTo-Json -Compress',
+    ].join(' ');
+    const escaped = psScript.replace(/"/g, '\\"');
+    const output = execSync(`powershell -NoProfile -Command "${escaped}"`, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    }).trim();
+    if (!output) {
+      return [];
+    }
+    const parsed = JSON.parse(output);
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows
+      .map(row => ({
+        pid: Number.parseInt(row.pid, 10),
+        ppid: Number.parseInt(row.ppid, 10),
+        commandLine: row.commandLine || '',
+      }))
+      .filter(entry => Number.isFinite(entry.pid) && entry.pid > 0);
+  } catch {
+    return [];
+  }
+};
+
+const listProcessRows = () => (IS_WINDOWS ? listProcessRowsWindows() : listProcessRowsUnix());
+
+const collectAncestorPids = rows => {
+  const byPid = new Map(rows.map(row => [row.pid, row]));
+  const ancestors = new Set([process.pid]);
+  let currentPid = process.ppid;
+  while (Number.isFinite(currentPid) && currentPid > 0 && !ancestors.has(currentPid)) {
+    ancestors.add(currentPid);
+    const parent = byPid.get(currentPid);
+    if (!parent) {
+      break;
+    }
+    currentPid = parent.ppid;
+  }
+  return ancestors;
+};
+
+const isDuplicateBackgroundWatcher = commandLine => {
+  const normalized = normalizeCommandLine(commandLine);
+  if (!normalized.includes(normalizeCommandLine(REPO_ROOT))) {
+    return false;
+  }
+  return (
+    normalized.includes('node_modules/.bin/vite build --mode development --watch') ||
+    normalized.includes('packages/desktop-app/scripts/run-dev.js') ||
+    normalized.includes('packages/public-api/infra/scripts/dev-local.js') ||
+    normalized.includes('scripts/dev/dev-watch.js')
+  );
+};
+
 const terminateProcess = async (pid, reason) => {
   console.log(`[dev-guard] Stopping ${pid} (${reason})`);
   if (IS_WINDOWS) {
@@ -228,6 +324,23 @@ const terminateProcess = async (pid, reason) => {
     } catch (error) {
       console.warn(`[dev-guard] Failed to SIGKILL ${pid}:`, error?.message || error);
     }
+  }
+};
+
+const killDuplicateBackgroundWatchers = async () => {
+  const rows = listProcessRows();
+  const ancestorPids = collectAncestorPids(rows);
+  for (const row of rows) {
+    if (!Number.isFinite(row.pid) || row.pid <= 0) {
+      continue;
+    }
+    if (ancestorPids.has(row.pid)) {
+      continue;
+    }
+    if (!isDuplicateBackgroundWatcher(row.commandLine || '')) {
+      continue;
+    }
+    await terminateProcess(row.pid, 'duplicate background dev watcher');
   }
 };
 
@@ -293,6 +406,8 @@ const main = async () => {
       );
     }
   }
+
+  await killDuplicateBackgroundWatchers();
 };
 
 main().catch(error => {

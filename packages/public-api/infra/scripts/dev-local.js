@@ -17,6 +17,9 @@
 const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..', '..');
+const DEV_LOCK_DIR = path.join(REPO_ROOT, '.dev-locks');
+const PUBLIC_API_DEV_LOCK_PATH = path.join(DEV_LOCK_DIR, 'public-api-dev.lock.json');
 const PLATFORM_SUFFIX =
   process.platform === 'darwin'
     ? 'macos'
@@ -94,6 +97,191 @@ const RESET = '\x1b[0m';
 const YELLOW = '\x1b[33m';
 const GREEN = '\x1b[32m';
 const CYAN = '\x1b[36m';
+
+function isPidAlive(pid) {
+  const numericPid = Number.parseInt(String(pid), 10);
+  if (!Number.isFinite(numericPid) || numericPid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(numericPid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function listRunningPublicApiDevPids() {
+  if (process.platform === 'win32') {
+    try {
+      const psScript = [
+        '$rows = Get-CimInstance Win32_Process | Select-Object ProcessId,CommandLine;',
+        '$rows | ConvertTo-Json -Compress',
+      ].join(' ');
+      const escaped = psScript.replace(/"/g, '\\"');
+      const payload = execSync(`powershell -NoProfile -Command "${escaped}"`, {
+        stdio: ['ignore', 'pipe', 'ignore'],
+        encoding: 'utf-8',
+      }).trim();
+      if (!payload) {
+        return [];
+      }
+      const parsed = JSON.parse(payload);
+      const rows = Array.isArray(parsed) ? parsed : [parsed];
+      return rows
+        .map(row => ({
+          pid: Number.parseInt(row.ProcessId, 10),
+          commandLine: (row.CommandLine || '').replace(/\\/g, '/'),
+        }))
+        .filter(
+          row =>
+            Number.isFinite(row.pid) &&
+            row.pid > 0 &&
+            row.commandLine.includes('packages/public-api/infra/scripts/dev-local.js')
+        )
+        .map(row => row.pid);
+    } catch {
+      return [];
+    }
+  }
+
+  try {
+    const rows = execSync('ps -axo pid=,command=', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split('\n')
+      .map(line => line.trim())
+      .filter(Boolean);
+    const pids = [];
+    for (const row of rows) {
+      const match = row.match(/^(\d+)\s+(.*)$/);
+      if (!match) {
+        continue;
+      }
+      const pid = Number.parseInt(match[1], 10);
+      const commandLine = (match[2] || '').replace(/\\/g, '/');
+      if (
+        Number.isFinite(pid) &&
+        pid > 0 &&
+        commandLine.includes('/packages/public-api/infra/scripts/dev-local.js')
+      ) {
+        pids.push(pid);
+      }
+    }
+    return pids;
+  } catch {
+    return [];
+  }
+}
+
+function listChildPidsUnix(pid) {
+  try {
+    return execSync(`pgrep -P ${pid}`, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf-8',
+    })
+      .trim()
+      .split(/\s+/)
+      .map(value => Number.parseInt(value, 10))
+      .filter(value => Number.isFinite(value) && value > 0);
+  } catch {
+    return [];
+  }
+}
+
+function killProcessTree(pid) {
+  const numericPid = Number.parseInt(String(pid), 10);
+  if (!Number.isFinite(numericPid) || numericPid <= 0 || numericPid === process.pid) {
+    return;
+  }
+  if (process.platform === 'win32') {
+    try {
+      execSync(`taskkill /PID ${numericPid} /T /F`, { stdio: 'ignore' });
+    } catch {
+      // Ignore if process already exited.
+    }
+    return;
+  }
+  for (const childPid of listChildPidsUnix(numericPid)) {
+    killProcessTree(childPid);
+  }
+  try {
+    process.kill(numericPid, 'SIGTERM');
+  } catch {
+    // Ignore if process already exited.
+  }
+  try {
+    process.kill(numericPid, 'SIGKILL');
+  } catch {
+    // Ignore if process already exited.
+  }
+}
+
+function readJsonFile(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) {
+      return null;
+    }
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch {
+    return null;
+  }
+}
+
+function writePublicApiDevLock() {
+  fs.mkdirSync(DEV_LOCK_DIR, { recursive: true });
+  fs.writeFileSync(
+    PUBLIC_API_DEV_LOCK_PATH,
+    JSON.stringify(
+      {
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        cwd: process.cwd(),
+      },
+      null,
+      2
+    ) + '\n',
+    'utf-8'
+  );
+}
+
+function clearPublicApiDevLock() {
+  const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
+  if (!current || Number(current.pid) !== process.pid) {
+    return;
+  }
+  try {
+    fs.rmSync(PUBLIC_API_DEV_LOCK_PATH, { force: true });
+  } catch {
+    // Ignore lock cleanup failures.
+  }
+}
+
+function ensureSinglePublicApiDevInstance() {
+  for (const pid of listRunningPublicApiDevPids()) {
+    if (pid !== process.pid && isPidAlive(pid)) {
+      console.log(`${YELLOW}Stopping pre-existing public-api dev instance (pid=${pid})${RESET}`);
+      killProcessTree(pid);
+    }
+  }
+
+  const current = readJsonFile(PUBLIC_API_DEV_LOCK_PATH);
+  const existingPid = Number(current?.pid);
+  if (
+    Number.isFinite(existingPid) &&
+    existingPid > 0 &&
+    existingPid !== process.pid &&
+    isPidAlive(existingPid)
+  ) {
+    console.log(
+      `${YELLOW}Found existing public-api dev instance (pid=${existingPid}); stopping it${RESET}`
+    );
+    killProcessTree(existingPid);
+  }
+  writePublicApiDevLock();
+}
 
 function resolveWranglerCommand() {
   const binName = process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler';
@@ -481,6 +669,7 @@ function deployPublishedAgents() {
 }
 
 async function main() {
+  ensureSinglePublicApiDevInstance();
   loadEnvironment();
 
   const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
@@ -524,6 +713,7 @@ async function main() {
     children.forEach(child => {
       child.kill('SIGINT');
     });
+    clearPublicApiDevLock();
     process.exit(0);
   });
 
@@ -532,11 +722,17 @@ async function main() {
     children.forEach(child => {
       child.kill('SIGTERM');
     });
+    clearPublicApiDevLock();
     process.exit(0);
   });
 }
 
 main().catch(error => {
+  clearPublicApiDevLock();
   console.error('\n❌ Dev server failed:', error.message);
   process.exit(1);
+});
+
+process.on('exit', () => {
+  clearPublicApiDevLock();
 });
