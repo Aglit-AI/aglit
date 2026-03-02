@@ -1,4 +1,4 @@
-const GA_MEASUREMENT_ID = 'G-9BD7CF7579';
+const GA_MEASUREMENT_ID = 'GT-KV6X9CD6';
 const GA_SCRIPT_ID = 'aglit-ga-script';
 const CONSENT_STORAGE_KEY = 'aglit_analytics_consent';
 const ANONYMOUS_ID_STORAGE_KEY = 'aglit_analytics_anonymous_id';

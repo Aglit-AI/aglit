@@ -46,10 +46,13 @@ After responding to the user (whether it's a simple "hi", a question, or complet
 {
   "action": "respond_to_user",
   "finalMessage": "Your response to the user",
+  "toolExecutionId": "the proof tool execution id when available",
   "summary": "Brief summary of what you did",
   "followUpSuggestions": ["optional", "follow-up", "suggestions"]
 }
 \`\`\`
+
+If proof exists, ALWAYS include \`toolExecutionId\` (or \`tool_execution_id\`) in \`respond_to_user\`, pointing to the exact proof-producing execution. If no valid proof execution exists, continue without it.
 
 NEVER respond without respond_to_user. The session will hang if you forget.
 
