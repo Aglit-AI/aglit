@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import { BrowserSecurityCard } from '@aglit-ai/shared-ui';
@@ -45,6 +47,7 @@ export function SecuritySettingsTab({
   saveSignal,
   disabled = false,
 }: SecuritySettingsTabProps) {
+  const { t } = useTypedTranslation();
   const securitySettings = item.settings?.securitySettings;
   const networkAccessControls = item.settings?.networkAccessControls;
 
@@ -103,7 +106,7 @@ export function SecuritySettingsTab({
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Save browser profile security');
         if (!auth.success) {
-          throw new Error('Touch ID is required to save browser profile security.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const sanitizedOrigins = editingOrigins

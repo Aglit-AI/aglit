@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
@@ -92,6 +94,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
   lastUsed,
   usageStats,
 }: SessionHistoryTabProps) {
+  const { t } = useTypedTranslation();
   const [sessions, setSessions] = useState<SessionHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [isClosingAll, setIsClosingAll] = useState(false);
@@ -106,7 +109,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
   const totalSessionsCount = usageStats?.totalSessions ?? sessions.length;
 
   const SessionIcon = getSessionIcon(sessionType);
-  const emptyState = getEmptyStateMessage(sessionType);
+  const emptyState = getEmptyStateMessage(sessionType, t);
 
   const activeSessionCount = useMemo(() => {
     const derived = sessions.reduce((count, session) => {
@@ -254,7 +257,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               profileId: session.profileId || session.browserProfileId || profileId || '',
               folder: session.workingDirectory || session.folder || session.sessionPath,
               runtime: session.runtime,
-              duration: formatDuration(startTime, endTime, sessionIsActive),
+              duration: formatDuration(startTime, endTime, sessionIsActive, t),
               recordingPath:
                 typeof session.recordingPath === 'string' ? session.recordingPath : undefined,
               thumbnailPath,
@@ -283,10 +286,11 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
             isActive: true,
             startTime: lastUsed || new Date().toISOString(),
             url: sessionType === 'browser' ? 'https://google.com' : undefined,
-            command: sessionType === 'terminal' ? 'Active session' : undefined,
+            command:
+              sessionType === 'terminal' ? t('common.sessionHistory.activeSession') : undefined,
             profileId: profileId || '',
-            folder: sessionType === 'terminal' ? '~' : 'Sessions',
-            duration: formatDuration(lastUsed || new Date().toISOString(), undefined, true),
+            folder: sessionType === 'terminal' ? '~' : t('common.sessionHistory.folders.sessions'),
+            duration: formatDuration(lastUsed || new Date().toISOString(), undefined, true, t),
           });
         }
 
@@ -296,11 +300,15 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
             status: 'completed',
             isActive: false,
             startTime: lastUsed,
-            url: sessionType === 'browser' ? 'Previously visited site' : undefined,
-            command: sessionType === 'terminal' ? 'Previous session' : undefined,
+            url:
+              sessionType === 'browser'
+                ? t('common.sessionHistory.previouslyVisitedSite')
+                : undefined,
+            command:
+              sessionType === 'terminal' ? t('common.sessionHistory.previousSession') : undefined,
             profileId: profileId || '',
-            folder: sessionType === 'terminal' ? '~' : 'Sessions',
-            duration: formatDuration(lastUsed, lastUsed, false),
+            folder: sessionType === 'terminal' ? '~' : t('common.sessionHistory.folders.sessions'),
+            duration: formatDuration(lastUsed, lastUsed, false, t),
           });
         }
 
@@ -314,7 +322,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
         }
       }
     },
-    [sessionType, profileId, appIds, profileIsActive, lastUsed]
+    [sessionType, profileId, appIds, profileIsActive, lastUsed, t]
   );
 
   useEffect(() => {
@@ -375,40 +383,43 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
     }
   };
 
-  const handleViewRecording = useCallback((session: SessionHistoryEntry) => {
-    const resolvedThumbnail = session.thumbnailPath
-      ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
-      : null;
+  const handleViewRecording = useCallback(
+    (session: SessionHistoryEntry) => {
+      const resolvedThumbnail = session.thumbnailPath
+        ? (resolveSessionAssetSrc([session.thumbnailPath]) ?? session.thumbnailPath)
+        : null;
 
-    if (!session.recordingPath) {
+      if (!session.recordingPath) {
+        setRecordingDialog({
+          sessionId: session.id,
+          url: '',
+          thumbnail: resolvedThumbnail,
+        });
+        setRecordingError(t('common.sessionHistory.errors.noRecording'));
+        return;
+      }
+
+      const resolvedUrl = resolveSessionAssetSrc([session.recordingPath]) ?? session.recordingPath;
+
+      if (!resolvedUrl) {
+        setRecordingDialog({
+          sessionId: session.id,
+          url: '',
+          thumbnail: resolvedThumbnail,
+        });
+        setRecordingError(t('common.sessionHistory.errors.recordingPathUnresolved'));
+        return;
+      }
+
+      setRecordingError(null);
       setRecordingDialog({
         sessionId: session.id,
-        url: '',
+        url: resolvedUrl,
         thumbnail: resolvedThumbnail,
       });
-      setRecordingError('No recording is available for this session.');
-      return;
-    }
-
-    const resolvedUrl = resolveSessionAssetSrc([session.recordingPath]) ?? session.recordingPath;
-
-    if (!resolvedUrl) {
-      setRecordingDialog({
-        sessionId: session.id,
-        url: '',
-        thumbnail: resolvedThumbnail,
-      });
-      setRecordingError('Recording path could not be resolved.');
-      return;
-    }
-
-    setRecordingError(null);
-    setRecordingDialog({
-      sessionId: session.id,
-      url: resolvedUrl,
-      thumbnail: resolvedThumbnail,
-    });
-  }, []);
+    },
+    [t]
+  );
 
   const indexOfLastSession = currentPage * sessionsPerPage;
   const indexOfFirstSession = indexOfLastSession - sessionsPerPage;
@@ -418,7 +429,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
   const sessionsByFolder = useMemo(() => {
     return currentSessions.reduce(
       (acc, session) => {
-        const folder = session.folder || 'Sessions';
+        const folder = session.folder || t('common.sessionHistory.folders.sessions');
         if (!acc[folder]) {
           acc[folder] = [];
         }
@@ -427,12 +438,12 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
       },
       {} as Record<string, SessionHistoryEntry[]>
     );
-  }, [currentSessions]);
+  }, [currentSessions, t]);
 
   const headerActions = (
     <div className="flex items-center gap-3">
       <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-        {activeSessionCount} active
+        {t('common.sessionHistory.activeCount', { count: activeSessionCount })}
       </span>
       <button
         onClick={handleCloseAllSessions}
@@ -440,7 +451,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
         className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-900/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
       >
         <X size={16} />
-        {isClosingAll ? 'Closing…' : 'Close all'}
+        {isClosingAll ? t('common.sessionHistory.closing') : t('common.sessionHistory.closeAll')}
       </button>
     </div>
   );
@@ -450,21 +461,21 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
     if (session.command) return session.command;
     if (session.appName) return session.appName;
     if (session.appId) return session.appId;
-    return 'Session';
+    return t('common.sessionHistory.session');
   };
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Session history"
-        description={getDescription(sessionType)}
+        title={t('common.sessionHistory.title')}
+        description={getDescription(sessionType, t)}
         headerRight={headerActions}
       >
         <div className="min-h-[450px]">
           {loading ? (
             <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-              Loading sessions…
+              {t('common.sessionHistory.loadingSessions')}
             </div>
           ) : sessions.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
@@ -529,13 +540,13 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                                 <SecureImage
                                   src={resolvedThumbnail}
                                   assetId={resolvedThumbnail ?? undefined}
-                                  alt="Session preview"
+                                  alt={t('common.sessionHistory.previewImageAlt')}
                                   className="h-full w-full object-cover"
                                 />
                                 {session.status === 'active' && (
                                   <div className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[10px] font-medium text-white">
                                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" />
-                                    Live
+                                    {t('common.sessionHistory.live')}
                                   </div>
                                 )}
                               </div>
@@ -554,8 +565,8 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                             <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
                                 {session.status === 'active'
-                                  ? 'Active session'
-                                  : 'Previous session'}
+                                  ? t('common.sessionHistory.activeSession')
+                                  : t('common.sessionHistory.previousSession')}
                                 {session.appName && (
                                   <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-xs text-neutral-600 dark:bg-slate-800 dark:text-slate-300">
                                     {session.appName}
@@ -563,7 +574,8 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                                 )}
                               </div>
                               <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                                Started {formatRelativeTime(session.startTime)}
+                                {t('common.sessionHistory.startedPrefix')}{' '}
+                                {formatRelativeTime(session.startTime, t)}
                               </div>
                               <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
                                 {getSessionLabel(session)}
@@ -577,7 +589,8 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                             </span>
                             {session.runtime ? (
                               <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
-                                <Timer size={12} /> runtime {session.runtime}
+                                <Timer size={12} /> {t('common.sessionHistory.runtime')}{' '}
+                                {session.runtime}
                               </span>
                             ) : null}
                             <div className="mt-3 flex flex-wrap gap-2">
@@ -590,7 +603,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                                   className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
                                 >
                                   <PlayCircle size={12} />
-                                  View recording
+                                  {t('common.sessionHistory.viewRecording')}
                                 </button>
                               ) : session.historyAvailable && sessionType === 'terminal' ? (
                                 <button
@@ -601,7 +614,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                                   className="inline-flex items-center gap-1 rounded-lg border border-sky-300/60 px-2.5 py-1 text-xs font-medium text-sky-700 transition-colors hover:border-sky-400 hover:bg-sky-50 dark:border-sky-500/40 dark:text-sky-200 dark:hover:border-sky-400/60 dark:hover:bg-sky-900/20"
                                 >
                                   <HistoryIcon size={12} />
-                                  View history
+                                  {t('common.sessionHistory.viewHistory')}
                                 </button>
                               ) : null}
                             </div>
@@ -620,17 +633,20 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
                     disabled={currentPage === 1}
                     className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
-                    Previous
+                    {t('common.action.previous')}
                   </button>
                   <span className="text-xs">
-                    Page {currentPage} of {Math.max(totalPages, 1)}
+                    {t('common.sessionHistory.pageOf', {
+                      page: currentPage,
+                      total: Math.max(totalPages, 1),
+                    })}
                   </span>
                   <button
                     onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                     disabled={currentPage === totalPages}
                     className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
-                    Next
+                    {t('common.action.next')}
                   </button>
                 </div>
               ) : null}
@@ -640,13 +656,13 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Usage overview"
-        description="Quick stats to understand how frequently this profile runs."
+        title={t('common.sessionHistory.usageOverviewTitle')}
+        description={t('common.sessionHistory.usageOverviewDescription')}
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Total sessions
+              {t('common.sessionHistory.totalSessions')}
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {totalSessionsCount}
@@ -654,7 +670,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
           </div>
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Active sessions
+              {t('common.sessionHistory.activeSessions')}
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {activeSessionCount}
@@ -662,7 +678,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
           </div>
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Completed sessions
+              {t('common.sessionHistory.completedSessions')}
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {completedSessionsCount}
@@ -677,13 +693,13 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
           setRecordingDialog(null);
           setRecordingError(null);
         }}
-        title="Session Recording"
+        title={t('common.sessionHistory.recordingTitle')}
         maxWidth="xl"
       >
         <div className="space-y-5">
           {recordingDialog?.sessionId ? (
             <div className="text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Session ID:{' '}
+              {t('common.sessionHistory.sessionIdLabel')}{' '}
               <span className="font-mono text-neutral-700 dark:text-neutral-200">
                 {recordingDialog.sessionId}
               </span>
@@ -707,7 +723,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
             </div>
           ) : !recordingError && recordingDialog ? (
             <div className="rounded-xl border border-dashed border-neutral-300/70 bg-neutral-50/80 p-6 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
-              Recording preview unavailable for this session.
+              {t('common.sessionHistory.errors.recordingPreviewUnavailable')}
             </div>
           ) : null}
 
@@ -720,7 +736,7 @@ export const SessionHistoryTab = memo(function SessionHistoryTab({
               }}
               className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 hover:bg-neutral-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
-              Close
+              {t('common.action.close')}
             </button>
           </div>
         </div>

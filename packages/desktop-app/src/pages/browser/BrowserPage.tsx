@@ -101,7 +101,9 @@ const deriveCategories = (profile: BrowserProfile): string[] => {
   }
 
   const tagCategories = Array.isArray(profile.tags)
-    ? profile.tags.map(tag => tag.name).filter(Boolean)
+    ? profile.tags
+        .map(tag => tag.name)
+        .filter((label): label is string => Boolean(label) && !isManagedScopeLabel(label))
     : [];
 
   return tagCategories;
@@ -119,6 +121,63 @@ const createTagFromLabel = (label: string, index: number) => {
     id: slug ? `tag-${slug}` : `tag-${index}`,
     name: trimmed,
   };
+};
+
+const isManagedScopeLabel = (label: string): boolean =>
+  label.startsWith('Company ') || label.startsWith('Org ') || label.startsWith('Team ');
+
+const stripImportedPrefix = (value: string | undefined): string => {
+  const normalized = (value || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const resolveManagedProfileBadges = (profile: BrowserProfile): string[] => {
+  const managedSource =
+    profile.settings?.metadata?.managedSource &&
+    typeof profile.settings.metadata.managedSource === 'object'
+      ? (profile.settings.metadata.managedSource as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    (typeof profile.settings?.metadata?.sourceUrl === 'string'
+      ? profile.settings.metadata.sourceUrl
+      : '') ||
+    (typeof (profile as any)?.importSource?.sourceUrl === 'string'
+      ? (profile as any).importSource.sourceUrl
+      : '');
+
+  const read = (key: string): string | undefined => {
+    const direct = managedSource?.[key];
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      return direct.trim();
+    }
+    if (!sourceUrl) {
+      return undefined;
+    }
+    try {
+      const value = new URL(sourceUrl).searchParams.get(key)?.trim();
+      return value || undefined;
+    } catch {
+      const queryIndex = sourceUrl.indexOf('?');
+      if (queryIndex < 0) {
+        return undefined;
+      }
+      const value = new URLSearchParams(sourceUrl.slice(queryIndex + 1)).get(key)?.trim();
+      return value || undefined;
+    }
+  };
+
+  const company = read('companyName') || read('companyId');
+  const org = read('organizationName') || read('organizationId');
+  const team = read('teamName') || read('teamId');
+
+  const badges: string[] = [];
+  if (company) badges.push(`Company ${company}`);
+  if (org) badges.push(`Org ${org}`);
+  if (team) badges.push(`Team ${team}`);
+  return badges;
 };
 
 const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
@@ -142,6 +201,9 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
           })
           .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
       : categories.map((category, index) => createTagFromLabel(category, index));
+  const managedBadges = resolveManagedProfileBadges(profile).map((badge, index) =>
+    createTagFromLabel(badge, index)
+  );
 
   const normalizedSettings = {
     ...(profile.settings || {}),
@@ -152,9 +214,15 @@ const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
 
   return {
     ...profile,
+    name: stripImportedPrefix(profile.name) || profile.name,
     settings: normalizedSettings,
     categories,
-    tags: normalizedTags,
+    tags: [
+      ...managedBadges,
+      ...normalizedTags.filter(
+        tag => !managedBadges.some(managedTag => managedTag.name === tag.name)
+      ),
+    ],
   };
 };
 
@@ -734,7 +802,7 @@ export function BrowserPage() {
     if (shouldRequireTouchId()) {
       const auth = await requireTouchId('Create browser profile');
       if (!auth.success) {
-        throw new Error('Touch ID is required to create browser profiles.');
+        throw new Error(t('common.error.touchIdRequired'));
       }
     }
 
@@ -785,7 +853,7 @@ export function BrowserPage() {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Create browser profile');
         if (!auth.success) {
-          throw new Error('Touch ID is required to create browser profiles.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const result = await p1_profileTools.profile(
@@ -885,7 +953,9 @@ export function BrowserPage() {
     });
   }, [profiles, searchQuery]);
 
-  const filters: FilterPill[] = [{ id: 'all', label: 'All', count: filteredProfiles.length }];
+  const filters: FilterPill[] = [
+    { id: 'all', label: t('common.filter.all'), count: filteredProfiles.length },
+  ];
 
   const profileSections = useMemo(
     () =>
@@ -930,7 +1000,7 @@ export function BrowserPage() {
         if (shouldRequireTouchId()) {
           const auth = await requireTouchId('Save browser profile');
           if (!auth.success) {
-            throw new Error('Touch ID is required to save browser profiles.');
+            throw new Error(t('common.error.touchIdRequired'));
           }
         }
         const result = await p1_profileTools.profile(
@@ -966,7 +1036,7 @@ export function BrowserPage() {
         throw error;
       }
     },
-    [profiles, setProfiles]
+    [profiles, setProfiles, t]
   );
 
   const handleProfileInfoDirtyChange = useCallback((dirty: boolean) => {
@@ -1456,7 +1526,7 @@ export function BrowserPage() {
           item={selectedProfile}
           tabs={tabs}
           actions={actions}
-          title={selectedProfile?.name || t('profiles.browser.details')}
+          title={stripImportedPrefix(selectedProfile?.name) || t('profiles.browser.details')}
           subtitle={
             selectedProfile
               ? selectedProfile.description || t('profiles.browser.explainProfile')

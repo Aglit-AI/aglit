@@ -10,7 +10,8 @@
     "build": "tsc",
     "type-check": "tsc --noEmit",
     "validate:configs": "node --experimental-strip-types scripts/validate-configs.ts",
-    "export:defaults": "node --experimental-strip-types scripts/export-defaults.ts"
+    "export:defaults": "node --experimental-strip-types scripts/export-defaults.ts",
+    "import:user-data": "node --experimental-strip-types scripts/import-user-data.ts"
   },
   "dependencies": {
     "@aglit-ai/template-aglit": "workspace:*",

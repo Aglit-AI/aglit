@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import { DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
@@ -37,6 +39,7 @@ export function AppAccessSettingsTab({
   saveSignal,
   disabled = false,
 }: AppAccessSettingsTabProps) {
+  const { t } = useTypedTranslation();
   const allowedAppIds = useMemo(
     () => item.settings?.securitySettings?.allowedAppIds ?? [],
     [item.settings?.securitySettings?.allowedAppIds]
@@ -54,7 +57,7 @@ export function AppAccessSettingsTab({
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Save app profile access');
         if (!auth.success) {
-          throw new Error('Touch ID is required to save app access settings.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const sanitizedAppIds = editingAppIds

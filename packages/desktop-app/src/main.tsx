@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import App from './App';
 import { WakeWordSummonListener } from './components/voice/WakeWordSummonListener';
 // Initialize i18n before rendering - must be imported early
-import './i18n';
+import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
@@ -85,7 +85,7 @@ const scheduleDependencyStatusMessage = () => {
   const elapsed = performance.now() - splashShownAt;
   const remaining = Math.max(0, dependencyMessageAtMs - elapsed);
   const showMessage = () => {
-    setInitialStartupStatus('Installing dependencies...');
+    setInitialStartupStatus(i18n.t('common.startup.status.installingDependencies'));
   };
 
   if (remaining <= 0) {

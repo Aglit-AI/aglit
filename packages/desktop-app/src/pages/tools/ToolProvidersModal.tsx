@@ -326,6 +326,21 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
     }
   };
 
+  const getStatusLabel = (status: string) => {
+    switch (status) {
+      case 'connected':
+        return t('common.status.connected');
+      case 'disconnected':
+        return t('common.status.disconnected');
+      case 'error':
+        return t('common.status.error');
+      case 'authenticating':
+        return t('toolManagement.mcp.providerCard.authenticating');
+      default:
+        return status;
+    }
+  };
+
   if (!isOpen) return null;
 
   return ReactDOM.createPortal(
@@ -364,7 +379,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
           <button
             onClick={onClose}
             className="absolute top-4 right-4 p-2 rounded-md hover:bg-slate-800 text-slate-400 hover:text-slate-200 transition-colors"
-            aria-label="Close"
+            aria-label={t('common.action.close')}
           >
             <svg
               width="16"
@@ -459,14 +474,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                             setNewProvider(prev => ({ ...prev, name: e.target.value }))
                           }
                           className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                          placeholder="Provider name"
+                          placeholder={t('toolManagement.mcp.form.providerNamePlaceholder')}
                         />
                       </div>
 
                       {isHttpConnection && (
                         <div>
                           <label className="block text-sm font-medium text-slate-100 mb-1">
-                            Server URL
+                            {t('toolManagement.mcp.form.serverUrlLabel')}
                           </label>
                           <input
                             type="url"
@@ -475,7 +490,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               setNewProvider(prev => ({ ...prev, url: e.target.value }))
                             }
                             className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                            placeholder="https://example.com/mcp"
+                            placeholder={t('toolManagement.mcp.form.serverUrlPlaceholder')}
                           />
                         </div>
                       )}
@@ -483,7 +498,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                     <div>
                       <label className="block text-sm font-medium text-slate-100 mb-1">
-                        Description
+                        {t('toolManagement.mcp.form.descriptionLabel')}
                       </label>
                       <input
                         type="text"
@@ -492,7 +507,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                           setNewProvider(prev => ({ ...prev, description: e.target.value }))
                         }
                         className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                        placeholder="Optional description"
+                        placeholder={t('toolManagement.mcp.form.descriptionPlaceholder')}
                       />
                     </div>
 
@@ -500,7 +515,7 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                       <div className="space-y-4">
                         <div>
                           <label className="block text-sm font-medium text-slate-100 mb-1">
-                            CLI Command
+                            {t('toolManagement.mcp.form.cliCommandLabel')}
                           </label>
                           <input
                             type="text"
@@ -509,14 +524,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               setNewProvider(prev => ({ ...prev, command: e.target.value }))
                             }
                             className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                            placeholder="e.g. node ~/.mcp/my-server.js"
+                            placeholder={t('toolManagement.mcp.form.cliCommandPlaceholder')}
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
                           <div>
                             <label className="block text-sm font-medium text-slate-100 mb-1">
-                              Arguments
+                              {t('toolManagement.mcp.form.argumentsLabel')}
                             </label>
                             <input
                               type="text"
@@ -525,12 +540,12 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                 setNewProvider(prev => ({ ...prev, args: e.target.value }))
                               }
                               className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                              placeholder="Optional. JSON array or space-separated list"
+                              placeholder={t('toolManagement.mcp.form.argumentsPlaceholder')}
                             />
                           </div>
                           <div>
                             <label className="block text-sm font-medium text-slate-100 mb-1">
-                              Working Directory
+                              {t('toolManagement.mcp.form.workingDirectoryLabel')}
                             </label>
                             <input
                               type="text"
@@ -539,14 +554,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                 setNewProvider(prev => ({ ...prev, projectPath: e.target.value }))
                               }
                               className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                              placeholder="Optional. Folder to set before launching"
+                              placeholder={t('toolManagement.mcp.form.workingDirectoryPlaceholder')}
                             />
                           </div>
                         </div>
 
                         <div>
                           <label className="block text-sm font-medium text-slate-100 mb-1">
-                            Environment Variables
+                            {t('toolManagement.mcp.form.environmentVariablesLabel')}
                           </label>
                           <textarea
                             value={newProvider.env}
@@ -554,14 +569,16 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               setNewProvider(prev => ({ ...prev, env: e.target.value }))
                             }
                             className="w-full h-24 px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
-                            placeholder="KEY=value (one per line) or JSON object"
+                            placeholder={t(
+                              'toolManagement.mcp.form.environmentVariablesPlaceholder'
+                            )}
                           />
                         </div>
 
                         <div className="grid grid-cols-2 gap-4">
                           <div>
                             <label className="block text-sm font-medium text-slate-100 mb-1">
-                              CLI Provider
+                              {t('toolManagement.mcp.form.cliProviderLabel')}
                             </label>
                             <select
                               value={newProvider.cliProvider}
@@ -573,15 +590,18 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                               }
                               className="w-full px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 text-sm text-slate-100 placeholder-slate-500 bg-slate-900 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                             >
-                              <option value="codex">Codex CLI</option>
-                              <option value="claude">Claude Code CLI</option>
+                              <option value="codex">
+                                {t('toolManagement.mcp.form.cliProvider.codex')}
+                              </option>
+                              <option value="claude">
+                                {t('toolManagement.mcp.form.cliProvider.claude')}
+                              </option>
                             </select>
                           </div>
                         </div>
 
                         <p className="text-xs text-slate-400">
-                          The command will be launched via STDIO when tools run. Provide any
-                          arguments and environment variables required to start your MCP server.
+                          {t('toolManagement.mcp.form.stdioHelp')}
                         </p>
                       </div>
                     )}
@@ -661,11 +681,14 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                         return currentProviders.map(provider => {
                           const connectionLabel =
-                            provider.connectionType === 'stdio' ? 'CLI (STDIO)' : 'HTTP(S)';
+                            provider.connectionType === 'stdio'
+                              ? t('toolManagement.mcp.cliStdio')
+                              : t('toolManagement.mcp.httpEndpoint');
                           const locationLabel =
                             provider.connectionType === 'stdio'
-                              ? provider.cliConfig?.command || 'STDIO command not provided'
-                              : provider.url || 'URL not provided';
+                              ? provider.cliConfig?.command ||
+                                t('toolManagement.mcp.providerCard.stdioCommandMissing')
+                              : provider.url || t('toolManagement.mcp.providerCard.urlMissing');
                           const argsLabel =
                             provider.cliConfig?.args && provider.cliConfig.args.length
                               ? provider.cliConfig.args.join(' ')
@@ -685,14 +708,16 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     <span
                                       className={`px-2 py-1 text-xs font-medium rounded-full ${getStatusColor(provider.status)}`}
                                     >
-                                      {provider.status}
+                                      {getStatusLabel(provider.status)}
                                     </span>
                                     <span className="text-xs text-slate-400">
                                       {connectionLabel}
                                     </span>
                                     {provider.tools && provider.tools.length > 0 && (
                                       <span className="text-xs text-slate-400">
-                                        {provider.tools.length} tools
+                                        {t('toolManagement.mcp.providerCard.toolsCount', {
+                                          count: provider.tools.length,
+                                        })}
                                       </span>
                                     )}
                                   </div>
@@ -703,14 +728,16 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                                   {provider.connectionType === 'stdio' && argsLabel && (
                                     <p className="text-xs text-slate-400 mb-1">
-                                      Arguments: {argsLabel}
+                                      {t('toolManagement.mcp.providerCard.argumentsLabel')}:{' '}
+                                      {argsLabel}
                                     </p>
                                   )}
 
                                   {provider.connectionType === 'stdio' &&
                                     provider.cliConfig?.projectPath && (
                                       <p className="text-xs text-slate-400 mb-1">
-                                        Working Directory: {provider.cliConfig.projectPath}
+                                        {t('toolManagement.mcp.providerCard.workingDirectoryLabel')}
+                                        : {provider.cliConfig.projectPath}
                                       </p>
                                     )}
 
@@ -718,7 +745,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
                                     envEntries &&
                                     envEntries.length > 0 && (
                                       <div className="text-xs text-slate-400 mb-1">
-                                        <p>Environment:</p>
+                                        <p>
+                                          {t('toolManagement.mcp.providerCard.environmentLabel')}:
+                                        </p>
                                         <pre className="mt-1 whitespace-pre-wrap break-words bg-slate-900/40 rounded-md px-2 py-1">
                                           {envEntries
                                             .map(([key, value]) => `${key}=${value}`)
@@ -735,7 +764,9 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                                   {provider.tools && provider.tools.length > 0 && (
                                     <div className="text-sm text-slate-400">
-                                      <strong className="font-medium">Tools:</strong>{' '}
+                                      <strong className="font-medium">
+                                        {t('toolManagement.mcp.providerCard.toolsLabel')}:
+                                      </strong>{' '}
                                       {provider.tools
                                         .map(tool => (tool as any).displayName || tool.name)
                                         .join(', ')}
@@ -744,19 +775,21 @@ export function ToolProvidersModal({ isOpen, onClose }: ToolProvidersModalProps)
 
                                   {provider.source && (
                                     <p className="text-xs text-slate-400 mt-2">
-                                      Source: {provider.source}
+                                      {t('toolManagement.mcp.providerCard.sourceLabel')}:{' '}
+                                      {provider.source}
                                     </p>
                                   )}
 
                                   {provider.errorMessage && (
                                     <p className="text-sm text-red-600 dark:text-red-400 mb-2">
-                                      Error: {provider.errorMessage}
+                                      {t('toolManagement.mcp.providerCard.errorLabel')}:{' '}
+                                      {provider.errorMessage}
                                     </p>
                                   )}
 
                                   {provider.lastConnected && (
                                     <p className="text-xs text-slate-400">
-                                      Last connected:{' '}
+                                      {t('toolManagement.mcp.providerCard.lastConnectedLabel')}:{' '}
                                       {new Date(provider.lastConnected).toLocaleString()}
                                     </p>
                                   )}

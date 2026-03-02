@@ -1,8 +1,9 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React from 'react';
 
-import { Plus, X } from 'lucide-react';
-
 import type { AvatarTraitItem } from '@aglit-ai/types';
+import { Plus, X } from 'lucide-react';
 
 export type AvatarTraitSource = NonNullable<AvatarTraitItem['source']>;
 
@@ -27,12 +28,16 @@ export function AvatarTraitsSection({
   onChange,
   disabled = false,
   pageSize = 6,
-  addPlaceholder = 'Add a new trait...',
-  addLabel = 'Add',
-  emptyMessage = 'No traits yet.',
+  addPlaceholder,
+  addLabel,
+  emptyMessage,
 }: AvatarTraitsSectionProps) {
+  const { t } = useTypedTranslation();
   const [page, setPage] = React.useState(1);
   const [newTrait, setNewTrait] = React.useState('');
+  const resolvedAddPlaceholder = addPlaceholder ?? t('common.action.add');
+  const resolvedAddLabel = addLabel ?? t('common.action.add');
+  const resolvedEmptyMessage = emptyMessage ?? t('common.empty.noItems');
 
   const systemLookup = React.useMemo(
     () => new Set(systemDefaults.map(name => name.toLowerCase())),
@@ -143,16 +148,16 @@ export function AvatarTraitsSection({
       </div>
 
       {totalItems === 0 ? (
-        <p className="text-xs text-slate-400">{emptyMessage}</p>
+        <p className="text-xs text-slate-400">{resolvedEmptyMessage}</p>
       ) : (
         <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span>
-              Showing{' '}
               <span className="font-medium text-slate-200">
                 {Math.min(startIndex + 1, totalItems)} - {Math.min(endIndex, totalItems)}
-              </span>{' '}
-              of <span className="font-medium text-slate-200">{totalItems}</span>
+              </span>
+              {' / '}
+              <span className="font-medium text-slate-200">{totalItems}</span>
             </span>
             {totalPages > 1 && (
               <div className="flex items-center gap-2">
@@ -162,10 +167,13 @@ export function AvatarTraitsSection({
                   onClick={() => setPage(prev => Math.max(1, prev - 1))}
                   className="rounded-lg border border-slate-700/60 px-2 py-1 text-xs text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-900/40"
                 >
-                  Prev
+                  {t('common.action.previous')}
                 </button>
                 <span className="tabular-nums">
-                  Page {page} of {totalPages}
+                  {t('agents.detailsTab.examplePhrases.pageOf', {
+                    page,
+                    total: totalPages,
+                  })}
                 </span>
                 <button
                   type="button"
@@ -173,7 +181,7 @@ export function AvatarTraitsSection({
                   onClick={() => setPage(prev => Math.min(totalPages, prev + 1))}
                   className="rounded-lg border border-slate-700/60 px-2 py-1 text-xs text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-900/40"
                 >
-                  Next
+                  {t('common.action.next')}
                 </button>
               </div>
             )}
@@ -197,7 +205,7 @@ export function AvatarTraitsSection({
                           : 'bg-emerald-950/40 text-emerald-200 ring-emerald-800/60'
                       }`}
                     >
-                      {source === 'system' ? 'System' : 'Custom'}
+                      {source === 'system' ? t('profiles.apps.system') : t('tools.custom')}
                     </span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -224,7 +232,7 @@ export function AvatarTraitsSection({
                         onClick={() => handleRemove(index)}
                         disabled={disabled}
                         className="inline-flex items-center justify-center rounded-lg border border-slate-700/60 px-2 py-2 text-slate-300 hover:text-red-400 disabled:opacity-50 disabled:cursor-not-allowed"
-                        title="Remove trait"
+                        title={t('common.action.remove')}
                       >
                         <X size={14} />
                       </button>
@@ -249,7 +257,7 @@ export function AvatarTraitsSection({
               handleAdd();
             }
           }}
-          placeholder={addPlaceholder}
+          placeholder={resolvedAddPlaceholder}
           disabled={disabled}
         />
         <button
@@ -259,7 +267,7 @@ export function AvatarTraitsSection({
           className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/60 px-3 py-2 text-sm text-slate-200 hover:bg-slate-900/40 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Plus size={14} />
-          {addLabel}
+          {resolvedAddLabel}
         </button>
       </div>
     </div>

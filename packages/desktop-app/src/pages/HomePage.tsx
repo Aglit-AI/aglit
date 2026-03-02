@@ -32,9 +32,7 @@ import {
   Bot,
   CalendarClock,
   ChevronRight,
-  Command,
   Globe,
-  Keyboard,
   MessageSquare,
   PlayCircle,
   Smartphone,
@@ -239,13 +237,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   usePerformanceMonitor('HomePage');
   useWhyDidYouUpdate('HomePage', { onNavigateToAgents });
   const toast = useToast();
-  const platformSource =
-    (typeof window !== 'undefined' && (window as any).electronAPI?.platform) ||
-    (typeof navigator !== 'undefined'
-      ? ((navigator as any).userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)
-      : '');
-  const isWindows =
-    typeof platformSource === 'string' && platformSource.toLowerCase().includes('win');
 
   const agentBuilderDefaultPhrase = useMemo(() => {
     const context = resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder);
@@ -327,7 +318,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
-  const wakeWordSummonEnabled = useProviderSettingsStore(state => state.wakeWordSummonEnabled);
 
   const applyRootAgentContext = useCallback(
     (
@@ -947,26 +937,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
             </button>
           </section>
-
-          {/* Global shortcut tip */}
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11px] text-slate-500 sm:mt-6">
-            <Keyboard className="h-3 w-3" />
-            <span>{t('home.keyboardShortcutTip')}</span>
-            <kbd className="inline-flex items-center gap-0.5 rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-              {isWindows ? (
-                <span>⊞</span>
-              ) : (
-                <>
-                  <Command className="h-2.5 w-2.5" />
-                  <span>⌥</span>
-                </>
-              )}
-              <span>L</span>
-            </kbd>
-            {wakeWordSummonEnabled && (
-              <span>{t('home.wakeWordSummonHint', { phrase: 'Hey Lucas' })}</span>
-            )}
-          </div>
         </div>
       </div>
 

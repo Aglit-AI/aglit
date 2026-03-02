@@ -1,0 +1,899 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+import express from 'express';
+import { container } from 'tsyringe';
+
+import { ApiKeyService } from '../services/auth/api-key-service';
+
+// supertest@7 + mime@4 compatibility shim for the desktop-app Jest runtime.
+// superagent expects mime.define() which was removed in mime@4.
+const mimeModule = require('mime') as Record<string, unknown>;
+if (typeof mimeModule.define !== 'function') {
+  mimeModule.define = () => undefined;
+}
+if (typeof mimeModule.getType !== 'function' || typeof mimeModule.getExtension !== 'function') {
+  const mimeLite = require('mime/lite') as {
+    getType: (input: string) => string | null;
+    getExtension: (input: string) => string | null;
+  };
+  if (typeof mimeModule.getType !== 'function') {
+    mimeModule.getType = mimeLite.getType.bind(mimeLite);
+  }
+  if (typeof mimeModule.getExtension !== 'function') {
+    mimeModule.getExtension = mimeLite.getExtension.bind(mimeLite);
+  }
+}
+const request = require('supertest') as any;
+
+// Jest in this workspace can run without web streams globals.
+// Some deep imports (via base router -> undici) require these at module load time.
+const streamWeb = require('node:stream/web') as {
+  ReadableStream?: typeof globalThis.ReadableStream;
+  WritableStream?: typeof globalThis.WritableStream;
+  TransformStream?: typeof globalThis.TransformStream;
+};
+const workerThreads = require('node:worker_threads') as {
+  MessagePort?: typeof globalThis.MessagePort;
+  MessageChannel?: typeof globalThis.MessageChannel;
+};
+if (typeof globalThis.ReadableStream === 'undefined' && streamWeb.ReadableStream) {
+  (globalThis as any).ReadableStream = streamWeb.ReadableStream;
+}
+if (typeof globalThis.WritableStream === 'undefined' && streamWeb.WritableStream) {
+  (globalThis as any).WritableStream = streamWeb.WritableStream;
+}
+if (typeof globalThis.TransformStream === 'undefined' && streamWeb.TransformStream) {
+  (globalThis as any).TransformStream = streamWeb.TransformStream;
+}
+if (typeof globalThis.MessagePort === 'undefined' && workerThreads.MessagePort) {
+  (globalThis as any).MessagePort = workerThreads.MessagePort;
+}
+if (typeof globalThis.MessageChannel === 'undefined' && workerThreads.MessageChannel) {
+  (globalThis as any).MessageChannel = workerThreads.MessageChannel;
+}
+
+const { createPackageResourcesRouter } = require('./package-resources-router') as {
+  createPackageResourcesRouter: typeof import('./package-resources-router').createPackageResourcesRouter;
+};
+const { BaseRouter } = require('../utils/base-router') as {
+  BaseRouter: typeof import('../utils/base-router').BaseRouter;
+};
+
+const createFixturePackage = (options?: { plainTasks?: boolean }): string => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pointer-fixture-'));
+  const defaultsRoot = path.join(root, 'dist', 'defaults');
+  fs.mkdirSync(path.join(defaultsRoot, 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'tasks'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'browsers'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'terminals'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'desktop-apps'), { recursive: true });
+
+  const nowIso = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'metadata.json'),
+    JSON.stringify(
+      { slug: 'fixture-aglit', version: '1.0.0', displayName: 'Fixture Aglit' },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'agents', 'user-agents.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'assistant',
+          name: 'Fixture Assistant',
+          toolIds: ['tool-a'],
+          categories: ['Default'],
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  const fixtureTask = {
+    id: 'daily-summary',
+    name: 'Daily Summary',
+    status: 'draft',
+    trigger: [
+      {
+        type: 'time',
+        frequency: 'once',
+        startDate: '2026-01-01',
+        timeOfDay: '09:00',
+        timezone: 'UTC',
+      },
+    ],
+    sequence: {
+      tool: {
+        id: 'task-node-1',
+        type: 'call-tool',
+        config: {
+          toolId: 'tool-a',
+          arguments: {},
+        },
+      },
+    },
+  };
+  const taskPayload = options?.plainTasks
+    ? [fixtureTask]
+    : [
+        {
+          id: fixtureTask.id,
+          task: fixtureTask,
+        },
+      ];
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'tasks', 'tasks.json'),
+    JSON.stringify(taskPayload, null, 2),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'tools', 'custom-tools.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'tool-a',
+          tool: {
+            id: 'tool-a',
+            name: 'Fixture Tool',
+            displayName: 'Fixture Tool',
+            description: 'Fixture tool',
+            providerId: 'custom',
+            providerType: 'local',
+            providerName: 'custom',
+            type: 'shell',
+            categories: ['Utility'],
+          },
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          testCases: [],
+          version: 0,
+          isLatest: true,
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'browsers', 'browser-profiles.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'browser-main',
+          name: 'Browser Main',
+          description: 'Fixture browser profile',
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'terminals', 'terminal-profiles.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'container-main',
+          name: 'Container Main',
+          description: 'Fixture container profile',
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'desktop-apps', 'desktop-app-profiles.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'apps-main',
+          name: 'Apps Main',
+          description: 'Fixture desktop apps profile',
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(root, 'package.json'),
+    JSON.stringify({ name: '@aglit-ai/fixture-aglit', version: '1.0.0' }, null, 2),
+    'utf8'
+  );
+  return root;
+};
+
+const resolveWorkspaceAglitPackagePath = (): string | null => {
+  const candidates = [
+    path.resolve(__dirname, '../../../../../aglit-aglit'),
+    path.resolve(process.cwd(), '../aglit-aglit'),
+    path.resolve(process.cwd(), 'packages/aglit-aglit'),
+  ];
+
+  for (const candidate of candidates) {
+    const packageJsonPath = path.join(candidate, 'package.json');
+    const defaultsMetadataPath = path.join(candidate, 'dist', 'defaults', 'metadata.json');
+    if (fs.existsSync(packageJsonPath) && fs.existsSync(defaultsMetadataPath)) {
+      return path.resolve(candidate);
+    }
+  }
+
+  return null;
+};
+
+class InMemoryStorageManager {
+  private readonly databases = new Map<string, Map<string, unknown>>();
+
+  async get<T>(database: string, key: string): Promise<T | null> {
+    const db = this.databases.get(database);
+    if (!db || !db.has(key)) {
+      return null;
+    }
+    return db.get(key) as T;
+  }
+
+  async put<T>(database: string, key: string, value: T): Promise<void> {
+    const db = this.databases.get(database) ?? new Map<string, unknown>();
+    db.set(key, value);
+    this.databases.set(database, db);
+  }
+
+  async delete(database: string, key: string): Promise<void> {
+    const db = this.databases.get(database);
+    if (!db) {
+      return;
+    }
+    db.delete(key);
+  }
+
+  async list(database: string, prefix?: string): Promise<string[]> {
+    const db = this.databases.get(database);
+    if (!db) {
+      return [];
+    }
+
+    const keys = Array.from(db.keys());
+    if (!prefix) {
+      return keys;
+    }
+
+    return keys.filter(key => key.startsWith(prefix));
+  }
+
+  getDatabaseKeys(database: string): string[] {
+    const db = this.databases.get(database);
+    return db ? Array.from(db.keys()) : [];
+  }
+}
+
+describe('package-resources router pointer mode', () => {
+  beforeEach(() => {
+    if (container.isRegistered('ApiKeyService')) {
+      container.reset();
+    }
+  });
+
+  it('registers a pointer without creating local task/agent copies', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+    expect(importResponse.body.mode).toBe('pointer');
+    expect(importResponse.body.reference).toBeTruthy();
+    expect(importResponse.body.reference.sourcePath).toBe(path.resolve(packagePath));
+
+    // Pointer mode should only write tracking records, not local tasks/agents databases.
+    expect(storage.getDatabaseKeys('tasks')).toEqual([]);
+    expect(storage.getDatabaseKeys('package-resources')).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^reference:aglref_[a-f0-9]{12}$/)])
+    );
+  });
+
+  it('imports workspace aglit-aglit package as a tracked pointer reference', async () => {
+    const packagePath = resolveWorkspaceAglitPackagePath();
+    expect(packagePath).toBeTruthy();
+    if (!packagePath) {
+      return;
+    }
+
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      organizationId: 'engineering',
+      organizationName: 'Engineering',
+      teamId: 'platform',
+      teamName: 'Platform',
+      companyLogoUrl: 'https://app.aglit.ai/logo.png',
+    });
+
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+    expect(importResponse.body.mode).toBe('pointer');
+    expect(importResponse.body.reference).toEqual(
+      expect.objectContaining({
+        sourcePath: packagePath,
+        companyId: 'aglit.ai',
+        organizationId: 'engineering',
+        teamId: 'platform',
+      })
+    );
+
+    const referencesResponse = await request(app).get('/system/package-resources/references');
+    expect(referencesResponse.status).toBe(200);
+    expect(referencesResponse.body.success).toBe(true);
+    expect(referencesResponse.body.references).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          sourcePath: packagePath,
+          sourceType: 'local_path',
+          companyId: 'aglit.ai',
+          organizationId: 'engineering',
+          teamId: 'platform',
+          companyName: 'Aglit AI',
+          organizationName: 'Engineering',
+          teamName: 'Platform',
+          companyLogoUrl: 'https://app.aglit.ai/logo.png',
+        }),
+      ])
+    );
+
+    // Pointer mode should not copy imported resources into local tasks/agents databases.
+    expect(storage.getDatabaseKeys('tasks')).toEqual([]);
+    expect(storage.getDatabaseKeys('agents')).toEqual([]);
+  });
+
+  it('reports managed ID conflicts when two references share the same import prefix', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const nowIso = new Date().toISOString();
+    const sharedPrefix = 'import_conflict_';
+
+    await storage.put('package-resources', 'reference:aglref_conflict_a', {
+      id: 'aglref_conflict_a',
+      slug: 'aglit-aglit',
+      sourceType: 'local_path',
+      sourcePath: packagePath,
+      packageRoot: packagePath,
+      defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
+      importPrefix: sharedPrefix,
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'hash-a',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+    await storage.put('package-resources', 'reference:aglref_conflict_b', {
+      id: 'aglref_conflict_b',
+      slug: 'aglit-aglit',
+      sourceType: 'local_path',
+      sourcePath: packagePath,
+      packageRoot: packagePath,
+      defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
+      importPrefix: sharedPrefix,
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: new Date(Date.now() - 1_000).toISOString(),
+      lastSyncedAt: new Date(Date.now() - 1_000).toISOString(),
+      contentHash: 'hash-b',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+
+    const response = await request(app).get('/system/package-resources/managed-index');
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(Array.isArray(response.body.conflicts)).toBe(true);
+    expect(response.body.conflicts.length).toBeGreaterThan(0);
+    expect(response.body.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          keptReferenceId: 'aglref_conflict_a',
+          discardedReferenceId: 'aglref_conflict_b',
+        }),
+      ])
+    );
+  });
+
+  it('creates and resolves per-reference API keys using ApiKeyService', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit',
+      companyLogoUrl: 'https://example.com/logo.png',
+    });
+    expect(importResponse.status).toBe(200);
+    const referenceId = importResponse.body?.reference?.id as string;
+    expect(referenceId).toBeTruthy();
+
+    const createKeyResponse = await request(app)
+      .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`)
+      .send({
+        name: 'Company scope key',
+      });
+    expect(createKeyResponse.status).toBe(201);
+    expect(createKeyResponse.body.success).toBe(true);
+    expect(createKeyResponse.body.apiKey?.key).toMatch(/^sk_/);
+
+    const rawApiKey = createKeyResponse.body.apiKey.key as string;
+    const listKeysResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`
+    );
+    expect(listKeysResponse.status).toBe(200);
+    expect(listKeysResponse.body.success).toBe(true);
+    expect(listKeysResponse.body.apiKeys).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: 'Company scope key',
+          keyPreview: expect.any(String),
+        }),
+      ])
+    );
+
+    const resolveResponse = await request(app)
+      .post('/system/package-resources/resolve-api-key')
+      .send({
+        apiKey: rawApiKey,
+      });
+    expect(resolveResponse.status).toBe(200);
+    expect(resolveResponse.body.success).toBe(true);
+    expect(resolveResponse.body.reference).toEqual(
+      expect.objectContaining({
+        id: referenceId,
+        companyName: 'Aglit',
+        companyLogoUrl: 'https://example.com/logo.png',
+      })
+    );
+  });
+
+  it('registers IPC route for /system/package-resources/references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    createPackageResourcesRouter(
+      {
+        storageManager: storage as any,
+      },
+      {
+        prefix: 'system/package-resources',
+      } as any
+    );
+
+    const response = await BaseRouter.handleApiRequest({
+      method: 'GET',
+      path: '/system/package-resources/references',
+    });
+    expect(response).toEqual(
+      expect.objectContaining({
+        success: true,
+      })
+    );
+  });
+
+  it('returns resource lists for a tracked reference with prefixed IDs', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+    const referenceId = importResponse.body?.reference?.id as string;
+    expect(referenceId).toBeTruthy();
+
+    const resourcesResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+    );
+    expect(resourcesResponse.status).toBe(200);
+    expect(resourcesResponse.body.success).toBe(true);
+    expect(resourcesResponse.body.resources).toBeTruthy();
+    expect(resourcesResponse.body.resources.agents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_assistant$/),
+          originalId: 'assistant',
+          name: 'Fixture Assistant',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_daily-summary$/),
+          originalId: 'daily-summary',
+          name: 'Daily Summary',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.customTools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_tool-a$/),
+          originalId: 'tool-a',
+          name: 'Fixture Tool',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.browserProfiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_browser-main$/),
+          originalId: 'browser-main',
+          name: 'Browser Main',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.containerProfiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_container-main$/),
+          originalId: 'container-main',
+          name: 'Container Main',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.desktopAppProfiles).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_apps-main$/),
+          originalId: 'apps-main',
+          name: 'Apps Main',
+          readOnly: true,
+        }),
+      ])
+    );
+  });
+
+  it('accepts plain task lists and normalizes task IDs', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage({ plainTasks: true });
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+    const referenceId = importResponse.body?.reference?.id as string;
+    expect(referenceId).toBeTruthy();
+
+    const resourcesResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`
+    );
+    expect(resourcesResponse.status).toBe(200);
+    expect(resourcesResponse.body.success).toBe(true);
+    expect(resourcesResponse.body.resources.tasks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_daily-summary$/),
+          originalId: 'daily-summary',
+          name: 'Daily Summary',
+          readOnly: true,
+        }),
+      ])
+    );
+  });
+
+  it('syncs package pointers from server effective references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    await storage.put('oauth', 'sessions', {
+      userSessions: {
+        active: {
+          session: { isActive: true },
+          tokens: { accessToken: 'test-token' },
+          user: { email: 'allen@aglit.ai' },
+        },
+      },
+    });
+
+    const originalFetch = global.fetch;
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        effectiveReferences: [
+          {
+            id: 'aglref_server_pkg',
+            scopeType: 'company',
+            scopeId: 'aglit.ai',
+            sourceType: 'package',
+            source: 'package:@aglit-ai/aglit-aglit',
+            slug: 'aglit-aglit',
+            displayName: 'Aglit AI Package',
+            version: '1.0.0',
+            idPrefix: 'importserverpkg_',
+            enabled: true,
+            metadata: {
+              companyName: 'Aglit AI',
+              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+            },
+          },
+        ],
+      }),
+      text: async () => '',
+      status: 200,
+      statusText: 'OK',
+    });
+
+    try {
+      const app = express();
+      app.use(express.json());
+      app.use(
+        '/system/package-resources',
+        createPackageResourcesRouter(
+          {
+            storageManager: storage as any,
+          },
+          {
+            prefix: 'system/package-resources',
+          }
+        )
+      );
+
+      const syncResponse = await request(app)
+        .post('/system/package-resources/references/sync-server')
+        .send({});
+      expect(syncResponse.status).toBe(200);
+      expect(syncResponse.body.success).toBe(true);
+      expect(syncResponse.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'aglref_server_pkg',
+            sourceType: 'package',
+            sourceReference: 'package:@aglit-ai/aglit-aglit',
+            scopeType: 'company',
+            scopeId: 'aglit.ai',
+          }),
+        ])
+      );
+
+      const listResponse = await request(app).get('/system/package-resources/references');
+      expect(listResponse.status).toBe(200);
+      expect(listResponse.body.success).toBe(true);
+      expect(listResponse.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'aglref_server_pkg',
+            sourceType: 'package',
+          }),
+        ])
+      );
+    } finally {
+      (global as any).fetch = originalFetch;
+    }
+  });
+
+  it('creates non-local package pointer references via /references', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const createResponse = await request(app).post('/system/package-resources/references').send({
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      sourceType: 'package',
+      source: 'package:@aglit-ai/aglit-aglit',
+      slug: 'aglit-aglit',
+      displayName: 'Aglit Package Pointer',
+      idPrefix: 'importcustompkg_',
+    });
+
+    expect(createResponse.status).toBe(201);
+    expect(createResponse.body.success).toBe(true);
+    expect(createResponse.body.reference).toEqual(
+      expect.objectContaining({
+        sourceType: 'package',
+        sourceReference: 'package:@aglit-ai/aglit-aglit',
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+      })
+    );
+  });
+
+  it('tracks change history with actor and changed fields', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    await storage.put('oauth', 'sessions', {
+      userSessions: {
+        active: {
+          session: { isActive: true },
+          tokens: { accessToken: 'test-token' },
+          user: { email: 'allen@aglit.ai' },
+        },
+      },
+    });
+
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+    expect(importResponse.status).toBe(200);
+    const referenceId = importResponse.body?.reference?.id as string;
+    expect(referenceId).toBeTruthy();
+
+    const historyResponse = await request(app).get(
+      `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`
+    );
+    expect(historyResponse.status).toBe(200);
+    expect(historyResponse.body.success).toBe(true);
+    expect(historyResponse.body.history).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          actor: 'allen@aglit.ai',
+          action: expect.stringMatching(/import_created|import_updated/),
+          summary: expect.any(String),
+          changedFields: expect.any(Array),
+        }),
+      ])
+    );
+  });
+});

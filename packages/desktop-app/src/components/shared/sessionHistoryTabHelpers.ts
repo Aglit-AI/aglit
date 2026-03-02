@@ -1,6 +1,8 @@
 import { SESSION_ASSET_SCHEME } from '../../utils/sessionAssetUtils';
+import type { TranslationKey } from '@aglit-ai/types';
 
 export type SessionType = 'browser' | 'terminal' | 'desktop';
+type TranslationFn = (key: TranslationKey, options?: Record<string, unknown>) => string;
 
 export const deriveLatestFrameThumbnailPath = (path?: string | null): string | undefined => {
   if (typeof path !== 'string' || path.trim().length === 0) {
@@ -48,26 +50,35 @@ export const generateLiveStreamThumbnailPath = (
   return `${SESSION_ASSET_SCHEME}agents/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/live-streams/${sanitized}/latest.webp`;
 };
 
-export function formatRelativeTime(dateString: string): string {
+export function formatRelativeTime(dateString: string, t: TranslationFn): string {
   const date = new Date(dateString);
   const now = new Date();
   const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
 
-  if (diffInSeconds < 60) return 'Just now';
-  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)} minutes ago`;
-  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)} hours ago`;
+  if (diffInSeconds < 60) return t('common.time.justNow');
+  if (diffInSeconds < 3600)
+    return t('common.time.minutesAgo', { count: Math.floor(diffInSeconds / 60) });
+  if (diffInSeconds < 86400)
+    return t('common.time.hoursAgo', { count: Math.floor(diffInSeconds / 3600) });
 
   const days = Math.floor(diffInSeconds / 86400);
-  if (days < 7) return `${days} days ago`;
+  if (days < 7) return t('common.time.daysAgo', { count: days });
   return date.toLocaleDateString();
 }
 
-export function formatDuration(startTime: string, endTime?: string, isActive?: boolean): string {
+export function formatDuration(
+  startTime: string,
+  endTime: string | undefined,
+  isActive: boolean | undefined,
+  t: TranslationFn
+): string {
   const start = new Date(startTime);
   const end = endTime ? new Date(endTime) : new Date();
 
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-    return isActive ? 'Active session' : 'Session completed';
+    return isActive
+      ? t('common.sessionHistory.activeSession')
+      : t('common.sessionHistory.sessionCompleted');
   }
 
   const diffMs = Math.max(0, end.getTime() - start.getTime());
@@ -94,36 +105,38 @@ export function formatDuration(startTime: string, endTime?: string, isActive?: b
   }
 
   const label = parts.join(' ');
-  return isActive ? `Active for ${label}` : `Completed in ${label}`;
+  return isActive
+    ? t('common.sessionHistory.activeFor', { duration: label })
+    : t('common.sessionHistory.completedIn', { duration: label });
 }
 
-export function getEmptyStateMessage(type: SessionType) {
+export function getEmptyStateMessage(type: SessionType, t: TranslationFn) {
   switch (type) {
     case 'browser':
       return {
-        title: 'No browser sessions yet',
-        description: 'Launch this profile to start tracking browsing sessions.',
+        title: t('common.sessionHistory.empty.browserTitle'),
+        description: t('common.sessionHistory.empty.browserDescription'),
       };
     case 'terminal':
       return {
-        title: 'No terminal sessions yet',
-        description: 'Launch this profile to start tracking terminal history.',
+        title: t('common.sessionHistory.empty.terminalTitle'),
+        description: t('common.sessionHistory.empty.terminalDescription'),
       };
     case 'desktop':
       return {
-        title: 'No desktop sessions yet',
-        description: 'Use apps with this profile to start tracking sessions.',
+        title: t('common.sessionHistory.empty.desktopTitle'),
+        description: t('common.sessionHistory.empty.desktopDescription'),
       };
   }
 }
 
-export function getDescription(type: SessionType) {
+export function getDescription(type: SessionType, t: TranslationFn) {
   switch (type) {
     case 'browser':
-      return 'Review recent browsing activity launched with this profile.';
+      return t('common.sessionHistory.description.browser');
     case 'terminal':
-      return 'Inspect recent terminal sessions launched from this profile.';
+      return t('common.sessionHistory.description.terminal');
     case 'desktop':
-      return 'Review desktop app sessions associated with this profile.';
+      return t('common.sessionHistory.description.desktop');
   }
 }

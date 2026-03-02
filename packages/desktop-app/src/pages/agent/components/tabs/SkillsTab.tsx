@@ -24,6 +24,7 @@ export interface AgentSkillOption {
 
 interface SkillsTabProps {
   item: Agent;
+  readOnly?: boolean;
   skills: AgentSkillOption[];
   linkedSkillIds: string[];
   savedSkillIds: string[];
@@ -36,6 +37,7 @@ interface SkillsTabProps {
 
 export function SkillsTab({
   item: _item,
+  readOnly = false,
   skills,
   linkedSkillIds,
   savedSkillIds,
@@ -125,7 +127,7 @@ export function SkillsTab({
           <button
             type="button"
             onClick={onSave}
-            disabled={saving || !isDirty}
+            disabled={saving || !isDirty || readOnly}
             className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
@@ -167,7 +169,12 @@ export function SkillsTab({
                     <input
                       type="checkbox"
                       checked={checked}
-                      onChange={() => onToggleSkill(skill.id)}
+                      onChange={() => {
+                        if (!readOnly) {
+                          onToggleSkill(skill.id);
+                        }
+                      }}
+                      disabled={readOnly}
                       className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900"
                     />
                     <div className="min-w-0">

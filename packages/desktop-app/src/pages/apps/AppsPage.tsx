@@ -27,6 +27,7 @@ import {
 import { SessionHistoryTab } from '../../components/shared/SessionHistoryTab';
 import { p1_profileTools } from '../../generated/tool-client';
 import { useToast } from '../../hooks/useToast';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
 import { AppAccessSettingsTab } from './components/tabs/AppAccessSettingsTab';
 import { ProfileInfoTab } from './components/tabs/ProfileInfoTab';
@@ -52,6 +53,60 @@ interface DesktopAppProfile extends BaseListItem {
   };
 }
 
+const stripImportedPrefix = (value: string | undefined): string => {
+  const normalized = (value || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const resolveManagedProfileBadges = (profile: DesktopAppProfile): string[] => {
+  const metadata =
+    profile.settings?.metadata && typeof profile.settings.metadata === 'object'
+      ? (profile.settings.metadata as Record<string, unknown>)
+      : null;
+  const managedSource =
+    metadata?.managedSource && typeof metadata.managedSource === 'object'
+      ? (metadata.managedSource as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    (typeof (profile as any)?.importSource?.sourceUrl === 'string'
+      ? (profile as any).importSource.sourceUrl
+      : '') || (typeof metadata?.sourceUrl === 'string' ? metadata.sourceUrl : '');
+
+  const read = (key: string): string | undefined => {
+    const direct = managedSource?.[key];
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      return direct.trim();
+    }
+    if (!sourceUrl) {
+      return undefined;
+    }
+    try {
+      const value = new URL(sourceUrl).searchParams.get(key)?.trim();
+      return value || undefined;
+    } catch {
+      const queryIndex = sourceUrl.indexOf('?');
+      if (queryIndex < 0) {
+        return undefined;
+      }
+      const value = new URLSearchParams(sourceUrl.slice(queryIndex + 1)).get(key)?.trim();
+      return value || undefined;
+    }
+  };
+
+  const company = read('companyName') || read('companyId');
+  const org = read('organizationName') || read('organizationId');
+  const team = read('teamName') || read('teamId');
+
+  const badges: string[] = [];
+  if (company) badges.push(`Company ${company}`);
+  if (org) badges.push(`Org ${org}`);
+  if (team) badges.push(`Team ${team}`);
+  return badges;
+};
+
 export function AppsPage() {
   const { t } = useTypedTranslation();
   const toast = useToast();
@@ -70,6 +125,8 @@ export function AppsPage() {
   const [saveSignal, setSaveSignal] = useState(0);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const pendingProfileNavigation = useProfileNavigationStore(state => state.pendingRequest);
+  const consumeProfileNavigation = useProfileNavigationStore(state => state.consumeNavigation);
 
   // Create profile form state
   const [newProfileName, setNewProfileName] = useState('');
@@ -97,10 +154,17 @@ export function AppsPage() {
       const profileItems: DesktopAppProfile[] = profileList.map(profile => {
         const isFullAccess = profile.settings?.securitySettings?.allowedAppIds?.includes('*');
         const isManaged = profile.settings?.metadata?.managed === true;
+        const managedBadges = resolveManagedProfileBadges(profile);
 
         return {
           ...profile,
+          name: stripImportedPrefix(profile.name) || profile.name,
           tags: [
+            ...managedBadges.map((badge, index) => ({
+              id: `managed-scope-${profile.id}-${index}`,
+              name: badge,
+              color: 'bg-cyan-900/30 text-cyan-200',
+            })),
             ...(isManaged
               ? [{ id: 'managed', name: t('profiles.apps.system'), color: 'sky' }]
               : []),
@@ -140,6 +204,19 @@ export function AppsPage() {
   useEffect(() => {
     loadProfiles();
   }, [loadProfiles]);
+
+  useEffect(() => {
+    if (loading) {
+      return;
+    }
+    const request = pendingProfileNavigation;
+    if (!request || request.type !== 'desktop') {
+      return;
+    }
+
+    setSelectedProfileId(request.profileId);
+    consumeProfileNavigation();
+  }, [consumeProfileNavigation, loading, pendingProfileNavigation, profiles]);
 
   const handleRefresh = useCallback(async () => {
     setIsRefreshing(true);
@@ -250,7 +327,7 @@ export function AppsPage() {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Create app profile');
         if (!auth.success) {
-          throw new Error('Touch ID is required to create profiles.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const result = await p1_profileTools.profile(
@@ -292,7 +369,7 @@ export function AppsPage() {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Save app profile');
         if (!auth.success) {
-          throw new Error('Touch ID is required to save profiles.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const result = await p1_profileTools.profile(
@@ -321,7 +398,7 @@ export function AppsPage() {
 
       await loadProfiles();
     },
-    [loadProfiles, selectedProfile?.settings]
+    [loadProfiles, selectedProfile?.settings, t]
   );
 
   const handleCloseAllApps = useCallback(async () => {
@@ -528,7 +605,7 @@ export function AppsPage() {
           item={selectedProfile}
           tabs={tabs}
           actions={actions}
-          title={selectedProfile?.name || t('profiles.apps.profileDetails')}
+          title={stripImportedPrefix(selectedProfile?.name) || t('profiles.apps.profileDetails')}
           subtitle={isManaged ? t('profiles.apps.systemDefault') : t('profiles.apps.customProfile')}
           emptyStateTitle={t('profiles.apps.selectProfile')}
           emptyStateDescription={t('profiles.apps.selectProfileDescription')}

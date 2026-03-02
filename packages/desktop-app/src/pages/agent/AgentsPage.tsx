@@ -20,9 +20,9 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Bot,
+  Boxes,
   Brain,
   Copy,
-  DownloadCloud,
   MessageSquare,
   Plus,
   Settings,
@@ -79,6 +79,7 @@ import type {
   AvatarTraitSource,
 } from '../../stores/agentStore';
 import { useAgentStore } from '../../stores/agentStore';
+import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
 import type { ApiAgent, ApiUpdateAgentRequest } from '../../types/api';
@@ -106,6 +107,216 @@ type AgentCategoryTab =
   | 'Uncategorized';
 
 const ROOT_AGENT_ID = 'root-agent';
+
+type ManagedSourceShape = {
+  referenceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  sourceUrl?: string;
+};
+
+type PackageReferenceScope = {
+  importPrefix: string;
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+};
+
+const getManagedSource = (
+  agent: ApiAgent | Agent | null | undefined
+): ManagedSourceShape | null => {
+  if (!agent || typeof agent !== 'object') {
+    return null;
+  }
+
+  const managedSourceCandidate = (agent as any).managedSource;
+  const managedSource =
+    managedSourceCandidate && typeof managedSourceCandidate === 'object'
+      ? (managedSourceCandidate as Record<string, unknown>)
+      : null;
+
+  const importSourceCandidate = (agent as any).importSource;
+  const importSource =
+    importSourceCandidate && typeof importSourceCandidate === 'object'
+      ? (importSourceCandidate as Record<string, unknown>)
+      : null;
+
+  const sourceUrl =
+    (typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim()) ||
+    (typeof importSource?.sourceUrl === 'string' && importSource.sourceUrl.trim()) ||
+    undefined;
+
+  const referenceId =
+    (typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim()) ||
+    undefined;
+
+  const companyId =
+    (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) || undefined;
+  const organizationId =
+    (typeof managedSource?.organizationId === 'string' && managedSource.organizationId.trim()) ||
+    undefined;
+  const teamId =
+    (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) || undefined;
+  const companyName =
+    (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+    undefined;
+  const organizationName =
+    (typeof managedSource?.organizationName === 'string' &&
+      managedSource.organizationName.trim()) ||
+    undefined;
+  const teamName =
+    (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) || undefined;
+  const companyLogoUrl =
+    (typeof managedSource?.companyLogoUrl === 'string' && managedSource.companyLogoUrl.trim()) ||
+    undefined;
+
+  if (
+    !referenceId &&
+    !companyId &&
+    !organizationId &&
+    !teamId &&
+    !sourceUrl?.startsWith('aglit-ai://aglits')
+  ) {
+    return null;
+  }
+
+  return {
+    referenceId,
+    companyId,
+    organizationId,
+    teamId,
+    companyName,
+    organizationName,
+    teamName,
+    companyLogoUrl,
+    sourceUrl,
+  };
+};
+
+const parseManagedScopeFromSourceUrl = (
+  sourceUrl: string | undefined
+): Partial<ManagedSourceShape> => {
+  if (!sourceUrl) {
+    return {};
+  }
+
+  const extract = (params: URLSearchParams) => {
+    const read = (key: string) => {
+      const value = params.get(key)?.trim();
+      return value ? value : undefined;
+    };
+    return {
+      referenceId: read('referenceId'),
+      companyId: read('companyId'),
+      organizationId: read('organizationId'),
+      teamId: read('teamId'),
+      companyName: read('companyName'),
+      organizationName: read('organizationName'),
+      teamName: read('teamName'),
+      companyLogoUrl: read('companyLogoUrl'),
+    };
+  };
+
+  try {
+    return extract(new URL(sourceUrl).searchParams);
+  } catch {
+    const queryIndex = sourceUrl.indexOf('?');
+    if (queryIndex < 0) {
+      return {};
+    }
+    return extract(new URLSearchParams(sourceUrl.slice(queryIndex + 1)));
+  }
+};
+
+const resolveManagedSource = (
+  agent: ApiAgent | Agent | null | undefined
+): ManagedSourceShape | null => {
+  const base = getManagedSource(agent);
+  if (!base) {
+    return null;
+  }
+
+  const urlScope = parseManagedScopeFromSourceUrl(base.sourceUrl);
+  const resolved: ManagedSourceShape = {
+    ...base,
+    referenceId: base.referenceId || urlScope.referenceId,
+    companyId: base.companyId || urlScope.companyId,
+    organizationId: base.organizationId || urlScope.organizationId,
+    teamId: base.teamId || urlScope.teamId,
+    companyName: base.companyName || urlScope.companyName,
+    organizationName: base.organizationName || urlScope.organizationName,
+    teamName: base.teamName || urlScope.teamName,
+    companyLogoUrl: base.companyLogoUrl || urlScope.companyLogoUrl,
+  };
+
+  if (
+    !resolved.referenceId &&
+    !resolved.companyId &&
+    !resolved.organizationId &&
+    !resolved.teamId &&
+    !resolved.companyName &&
+    !resolved.organizationName &&
+    !resolved.teamName
+  ) {
+    return null;
+  }
+
+  return resolved;
+};
+
+const stripImportedPrefix = (name: string | undefined): string => {
+  const normalized = (name || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const getManagedScopeBadges = (source: ManagedSourceShape | null | undefined): string[] => {
+  if (!source) {
+    return [];
+  }
+  const labels: string[] = [];
+  if (source.companyName || source.companyId) {
+    labels.push(`Company ${source.companyName || source.companyId}`);
+  }
+  if (source.organizationName || source.organizationId) {
+    labels.push(`Org ${source.organizationName || source.organizationId}`);
+  }
+  if (source.teamName || source.teamId) {
+    labels.push(`Team ${source.teamName || source.teamId}`);
+  }
+  return labels;
+};
+
+const getManagedScopeLabel = (source: ManagedSourceShape | null | undefined): string | null => {
+  const labels = getManagedScopeBadges(source);
+  return labels.length > 0 ? `Managed by ${labels.join(', ')}` : null;
+};
+
+const isStoreImportedAgent = (agent: ApiAgent): boolean => {
+  const importSource = (agent as any)?.importSource;
+  const sourceUrl =
+    typeof importSource?.sourceUrl === 'string' ? importSource.sourceUrl.trim() : '';
+  if (!sourceUrl) {
+    return false;
+  }
+  try {
+    const parsed = new URL(sourceUrl);
+    return parsed.host.toLowerCase() === 'store.aglit.ai';
+  } catch {
+    return sourceUrl.toLowerCase().includes('store.aglit.ai/');
+  }
+};
 
 const normalizeToolNames = (toolIds?: readonly string[]): string[] =>
   (toolIds ?? []).filter(id => typeof id === 'string' && id.trim().length > 0);
@@ -683,12 +894,19 @@ export function AgentsPage() {
     setAgentTools,
     setAgentToolContext,
   } = useAgentStore();
+  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
 
   // Agent category tab state
   const [activeCategory, setActiveCategory] = useState<AgentCategoryTab>('all');
 
   // Search state
   const [searchQuery, setSearchQuery] = useState('');
+  const [managedScopeLabelsByImportPrefix, setManagedScopeLabelsByImportPrefix] = useState<
+    Record<string, string[]>
+  >({});
+  const [managedScopeLabelsByPackageSlug, setManagedScopeLabelsByPackageSlug] = useState<
+    Record<string, string[]>
+  >({});
 
   // Agent data fetching and creation
   const {
@@ -719,8 +937,18 @@ export function AgentsPage() {
   }, [createAgentMutation, setCurrentAgent, upsertAgentFromConfig]);
 
   const filteredBackendAgents: ApiAgent[] = useMemo(
-    () => (backendAgents || []).filter(agent => !shouldHideAgent(agent)),
-    [backendAgents]
+    () =>
+      (backendAgents || []).filter(agent => {
+        if (shouldHideAgent(agent)) {
+          return false;
+        }
+        if (!activeAglitAccess?.referenceId) {
+          return true;
+        }
+        const managedSource = getManagedSource(agent);
+        return managedSource?.referenceId === activeAglitAccess.referenceId;
+      }),
+    [activeAglitAccess?.referenceId, backendAgents]
   );
   const current: ApiAgent | null =
     filteredBackendAgents.find(agent => agent.id === currentAgentId) ?? null;
@@ -748,6 +976,7 @@ export function AgentsPage() {
   // Pending agent import from deep link
   const pendingAgentImport = usePageStore(state => state.pendingAgentImport);
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
 
   // Count agents by category
   const categoryCounts = useMemo(() => {
@@ -802,8 +1031,37 @@ export function AgentsPage() {
           name: category,
         }));
 
-      // Add "Imported" badge for imported agents
-      if (agent.importSource) {
+      const managedSource = resolveManagedSource(agent);
+      const managedBadgesFromSource = getManagedScopeBadges(managedSource);
+      const importPrefixMatch =
+        typeof agent.id === 'string' ? agent.id.match(/^(import[a-f0-9]+_)/i) : null;
+      const managedBadgesFromImportPrefix = importPrefixMatch
+        ? managedScopeLabelsByImportPrefix[importPrefixMatch[1]] || []
+        : [];
+      const importSourceUrl =
+        typeof (agent as any)?.importSource?.sourceUrl === 'string'
+          ? (agent as any).importSource.sourceUrl.trim()
+          : '';
+      const packageSlugMatch = importSourceUrl.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+      const managedBadgesFromPackageSlug = packageSlugMatch
+        ? managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || []
+        : [];
+      const managedBadges =
+        managedBadgesFromSource.length > 0
+          ? managedBadgesFromSource
+          : managedBadgesFromImportPrefix.length > 0
+            ? managedBadgesFromImportPrefix
+            : managedBadgesFromPackageSlug;
+      const isStoreImported = isStoreImportedAgent(agent);
+      if (managedBadges.length > 0) {
+        categoryTags.unshift(
+          ...managedBadges.map((badgeLabel, index) => ({
+            id: `managed-${agent.id}-${index}`,
+            name: badgeLabel,
+            color: 'bg-cyan-900/30 text-cyan-200 dark:bg-cyan-900/40 dark:text-cyan-200',
+          }))
+        );
+      } else if (isStoreImported) {
         categoryTags.unshift({
           id: 'imported',
           name: 'Imported',
@@ -811,10 +1069,13 @@ export function AgentsPage() {
         });
       }
 
+      const normalizedName = isStoreImported
+        ? (agent.name ?? agent.id)
+        : stripImportedPrefix(agent.name ?? agent.id) || agent.id;
       return {
         ...agent,
         id: agent.id,
-        name: agent.name ?? agent.id,
+        name: normalizedName,
         toolIds,
         description: agent.shortDescription || agent.systemPrompt || 'No description available',
         createdAt: agent.createdAt || new Date().toISOString(),
@@ -835,7 +1096,7 @@ export function AgentsPage() {
       );
     }
     return mapped;
-  }, [filteredBackendAgents]);
+  }, [filteredBackendAgents, managedScopeLabelsByImportPrefix, managedScopeLabelsByPackageSlug]);
 
   const delegationAgents = useMemo(
     () =>
@@ -957,6 +1218,59 @@ export function AgentsPage() {
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [evaluationToolsEnabled, setEvaluationToolsEnabled] = useState<boolean>(false);
 
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          references?: PackageReferenceScope[];
+        }>({
+          method: 'GET',
+          path: '/system/package-resources/references',
+        });
+        if (cancelled || !response?.success || !Array.isArray(response.references)) {
+          return;
+        }
+
+        const map: Record<string, string[]> = {};
+        const packageSlugMap: Record<string, string[]> = {};
+        response.references.forEach(reference => {
+          const prefix =
+            typeof reference.importPrefix === 'string' ? reference.importPrefix.trim() : '';
+          if (!prefix) {
+            return;
+          }
+          const labels: string[] = [];
+          if (reference.companyName || reference.companyId) {
+            labels.push(`Company ${reference.companyName || reference.companyId}`);
+          }
+          if (reference.organizationName || reference.organizationId) {
+            labels.push(`Org ${reference.organizationName || reference.organizationId}`);
+          }
+          if (reference.teamName || reference.teamId) {
+            labels.push(`Team ${reference.teamName || reference.teamId}`);
+          }
+          if (labels.length > 0) {
+            map[prefix] = labels;
+            if (typeof reference.slug === 'string' && reference.slug.trim().length > 0) {
+              packageSlugMap[reference.slug.trim()] = labels;
+            }
+          }
+        });
+
+        setManagedScopeLabelsByImportPrefix(map);
+        setManagedScopeLabelsByPackageSlug(packageSlugMap);
+      } catch {
+        // Ignore scope fallback loading failures.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Clear selection if the selected agent no longer exists
   useEffect(() => {
     if (currentAgentId && filteredBackendAgents.length > 0) {
@@ -984,6 +1298,43 @@ export function AgentsPage() {
     () => resolveRootAgentContext(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentSessionContext),
     [agentSessionContext]
   );
+  const currentManagedSource = useMemo(
+    () => resolveManagedSource(current as ApiAgent | null),
+    [current]
+  );
+  const currentManagedLabel = useMemo(() => {
+    const fromSource = getManagedScopeLabel(currentManagedSource);
+    if (fromSource) {
+      return fromSource;
+    }
+    const importPrefixMatch =
+      typeof current?.id === 'string' ? current.id.match(/^(import[a-f0-9]+_)/i) : null;
+    if (!importPrefixMatch) {
+      const importSourceUrl =
+        typeof (current as any)?.importSource?.sourceUrl === 'string'
+          ? (current as any).importSource.sourceUrl.trim()
+          : '';
+      const packageSlugMatch = importSourceUrl.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+      if (!packageSlugMatch) {
+        return null;
+      }
+      const packageLabels = managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || [];
+      return packageLabels.length > 0 ? `Managed by ${packageLabels.join(', ')}` : null;
+    }
+    const labels = managedScopeLabelsByImportPrefix[importPrefixMatch[1]] || [];
+    return labels.length > 0 ? `Managed by ${labels.join(', ')}` : null;
+  }, [
+    current,
+    current?.id,
+    currentManagedSource,
+    managedScopeLabelsByImportPrefix,
+    managedScopeLabelsByPackageSlug,
+  ]);
+  const currentIsStoreImported = useMemo(
+    () => (current ? isStoreImportedAgent(current) : false),
+    [current]
+  );
+  const isManagedAgent = Boolean(currentManagedSource);
   const isSystemAgent =
     current && Array.isArray(current.categories) ? current.categories.includes('System') : false;
   const currentAgentStatus = useAgentStatusStore(state =>
@@ -1081,6 +1432,10 @@ export function AgentsPage() {
     if (!current?.id) {
       return;
     }
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      return;
+    }
     setMemoryDialogSaving(true);
     setMemoryDialogError(null);
     try {
@@ -1095,9 +1450,13 @@ export function AgentsPage() {
     } finally {
       setMemoryDialogSaving(false);
     }
-  }, [applyMemoriesResponse, current?.id, memoryDialogText, toast, t]);
+  }, [applyMemoriesResponse, current?.id, isManagedAgent, memoryDialogText, toast, t]);
   const handleDeleteMemories = useCallback(async () => {
     if (!current?.id) {
+      return;
+    }
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
       return;
     }
     setMemoryDialogDeleting(true);
@@ -1114,7 +1473,7 @@ export function AgentsPage() {
     } finally {
       setMemoryDialogDeleting(false);
     }
-  }, [applyMemoriesResponse, current?.id, toast, t]);
+  }, [applyMemoriesResponse, current?.id, isManagedAgent, toast, t]);
 
   const [skillsCatalog, setSkillsCatalog] = useState<GlobalSkillApiRecord[]>([]);
   const [linkedSkillIdsDraft, setLinkedSkillIdsDraft] = useState<string[]>([]);
@@ -1180,6 +1539,10 @@ export function AgentsPage() {
     if (!current?.id) {
       return;
     }
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      return;
+    }
     setAgentSkillsSaving(true);
     setAgentSkillsError(null);
     try {
@@ -1213,7 +1576,7 @@ export function AgentsPage() {
     } finally {
       setAgentSkillsSaving(false);
     }
-  }, [current?.id, linkedSkillIdsDraft, normalizeSkillIds, toast]);
+  }, [current?.id, isManagedAgent, linkedSkillIdsDraft, normalizeSkillIds, toast]);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const prevAgentIdForRefsRef = useRef<string | null>(null);
@@ -1672,14 +2035,14 @@ export function AgentsPage() {
     triggerPublishDialog();
   }, [current, triggerPublishDialog]);
 
-  const handleOpenImportDialog = useCallback(() => {
-    setShowImportDialog(true);
-  }, []);
-
   const handleCloseImportDialog = useCallback(() => {
     setShowImportDialog(false);
     setImportUrl('');
   }, []);
+
+  const handleOpenAglitsPage = useCallback(() => {
+    setCurrentView('aglits');
+  }, [setCurrentView]);
 
   // Preview handler - fetches and parses agent without importing
   const handleFetchPreview = useCallback(async (url: string) => {
@@ -1782,19 +2145,19 @@ export function AgentsPage() {
     [setCurrentAgent]
   );
 
-  // Import button as a header action (not primary)
-  const importHeaderAction = useMemo(
+  // Aglits manager button as a pill-style header action.
+  const aglitsHeaderAction = useMemo(
     () => (
       <button
         type="button"
-        onClick={handleOpenImportDialog}
-        className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-800/50 px-3 py-2 text-sm font-medium text-slate-300 transition hover:border-slate-600/80 hover:bg-slate-800/80"
+        onClick={handleOpenAglitsPage}
+        className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-cyan-100 transition hover:bg-cyan-500/25 hover:border-cyan-400/60"
       >
-        <DownloadCloud size={14} />
-        Import
+        <Boxes size={12} />
+        Aglits
       </button>
     ),
-    [handleOpenImportDialog]
+    [handleOpenAglitsPage]
   );
 
   const docsButton = useMemo(
@@ -2685,6 +3048,10 @@ export function AgentsPage() {
 
   const handleSave = useCallback(async () => {
     if (!current) return;
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      return;
+    }
     setSaveStatus('saving');
     const selectedToolIds = enhancedTools.filter(t => selected[t.id]).map(t => t.id);
 
@@ -2765,7 +3132,9 @@ export function AgentsPage() {
     refetchApiAgent,
     evaluationToolsEnabled,
     setEvaluationToolsEnabled,
+    isManagedAgent,
     memoryEnabled,
+    toast,
   ]);
 
   const handleRevert = useCallback(async () => {
@@ -2801,6 +3170,10 @@ export function AgentsPage() {
 
   const handleDelete = async () => {
     if (!current) return;
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only and cannot be deleted.');
+      return;
+    }
     if (tasksUsingCurrentAgent.length > 0) {
       const taskNames = tasksUsingCurrentAgent.map(task => task.name || task.id);
       const preview = taskNames.slice(0, 5).join(', ');
@@ -2916,6 +3289,10 @@ export function AgentsPage() {
 
   const handleDetailsSave = useCallback(async () => {
     if (!current) return;
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      return;
+    }
     setDetailsSaveStatus('saving');
 
     try {
@@ -3075,6 +3452,8 @@ export function AgentsPage() {
     setAgentAssets,
     updateAgentMutation,
     refetchApiAgent,
+    isManagedAgent,
+    toast,
   ]);
 
   const handleDetailsRevert = useCallback(() => {
@@ -3129,6 +3508,10 @@ export function AgentsPage() {
 
   const handleSecuritySave = useCallback(async () => {
     if (!current) return;
+    if (isManagedAgent) {
+      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      return;
+    }
     setSecuritySaveStatus('saving');
 
     try {
@@ -3162,6 +3545,8 @@ export function AgentsPage() {
     setAgentSecurityConfig,
     setSecurityConfigDraft,
     updateAgentMutation,
+    isManagedAgent,
+    toast,
   ]);
 
   const handleSecurityRevert = useCallback(() => {
@@ -3284,7 +3669,7 @@ export function AgentsPage() {
         return;
       }
 
-      if (isSystemAgent) {
+      if (isSystemAgent || isManagedAgent) {
         toast.info(t('agents.enhance.systemCannotEnhance'));
         return;
       }
@@ -3295,7 +3680,15 @@ export function AgentsPage() {
         toast.error(t('agents.enhance.sessionFailed'));
       }
     },
-    [current, isSystemAgent, openAgentBuilderOverlay, resolveAgentBuilderContext, toast, t]
+    [
+      current,
+      isSystemAgent,
+      isManagedAgent,
+      openAgentBuilderOverlay,
+      resolveAgentBuilderContext,
+      toast,
+      t,
+    ]
   );
 
   const handleTestTool = useCallback((tool: MCPTool) => {
@@ -3433,8 +3826,10 @@ export function AgentsPage() {
         size: 'md',
         icon: <Sparkles size={16} />,
         onClick: () => handleEnhanceAgent(),
-        disabled: isSystemAgent,
-        tooltip: 'Use an AI agent to help you improve this agent',
+        disabled: isSystemAgent || isManagedAgent,
+        tooltip: isManagedAgent
+          ? 'Managed agents are read-only. Update them from the Aglits page.'
+          : 'Use an AI agent to help you improve this agent',
         dropdownActions: enhancePhrases.map(phrase => ({
           id: `enhance-${phrase.phrase}`,
           label: phrase.phrase,
@@ -3453,6 +3848,7 @@ export function AgentsPage() {
     resolvedExamplePhrases,
     builderUpdateExamplePhrases,
     isSystemAgent,
+    isManagedAgent,
     currentAgentStatus,
   ]);
 
@@ -3486,8 +3882,12 @@ export function AgentsPage() {
           variant: 'danger',
           icon: <Trash2 size={16} />,
           onClick: handleDelete,
-          disabled: isAnySaving || isSystemAgent,
-          tooltip: isSystemAgent ? 'System agents cannot be deleted' : undefined,
+          disabled: isAnySaving || isSystemAgent || isManagedAgent,
+          tooltip: isSystemAgent
+            ? 'System agents cannot be deleted'
+            : isManagedAgent
+              ? 'Managed agents are read-only and cannot be deleted locally.'
+              : undefined,
         },
       ]
     : [];
@@ -3499,7 +3899,7 @@ export function AgentsPage() {
           label: 'Save Changes',
           variant: 'primary',
           onClick: handleCombinedSave,
-          disabled: !hasAnyUnsavedChanges,
+          disabled: !hasAnyUnsavedChanges || isManagedAgent,
           loading: isAnySaving,
         },
       ]
@@ -3514,6 +3914,7 @@ export function AgentsPage() {
         component: DetailsTabContent,
         additionalProps: {
           item: current as any,
+          readOnly: isManagedAgent,
           formData: detailsFormData,
           onFormChange: handleDetailsFormChange,
           onSave: handleDetailsSave,
@@ -3539,6 +3940,7 @@ export function AgentsPage() {
         component: ToolsTabContent,
         additionalProps: {
           allTools: toolsForSelection,
+          readOnly: isManagedAgent,
           toolsLoading,
           toolsError,
           selectedTools: selectedToolsForUI,
@@ -3564,6 +3966,7 @@ export function AgentsPage() {
         icon: <Brain size={16} />,
         component: MemoriesTabContent,
         additionalProps: {
+          readOnly: isManagedAgent,
           memoryEnabled,
           onMemoryEnabledChange: setMemoryEnabled,
           agentMemoriesText: memoryDialogText,
@@ -3585,6 +3988,7 @@ export function AgentsPage() {
         icon: <BookOpen size={16} />,
         component: SkillsTabContent,
         additionalProps: {
+          readOnly: isManagedAgent,
           skills: skillsCatalog,
           linkedSkillIds: linkedSkillIdsDraft,
           savedSkillIds: linkedSkillIdsSaved,
@@ -3630,12 +4034,13 @@ export function AgentsPage() {
         additionalProps: {
           evaluationToolsEnabled,
           onEvaluationToolsToggle: handleEvaluationToolsToggle,
-          evaluationToggleDisabled: current?.isDefault ?? false,
+          evaluationToggleDisabled: (current?.isDefault ?? false) || isManagedAgent,
         },
       },
     ],
     [
       detailsFormData,
+      isManagedAgent,
       systemDefaultProvider,
       handleDetailsFormChange,
       handleDetailsSave,
@@ -3751,7 +4156,7 @@ export function AgentsPage() {
           onCreateAction={handleCreateAgent}
           createButtonText={t('common.action.create')}
           headerPrimaryActions={headerPrimaryActions}
-          headerActions={importHeaderAction}
+          headerActions={aglitsHeaderAction}
           pageTitle={t('builder.agents.title')}
           pageDescription={t('builder.agents.description')}
           titleAction={docsButton}
@@ -3767,8 +4172,12 @@ export function AgentsPage() {
           actions={actions}
           quickActions={agentQuickActions}
           loading={agentLoading}
-          title={current?.name || t('agents.selectAgent')}
-          subtitle={current?.shortDescription || t('agents.chooseFromList')}
+          title={
+            currentIsStoreImported
+              ? current?.name || t('agents.selectAgent')
+              : stripImportedPrefix(current?.name) || t('agents.selectAgent')
+          }
+          subtitle={currentManagedLabel || current?.shortDescription || t('agents.chooseFromList')}
           emptyStateTitle={t('agents.agentNotFound')}
           emptyStateDescription={t('agents.selectedAgentLoadError')}
           footerLeftActions={leftFooterActions}

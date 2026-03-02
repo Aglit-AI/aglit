@@ -10,6 +10,7 @@ import { AgentToolSelection } from '../shared/AgentToolSelection';
 
 interface ToolsTabProps {
   item: Agent;
+  readOnly?: boolean;
   allTools: MCPTool[];
   toolsLoading: boolean;
   toolsError: Error | null;
@@ -35,6 +36,7 @@ const MAX_TOOL_TIMEOUT_SECONDS = 1800; // 30 minutes
 
 export function ToolsTab({
   item,
+  readOnly,
   allTools,
   toolsLoading,
   toolsError,
@@ -54,7 +56,7 @@ export function ToolsTab({
   toolTimeoutSeconds,
   onToolTimeoutChange,
 }: ToolsTabProps) {
-  const isSystemAgent = item?.categories?.includes('System') ?? false;
+  const isSystemAgent = (item?.categories?.includes('System') ?? false) || readOnly === true;
 
   const handleTimeoutInputChange = (event: ChangeEvent<HTMLInputElement>) => {
     const rawValue = event.target.value;

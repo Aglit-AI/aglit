@@ -17,6 +17,7 @@ import {
 import {
   BookOpen,
   Bot,
+  Boxes,
   CalendarClock,
   Container as ContainerIcon,
   Earth,
@@ -206,6 +207,9 @@ export const Sidebar = memo(function Sidebar({
     []
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
+  const handleOpenAglitsPage = React.useCallback(() => {
+    onNavigate?.('aglits');
+  }, [onNavigate]);
 
   React.useEffect(() => {
     if (!pendingNavigation) {
@@ -371,21 +375,21 @@ export const Sidebar = memo(function Sidebar({
   }> = [
     {
       view: 'tools-builtin',
-      label: 'Built In',
+      label: t('common.sidebar.tools.items.builtin.label'),
       Icon: Wrench,
-      title: 'Pre-built browser, app, and terminal tools',
+      title: t('common.sidebar.tools.items.builtin.description'),
     },
     {
       view: 'tools-custom',
-      label: 'Custom',
+      label: t('common.sidebar.tools.items.custom.label'),
       Icon: Terminal,
-      title: 'Script-based tools you create',
+      title: t('common.sidebar.tools.items.custom.description'),
     },
     {
       view: 'tools-mcp',
-      label: 'MCP',
+      label: t('common.sidebar.tools.items.mcp.label'),
       Icon: Puzzle,
-      title: 'Third-party MCP integrations',
+      title: t('common.sidebar.tools.items.mcp.description'),
     },
   ];
   const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
@@ -399,21 +403,21 @@ export const Sidebar = memo(function Sidebar({
   }> = [
     {
       view: 'devices',
-      label: 'TVs',
+      label: t('common.sidebar.devices.items.tvs.label'),
       Icon: Tv,
-      title: 'Connected TVs and setup',
+      title: t('common.sidebar.devices.items.tvs.description'),
     },
     {
       view: 'devices-smart-home',
-      label: 'Smart Home',
+      label: t('common.sidebar.devices.items.smartHome.label'),
       Icon: Home,
-      title: 'Home Assistant devices',
+      title: t('common.sidebar.devices.items.smartHome.description'),
     },
     {
       view: 'devices-printers',
-      label: 'Printers',
+      label: t('common.sidebar.devices.items.printers.label'),
       Icon: Printer,
-      title: 'Printers and print queue',
+      title: t('common.sidebar.devices.items.printers.description'),
     },
   ];
   const devicesGroupViews: View[] = ['devices', 'devices-smart-home', 'devices-printers'];
@@ -421,6 +425,7 @@ export const Sidebar = memo(function Sidebar({
 
   const securityGroupViews: View[] = ['security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
+  const isAglitsSectionActive = isActiveView('aglits');
 
   const securityCategoryItems: Array<{
     view: View;
@@ -430,27 +435,27 @@ export const Sidebar = memo(function Sidebar({
   }> = [
     {
       view: 'security-sessions',
-      label: 'Sessions',
+      label: t('common.sidebar.security.items.sessions.label'),
       Icon: Smartphone,
-      title: 'Active remote sessions and 2FA approvals',
+      title: t('common.sidebar.security.items.sessions.description'),
     },
     {
       view: 'apps',
-      label: 'Apps',
+      label: t('common.sidebar.security.items.apps.label'),
       Icon: Puzzle,
-      title: 'Desktop app access and permissions',
+      title: t('common.sidebar.security.items.apps.description'),
     },
     {
       view: 'browser',
-      label: 'Browsers',
+      label: t('common.sidebar.security.items.browsers.label'),
       Icon: Earth,
-      title: 'Browser sessions and automation',
+      title: t('common.sidebar.security.items.browsers.description'),
     },
     {
       view: 'container',
-      label: 'Containers',
+      label: t('common.sidebar.security.items.containers.label'),
       Icon: ContainerIcon,
-      title: 'Managed terminal containers',
+      title: t('common.sidebar.security.items.containers.description'),
     },
   ];
   const publishedAgentsBadge = hasPublishedAgents ? (
@@ -572,6 +577,15 @@ export const Sidebar = memo(function Sidebar({
                 />
                 <SidebarNavButton
                   collapsed={collapsed}
+                  icon={Boxes}
+                  label={t('common.nav.aglits')}
+                  title={t('common.sidebar.aglitsDescription')}
+                  active={isAglitsSectionActive}
+                  onClick={handleOpenAglitsPage}
+                  className="hover:-translate-y-[1px]"
+                />
+                <SidebarNavButton
+                  collapsed={collapsed}
                   icon={CalendarClock}
                   label={t('common.nav.tasks')}
                   title={t('common.nav.tasks')}
@@ -653,7 +667,7 @@ export const Sidebar = memo(function Sidebar({
                 {isToolsSectionActive && (
                   <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
                     <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                      Tool Types
+                      {t('common.sidebar.tools.title')}
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       {toolsCategoryItems.map(item => (
@@ -678,7 +692,7 @@ export const Sidebar = memo(function Sidebar({
                 {isDevicesSectionActive && (
                   <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
                     <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                      Device Groups
+                      {t('common.sidebar.devices.title')}
                     </div>
                     <div className="grid grid-cols-3 gap-1.5">
                       {devicesCategoryItems.map(item => (
@@ -700,7 +714,19 @@ export const Sidebar = memo(function Sidebar({
                   </div>
                 )}
 
-                <div className="pt-0.5">
+                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                  <button
+                    onClick={handleOpenAglitsPage}
+                    className={`group flex w-full items-center justify-center gap-2 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                      isAglitsSectionActive
+                        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+                        : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
+                    }`}
+                    title={t('common.sidebar.aglitsDescription')}
+                  >
+                    <Boxes size={14} className="transition-transform group-hover:scale-105" />
+                    <span>{t('common.nav.aglits')}</span>
+                  </button>
                   <button
                     onClick={() => onNavigate?.('security-sessions')}
                     className={`group flex w-full items-center justify-center gap-2 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
@@ -755,7 +781,8 @@ export const Sidebar = memo(function Sidebar({
 
                   const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
                   const sanitizedTitle =
-                    stripPastedTags(summary.title || 'Active session').trim() || 'Active session';
+                    stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
+                    t('common.sidebar.activeSession');
 
                   const buildSyntheticConversation = (): SessionConversation => ({
                     id: sessionId,

@@ -22,6 +22,7 @@ import { Agent } from '../../../../stores/agentStore';
 
 interface MemoriesTabProps {
   item: Agent;
+  readOnly?: boolean;
   memoryEnabled: boolean;
   onMemoryEnabledChange: (value: boolean) => void;
   // Agent-level memories
@@ -372,6 +373,7 @@ function MemoryDialog({
 
 export function MemoriesTab({
   item,
+  readOnly = false,
   memoryEnabled,
   onMemoryEnabledChange,
   agentMemoriesText,
@@ -388,6 +390,22 @@ export function MemoriesTab({
 }: MemoriesTabProps) {
   const { t } = useTypedTranslation();
   const agentId = item.id;
+
+  if (readOnly) {
+    return (
+      <div className="space-y-6 py-8">
+        <DetailSectionCard
+          title={t('agents.memories.settings.title')}
+          description={t('agents.memories.settings.description')}
+        >
+          <div className="rounded-lg border border-slate-700/70 bg-slate-950/60 px-4 py-3 text-sm text-slate-300">
+            Managed agents are read-only. Open the Aglits page to update linked memories and
+            policies.
+          </div>
+        </DetailSectionCard>
+      </div>
+    );
+  }
 
   // App and website memories
   const {

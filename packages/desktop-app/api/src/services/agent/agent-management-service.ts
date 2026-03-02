@@ -61,6 +61,10 @@ import { BrowserProfileService } from '../profile/browser-profile-service';
 import { DesktopAppProfileService } from '../profile/desktop-app-profile-service';
 import { TerminalProfileService } from '../profile/terminal-profile-service';
 import { PushNotificationService } from '../remote/push-notification-service';
+import {
+  getManagedResourcesSnapshot,
+  isManagedAgentId,
+} from '../package/managed-aglit-pointer-service';
 import type {
   PersistedStreamSnapshot,
   RemoteAccessService,
@@ -1720,6 +1724,17 @@ export class AgentManagementService {
       }
     });
 
+    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    for (const managedAgent of managedSnapshot.agents) {
+      const managedConfig = managedAgent.agent;
+      if (!managedConfig || typeof managedConfig.id !== 'string') {
+        continue;
+      }
+      if (!agentMap.has(managedConfig.id)) {
+        agentMap.set(managedConfig.id, managedConfig);
+      }
+    }
+
     const mergedAgents = Array.from(agentMap.values()).filter(agent => !agent.deletedAt);
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
       console.debug(`📋 [AgentManagement] After merge: ${mergedAgents.length} total agents`);
@@ -1816,6 +1831,18 @@ export class AgentManagementService {
       resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
       return result;
     }
+
+    const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+    if (managedAgent) {
+      const hydrated = await this.applyReasonRequirementToSystemPrompt(
+        await this.hydrateRootAgentTools(managedAgent.agent)
+      );
+      const result = this.ensureAlwaysEnabledTools(hydrated);
+      resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+      return result;
+    }
+
     if (!options?.skipReload) {
       await this.reloadAgentsFromDiskIfStale(`getAgent:${agentId}`);
       return this.getAgent(agentId, { skipReload: true });
@@ -2370,6 +2397,12 @@ export class AgentManagementService {
 
   // Update an existing agent configuration
   async updateAgent(agentId: string, updates: Partial<AgentConfig>): Promise<AgentConfig> {
+    if (await isManagedAgentId(this.storageManager, agentId)) {
+      throw new Error(
+        `Agent "${agentId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
+      );
+    }
+
     const existingAgent = await this.getAgent(agentId);
     if (!existingAgent) {
       throw new Error(`Agent not found: ${agentId}`);
@@ -2552,6 +2585,12 @@ export class AgentManagementService {
 
   // Delete an agent configuration
   async deleteAgent(agentId: string): Promise<boolean> {
+    if (await isManagedAgentId(this.storageManager, agentId)) {
+      throw new Error(
+        `Agent "${agentId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
+      );
+    }
+
     // root-agent cannot be deleted
     if (this.isRootAgent(agentId)) {
       throw new Error('Cannot delete root-agent');

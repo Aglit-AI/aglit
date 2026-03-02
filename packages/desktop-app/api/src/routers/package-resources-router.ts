@@ -1,37 +1,2262 @@
-import type { Request, Response } from 'express';
+import { createHash } from 'crypto';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
 
+import type { Request, Response } from 'express';
+import { container } from 'tsyringe';
+
+import { ApiKeyService } from '../services/auth/api-key-service';
+import { FileStorageManager } from '../services/core/file-storage-manager';
+import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-pointer-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
-export interface PackageResourcesRouterDependencies {}
+const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const REFERENCE_KEY_PREFIX = 'reference:';
+const DEFAULT_PACKAGE_SLUG = 'aglit-aglit';
+const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
+const AGLIT_COMPANY_DOMAIN = 'aglit.ai';
+const AGLIT_COMPANY_NAME = 'Aglit AI';
+const AGLIT_COMPANY_LOGO_URL = 'https://app.aglit.ai/logo.png';
+const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
+const MAX_REFERENCE_HISTORY_ENTRIES = 200;
+
+type SourceMode = 'manifest' | 'defaults';
+type UpdatePreference = 'manual' | 'latest';
+type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
+
+interface PackageResourceManifest {
+  slug: string;
+  version?: string;
+  displayName?: string;
+  resources: {
+    agents: Array<Record<string, unknown>>;
+    tasks: Array<Record<string, unknown>>;
+    customTools: Array<Record<string, unknown>>;
+    browserProfiles: Array<Record<string, unknown>>;
+    containerProfiles: Array<Record<string, unknown>>;
+    desktopAppProfiles: Array<Record<string, unknown>>;
+  };
+}
+
+interface LoadedPackageContext {
+  packageRoot: string;
+  defaultsRoot: string;
+  manifest: PackageResourceManifest;
+  source: SourceMode;
+}
+
+interface PackageReferenceRecord {
+  id: string;
+  slug: string;
+  displayName?: string;
+  sourceType: ReferenceSourceType;
+  sourcePath?: string;
+  sourceReference?: string;
+  packageRoot?: string;
+  defaultsRoot?: string;
+  origin?: 'local' | 'server';
+  importPrefix: string;
+  version?: string;
+  source?: SourceMode;
+  updatePreference: UpdatePreference;
+  enabled: boolean;
+  lastCheckedAt: string;
+  lastSyncedAt: string;
+  lastModifiedAt?: string;
+  contentHash: string;
+  counts: {
+    agents: number;
+    tasks: number;
+    browserProfiles: number;
+    terminalProfiles: number;
+    desktopAppProfiles: number;
+    customTools: number;
+  };
+  lastError?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  changeHistory?: ReferenceChangeEntry[];
+}
+
+interface ReferenceChangeEntry {
+  id: string;
+  timestamp: string;
+  actor: string;
+  action: string;
+  summary: string;
+  changedFields: string[];
+}
+
+interface ScopedReferencePayload {
+  id?: string;
+  scopeType: 'company' | 'organization' | 'team';
+  scopeId: string;
+  sourceType: ReferenceSourceType;
+  source: string;
+  slug?: string;
+  displayName?: string;
+  version?: string;
+  checksum?: string;
+  idPrefix?: string;
+  enabled?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+interface SyncServerReferencesResult {
+  references: PackageReferenceRecord[];
+  fetched: number;
+  created: number;
+  updated: number;
+}
+
+interface RefreshReferenceResult {
+  referenceId: string;
+  slug: string;
+  changed: boolean;
+  applied: boolean;
+  latestVersion?: string;
+  latestHash?: string;
+  lastModifiedAt?: string;
+  counts: PackageReferenceRecord['counts'];
+  error?: string;
+}
+
+interface ReferenceResourceSummary {
+  id: string;
+  originalId: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  readOnly: true;
+}
+
+interface ReferenceResourceGroups {
+  agents: ReferenceResourceSummary[];
+  tasks: ReferenceResourceSummary[];
+  customTools: ReferenceResourceSummary[];
+  browserProfiles: ReferenceResourceSummary[];
+  containerProfiles: ReferenceResourceSummary[];
+  desktopAppProfiles: ReferenceResourceSummary[];
+}
+
+export interface PackageResourcesRouterDependencies {
+  storageManager?: FileStorageManager;
+}
+
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function normalizeResourceId(raw: string | undefined, fallback: string): string {
+  const candidate = (raw ?? '').trim();
+  if (!candidate) {
+    return fallback;
+  }
+  const normalized = candidate
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || fallback;
+}
+
+function deriveTaskTemplateId(taskRecord: Record<string, unknown>, index: number): string {
+  const explicitTaskId =
+    typeof taskRecord.id === 'string' && taskRecord.id.trim().length > 0
+      ? taskRecord.id.trim()
+      : undefined;
+  if (explicitTaskId) {
+    return normalizeResourceId(explicitTaskId, `task-${index + 1}`);
+  }
+
+  const sequence = taskRecord.sequence as Record<string, unknown> | undefined;
+  const toolNode = sequence?.tool as Record<string, unknown> | undefined;
+  const nodeId =
+    typeof toolNode?.id === 'string' && toolNode.id.trim().length > 0 ? toolNode.id.trim() : '';
+  if (nodeId) {
+    return normalizeResourceId(nodeId.replace(/^task-node-/, ''), `task-${index + 1}`);
+  }
+
+  const taskName =
+    typeof taskRecord.name === 'string' && taskRecord.name.trim().length > 0
+      ? taskRecord.name.trim()
+      : '';
+  if (taskName) {
+    return normalizeResourceId(taskName, `task-${index + 1}`);
+  }
+
+  return `task-${index + 1}`;
+}
+
+function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(rawTasks)) {
+    return [];
+  }
+
+  return rawTasks
+    .map((rawTask, index) => {
+      if (!rawTask || typeof rawTask !== 'object') {
+        return null;
+      }
+
+      const record = rawTask as Record<string, unknown>;
+      const hasTaskEnvelope = record.task && typeof record.task === 'object';
+
+      const taskRecord = hasTaskEnvelope
+        ? (record.task as Record<string, unknown>)
+        : (record as Record<string, unknown>);
+
+      const taskIdInput =
+        typeof record.id === 'string' && record.id.trim().length > 0
+          ? record.id
+          : hasTaskEnvelope
+            ? undefined
+            : typeof taskRecord.id === 'string'
+              ? (taskRecord.id as string)
+              : undefined;
+
+      const normalizedTaskId = normalizeResourceId(
+        taskIdInput,
+        deriveTaskTemplateId(taskRecord, index)
+      );
+      const normalizedTaskRecord = deepClone(taskRecord);
+      normalizedTaskRecord.id = normalizedTaskId;
+
+      return normalizedTaskRecord;
+    })
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
+function toRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function toTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function createDeterministicImportPrefixFromSeed(seed: string): string {
+  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 10);
+  return `import${hash}_`;
+}
+
+function createDeterministicImportPrefix(slug: string, packageRoot: string): string {
+  const seed = `${slug}:${path.resolve(packageRoot)}`;
+  return createDeterministicImportPrefixFromSeed(seed);
+}
+
+function createReferenceIdFromSeed(seed: string): string {
+  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 12);
+  return `aglref_${hash}`;
+}
+
+function createReferenceId(slug: string, packageRoot: string): string {
+  const seed = `${slug}:${path.resolve(packageRoot)}`;
+  return createReferenceIdFromSeed(seed);
+}
+
+function expandHomePath(inputPath: string): string {
+  if (!inputPath.startsWith('~/')) {
+    return inputPath;
+  }
+  const homeDir = process.env.HOME;
+  if (!homeDir) {
+    return inputPath;
+  }
+  return path.join(homeDir, inputPath.slice(2));
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function resolvePackageRootsFromCandidate(
+  candidatePath: string
+): Promise<{ packageRoot: string; defaultsRoot: string } | null> {
+  const resolvedCandidate = path.resolve(expandHomePath(candidatePath.trim()));
+  if (!(await pathExists(resolvedCandidate))) {
+    return null;
+  }
+
+  const stats = await fs.stat(resolvedCandidate);
+
+  if (stats.isFile()) {
+    const basename = path.basename(resolvedCandidate).toLowerCase();
+    if (basename === 'package.json' || basename === 'metadata.json') {
+      return resolvePackageRootsFromCandidate(path.dirname(resolvedCandidate));
+    }
+    return null;
+  }
+
+  const packageRoot = resolvedCandidate;
+  const defaultsFromRoot = path.join(packageRoot, 'dist', 'defaults');
+  if (await pathExists(path.join(defaultsFromRoot, 'metadata.json'))) {
+    return { packageRoot, defaultsRoot: defaultsFromRoot };
+  }
+
+  const metadataPath = path.join(packageRoot, 'metadata.json');
+  const agentsPath = path.join(packageRoot, 'agents', 'user-agents.json');
+  if ((await pathExists(metadataPath)) && (await pathExists(agentsPath))) {
+    const basename = path.basename(packageRoot);
+    const parent = path.dirname(packageRoot);
+    const parentName = path.basename(parent);
+    const inferredPackageRoot =
+      basename === 'defaults' && parentName === 'dist' ? path.dirname(parent) : packageRoot;
+    return { packageRoot: inferredPackageRoot, defaultsRoot: packageRoot };
+  }
+
+  const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
+  if (await pathExists(manifestPath)) {
+    return { packageRoot, defaultsRoot: defaultsFromRoot };
+  }
+
+  return null;
+}
+
+async function resolvePackageRoots(
+  requestedPath?: string
+): Promise<{ packageRoot: string; defaultsRoot: string } | null> {
+  const candidates: string[] = [];
+
+  if (typeof requestedPath === 'string' && requestedPath.trim().length > 0) {
+    candidates.push(requestedPath);
+  }
+
+  if (
+    typeof process.env.AGLIT_AGLIT_PACKAGE_PATH === 'string' &&
+    process.env.AGLIT_AGLIT_PACKAGE_PATH.trim().length > 0
+  ) {
+    candidates.push(process.env.AGLIT_AGLIT_PACKAGE_PATH);
+  }
+
+  candidates.push(path.join(process.cwd(), 'packages', 'aglit-aglit'));
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const resolvedPackageJson = require.resolve('@aglit-ai/aglit-aglit/package.json', {
+      paths: [process.cwd()],
+    });
+    candidates.push(path.dirname(resolvedPackageJson));
+  } catch {
+    // Ignore module resolution failure and continue.
+  }
+
+  for (const candidate of candidates) {
+    const resolved = await resolvePackageRootsFromCandidate(candidate);
+    if (resolved) {
+      return resolved;
+    }
+  }
+
+  return null;
+}
+
+function parsePackageSourceReference(sourceReference: string): string | null {
+  const trimmed = sourceReference.trim();
+  if (!trimmed.startsWith('package:')) {
+    return null;
+  }
+  const packageName = trimmed.slice('package:'.length).trim();
+  return packageName.length > 0 ? packageName : null;
+}
+
+async function resolvePackageRootsFromPackageSource(
+  sourceReference: string
+): Promise<{ packageRoot: string; defaultsRoot: string } | null> {
+  const packageName = parsePackageSourceReference(sourceReference);
+  if (!packageName) {
+    return null;
+  }
+
+  if (packageName === '@aglit-ai/aglit-aglit') {
+    return resolvePackageRoots();
+  }
+
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const resolvedPackageJson = require.resolve(`${packageName}/package.json`, {
+      paths: [process.cwd()],
+    });
+    return resolvePackageRootsFromCandidate(path.dirname(resolvedPackageJson));
+  } catch {
+    return null;
+  }
+}
+
+async function readVersionFromPackageJson(packageRoot: string): Promise<string | undefined> {
+  const packageJsonPath = path.join(packageRoot, 'package.json');
+  if (!(await pathExists(packageJsonPath))) {
+    return undefined;
+  }
+
+  try {
+    const raw = await fs.readFile(packageJsonPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return typeof parsed.version === 'string' && parsed.version.trim().length > 0
+      ? parsed.version.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageResourceManifest> {
+  const readJson = async (relativePath: string, fallback: unknown) => {
+    const absolutePath = path.join(defaultsRoot, relativePath);
+    if (!(await pathExists(absolutePath))) {
+      return fallback;
+    }
+    const raw = await fs.readFile(absolutePath, 'utf8');
+    return JSON.parse(raw) as unknown;
+  };
+
+  const metadata = (await readJson('metadata.json', {})) as Record<string, unknown>;
+  const slug =
+    typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
+      ? metadata.slug.trim()
+      : DEFAULT_PACKAGE_SLUG;
+
+  const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
+  const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
+  const browserProfiles = (await readJson('browsers/browser-profiles.json', [])) as Array<
+    Record<string, unknown>
+  >;
+  const containerProfiles = (await readJson('terminals/terminal-profiles.json', [])) as Array<
+    Record<string, unknown>
+  >;
+  const desktopAppProfiles = (await readJson(
+    'desktop-apps/desktop-app-profiles.json',
+    []
+  )) as Array<Record<string, unknown>>;
+  const customTools = (await readJson('tools/custom-tools.json', [])) as Array<
+    Record<string, unknown>
+  >;
+
+  return {
+    slug,
+    version:
+      typeof metadata.version === 'string' && metadata.version.trim().length > 0
+        ? metadata.version.trim()
+        : undefined,
+    displayName:
+      typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
+        ? metadata.displayName.trim()
+        : undefined,
+    resources: {
+      agents: Array.isArray(agents) ? agents : [],
+      tasks,
+      customTools: Array.isArray(customTools) ? customTools : [],
+      browserProfiles: Array.isArray(browserProfiles) ? browserProfiles : [],
+      containerProfiles: Array.isArray(containerProfiles) ? containerProfiles : [],
+      desktopAppProfiles: Array.isArray(desktopAppProfiles) ? desktopAppProfiles : [],
+    },
+  };
+}
+
+async function loadPackageManifest(
+  packageRoot: string,
+  defaultsRoot: string
+): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
+  const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
+  if (await pathExists(manifestPath)) {
+    try {
+      const manifestUrl = pathToFileURL(manifestPath);
+      manifestUrl.searchParams.set('v', Date.now().toString());
+      const moduleExports = (await import(manifestUrl.toString())) as Record<string, unknown>;
+      const rawManifest =
+        (moduleExports.AGLIT_AGLIT_PACKAGE as Record<string, unknown> | undefined) ??
+        (moduleExports.default as Record<string, unknown> | undefined);
+
+      const slug =
+        typeof rawManifest?.slug === 'string' && rawManifest.slug.trim().length > 0
+          ? rawManifest.slug.trim()
+          : DEFAULT_PACKAGE_SLUG;
+      const resources =
+        rawManifest && typeof rawManifest.resources === 'object'
+          ? (rawManifest.resources as Record<string, unknown>)
+          : {};
+
+      const manifest: PackageResourceManifest = {
+        slug,
+        version:
+          typeof rawManifest?.version === 'string' && rawManifest.version.trim().length > 0
+            ? rawManifest.version.trim()
+            : undefined,
+        displayName:
+          typeof rawManifest?.displayName === 'string' && rawManifest.displayName.trim().length > 0
+            ? rawManifest.displayName.trim()
+            : undefined,
+        resources: {
+          agents: Array.isArray(resources.agents)
+            ? (resources.agents as Array<Record<string, unknown>>)
+            : [],
+          tasks: normalizeTasks(resources.tasks),
+          customTools: Array.isArray(resources.customTools)
+            ? (resources.customTools as Array<Record<string, unknown>>)
+            : [],
+          browserProfiles: Array.isArray(resources.browserProfiles)
+            ? (resources.browserProfiles as Array<Record<string, unknown>>)
+            : [],
+          containerProfiles: Array.isArray(resources.containerProfiles)
+            ? (resources.containerProfiles as Array<Record<string, unknown>>)
+            : [],
+          desktopAppProfiles: Array.isArray(resources.desktopAppProfiles)
+            ? (resources.desktopAppProfiles as Array<Record<string, unknown>>)
+            : [],
+        },
+      };
+
+      return { manifest, source: 'manifest' };
+    } catch (error) {
+      console.warn(
+        '⚠️ [PackageResources] Failed to import manifest.js, falling back to defaults JSON:',
+        error
+      );
+    }
+  }
+
+  return {
+    manifest: await loadManifestFromDefaults(defaultsRoot),
+    source: 'defaults',
+  };
+}
+
+async function loadPackageContext(requestedPath?: string): Promise<LoadedPackageContext | null> {
+  const roots = await resolvePackageRoots(requestedPath);
+  if (!roots) {
+    return null;
+  }
+
+  const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
+  const fallbackVersion = await readVersionFromPackageJson(roots.packageRoot);
+
+  return {
+    packageRoot: roots.packageRoot,
+    defaultsRoot: roots.defaultsRoot,
+    manifest: {
+      ...loaded.manifest,
+      version: loaded.manifest.version ?? fallbackVersion,
+    },
+    source: loaded.source,
+  };
+}
+
+async function loadPackageContextFromReference(
+  reference: PackageReferenceRecord
+): Promise<LoadedPackageContext | null> {
+  const candidates = [reference.packageRoot, reference.sourcePath, reference.defaultsRoot]
+    .map(candidate => (typeof candidate === 'string' ? candidate.trim() : ''))
+    .filter(candidate => candidate.length > 0);
+
+  if (reference.sourceType === 'package') {
+    const sourceReference = toTrimmedString(reference.sourceReference);
+    if (sourceReference) {
+      const roots = await resolvePackageRootsFromPackageSource(sourceReference);
+      if (roots) {
+        const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
+        const fallbackVersion = await readVersionFromPackageJson(roots.packageRoot);
+        return {
+          packageRoot: roots.packageRoot,
+          defaultsRoot: roots.defaultsRoot,
+          manifest: {
+            ...loaded.manifest,
+            version: loaded.manifest.version ?? fallbackVersion,
+          },
+          source: loaded.source,
+        };
+      }
+    }
+  }
+
+  for (const candidate of candidates) {
+    const roots = await resolvePackageRootsFromCandidate(candidate);
+    if (!roots) {
+      continue;
+    }
+    const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
+    const fallbackVersion = await readVersionFromPackageJson(roots.packageRoot);
+    return {
+      packageRoot: roots.packageRoot,
+      defaultsRoot: roots.defaultsRoot,
+      manifest: {
+        ...loaded.manifest,
+        version: loaded.manifest.version ?? fallbackVersion,
+      },
+      source: loaded.source,
+    };
+  }
+
+  return null;
+}
+
+async function collectFingerprint(context: LoadedPackageContext): Promise<{
+  contentHash: string;
+  lastModifiedAt?: string;
+}> {
+  const candidates = [
+    path.join(context.packageRoot, 'package.json'),
+    path.join(context.packageRoot, 'dist', 'src', 'manifest.js'),
+    path.join(context.defaultsRoot, 'metadata.json'),
+    path.join(context.defaultsRoot, 'agents', 'user-agents.json'),
+    path.join(context.defaultsRoot, 'tasks', 'tasks.json'),
+    path.join(context.defaultsRoot, 'tools', 'custom-tools.json'),
+    path.join(context.defaultsRoot, 'browsers', 'browser-profiles.json'),
+    path.join(context.defaultsRoot, 'terminals', 'terminal-profiles.json'),
+    path.join(context.defaultsRoot, 'desktop-apps', 'desktop-app-profiles.json'),
+  ];
+
+  const hash = createHash('sha256');
+  hash.update(context.manifest.slug);
+  hash.update(context.manifest.version || '');
+  hash.update(String(context.manifest.resources.agents.length));
+  hash.update(String(context.manifest.resources.tasks.length));
+  hash.update(String(context.manifest.resources.customTools.length));
+  hash.update(String(context.manifest.resources.browserProfiles.length));
+  hash.update(String(context.manifest.resources.containerProfiles.length));
+  hash.update(String(context.manifest.resources.desktopAppProfiles.length));
+
+  let latestMtime = 0;
+
+  for (const candidate of candidates) {
+    if (!(await pathExists(candidate))) {
+      continue;
+    }
+    try {
+      const stat = await fs.stat(candidate);
+      hash.update(candidate);
+      hash.update(String(stat.size));
+      hash.update(String(stat.mtimeMs));
+      latestMtime = Math.max(latestMtime, stat.mtimeMs);
+    } catch {
+      // Ignore individual stat failures.
+    }
+  }
+
+  return {
+    contentHash: hash.digest('hex'),
+    lastModifiedAt: latestMtime > 0 ? new Date(latestMtime).toISOString() : undefined,
+  };
+}
+
+function getStorageManager(deps?: PackageResourcesRouterDependencies): FileStorageManager {
+  if (deps?.storageManager) {
+    return deps.storageManager;
+  }
+
+  try {
+    return container.resolve<FileStorageManager>('FileStorageManager');
+  } catch {
+    return container.resolve<FileStorageManager>('StorageManager');
+  }
+}
+
+function getApiKeyService(): ApiKeyService {
+  return container.resolve<ApiKeyService>('ApiKeyService');
+}
+
+function toOptionalTrimmedString(value: unknown): string | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function resolvePublicApiBaseUrl(): string {
+  const configured = toOptionalTrimmedString(process.env.AGLIT_PUBLIC_API_BASE_URL);
+  const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
+  return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+}
+
+async function getCurrentOAuthSession(
+  storageManager: FileStorageManager
+): Promise<{ accessToken: string | null; email: string | null }> {
+  const sessions = await storageManager.get<{
+    userSessions?: Record<
+      string,
+      {
+        session?: { isActive?: boolean };
+        tokens?: { accessToken?: string };
+        user?: { email?: string };
+      }
+    >;
+  }>('oauth', 'sessions');
+
+  if (!sessions?.userSessions) {
+    return { accessToken: null, email: null };
+  }
+
+  const activeSession = Object.values(sessions.userSessions).find(
+    entry => entry?.session?.isActive
+  );
+  const accessToken = toOptionalTrimmedString(activeSession?.tokens?.accessToken) || null;
+  const email = toOptionalTrimmedString(activeSession?.user?.email) || null;
+  return { accessToken, email };
+}
+
+async function getActorIdentity(storageManager: FileStorageManager): Promise<string> {
+  const session = await getCurrentOAuthSession(storageManager);
+  return session.email || 'system';
+}
+
+function inferDefaultCompanyIdFromEmail(email: string | null): string | undefined {
+  if (!email) {
+    return undefined;
+  }
+  const atIndex = email.lastIndexOf('@');
+  if (atIndex <= -1 || atIndex === email.length - 1) {
+    return undefined;
+  }
+  return email.slice(atIndex + 1).toLowerCase();
+}
+
+function emptyReferenceCounts(): PackageReferenceRecord['counts'] {
+  return {
+    agents: 0,
+    tasks: 0,
+    browserProfiles: 0,
+    terminalProfiles: 0,
+    desktopAppProfiles: 0,
+    customTools: 0,
+  };
+}
+
+const EMPTY_REFERENCE_RESOURCE_GROUPS: ReferenceResourceGroups = {
+  agents: [],
+  tasks: [],
+  customTools: [],
+  browserProfiles: [],
+  containerProfiles: [],
+  desktopAppProfiles: [],
+};
+
+function createHistoryEntry(params: {
+  actor: string;
+  action: string;
+  summary: string;
+  changedFields?: string[];
+}): ReferenceChangeEntry {
+  return {
+    id: `hist_${createHash('sha256')
+      .update(`${Date.now()}:${Math.random().toString(36).slice(2, 10)}`)
+      .digest('hex')
+      .slice(0, 12)}`,
+    timestamp: new Date().toISOString(),
+    actor: params.actor,
+    action: params.action,
+    summary: params.summary,
+    changedFields: Array.isArray(params.changedFields) ? params.changedFields.filter(Boolean) : [],
+  };
+}
+
+function appendReferenceHistory(
+  record: PackageReferenceRecord,
+  entry: ReferenceChangeEntry
+): PackageReferenceRecord {
+  const previous = Array.isArray(record.changeHistory) ? record.changeHistory : [];
+  const nextHistory = [entry, ...previous].slice(0, MAX_REFERENCE_HISTORY_ENTRIES);
+  return {
+    ...record,
+    changeHistory: nextHistory,
+  };
+}
+
+function extractChangedFields(
+  previous: PackageReferenceRecord | null,
+  next: PackageReferenceRecord
+): string[] {
+  if (!previous) {
+    return ['created'];
+  }
+
+  const trackedFields: Array<keyof PackageReferenceRecord> = [
+    'slug',
+    'displayName',
+    'sourceType',
+    'sourcePath',
+    'sourceReference',
+    'importPrefix',
+    'version',
+    'enabled',
+    'scopeType',
+    'scopeId',
+    'companyId',
+    'organizationId',
+    'teamId',
+    'companyName',
+    'organizationName',
+    'teamName',
+    'companyLogoUrl',
+  ];
+  const changed: string[] = [];
+  for (const field of trackedFields) {
+    const prevValue = previous[field];
+    const nextValue = next[field];
+    if (JSON.stringify(prevValue) !== JSON.stringify(nextValue)) {
+      changed.push(field as string);
+    }
+  }
+
+  if (JSON.stringify(previous.counts) !== JSON.stringify(next.counts)) {
+    changed.push('counts');
+  }
+  if (previous.contentHash !== next.contentHash) {
+    changed.push('contentHash');
+  }
+
+  return changed;
+}
+
+function buildReferenceImportPrefix(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext
+): string {
+  const explicitPrefix = toTrimmedString(reference.importPrefix);
+  if (explicitPrefix) {
+    return explicitPrefix;
+  }
+  return createDeterministicImportPrefix(context.manifest.slug, context.packageRoot);
+}
+
+function dedupeReferenceResources(entries: ReferenceResourceSummary[]): ReferenceResourceSummary[] {
+  const seenIds = new Set<string>();
+  const deduped: ReferenceResourceSummary[] = [];
+  for (const entry of entries) {
+    if (seenIds.has(entry.id)) {
+      continue;
+    }
+    seenIds.add(entry.id);
+    deduped.push(entry);
+  }
+  return deduped;
+}
+
+function buildReferenceResourceGroups(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext
+): ReferenceResourceGroups {
+  const importPrefix = buildReferenceImportPrefix(reference, context);
+
+  const mapPrefixedSummary = (
+    rawOriginalId: string | undefined,
+    fallbackId: string,
+    name: string | undefined,
+    description?: string
+  ): ReferenceResourceSummary => {
+    const originalId = normalizeResourceId(rawOriginalId, fallbackId);
+    return {
+      id: `${importPrefix}${originalId}`,
+      originalId,
+      name: name || originalId,
+      description,
+      readOnly: true,
+    };
+  };
+
+  const agents = dedupeReferenceResources(
+    context.manifest.resources.agents.map((rawAgent, index) => {
+      const record = toRecord(rawAgent) || {};
+      return mapPrefixedSummary(
+        toTrimmedString(record.id),
+        `agent-${index + 1}`,
+        toTrimmedString(record.name),
+        toTrimmedString(record.shortDescription) || toTrimmedString(record.description)
+      );
+    })
+  );
+
+  const tasks = dedupeReferenceResources(
+    context.manifest.resources.tasks.map((rawTask, index) => {
+      const taskRecord = toRecord(rawTask) || {};
+      return mapPrefixedSummary(
+        toTrimmedString(taskRecord.id),
+        `task-${index + 1}`,
+        toTrimmedString(taskRecord.name),
+        toTrimmedString(taskRecord.description)
+      );
+    })
+  );
+
+  const customTools = dedupeReferenceResources(
+    context.manifest.resources.customTools.map((rawTool, index) => {
+      const toolRecord = toRecord(rawTool.tool) || rawTool;
+      return mapPrefixedSummary(
+        toTrimmedString(toolRecord.id) || toTrimmedString(rawTool.id),
+        `tool-${index + 1}`,
+        toTrimmedString(toolRecord.displayName) || toTrimmedString(toolRecord.name),
+        toTrimmedString(toolRecord.description)
+      );
+    })
+  );
+
+  const browserProfiles = dedupeReferenceResources(
+    context.manifest.resources.browserProfiles.map((rawProfile, index) => {
+      return mapPrefixedSummary(
+        toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
+        `browser-profile-${index + 1}`,
+        toTrimmedString(rawProfile.name),
+        toTrimmedString(rawProfile.description)
+      );
+    })
+  );
+
+  const containerProfiles = dedupeReferenceResources(
+    context.manifest.resources.containerProfiles.map((rawProfile, index) => {
+      return mapPrefixedSummary(
+        toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
+        `container-profile-${index + 1}`,
+        toTrimmedString(rawProfile.name),
+        toTrimmedString(rawProfile.description)
+      );
+    })
+  );
+
+  const desktopAppProfiles = dedupeReferenceResources(
+    context.manifest.resources.desktopAppProfiles.map((rawProfile, index) => {
+      return mapPrefixedSummary(
+        toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
+        `desktop-app-profile-${index + 1}`,
+        toTrimmedString(rawProfile.name),
+        toTrimmedString(rawProfile.description)
+      );
+    })
+  );
+
+  return {
+    agents,
+    tasks,
+    customTools,
+    browserProfiles,
+    containerProfiles,
+    desktopAppProfiles,
+  };
+}
+
+function buildReferenceApiKeyScopeId(referenceId: string): string {
+  return `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${referenceId}`;
+}
+
+function sanitizeApiKeysForList(
+  keys: Array<{ id: string; name: string; createdAt: string; lastUsed?: string; key?: string }>
+): Array<{ id: string; name: string; createdAt: string; lastUsed?: string; keyPreview: string }> {
+  return keys.map(entry => {
+    const rawKey = typeof entry.key === 'string' ? entry.key : '';
+    const keyPreview =
+      rawKey.length >= 12 ? `${rawKey.slice(0, 8)}••••${rawKey.slice(-4)}` : '••••••••';
+    return {
+      id: entry.id,
+      name: entry.name,
+      createdAt: entry.createdAt,
+      lastUsed: entry.lastUsed,
+      keyPreview,
+    };
+  });
+}
+
+async function listReferences(
+  storageManager: FileStorageManager
+): Promise<PackageReferenceRecord[]> {
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  const records = await Promise.all(
+    keys.map(async key =>
+      storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
+    )
+  );
+
+  return records
+    .filter((record): record is PackageReferenceRecord => !!record)
+    .sort(
+      (a, b) =>
+        Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
+        Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+    );
+}
+
+function buildCounts(context: LoadedPackageContext): PackageReferenceRecord['counts'] {
+  return {
+    agents: context.manifest.resources.agents.length,
+    tasks: context.manifest.resources.tasks.length,
+    browserProfiles: context.manifest.resources.browserProfiles.length,
+    terminalProfiles: context.manifest.resources.containerProfiles.length,
+    desktopAppProfiles: context.manifest.resources.desktopAppProfiles.length,
+    customTools: context.manifest.resources.customTools.length,
+  };
+}
+
+async function buildReferenceRecordFromContext(
+  context: LoadedPackageContext,
+  updatePreference: UpdatePreference,
+  existing: PackageReferenceRecord | null
+): Promise<PackageReferenceRecord> {
+  const nowIso = new Date().toISOString();
+  const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
+  const fingerprint = await collectFingerprint(context);
+
+  return {
+    id: referenceId,
+    slug: context.manifest.slug,
+    displayName: context.manifest.displayName,
+    sourceType: 'local_path',
+    sourcePath: context.packageRoot,
+    sourceReference: context.packageRoot,
+    packageRoot: context.packageRoot,
+    defaultsRoot: context.defaultsRoot,
+    origin: existing?.origin || 'local',
+    importPrefix: createDeterministicImportPrefix(context.manifest.slug, context.packageRoot),
+    version: context.manifest.version,
+    source: context.source,
+    updatePreference,
+    enabled: existing?.enabled ?? true,
+    lastCheckedAt: nowIso,
+    lastSyncedAt: nowIso,
+    lastModifiedAt: fingerprint.lastModifiedAt,
+    contentHash: fingerprint.contentHash,
+    counts: buildCounts(context),
+    lastError: undefined,
+    changeHistory: existing?.changeHistory || [],
+  };
+}
+
+async function refreshReference(
+  storageManager: FileStorageManager,
+  record: PackageReferenceRecord,
+  options?: {
+    applyUpdates?: boolean;
+    actor?: string;
+  }
+): Promise<RefreshReferenceResult> {
+  const applyUpdates = options?.applyUpdates ?? true;
+  const actor = toOptionalTrimmedString(options?.actor) || 'system';
+
+  const context = await loadPackageContextFromReference(record);
+  if (!context) {
+    let updatedRecord: PackageReferenceRecord = {
+      ...record,
+      lastCheckedAt: new Date().toISOString(),
+      lastError:
+        record.sourceType === 'local_path'
+          ? `Source path no longer resolves: ${record.sourcePath || 'unknown'}`
+          : undefined,
+    };
+    updatedRecord = appendReferenceHistory(
+      updatedRecord,
+      createHistoryEntry({
+        actor,
+        action: 'refresh_failed',
+        summary: 'Refresh check failed because source was unavailable.',
+        changedFields: ['lastError'],
+      })
+    );
+
+    await storageManager.put(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${record.id}`,
+      updatedRecord
+    );
+
+    return {
+      referenceId: record.id,
+      slug: record.slug,
+      changed: false,
+      applied: true,
+      latestHash: record.contentHash,
+      latestVersion: record.version,
+      lastModifiedAt: record.lastModifiedAt,
+      counts: record.counts || emptyReferenceCounts(),
+      error: updatedRecord.lastError,
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const fingerprint = await collectFingerprint(context);
+  const latestVersion = context.manifest.version;
+  const latestHash = fingerprint.contentHash;
+  const changed =
+    latestHash !== record.contentHash ||
+    (latestVersion || '') !== (record.version || '') ||
+    context.source !== record.source;
+
+  if (changed && applyUpdates) {
+    const nextResolvedPath = context.packageRoot;
+    let updatedRecord: PackageReferenceRecord = {
+      ...record,
+      slug: context.manifest.slug,
+      displayName: context.manifest.displayName,
+      sourcePath:
+        record.sourceType === 'local_path'
+          ? nextResolvedPath
+          : record.sourcePath || nextResolvedPath,
+      sourceReference:
+        record.sourceType === 'local_path'
+          ? nextResolvedPath
+          : record.sourceReference || `package:${context.manifest.slug}`,
+      packageRoot: context.packageRoot,
+      defaultsRoot: context.defaultsRoot,
+      importPrefix: createDeterministicImportPrefix(context.manifest.slug, context.packageRoot),
+      version: latestVersion,
+      source: context.source,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      lastModifiedAt: fingerprint.lastModifiedAt,
+      contentHash: latestHash,
+      counts: buildCounts(context),
+      lastError: undefined,
+    };
+    updatedRecord = appendReferenceHistory(
+      updatedRecord,
+      createHistoryEntry({
+        actor,
+        action: 'refresh_applied',
+        summary: 'Applied latest package pointer state.',
+        changedFields: extractChangedFields(record, updatedRecord),
+      })
+    );
+
+    await storageManager.put(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${record.id}`,
+      updatedRecord
+    );
+
+    return {
+      referenceId: updatedRecord.id,
+      slug: updatedRecord.slug,
+      changed,
+      applied: true,
+      latestVersion: updatedRecord.version,
+      latestHash: updatedRecord.contentHash,
+      lastModifiedAt: updatedRecord.lastModifiedAt,
+      counts: updatedRecord.counts || emptyReferenceCounts(),
+    };
+  }
+
+  if (!changed) {
+    let updatedRecord: PackageReferenceRecord = {
+      ...record,
+      lastCheckedAt: nowIso,
+      lastError: undefined,
+    };
+    updatedRecord = appendReferenceHistory(
+      updatedRecord,
+      createHistoryEntry({
+        actor,
+        action: 'refresh_checked',
+        summary: 'Checked for updates. No changes found.',
+        changedFields: [],
+      })
+    );
+
+    await storageManager.put(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${record.id}`,
+      updatedRecord
+    );
+  }
+
+  return {
+    referenceId: record.id,
+    slug: context.manifest.slug,
+    changed,
+    applied: changed ? applyUpdates : true,
+    latestVersion,
+    latestHash,
+    lastModifiedAt: fingerprint.lastModifiedAt,
+    counts: buildCounts(context) || emptyReferenceCounts(),
+  };
+}
+
+function resolveScopedNames(payload: ScopedReferencePayload): {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+} {
+  const metadata = toRecord(payload.metadata) || {};
+  const companyId =
+    payload.scopeType === 'company' ? payload.scopeId : toOptionalTrimmedString(metadata.companyId);
+  const organizationId =
+    payload.scopeType === 'organization'
+      ? payload.scopeId
+      : toOptionalTrimmedString(metadata.organizationId);
+  const teamId =
+    payload.scopeType === 'team' ? payload.scopeId : toOptionalTrimmedString(metadata.teamId);
+
+  const companyName = toOptionalTrimmedString(metadata.companyName);
+  const organizationName = toOptionalTrimmedString(metadata.organizationName);
+  const teamName = toOptionalTrimmedString(metadata.teamName);
+  const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
+
+  return {
+    ...(companyId ? { companyId } : {}),
+    ...(organizationId ? { organizationId } : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(companyName ? { companyName } : {}),
+    ...(organizationName ? { organizationName } : {}),
+    ...(teamName ? { teamName } : {}),
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
+  };
+}
+
+async function buildServerReferenceRecord(
+  payload: ScopedReferencePayload,
+  existing: PackageReferenceRecord | null
+): Promise<PackageReferenceRecord> {
+  const nowIso = new Date().toISOString();
+  const normalizedSlug = toOptionalTrimmedString(payload.slug) || DEFAULT_PACKAGE_SLUG;
+  const sourceReference = payload.source.trim();
+  const sourceType = payload.sourceType;
+  const seed = `${payload.scopeType}:${payload.scopeId}:${sourceType}:${sourceReference}:${normalizedSlug}`;
+  const referenceId = toOptionalTrimmedString(payload.id) || createReferenceIdFromSeed(seed);
+
+  let resolvedContext: LoadedPackageContext | null = null;
+  let sourcePath =
+    sourceType === 'local_path'
+      ? toOptionalTrimmedString(sourceReference) || sourceReference
+      : undefined;
+  let packageRoot = existing?.packageRoot;
+  let defaultsRoot = existing?.defaultsRoot;
+  let source = existing?.source;
+  let counts = existing?.counts || emptyReferenceCounts();
+  let contentHash = existing?.contentHash || createHash('sha256').update(seed).digest('hex');
+  let lastModifiedAt = existing?.lastModifiedAt;
+
+  if (sourceType === 'local_path') {
+    const context = await loadPackageContext(sourcePath);
+    if (context) {
+      resolvedContext = context;
+      packageRoot = context.packageRoot;
+      defaultsRoot = context.defaultsRoot;
+      source = context.source;
+      counts = buildCounts(context);
+      const fingerprint = await collectFingerprint(context);
+      contentHash = fingerprint.contentHash;
+      lastModifiedAt = fingerprint.lastModifiedAt;
+      sourcePath = context.packageRoot;
+    }
+  } else if (sourceType === 'package') {
+    const sourceContext = await loadPackageContextFromReference({
+      id: referenceId,
+      slug: normalizedSlug,
+      sourceType,
+      sourceReference,
+      importPrefix: existing?.importPrefix || '',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash,
+      counts,
+    });
+    if (sourceContext) {
+      resolvedContext = sourceContext;
+      packageRoot = sourceContext.packageRoot;
+      defaultsRoot = sourceContext.defaultsRoot;
+      source = sourceContext.source;
+      counts = buildCounts(sourceContext);
+      const fingerprint = await collectFingerprint(sourceContext);
+      contentHash = fingerprint.contentHash;
+      lastModifiedAt = fingerprint.lastModifiedAt;
+    }
+  }
+
+  const importPrefix =
+    toOptionalTrimmedString(payload.idPrefix) ||
+    existing?.importPrefix ||
+    createDeterministicImportPrefixFromSeed(seed);
+
+  const displayName =
+    toOptionalTrimmedString(payload.displayName) ||
+    resolvedContext?.manifest.displayName ||
+    existing?.displayName;
+  const version =
+    toOptionalTrimmedString(payload.version) ||
+    resolvedContext?.manifest.version ||
+    existing?.version;
+  const slug = resolvedContext?.manifest.slug || normalizedSlug;
+
+  const scopedNames = resolveScopedNames(payload);
+  const companyId = scopedNames.companyId;
+  const companyName =
+    scopedNames.companyName ||
+    (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : existing?.companyName);
+  const companyLogoUrl =
+    scopedNames.companyLogoUrl ||
+    (companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_LOGO_URL : existing?.companyLogoUrl);
+
+  return {
+    id: referenceId,
+    slug,
+    displayName,
+    sourceType,
+    sourcePath,
+    sourceReference,
+    packageRoot,
+    defaultsRoot,
+    origin: 'server',
+    importPrefix,
+    version,
+    source,
+    updatePreference: existing?.updatePreference || 'latest',
+    enabled: typeof payload.enabled === 'boolean' ? payload.enabled : (existing?.enabled ?? true),
+    lastCheckedAt: nowIso,
+    lastSyncedAt: nowIso,
+    lastModifiedAt,
+    contentHash,
+    counts,
+    lastError: undefined,
+    scopeType: payload.scopeType,
+    scopeId: payload.scopeId,
+    companyId,
+    organizationId: scopedNames.organizationId,
+    teamId: scopedNames.teamId,
+    companyName,
+    organizationName: scopedNames.organizationName || existing?.organizationName,
+    teamName: scopedNames.teamName || existing?.teamName,
+    companyLogoUrl,
+    changeHistory: existing?.changeHistory || [],
+  };
+}
+
+async function syncServerReferences(
+  storageManager: FileStorageManager,
+  options?: {
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+  }
+): Promise<SyncServerReferencesResult> {
+  const session = await getCurrentOAuthSession(storageManager);
+  if (!session.accessToken) {
+    throw new Error('No active OAuth session. Sign in to sync server packages.');
+  }
+
+  const inferredCompanyId = inferDefaultCompanyIdFromEmail(session.email);
+  const companyId = toOptionalTrimmedString(options?.companyId) || inferredCompanyId;
+  const organizationId = toOptionalTrimmedString(options?.organizationId);
+  const teamId = toOptionalTrimmedString(options?.teamId);
+
+  if (!companyId && !organizationId && !teamId) {
+    throw new Error('No company/org/team scope available to resolve server packages.');
+  }
+
+  const endpoint = new URL(`${resolvePublicApiBaseUrl()}/me/aglits/effective`);
+  if (companyId) {
+    endpoint.searchParams.set('companyId', companyId);
+  }
+  if (organizationId) {
+    endpoint.searchParams.set('organizationId', organizationId);
+  }
+  if (teamId) {
+    endpoint.searchParams.set('teamId', teamId);
+  }
+
+  const response = await fetch(endpoint.toString(), {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${session.accessToken}`,
+    },
+  });
+
+  if (!response.ok) {
+    const bodyText = await response.text();
+    throw new Error(
+      `Failed to fetch server package pointers (${response.status}): ${bodyText || response.statusText}`
+    );
+  }
+
+  const payload = (await response.json()) as {
+    success?: boolean;
+    effectiveReferences?: ScopedReferencePayload[];
+    error?: string;
+  };
+
+  if (!payload?.success) {
+    throw new Error(payload?.error || 'Failed to fetch server package pointers.');
+  }
+
+  const effectiveReferences = Array.isArray(payload.effectiveReferences)
+    ? payload.effectiveReferences
+    : [];
+
+  const synced: PackageReferenceRecord[] = [];
+  let created = 0;
+  let updated = 0;
+  const actor = session.email || 'system';
+
+  for (const reference of effectiveReferences) {
+    if (!reference || typeof reference !== 'object') {
+      continue;
+    }
+    if (
+      reference.scopeType !== 'company' &&
+      reference.scopeType !== 'organization' &&
+      reference.scopeType !== 'team'
+    ) {
+      continue;
+    }
+    if (
+      reference.sourceType !== 'local_path' &&
+      reference.sourceType !== 'zip_url' &&
+      reference.sourceType !== 'package'
+    ) {
+      continue;
+    }
+    if (
+      typeof reference.source !== 'string' ||
+      reference.source.trim().length === 0 ||
+      typeof reference.scopeId !== 'string' ||
+      reference.scopeId.trim().length === 0
+    ) {
+      continue;
+    }
+
+    const seedSlug = toOptionalTrimmedString(reference.slug) || DEFAULT_PACKAGE_SLUG;
+    const seed = `${reference.scopeType}:${reference.scopeId}:${reference.sourceType}:${reference.source}:${seedSlug}`;
+    const referenceId = toOptionalTrimmedString(reference.id) || createReferenceIdFromSeed(seed);
+    const existing = await storageManager.get<PackageReferenceRecord>(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${referenceId}`
+    );
+    let normalized = await buildServerReferenceRecord(
+      {
+        ...reference,
+        id: referenceId,
+      },
+      existing
+    );
+    normalized = appendReferenceHistory(
+      normalized,
+      createHistoryEntry({
+        actor,
+        action: existing ? 'sync_server_updated' : 'sync_server_created',
+        summary: existing
+          ? 'Updated package pointer from server scope sync.'
+          : 'Added package pointer from server scope sync.',
+        changedFields: extractChangedFields(existing, normalized),
+      })
+    );
+
+    await storageManager.put(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${normalized.id}`,
+      normalized
+    );
+
+    if (existing) {
+      updated += 1;
+    } else {
+      created += 1;
+    }
+    synced.push(normalized);
+  }
+
+  return {
+    references: synced,
+    fetched: effectiveReferences.length,
+    created,
+    updated,
+  };
+}
 
 export function createPackageResourcesRouter(
-  _deps?: PackageResourcesRouterDependencies,
+  deps?: PackageResourcesRouterDependencies,
   config?: BaseRouterConfig
 ) {
+  const storageManager = getStorageManager(deps);
+
   const baseRouter = new BaseRouter({
     ...config,
     prefix: config?.prefix || 'system/package-resources',
+    vmProxyDefault: false,
   });
 
   baseRouter.registerRoutes([
     {
-      path: '/status',
+      path: '/managed-index',
       method: 'GET',
       handler: async (_req: Request, res: Response) => {
+        const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
         res.json({
           success: true,
-          available: false,
-          reason: 'package resource import backend is not configured in this build',
+          generatedAt: snapshot.generatedAt,
+          managed: {
+            agents: snapshot.agents.map(entry => ({
+              id: entry.id,
+              originalId: entry.originalId,
+              source: entry.source,
+            })),
+            tasks: snapshot.tasks.map(entry => ({
+              id: entry.id,
+              originalId: entry.originalId,
+              source: entry.source,
+            })),
+            customTools: snapshot.customTools.map(entry => ({
+              id: entry.id,
+              originalId: entry.originalId,
+              source: entry.source,
+            })),
+          },
+          conflicts: snapshot.conflicts,
         });
+      },
+    },
+    {
+      path: '/status',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const requestedPath =
+          typeof req.query?.packagePath === 'string' ? req.query.packagePath : undefined;
+
+        if (requestedPath) {
+          const context = await loadPackageContext(requestedPath);
+          if (!context) {
+            res.json({
+              success: true,
+              available: false,
+              reason:
+                'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or set packagePath.',
+            });
+            return;
+          }
+
+          const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
+          const tracking = await storageManager.get<PackageReferenceRecord>(
+            PACKAGE_TRACKING_DATABASE,
+            `${REFERENCE_KEY_PREFIX}${referenceId}`
+          );
+          const fingerprint = await collectFingerprint(context);
+
+          res.json({
+            success: true,
+            available: true,
+            slug: context.manifest.slug,
+            displayName: context.manifest.displayName,
+            packageRoot: context.packageRoot,
+            defaultsRoot: context.defaultsRoot,
+            source: context.source,
+            version: context.manifest.version,
+            importPrefix: createDeterministicImportPrefix(
+              context.manifest.slug,
+              context.packageRoot
+            ),
+            referenceId,
+            latestHash: fingerprint.contentHash,
+            lastModifiedAt: fingerprint.lastModifiedAt,
+            counts: buildCounts(context),
+            tracking,
+          });
+          return;
+        }
+
+        const references = await listReferences(storageManager);
+        const defaultContext = await loadPackageContext();
+        res.json({
+          success: true,
+          available: !!defaultContext,
+          packageRoot: defaultContext?.packageRoot,
+          defaultsRoot: defaultContext?.defaultsRoot,
+          slug: defaultContext?.manifest.slug,
+          displayName: defaultContext?.manifest.displayName,
+          source: defaultContext?.source,
+          version: defaultContext?.manifest.version,
+          references,
+        });
+      },
+    },
+    {
+      path: '/references',
+      method: 'GET',
+      handler: async (_req: Request, res: Response) => {
+        const references = await listReferences(storageManager);
+        res.json({
+          success: true,
+          references,
+        });
+      },
+    },
+    {
+      path: '/references/sync-server',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        try {
+          const requestBody = (req.body ?? {}) as Record<string, unknown>;
+          const result = await syncServerReferences(storageManager, {
+            companyId: toOptionalTrimmedString(requestBody.companyId),
+            organizationId: toOptionalTrimmedString(requestBody.organizationId),
+            teamId: toOptionalTrimmedString(requestBody.teamId),
+          });
+
+          const references = await listReferences(storageManager);
+          res.json({
+            success: true,
+            fetched: result.fetched,
+            created: result.created,
+            updated: result.updated,
+            references,
+          });
+        } catch (error) {
+          res.status(400).json({
+            success: false,
+            error:
+              error instanceof Error ? error.message : 'Failed to sync server package pointers.',
+          });
+        }
       },
     },
     {
       path: '/import',
       method: 'POST',
-      handler: async (_req: Request, res: Response) => {
-        res.status(501).json({
+      handler: async (req: Request, res: Response) => {
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const actor = await getActorIdentity(storageManager);
+        const requestedPath =
+          typeof requestBody.packagePath === 'string' ? requestBody.packagePath : undefined;
+        const updatePreference: UpdatePreference =
+          requestBody.updatePreference === 'manual' ? 'manual' : 'latest';
+        const scopeType =
+          requestBody.scopeType === 'company' ||
+          requestBody.scopeType === 'organization' ||
+          requestBody.scopeType === 'team'
+            ? requestBody.scopeType
+            : undefined;
+        const scopeId =
+          typeof requestBody.scopeId === 'string' && requestBody.scopeId.trim().length > 0
+            ? requestBody.scopeId.trim()
+            : undefined;
+        const companyId =
+          typeof requestBody.companyId === 'string' && requestBody.companyId.trim().length > 0
+            ? requestBody.companyId.trim()
+            : undefined;
+        const organizationId =
+          typeof requestBody.organizationId === 'string' &&
+          requestBody.organizationId.trim().length > 0
+            ? requestBody.organizationId.trim()
+            : undefined;
+        const teamId =
+          typeof requestBody.teamId === 'string' && requestBody.teamId.trim().length > 0
+            ? requestBody.teamId.trim()
+            : undefined;
+        const companyName = toOptionalTrimmedString(requestBody.companyName);
+        const organizationName = toOptionalTrimmedString(requestBody.organizationName);
+        const teamName = toOptionalTrimmedString(requestBody.teamName);
+        const companyLogoUrl = toOptionalTrimmedString(requestBody.companyLogoUrl);
+
+        const context = await loadPackageContext(requestedPath);
+        if (!context) {
+          res.status(404).json({
+            success: false,
+            error:
+              'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or provide packagePath.',
+          });
+          return;
+        }
+
+        const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${referenceId}`
+        );
+        const inferredCompanyId = inferDefaultCompanyIdFromEmail(
+          actor.includes('@') ? actor : null
+        );
+        const effectiveCompanyId = companyId ?? existing?.companyId ?? inferredCompanyId;
+        const effectiveScopeType =
+          scopeType ?? existing?.scopeType ?? (effectiveCompanyId ? 'company' : undefined);
+        const effectiveScopeId =
+          scopeId ??
+          existing?.scopeId ??
+          (effectiveScopeType === 'company' ? effectiveCompanyId : undefined);
+        const effectiveCompanyName =
+          companyName ??
+          existing?.companyName ??
+          (effectiveCompanyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined);
+
+        const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
+        let scopedRecord: PackageReferenceRecord = {
+          ...record,
+          scopeType: effectiveScopeType,
+          scopeId: effectiveScopeId,
+          companyId: effectiveCompanyId,
+          organizationId: organizationId ?? existing?.organizationId,
+          teamId: teamId ?? existing?.teamId,
+          companyName: effectiveCompanyName,
+          organizationName: organizationName ?? existing?.organizationName,
+          teamName: teamName ?? existing?.teamName,
+          companyLogoUrl: companyLogoUrl ?? existing?.companyLogoUrl,
+        };
+        scopedRecord = appendReferenceHistory(
+          scopedRecord,
+          createHistoryEntry({
+            actor,
+            action: existing ? 'import_updated' : 'import_created',
+            summary: existing
+              ? 'Updated local package pointer import.'
+              : 'Created local package pointer import.',
+            changedFields: extractChangedFields(existing, scopedRecord),
+          })
+        );
+        await storageManager.put(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${record.id}`,
+          scopedRecord
+        );
+
+        res.json({
+          success: true,
+          mode: 'pointer',
+          registered: !existing,
+          updated: !!existing,
+          reference: scopedRecord,
+          slug: scopedRecord.slug,
+          displayName: scopedRecord.displayName,
+          packageRoot: scopedRecord.packageRoot,
+          defaultsRoot: scopedRecord.defaultsRoot,
+          importPrefix: scopedRecord.importPrefix,
+          version: scopedRecord.version,
+          counts: scopedRecord.counts,
+          changed: !existing || existing.contentHash !== scopedRecord.contentHash,
+        });
+      },
+    },
+    {
+      path: '/references',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const actor = await getActorIdentity(storageManager);
+        const sourceTypeRaw = toOptionalTrimmedString(requestBody.sourceType);
+        const sourceType: ReferenceSourceType =
+          sourceTypeRaw === 'package' ||
+          sourceTypeRaw === 'zip_url' ||
+          sourceTypeRaw === 'local_path'
+            ? sourceTypeRaw
+            : 'local_path';
+        const sourceReference = toOptionalTrimmedString(requestBody.source);
+        const requestedPath =
+          typeof requestBody.packagePath === 'string' ? requestBody.packagePath : undefined;
+        const updatePreference: UpdatePreference =
+          requestBody.updatePreference === 'manual' ? 'manual' : 'latest';
+        const scopeType =
+          requestBody.scopeType === 'company' ||
+          requestBody.scopeType === 'organization' ||
+          requestBody.scopeType === 'team'
+            ? requestBody.scopeType
+            : undefined;
+        const scopeId =
+          typeof requestBody.scopeId === 'string' && requestBody.scopeId.trim().length > 0
+            ? requestBody.scopeId.trim()
+            : undefined;
+        const companyId =
+          typeof requestBody.companyId === 'string' && requestBody.companyId.trim().length > 0
+            ? requestBody.companyId.trim()
+            : undefined;
+        const organizationId =
+          typeof requestBody.organizationId === 'string' &&
+          requestBody.organizationId.trim().length > 0
+            ? requestBody.organizationId.trim()
+            : undefined;
+        const teamId =
+          typeof requestBody.teamId === 'string' && requestBody.teamId.trim().length > 0
+            ? requestBody.teamId.trim()
+            : undefined;
+        const companyName = toOptionalTrimmedString(requestBody.companyName);
+        const organizationName = toOptionalTrimmedString(requestBody.organizationName);
+        const teamName = toOptionalTrimmedString(requestBody.teamName);
+        const companyLogoUrl = toOptionalTrimmedString(requestBody.companyLogoUrl);
+
+        if (sourceType !== 'local_path') {
+          if (!scopeType || !scopeId || !sourceReference) {
+            res.status(400).json({
+              success: false,
+              error: 'scopeType, scopeId, and source are required for non-local package pointers.',
+            });
+            return;
+          }
+
+          const seedSlug = toOptionalTrimmedString(requestBody.slug) || DEFAULT_PACKAGE_SLUG;
+          const seed = `${scopeType}:${scopeId}:${sourceType}:${sourceReference}:${seedSlug}`;
+          const referenceId =
+            toOptionalTrimmedString(requestBody.id) || createReferenceIdFromSeed(seed);
+          const existing = await storageManager.get<PackageReferenceRecord>(
+            PACKAGE_TRACKING_DATABASE,
+            `${REFERENCE_KEY_PREFIX}${referenceId}`
+          );
+
+          const record = await buildServerReferenceRecord(
+            {
+              id: referenceId,
+              scopeType,
+              scopeId,
+              sourceType,
+              source: sourceReference,
+              slug: seedSlug,
+              displayName: toOptionalTrimmedString(requestBody.displayName),
+              version: toOptionalTrimmedString(requestBody.version),
+              checksum: toOptionalTrimmedString(requestBody.checksum),
+              idPrefix: toOptionalTrimmedString(requestBody.idPrefix),
+              enabled:
+                typeof requestBody.enabled === 'boolean' ? requestBody.enabled : existing?.enabled,
+              metadata:
+                toRecord(requestBody.metadata) ||
+                ({
+                  ...(companyName ? { companyName } : {}),
+                  ...(organizationName ? { organizationName } : {}),
+                  ...(teamName ? { teamName } : {}),
+                  ...(companyLogoUrl ? { companyLogoUrl } : {}),
+                  ...(companyId ? { companyId } : {}),
+                  ...(organizationId ? { organizationId } : {}),
+                  ...(teamId ? { teamId } : {}),
+                } as Record<string, unknown>),
+            },
+            existing
+          );
+
+          let scopedRecord: PackageReferenceRecord = {
+            ...record,
+            updatePreference,
+            scopeType,
+            scopeId,
+            companyId: companyId ?? record.companyId,
+            organizationId: organizationId ?? record.organizationId,
+            teamId: teamId ?? record.teamId,
+            companyName: companyName ?? record.companyName,
+            organizationName: organizationName ?? record.organizationName,
+            teamName: teamName ?? record.teamName,
+            companyLogoUrl: companyLogoUrl ?? record.companyLogoUrl,
+          };
+          scopedRecord = appendReferenceHistory(
+            scopedRecord,
+            createHistoryEntry({
+              actor,
+              action: existing ? 'reference_updated' : 'reference_created',
+              summary: existing
+                ? 'Updated package pointer reference.'
+                : 'Created package pointer reference.',
+              changedFields: extractChangedFields(existing, scopedRecord),
+            })
+          );
+
+          await storageManager.put(
+            PACKAGE_TRACKING_DATABASE,
+            `${REFERENCE_KEY_PREFIX}${scopedRecord.id}`,
+            scopedRecord
+          );
+
+          res.status(existing ? 200 : 201).json({
+            success: true,
+            reference: scopedRecord,
+          });
+          return;
+        }
+
+        const context = await loadPackageContext(requestedPath);
+        if (!context) {
+          res.status(404).json({
+            success: false,
+            error:
+              'Could not locate @aglit-ai/aglit-aglit package defaults. Build the package or provide packagePath.',
+          });
+          return;
+        }
+
+        const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${referenceId}`
+        );
+
+        const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
+        let scopedRecord: PackageReferenceRecord = {
+          ...record,
+          scopeType: scopeType ?? existing?.scopeType,
+          scopeId: scopeId ?? existing?.scopeId,
+          companyId: companyId ?? existing?.companyId,
+          organizationId: organizationId ?? existing?.organizationId,
+          teamId: teamId ?? existing?.teamId,
+          companyName: companyName ?? existing?.companyName,
+          organizationName: organizationName ?? existing?.organizationName,
+          teamName: teamName ?? existing?.teamName,
+          companyLogoUrl: companyLogoUrl ?? existing?.companyLogoUrl,
+        };
+        scopedRecord = appendReferenceHistory(
+          scopedRecord,
+          createHistoryEntry({
+            actor,
+            action: existing ? 'reference_updated' : 'reference_created',
+            summary: existing
+              ? 'Updated local package pointer reference.'
+              : 'Created local package pointer reference.',
+            changedFields: extractChangedFields(existing, scopedRecord),
+          })
+        );
+        await storageManager.put(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${record.id}`,
+          scopedRecord
+        );
+
+        res.status(existing ? 200 : 201).json({
+          success: true,
+          reference: scopedRecord,
+        });
+      },
+    },
+    {
+      path: '/references/refresh',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const actor = await getActorIdentity(storageManager);
+        const all = requestBody.all === true;
+        const referenceId =
+          typeof requestBody.referenceId === 'string' ? requestBody.referenceId.trim() : '';
+        const applyUpdates = requestBody.applyUpdates !== false;
+
+        if (all) {
+          const references = await listReferences(storageManager);
+          const results = await Promise.all(
+            references.map(record =>
+              refreshReference(storageManager, record, { applyUpdates, actor })
+            )
+          );
+          res.json({
+            success: true,
+            results,
+          });
+          return;
+        }
+
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required when all=false.',
+          });
+          return;
+        }
+
+        const record = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${referenceId}`
+        );
+        if (!record) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const result = await refreshReference(storageManager, record, { applyUpdates, actor });
+        res.json({
+          success: true,
+          result,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/history',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          referenceId,
+          history: Array.isArray(existing.changeHistory) ? existing.changeHistory : [],
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/resources',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const context = await loadPackageContextFromReference(existing);
+        if (!context) {
+          res.json({
+            success: true,
+            referenceId,
+            resources: EMPTY_REFERENCE_RESOURCE_GROUPS,
+            warning:
+              existing.sourceType === 'zip_url'
+                ? 'This reference points to a remote zip and is not available locally yet.'
+                : 'This package pointer is not available locally yet.',
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          referenceId,
+          resources: buildReferenceResourceGroups(existing, context),
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/api-keys',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const apiKeyService = getApiKeyService();
+        const keys = await apiKeyService.getApiKeys(buildReferenceApiKeyScopeId(referenceId));
+        res.json({
+          success: true,
+          referenceId,
+          apiKeys: sanitizeApiKeysForList(keys),
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/api-keys',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const name = toOptionalTrimmedString(requestBody.name) || `${existing.slug} key`;
+        const apiKeyService = getApiKeyService();
+        const created = await apiKeyService.createApiKey(
+          buildReferenceApiKeyScopeId(referenceId),
+          name
+        );
+
+        res.status(201).json({
+          success: true,
+          referenceId,
+          apiKey: created,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/api-keys/:keyId',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const keyId = (req.params.keyId || '').trim();
+        if (!referenceId || !keyId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId and keyId are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const apiKeyService = getApiKeyService();
+        const removed = await apiKeyService.deleteApiKey(
+          buildReferenceApiKeyScopeId(referenceId),
+          keyId
+        );
+
+        if (!removed) {
+          res.status(404).json({
+            success: false,
+            error: `API key not found: ${keyId}`,
+          });
+          return;
+        }
+
+        res.json({
+          success: true,
+          removed: true,
+          referenceId,
+          keyId,
+        });
+      },
+    },
+    {
+      path: '/resolve-api-key',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const apiKey = toOptionalTrimmedString(requestBody.apiKey);
+        if (!apiKey) {
+          res.status(400).json({
+            success: false,
+            error: 'apiKey is required.',
+          });
+          return;
+        }
+
+        const references = await listReferences(storageManager);
+        const enabledReferences = references.filter(reference => reference.enabled !== false);
+        const apiKeyService = getApiKeyService();
+
+        for (const reference of enabledReferences) {
+          const scopeId = buildReferenceApiKeyScopeId(reference.id);
+          const isValid = await apiKeyService.validateApiKey(scopeId, apiKey);
+          if (!isValid) {
+            continue;
+          }
+
+          const keys = await apiKeyService.getApiKeys(scopeId);
+          const matched = keys.find(entry => entry.key === apiKey) || null;
+          res.json({
+            success: true,
+            reference: {
+              ...reference,
+              apiKeyId: matched?.id,
+              apiKeyName: matched?.name,
+            },
+          });
+          return;
+        }
+
+        res.status(401).json({
           success: false,
-          error: 'Package resource import is not implemented on this desktop build yet.',
+          error: 'Invalid API key',
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        await storageManager.delete(PACKAGE_TRACKING_DATABASE, key);
+
+        res.json({
+          success: true,
+          removed: true,
+          referenceId,
         });
       },
     },

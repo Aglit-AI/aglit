@@ -352,7 +352,7 @@ export function DevicesSmartHomePage() {
     return [
       {
         id: 'details',
-        label: 'Details',
+        label: t('devicesPage.smartHome.tabs.details'),
         component: ({ item }: { item: ProviderListItem }) => {
           const flowType = typeof flowResponse?.type === 'string' ? flowResponse.type : null;
           const flowReason =

@@ -80,7 +80,9 @@ export function CustomToolDocumentationDialog({
           <div className="flex items-center gap-3">
             <Wrench className="h-5 w-5 text-cyan-300" />
             <div>
-              <h2 className="text-xl font-semibold text-white">Custom Tools</h2>
+              <h2 className="text-xl font-semibold text-white">
+                {t('toolManagement.customDocs.headerTitle')}
+              </h2>
               <p className="text-xs text-slate-400">
                 {t('toolManagement.customDocs.headerDescription')}
               </p>
@@ -311,7 +313,7 @@ export function CustomToolDocumentationDialog({
                     {t('toolManagement.customDocs.example.keyConcepts.appToolsLabel')}
                   </span>{' '}
                   {t('toolManagement.customDocs.example.keyConcepts.appToolsDescriptionPrefix')}{' '}
-                  <code className="text-sky-200">p1_desktop</code> (action=open) to launch macOS
+                  <code className="text-sky-200">p1_desktop</code> (action=open){' '}
                   {t('toolManagement.customDocs.example.keyConcepts.appToolsDescriptionSuffix')}
                 </li>
               </ul>

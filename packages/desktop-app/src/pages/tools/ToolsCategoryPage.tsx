@@ -41,6 +41,7 @@ import { useAgents } from '../../hooks/useAgents';
 import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
+import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { useSessionNavigationStore } from '../../stores/sessionNavigationStore';
@@ -87,12 +88,6 @@ const TOOL_BUILDER_CONTEXT_IDS_BY_CATEGORY: Record<
   builtin: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
   custom: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
   mcp: ROOT_AGENT_CONTEXT_IDS.toolBuilder,
-};
-
-const TOOL_BUILDER_LABEL_BY_CATEGORY: Record<'builtin' | 'custom' | 'mcp', string> = {
-  builtin: 'Build',
-  custom: 'Build',
-  mcp: 'Build',
 };
 
 const generateSessionId = () => {
@@ -184,6 +179,99 @@ const resolveToolStoragePath = (meta: ToolMetaInfo | null, toolId: string): stri
     }
   }
   return toolId;
+};
+
+const getManagedToolReferenceId = (
+  tool: Pick<ToolListItem, 'metadata'> | Pick<ExtendedToolListItem, 'metadata'>
+): string | null => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  if (!metadata) {
+    return null;
+  }
+  const managedSource =
+    metadata.managedSource && typeof metadata.managedSource === 'object'
+      ? (metadata.managedSource as Record<string, unknown>)
+      : null;
+  if (!managedSource) {
+    return null;
+  }
+  const referenceId =
+    typeof managedSource.referenceId === 'string' ? managedSource.referenceId.trim() : '';
+  return referenceId || null;
+};
+
+const stripImportedPrefix = (name: string | undefined): string => {
+  const normalized = (name || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const isManagedScopeLabel = (label: string): boolean =>
+  label.startsWith('Company ') || label.startsWith('Org ') || label.startsWith('Team ');
+
+const resolveManagedToolBadges = (tool: ToolListItem): string[] => {
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const managedSource =
+    metadata?.managedSource && typeof metadata.managedSource === 'object'
+      ? (metadata.managedSource as Record<string, unknown>)
+      : null;
+
+  const sourceUrl =
+    (typeof metadata?.sourceUrl === 'string' && metadata.sourceUrl.trim()) || undefined;
+
+  const fromQueryParam = (key: string): string | undefined => {
+    if (!sourceUrl) {
+      return undefined;
+    }
+    try {
+      const value = new URL(sourceUrl).searchParams.get(key)?.trim();
+      return value || undefined;
+    } catch {
+      const queryIndex = sourceUrl.indexOf('?');
+      if (queryIndex < 0) {
+        return undefined;
+      }
+      const value = new URLSearchParams(sourceUrl.slice(queryIndex + 1)).get(key)?.trim();
+      return value || undefined;
+    }
+  };
+
+  const company =
+    (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+    (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) ||
+    fromQueryParam('companyName') ||
+    fromQueryParam('companyId');
+  const org =
+    (typeof managedSource?.organizationName === 'string' &&
+      managedSource.organizationName.trim()) ||
+    (typeof managedSource?.organizationId === 'string' && managedSource.organizationId.trim()) ||
+    fromQueryParam('organizationName') ||
+    fromQueryParam('organizationId');
+  const team =
+    (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) ||
+    (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) ||
+    fromQueryParam('teamName') ||
+    fromQueryParam('teamId');
+
+  const badges: string[] = [];
+  if (company) {
+    badges.push(`Company ${company}`);
+  }
+  if (org) {
+    badges.push(`Org ${org}`);
+  }
+  if (team) {
+    badges.push(`Team ${team}`);
+  }
+  return badges;
 };
 
 // Maps category strings to tool type tags (Browser, App, Terminal)
@@ -328,9 +416,12 @@ const createExtendedTool = (
   fallbackCreatedAt = new Date().toISOString()
 ): ExtendedToolListItem => {
   const providerId = overrides.providerId ?? tool.providerId ?? 'custom';
-  const displayName = normalizeDisplayName(overrides.displayName ?? tool.displayName ?? tool.name);
+  const displayName = normalizeDisplayName(
+    stripImportedPrefix(overrides.displayName ?? tool.displayName ?? tool.name)
+  );
   const createdAt = overrides.createdAt ?? (tool as any).createdAt ?? fallbackCreatedAt;
   const description = overrides.description ?? tool.description;
+  const managedBadges = resolveManagedToolBadges(tool);
 
   const rawTags = overrides.tags ?? (overrides as any).tags ?? (tool as any).tags ?? undefined;
   const normalizedTags =
@@ -371,6 +462,13 @@ const createExtendedTool = (
           }
           return labels.map((label, index) => normalizeTagLabel(label, index));
         })();
+  const managedTags = managedBadges.map((badge, index) => normalizeTagLabel(badge, index));
+  const tagsWithManaged = [
+    ...managedTags,
+    ...tagsWithFallback.filter(
+      tag => !managedTags.some(managedTag => managedTag.name === tag.name)
+    ),
+  ];
 
   const merged: ExtendedToolListItem = {
     ...tool,
@@ -383,7 +481,7 @@ const createExtendedTool = (
     name: displayName,
     description,
     createdAt,
-    tags: tagsWithFallback,
+    tags: tagsWithManaged,
     icon: overrides.icon ?? getToolTypeIcon(tool),
   } as ExtendedToolListItem;
 
@@ -525,6 +623,7 @@ const DetailsTabContent = ({
   formState,
   onFormChange,
 }: DetailsTabContentProps) => {
+  const { t } = useTypedTranslation();
   const syncFieldChange = useCallback(
     (field: keyof DetailsFormData, value: string) => {
       onDetailsChange(prev => ({ ...prev, [field]: value }));
@@ -541,13 +640,14 @@ const DetailsTabContent = ({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Tool Overview"
-        description="Name, summarize, and categorize this tool so teammates can recognize it quickly."
+        title={t('toolManagement.toolOverview')}
+        description={t('toolManagement.detailForm.overviewDescription')}
       >
         <div className="space-y-4">
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Tool Name <span className="text-red-500">*</span>
+              {t('toolManagement.detailForm.fields.toolName')}{' '}
+              <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
@@ -555,14 +655,14 @@ const DetailsTabContent = ({
               value={detailsFormData.name}
               onChange={e => syncFieldChange('name', e.target.value)}
               disabled={item.isDefault}
-              placeholder="e.g. Yahoo Finance API"
+              placeholder={t('toolManagement.detailForm.placeholders.toolName')}
               required
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Short Description
+              {t('toolManagement.detailForm.fields.shortDescription')}
             </label>
             <input
               type="text"
@@ -570,13 +670,14 @@ const DetailsTabContent = ({
               value={detailsFormData.shortDescription}
               onChange={e => syncFieldChange('shortDescription', e.target.value)}
               disabled={item.isDefault}
-              placeholder="Brief tool summary..."
+              placeholder={t('toolManagement.briefSummary')}
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Category <span className="text-red-500">*</span>
+              {t('toolManagement.detailForm.fields.category')}{' '}
+              <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
@@ -584,14 +685,14 @@ const DetailsTabContent = ({
               value={detailsFormData.category}
               onChange={e => syncFieldChange('category', e.target.value)}
               disabled={item.isDefault}
-              placeholder="e.g., Browser Automation, File Operations..."
+              placeholder={t('toolManagement.detailForm.placeholders.category')}
               required
             />
           </div>
 
           <div>
             <label className="block text-xs font-medium uppercase tracking-wide text-slate-400">
-              Desktop App
+              {t('toolManagement.detailForm.fields.desktopApp')}
             </label>
             <input
               type="text"
@@ -599,18 +700,18 @@ const DetailsTabContent = ({
               value={detailsFormData.desktopAppleBundleId}
               onChange={e => syncFieldChange('desktopAppleBundleId', e.target.value)}
               disabled={item.isDefault}
-              placeholder="e.g., Messages, Mail, Terminal..."
+              placeholder={t('toolManagement.detailForm.placeholders.desktopApp')}
             />
             <p className="mt-1 text-xs text-slate-400">
-              Specify the macOS desktop app to stream when this tool is executed (optional)
+              {t('toolManagement.detailForm.desktopAppHint')}
             </p>
           </div>
         </div>
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Description"
-        description="Explain the tool's behavior and intent. This content is provided to the LLM."
+        title={t('toolManagement.description')}
+        description={t('toolManagement.detailForm.descriptionHelp')}
       >
         <textarea
           className="mt-1 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-3 text-sm text-slate-100 placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
@@ -618,7 +719,7 @@ const DetailsTabContent = ({
           onChange={e => syncFieldChange('description', e.target.value)}
           disabled={item.isDefault}
           rows={6}
-          placeholder="e.g. Finds latest stock price on Yahoo and returns a JSON of market index to current price"
+          placeholder={t('toolManagement.detailForm.placeholders.description')}
           required
         />
       </DetailSectionCard>
@@ -658,6 +759,7 @@ const SecurityTabContent = React.memo(
     onOpenBrowserProfiles: _onOpenBrowserProfiles,
     onOpenTerminalProfiles,
   }: SecurityTabContentProps) => {
+    const { t } = useTypedTranslation();
     const [terminalProfiles, setTerminalProfiles] = useState<ShellProfileSummary[]>([]);
     const [terminalLoading, setTerminalLoading] = useState(false);
     const [terminalError, setTerminalError] = useState<string | null>(null);
@@ -709,7 +811,7 @@ const SecurityTabContent = React.memo(
         } catch (error) {
           if (!cancelled) {
             console.error('Failed to load container profiles:', error);
-            setTerminalError('Unable to load container profiles.');
+            setTerminalError(t('toolManagement.securityTab.loadContainerProfilesFailed'));
             setTerminalProfiles([]);
           }
         } finally {
@@ -722,12 +824,12 @@ const SecurityTabContent = React.memo(
       return () => {
         cancelled = true;
       };
-    }, [formState, selectedTool.id]);
+    }, [formState, selectedTool.id, t]);
 
     if (!formState) {
       return (
         <div className="space-y-4 py-6 text-sm text-slate-400">
-          Security settings are unavailable for non-custom tools.
+          {t('toolManagement.securityTab.unavailableForNonCustom')}
         </div>
       );
     }
@@ -736,8 +838,8 @@ const SecurityTabContent = React.memo(
     return (
       <div className="space-y-6 py-6">
         <DetailSectionCard
-          title="Container profile"
-          description="Select the shell environment profile used for this tool's executions."
+          title={t('toolManagement.containerProfile')}
+          description={t('toolManagement.securityTab.containerProfileDescription')}
         >
           <div className="space-y-3">
             {terminalError ? (
@@ -747,14 +849,16 @@ const SecurityTabContent = React.memo(
             ) : null}
 
             {terminalLoading ? (
-              <div className="text-sm text-slate-400">Loading container profiles…</div>
+              <div className="text-sm text-slate-400">
+                {t('toolManagement.loadingContainerProfiles')}
+              </div>
             ) : terminalProfiles.length > 0 ? (
               <select
                 className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-emerald-400 focus:outline-none focus:ring-1 focus:ring-emerald-400"
                 value={formState.terminalProfileId}
                 onChange={event => onFormChange('terminalProfileId', event.target.value)}
               >
-                <option value="">Use agent default</option>
+                <option value="">{t('toolManagement.securityTab.useAgentDefault')}</option>
                 {terminalProfiles.map(profile => (
                   <option key={profile.id} value={profile.id}>
                     {profile.name}
@@ -763,14 +867,14 @@ const SecurityTabContent = React.memo(
               </select>
             ) : (
               <div className="rounded-xl border border-slate-800 bg-slate-900/40 px-4 py-3 text-sm text-slate-400">
-                No container profiles available yet. Create one in the Container workspace to lock
-                down binaries, environment variables, and secrets.
+                {t('toolManagement.securityTab.noContainerProfiles')}{' '}
+                {t('toolManagement.securityTab.noContainerProfilesHint')}
               </div>
             )}
 
             <div>
               <GradientButton variant="secondary" size="sm" onClick={onOpenTerminalProfiles}>
-                Manage container profiles
+                {t('toolManagement.securityTab.manageContainerProfiles')}
               </GradientButton>
             </div>
           </div>
@@ -1026,6 +1130,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const isMcpCategory = category === 'mcp';
   const isBuiltinCategory = category === 'builtin';
   const isCustomCategory = category === 'custom';
+  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const [tools, setTools] = useState<ExtendedToolListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -1366,7 +1471,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         if (cancelled) return;
 
         if (!response.success) {
-          throw new Error(response.error || 'Failed to read tool file');
+          throw new Error(
+            response.error || t('toolManagement.implementation.loadImplementationFailed')
+          );
         }
 
         let content = typeof response.data?.content === 'string' ? response.data.content : '';
@@ -1383,7 +1490,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       } catch (error) {
         if (cancelled) return;
         const message =
-          error instanceof Error ? error.message : 'Failed to load implementation file.';
+          error instanceof Error
+            ? error.message
+            : t('toolManagement.implementation.loadImplementationFailed');
         const isMissingFile = /404|not found/i.test(message);
 
         if (isMissingFile) {
@@ -1417,6 +1526,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     implementationReloadToken,
     setFormState,
     setInitialFormState,
+    t,
   ]);
 
   const implementationTabRenderer = useCallback(
@@ -1444,7 +1554,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         x_aglit_ai_tool_reason: 'UI: List tools',
       });
       if (!result.success || !result.data) {
-        throw new Error(result.error || 'Failed to load tools');
+        throw new Error(result.error || t('toolManagement.loadToolsFailed'));
       }
 
       const builtinTools: ExtendedToolListItem[] = (result.data.tools ?? []).map(tool =>
@@ -1489,10 +1599,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     } catch (loadError) {
       console.error('Failed to load tools:', loadError);
       setLoading(false);
-      setError('Failed to load tools');
+      setError(t('toolManagement.loadToolsFailed'));
       setTools([]);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     void loadAllTools();
@@ -1598,10 +1708,17 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   const dedupedTools = useMemo(() => {
     const seen = new Set<string>();
     const result: ExtendedToolListItem[] = [];
+    const activeReferenceId = activeAglitAccess?.referenceId || null;
 
     for (const tool of tools) {
       if (isSystemTool(tool)) {
         continue;
+      }
+      if (activeReferenceId) {
+        const managedReferenceId = getManagedToolReferenceId(tool);
+        if (managedReferenceId !== activeReferenceId) {
+          continue;
+        }
       }
       const dedupeKey = tool.id ?? `${tool.providerId ?? 'unknown'}::${tool.name ?? ''}`;
       if (seen.has(dedupeKey)) continue;
@@ -1610,7 +1727,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     }
 
     return result;
-  }, [tools]);
+  }, [activeAglitAccess?.referenceId, tools]);
 
   const filteredTools = useMemo(() => {
     let filtered = [...dedupedTools];
@@ -1829,7 +1946,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
   useUnsavedChangesGuard(
     'tools-page',
     hasAnyUnsavedChanges,
-    'You have unsaved changes on the Tools page. Navigating away will discard them. Continue?'
+    t('toolManagement.unsavedChangesPrompt')
   );
 
   const handleFieldChange: ToolFieldChangeHandler = useCallback(
@@ -2115,7 +2232,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     if (Object.keys(errors).length > 0) {
       setValidationErrors(errors);
       setSaveStatus('error');
-      setSaveError('Please correct the highlighted fields.');
+      setSaveError(t('toolManagement.validation.correctHighlightedFields'));
       return;
     }
 
@@ -2140,7 +2257,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Save tool');
         if (!auth.success) {
-          throw new Error('Touch ID is required to save tools.');
+          throw new Error(t('toolManagement.touchIdRequiredToSave'));
         }
       }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2358,7 +2475,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     } catch (e) {
       console.error('Failed to save details:', e);
       setDetailsSaveStatus('idle');
-      setSaveError('Failed to save tool details. Please try again.');
+      setSaveError(t('toolManagement.detailForm.saveFailedRetry'));
     }
   };
 
@@ -2539,9 +2656,6 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
 
   const actions: ActionConfig[] = selectedTool
     ? (() => {
-        const builderCategory = getBuilderCategoryForTool(selectedTool);
-        const builderLabel = TOOL_BUILDER_LABEL_BY_CATEGORY[builderCategory];
-
         return [
           {
             id: 'invoke',
@@ -2552,7 +2666,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             onClick: () => handleTestTool(selectedTool.id),
           },
           createBuildAction({
-            label: builderLabel,
+            label: t('common.action.build'),
             disabled: selectedTool.isDefault,
             onClick: () => {
               void handleEnhanceTool();
@@ -2806,6 +2920,13 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         // Extract operations from built-in tools for badge display
         const operations = category === 'builtin' ? getToolOperations(item) : [];
         const badges = operations.slice(0, 6).map(formatOperationName);
+        const rawTags = Array.isArray(item.tags) ? (item.tags as Array<any>) : [];
+        const managedBadges = rawTags
+          .map(tag =>
+            typeof tag === 'string' ? tag : typeof tag?.name === 'string' ? tag.name : ''
+          )
+          .filter(isManagedScopeLabel);
+        const allBadges = [...managedBadges, ...badges];
 
         return (
           <ListCard
@@ -2815,9 +2936,9 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
             description={item.description}
             icon={item.icon}
             onClick={onClick}
-            actionLabel="Configure"
+            actionLabel={t('common.action.configure')}
             isActive={item.isActive}
-            badges={badges}
+            badges={allBadges}
           />
         );
       }}
@@ -2886,7 +3007,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       item={selectedTool}
       tabs={tabs}
       actions={actions}
-      title={selectedTool?.displayName || selectedTool?.name || t('toolManagement.details')}
+      title={
+        stripImportedPrefix(selectedTool?.displayName || selectedTool?.name) ||
+        t('toolManagement.tabs.details')
+      }
       subtitle={
         selectedTool?.shortDescription ||
         selectedTool?.description ||

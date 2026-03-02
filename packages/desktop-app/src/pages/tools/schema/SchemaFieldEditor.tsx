@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useState } from 'react';
 
 import { ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
@@ -24,12 +26,12 @@ interface SchemaFieldEditorProps {
   readOnly?: boolean;
 }
 
-const FIELD_TYPES = [
-  { value: 'string', label: 'String' },
-  { value: 'number', label: 'Number' },
-  { value: 'boolean', label: 'Boolean' },
-  { value: 'array', label: 'Array' },
-  { value: 'object', label: 'Object' },
+const FIELD_TYPES: ReadonlyArray<SchemaField['type']> = [
+  'string',
+  'number',
+  'boolean',
+  'array',
+  'object',
 ] as const;
 
 export function SchemaFieldEditor({
@@ -40,6 +42,7 @@ export function SchemaFieldEditor({
   depth = 0,
   readOnly = false,
 }: SchemaFieldEditorProps) {
+  const { t } = useTypedTranslation();
   const [isExpanded, setIsExpanded] = useState(depth < 2); // Auto-expand first 2 levels
   const [enumInput, setEnumInput] = useState(field.enum?.join(', ') || '');
   const [defaultInput, setDefaultInput] = useState(
@@ -151,6 +154,23 @@ export function SchemaFieldEditor({
     updateField({ items: updatedField });
   };
 
+  const getFieldTypeLabel = (type: SchemaField['type']): string => {
+    switch (type) {
+      case 'string':
+        return t('toolManagement.schema.field.types.string');
+      case 'number':
+        return t('toolManagement.schema.field.types.number');
+      case 'boolean':
+        return t('toolManagement.schema.field.types.boolean');
+      case 'array':
+        return t('toolManagement.schema.field.types.array');
+      case 'object':
+        return t('toolManagement.schema.field.types.object');
+      default:
+        return type;
+    }
+  };
+
   return (
     <div
       className={`border border-slate-800 rounded-lg bg-slate-950/60 ${depth > 0 ? 'mt-2' : ''}`}
@@ -178,7 +198,7 @@ export function SchemaFieldEditor({
                 onChange={e => updateField({ name: e.target.value })}
                 className="w-full px-2 py-1 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                 disabled={readOnly}
-                placeholder="Field name"
+                placeholder={t('toolManagement.schema.field.namePlaceholder')}
               />
             </div>
 
@@ -191,8 +211,8 @@ export function SchemaFieldEditor({
                 disabled={readOnly}
               >
                 {FIELD_TYPES.map(type => (
-                  <option key={type.value} value={type.value}>
-                    {type.label}
+                  <option key={type} value={type}>
+                    {getFieldTypeLabel(type)}
                   </option>
                 ))}
               </select>
@@ -209,7 +229,7 @@ export function SchemaFieldEditor({
                 disabled={readOnly}
               />
               <label htmlFor={`required-${field.name}-${depth}`} className="text-xs text-slate-400">
-                Required
+                {t('toolManagement.schema.field.required')}
               </label>
             </div>
 
@@ -222,7 +242,7 @@ export function SchemaFieldEditor({
                   onChange={e => updateField({ format: e.target.value || undefined })}
                   className="w-full px-2 py-1 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
                   disabled={readOnly}
-                  placeholder="Format (optional)"
+                  placeholder={t('toolManagement.schema.field.formatPlaceholder')}
                 />
               </div>
             )}
@@ -234,7 +254,7 @@ export function SchemaFieldEditor({
                   onClick={addNestedField}
                   className="p-1 text-sky-300 hover:bg-sky-900/30 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   disabled={readOnly}
-                  title="Add nested field"
+                  title={t('toolManagement.schema.field.addNestedField')}
                 >
                   <Plus size={16} />
                 </button>
@@ -248,7 +268,7 @@ export function SchemaFieldEditor({
                   }}
                   className="p-1 text-red-400 hover:bg-red-900/20 rounded transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   disabled={readOnly}
-                  title="Delete field"
+                  title={t('toolManagement.schema.field.deleteField')}
                 >
                   <Trash2 size={16} />
                 </button>
@@ -262,41 +282,55 @@ export function SchemaFieldEditor({
       <div className="p-4 space-y-3">
         {/* Description */}
         <div>
-          <label className="block text-xs font-medium text-slate-300 mb-1">Description</label>
+          <label className="block text-xs font-medium text-slate-300 mb-1">
+            {t('toolManagement.schema.field.descriptionLabel')}
+          </label>
           <input
             type="text"
             value={field.description || ''}
             onChange={e => updateField({ description: e.target.value })}
             className="w-full px-3 py-2 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
             disabled={readOnly}
-            placeholder="Field description"
+            placeholder={t('toolManagement.schema.field.descriptionPlaceholder')}
           />
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           {/* Default Value */}
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Default Value</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              {t('toolManagement.schema.field.defaultValueLabel')}
+            </label>
             <input
               type="text"
               value={defaultInput}
               onChange={e => handleDefaultChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               disabled={readOnly}
-              placeholder={field.type === 'string' ? '"example"' : 'null'}
+              placeholder={
+                field.type === 'string'
+                  ? t('toolManagement.schema.field.defaultStringPlaceholder')
+                  : t('toolManagement.schema.field.jsonNullPlaceholder')
+              }
             />
           </div>
 
           {/* Example Value */}
           <div>
-            <label className="block text-xs font-medium text-slate-300 mb-1">Example Value</label>
+            <label className="block text-xs font-medium text-slate-300 mb-1">
+              {t('toolManagement.schema.field.exampleValueLabel')}
+            </label>
             <input
               type="text"
               value={exampleInput}
               onChange={e => handleExampleChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               disabled={readOnly}
-              placeholder={field.type === 'string' ? '"sample"' : 'null'}
+              placeholder={
+                field.type === 'string'
+                  ? t('toolManagement.schema.field.exampleStringPlaceholder')
+                  : t('toolManagement.schema.field.jsonNullPlaceholder')
+              }
             />
           </div>
         </div>
@@ -305,7 +339,7 @@ export function SchemaFieldEditor({
         {field.type === 'string' && (
           <div>
             <label className="block text-xs font-medium text-slate-300 mb-1">
-              Allowed Values (comma-separated)
+              {t('toolManagement.schema.field.allowedValuesLabel')}
             </label>
             <input
               type="text"
@@ -313,7 +347,7 @@ export function SchemaFieldEditor({
               onChange={e => handleEnumChange(e.target.value)}
               className="w-full px-3 py-2 text-sm border border-slate-700 rounded focus:ring-2 focus:ring-sky-500 focus:border-sky-500 bg-slate-900 text-slate-100 placeholder-slate-500 disabled:bg-slate-900/40 disabled:text-slate-500 disabled:opacity-60 disabled:cursor-not-allowed"
               disabled={readOnly}
-              placeholder="option1, option2, option3"
+              placeholder={t('toolManagement.schema.field.allowedValuesPlaceholder')}
             />
           </div>
         )}
@@ -322,7 +356,9 @@ export function SchemaFieldEditor({
       {/* Array Items */}
       {field.type === 'array' && (
         <div className="px-4 pb-4">
-          <label className="block text-xs font-medium text-slate-300 mb-2">Array Item Type</label>
+          <label className="block text-xs font-medium text-slate-300 mb-2">
+            {t('toolManagement.schema.field.arrayItemTypeLabel')}
+          </label>
           {field.items ? (
             <SchemaFieldEditor
               field={field.items}
@@ -347,7 +383,7 @@ export function SchemaFieldEditor({
               disabled={readOnly}
             >
               <Plus size={16} />
-              Define array item type
+              {t('toolManagement.schema.field.defineArrayItemType')}
             </button>
           )}
         </div>
@@ -358,7 +394,7 @@ export function SchemaFieldEditor({
         <div className="px-4 pb-4 border-t border-slate-800">
           <div className="pt-4 space-y-2">
             <label className="block text-xs font-medium text-slate-300 mb-2">
-              Object Properties
+              {t('toolManagement.schema.field.objectPropertiesLabel')}
             </label>
             {Object.entries(field.properties).map(([fieldName, nestedField]) => (
               <SchemaFieldEditor

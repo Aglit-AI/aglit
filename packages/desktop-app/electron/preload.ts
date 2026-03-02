@@ -83,13 +83,16 @@ type DeepLinkOpenChatPayload = {
   hideLiveStreams?: boolean;
 };
 type DeepLinkNavigatePayload = {
-  view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+  view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
   sourceUrl?: string;
   searchQuery?: string;
   agentId?: string;
   taskId?: string;
   containerProfileId?: string;
   browserProfileId?: string;
+  referenceId?: string;
+  resourceType?: 'agent' | 'task' | 'custom_tool';
+  resourceId?: string;
 };
 
 // Deep link events can arrive before React has registered listeners (App.tsx useEffect).

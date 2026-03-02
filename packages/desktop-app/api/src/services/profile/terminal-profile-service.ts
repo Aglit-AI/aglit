@@ -40,6 +40,17 @@ export interface TerminalProfile {
     // Future extensibility for profile-specific settings
     [key: string]: any;
   };
+  /**
+   * Tracks the source if this profile was imported.
+   */
+  importSource?: {
+    /** Original resource ID from the source package/archive */
+    agentId: string;
+    /** ISO timestamp when the profile was imported */
+    importedAt: string;
+    /** Optional source URL/identifier */
+    sourceUrl?: string;
+  };
 }
 
 export interface CreateTerminalProfileRequest {
@@ -493,6 +504,53 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
   public async getProfile(profileId: string): Promise<TerminalProfile | null> {
     await this.ensureInitialized();
     return this.profiles.get(profileId) || null;
+  }
+
+  public async upsertImportedProfile(
+    definition: {
+      id: string;
+      name?: string;
+      description?: string;
+      version?: number;
+      settings?: TerminalProfile['settings'];
+    },
+    options: {
+      targetId?: string;
+      nameOverride?: string;
+      importSource: NonNullable<TerminalProfile['importSource']>;
+    }
+  ): Promise<TerminalProfile> {
+    await this.ensureInitialized();
+
+    const targetId = options.targetId ?? definition.id;
+    if (!targetId) {
+      throw new Error('targetId is required to import a terminal profile');
+    }
+
+    const existing = this.profiles.get(targetId) ?? null;
+    const now = new Date();
+    const mergedSettings = {
+      ...(existing?.settings || {}),
+      ...(definition.settings || {}),
+    };
+
+    const profile: TerminalProfile = {
+      id: targetId,
+      name:
+        options.nameOverride ?? definition.name ?? existing?.name ?? '[Imported] Terminal Profile',
+      description: definition.description ?? existing?.description ?? '',
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastUsed: existing?.lastUsed,
+      isActive: existing?.isActive ?? false,
+      isDefault: false,
+      version: definition.version ?? existing?.version ?? 1,
+      settings: mergedSettings,
+      importSource: options.importSource,
+    };
+
+    await this.saveProfile(profile);
+    return profile;
   }
 
   public async listProfiles(): Promise<TerminalProfile[]> {

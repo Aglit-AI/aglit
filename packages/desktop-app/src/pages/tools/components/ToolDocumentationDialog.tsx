@@ -181,8 +181,8 @@ function getToolCategory(tool: ToolListItem): ExtendedToolInfo['category'] {
 }
 
 // Format JSON schema for display
-function formatSchema(schema: any): string {
-  if (!schema) return 'No schema defined';
+function formatSchema(schema: any, noSchemaDefinedText: string): string {
+  if (!schema) return noSchemaDefinedText;
   return JSON.stringify(schema, null, 2);
 }
 
@@ -198,11 +198,15 @@ function ToolCard({ tool, baseUrl }: { tool: ToolListItem; baseUrl: string }) {
 
   // Get display name - prefer generated schema displayName, then tool.name, fallback to id
   const displayName = generatedSchema?.displayName || tool.name || tool.id;
+  const noSchemaDefinedText = t('toolManagement.docs.toolCard.noSchemaDefined');
 
-  const inputSchemaStr = useMemo(() => formatSchema(effectiveInputSchema), [effectiveInputSchema]);
+  const inputSchemaStr = useMemo(
+    () => formatSchema(effectiveInputSchema, noSchemaDefinedText),
+    [effectiveInputSchema, noSchemaDefinedText]
+  );
   const outputSchemaStr = useMemo(
-    () => formatSchema(effectiveOutputSchema),
-    [effectiveOutputSchema]
+    () => formatSchema(effectiveOutputSchema, noSchemaDefinedText),
+    [effectiveOutputSchema, noSchemaDefinedText]
   );
 
   return (

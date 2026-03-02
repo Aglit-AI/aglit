@@ -1,0 +1,968 @@
+import { promises as fs } from 'fs';
+import path from 'path';
+import { pathToFileURL } from 'url';
+
+import type { AgentConfig, Task } from '@aglit-ai/types';
+
+import type { FileStorageManager } from '../core/file-storage-manager';
+
+const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const REFERENCE_KEY_PREFIX = 'reference:';
+const DEFAULT_PACKAGE_SLUG = 'aglit-aglit';
+const SNAPSHOT_CACHE_TTL_MS = 2_000;
+
+type SourceMode = 'manifest' | 'defaults';
+type UpdatePreference = 'manual' | 'latest';
+type ManagedScopeType = 'company' | 'organization' | 'team';
+type ManagedResourceType = 'agent' | 'task' | 'custom_tool';
+type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
+
+interface PackageResourceManifest {
+  slug: string;
+  version?: string;
+  displayName?: string;
+  resources: {
+    agents: Array<Record<string, unknown>>;
+    tasks: Array<Record<string, unknown>>;
+    customTools: Array<Record<string, unknown>>;
+  };
+}
+
+interface LoadedPackageContext {
+  packageRoot: string;
+  defaultsRoot: string;
+  manifest: PackageResourceManifest;
+  source: SourceMode;
+}
+
+export interface PackageReferenceRecord {
+  id: string;
+  slug: string;
+  displayName?: string;
+  sourceType: ReferenceSourceType;
+  sourcePath?: string;
+  sourceReference?: string;
+  packageRoot?: string;
+  defaultsRoot?: string;
+  importPrefix: string;
+  version?: string;
+  source?: SourceMode;
+  updatePreference: UpdatePreference;
+  enabled: boolean;
+  lastCheckedAt: string;
+  lastSyncedAt: string;
+  lastModifiedAt?: string;
+  contentHash: string;
+  counts: {
+    agents: number;
+    tasks: number;
+    browserProfiles: number;
+    terminalProfiles: number;
+    desktopAppProfiles: number;
+    customTools: number;
+  };
+  lastError?: string;
+  scopeType?: ManagedScopeType;
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+}
+
+export interface ManagedSourceDescriptor {
+  referenceId: string;
+  slug: string;
+  displayName?: string;
+  importPrefix: string;
+  sourcePath: string;
+  scopeType?: ManagedScopeType;
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  deepLink: string;
+}
+
+export interface ManagedAgentResource {
+  id: string;
+  originalId: string;
+  agent: AgentConfig;
+  source: ManagedSourceDescriptor;
+}
+
+export interface ManagedTaskResource {
+  id: string;
+  originalId: string;
+  task: Task;
+  source: ManagedSourceDescriptor;
+}
+
+export interface ManagedCustomToolResource {
+  id: string;
+  originalId: string;
+  record: Record<string, unknown>;
+  source: ManagedSourceDescriptor;
+}
+
+export interface ManagedResourceConflict {
+  resourceType: ManagedResourceType;
+  resourceId: string;
+  keptReferenceId: string;
+  discardedReferenceId: string;
+}
+
+export interface ManagedResourcesSnapshot {
+  generatedAt: string;
+  references: PackageReferenceRecord[];
+  agents: ManagedAgentResource[];
+  tasks: ManagedTaskResource[];
+  customTools: ManagedCustomToolResource[];
+  conflicts: ManagedResourceConflict[];
+}
+
+type SnapshotCacheEntry = {
+  expiresAt: number;
+  snapshot: ManagedResourcesSnapshot;
+};
+
+const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
+
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function normalizeResourceId(raw: string | undefined, fallback: string): string {
+  const candidate = (raw ?? '').trim();
+  if (!candidate) {
+    return fallback;
+  }
+  const normalized = candidate
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return normalized || fallback;
+}
+
+function prefixResourceId(importPrefix: string, originalId: string, fallback: string): string {
+  const normalized = normalizeResourceId(originalId, fallback);
+  return `${importPrefix}${normalized}`;
+}
+
+function toRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+}
+
+function uniqueStrings(values: string[]): string[] {
+  return Array.from(new Set(values.filter(Boolean)));
+}
+
+function deriveScopeFields(reference: PackageReferenceRecord): {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+} {
+  const explicitCompany = reference.companyId?.trim() || undefined;
+  const explicitOrganization = reference.organizationId?.trim() || undefined;
+  const explicitTeam = reference.teamId?.trim() || undefined;
+  const scopeId = reference.scopeId?.trim() || undefined;
+
+  if (explicitCompany || explicitOrganization || explicitTeam) {
+    return {
+      ...(explicitCompany ? { companyId: explicitCompany } : {}),
+      ...(explicitOrganization ? { organizationId: explicitOrganization } : {}),
+      ...(explicitTeam ? { teamId: explicitTeam } : {}),
+    };
+  }
+
+  if (!scopeId || !reference.scopeType) {
+    return {};
+  }
+
+  if (reference.scopeType === 'company') {
+    return { companyId: scopeId };
+  }
+  if (reference.scopeType === 'organization') {
+    return { organizationId: scopeId };
+  }
+  if (reference.scopeType === 'team') {
+    return { teamId: scopeId };
+  }
+  return {};
+}
+
+function buildManagedSourceDescriptor(reference: PackageReferenceRecord): ManagedSourceDescriptor {
+  const scope = deriveScopeFields(reference);
+  const deepLink = `aglit-ai://aglits/${encodeURIComponent(reference.id)}`;
+
+  return {
+    referenceId: reference.id,
+    slug: reference.slug,
+    displayName: reference.displayName,
+    importPrefix: reference.importPrefix,
+    sourcePath: reference.sourcePath || reference.sourceReference || '',
+    scopeType: reference.scopeType,
+    scopeId: reference.scopeId,
+    companyId: scope.companyId,
+    organizationId: scope.organizationId,
+    teamId: scope.teamId,
+    companyName:
+      typeof reference.companyName === 'string' && reference.companyName.trim().length > 0
+        ? reference.companyName.trim()
+        : undefined,
+    organizationName:
+      typeof reference.organizationName === 'string' && reference.organizationName.trim().length > 0
+        ? reference.organizationName.trim()
+        : undefined,
+    teamName:
+      typeof reference.teamName === 'string' && reference.teamName.trim().length > 0
+        ? reference.teamName.trim()
+        : undefined,
+    companyLogoUrl:
+      typeof reference.companyLogoUrl === 'string' && reference.companyLogoUrl.trim().length > 0
+        ? reference.companyLogoUrl.trim()
+        : undefined,
+    deepLink,
+  };
+}
+
+export function buildManagedSourceUrl(
+  source: ManagedSourceDescriptor,
+  resourceType: ManagedResourceType,
+  originalId: string,
+  prefixedId: string
+): string {
+  const url = new URL(source.deepLink);
+  url.searchParams.set('referenceId', source.referenceId);
+  url.searchParams.set('slug', source.slug);
+  url.searchParams.set('resourceType', resourceType);
+  url.searchParams.set('resourceId', prefixedId);
+  url.searchParams.set('originalId', originalId);
+  if (source.companyId) {
+    url.searchParams.set('companyId', source.companyId);
+  }
+  if (source.organizationId) {
+    url.searchParams.set('organizationId', source.organizationId);
+  }
+  if (source.teamId) {
+    url.searchParams.set('teamId', source.teamId);
+  }
+  if (source.companyName) {
+    url.searchParams.set('companyName', source.companyName);
+  }
+  if (source.organizationName) {
+    url.searchParams.set('organizationName', source.organizationName);
+  }
+  if (source.teamName) {
+    url.searchParams.set('teamName', source.teamName);
+  }
+  if (source.companyLogoUrl) {
+    url.searchParams.set('companyLogoUrl', source.companyLogoUrl);
+  }
+  return url.toString();
+}
+
+function buildManagedSourceMetadata(
+  source: ManagedSourceDescriptor,
+  resourceType: ManagedResourceType,
+  originalId: string,
+  prefixedId: string
+): Record<string, unknown> {
+  return {
+    referenceId: source.referenceId,
+    slug: source.slug,
+    displayName: source.displayName,
+    resourceType,
+    originalId,
+    resourceId: prefixedId,
+    sourcePath: source.sourcePath,
+    deepLink: source.deepLink,
+    ...(source.companyId ? { companyId: source.companyId } : {}),
+    ...(source.organizationId ? { organizationId: source.organizationId } : {}),
+    ...(source.teamId ? { teamId: source.teamId } : {}),
+    ...(source.companyName ? { companyName: source.companyName } : {}),
+    ...(source.organizationName ? { organizationName: source.organizationName } : {}),
+    ...(source.teamName ? { teamName: source.teamName } : {}),
+    ...(source.companyLogoUrl ? { companyLogoUrl: source.companyLogoUrl } : {}),
+  };
+}
+
+async function pathExists(targetPath: string): Promise<boolean> {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readVersionFromPackageJson(packageRoot: string): Promise<string | undefined> {
+  const packageJsonPath = path.join(packageRoot, 'package.json');
+  if (!(await pathExists(packageJsonPath))) {
+    return undefined;
+  }
+
+  try {
+    const raw = await fs.readFile(packageJsonPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return typeof parsed.version === 'string' && parsed.version.trim().length > 0
+      ? parsed.version.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function deriveTaskTemplateId(taskRecord: Record<string, unknown>, index: number): string {
+  const explicitTaskId =
+    typeof taskRecord.id === 'string' && taskRecord.id.trim().length > 0
+      ? taskRecord.id.trim()
+      : undefined;
+  if (explicitTaskId) {
+    return normalizeResourceId(explicitTaskId, `task-${index + 1}`);
+  }
+
+  const sequence = toRecord(taskRecord.sequence);
+  const toolNode = toRecord(sequence?.tool);
+  const nodeId =
+    typeof toolNode?.id === 'string' && toolNode.id.trim().length > 0 ? toolNode.id : '';
+  if (nodeId) {
+    return normalizeResourceId(nodeId.replace(/^task-node-/, ''), `task-${index + 1}`);
+  }
+
+  const taskName =
+    typeof taskRecord.name === 'string' && taskRecord.name.trim().length > 0
+      ? taskRecord.name.trim()
+      : '';
+  if (taskName) {
+    return normalizeResourceId(taskName, `task-${index + 1}`);
+  }
+
+  return `task-${index + 1}`;
+}
+
+function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(rawTasks)) {
+    return [];
+  }
+
+  return rawTasks
+    .map((rawTask, index) => {
+      if (!rawTask || typeof rawTask !== 'object') {
+        return null;
+      }
+
+      const record = rawTask as Record<string, unknown>;
+      const hasTaskEnvelope = record.task && typeof record.task === 'object';
+      const taskRecord = hasTaskEnvelope
+        ? (record.task as Record<string, unknown>)
+        : (record as Record<string, unknown>);
+
+      const taskIdInput =
+        typeof record.id === 'string' && record.id.trim().length > 0
+          ? record.id
+          : hasTaskEnvelope
+            ? undefined
+            : typeof taskRecord.id === 'string'
+              ? (taskRecord.id as string)
+              : undefined;
+
+      const normalizedTaskId = normalizeResourceId(
+        taskIdInput,
+        deriveTaskTemplateId(taskRecord, index)
+      );
+      const normalizedTask = deepClone(taskRecord);
+      normalizedTask.id = normalizedTaskId;
+
+      return normalizedTask;
+    })
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
+async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageResourceManifest> {
+  const readJson = async (relativePath: string, fallback: unknown) => {
+    const absolutePath = path.join(defaultsRoot, relativePath);
+    if (!(await pathExists(absolutePath))) {
+      return fallback;
+    }
+    const raw = await fs.readFile(absolutePath, 'utf8');
+    return JSON.parse(raw) as unknown;
+  };
+
+  const metadata = (await readJson('metadata.json', {})) as Record<string, unknown>;
+  const slug =
+    typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
+      ? metadata.slug.trim()
+      : DEFAULT_PACKAGE_SLUG;
+
+  const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
+  const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
+  const customTools = (await readJson('tools/custom-tools.json', [])) as Array<
+    Record<string, unknown>
+  >;
+
+  return {
+    slug,
+    version:
+      typeof metadata.version === 'string' && metadata.version.trim().length > 0
+        ? metadata.version.trim()
+        : undefined,
+    displayName:
+      typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
+        ? metadata.displayName.trim()
+        : undefined,
+    resources: {
+      agents: Array.isArray(agents) ? agents : [],
+      tasks,
+      customTools: Array.isArray(customTools) ? customTools : [],
+    },
+  };
+}
+
+async function loadPackageManifest(
+  packageRoot: string,
+  defaultsRoot: string
+): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
+  const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
+  if (await pathExists(manifestPath)) {
+    try {
+      const manifestUrl = pathToFileURL(manifestPath);
+      manifestUrl.searchParams.set('v', Date.now().toString());
+      const moduleExports = (await import(manifestUrl.toString())) as Record<string, unknown>;
+      const rawManifest =
+        (moduleExports.AGLIT_AGLIT_PACKAGE as Record<string, unknown> | undefined) ??
+        (moduleExports.default as Record<string, unknown> | undefined);
+
+      const slug =
+        typeof rawManifest?.slug === 'string' && rawManifest.slug.trim().length > 0
+          ? rawManifest.slug.trim()
+          : DEFAULT_PACKAGE_SLUG;
+
+      const resources =
+        rawManifest && typeof rawManifest.resources === 'object'
+          ? (rawManifest.resources as Record<string, unknown>)
+          : {};
+
+      return {
+        source: 'manifest',
+        manifest: {
+          slug,
+          version:
+            typeof rawManifest?.version === 'string' && rawManifest.version.trim().length > 0
+              ? rawManifest.version.trim()
+              : undefined,
+          displayName:
+            typeof rawManifest?.displayName === 'string' &&
+            rawManifest.displayName.trim().length > 0
+              ? rawManifest.displayName.trim()
+              : undefined,
+          resources: {
+            agents: Array.isArray(resources.agents)
+              ? (resources.agents as Array<Record<string, unknown>>)
+              : [],
+            tasks: normalizeTasks(resources.tasks),
+            customTools: Array.isArray(resources.customTools)
+              ? (resources.customTools as Array<Record<string, unknown>>)
+              : [],
+          },
+        },
+      };
+    } catch (error) {
+      console.warn(
+        '⚠️ [ManagedAglits] Failed to import package manifest. Falling back to defaults JSON.',
+        error
+      );
+    }
+  }
+
+  return {
+    source: 'defaults',
+    manifest: await loadManifestFromDefaults(defaultsRoot),
+  };
+}
+
+async function resolvePackageRootsFromReference(
+  reference: PackageReferenceRecord
+): Promise<{ packageRoot: string; defaultsRoot: string } | null> {
+  const sourceReference =
+    typeof reference.sourceReference === 'string' ? reference.sourceReference.trim() : '';
+  if (reference.sourceType === 'package' && sourceReference.startsWith('package:')) {
+    const packageName = sourceReference.slice('package:'.length).trim();
+    if (packageName.length > 0) {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const resolvedPackageJson = require.resolve(`${packageName}/package.json`, {
+          paths: [process.cwd()],
+        });
+        const packageRoot = path.dirname(resolvedPackageJson);
+        const defaultsRoot = path.join(packageRoot, 'dist', 'defaults');
+        if (await pathExists(path.join(defaultsRoot, 'metadata.json'))) {
+          return {
+            packageRoot,
+            defaultsRoot,
+          };
+        }
+      } catch {
+        // Ignore package resolution failures and continue to local path candidates.
+      }
+    }
+  }
+
+  const rawPackageRoot =
+    (typeof reference.packageRoot === 'string' && reference.packageRoot.trim()) ||
+    (typeof reference.sourcePath === 'string' && reference.sourcePath.trim()) ||
+    (reference.sourceType === 'local_path' && sourceReference ? sourceReference : '');
+  if (!rawPackageRoot) {
+    return null;
+  }
+
+  const candidatePackageRoot = path.resolve(rawPackageRoot);
+  const candidateDefaultsRoot = path.resolve(
+    (typeof reference.defaultsRoot === 'string' && reference.defaultsRoot.trim()) ||
+      path.join(candidatePackageRoot, 'dist', 'defaults')
+  );
+
+  if (await pathExists(path.join(candidateDefaultsRoot, 'metadata.json'))) {
+    return {
+      packageRoot: candidatePackageRoot,
+      defaultsRoot: candidateDefaultsRoot,
+    };
+  }
+
+  const sourcePath = path.resolve(reference.sourcePath || candidatePackageRoot);
+  const sourceDefaults = path.join(sourcePath, 'dist', 'defaults');
+  if (await pathExists(path.join(sourceDefaults, 'metadata.json'))) {
+    return {
+      packageRoot: sourcePath,
+      defaultsRoot: sourceDefaults,
+    };
+  }
+
+  if (
+    (await pathExists(path.join(sourcePath, 'metadata.json'))) &&
+    (await pathExists(path.join(sourcePath, 'agents', 'user-agents.json')))
+  ) {
+    const basename = path.basename(sourcePath);
+    const parent = path.dirname(sourcePath);
+    const parentName = path.basename(parent);
+    const inferredPackageRoot =
+      basename === 'defaults' && parentName === 'dist' ? path.dirname(parent) : sourcePath;
+    return {
+      packageRoot: inferredPackageRoot,
+      defaultsRoot: sourcePath,
+    };
+  }
+
+  return null;
+}
+
+async function loadPackageContextFromReference(
+  reference: PackageReferenceRecord
+): Promise<LoadedPackageContext | null> {
+  const roots = await resolvePackageRootsFromReference(reference);
+  if (!roots) {
+    return null;
+  }
+
+  const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
+  const fallbackVersion = await readVersionFromPackageJson(roots.packageRoot);
+
+  return {
+    packageRoot: roots.packageRoot,
+    defaultsRoot: roots.defaultsRoot,
+    source: loaded.source,
+    manifest: {
+      ...loaded.manifest,
+      version: loaded.manifest.version ?? fallbackVersion,
+    },
+  };
+}
+
+function prefixManagedToolReferences(
+  value: unknown,
+  originalToolIds: Set<string>,
+  importPrefix: string
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map(entry => prefixManagedToolReferences(entry, originalToolIds, importPrefix));
+  }
+
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+
+  const record = value as Record<string, unknown>;
+  const next: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(record)) {
+    if ((key === 'toolId' || key === 'tool_id') && typeof entry === 'string') {
+      const normalized = entry.trim();
+      if (originalToolIds.has(normalized)) {
+        next[key] = prefixResourceId(importPrefix, normalized, normalized);
+      } else {
+        next[key] = entry;
+      }
+      continue;
+    }
+    next[key] = prefixManagedToolReferences(entry, originalToolIds, importPrefix);
+  }
+  return next;
+}
+
+function toManagedCustomToolRecord(
+  rawTool: Record<string, unknown>,
+  source: ManagedSourceDescriptor,
+  importPrefix: string,
+  fallbackIndex: number
+): ManagedCustomToolResource | null {
+  const toolEnvelope = toRecord(rawTool.tool) ?? rawTool;
+  const originalIdCandidate =
+    typeof toolEnvelope.id === 'string' && toolEnvelope.id.trim().length > 0
+      ? toolEnvelope.id.trim()
+      : typeof rawTool.id === 'string' && rawTool.id.trim().length > 0
+        ? rawTool.id.trim()
+        : undefined;
+
+  const originalName =
+    typeof toolEnvelope.name === 'string' && toolEnvelope.name.trim().length > 0
+      ? toolEnvelope.name.trim()
+      : `managed-tool-${fallbackIndex + 1}`;
+
+  const originalId = normalizeResourceId(
+    originalIdCandidate ?? originalName,
+    `tool-${fallbackIndex + 1}`
+  );
+  const prefixedId = prefixResourceId(importPrefix, originalId, `tool-${fallbackIndex + 1}`);
+
+  const nowIso = new Date().toISOString();
+  const metadata = toRecord(toolEnvelope.metadata) ?? {};
+  const managedMetadata = buildManagedSourceMetadata(source, 'custom_tool', originalId, prefixedId);
+  const sourceUrl = buildManagedSourceUrl(source, 'custom_tool', originalId, prefixedId);
+  const categories = uniqueStrings([...toStringArray(toolEnvelope.categories), 'Managed']);
+
+  const normalizedToolEnvelope: Record<string, unknown> = {
+    ...deepClone(toolEnvelope),
+    id: prefixedId,
+    categories,
+    isReadOnly: true,
+    metadata: {
+      ...metadata,
+      managedSource: managedMetadata,
+      sourceUrl,
+    },
+  };
+
+  const createdAt =
+    typeof rawTool.createdAt === 'string' && rawTool.createdAt.trim().length > 0
+      ? rawTool.createdAt
+      : nowIso;
+  const updatedAt =
+    typeof rawTool.updatedAt === 'string' && rawTool.updatedAt.trim().length > 0
+      ? rawTool.updatedAt
+      : createdAt;
+
+  const record: Record<string, unknown> = {
+    id: prefixedId,
+    tool: normalizedToolEnvelope,
+    createdAt,
+    updatedAt,
+    testCases: Array.isArray(rawTool.testCases) ? deepClone(rawTool.testCases) : [],
+    version: typeof rawTool.version === 'number' ? rawTool.version : 0,
+    isLatest: rawTool.isLatest !== false,
+  };
+
+  return {
+    id: prefixedId,
+    originalId,
+    record,
+    source,
+  };
+}
+
+function toManagedTaskResource(
+  rawTask: Record<string, unknown>,
+  source: ManagedSourceDescriptor,
+  importPrefix: string,
+  managedCustomToolIds: Set<string>,
+  fallbackIndex: number
+): ManagedTaskResource {
+  const originalId = normalizeResourceId(
+    typeof rawTask.id === 'string' ? rawTask.id : undefined,
+    `task-${fallbackIndex + 1}`
+  );
+  const prefixedId = prefixResourceId(importPrefix, originalId, `task-${fallbackIndex + 1}`);
+  const clonedTask = deepClone(rawTask);
+  const taskRecord = toRecord(clonedTask) ?? {};
+
+  taskRecord.id = prefixedId;
+  taskRecord.categories = uniqueStrings([...toStringArray(taskRecord.categories), 'Managed']);
+  taskRecord.sequence = prefixManagedToolReferences(
+    taskRecord.sequence,
+    managedCustomToolIds,
+    importPrefix
+  );
+
+  const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, prefixedId);
+  (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
+    source,
+    'task',
+    originalId,
+    prefixedId
+  );
+  (taskRecord as Record<string, unknown>).managedSourceUrl = sourceUrl;
+
+  return {
+    id: prefixedId,
+    originalId,
+    task: taskRecord as unknown as Task,
+    source,
+  };
+}
+
+function toManagedAgentResource(
+  rawAgent: Record<string, unknown>,
+  source: ManagedSourceDescriptor,
+  importPrefix: string,
+  managedCustomToolIds: Set<string>,
+  fallbackIndex: number
+): ManagedAgentResource {
+  const originalId = normalizeResourceId(
+    typeof rawAgent.id === 'string' ? rawAgent.id : undefined,
+    `agent-${fallbackIndex + 1}`
+  );
+  const prefixedId = prefixResourceId(importPrefix, originalId, `agent-${fallbackIndex + 1}`);
+  const clonedAgent = deepClone(rawAgent);
+
+  const toolIds = toStringArray(clonedAgent.toolIds).map(toolId =>
+    managedCustomToolIds.has(toolId) ? prefixResourceId(importPrefix, toolId, toolId) : toolId
+  );
+
+  const toolContext = toRecord(clonedAgent.toolIdToAgentSpecificToolContext) ?? {};
+  const remappedContext: Record<string, unknown> = {};
+  for (const [toolId, value] of Object.entries(toolContext)) {
+    const mappedToolId = managedCustomToolIds.has(toolId)
+      ? prefixResourceId(importPrefix, toolId, toolId)
+      : toolId;
+    remappedContext[mappedToolId] = prefixManagedToolReferences(
+      value,
+      managedCustomToolIds,
+      importPrefix
+    );
+  }
+
+  const sourceUrl = buildManagedSourceUrl(source, 'agent', originalId, prefixedId);
+  const importSource = {
+    agentId: originalId,
+    externalAgentId: originalId,
+    importedAt: new Date().toISOString(),
+    sourceUrl,
+  };
+
+  clonedAgent.id = prefixedId;
+  clonedAgent.toolIds = toolIds;
+  clonedAgent.toolIdToAgentSpecificToolContext = remappedContext;
+  clonedAgent.categories = uniqueStrings([...toStringArray(clonedAgent.categories), 'Managed']);
+  clonedAgent.tags = uniqueStrings([...toStringArray(clonedAgent.tags), 'managed', 'aglit']);
+  clonedAgent.importSource = importSource;
+  clonedAgent.managedSource = buildManagedSourceMetadata(source, 'agent', originalId, prefixedId);
+
+  return {
+    id: prefixedId,
+    originalId,
+    agent: clonedAgent as unknown as AgentConfig,
+    source,
+  };
+}
+
+export async function listPackageReferences(
+  storageManager: FileStorageManager
+): Promise<PackageReferenceRecord[]> {
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  const records = await Promise.all(
+    keys.map(async key =>
+      storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key)
+    )
+  );
+
+  return records
+    .filter((record): record is PackageReferenceRecord => !!record)
+    .filter(record => record.enabled !== false)
+    .sort(
+      (a, b) =>
+        Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
+        Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+    );
+}
+
+export async function getManagedResourcesSnapshot(
+  storageManager: FileStorageManager,
+  options?: { bustCache?: boolean }
+): Promise<ManagedResourcesSnapshot> {
+  const now = Date.now();
+  const cached = snapshotCache.get(storageManager);
+  if (!options?.bustCache && cached && cached.expiresAt > now) {
+    return cached.snapshot;
+  }
+
+  const references = await listPackageReferences(storageManager);
+
+  const agents: ManagedAgentResource[] = [];
+  const tasks: ManagedTaskResource[] = [];
+  const customTools: ManagedCustomToolResource[] = [];
+  const conflicts: ManagedResourceConflict[] = [];
+
+  const seenAgentIds = new Map<string, string>();
+  const seenTaskIds = new Map<string, string>();
+  const seenCustomToolIds = new Map<string, string>();
+
+  for (const reference of references) {
+    if (reference.sourceType === 'zip_url') {
+      continue;
+    }
+
+    if (!reference.importPrefix || reference.importPrefix.trim().length === 0) {
+      continue;
+    }
+
+    const source = buildManagedSourceDescriptor(reference);
+    const context = await loadPackageContextFromReference(reference);
+    if (!context) {
+      continue;
+    }
+
+    const managedCustomToolOriginalIds = new Set<string>();
+    const referenceCustomTools: ManagedCustomToolResource[] = [];
+    context.manifest.resources.customTools.forEach((rawTool, index) => {
+      const managedTool = toManagedCustomToolRecord(rawTool, source, reference.importPrefix, index);
+      if (!managedTool) {
+        return;
+      }
+      managedCustomToolOriginalIds.add(managedTool.originalId);
+      referenceCustomTools.push(managedTool);
+    });
+
+    context.manifest.resources.agents.forEach((rawAgent, index) => {
+      const managedAgent = toManagedAgentResource(
+        rawAgent,
+        source,
+        reference.importPrefix,
+        managedCustomToolOriginalIds,
+        index
+      );
+      const existing = seenAgentIds.get(managedAgent.id);
+      if (existing) {
+        conflicts.push({
+          resourceType: 'agent',
+          resourceId: managedAgent.id,
+          keptReferenceId: existing,
+          discardedReferenceId: source.referenceId,
+        });
+        return;
+      }
+      seenAgentIds.set(managedAgent.id, source.referenceId);
+      agents.push(managedAgent);
+    });
+
+    context.manifest.resources.tasks.forEach((rawTask, index) => {
+      const managedTask = toManagedTaskResource(
+        rawTask,
+        source,
+        reference.importPrefix,
+        managedCustomToolOriginalIds,
+        index
+      );
+      const existing = seenTaskIds.get(managedTask.id);
+      if (existing) {
+        conflicts.push({
+          resourceType: 'task',
+          resourceId: managedTask.id,
+          keptReferenceId: existing,
+          discardedReferenceId: source.referenceId,
+        });
+        return;
+      }
+      seenTaskIds.set(managedTask.id, source.referenceId);
+      tasks.push(managedTask);
+    });
+
+    referenceCustomTools.forEach(managedTool => {
+      const existing = seenCustomToolIds.get(managedTool.id);
+      if (existing) {
+        conflicts.push({
+          resourceType: 'custom_tool',
+          resourceId: managedTool.id,
+          keptReferenceId: existing,
+          discardedReferenceId: source.referenceId,
+        });
+        return;
+      }
+      seenCustomToolIds.set(managedTool.id, source.referenceId);
+      customTools.push(managedTool);
+    });
+  }
+
+  const snapshot: ManagedResourcesSnapshot = {
+    generatedAt: new Date().toISOString(),
+    references,
+    agents,
+    tasks,
+    customTools,
+    conflicts,
+  };
+
+  snapshotCache.set(storageManager, {
+    snapshot,
+    expiresAt: now + SNAPSHOT_CACHE_TTL_MS,
+  });
+  return snapshot;
+}
+
+export async function isManagedAgentId(
+  storageManager: FileStorageManager,
+  agentId: string
+): Promise<boolean> {
+  if (!agentId) {
+    return false;
+  }
+  const snapshot = await getManagedResourcesSnapshot(storageManager);
+  return snapshot.agents.some(agent => agent.id === agentId);
+}
+
+export async function isManagedTaskId(
+  storageManager: FileStorageManager,
+  taskId: string
+): Promise<boolean> {
+  if (!taskId) {
+    return false;
+  }
+  const snapshot = await getManagedResourcesSnapshot(storageManager);
+  return snapshot.tasks.some(task => task.id === taskId);
+}
+
+export async function isManagedCustomToolId(
+  storageManager: FileStorageManager,
+  toolId: string
+): Promise<boolean> {
+  if (!toolId) {
+    return false;
+  }
+  const snapshot = await getManagedResourcesSnapshot(storageManager);
+  return snapshot.customTools.some(tool => tool.id === toolId);
+}

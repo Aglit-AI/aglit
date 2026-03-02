@@ -14,8 +14,10 @@ import { FileStorageManager } from '../core/file-storage-manager';
 
 export interface DesktopAppSecuritySettings extends DesktopAppSecuritySettingsDefinition {}
 
-export interface DesktopAppProfileSettings
-  extends Omit<DesktopAppProfileSettingsDefinition, 'securitySettings'> {
+export interface DesktopAppProfileSettings extends Omit<
+  DesktopAppProfileSettingsDefinition,
+  'securitySettings'
+> {
   securitySettings: DesktopAppSecuritySettings;
 }
 
@@ -30,6 +32,17 @@ export interface DesktopAppProfile {
   isDefault?: boolean;
   version?: number;
   settings: DesktopAppProfileSettings;
+  /**
+   * Tracks the source if this profile was imported.
+   */
+  importSource?: {
+    /** Original resource ID from the source package/archive */
+    agentId: string;
+    /** ISO timestamp when the profile was imported */
+    importedAt: string;
+    /** Optional source URL/identifier */
+    sourceUrl?: string;
+  };
 }
 
 export interface CreateDesktopAppProfileRequest {
@@ -216,6 +229,83 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
     await this.saveProfile(updatedProfile);
     this.profiles.set(profileId, updatedProfile);
     return updatedProfile;
+  }
+
+  async upsertImportedProfile(
+    definition: {
+      id: string;
+      name?: string;
+      description?: string;
+      version?: number;
+      settings?: DesktopAppProfileSettingsDefinition;
+    },
+    options: {
+      targetId?: string;
+      nameOverride?: string;
+      importSource: NonNullable<DesktopAppProfile['importSource']>;
+    }
+  ): Promise<DesktopAppProfile> {
+    await this.ensureInitialized();
+
+    const targetId = options.targetId ?? definition.id;
+    if (!targetId) {
+      throw new Error('targetId is required to import a desktop app profile');
+    }
+
+    const existing = this.profiles.get(targetId) ?? null;
+    const now = new Date();
+
+    const definitionSettings = (definition.settings ?? {}) as DesktopAppProfileSettings;
+    const allowedAppIds = this.normalizeAllowedAppIds(
+      definitionSettings.securitySettings?.allowedAppIds ??
+        existing?.settings?.securitySettings?.allowedAppIds
+    );
+    if (allowedAppIds.length === 0) {
+      throw new Error('Imported desktop app profile must include allowed app IDs');
+    }
+
+    const existingMetadata = (existing?.settings?.metadata || {}) as Record<string, unknown>;
+    const incomingMetadata = (definitionSettings.metadata || {}) as Record<string, unknown>;
+    const mergedCategories = this.stripReservedCategories(
+      this.normalizeCategories(
+        (incomingMetadata.categories as string[] | undefined) ??
+          (existingMetadata.categories as string[] | undefined)
+      )
+    );
+
+    const profile: DesktopAppProfile = {
+      id: targetId,
+      name:
+        options.nameOverride ??
+        definition.name ??
+        existing?.name ??
+        '[Imported] Desktop App Profile',
+      description: definition.description ?? existing?.description ?? '',
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      lastUsed: existing?.lastUsed,
+      isActive: existing?.isActive ?? false,
+      isDefault: false,
+      version: definition.version ?? existing?.version ?? 1,
+      settings: {
+        ...(existing?.settings || {}),
+        ...definitionSettings,
+        securitySettings: {
+          allowedAppIds,
+        },
+        metadata: {
+          ...existingMetadata,
+          ...incomingMetadata,
+          managed: false,
+          categories: mergedCategories,
+        } as DesktopAppProfileSettingsDefinition['metadata'],
+      },
+      importSource: options.importSource,
+    };
+
+    await this.saveProfile(profile);
+    this.profiles.set(targetId, profile);
+    return profile;
   }
 
   async deleteProfile(profileId: string): Promise<void> {
@@ -445,5 +535,6 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
       lastUsed: profile.lastUsed?.toISOString(),
     };
     await this.storageManager.put(this.databaseKey, profile.id, serialized);
+    this.profiles.set(profile.id, profile);
   }
 }

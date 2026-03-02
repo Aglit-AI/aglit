@@ -1,4 +1,4 @@
-import { useTypedTranslation } from '@/i18n';
+import { type TypedTFunction, useTypedTranslation } from '@/i18n';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -8,6 +8,7 @@ import {
   ROOT_AGENT_AVATAR_ID,
   RemoteSessionSummary,
   RemoteTwoFactorChallenge,
+  type TranslationKey,
 } from '@aglit-ai/types';
 import { Copy, Eye } from 'lucide-react';
 
@@ -37,6 +38,7 @@ import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { AgentsPage } from './pages/agent/AgentsPage';
+import { AglitsPage } from './pages/aglits/AglitsPage';
 import { AppsPage } from './pages/apps/AppsPage';
 import { BrowserPage } from './pages/browser/BrowserPage';
 import { ContainersPage } from './pages/containers/ContainersPage';
@@ -48,6 +50,7 @@ import { SkillsPage } from './pages/skills/SkillsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
 import { useAgentStore } from './stores/agentStore';
+import { useAglitAccessStore } from './stores/aglitAccessStore';
 import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
@@ -114,15 +117,15 @@ const DEPENDENCY_INSTALL_POLL_INTERVAL_MS = 1200;
 const DEPENDENCY_INSTALL_TIMEOUT_MS = 20 * 60 * 1000;
 const TRIAL_UPGRADE_NAG_INTERVAL_MS = 15 * 60 * 1000;
 
-const DEPENDENCY_SPLASH_LABELS: Record<string, string> = {
-  chrome: 'Chrome',
-  podman: 'containers',
-  cloudflared: 'anywhere access',
-  ffmpeg: 'media tools',
-  python: 'python',
-  whisper: 'automatic speech recognition',
-  vision: 'vision',
-  'kokoro-tts': 'voice',
+const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
+  chrome: 'common.startup.dependencies.chrome',
+  podman: 'common.startup.dependencies.containers',
+  cloudflared: 'common.startup.dependencies.anywhereAccess',
+  ffmpeg: 'common.startup.dependencies.mediaTools',
+  python: 'common.startup.dependencies.python',
+  whisper: 'common.startup.dependencies.speechRecognition',
+  vision: 'common.startup.dependencies.vision',
+  'kokoro-tts': 'common.startup.dependencies.voice',
 };
 
 const setSplashStatusText = (message: string): void => {
@@ -141,12 +144,16 @@ const setSplashStatusText = (message: string): void => {
   }
 };
 
-const getDependencyLabel = (dependencyId?: string | null): string => {
+const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFunction): string => {
   if (!dependencyId) {
-    return 'dependencies';
+    return t('common.startup.dependencies.generic');
   }
   const normalized = dependencyId.trim().toLowerCase();
-  return DEPENDENCY_SPLASH_LABELS[normalized] ?? normalized.replace(/[-_]+/g, ' ');
+  const translationKey = DEPENDENCY_SPLASH_LABEL_KEYS[normalized];
+  if (translationKey) {
+    return t(translationKey);
+  }
+  return normalized.replace(/[-_]+/g, ' ');
 };
 
 // Window typings are declared in src/electron.d.ts
@@ -155,6 +162,8 @@ export default function App() {
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
+  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
   const loadTvs = useTvStore(state => state.loadTvs);
@@ -173,6 +182,8 @@ export default function App() {
 
   const resolveViewPath = useCallback((view: View) => {
     switch (view) {
+      case 'aglits':
+        return '/aglits';
       case 'agents':
         return '/agents';
       case 'tasks':
@@ -674,13 +685,16 @@ export default function App() {
       | {
           onDeepLinkNavigate?: (
             callback: (data: {
-              view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+              view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
               sourceUrl?: string;
               searchQuery?: string;
               agentId?: string;
               taskId?: string;
               containerProfileId?: string;
               browserProfileId?: string;
+              referenceId?: string;
+              resourceType?: 'agent' | 'task' | 'custom_tool';
+              resourceId?: string;
             }) => void
           ) => () => void;
         }
@@ -698,6 +712,31 @@ export default function App() {
           requestTaskNavigation(data.taskId.trim());
         }
         setCurrentView('tasks');
+        return;
+      }
+
+      if (view === 'aglits') {
+        usePageStore.getState().requestAglitNavigation({
+          referenceId:
+            typeof data.referenceId === 'string' && data.referenceId.trim().length > 0
+              ? data.referenceId.trim()
+              : undefined,
+          resourceType:
+            data.resourceType === 'agent' ||
+            data.resourceType === 'task' ||
+            data.resourceType === 'custom_tool'
+              ? data.resourceType
+              : undefined,
+          resourceId:
+            typeof data.resourceId === 'string' && data.resourceId.trim().length > 0
+              ? data.resourceId.trim()
+              : undefined,
+          sourceUrl:
+            typeof data.sourceUrl === 'string' && data.sourceUrl.trim().length > 0
+              ? data.sourceUrl
+              : undefined,
+        });
+        setCurrentView('aglits');
         return;
       }
 
@@ -1204,7 +1243,7 @@ export default function App() {
 
     const triggerDependencyInstall = async () => {
       try {
-        setSplashStatusText('Checking dependencies...');
+        setSplashStatusText(t('common.startup.status.checkingDependencies'));
         const response = await typedApi.post(
           '/system/setup/dependencies/install-all',
           undefined as never
@@ -1215,7 +1254,7 @@ export default function App() {
             ? startPayload.installId
             : null;
         if (startPayload.alreadyInstalled || !installId) {
-          setSplashStatusText('Dependencies ready');
+          setSplashStatusText(t('common.startup.status.dependenciesReady'));
           unblockStartup();
           return;
         }
@@ -1225,9 +1264,13 @@ export default function App() {
           ? startPayload.dependencies.find(dep => dep?.id)
           : null;
         if (initialDep?.id) {
-          setSplashStatusText(`Installing ${getDependencyLabel(initialDep.id)}...`);
+          setSplashStatusText(
+            t('common.startup.status.installingDependency', {
+              dependency: getDependencyLabel(initialDep.id, t),
+            })
+          );
         } else {
-          setSplashStatusText('Installing dependencies...');
+          setSplashStatusText(t('common.startup.status.installingDependencies'));
         }
         // Continue in the background so first launch reaches Home quickly.
         unblockStartup();
@@ -1249,13 +1292,17 @@ export default function App() {
             dependencyStates.find(dep => dep.status === 'pending')?.id;
 
           if (activeDependencyId) {
-            setSplashStatusText(`Installing ${getDependencyLabel(activeDependencyId)}...`);
+            setSplashStatusText(
+              t('common.startup.status.installingDependency', {
+                dependency: getDependencyLabel(activeDependencyId, t),
+              })
+            );
           } else {
-            setSplashStatusText('Installing dependencies...');
+            setSplashStatusText(t('common.startup.status.installingDependencies'));
           }
 
           if (statusPayload.status === 'completed') {
-            setSplashStatusText('Dependencies ready');
+            setSplashStatusText(t('common.startup.status.dependenciesReady'));
             break;
           }
 
@@ -1263,17 +1310,19 @@ export default function App() {
             const failedDep = dependencyStates.find(dep => dep.status === 'failed');
             if (failedDep?.id) {
               setSplashStatusText(
-                `Dependency setup incomplete (${getDependencyLabel(failedDep.id)})`
+                t('common.startup.status.setupIncompleteWithDependency', {
+                  dependency: getDependencyLabel(failedDep.id, t),
+                })
               );
             } else {
-              setSplashStatusText('Dependency setup incomplete');
+              setSplashStatusText(t('common.startup.status.setupIncomplete'));
             }
             break;
           }
 
           if (Date.now() > installDeadline) {
             console.warn('⚠️ [App] Dependency install timed out while waiting for completion');
-            setSplashStatusText('Dependency install taking longer than expected...');
+            setSplashStatusText(t('common.startup.status.installTakingLonger'));
             break;
           }
 
@@ -1283,7 +1332,7 @@ export default function App() {
         }
       } catch (error) {
         console.warn('⚠️ [App] Dependency install failed to start:', error);
-        setSplashStatusText('Starting Aglit AI...');
+        setSplashStatusText(t('common.startup.status.startingApp'));
         unblockStartup();
       } finally {
         unblockStartup();
@@ -1780,6 +1829,16 @@ export default function App() {
   const handleToggleSidebarCollapse = useCallback(() => {
     setSidebarCollapsed(prev => !prev);
   }, []);
+  const activeAglitBannerText = useMemo(() => {
+    if (!activeAglitAccess) {
+      return null;
+    }
+    const companyLabel = activeAglitAccess.companyName || activeAglitAccess.companyId;
+    if (companyLabel) {
+      return `${companyLabel} x Aglit AI`;
+    }
+    return `${activeAglitAccess.displayName || activeAglitAccess.slug} x Aglit AI`;
+  }, [activeAglitAccess]);
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -1885,73 +1944,161 @@ export default function App() {
                     className="relative z-10 h-full w-full"
                     style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   >
+                    {activeAglitAccess && activeAglitBannerText ? (
+                      <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b border-cyan-500/30 bg-cyan-500/10 px-5 py-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          {activeAglitAccess.companyLogoUrl ? (
+                            <img
+                              src={activeAglitAccess.companyLogoUrl}
+                              alt={activeAglitBannerText}
+                              className="h-6 w-6 rounded border border-cyan-400/40 bg-slate-950 object-cover"
+                            />
+                          ) : null}
+                          <div className="truncate text-xs font-semibold uppercase tracking-wide text-cyan-100">
+                            {activeAglitBannerText}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={clearActiveAglitAccess}
+                          className="rounded-md border border-cyan-500/40 bg-slate-900/60 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-slate-900"
+                        >
+                          Exit scoped mode
+                        </button>
+                      </div>
+                    ) : null}
                     {currentView === 'home' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <HomePage onNavigateToAgents={handleNavigateToAgents} />
                       </div>
                     )}
+                    {currentView === 'aglits' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
+                        <AglitsPage />
+                      </div>
+                    )}
                     {currentView === 'agents' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <AgentsPage />
                       </div>
                     )}
                     {currentView === 'tasks' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <TasksPage />
                       </div>
                     )}
                     {currentView === 'tools-builtin' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <BuiltInToolsPage />
                       </div>
                     )}
                     {currentView === 'tools-custom' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <CustomToolsPage />
                       </div>
                     )}
                     {currentView === 'tools-mcp' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <McpToolsPage />
                       </div>
                     )}
                     {currentView === 'skills' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <SkillsPage />
                       </div>
                     )}
                     {currentView === 'devices' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <DevicesPage />
                       </div>
                     )}
                     {currentView === 'devices-printers' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <DevicesPrintersPage />
                       </div>
                     )}
                     {currentView === 'devices-smart-home' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <DevicesSmartHomePage />
                       </div>
                     )}
                     {currentView === 'security-sessions' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <SecuritySessionsPage />
                       </div>
                     )}
                     {currentView === 'apps' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <AppsPage />
                       </div>
                     )}
                     {currentView === 'browser' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <BrowserPage />
                       </div>
                     )}
                     {currentView === 'container' && (
-                      <div className="absolute inset-0 animate-page-transition">
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
                         <ContainersPage />
                       </div>
                     )}

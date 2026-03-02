@@ -37,6 +37,7 @@ export {
 export { createRemoteAccessPublicChatRouters } from './routers/remote-access-public-chat-router';
 export { createRemoteAccessUserChatRouters } from './routers/remote-access-user-chat-router';
 export { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
+export { createPackageResourcesRouter } from './routers/package-resources-router';
 export { createPublicApiRouter } from './routers/public-api-router';
 export { createPushNotificationRouter } from './routers/push-notification-router';
 export { createRemoteUserAccessRouter } from './routers/remote-user-access-router';

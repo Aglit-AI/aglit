@@ -161,7 +161,7 @@ export function buildRouterFactories(services: BootstrapResult): RouterFactoryEn
   const buildPerformanceMetricsRouter = () => createPerformanceMetricsRouter();
   const buildSkillsRouter = () => createSkillsRouter();
   const buildPackageResourcesRouter = () =>
-    createPackageResourcesRouter({ prefix: 'system/package-resources' });
+    createPackageResourcesRouter(undefined, { prefix: 'system/package-resources' });
 
   return [
     { path: '/agents', name: 'Agents', aliases: ['/api/agents'], build: buildAgentRouter },

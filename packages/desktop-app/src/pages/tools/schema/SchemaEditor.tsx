@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { AlertCircle, Code, Eye, Plus } from 'lucide-react';
@@ -34,6 +36,7 @@ export function SchemaEditor({
   viewMode: controlledViewMode,
   onViewModeChange,
 }: SchemaEditorProps) {
+  const { t } = useTypedTranslation();
   const [fields, setFields] = useState<Record<string, SchemaField>>({});
   const [_requiredFields, setRequiredFields] = useState<string[]>([]);
   const [internalViewMode, setInternalViewMode] = useState<'visual' | 'json'>('visual');
@@ -173,7 +176,7 @@ export function SchemaEditor({
         setValidationError('');
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
-        setValidationError(`Invalid JSON: ${message}`);
+        setValidationError(t('toolManagement.schema.editor.invalidJson', { message }));
         setJsonInput(value);
       }
     } else {
@@ -182,7 +185,7 @@ export function SchemaEditor({
       setJsonInput('');
       setValidationError('');
     }
-  }, [value, jsonSchemaToFields]);
+  }, [value, jsonSchemaToFields, t]);
 
   // Update JSON when fields change (visual mode)
   const updateJsonFromFields = useCallback(() => {
@@ -223,7 +226,7 @@ export function SchemaEditor({
       onChange(newJsonInput);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setValidationError(`Invalid JSON: ${message}`);
+      setValidationError(t('toolManagement.schema.editor.invalidJson', { message }));
     }
   };
 
@@ -278,7 +281,8 @@ export function SchemaEditor({
     setTimeout(updateJsonFromFields, 0);
   };
 
-  const headerTitle = title ?? (showHeader ? 'Schema' : undefined);
+  const headerTitle =
+    title ?? (showHeader ? t('toolManagement.schema.editor.schemaTitle') : undefined);
 
   return (
     <div className="flex-1 space-y-6">
@@ -304,7 +308,7 @@ export function SchemaEditor({
                 }`}
               >
                 <Eye size={16} />
-                Visual
+                {t('toolManagement.schema.visual')}
               </button>
               <button
                 onClick={() => handleViewModeChange('json')}
@@ -315,7 +319,7 @@ export function SchemaEditor({
                 }`}
               >
                 <Code size={16} />
-                JSON
+                {t('toolManagement.schema.json')}
               </button>
             </div>
           </div>
@@ -356,9 +360,11 @@ export function SchemaEditor({
               </div>
             ) : (
               <div className="text-center py-12 border-2 border-dashed border-slate-700 rounded-lg">
-                <div className="text-slate-400 mb-2">No fields defined</div>
+                <div className="text-slate-400 mb-2">
+                  {t('toolManagement.schema.editor.noFieldsDefined')}
+                </div>
                 <div className="text-sm text-slate-500 mb-4">
-                  Add fields to define the schema structure
+                  {t('toolManagement.schema.editor.noFieldsDescription')}
                 </div>
               </div>
             )}
@@ -370,14 +376,16 @@ export function SchemaEditor({
                 className="flex items-center gap-2 px-4 py-2 text-sky-400 hover:bg-sky-900/20 border-2 border-dashed border-sky-700 rounded-lg transition-colors w-full justify-center"
               >
                 <Plus size={16} />
-                Add Field
+                {t('toolManagement.schema.editor.addField')}
               </button>
             )}
           </div>
         ) : (
           <div className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-300 mb-2">JSON Schema</label>
+              <label className="block text-sm font-medium text-slate-300 mb-2">
+                {t('toolManagement.schema.editor.jsonSchemaLabel')}
+              </label>
               <textarea
                 className="w-full px-3 py-3 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900 font-mono resize-none disabled:opacity-50 disabled:cursor-not-allowed"
                 rows={20}
@@ -389,12 +397,11 @@ export function SchemaEditor({
             </div>
 
             <div className="bg-blue-900/20 border border-blue-800 rounded-lg p-4">
-              <h5 className="text-sm font-medium text-blue-200 mb-2">JSON Schema Format</h5>
+              <h5 className="text-sm font-medium text-blue-200 mb-2">
+                {t('toolManagement.schema.editor.jsonSchemaFormatTitle')}
+              </h5>
               <p className="text-sm text-blue-300">
-                Use standard JSON Schema format. The schema should have{' '}
-                <code className="bg-blue-800 px-1 rounded">type: "object"</code>,
-                <code className="bg-blue-800 px-1 rounded">properties</code>, and optionally{' '}
-                <code className="bg-blue-800 px-1 rounded">required</code> arrays.
+                {t('toolManagement.schema.editor.jsonSchemaFormatDescription')}
               </p>
             </div>
           </div>

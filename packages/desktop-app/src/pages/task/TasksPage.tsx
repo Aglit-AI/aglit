@@ -51,6 +51,7 @@ import { useToast } from '../../hooks/useToast';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { useUnsavedChangesGuard } from '../../hooks/useUnsavedChangesGuard';
 import { useAgentStore } from '../../stores/agentStore';
+import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { usePageStore } from '../../stores/pageStore';
 import { createBuildAction } from '../../utils/buildAction';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '../../utils/rootAgentContext';
@@ -83,12 +84,14 @@ type WorkflowFormState = TaskSequenceGraph;
 
 interface TaskDetailsTabProps {
   item: Task;
+  readOnly?: boolean;
   form: DetailsFormState;
   onChange: (updates: Partial<DetailsFormState>) => void;
 }
 
 interface TaskTriggerTabProps {
   item: Task;
+  readOnly?: boolean;
   form: TriggerFormState;
   onChange: (updates: Partial<TriggerFormState>) => void;
   onToggleDay: (dayIndex: number) => void;
@@ -100,6 +103,7 @@ interface TaskTriggerTabProps {
 
 interface TaskActionTabProps {
   item: Task;
+  readOnly?: boolean;
   workflow: WorkflowFormState;
   onChange: (next: WorkflowFormState) => void;
 }
@@ -139,6 +143,139 @@ function formatStatus(status: TaskStatus): string {
       return 'Draft';
   }
 }
+
+type ManagedTaskSource = {
+  referenceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+};
+
+const stripImportedPrefix = (value: string | undefined): string => {
+  const normalized = (value || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const parseManagedScopeFromUrl = (sourceUrl: string | undefined): Partial<ManagedTaskSource> => {
+  if (!sourceUrl) {
+    return {};
+  }
+  const extract = (params: URLSearchParams) => {
+    const read = (key: string) => {
+      const value = params.get(key)?.trim();
+      return value || undefined;
+    };
+    return {
+      referenceId: read('referenceId'),
+      companyId: read('companyId'),
+      organizationId: read('organizationId'),
+      teamId: read('teamId'),
+      companyName: read('companyName'),
+      organizationName: read('organizationName'),
+      teamName: read('teamName'),
+      companyLogoUrl: read('companyLogoUrl'),
+    };
+  };
+  try {
+    return extract(new URL(sourceUrl).searchParams);
+  } catch {
+    const queryIndex = sourceUrl.indexOf('?');
+    if (queryIndex < 0) {
+      return {};
+    }
+    return extract(new URLSearchParams(sourceUrl.slice(queryIndex + 1)));
+  }
+};
+
+const getManagedTaskSource = (task: Task | null | undefined): ManagedTaskSource | null => {
+  if (!task || typeof task !== 'object') {
+    return null;
+  }
+  const source = (task as any).managedSource;
+  if (!source || typeof source !== 'object') {
+    return null;
+  }
+  const companyId = typeof source.companyId === 'string' ? source.companyId.trim() : '';
+  const organizationId =
+    typeof source.organizationId === 'string' ? source.organizationId.trim() : '';
+  const teamId = typeof source.teamId === 'string' ? source.teamId.trim() : '';
+  const referenceId = typeof source.referenceId === 'string' ? source.referenceId.trim() : '';
+  const companyName = typeof source.companyName === 'string' ? source.companyName.trim() : '';
+  const organizationName =
+    typeof source.organizationName === 'string' ? source.organizationName.trim() : '';
+  const teamName = typeof source.teamName === 'string' ? source.teamName.trim() : '';
+  const companyLogoUrl =
+    typeof source.companyLogoUrl === 'string' ? source.companyLogoUrl.trim() : '';
+  const sourceUrl =
+    typeof (task as any).managedSourceUrl === 'string' ? (task as any).managedSourceUrl : '';
+  const parsedUrlScope = parseManagedScopeFromUrl(sourceUrl);
+  if (
+    !referenceId &&
+    !companyId &&
+    !organizationId &&
+    !teamId &&
+    !companyName &&
+    !organizationName &&
+    !teamName &&
+    !parsedUrlScope.referenceId &&
+    !parsedUrlScope.companyName &&
+    !parsedUrlScope.organizationName &&
+    !parsedUrlScope.teamName
+  ) {
+    return null;
+  }
+  return {
+    ...(referenceId || parsedUrlScope.referenceId
+      ? { referenceId: referenceId || parsedUrlScope.referenceId }
+      : {}),
+    ...(companyId || parsedUrlScope.companyId
+      ? { companyId: companyId || parsedUrlScope.companyId }
+      : {}),
+    ...(organizationId || parsedUrlScope.organizationId
+      ? { organizationId: organizationId || parsedUrlScope.organizationId }
+      : {}),
+    ...(teamId || parsedUrlScope.teamId ? { teamId: teamId || parsedUrlScope.teamId } : {}),
+    ...(companyName || parsedUrlScope.companyName
+      ? { companyName: companyName || parsedUrlScope.companyName }
+      : {}),
+    ...(organizationName || parsedUrlScope.organizationName
+      ? { organizationName: organizationName || parsedUrlScope.organizationName }
+      : {}),
+    ...(teamName || parsedUrlScope.teamName
+      ? { teamName: teamName || parsedUrlScope.teamName }
+      : {}),
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
+  };
+};
+
+const buildManagedTaskBadges = (source: ManagedTaskSource | null | undefined): string[] => {
+  if (!source) {
+    return [];
+  }
+  const badges: string[] = [];
+  if (source.companyName || source.companyId) {
+    badges.push(`Company ${source.companyName || source.companyId}`);
+  }
+  if (source.organizationName || source.organizationId) {
+    badges.push(`Org ${source.organizationName || source.organizationId}`);
+  }
+  if (source.teamName || source.teamId) {
+    badges.push(`Team ${source.teamName || source.teamId}`);
+  }
+  return badges;
+};
+
+const buildManagedTaskLabel = (source: ManagedTaskSource | null | undefined): string | null => {
+  const badges = buildManagedTaskBadges(source);
+  return badges.length > 0 ? `Managed by ${badges.join(', ')}` : null;
+};
 
 function getDefaultTrigger(): TriggerFormState {
   const today = new Date().toISOString().slice(0, 10);
@@ -188,11 +325,16 @@ const upsertTimeTrigger = (
   return next;
 };
 
-const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onChange }) => {
+const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({
+  item: _item,
+  readOnly,
+  form,
+  onChange,
+}) => {
   const { t } = useTypedTranslation();
 
   return (
-    <div className="space-y-6 py-8">
+    <div className={`space-y-6 py-8 ${readOnly ? 'pointer-events-none opacity-70' : ''}`}>
       <DetailSectionCard
         title={t('taskManagement.taskDetails')}
         description={t('taskManagement.provideDetails')}
@@ -306,6 +448,7 @@ const TaskDetailsTab: React.FC<TaskDetailsTabProps> = ({ item: _item, form, onCh
 
 const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
   item: _item,
+  readOnly,
   form,
   onChange,
   onToggleDay,
@@ -474,7 +617,7 @@ const TaskTriggerTab: React.FC<TaskTriggerTabProps> = ({
     webhookUrl ?? 'https://{subdomain}.aglit.ai/remote-access/webhooks/{eventType}';
 
   return (
-    <div className="space-y-6 py-8">
+    <div className={`space-y-6 py-8 ${readOnly ? 'pointer-events-none opacity-70' : ''}`}>
       <DetailSectionCard
         title={t('taskManagement.schedule')}
         description={t('taskManagement.scheduleDescription')}
@@ -836,6 +979,12 @@ type LambdaTaskConfig = {
   env: Record<string, string>;
 };
 
+type LambdaRuntimeErrorMessages = {
+  desktopApiUnavailable: string;
+  entryPathRequired: string;
+  entryModuleExportRequired: string;
+};
+
 type ChatTaskConfig = {
   agentId: string;
   message: string;
@@ -937,6 +1086,12 @@ return {
   navigationResult,
 };`;
 
+const DEFAULT_LAMBDA_RUNTIME_ERROR_MESSAGES: LambdaRuntimeErrorMessages = {
+  desktopApiUnavailable: 'Aglit desktop API bridge is unavailable.',
+  entryPathRequired: 'Entry path is required.',
+  entryModuleExportRequired: 'Entry module must export default/handler/main function.',
+};
+
 const normalizeEnvObject = (value: unknown): Record<string, string> => {
   if (!isRecord(value)) {
     return {};
@@ -973,12 +1128,15 @@ const indentCode = (code: string, spaces: number): string => {
     .join('\n');
 };
 
-const buildLambdaRuntimeCode = (config: LambdaTaskConfig): string => {
+const buildLambdaRuntimeCode = (
+  config: LambdaTaskConfig,
+  errorMessages: LambdaRuntimeErrorMessages = DEFAULT_LAMBDA_RUNTIME_ERROR_MESSAGES
+): string => {
   const envJson = JSON.stringify(config.env, null, 2);
   const aglitHelper = `{
   executeTool: async (toolName, args = {}, meta = {}) => {
     if (!window?.electronAPI?.invoke) {
-      throw new Error('Aglit desktop API bridge is unavailable.');
+      throw new Error(${JSON.stringify(errorMessages.desktopApiUnavailable)});
     }
     const agentId =
       typeof meta.agentId === 'string' && meta.agentId.trim().length > 0
@@ -1061,13 +1219,13 @@ const buildLambdaRuntimeCode = (config: LambdaTaskConfig): string => {
   };
   return (async () => {
     if (!rawEntry) {
-      throw new Error('Entry path is required.');
+      throw new Error(${JSON.stringify(errorMessages.entryPathRequired)});
     }
     const moduleUrl = toFileSpecifier(rawEntry);
     const loaded = await import(moduleUrl);
     const handler = loaded?.default ?? loaded?.handler ?? loaded?.main;
     if (typeof handler !== 'function') {
-      throw new Error('Entry module must export default/handler/main function.');
+      throw new Error(${JSON.stringify(errorMessages.entryModuleExportRequired)});
     }
     return await handler({ env, workflow, aglit });
   })();
@@ -1185,7 +1343,8 @@ const buildChatToolNode = (
 
 const buildLambdaToolNode = (
   config: LambdaTaskConfig,
-  currentNode?: ToolActionNode | null
+  currentNode?: ToolActionNode | null,
+  errorMessages: LambdaRuntimeErrorMessages = DEFAULT_LAMBDA_RUNTIME_ERROR_MESSAGES
 ): ToolActionNode => {
   const metadata = isRecord(currentNode?.config?.metadata) ? currentNode?.config?.metadata : {};
   return {
@@ -1197,7 +1356,7 @@ const buildLambdaToolNode = (
       toolId: LAMBDA_RUNTIME_TOOL_ID,
       arguments: {
         action: 'execute_app_js',
-        code: buildLambdaRuntimeCode(config),
+        code: buildLambdaRuntimeCode(config, errorMessages),
         timeout: 30000,
       },
       metadata: {
@@ -1210,7 +1369,8 @@ const buildLambdaToolNode = (
 
 const buildTaskEntryPointNode = (
   config: TaskEntryPointConfig,
-  currentNode?: ToolActionNode | null
+  currentNode?: ToolActionNode | null,
+  errorMessages: LambdaRuntimeErrorMessages = DEFAULT_LAMBDA_RUNTIME_ERROR_MESSAGES
 ): ToolActionNode => {
   if (config.mode === 'createChat') {
     return buildChatToolNode(config.chat, currentNode);
@@ -1223,12 +1383,21 @@ const buildTaskEntryPointNode = (
       entryPath: config.lambda.entryPath,
       env: config.lambda.env,
     },
-    currentNode
+    currentNode,
+    errorMessages
   );
 };
 
-const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => {
+const TaskActionTab: React.FC<TaskActionTabProps> = ({ readOnly, workflow, onChange }) => {
   const { t } = useTypedTranslation();
+  const runtimeErrorMessages = useMemo<LambdaRuntimeErrorMessages>(
+    () => ({
+      desktopApiUnavailable: t('taskManagement.action.runtimeErrors.desktopApiUnavailable'),
+      entryPathRequired: t('taskManagement.action.runtimeErrors.entryPathRequired'),
+      entryModuleExportRequired: t('taskManagement.action.runtimeErrors.entryModuleExportRequired'),
+    }),
+    [t]
+  );
   const toolNode = useMemo(() => workflow.tool as ToolActionNode | undefined, [workflow.tool]);
   const agents = useAgentStore(state => state.agents);
   const visibleAgents = useMemo(
@@ -1269,9 +1438,9 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
       return;
     }
     onChange({
-      tool: buildTaskEntryPointNode(parseTaskEntryPointConfig(null), null),
+      tool: buildTaskEntryPointNode(parseTaskEntryPointConfig(null), null, runtimeErrorMessages),
     });
-  }, [onChange, toolNode]);
+  }, [onChange, runtimeErrorMessages, toolNode]);
 
   useEffect(() => {
     setEnvEntries(envObjectToEntries(lambdaConfig.env));
@@ -1279,9 +1448,11 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
 
   const applyEntryPointConfig = useCallback(
     (nextConfig: TaskEntryPointConfig) => {
-      onChange({ tool: buildTaskEntryPointNode(nextConfig, toolNode ?? null) });
+      onChange({
+        tool: buildTaskEntryPointNode(nextConfig, toolNode ?? null, runtimeErrorMessages),
+      });
     },
-    [onChange, toolNode]
+    [onChange, runtimeErrorMessages, toolNode]
   );
 
   const updateMode = (nextMode: TaskEntryPointMode) => {
@@ -1357,7 +1528,7 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ workflow, onChange }) => 
   };
 
   return (
-    <div className="space-y-6 py-8">
+    <div className={`space-y-6 py-8 ${readOnly ? 'pointer-events-none opacity-70' : ''}`}>
       <DetailSectionCard
         title={t('taskManagement.action.title')}
         description={t('taskManagement.action.description')}
@@ -1842,15 +2013,26 @@ function serializeWorkflow(form: WorkflowFormState): string {
 
 export function TasksPage() {
   const { t } = useTypedTranslation();
-  const { data: tasks = [], isLoading, error } = useTasks();
+  const { data: allTasks = [], isLoading, error } = useTasks();
   const createTaskMutation = useCreateTask();
   const cancelTaskMutation = useCancelTask();
   const runTaskMutation = useRunTask();
   const updateTaskMutation = useUpdateTask();
   const deleteTaskMutation = useDeleteTask();
   const toast = useToast();
+  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const pendingTaskNavigation = usePageStore(state => state.pendingTaskNavigation);
   const consumeTaskNavigation = usePageStore(state => state.consumeTaskNavigation);
+
+  const tasks = useMemo(() => {
+    if (!activeAglitAccess?.referenceId) {
+      return allTasks;
+    }
+    return allTasks.filter(task => {
+      const source = getManagedTaskSource(task);
+      return source?.referenceId === activeAglitAccess.referenceId;
+    });
+  }, [activeAglitAccess?.referenceId, allTasks]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1895,6 +2077,8 @@ export function TasksPage() {
     () => tasks.find(task => task.id === selectedTaskId) || null,
     [tasks, selectedTaskId]
   );
+  const currentTaskManagedSource = useMemo(() => getManagedTaskSource(currentTask), [currentTask]);
+  const isManagedTaskSelected = Boolean(currentTaskManagedSource);
 
   const taskBuilderSessionContext = useMemo(() => {
     if (!currentTask) {
@@ -1970,9 +2154,9 @@ export function TasksPage() {
     );
     const opened = openTaskBuilderOverlay(contextPayload);
     if (!opened) {
-      toast.error('Failed to open task builder session.');
+      toast.error(t('taskManagement.messages.taskBuilderSessionFailed'));
     }
-  }, [openTaskBuilderOverlay, taskBuilderSessionContext, toast]);
+  }, [openTaskBuilderOverlay, taskBuilderSessionContext, t, toast]);
 
   useEffect(() => {
     if (!currentTask) {
@@ -2051,10 +2235,12 @@ export function TasksPage() {
       const categories = Array.from(
         new Set((task.categories ?? []).map(category => category.trim()).filter(Boolean))
       );
+      const managedSource = getManagedTaskSource(task);
+      const managedBadges = buildManagedTaskBadges(managedSource);
 
       return {
         id: task.id,
-        name: task.name || t('taskManagement.untitledTask'),
+        name: stripImportedPrefix(task.name) || t('taskManagement.untitledTask'),
         description: task.description || t('taskManagement.noDescription'),
         createdAt: task.createdAt,
         lastUsed: task.lastRunAt,
@@ -2062,10 +2248,17 @@ export function TasksPage() {
         status: task.status,
         nextRunAt: task.nextRunAt,
         categories,
-        tags: categories.map(category => ({
-          id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
-          name: category,
-        })),
+        tags: [
+          ...managedBadges.map((badge, index) => ({
+            id: `managed-${task.id}-${index}`,
+            name: badge,
+            color: 'bg-cyan-900/30 text-cyan-200',
+          })),
+          ...categories.map(category => ({
+            id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
+            name: category,
+          })),
+        ],
       };
     });
   }, [tasks, t]);
@@ -2080,7 +2273,10 @@ export function TasksPage() {
       return (
         item.name.toLowerCase().includes(query) ||
         (item.description ? item.description.toLowerCase().includes(query) : false) ||
-        item.categories.some(category => category.toLowerCase().includes(query))
+        item.categories.some(category => category.toLowerCase().includes(query)) ||
+        (Array.isArray(item.tags)
+          ? item.tags.some(tag => tag.name.toLowerCase().includes(query))
+          : false)
       );
     });
   }, [taskItems, activeFilter, searchQuery]);
@@ -2105,45 +2301,66 @@ export function TasksPage() {
     [filterCounts, t]
   );
 
-  const updateDetailsForm = useCallback((updates: Partial<DetailsFormState>) => {
-    setDetailsForm(prev => {
-      const next = { ...prev, ...updates };
-      if (updates.openWindowedChat !== undefined || updates.autoApproveTools !== undefined) {
-        setWorkflowForm(current =>
-          applyTaskExecutionConfigToWorkflow(current, {
-            openWindowedChat: next.openWindowedChat,
-            autoApproveTools: next.autoApproveTools,
-          })
-        );
+  const updateDetailsForm = useCallback(
+    (updates: Partial<DetailsFormState>) => {
+      if (isManagedTaskSelected) {
+        return;
       }
-      return next;
-    });
-  }, []);
+      setDetailsForm(prev => {
+        const next = { ...prev, ...updates };
+        if (updates.openWindowedChat !== undefined || updates.autoApproveTools !== undefined) {
+          setWorkflowForm(current =>
+            applyTaskExecutionConfigToWorkflow(current, {
+              openWindowedChat: next.openWindowedChat,
+              autoApproveTools: next.autoApproveTools,
+            })
+          );
+        }
+        return next;
+      });
+    },
+    [isManagedTaskSelected]
+  );
 
-  const updateTriggerForm = useCallback((updates: Partial<TriggerFormState>) => {
-    setTriggerForm(prev => ({
-      ...prev,
-      ...updates,
-      daysOfWeek: updates.daysOfWeek ? normalizeDays(updates.daysOfWeek) : prev.daysOfWeek,
-    }));
-  }, []);
-
-  const toggleDayOfWeek = useCallback((dayIndex: number) => {
-    setTriggerForm(prev => {
-      const days = new Set(prev.daysOfWeek || []);
-      if (days.has(dayIndex)) {
-        days.delete(dayIndex);
-      } else {
-        days.add(dayIndex);
+  const updateTriggerForm = useCallback(
+    (updates: Partial<TriggerFormState>) => {
+      if (isManagedTaskSelected) {
+        return;
       }
-      return {
+      setTriggerForm(prev => ({
         ...prev,
-        daysOfWeek: Array.from(days).sort((a, b) => a - b),
-      };
-    });
-  }, []);
+        ...updates,
+        daysOfWeek: updates.daysOfWeek ? normalizeDays(updates.daysOfWeek) : prev.daysOfWeek,
+      }));
+    },
+    [isManagedTaskSelected]
+  );
+
+  const toggleDayOfWeek = useCallback(
+    (dayIndex: number) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
+      setTriggerForm(prev => {
+        const days = new Set(prev.daysOfWeek || []);
+        if (days.has(dayIndex)) {
+          days.delete(dayIndex);
+        } else {
+          days.add(dayIndex);
+        }
+        return {
+          ...prev,
+          daysOfWeek: Array.from(days).sort((a, b) => a - b),
+        };
+      });
+    },
+    [isManagedTaskSelected]
+  );
 
   const handleAddWebhookTrigger = useCallback(() => {
+    if (isManagedTaskSelected) {
+      return;
+    }
     setWebhookTriggers(prev => [
       ...prev,
       {
@@ -2151,20 +2368,29 @@ export function TasksPage() {
         eventType: '',
       },
     ]);
-  }, []);
+  }, [isManagedTaskSelected]);
 
   const handleUpdateWebhookTrigger = useCallback(
     (index: number, updates: Partial<WebhookTrigger>) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
       setWebhookTriggers(prev =>
         prev.map((trigger, idx) => (idx === index ? { ...trigger, ...updates } : trigger))
       );
     },
-    []
+    [isManagedTaskSelected]
   );
 
-  const handleRemoveWebhookTrigger = useCallback((index: number) => {
-    setWebhookTriggers(prev => prev.filter((_, idx) => idx !== index));
-  }, []);
+  const handleRemoveWebhookTrigger = useCallback(
+    (index: number) => {
+      if (isManagedTaskSelected) {
+        return;
+      }
+      setWebhookTriggers(prev => prev.filter((_, idx) => idx !== index));
+    },
+    [isManagedTaskSelected]
+  );
 
   const hasDetailsChanges = useMemo(() => {
     if (!currentTask) return false;
@@ -2418,7 +2644,7 @@ export function TasksPage() {
       return;
     }
     if (hasFormChanges) {
-      toast.error('Save changes before launching this task.');
+      toast.error(t('taskManagement.messages.saveBeforeRun'));
       return;
     }
 
@@ -2427,14 +2653,14 @@ export function TasksPage() {
         taskId: currentTask.id,
         triggerSource: 'manual',
       });
-      toast.success('Task run started.');
+      toast.success(t('taskManagement.messages.taskRunStarted'));
       setSelectedRunId(result.runId);
       await refetchRuns();
     } catch (err) {
-      toast.error('Failed to run task.');
+      toast.error(t('taskManagement.messages.taskRunFailed'));
       console.error('Failed to run task:', err);
     }
-  }, [currentTask, hasFormChanges, refetchRuns, runTaskMutation, toast]);
+  }, [currentTask, hasFormChanges, refetchRuns, runTaskMutation, t, toast]);
 
   const tabs: TabConfig[] = useMemo(
     () => [
@@ -2519,8 +2745,9 @@ export function TasksPage() {
   );
 
   const currentTaskDescription = currentTask?.description?.trim();
+  const currentTaskManagedLabel = buildManagedTaskLabel(getManagedTaskSource(currentTask));
   const detailSubtitle = currentTask
-    ? currentTaskDescription || formatStatus(currentTask.status)
+    ? currentTaskManagedLabel || currentTaskDescription || formatStatus(currentTask.status)
     : t('taskManagement.noTasks');
   const detailSubtitleClassName = currentTaskDescription
     ? 'text-slate-400 line-clamp-2'
@@ -2609,7 +2836,7 @@ export function TasksPage() {
           item={currentTask}
           tabs={tabs}
           actions={detailActions}
-          title={currentTask?.name || t('taskManagement.selectTask')}
+          title={stripImportedPrefix(currentTask?.name) || t('taskManagement.selectTask')}
           subtitle={detailSubtitle}
           subtitleClassName={detailSubtitleClassName}
           quickActions={

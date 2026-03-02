@@ -14,6 +14,10 @@ import {
   FirstPartyToolId,
 } from '@aglit-ai/types';
 import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  getManagedResourcesSnapshot,
+  isManagedTaskId,
+} from '../package/managed-aglit-pointer-service';
 
 // Type-safe tool IDs to catch renames at compile time
 const TOOL_IDS = {
@@ -117,11 +121,27 @@ export class TaskService {
       }
     }
 
-    return this.sortTasks(tasks);
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const byId = new Map<string, Task>();
+    tasks.forEach(task => byId.set(task.id, task));
+    snapshot.tasks.forEach(entry => {
+      if (!byId.has(entry.task.id)) {
+        byId.set(entry.task.id, entry.task);
+      }
+    });
+
+    return this.sortTasks(Array.from(byId.values()));
   }
 
   async getTask(taskId: string): Promise<Task | null> {
-    return await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
+    if (local) {
+      return local;
+    }
+
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managed = snapshot.tasks.find(entry => entry.id === taskId);
+    return managed?.task ?? null;
   }
 
   private createDefaultTrigger(): CreateTaskRequest['trigger'] {
@@ -188,6 +208,12 @@ export class TaskService {
   }
 
   async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
+    if (await isManagedTaskId(this.storageManager, taskId)) {
+      throw new Error(
+        `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
+      );
+    }
+
     const existing = await this.getTask(taskId);
 
     if (!existing) {
@@ -221,6 +247,12 @@ export class TaskService {
   }
 
   async deleteTask(taskId: string): Promise<void> {
+    if (await isManagedTaskId(this.storageManager, taskId)) {
+      throw new Error(
+        `Task "${taskId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
+      );
+    }
+
     await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(taskId));
 
     const runsDb = this.getRunsDatabase(taskId);
@@ -277,13 +309,16 @@ export class TaskService {
     const runsDb = this.getRunsDatabase(taskId);
     await this.storageManager.put(runsDb, this.getRunKey(runId), run);
 
-    const updatedTask: Task = {
-      ...task,
-      lastRunAt: run.finishedAt ?? run.startedAt,
-      updatedAt: now,
-    };
+    const managedTask = await isManagedTaskId(this.storageManager, taskId);
+    if (!managedTask) {
+      const updatedTask: Task = {
+        ...task,
+        lastRunAt: run.finishedAt ?? run.startedAt,
+        updatedAt: now,
+      };
 
-    await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
+      await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
+    }
 
     return run;
   }

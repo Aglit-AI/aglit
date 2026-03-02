@@ -299,7 +299,15 @@ const deriveContainerCategories = (profile: ContainerProfile): string[] => {
   }
 
   const tagCategories = Array.isArray(profile.tags)
-    ? profile.tags.map(tag => tag.name).filter(Boolean)
+    ? profile.tags
+        .map(tag => tag.name)
+        .filter(
+          (label): label is string =>
+            Boolean(label) &&
+            !label.startsWith('Company ') &&
+            !label.startsWith('Org ') &&
+            !label.startsWith('Team ')
+        )
     : [];
 
   return tagCategories;
@@ -317,6 +325,60 @@ const createContainerTag = (label: string, index: number) => {
     id: slug ? `tag-${slug}` : `tag-${index}`,
     name: trimmed,
   };
+};
+
+const stripImportedPrefix = (value: string | undefined): string => {
+  const normalized = (value || '').trim();
+  if (!normalized) {
+    return '';
+  }
+  return normalized.replace(/^\[imported\]\s*/i, '').trim();
+};
+
+const resolveManagedContainerBadges = (profile: ContainerProfile): string[] => {
+  const metadata =
+    profile.settings?.metadata && typeof profile.settings.metadata === 'object'
+      ? (profile.settings.metadata as Record<string, unknown>)
+      : null;
+  const managedSource =
+    metadata?.managedSource && typeof metadata.managedSource === 'object'
+      ? (metadata.managedSource as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    (typeof (profile as any)?.importSource?.sourceUrl === 'string'
+      ? (profile as any).importSource.sourceUrl
+      : '') || (typeof metadata?.sourceUrl === 'string' ? metadata.sourceUrl : '');
+
+  const read = (key: string): string | undefined => {
+    const direct = managedSource?.[key];
+    if (typeof direct === 'string' && direct.trim().length > 0) {
+      return direct.trim();
+    }
+    if (!sourceUrl) {
+      return undefined;
+    }
+    try {
+      const value = new URL(sourceUrl).searchParams.get(key)?.trim();
+      return value || undefined;
+    } catch {
+      const queryIndex = sourceUrl.indexOf('?');
+      if (queryIndex < 0) {
+        return undefined;
+      }
+      const value = new URLSearchParams(sourceUrl.slice(queryIndex + 1)).get(key)?.trim();
+      return value || undefined;
+    }
+  };
+
+  const company = read('companyName') || read('companyId');
+  const org = read('organizationName') || read('organizationId');
+  const team = read('teamName') || read('teamId');
+
+  const badges: string[] = [];
+  if (company) badges.push(`Company ${company}`);
+  if (org) badges.push(`Org ${org}`);
+  if (team) badges.push(`Team ${team}`);
+  return badges;
 };
 
 const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile => {
@@ -340,11 +402,20 @@ const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile 
           })
           .filter((tag): tag is { id: string; name: string; color?: string } => Boolean(tag))
       : categories.map((category, index) => createContainerTag(category, index));
+  const managedTags = resolveManagedContainerBadges(profile).map((badge, index) =>
+    createContainerTag(badge, index)
+  );
 
   return {
     ...profile,
+    name: stripImportedPrefix(profile.name) || profile.name,
     categories,
-    tags: normalizedTags,
+    tags: [
+      ...managedTags,
+      ...normalizedTags.filter(
+        tag => !managedTags.some(managedTag => managedTag.name === tag.name)
+      ),
+    ],
   };
 };
 
@@ -450,7 +521,7 @@ export function ContainersPage() {
   );
   const terminalProfileOperationIds = useMemo(
     () => ['createTerminalProfile', 'getTerminalProfile', 'updateTerminalProfile'],
-    []
+    [t]
   );
 
   const creationSteps = useMemo<Step[]>(
@@ -917,7 +988,7 @@ export function ContainersPage() {
   }, [setLoading, setProfiles, setSelectedProfileId]);
 
   const handleQuickCreateProfile = useCallback(async () => {
-    const baseName = 'New Terminal Profile';
+    const baseName = t('profiles.container.newProfile');
     const existingNames = new Set(profiles.map(profile => profile.name));
     let candidateName = baseName;
     let suffix = 2;
@@ -937,7 +1008,7 @@ export function ContainersPage() {
       if (shouldRequireTouchId()) {
         const auth = await requireTouchId('Create terminal profile');
         if (!auth.success) {
-          throw new Error('Touch ID is required to create profiles.');
+          throw new Error(t('common.error.touchIdRequired'));
         }
       }
       const result = await p1_profileTools.profile(
@@ -976,7 +1047,7 @@ export function ContainersPage() {
     if (shouldRequireTouchId()) {
       const auth = await requireTouchId('Create terminal profile');
       if (!auth.success) {
-        toast.error('Touch ID is required to create profiles.');
+        toast.error(t('common.error.touchIdRequired'));
         return;
       }
     }
@@ -1388,7 +1459,7 @@ export function ContainersPage() {
         if (shouldRequireTouchId()) {
           const auth = await requireTouchId('Save terminal profile security');
           if (!auth.success) {
-            throw new Error('Touch ID is required to save terminal security settings.');
+            throw new Error(t('common.error.touchIdRequired'));
           }
         }
         const result = await p1_profileTools.profile(
@@ -1439,7 +1510,7 @@ export function ContainersPage() {
         if (shouldRequireTouchId()) {
           const auth = await requireTouchId('Save terminal profile');
           if (!auth.success) {
-            throw new Error('Touch ID is required to save profiles.');
+            throw new Error(t('common.error.touchIdRequired'));
           }
         }
         const result = await p1_profileTools.profile(
@@ -1472,7 +1543,7 @@ export function ContainersPage() {
         throw error;
       }
     },
-    [profiles, setProfiles]
+    [profiles, setProfiles, t]
   );
 
   // Get selected profile
@@ -1987,7 +2058,7 @@ export function ContainersPage() {
             item={selectedProfile}
             tabs={tabs}
             actions={actions}
-            title={selectedProfile?.name || t('profiles.containers.details')}
+            title={stripImportedPrefix(selectedProfile?.name) || t('profiles.containers.details')}
             subtitle={
               selectedProfile
                 ? selectedProfile.description || t('profiles.containers.documentUsage')

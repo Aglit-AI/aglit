@@ -61,11 +61,11 @@ export function ToolMetricsDialog({ isOpen, onClose }: ToolMetricsDialogProps) {
       setMetrics(data?.metrics ?? []);
     } catch (loadError) {
       console.error('Failed to load tool metrics:', loadError);
-      setError('Unable to load tool metrics right now.');
+      setError(t('toolManagement.metrics.loadFailed'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (!isOpen) {

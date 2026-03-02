@@ -52,15 +52,12 @@ const CAPABILITY_LABEL_KEYS = {
   supports_on_off: 'devicesPage.connectedSmartHome.capabilityLabels.onOff',
 } as const;
 
-const CAPABILITY_FALLBACK_LABELS: Record<string, string> = {
-  color_modes: 'Color modes',
-  effect_list: 'Effects',
-  min_mireds: 'Min mireds',
-  max_mireds: 'Max mireds',
-  brightness: 'Brightness',
-  temperature: 'Color temp',
-  supports_on_off: 'On/Off',
-};
+const humanizeCapabilityKey = (value: string): string =>
+  value
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/\b\w/g, char => char.toUpperCase());
 
 const formatLastUpdated = (value: Date | null, fallbackValue: string): string => {
   if (!value) {
@@ -288,7 +285,7 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
                     ))}
                     {overflowCount > 0 && (
                       <span className="rounded-full border border-slate-700/60 px-2 py-0.5 text-slate-400">
-                        +{overflowCount} more
+                        {t('devicesPage.connectedSmartHome.moreCount', { count: overflowCount })}
                       </span>
                     )}
                   </div>
@@ -303,16 +300,14 @@ export function ConnectedSmartHomeCard({ refreshKey = 0 }: { refreshKey?: number
                               deviceName: device.name,
                               label:
                                 capabilityLabels[key as keyof typeof capabilityLabels] ??
-                                CAPABILITY_FALLBACK_LABELS[key] ??
-                                key,
+                                humanizeCapabilityKey(key),
                               entries,
                             })
                           }
                           className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors border-slate-700/60 bg-slate-900/60 text-slate-300 hover:border-slate-600 hover:bg-slate-800/60"
                         >
                           {(capabilityLabels[key as keyof typeof capabilityLabels] ??
-                            CAPABILITY_FALLBACK_LABELS[key] ??
-                            key) + ` (${entries.length})`}
+                            humanizeCapabilityKey(key)) + ` (${entries.length})`}
                         </button>
                       ))}
                       {capabilityMap.size > MAX_CAPABILITIES && (

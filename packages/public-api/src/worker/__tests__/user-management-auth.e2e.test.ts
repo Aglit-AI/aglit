@@ -1265,4 +1265,107 @@ describe('User management auth routes', () => {
     expect(await env.AGENT_STORE.get('agent-info:user-123:agent-a')).toBeNull();
     expect(await env.AGENT_STORE.get('agent-index:agent-a')).toBeNull();
   });
+
+  it('rejects aglit reference uploads for non-@aglit.ai emails', async () => {
+    authState.bearerUser = {
+      id: 'google-300',
+      email: 'outside@example.com',
+      given_name: 'Outside',
+      family_name: 'User',
+    };
+
+    const response = await app.request(
+      '/me/aglits/references',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          sourceType: 'package',
+          source: 'package:@aglit-ai/aglit-aglit',
+          slug: 'aglit-aglit',
+          displayName: 'Aglit Aglit',
+        }),
+      },
+      createEnv()
+    );
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as { error?: string; success?: boolean };
+    expect(payload.success).toBe(false);
+    expect(payload.error).toContain('@aglit.ai');
+  });
+
+  it('allows aglit reference uploads for @aglit.ai emails', async () => {
+    authState.bearerUser = {
+      id: 'google-301',
+      email: 'builder@aglit.ai',
+      given_name: 'Builder',
+      family_name: 'Aglit',
+    };
+
+    const env = createEnv();
+    const createResponse = await app.request(
+      '/me/aglits/references',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          sourceType: 'package',
+          source: 'package:@aglit-ai/aglit-aglit',
+          slug: 'aglit-aglit',
+          displayName: 'Aglit Aglit',
+          idPrefix: 'importcf676e1914_',
+          version: '1.0.0',
+        }),
+      },
+      env
+    );
+
+    expect(createResponse.status).toBe(201);
+    const createPayload = (await createResponse.json()) as {
+      success?: boolean;
+      reference?: {
+        id?: string;
+        scopeType?: string;
+        scopeId?: string;
+        source?: string;
+        slug?: string;
+      };
+    };
+    expect(createPayload.success).toBe(true);
+    expect(createPayload.reference?.scopeType).toBe('company');
+    expect(createPayload.reference?.scopeId).toBe('aglit.ai');
+    expect(createPayload.reference?.slug).toBe('aglit-aglit');
+    expect(createPayload.reference?.source).toBe('package:@aglit-ai/aglit-aglit');
+    expect(createPayload.reference?.id).toBeTruthy();
+
+    const listResponse = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(listResponse.status).toBe(200);
+    const listPayload = (await listResponse.json()) as {
+      success?: boolean;
+      references?: Array<{ id: string; slug?: string; scopeType?: string; scopeId?: string }>;
+    };
+    expect(listPayload.success).toBe(true);
+    expect(listPayload.references?.some(reference => reference.slug === 'aglit-aglit')).toBe(true);
+  });
 });

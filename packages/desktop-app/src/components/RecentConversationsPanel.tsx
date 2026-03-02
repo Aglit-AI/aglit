@@ -811,10 +811,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const hours = Math.floor(diff / (1000 * 60 * 60));
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
 
-    if (minutes < 1) return 'Just now';
-    if (minutes < 60) return `${minutes}m ago`;
-    if (hours < 24) return `${hours}h ago`;
-    if (days < 7) return `${days}d ago`;
+    if (minutes < 1) return t('common.time.justNow');
+    if (minutes < 60) return t('common.time.minutesAgo', { count: minutes });
+    if (hours < 24) return t('common.time.hoursAgo', { count: hours });
+    if (days < 7) return t('common.time.daysAgo', { count: days });
     return date.toLocaleDateString();
   };
 
@@ -849,7 +849,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   };
 
   const formatToolExecutionCount = (count: number): string => {
-    return `${count} tool${count === 1 ? '' : 's'}`;
+    return t('common.sessionHistory.toolCount', { count });
   };
 
   const displaySummaries = React.useMemo(() => {
@@ -881,7 +881,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       }
       const normalizedSummary: P1ChatConversationSummary = {
         ...summary,
-        title: sanitizeTitle(summary.title, 'Session'),
+        title: sanitizeTitle(summary.title, t('common.sessionHistory.session')),
       };
       // Backend now provides status in conversation summaries - use it as a fallback
       // when SSE stream hasn't delivered the session yet (timing issue)
@@ -920,8 +920,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
         const syntheticSummary: P1ChatConversationSummary = existing?.summary ?? {
           id: sessionId,
           agentId: activeEntry.agentId || 'unknown-agent',
-          agentName: activeEntry.agentName || activeEntry.agentId || 'Active session',
-          title: sanitizeTitle(activeEntry.title, 'Active session'),
+          agentName:
+            activeEntry.agentName || activeEntry.agentId || t('common.sidebar.activeSession'),
+          title: sanitizeTitle(activeEntry.title, t('common.sidebar.activeSession')),
           lastActivity: coerceToISOString(lastActivity),
           messageCount: 0,
           toolExecutionCount: 0,
@@ -1333,12 +1334,12 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const handleSearchResultClick = React.useCallback(
     (result: ConversationSearchResult) => {
       // Convert search result to P1ChatConversationSummary format
-      const sanitizedTitle = sanitizeTitle(result.title, 'Session');
+      const translatedTitle = sanitizeTitle(result.title, t('common.sessionHistory.session'));
       const summary: P1ChatConversationSummary = {
         id: result.sessionId,
         agentId: result.agentId,
         agentName: result.agentId, // Will be resolved by the click handler
-        title: sanitizedTitle,
+        title: translatedTitle,
         lastActivity:
           typeof result.lastActivity === 'string'
             ? result.lastActivity
@@ -1462,7 +1463,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {showSearchResults && searchResults.length > 0 && (
         <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
           <div className="text-[10px] text-slate-500 px-2 pb-1">
-            {searchResults.length} result{searchResults.length !== 1 ? 's' : ''} for "{searchQuery}"
+            {t('common.sessionHistory.searchResultsFor', {
+              count: searchResults.length,
+              query: searchQuery,
+            })}
           </div>
           <div className="space-y-1">
             {searchResults.map(result => (
@@ -1475,7 +1479,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   <div className="flex items-start gap-2">
                     <Search size={12} className="mt-0.5 flex-shrink-0 text-slate-400" />
                     <div className="min-w-0 flex-1 truncate text-xs font-medium text-slate-200">
-                      {sanitizeTitle(result.title, 'Session')}
+                      {sanitizeTitle(result.title, t('common.sessionHistory.session'))}
                     </div>
                   </div>
                   <div className="text-[10px] text-slate-400/80 line-clamp-2 pl-5">
@@ -1557,7 +1561,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const displayTitle = sanitizeTitle(
                   summary.title,
-                  isActive ? 'Active session' : 'Session'
+                  isActive
+                    ? t('common.sessionHistory.activeSession')
+                    : t('common.sessionHistory.session')
                 );
                 const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
                 const sessionConversation = conversations[summary.id];
@@ -1572,7 +1578,10 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                 );
                 const userPreviewText = previewParts.firstMessage ?? previewParts.fallbackText;
                 const assistantPreviewText = previewParts.latestMessage;
-                const agentMetaLabel = sanitizeTitle(summary.agentName, 'Assistant');
+                const agentMetaLabel = sanitizeTitle(
+                  summary.agentName,
+                  t('common.sessionHistory.assistant')
+                );
                 const toolExecutionCount = resolveToolExecutionCount(summary, sessionConversation);
                 const toolExecutionCountLabel = formatToolExecutionCount(toolExecutionCount);
 
@@ -1678,7 +1687,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           {previewFrameSrc ? (
                             <SecureImage
                               src={previewFrameSrc}
-                              alt={`${displayTitle} preview`}
+                              alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
                               className="h-full w-full object-cover object-center"
                               loading="lazy"
                               decoding="async"
@@ -1961,7 +1970,10 @@ function ApprovalDialog({
             {totalPages > 1 && (
               <div className="flex items-center justify-between text-[11px] text-slate-300">
                 <span>
-                  Page {currentPage + 1} of {totalPages}
+                  {t('common.sessionHistory.pageOf', {
+                    page: currentPage + 1,
+                    total: totalPages,
+                  })}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -1970,7 +1982,7 @@ function ApprovalDialog({
                     onClick={() => setPage(Math.max(0, currentPage - 1))}
                     disabled={currentPage === 0 || isProcessing}
                   >
-                    Previous
+                    {t('common.action.previous')}
                   </button>
                   <button
                     type="button"
@@ -1978,7 +1990,7 @@ function ApprovalDialog({
                     onClick={() => setPage(Math.min(totalPages - 1, currentPage + 1))}
                     disabled={currentPage >= totalPages - 1 || isProcessing}
                   >
-                    Next
+                    {t('common.action.next')}
                   </button>
                 </div>
               </div>

@@ -55,9 +55,9 @@ const detectBrowserLabel = (userAgent: string): string | null => {
   return null;
 };
 
-const buildDefaultDeviceLabel = (): string => {
+const buildDefaultDeviceLabel = (fallbackLabel: string): string => {
   if (typeof navigator === 'undefined') {
-    return 'Remote Device';
+    return fallbackLabel;
   }
 
   const userAgent = navigator.userAgent ?? '';
@@ -75,7 +75,7 @@ const buildDefaultDeviceLabel = (): string => {
   );
 
   const unique = Array.from(new Set(parts));
-  return unique.length > 0 ? unique.join(' · ') : 'Remote Device';
+  return unique.length > 0 ? unique.join(' · ') : fallbackLabel;
 };
 
 /**
@@ -140,7 +140,9 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
     null
   );
   const [twoFactorCode, setTwoFactorCode] = useState('');
-  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(buildDefaultDeviceLabel);
+  const [twoFactorDeviceLabel, setTwoFactorDeviceLabel] = useState(() =>
+    buildDefaultDeviceLabel(t('dialogs.remoteDevice.unnamedDevice'))
+  );
   const [twoFactorError, setTwoFactorError] = useState<string | null>(null);
   const [verifyingTwoFactor, setVerifyingTwoFactor] = useState(false);
   const [requestingNewCode, setRequestingNewCode] = useState(false);
@@ -252,7 +254,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
         setIsInitializing(false);
       }
     },
-    [onComplete]
+    [onComplete, t]
   );
 
   useEffect(() => {
@@ -341,7 +343,7 @@ export function RemoteTwoFactorPage({ onComplete, externalPublicKey }: RemoteTwo
       const resolvedLabel =
         twoFactorDeviceLabel.trim().length > 0
           ? twoFactorDeviceLabel.trim()
-          : buildDefaultDeviceLabel();
+          : buildDefaultDeviceLabel(t('dialogs.remoteDevice.unnamedDevice'));
       deviceLabelRef.current = resolvedLabel;
 
       try {

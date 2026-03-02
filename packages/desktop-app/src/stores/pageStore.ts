@@ -2,6 +2,7 @@ import { create } from 'zustand';
 
 export type View =
   | 'home'
+  | 'aglits'
   | 'agents'
   | 'tasks'
   | 'tools-builtin'
@@ -28,6 +29,14 @@ export interface PendingTaskNavigation {
   createdAt: number;
 }
 
+export interface PendingAglitNavigation {
+  referenceId?: string;
+  resourceType?: 'agent' | 'task' | 'custom_tool';
+  resourceId?: string;
+  sourceUrl?: string;
+  createdAt: number;
+}
+
 interface PageState {
   currentView: View;
   setCurrentView: (view: View) => void;
@@ -38,6 +47,12 @@ interface PageState {
   pendingTaskNavigation: PendingTaskNavigation | null;
   requestTaskNavigation: (taskId: string) => void;
   consumeTaskNavigation: () => PendingTaskNavigation | null;
+  /** Pending Aglit deep-link navigation request */
+  pendingAglitNavigation: PendingAglitNavigation | null;
+  requestAglitNavigation: (
+    payload: Omit<PendingAglitNavigation, 'createdAt'> & { createdAt?: number }
+  ) => void;
+  consumeAglitNavigation: () => PendingAglitNavigation | null;
   /** Tool to open on tools page */
   toolPageToolId: string | null;
   setToolPageToolId: (toolId: string | null) => void;
@@ -60,6 +75,21 @@ export const usePageStore = create<PageState>((set, get) => ({
     const current = get().pendingTaskNavigation;
     if (current) {
       set({ pendingTaskNavigation: null });
+    }
+    return current;
+  },
+  pendingAglitNavigation: null,
+  requestAglitNavigation: payload =>
+    set({
+      pendingAglitNavigation: {
+        ...payload,
+        createdAt: payload.createdAt ?? Date.now(),
+      },
+    }),
+  consumeAglitNavigation: () => {
+    const current = get().pendingAglitNavigation;
+    if (current) {
+      set({ pendingAglitNavigation: null });
     }
     return current;
   },

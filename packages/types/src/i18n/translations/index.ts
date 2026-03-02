@@ -20,6 +20,15 @@ import { pl } from './pl';
 import { nl } from './nl';
 import { yue } from './yue';
 import { manualAdditions } from './manual-additions';
+import { manualLocalizationCommonTouchId } from './manual-localization-common-touch-id';
+import { manualLocalizationAdditions } from './manual-localization-additions';
+import { manualLocalizationSessionHistory } from './manual-localization-session-history';
+import { manualLocalizationSchemaEditor } from './manual-localization-schema-editor';
+import { manualLocalizationTaskUiBatch1 } from './manual-localization-task-ui-batch1';
+import { manualLocalizationToolsSampleUtterances } from './manual-localization-tools-sample-utterances';
+import { manualLocalizationToolsTouchId } from './manual-localization-tools-touch-id';
+import { manualLocalizationToolsUi } from './manual-localization-tools-ui';
+import { manualLocalizationToolsUiBatch2 } from './manual-localization-tools-ui-batch2';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -50,14 +59,75 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   resource: T
 ): T {
   const additions = manualAdditions[language as keyof typeof manualAdditions];
-  if (!additions) {
+  const commonTouchIdAdditions =
+    manualLocalizationCommonTouchId[language as keyof typeof manualLocalizationCommonTouchId];
+  const localizationPassAdditions =
+    manualLocalizationAdditions[language as keyof typeof manualLocalizationAdditions];
+  const sessionHistoryAdditions =
+    manualLocalizationSessionHistory[language as keyof typeof manualLocalizationSessionHistory];
+  const schemaEditorAdditions =
+    manualLocalizationSchemaEditor[language as keyof typeof manualLocalizationSchemaEditor];
+  const taskUiBatch1Additions =
+    manualLocalizationTaskUiBatch1[language as keyof typeof manualLocalizationTaskUiBatch1];
+  const toolsSampleUtterancesAdditions =
+    manualLocalizationToolsSampleUtterances[
+      language as keyof typeof manualLocalizationToolsSampleUtterances
+    ];
+  const toolsTouchIdAdditions =
+    manualLocalizationToolsTouchId[language as keyof typeof manualLocalizationToolsTouchId];
+  const toolsUiAdditions =
+    manualLocalizationToolsUi[language as keyof typeof manualLocalizationToolsUi];
+  const toolsUiBatch2Additions =
+    manualLocalizationToolsUiBatch2[language as keyof typeof manualLocalizationToolsUiBatch2];
+
+  let mergedTranslation = resource.translation;
+  if (commonTouchIdAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, commonTouchIdAdditions.translation);
+  }
+  if (additions) {
+    mergedTranslation = deepMerge(mergedTranslation, additions.translation);
+  }
+  if (localizationPassAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, localizationPassAdditions.translation);
+  }
+  if (sessionHistoryAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, sessionHistoryAdditions.translation);
+  }
+  if (schemaEditorAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, schemaEditorAdditions.translation);
+  }
+  if (taskUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, taskUiBatch1Additions.translation);
+  }
+  if (toolsSampleUtterancesAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolsSampleUtterancesAdditions.translation);
+  }
+  if (toolsTouchIdAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolsTouchIdAdditions.translation);
+  }
+  if (toolsUiAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolsUiAdditions.translation);
+  }
+  if (toolsUiBatch2Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolsUiBatch2Additions.translation);
+  }
+
+  if (
+    !additions &&
+    !commonTouchIdAdditions &&
+    !localizationPassAdditions &&
+    !sessionHistoryAdditions &&
+    !schemaEditorAdditions &&
+    !taskUiBatch1Additions &&
+    !toolsSampleUtterancesAdditions &&
+    !toolsTouchIdAdditions &&
+    !toolsUiAdditions &&
+    !toolsUiBatch2Additions
+  ) {
     return resource;
   }
 
-  return {
-    ...resource,
-    translation: deepMerge(resource.translation, additions.translation),
-  };
+  return { ...resource, translation: mergedTranslation };
 }
 
 /**

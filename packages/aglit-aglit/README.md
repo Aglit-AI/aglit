@@ -34,7 +34,7 @@ console.log(AGLIT_AGLIT_PACKAGE.resources.tasks.map(t => t.id));
 ## Import (local macOS path example)
 
 ```ts
-import { AGLIT_AGLIT_PACKAGE } from '/Users/<your-user>/Projects/aglit-ai/packages/aglit-aglit/dist/src/index.js';
+import { AGLIT_AGLIT_PACKAGE } from '/Users/allen/Projects/aglit-ai/packages/aglit-aglit/dist/src/index.js';
 
 console.log(AGLIT_AGLIT_PACKAGE.slug);
 ```
@@ -46,6 +46,17 @@ pnpm --filter @aglit-ai/aglit-aglit run build
 pnpm --filter @aglit-ai/aglit-aglit run export:defaults \
   "$HOME/Library/Application Support/Aglit AI (Dev)/agents/root-agent/imports/aglit-aglit/defaults"
 ```
+
+## macOS direct import into local dev userData (tracked + prefixed IDs)
+
+```bash
+pnpm --filter @aglit-ai/aglit-aglit run build
+pnpm --filter @aglit-ai/aglit-aglit run import:user-data \
+  "$HOME/Library/Application Support/Aglit AI (Dev)"
+```
+
+This writes imported agents/tasks/profiles directly into local dev userData with
+an `import<hash>_` prefix on all imported IDs and `importSource` metadata.
 
 ## Aglit-Aglit Example (always in sync)
 

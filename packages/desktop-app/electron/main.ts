@@ -1367,6 +1367,7 @@ import {
   createChatsRouter,
   createDesktopSessionRouter,
   createGeminiRouter,
+  createPackageResourcesRouter,
   createPerformanceMetricsRouter,
   createPublicApiRouter,
   createPushNotificationRouter,
@@ -4308,6 +4309,10 @@ async function initializeServices() {
 
       // Create and mount the system router
       const systemRouter = createSystemRouter({ storageManager });
+      const packageResourcesRouter = createPackageResourcesRouter(
+        { storageManager },
+        { prefix: 'system/package-resources' }
+      );
 
       // Create and mount the performance metrics router
       console.log('🔧 Creating performance metrics router...');
@@ -4765,6 +4770,11 @@ async function initializeServices() {
       // /system/setup paths aren't swallowed by the generic handler.
       validateAndMountRouter('/system/setup', setupRouter, 'Setup');
       validateAndMountRouter('/setup', setupRouter, 'Setup (Legacy)');
+      validateAndMountRouter(
+        '/system/package-resources',
+        packageResourcesRouter,
+        'Package Resources'
+      );
       validateAndMountRouter('/system', systemRouter, 'System');
       validateAndMountRouter('/remote-access', remoteAccessRouter, 'Remote Access');
       // Note: live-stream-interactions is now mounted inside chats router at /chats/live-streams
@@ -7281,13 +7291,16 @@ async function handleDeepLink(url: string): Promise<void> {
     };
 
     const navigateToView = async (payload: {
-      view: 'home' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+      view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
       sourceUrl?: string;
       searchQuery?: string;
       agentId?: string;
       taskId?: string;
       containerProfileId?: string;
       browserProfileId?: string;
+      referenceId?: string;
+      resourceType?: 'agent' | 'task' | 'custom_tool';
+      resourceId?: string;
     }): Promise<void> => {
       await focusWindowAndSend('deep-link-navigate', payload);
     };
@@ -7429,6 +7442,7 @@ async function handleDeepLink(url: string): Promise<void> {
       const viewSegment = normalizeResource(navigateSegments[0]);
       if (
         viewSegment === 'home' ||
+        viewSegment === 'aglits' ||
         viewSegment === 'agents' ||
         viewSegment === 'tasks' ||
         viewSegment === 'chat' ||
@@ -7448,6 +7462,34 @@ async function handleDeepLink(url: string): Promise<void> {
         return;
       }
       console.warn('⚠️ [DeepLink] Unsupported navigate view segment:', { viewSegment, url });
+      return;
+    }
+
+    // Handle Aglits deep links.
+    // - aglit-ai://aglits/{referenceId}?resourceType=agent|task|custom_tool&resourceId=<id>
+    // - aglit-ai://aglits => navigate to Aglits page
+    const aglitsSegments = matchResourcePath('aglits');
+    if (aglitsSegments) {
+      const referenceId = aglitsSegments[0]?.trim()
+        ? decodeSegment(aglitsSegments[0].trim())
+        : null;
+      const resourceTypeRaw = parsed.searchParams.get('resourceType')?.trim().toLowerCase() || '';
+      const resourceType =
+        resourceTypeRaw === 'agent' ||
+        resourceTypeRaw === 'task' ||
+        resourceTypeRaw === 'custom_tool'
+          ? resourceTypeRaw
+          : undefined;
+      const resourceIdParam = parsed.searchParams.get('resourceId')?.trim();
+      const resourceId = resourceIdParam ? decodeSegment(resourceIdParam) : undefined;
+
+      await navigateToView({
+        view: 'aglits',
+        sourceUrl: url,
+        ...(referenceId ? { referenceId } : {}),
+        ...(resourceType ? { resourceType } : {}),
+        ...(resourceId ? { resourceId } : {}),
+      });
       return;
     }
 

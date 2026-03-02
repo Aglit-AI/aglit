@@ -1,8 +1,16 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Terminal, Timer, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import {
+  formatDuration,
+  formatRelativeTime,
+  getDescription,
+  getEmptyStateMessage,
+} from '../../../../components/shared/sessionHistoryTabHelpers';
 import { p1_profileTools } from '../../../../generated/tool-client';
 
 interface ContainerProfile {
@@ -30,27 +38,15 @@ interface SessionHistoryTabProps {
   item: ContainerProfile;
 }
 
-function formatRelativeTime(dateString: string): string {
-  const date = new Date(dateString);
-  const now = new Date();
-  const diffInSeconds = Math.floor((now.getTime() - date.getTime()) / 1000);
-
-  if (diffInSeconds < 60) return 'Just now';
-  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)} minutes ago`;
-  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)} hours ago`;
-
-  const days = Math.floor(diffInSeconds / 86400);
-  if (days < 7) return `${days} days ago`;
-  return date.toLocaleDateString();
-}
-
 export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
+  const { t } = useTypedTranslation();
   const [sessions, setSessions] = useState<SessionHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [isClosingAll, setIsClosingAll] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const sessionsPerPage = 3;
   const [closingSessions, setClosingSessions] = useState<Set<string>>(new Set());
+  const emptyState = getEmptyStateMessage('terminal', t);
 
   const activeSessionCount = useMemo(
     () => sessions.filter(session => session.status === 'active').length,
@@ -107,12 +103,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                 const createdAt =
                   session.createdAt || session.startTime || new Date().toISOString();
                 const lastActivity = session.lastActivity || createdAt;
-                const commandHistory: Array<{ command?: string }> = Array.isArray(session.commandHistory)
+                const commandHistory: Array<{ command?: string }> = Array.isArray(
+                  session.commandHistory
+                )
                   ? session.commandHistory
                   : [];
-                const lastCommandEntry = commandHistory.length > 0
-                  ? commandHistory[commandHistory.length - 1]
-                  : null;
+                const lastCommandEntry =
+                  commandHistory.length > 0 ? commandHistory[commandHistory.length - 1] : null;
 
                 const status: SessionHistoryEntry['status'] = session.isActive
                   ? 'active'
@@ -126,8 +123,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                     session.lastCommand ||
                     session.command ||
                     lastCommandEntry?.command ||
-                    'Container session',
-                  duration: session.isActive ? 'Active session' : 'Session completed',
+                    t('common.sessionHistory.containerSession'),
+                  duration: formatDuration(
+                    createdAt,
+                    session.isActive ? undefined : lastActivity,
+                    session.isActive,
+                    t
+                  ),
                   profileId: session.profileId || item.id,
                   folder: session.workingDirectory || session.folder,
                   lastActivity,
@@ -154,8 +156,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             id: `${item.id}-current`,
             status: 'active' as SessionHistoryEntry['status'],
             startTime: item.lastUsed || new Date().toISOString(),
-            command: 'echo "Container session started"',
-            duration: 'Active session',
+            command: t('common.sessionHistory.containerSessionStarted'),
+            duration: formatDuration(item.lastUsed || new Date().toISOString(), undefined, true, t),
             profileId: item.id,
             folder: '~',
             lastActivity: item.lastUsed,
@@ -170,8 +172,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
             id: `${item.id}-last`,
             status: 'completed' as SessionHistoryEntry['status'],
             startTime: item.lastUsed,
-            command: 'Previous container session',
-            duration: 'Session completed',
+            command: t('common.sessionHistory.previousContainerSession'),
+            duration: formatDuration(item.lastUsed, item.lastUsed, false, t),
             profileId: item.id,
             folder: '~',
             lastActivity: item.lastUsed,
@@ -190,7 +192,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         }
       }
     },
-    [item.id, item.isActive, item.lastUsed]
+    [item.id, item.isActive, item.lastUsed, t]
   );
 
   useEffect(() => {
@@ -283,7 +285,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   const sessionsByFolder = useMemo(() => {
     return currentSessions.reduce(
       (acc, session) => {
-        const folder = session.folder || 'Container sessions';
+        const folder = session.folder || t('common.sessionHistory.folders.container');
         if (!acc[folder]) {
           acc[folder] = [];
         }
@@ -292,12 +294,12 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       },
       {} as Record<string, SessionHistoryEntry[]>
     );
-  }, [currentSessions]);
+  }, [currentSessions, t]);
 
   const headerActions = (
     <div className="flex items-center gap-3">
       <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-        {activeSessionCount} active
+        {t('common.sessionHistory.activeCount', { count: activeSessionCount })}
       </span>
       <button
         onClick={handleCloseAllSessions}
@@ -305,7 +307,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
         className="inline-flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-sm font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-100 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:bg-rose-900/20 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-900/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
       >
         <X size={16} />
-        {isClosingAll ? 'Closing…' : 'Close all'}
+        {isClosingAll ? t('common.sessionHistory.closing') : t('common.sessionHistory.closeAll')}
       </button>
     </div>
   );
@@ -313,25 +315,25 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Session history"
-        description="Inspect recent container sessions launched from this profile."
+        title={t('common.sessionHistory.title')}
+        description={getDescription('terminal', t)}
         headerRight={headerActions}
       >
         <div className="min-h-[450px]">
           {loading ? (
             <div className="flex items-center gap-3 text-sm text-neutral-500 dark:text-neutral-400">
               <div className="h-4 w-4 animate-spin rounded-full border-2 border-sky-400 border-t-transparent" />
-              Loading sessions…
+              {t('common.sessionHistory.loadingSessions')}
             </div>
           ) : sessions.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-neutral-200/80 bg-neutral-50/80 px-6 py-10 text-center text-sm text-neutral-500 dark:border-slate-700/60 dark:bg-slate-900/30 dark:text-neutral-400">
               <Terminal size={28} />
               <div>
                 <div className="text-sm font-medium text-neutral-700 dark:text-neutral-200">
-                  No sessions yet
+                  {emptyState.title}
                 </div>
                 <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-                  Launch this profile to start tracking container history.
+                  {emptyState.description}
                 </p>
               </div>
             </div>
@@ -367,10 +369,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
 
                           <div className="min-w-0 space-y-1">
                             <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-neutral-800 dark:text-neutral-100">
-                              {session.status === 'active' ? 'Active session' : 'Previous session'}
+                              {session.status === 'active'
+                                ? t('common.sessionHistory.activeSession')
+                                : t('common.sessionHistory.previousSession')}
                             </div>
                             <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                              Started {formatRelativeTime(session.startTime)}
+                              {t('common.sessionHistory.startedPrefix')}{' '}
+                              {formatRelativeTime(session.startTime, t)}
                             </div>
                             <div className="font-mono text-sm text-sky-600 dark:text-sky-400">
                               {session.command}
@@ -385,8 +390,8 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                           <span className="inline-flex items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400">
                             <Timer size={12} />
                             {session.status === 'active'
-                              ? 'Tracking live usage'
-                              : 'Session archived'}
+                              ? t('common.sessionHistory.trackingLiveUsage')
+                              : t('common.sessionHistory.sessionArchived')}
                           </span>
                           <div className="mt-3 flex flex-wrap gap-2">
                             {session.status === 'active' && session.closable ? (
@@ -399,7 +404,9 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                                 className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2.5 py-1 text-xs font-medium text-rose-600 transition-colors hover:border-rose-300 hover:bg-rose-50 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:bg-neutral-100 disabled:text-neutral-400 dark:border-rose-500/40 dark:text-rose-200 dark:hover:border-rose-400/60 dark:hover:bg-rose-950/30 dark:disabled:border-neutral-700 dark:disabled:bg-neutral-800 dark:disabled:text-neutral-600"
                               >
                                 <X size={12} />
-                                {closingSessions.has(session.id) ? 'Closing…' : 'Close session'}
+                                {closingSessions.has(session.id)
+                                  ? t('common.sessionHistory.closing')
+                                  : t('common.sessionHistory.closeSession')}
                               </button>
                             ) : null}
                           </div>
@@ -417,17 +424,20 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
                     disabled={currentPage === 1}
                     className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
-                    Previous
+                    {t('common.action.previous')}
                   </button>
                   <span className="text-xs">
-                    Page {currentPage} of {Math.max(totalPages, 1)}
+                    {t('common.sessionHistory.pageOf', {
+                      page: currentPage,
+                      total: Math.max(totalPages, 1),
+                    })}
                   </span>
                   <button
                     onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))}
                     disabled={currentPage === totalPages}
                     className="inline-flex items-center gap-1 rounded-xl border border-neutral-300 px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
-                    Next
+                    {t('common.action.next')}
                   </button>
                 </div>
               ) : null}
@@ -437,13 +447,13 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Usage overview"
-        description="Quick stats that show how heavily this profile is used."
+        title={t('common.sessionHistory.usageOverviewTitle')}
+        description={t('common.sessionHistory.containerUsageOverviewDescription')}
       >
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Total sessions
+              {t('common.sessionHistory.totalSessions')}
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {sessions.length}
@@ -451,7 +461,7 @@ export function SessionHistoryTab({ item }: SessionHistoryTabProps) {
           </div>
           <div className="rounded-2xl border border-neutral-200/70 bg-white/80 p-4 text-sm shadow-sm dark:border-slate-700/70 dark:bg-slate-900/70">
             <div className="text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Active sessions
+              {t('common.sessionHistory.activeSessions')}
             </div>
             <div className="mt-2 text-2xl font-semibold text-neutral-800 dark:text-neutral-100">
               {activeSessionCount}

@@ -11,7 +11,7 @@ import type {
   Provider,
 } from '@aglit-ai/types';
 import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
-import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
+import { Building, Building2, ChevronDown, ExternalLink, Plus, Users, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
 import { Agent } from '../../../../stores/agentStore';
@@ -137,6 +137,113 @@ function ImportedPill({
   );
 }
 
+function ManagedScopePills({ labels }: { labels: string[] }) {
+  const iconForLabel = (label: string) => {
+    if (label.startsWith('Company ')) {
+      return <Building2 size={10} />;
+    }
+    if (label.startsWith('Org ')) {
+      return <Building size={10} />;
+    }
+    if (label.startsWith('Team ')) {
+      return <Users size={10} />;
+    }
+    return null;
+  };
+
+  return (
+    <div className="inline-flex flex-wrap items-center gap-1">
+      {labels.map(label => (
+        <span
+          key={label}
+          className="inline-flex items-center gap-1 rounded-full border border-cyan-500/50 bg-cyan-950/30 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-cyan-200"
+        >
+          {iconForLabel(label)}
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+const getManagedScopeLabels = (item: Agent): string[] => {
+  const managedSource =
+    (item as any)?.managedSource && typeof (item as any).managedSource === 'object'
+      ? ((item as any).managedSource as Record<string, unknown>)
+      : null;
+
+  const importSource =
+    (item as any)?.importSource && typeof (item as any).importSource === 'object'
+      ? ((item as any).importSource as Record<string, unknown>)
+      : null;
+
+  const sourceUrl =
+    (typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim()) ||
+    (typeof importSource?.sourceUrl === 'string' && importSource.sourceUrl.trim()) ||
+    '';
+
+  const parseParam = (key: string): string | undefined => {
+    if (!sourceUrl) {
+      return undefined;
+    }
+    try {
+      const value = new URL(sourceUrl).searchParams.get(key)?.trim();
+      return value || undefined;
+    } catch {
+      const queryIndex = sourceUrl.indexOf('?');
+      if (queryIndex < 0) {
+        return undefined;
+      }
+      const value = new URLSearchParams(sourceUrl.slice(queryIndex + 1)).get(key)?.trim();
+      return value || undefined;
+    }
+  };
+
+  const companyName =
+    (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+    parseParam('companyName');
+  const companyId =
+    (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) ||
+    parseParam('companyId');
+  const organizationName =
+    (typeof managedSource?.organizationName === 'string' &&
+      managedSource.organizationName.trim()) ||
+    parseParam('organizationName');
+  const organizationId =
+    (typeof managedSource?.organizationId === 'string' && managedSource.organizationId.trim()) ||
+    parseParam('organizationId');
+  const teamName =
+    (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) ||
+    parseParam('teamName');
+  const teamId =
+    (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) ||
+    parseParam('teamId');
+
+  const labels: string[] = [];
+  if (companyName || companyId) {
+    labels.push(`Company ${companyName || companyId}`);
+  }
+  if (organizationName || organizationId) {
+    labels.push(`Org ${organizationName || organizationId}`);
+  }
+  if (teamName || teamId) {
+    labels.push(`Team ${teamName || teamId}`);
+  }
+  return labels;
+};
+
+const isStoreImportSource = (item: Agent): boolean => {
+  const sourceUrl = (item.importSource?.sourceUrl || '').trim();
+  if (!sourceUrl) {
+    return false;
+  }
+  try {
+    return new URL(sourceUrl).host.toLowerCase() === 'store.aglit.ai';
+  } catch {
+    return sourceUrl.toLowerCase().includes('store.aglit.ai/');
+  }
+};
+
 interface AgentDetailsFormData {
   name: string;
   systemPrompt: string;
@@ -160,6 +267,7 @@ interface AgentDetailsFormData {
 
 interface DetailsTabProps {
   item: Agent;
+  readOnly?: boolean;
   formData: AgentDetailsFormData;
   onFormChange: (
     field: string,
@@ -182,6 +290,7 @@ interface DetailsTabProps {
 
 export function DetailsTab({
   item,
+  readOnly,
   formData,
   onFormChange,
   onSave: _onSave,
@@ -198,9 +307,10 @@ export function DetailsTab({
   securitySaveStatus,
   securityConfigOverride,
 }: DetailsTabProps) {
-  const isSystemAgent = Array.isArray(item?.categories)
-    ? item.categories.includes('System')
-    : false;
+  const isManagedAgent = readOnly === true;
+  const isSystemAgent =
+    (Array.isArray(item?.categories) ? item.categories.includes('System') : false) ||
+    isManagedAgent;
   const [providerMenuOpen, setProviderMenuOpen] = React.useState(false);
   const [visionProviderMenuOpen, setVisionProviderMenuOpen] = React.useState(false);
   const [chatModelMenuOpen, setChatModelMenuOpen] = React.useState(false);
@@ -236,6 +346,7 @@ export function DetailsTab({
   // Get default models
   const defaultChatModel = getDefaultModelForProvider(effectiveChatProvider);
   const defaultVisionModel = getDefaultVisionModelForProvider(effectiveVisionProvider);
+  const managedLabels = React.useMemo(() => getManagedScopeLabels(item), [item]);
 
   // Display values for model dropdowns
   const chatModelDisplayValue =
@@ -371,7 +482,9 @@ export function DetailsTab({
         title={t('agents.detailsTab.agentOverview.title')}
         description={t('agents.detailsTab.agentOverview.description')}
         titleBadge={
-          item.importSource ? (
+          managedLabels.length > 0 ? (
+            <ManagedScopePills labels={managedLabels} />
+          ) : item.importSource && isStoreImportSource(item) ? (
             <ImportedPill
               importSource={item.importSource}
               onShowDetails={() => setShowImportSourceDialog(true)}

@@ -15,6 +15,11 @@ import { CallToolResult, ExtendedJSONSchema } from '@aglit-ai/types';
 import { PathManager } from '../../utils/path-manager';
 import { DesktopAppSecurityService } from '../core/desktop/desktop-app-security-service';
 import { FileStorageManager } from '../core/file-storage-manager';
+import {
+  getManagedResourcesSnapshot,
+  isManagedCustomToolId,
+  type ManagedCustomToolResource,
+} from '../package/managed-aglit-pointer-service';
 import { OAuthManager } from './auth/oauth-manager';
 import {
   normalizeSampleUtterances,
@@ -2467,6 +2472,81 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     };
   }
 
+  private toManagedCustomToolApiModel(
+    resource: ManagedCustomToolResource
+  ): CustomToolApiModel | null {
+    const record =
+      resource && typeof resource.record === 'object'
+        ? (resource.record as Record<string, unknown>)
+        : null;
+    if (!record) {
+      return null;
+    }
+
+    const tool =
+      record.tool && typeof record.tool === 'object'
+        ? ({ ...(record.tool as StoredToolDefinition) } as StoredToolDefinition)
+        : null;
+    if (!tool) {
+      return null;
+    }
+
+    const normalizedCategories = this.normalizeCustomToolCategories(
+      Array.isArray(tool.categories) ? tool.categories : []
+    );
+    tool.categories = normalizedCategories;
+
+    const idCandidate =
+      typeof record.id === 'string' && record.id.trim().length > 0 ? record.id.trim() : resource.id;
+    if (!idCandidate) {
+      return null;
+    }
+
+    const createdAt =
+      typeof record.createdAt === 'string' && record.createdAt.trim().length > 0
+        ? record.createdAt
+        : new Date().toISOString();
+    const updatedAt =
+      typeof record.updatedAt === 'string' && record.updatedAt.trim().length > 0
+        ? record.updatedAt
+        : createdAt;
+    const version =
+      typeof record.version === 'number' && Number.isFinite(record.version) ? record.version : 0;
+
+    return {
+      id: idCandidate,
+      tool,
+      createdAt,
+      updatedAt,
+      testCases: Array.isArray(record.testCases) ? (record.testCases as any[]) : [],
+      version,
+      isLatest: record.isLatest !== false,
+      commitId: typeof record.commitId === 'string' ? record.commitId : undefined,
+    };
+  }
+
+  private async getManagedCustomTool(
+    toolId: string,
+    version?: number
+  ): Promise<CustomToolApiModel | null> {
+    if (!toolId || toolId.trim().length === 0) {
+      return null;
+    }
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const entry = snapshot.customTools.find(resource => resource.id === toolId);
+    if (!entry) {
+      return null;
+    }
+    const model = this.toManagedCustomToolApiModel(entry);
+    if (!model) {
+      return null;
+    }
+    if (typeof version === 'number' && version !== model.version) {
+      return null;
+    }
+    return model;
+  }
+
   private normalizeCustomToolCategories(categories: unknown[]): string[] {
     const sanitized = categories
       .map(value => (typeof value === 'string' ? value.trim() : ''))
@@ -2668,6 +2748,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (typeof toolId !== 'string' || toolId.trim().length === 0) {
       throw new Error('Custom tool ID is required');
     }
+    if (await isManagedCustomToolId(this.storageManager, toolId)) {
+      throw new Error(
+        `Tool "${toolId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
+      );
+    }
 
     if (!payload || typeof payload !== 'object') {
       throw new Error('Tool definition is required');
@@ -2762,6 +2847,22 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     const actionTools = await this.getActionToolsAsCustomTools();
     tools.push(...actionTools);
 
+    // Load pointer-managed custom tools (read-only virtual records).
+    try {
+      const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+      const seenIds = new Set<string>(tools.map(tool => tool.id));
+      for (const managedTool of managedSnapshot.customTools) {
+        const model = this.toManagedCustomToolApiModel(managedTool);
+        if (!model || seenIds.has(model.id)) {
+          continue;
+        }
+        seenIds.add(model.id);
+        tools.push(model);
+      }
+    } catch (error) {
+      console.warn('[USER-TOOLS] Failed to resolve managed pointer custom tools:', error);
+    }
+
     const sorted = tools.sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
@@ -2812,10 +2913,21 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       return directActionTool;
     }
 
+    const managedTool = await this.getManagedCustomTool(toolId, version);
+    if (managedTool) {
+      return managedTool;
+    }
+
     return null;
   }
 
   async deleteCustomTool(toolId: string, version?: number): Promise<boolean> {
+    if (await isManagedCustomToolId(this.storageManager, toolId)) {
+      throw new Error(
+        `Tool "${toolId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
+      );
+    }
+
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
       return false;
@@ -2887,15 +2999,40 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   // New methods for version management
 
   async getCustomToolVersions(toolId: string): Promise<CustomToolApiModel[]> {
+    const managedTool = await this.getManagedCustomTool(toolId);
+    if (managedTool) {
+      return [managedTool];
+    }
+
     const allVersions = await this.getAllToolVersions(toolId);
     return allVersions.map(record => this.toApiModel(record));
   }
 
   async getCustomToolMetadata(toolId: string): Promise<VersionedToolMetadata | null> {
+    const managedTool = await this.getManagedCustomTool(toolId);
+    if (managedTool) {
+      return {
+        toolId,
+        latestVersion: managedTool.version,
+        versions: {
+          [managedTool.version]: {
+            createdAt: managedTool.createdAt,
+            description: `Managed pointer version ${managedTool.version}`,
+          },
+        },
+      };
+    }
+
     return await this.loadToolMetadata(toolId);
   }
 
   async rollbackToVersion(toolId: string, targetVersion: number): Promise<CustomToolApiModel> {
+    if (await isManagedCustomToolId(this.storageManager, toolId)) {
+      throw new Error(
+        `Tool "${toolId}" is managed by an Aglit pointer reference and cannot be rolled back locally.`
+      );
+    }
+
     const metadata = await this.loadToolMetadata(toolId);
     if (!metadata) {
       throw new Error(`Custom tool not found: ${toolId}`);

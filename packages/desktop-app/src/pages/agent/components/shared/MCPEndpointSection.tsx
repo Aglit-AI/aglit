@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { UpgradePlanDialog } from '../../../../components/UpgradePlanDialog';
 import { ApiKeyGenerator } from './ApiKeyGenerator';
 
@@ -20,6 +22,7 @@ export function MCPEndpointSection({
   variant = 'anthropic',
   isLoadingSubscription = false,
 }: MCPEndpointSectionProps) {
+  const { t } = useTypedTranslation();
   // Don't show upgrade button while loading or if user has paid tier
   const showUpgradeButton =
     !isLoadingSubscription && (!subscription.tier || subscription.tier === 'free');
@@ -28,7 +31,9 @@ export function MCPEndpointSection({
     return (
       <div className="mb-4">
         <div className="flex items-center gap-2 mb-2 text-xs text-neutral-600 dark:text-slate-300">
-          <span className="font-medium text-neutral-700 dark:text-slate-200">MCP Endpoint</span>
+          <span className="font-medium text-neutral-700 dark:text-slate-200">
+            {t('agents.docs.apis.remoteMcpTitle')}
+          </span>
           {showUpgradeButton && (
             <UpgradePlanDialog
               currentTier={subscription.tier as any}
@@ -36,14 +41,14 @@ export function MCPEndpointSection({
               variant="primary-light"
               className="text-xs shine-button"
             >
-              Upgrade your plan for a permanent endpoint
+              {t('common.plans.upgrade')}
             </UpgradePlanDialog>
           )}
         </div>
         <div
           className="text-xs font-mono break-all bg-white border border-neutral-200 rounded px-2 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors select-none text-neutral-700 dark:text-slate-200 dark:bg-slate-950/70 dark:border-slate-700 dark:hover:bg-slate-900/60"
           onClick={() => copyToClipboard(displayUrl)}
-          title={`Click to copy: ${displayUrl}`}
+          title={t('common.publish.clickToCopy', { url: displayUrl })}
         >
           {displayUrl}
         </div>
@@ -52,20 +57,15 @@ export function MCPEndpointSection({
             onClick={() => copyToClipboard(displayUrl)}
             className="px-2 py-0.5 text-[10px] bg-neutral-100 text-neutral-600 rounded hover:bg-neutral-200 transition-colors dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-700/70"
           >
-            Copy URL
+            {t('common.publish.copyUrl')}
           </button>
           <ApiKeyGenerator
             agentId={agentId}
             variant="compact"
-            defaultKeyName={`MCP Endpoint Key - ${new Date().toLocaleString()}`}
+            defaultKeyName={`${t('agents.docs.apis.remoteMcpTitle')} - ${new Date().toLocaleString()}`}
             showFullForm={false}
           />
         </div>
-        {showUpgradeButton && (
-          <p className="text-xs text-neutral-500 mt-2">
-            Upgrade to Pro for permanent endpoints and enhanced features.
-          </p>
-        )}
       </div>
     );
   }
@@ -74,7 +74,9 @@ export function MCPEndpointSection({
   return (
     <div className="mb-4">
       <div className="flex items-center gap-2 mb-2 text-xs text-neutral-600 dark:text-slate-300">
-        <span className="font-medium text-neutral-700 dark:text-slate-200">MCP Endpoint</span>
+        <span className="font-medium text-neutral-700 dark:text-slate-200">
+          {t('agents.docs.apis.remoteMcpTitle')}
+        </span>
         {showUpgradeButton && (
           <UpgradePlanDialog
             currentTier={subscription.tier as any}
@@ -82,14 +84,14 @@ export function MCPEndpointSection({
             variant="primary-light"
             className="text-xs shine-button"
           >
-            Upgrade your plan for a permanent endpoint
+            {t('common.plans.upgrade')}
           </UpgradePlanDialog>
         )}
       </div>
       <div
         className="text-xs font-mono break-all bg-white border border-neutral-200 rounded px-2 py-1.5 cursor-pointer hover:bg-neutral-50 transition-colors select-none text-neutral-700 dark:text-slate-200 dark:bg-slate-950/70 dark:border-slate-700 dark:hover:bg-slate-900/60"
         onClick={() => copyToClipboard(displayUrl)}
-        title={`Click to copy: ${displayUrl}`}
+        title={t('common.publish.clickToCopy', { url: displayUrl })}
       >
         {displayUrl}
       </div>
@@ -98,12 +100,12 @@ export function MCPEndpointSection({
           onClick={() => copyToClipboard(displayUrl)}
           className="px-2 py-0.5 text-[10px] bg-neutral-100 text-neutral-600 rounded hover:bg-neutral-200 transition-colors dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-700/70"
         >
-          Copy URL
+          {t('common.publish.copyUrl')}
         </button>
         <ApiKeyGenerator
           agentId={agentId}
           variant="compact"
-          defaultKeyName={`MCP Endpoint Key - ${new Date().toLocaleString()}`}
+          defaultKeyName={`${t('agents.docs.apis.remoteMcpTitle')} - ${new Date().toLocaleString()}`}
           showFullForm={false}
         />
       </div>

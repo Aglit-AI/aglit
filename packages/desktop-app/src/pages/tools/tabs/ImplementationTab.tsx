@@ -101,7 +101,7 @@ export function ImplementationTab({
                 value={implementationPath}
                 onChange={e => onFormChange('codeFilePath', e.target.value)}
                 className="flex-1 px-3 py-2 border border-slate-700 rounded-lg focus:ring-2 focus:ring-sky-500 focus:border-sky-500 transition-colors text-sm text-slate-100 placeholder-slate-500 bg-slate-900"
-                placeholder="main.sh"
+                placeholder={t('toolManagement.implementation.mainFilePlaceholder')}
                 required
               />
               <div className="flex gap-2">

@@ -1,6 +1,6 @@
 import { memo } from 'react';
 
-import { ChevronRight } from 'lucide-react';
+import { Building, Building2, ChevronRight, Users } from 'lucide-react';
 
 interface ListCardProps {
   id: string;
@@ -32,6 +32,19 @@ export const ListCard = memo(function ListCard({
     ? `${description.slice(0, 120)}${description.length > 120 ? '…' : ''}`
     : null;
 
+  const resolveBadgeIcon = (badge: string) => {
+    if (badge.startsWith('Company ')) {
+      return <Building2 className="h-3 w-3" />;
+    }
+    if (badge.startsWith('Org ')) {
+      return <Building className="h-3 w-3" />;
+    }
+    if (badge.startsWith('Team ')) {
+      return <Users className="h-3 w-3" />;
+    }
+    return null;
+  };
+
   return (
     <button
       type="button"
@@ -53,8 +66,9 @@ export const ListCard = memo(function ListCard({
           {badges.map((badge, idx) => (
             <span
               key={idx}
-              className="inline-flex items-center rounded-md bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 ring-1 ring-inset ring-slate-700/50"
+              className="inline-flex items-center gap-1 rounded-md bg-slate-800/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-300 ring-1 ring-inset ring-slate-700/50"
             >
+              {resolveBadgeIcon(badge)}
               {badge}
             </span>
           ))}
