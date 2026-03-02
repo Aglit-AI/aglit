@@ -1017,6 +1017,32 @@ const logProxyAuthFailure = async (
 
 const TRANSIENT_TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530]);
 const isTransientTunnelStatus = (status: number): boolean => TRANSIENT_TUNNEL_STATUSES.has(status);
+const CLOUDFLARE_ORIGIN_DNS_ERROR_CODE = /error code:\s*1016/i;
+const CLOUDFLARE_ORIGIN_DNS_ERROR_TEXT = /origin dns error/i;
+
+const buildProxyResponseSnippet = (responseText: string): string =>
+  responseText.slice(0, 200).replace(/\s+/g, ' ').trim();
+
+const isCloudflareOriginDnsError = (
+  status: number,
+  contentType: string,
+  snippet: string
+): boolean => {
+  if (status !== 530) {
+    return false;
+  }
+
+  const normalizedContentType = contentType.toLowerCase();
+  const textLikeContentType =
+    normalizedContentType.includes('text/plain') || normalizedContentType.includes('text/html');
+  if (!textLikeContentType) {
+    return false;
+  }
+
+  return (
+    CLOUDFLARE_ORIGIN_DNS_ERROR_CODE.test(snippet) || CLOUDFLARE_ORIGIN_DNS_ERROR_TEXT.test(snippet)
+  );
+};
 
 const selectPrimaryDevice = (devices: DeviceRegistration[]): DeviceRegistration | null => {
   if (!devices.length) {
@@ -1356,6 +1382,14 @@ const proxyDesktopWithRetries = async (
       const responseText = await response.text();
       const contentType = response.headers.get('content-type') ?? '';
       const isJsonContent = /json/i.test(contentType);
+      const snippet = buildProxyResponseSnippet(responseText);
+      const transientTunnelStatus = isTransientTunnelStatus(response.status);
+      const cloudflareOriginDnsError = isCloudflareOriginDnsError(
+        response.status,
+        contentType,
+        snippet
+      );
+      const transientTunnelResponse = transientTunnelStatus || cloudflareOriginDnsError;
 
       if (isJsonContent) {
         try {
@@ -1368,18 +1402,33 @@ const proxyDesktopWithRetries = async (
         } catch (parseError) {
           console.error(
             `❌ [Proxy] Failed to parse JSON from ${url} (attempt ${attempt}):`,
-            responseText.substring(0, 200)
+            snippet
           );
         }
-      } else {
-        console.error(`❌ [Proxy] Unexpected content-type from ${url} (attempt ${attempt}):`, {
+      } else if (transientTunnelResponse) {
+        console.warn(`[Proxy] Transient tunnel response from ${url} (attempt ${attempt}):`, {
           status: response.status,
           contentType,
-          snippet: responseText.substring(0, 200),
+          snippet,
+        });
+      } else {
+        console.error(`[Proxy] Unexpected content-type from ${url} (attempt ${attempt}):`, {
+          status: response.status,
+          contentType,
+          snippet,
         });
       }
 
       if (attempt === MAX_TUNNEL_PROXY_ATTEMPTS) {
+        if (transientTunnelResponse) {
+          return {
+            ok: false,
+            reason: 'network',
+            details: cloudflareOriginDnsError
+              ? 'Cloudflare tunnel origin DNS error (1016)'
+              : `Transient tunnel response ${response.status}`,
+          };
+        }
         return {
           ok: false,
           reason: 'invalid',
