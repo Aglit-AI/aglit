@@ -448,6 +448,7 @@ const parsedDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
 );
 const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
   parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
+const GEMINI_MIN_TOOL_DURATION_MS = 4_000;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -776,6 +777,78 @@ export class AgentManagementService {
     }
 
     return Math.max(5_000, DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS * 1000);
+  }
+
+  private normalizeProviderForToolTiming(value: unknown): string | null {
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const normalized = value.trim().toLowerCase();
+    return normalized.length > 0 ? normalized : null;
+  }
+
+  private isGeminiProviderForToolTiming(value: unknown): boolean {
+    const normalized = this.normalizeProviderForToolTiming(value);
+    return normalized === 'gemini' || normalized === 'google';
+  }
+
+  private resolveGeminiMinimumToolDurationMs(params: {
+    providerHint?: unknown;
+    sessionPath?: string | null;
+  }): number {
+    if (GEMINI_MIN_TOOL_DURATION_MS <= 0) {
+      return 0;
+    }
+
+    if (this.isGeminiProviderForToolTiming(params.providerHint)) {
+      return GEMINI_MIN_TOOL_DURATION_MS;
+    }
+
+    const sessionPath =
+      typeof params.sessionPath === 'string' && params.sessionPath.trim().length > 0
+        ? params.sessionPath
+        : null;
+    if (!sessionPath) {
+      return 0;
+    }
+
+    try {
+      const sessionConfig = readSessionConfig(sessionPath);
+      const providerSettings =
+        sessionConfig?.providerSettings && typeof sessionConfig.providerSettings === 'object'
+          ? (sessionConfig.providerSettings as Record<string, unknown>)
+          : null;
+      const chatProvider = providerSettings?.chatProvider;
+      if (this.isGeminiProviderForToolTiming(chatProvider)) {
+        return GEMINI_MIN_TOOL_DURATION_MS;
+      }
+      if (this.isGeminiProviderForToolTiming(sessionConfig?.provider)) {
+        return GEMINI_MIN_TOOL_DURATION_MS;
+      }
+    } catch {
+      // Best-effort only; if session config cannot be read, skip the Gemini delay.
+    }
+
+    return 0;
+  }
+
+  private async waitForMinimumToolDuration(
+    startedAtMs: number,
+    minimumDurationMs: number
+  ): Promise<void> {
+    if (!Number.isFinite(startedAtMs) || minimumDurationMs <= 0) {
+      return;
+    }
+
+    const elapsedMs = Date.now() - startedAtMs;
+    const remainingMs = minimumDurationMs - elapsedMs;
+    if (remainingMs <= 0) {
+      return;
+    }
+
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, remainingMs);
+    });
   }
 
   private buildToolUseSessionAssetPath(
@@ -2747,6 +2820,7 @@ export class AgentManagementService {
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;
     let sessionPath: string | undefined;
+    let geminiMinimumToolDurationMs = 0;
     let normalizedToolReason: string | null = null;
     let requestedChatTitle: string | null = null;
     let tool: ProviderTool | null | undefined;
@@ -3113,6 +3187,19 @@ export class AgentManagementService {
           sessionAutoApprove = true;
         }
       }
+
+      const cachedProviderSettings =
+        cachedSessionConfig?.providerSettings &&
+        typeof cachedSessionConfig.providerSettings === 'object'
+          ? (cachedSessionConfig.providerSettings as Record<string, unknown>)
+          : null;
+      geminiMinimumToolDurationMs = this.resolveGeminiMinimumToolDurationMs({
+        providerHint:
+          cachedProviderSettings?.chatProvider ??
+          cachedSessionConfig?.provider ??
+          _meta?.chatProvider,
+        sessionPath,
+      });
 
       let pendingToolExecutionIdFromApproval: string | null = null;
       let pendingToolStartEmitted = false;
@@ -3808,6 +3895,8 @@ export class AgentManagementService {
             ? resultMeta.displayName.trim()
             : toolDisplayName;
 
+        await this.waitForMinimumToolDuration(toolStartTimeMs, geminiMinimumToolDurationMs);
+
         const toolDurationMs = Date.now() - toolStartTimeMs;
         console.log(
           `[ToolLatency] tool_complete session=${requestSessionId ?? 'unknown'} tool=${toolName} durationMs=${toolDurationMs} toolExecutionId=${toolExecutionId}`
@@ -3892,6 +3981,8 @@ export class AgentManagementService {
         console.error('Execute tool error (deferred):', deferredError);
         const deferredErrorMessage =
           deferredError instanceof Error ? deferredError.message : 'Failed to execute tool';
+
+        await this.waitForMinimumToolDuration(toolStartTimeMs, geminiMinimumToolDurationMs);
 
         if (this.agentLearningService && tool) {
           void this.agentLearningService.handleToolFailure({
@@ -4224,6 +4315,7 @@ export class AgentManagementService {
       }
 
       const result = await executeToolPromise;
+      await this.waitForMinimumToolDuration(toolStartTimeMs, geminiMinimumToolDurationMs);
       verboseLog(`✅ [AgentManagementService] Tool execution completed: ${toolName}`);
 
       // Apply chat title if requested via x_aglit_ai_set_chat_title
@@ -4408,6 +4500,8 @@ export class AgentManagementService {
       }
 
       const errorMessage = error instanceof Error ? error.message : 'Failed to execute tool';
+
+      await this.waitForMinimumToolDuration(toolStartTimeMs, geminiMinimumToolDurationMs);
 
       if (this.agentLearningService && tool) {
         void this.agentLearningService.handleToolFailure({
@@ -6107,6 +6201,10 @@ export class AgentManagementService {
     const toolTimeoutSeconds =
       toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
     const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
+    const geminiMinimumToolDurationMs = this.resolveGeminiMinimumToolDurationMs({
+      providerHint: agentConfig?.providerSettings?.chatProvider,
+      sessionPath,
+    });
 
     // Check if we have an SSE response stored for this approval
     const sseResponse = this.sseResponseRegistry.get(toolExecutionId);
@@ -6204,6 +6302,8 @@ export class AgentManagementService {
         const result =
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
 
+        await this.waitForMinimumToolDuration(toolStartTime, geminiMinimumToolDurationMs);
+
         if (sessionPath) {
           await this.logToolExecution(agentId, resolvedToolId, toolArgs, result, sessionPath, {
             toolExecutionId,
@@ -6296,6 +6396,8 @@ export class AgentManagementService {
       } catch (error) {
         console.error('❌ [AgentManagementService] Tool execution failed:', error);
         const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
+
+        await this.waitForMinimumToolDuration(toolStartTime, geminiMinimumToolDurationMs);
 
         if (sessionPath) {
           const failureResult = {
@@ -6434,6 +6536,10 @@ export class AgentManagementService {
     }
 
     const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig ?? null, toolName, toolArgs);
+    const geminiMinimumToolDurationMs = this.resolveGeminiMinimumToolDurationMs({
+      providerHint: agentConfig?.providerSettings?.chatProvider,
+      sessionPath,
+    });
 
     // Execute tool in background, similar to approvePendingTool
     void (async () => {
@@ -6480,6 +6586,8 @@ export class AgentManagementService {
         const result =
           racePromises.length > 1 ? await Promise.race(racePromises) : await executionPromise;
 
+        await this.waitForMinimumToolDuration(toolStartTime, geminiMinimumToolDurationMs);
+
         if (sessionPath) {
           await this.logToolExecution(agentId, toolName, toolArgs, result, sessionPath, {
             toolExecutionId,
@@ -6508,6 +6616,7 @@ export class AgentManagementService {
       } catch (error) {
         console.error('❌ [AgentManagementService] Fallback tool execution failed:', error);
         const errorMessage = error instanceof Error ? error.message : 'Tool execution failed';
+        await this.waitForMinimumToolDuration(toolStartTime, geminiMinimumToolDurationMs);
         const errorResult: CallToolResult = {
           content: [{ type: 'text' as const, text: `Error: ${errorMessage}` }],
           isError: true,

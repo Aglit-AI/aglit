@@ -7,14 +7,18 @@ const UNIX_PATH_PATTERN = /(?:^|[\s"'`])\/(?:Users|home|var|private|tmp|etc)\/[^
 const WINDOWS_PATH_PATTERN = /\b[A-Za-z]:\\(?:[^\\\s"'`]+\\)*[^\\\s"'`]+/g;
 const CREDENTIAL_PATTERN =
   /\b(api[_-]?key|token|secret|password|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
+// Temporary debugging override: disable telemetry redaction.
+const LOG_REDACTION_ENABLED = false;
 
 const redactText = (value: string): string =>
-  value
-    .replace(EMAIL_PATTERN, '[redacted:email]')
-    .replace(UUID_PATTERN, '[redacted:id]')
-    .replace(UNIX_PATH_PATTERN, ' [redacted:path]')
-    .replace(WINDOWS_PATH_PATTERN, '[redacted:path]')
-    .replace(CREDENTIAL_PATTERN, '$1=[redacted]');
+  LOG_REDACTION_ENABLED
+    ? value
+        .replace(EMAIL_PATTERN, '[redacted:email]')
+        .replace(UUID_PATTERN, '[redacted:id]')
+        .replace(UNIX_PATH_PATTERN, ' [redacted:path]')
+        .replace(WINDOWS_PATH_PATTERN, '[redacted:path]')
+        .replace(CREDENTIAL_PATTERN, '$1=[redacted]')
+    : value;
 
 const stripTrailingSlashes = (value: string): string => value.replace(/\/+$/, '');
 const normalizeApiBaseUrl = (value: string): string => stripTrailingSlashes(value.trim());

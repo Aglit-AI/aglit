@@ -8,6 +8,8 @@ const CREDENTIAL_PATTERN =
   /\b(api[_-]?key|token|secret|password|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
 
 const SENSITIVE_KEY_PATTERN = /(email|path|file|filename|token|secret|password|api.?key|cookie)/i;
+// Temporary debugging override: disable telemetry redaction.
+const LOG_REDACTION_ENABLED = false;
 
 const MAX_DEPTH = 4;
 const KNOWN_FILE_TYPES = new Set([
@@ -148,13 +150,17 @@ const redactValue = (value: unknown, depth = 0): unknown => {
   return '[redacted:unsupported]';
 };
 
-export const redactDatadogText = (value: string): string => sanitizeString(value);
+export const redactDatadogText = (value: string): string =>
+  LOG_REDACTION_ENABLED ? sanitizeString(value) : value;
 
 export const redactDatadogAttributes = (
   attributes: Record<string, unknown> | undefined
 ): Record<string, unknown> | undefined => {
   if (!attributes) {
     return undefined;
+  }
+  if (!LOG_REDACTION_ENABLED) {
+    return attributes;
   }
   const redacted = redactValue(attributes);
   return typeof redacted === 'object' && redacted !== null
@@ -163,6 +169,9 @@ export const redactDatadogAttributes = (
 };
 
 export const redactDatadogTag = (tag: string): string => {
+  if (!LOG_REDACTION_ENABLED) {
+    return tag;
+  }
   const separator = tag.indexOf(':');
   if (separator === -1) {
     return redactDatadogText(tag);

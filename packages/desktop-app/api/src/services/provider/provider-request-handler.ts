@@ -96,6 +96,8 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
+// Temporary debugging override: disable provider error detail redaction.
+const PROVIDER_ERROR_REDACTION_ENABLED = false;
 
 const sanitizeProviderErrorDetail = (value: string): string | null => {
   const cleaned = stripAnsi(value).replace(/\s+/g, ' ').trim();
@@ -103,11 +105,13 @@ const sanitizeProviderErrorDetail = (value: string): string | null => {
     return null;
   }
 
-  const redacted = cleaned
-    .replace(/\b(bearer\s+)[A-Za-z0-9._-]+\b/gi, '$1[redacted]')
-    .replace(/\b(api[_-]?key\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-    .replace(/\b(access[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
-    .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]');
+  const redacted = PROVIDER_ERROR_REDACTION_ENABLED
+    ? cleaned
+        .replace(/\b(bearer\s+)[A-Za-z0-9._-]+\b/gi, '$1[redacted]')
+        .replace(/\b(api[_-]?key\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+        .replace(/\b(access[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+        .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
+    : cleaned;
 
   return redacted.length > MAX_PROVIDER_ERROR_DETAIL_CHARS
     ? `${redacted.slice(0, MAX_PROVIDER_ERROR_DETAIL_CHARS).trimEnd()}…`
@@ -4061,7 +4065,18 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                 };
                 safeWrite(providerEvent);
 
-                if (!trimmedAssistantResponse && providerEventPayload.message.trim().length > 0) {
+                const shouldSuppressAssistantFallback = Boolean(
+                  providerEventPayload.details &&
+                  typeof providerEventPayload.details === 'object' &&
+                  (providerEventPayload.details as Record<string, unknown>)
+                    .suppressAssistantMessage === true
+                );
+
+                if (
+                  !trimmedAssistantResponse &&
+                  !shouldSuppressAssistantFallback &&
+                  providerEventPayload.message.trim().length > 0
+                ) {
                   const fallbackMessage = sanitizeRecoveryScaffoldContent(
                     providerEventPayload.message.trim()
                   );

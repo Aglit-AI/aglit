@@ -1934,10 +1934,13 @@ export class GeminiAdapter implements ProviderAdapter {
       } else if (!providerEvent && shouldSuppressLimitNotice) {
         // Suppress non-terminal quota/rate-limit errors from surfacing in chat.
         assistantResponse = undefined;
+        const suppressibleDetails: Record<string, unknown> = detail ? { detail } : {};
+        suppressibleDetails.suppressAssistantMessage = true;
+        suppressibleDetails.transientCapacity = true;
         providerEvent = {
           type: 'provider_error',
           message: detail ?? combined,
-          details: detail ? { detail } : undefined,
+          details: suppressibleDetails,
         };
       } else if (!providerEvent && combined) {
         const detailText = this.truncateForDisplay(combined);

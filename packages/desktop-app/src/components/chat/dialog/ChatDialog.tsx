@@ -5100,30 +5100,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     }
   }, [orderedStreams]);
 
-  const STREAM_PREVIEWS_PER_PAGE = 12;
-  const [streamPreviewPage, setStreamPreviewPage] = useState(0);
-
-  useEffect(() => {
-    const totalPages = Math.max(1, Math.ceil(orderedStreams.length / STREAM_PREVIEWS_PER_PAGE));
-    setStreamPreviewPage(prev => Math.min(Math.max(prev, 0), totalPages - 1));
-  }, [orderedStreams.length, STREAM_PREVIEWS_PER_PAGE]);
-
-  const streamPreviewPagination = useMemo(() => {
-    const total = orderedStreams.length;
-    const totalPages = Math.max(1, Math.ceil(total / STREAM_PREVIEWS_PER_PAGE));
-    const safePage = Math.min(Math.max(0, streamPreviewPage), totalPages - 1);
-    const start = safePage * STREAM_PREVIEWS_PER_PAGE;
-    const end = Math.min(start + STREAM_PREVIEWS_PER_PAGE, total);
-    return {
-      items: orderedStreams.slice(start, end),
-      total,
-      totalPages,
-      page: safePage,
-      start: total === 0 ? 0 : start + 1,
-      end,
-    };
-  }, [orderedStreams, streamPreviewPage, STREAM_PREVIEWS_PER_PAGE]);
-
   const visibleStreams = useMemo(() => {
     chatDialogStreamLog('[ChatDialog] visibleStreams', {
       total: orderedStreams.length,
@@ -5880,36 +5856,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             }
           >
             <div className="flex items-center gap-2 min-w-0">
-              {streamPreviewPagination.totalPages > 1 ? (
-                <div className="flex items-center gap-1 rounded-md border border-slate-700/60 bg-slate-900/70 px-1.5 py-1 text-[10px] text-slate-300">
-                  <button
-                    type="button"
-                    onClick={() => setStreamPreviewPage(prev => Math.max(0, prev - 1))}
-                    disabled={streamPreviewPagination.page === 0}
-                    className="rounded px-1.5 py-0.5 text-slate-300 transition hover:bg-slate-700/70 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Prev
-                  </button>
-                  <span className="text-slate-400">
-                    {streamPreviewPagination.start}-{streamPreviewPagination.end}/
-                    {streamPreviewPagination.total}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setStreamPreviewPage(prev =>
-                        Math.min(streamPreviewPagination.totalPages - 1, prev + 1)
-                      )
-                    }
-                    disabled={
-                      streamPreviewPagination.page >= streamPreviewPagination.totalPages - 1
-                    }
-                    className="rounded px-1.5 py-0.5 text-slate-300 transition hover:bg-slate-700/70 disabled:opacity-40 disabled:cursor-not-allowed"
-                  >
-                    Next
-                  </button>
-                </div>
-              ) : null}
               <div
                 ref={streamPreviewContainerRef}
                 className="flex flex-nowrap gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-600 scrollbar-track-transparent cursor-grab active:cursor-grabbing"
@@ -5920,7 +5866,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 onClickCapture={handleStreamPreviewClickCapture}
                 onWheel={handleStreamPreviewWheel}
               >
-                {streamPreviewPagination.items.map(stream => {
+                {orderedStreams.map(stream => {
                   const previewSessionId = stream.sessionId ?? sessionIdForStreams ?? null;
                   if (!previewSessionId) return null;
                   return (
