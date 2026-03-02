@@ -138,6 +138,57 @@ export const manualAdditions = {
           sizeLabel: '大小：',
         },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | 让你的电脑为你工作',
+            description:
+              '使用 Aglit AI 让你的电脑为你工作。它是一款安全的电脑智能体，可自动执行浏览器、应用和终端流程，并提供明确审批、范围权限与本地优先控制。',
+            keywords:
+              '安全电脑智能体, OpenClaw 替代方案, AI 电脑操作, 浏览器自动化 AI, 终端自动化 AI, 桌面 AI 智能体, AI 智能体安全, 审批机制, 范围权限, MCP 智能体',
+            ogImageAlt: 'Aglit AI 安全电脑智能体平台',
+          },
+          app: {
+            title: 'Aglit AI 应用 | 安全电脑智能体工作区',
+            description:
+              '使用 Aglit AI 应用运行安全的电脑智能体，并通过受控访问与审批流程保持掌控。',
+            ogImageAlt: 'Aglit AI 安全电脑智能体',
+          },
+          privacy: {
+            title: '隐私政策 | Aglit AI',
+            description: '了解 Aglit AI 如何处理其安全电脑智能体平台中的数据、分析、留存与安全。',
+            ogImageAlt: 'Aglit AI 隐私政策',
+          },
+          terms: {
+            title: '服务条款 | Aglit AI',
+            description: '查看 Aglit AI 服务条款，包括电脑智能体使用相关的安全提醒与责任。',
+            ogImageAlt: 'Aglit AI 服务条款',
+          },
+          security: {
+            title: '安全 | Aglit AI',
+            description:
+              '了解 Aglit AI 如何通过审批关卡、范围权限和可审计操作来保障电脑智能体自动化安全。',
+            ogImageAlt: 'Aglit AI 安全概览',
+            pageName: 'Aglit AI 安全',
+            pageDescription: 'Aglit AI 电脑智能体安全概览，包括审批、范围访问与可观测性。',
+          },
+          blog: {
+            title: 'Aglit AI 博客 | 安全电脑智能体洞察',
+            description: '阅读关于安全电脑智能体、自动化安全和可控 AI 工作流的实用指南。',
+            ogImageAlt: 'Aglit AI 博客',
+            topicNotFoundTitle: '未找到主题 | Aglit AI 博客',
+            topicNotFoundDescription: '浏览 Aglit AI 博客，获取安全电脑智能体指南。',
+            articleNotFoundTitle: '未找到文章 | Aglit AI 博客',
+            articleNotFoundDescription: '浏览 Aglit AI 博客，获取安全电脑智能体指南。',
+          },
+          subscription: {
+            successTitle: '订阅已激活 | Aglit AI',
+            successDescription: 'Aglit AI 订阅激活状态。',
+            cancelledTitle: '订阅已取消 | Aglit AI',
+            cancelledDescription: 'Aglit AI 订阅取消状态。',
+          },
+        },
+      },
     },
   },
   ja: {
@@ -280,6 +331,63 @@ export const manualAdditions = {
           sizeLabel: 'サイズ:',
         },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | あなたの代わりにコンピューターが働く',
+            description:
+              'Aglit AI なら、コンピューターがあなたの代わりに働きます。明示的な承認、スコープ付き権限、ローカルファースト制御で、ブラウザー・アプリ・ターミナルの作業を安全に自動化します。',
+            keywords:
+              '安全なコンピューターエージェント, OpenClaw 代替, AI コンピューター操作, ブラウザー自動化 AI, ターミナル自動化 AI, デスクトップ AI エージェント, AI エージェント セキュリティ, 承認フロー, スコープ権限, MCP エージェント',
+            ogImageAlt: 'Aglit AI セキュア コンピューターエージェント プラットフォーム',
+          },
+          app: {
+            title: 'Aglit AI アプリ | セキュアなコンピューターエージェント ワークスペース',
+            description:
+              'Aglit AI アプリで安全なコンピューターエージェントを実行し、制御されたアクセスと承認フローを運用できます。',
+            ogImageAlt: 'Aglit AI セキュア コンピューターエージェント',
+          },
+          privacy: {
+            title: 'プライバシーポリシー | Aglit AI',
+            description:
+              'Aglit AI がセキュアなコンピューターエージェント基盤でデータ、分析、保持、セキュリティをどう扱うかを確認できます。',
+            ogImageAlt: 'Aglit AI プライバシーポリシー',
+          },
+          terms: {
+            title: '利用規約 | Aglit AI',
+            description:
+              'コンピューターエージェント利用時のセキュリティ注意事項と責任を含む Aglit AI の利用規約をご確認ください。',
+            ogImageAlt: 'Aglit AI 利用規約',
+          },
+          security: {
+            title: 'セキュリティ | Aglit AI',
+            description:
+              '承認ゲート、スコープ付き権限、監査可能な操作により、Aglit AI が自動化をどう保護するかを紹介します。',
+            ogImageAlt: 'Aglit AI セキュリティ概要',
+            pageName: 'Aglit AI セキュリティ',
+            pageDescription:
+              '承認、スコープ付きアクセス、可観測性を含む Aglit AI コンピューターエージェントのセキュリティ概要。',
+          },
+          blog: {
+            title: 'Aglit AI ブログ | セキュアなコンピューターエージェント知見',
+            description:
+              'セキュアなコンピューターエージェント、自動化の安全性、制御可能な AI ワークフローに関する実践ガイド。',
+            ogImageAlt: 'Aglit AI ブログ',
+            topicNotFoundTitle: 'トピックが見つかりません | Aglit AI ブログ',
+            topicNotFoundDescription:
+              'Aglit AI ブログでセキュアなコンピューターエージェントのガイドを閲覧してください。',
+            articleNotFoundTitle: '記事が見つかりません | Aglit AI ブログ',
+            articleNotFoundDescription:
+              'Aglit AI ブログでセキュアなコンピューターエージェントのガイドを閲覧してください。',
+          },
+          subscription: {
+            successTitle: 'サブスクリプションが有効化されました | Aglit AI',
+            successDescription: 'Aglit AI サブスクリプションの有効化ステータスです。',
+            cancelledTitle: 'サブスクリプションがキャンセルされました | Aglit AI',
+            cancelledDescription: 'Aglit AI サブスクリプションのキャンセルステータスです。',
+          },
+        },
+      },
     },
   },
   ko: {
@@ -414,6 +522,63 @@ export const manualAdditions = {
           progressLabel: '진행률:',
           savedToLabel: '저장 위치:',
           sizeLabel: '크기:',
+        },
+      },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | 컴퓨터가 당신을 위해 일하게 하세요',
+            description:
+              'Aglit AI로 컴퓨터가 대신 일하게 하세요. 명시적 승인, 범위 제한 권한, 로컬 우선 제어로 브라우저·앱·터미널 워크플로를 안전하게 자동화합니다.',
+            keywords:
+              '보안 컴퓨터 에이전트, OpenClaw 대안, AI 컴퓨터 사용, 브라우저 자동화 AI, 터미널 자동화 AI, 데스크톱 AI 에이전트, AI 에이전트 보안, 승인 게이트, 범위 권한, MCP 에이전트',
+            ogImageAlt: 'Aglit AI 보안 컴퓨터 에이전트 플랫폼',
+          },
+          app: {
+            title: 'Aglit AI 앱 | 보안 컴퓨터 에이전트 워크스페이스',
+            description:
+              'Aglit AI 앱에서 보안 컴퓨터 에이전트를 실행하고 제어된 접근 및 승인 워크플로를 운영하세요.',
+            ogImageAlt: 'Aglit AI 보안 컴퓨터 에이전트',
+          },
+          privacy: {
+            title: '개인정보 처리방침 | Aglit AI',
+            description:
+              'Aglit AI가 보안 컴퓨터 에이전트 플랫폼에서 데이터, 분석, 보존, 보안을 처리하는 방식을 확인하세요.',
+            ogImageAlt: 'Aglit AI 개인정보 처리방침',
+          },
+          terms: {
+            title: '이용약관 | Aglit AI',
+            description:
+              '컴퓨터 에이전트 사용 시 보안 경고와 책임을 포함한 Aglit AI 이용약관을 확인하세요.',
+            ogImageAlt: 'Aglit AI 이용약관',
+          },
+          security: {
+            title: '보안 | Aglit AI',
+            description:
+              'Aglit AI가 승인 게이트, 범위 권한, 감사 가능한 작업으로 컴퓨터 에이전트 자동화를 어떻게 보호하는지 알아보세요.',
+            ogImageAlt: 'Aglit AI 보안 개요',
+            pageName: 'Aglit AI 보안',
+            pageDescription:
+              '승인, 범위 접근, 가시성을 포함한 Aglit AI 컴퓨터 에이전트 보안 개요입니다.',
+          },
+          blog: {
+            title: 'Aglit AI 블로그 | 보안 컴퓨터 에이전트 인사이트',
+            description:
+              '보안 컴퓨터 에이전트, 자동화 안전성, 통제 가능한 AI 워크플로 운영 가이드를 읽어보세요.',
+            ogImageAlt: 'Aglit AI 블로그',
+            topicNotFoundTitle: '주제를 찾을 수 없음 | Aglit AI 블로그',
+            topicNotFoundDescription:
+              '보안 컴퓨터 에이전트 가이드를 보려면 Aglit AI 블로그를 둘러보세요.',
+            articleNotFoundTitle: '문서를 찾을 수 없음 | Aglit AI 블로그',
+            articleNotFoundDescription:
+              '보안 컴퓨터 에이전트 가이드를 보려면 Aglit AI 블로그를 둘러보세요.',
+          },
+          subscription: {
+            successTitle: '구독 활성화됨 | Aglit AI',
+            successDescription: 'Aglit AI 구독 활성화 상태입니다.',
+            cancelledTitle: '구독 취소됨 | Aglit AI',
+            cancelledDescription: 'Aglit AI 구독 취소 상태입니다.',
+          },
         },
       },
     },
@@ -556,6 +721,61 @@ export const manualAdditions = {
           progressLabel: 'प्रगति:',
           savedToLabel: 'यहाँ सहेजा गया:',
           sizeLabel: 'आकार:',
+        },
+      },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | अपने कंप्यूटर से अपना काम करवाएँ',
+            description:
+              'Aglit AI के साथ अपने कंप्यूटर से काम करवाएँ। यह एक सुरक्षित कंप्यूटर एजेंट है जो स्पष्ट अप्रूवल, सीमित अनुमतियों और लोकल-फर्स्ट नियंत्रण के साथ ब्राउज़र, ऐप और टर्मिनल वर्कफ़्लो ऑटोमेट करता है।',
+            keywords:
+              'सुरक्षित कंप्यूटर एजेंट, OpenClaw विकल्प, AI कंप्यूटर उपयोग, ब्राउज़र ऑटोमेशन AI, टर्मिनल ऑटोमेशन AI, डेस्कटॉप AI एजेंट, AI एजेंट सुरक्षा, अनुमोदन, सीमित अनुमतियाँ, MCP एजेंट',
+            ogImageAlt: 'Aglit AI सुरक्षित कंप्यूटर एजेंट प्लेटफ़ॉर्म',
+          },
+          app: {
+            title: 'Aglit AI ऐप | सुरक्षित कंप्यूटर एजेंट वर्कस्पेस',
+            description:
+              'Aglit AI ऐप का उपयोग करके सुरक्षित कंप्यूटर एजेंट चलाएँ और नियंत्रित एक्सेस व अप्रूवल वर्कफ़्लो के साथ काम करें।',
+            ogImageAlt: 'Aglit AI सुरक्षित कंप्यूटर एजेंट',
+          },
+          privacy: {
+            title: 'गोपनीयता नीति | Aglit AI',
+            description:
+              'जानें कि Aglit AI अपने सुरक्षित कंप्यूटर एजेंट प्लेटफ़ॉर्म में डेटा, एनालिटिक्स, रिटेंशन और सुरक्षा को कैसे संभालता है।',
+            ogImageAlt: 'Aglit AI गोपनीयता नीति',
+          },
+          terms: {
+            title: 'सेवा की शर्तें | Aglit AI',
+            description:
+              'कंप्यूटर एजेंट उपयोग से जुड़ी सुरक्षा चेतावनियों और ज़िम्मेदारियों सहित Aglit AI की सेवा शर्तें पढ़ें।',
+            ogImageAlt: 'Aglit AI सेवा शर्तें',
+          },
+          security: {
+            title: 'सुरक्षा | Aglit AI',
+            description:
+              'जानें कि Aglit AI अप्रूवल गेट, सीमित अनुमतियों और ऑडिट योग्य कार्रवाइयों से कंप्यूटर एजेंट ऑटोमेशन को कैसे सुरक्षित करता है।',
+            ogImageAlt: 'Aglit AI सुरक्षा अवलोकन',
+            pageName: 'Aglit AI सुरक्षा',
+            pageDescription:
+              'Aglit AI कंप्यूटर एजेंट की सुरक्षा का अवलोकन, जिसमें अप्रूवल, सीमित एक्सेस और ऑब्ज़र्वेबिलिटी शामिल है।',
+          },
+          blog: {
+            title: 'Aglit AI ब्लॉग | सुरक्षित कंप्यूटर एजेंट इनसाइट्स',
+            description:
+              'सुरक्षित कंप्यूटर एजेंट, ऑटोमेशन सुरक्षा और नियंत्रित AI वर्कफ़्लो पर व्यावहारिक गाइड पढ़ें।',
+            ogImageAlt: 'Aglit AI ब्लॉग',
+            topicNotFoundTitle: 'विषय नहीं मिला | Aglit AI ब्लॉग',
+            topicNotFoundDescription: 'सुरक्षित कंप्यूटर एजेंट गाइड के लिए Aglit AI ब्लॉग देखें।',
+            articleNotFoundTitle: 'लेख नहीं मिला | Aglit AI ब्लॉग',
+            articleNotFoundDescription: 'सुरक्षित कंप्यूटर एजेंट गाइड के लिए Aglit AI ब्लॉग देखें।',
+          },
+          subscription: {
+            successTitle: 'सब्सक्रिप्शन सक्रिय | Aglit AI',
+            successDescription: 'Aglit AI सब्सक्रिप्शन सक्रियण स्थिति।',
+            cancelledTitle: 'सब्सक्रिप्शन रद्द | Aglit AI',
+            cancelledDescription: 'Aglit AI सब्सक्रिप्शन रद्द स्थिति।',
+          },
         },
       },
     },
@@ -705,6 +925,63 @@ export const manualAdditions = {
           sizeLabel: 'Tamaño:',
         },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Deja que tu computadora trabaje por ti',
+            description:
+              'Deja que tu computadora trabaje por ti con Aglit AI, un agente de computadora seguro que automatiza flujos en navegador, apps y terminal con aprobaciones explícitas, permisos acotados y control local.',
+            keywords:
+              'agente de computadora seguro, alternativa a OpenClaw, uso de computadora con IA, automatización de navegador con IA, automatización de terminal con IA, agente de escritorio con IA, seguridad de agentes de IA, aprobaciones, permisos acotados, agente MCP',
+            ogImageAlt: 'Plataforma de agente de computadora seguro de Aglit AI',
+          },
+          app: {
+            title: 'Aglit AI App | Espacio de trabajo seguro para agentes de computadora',
+            description:
+              'Usa la app de Aglit AI para ejecutar agentes de computadora seguros con acceso controlado y flujos de aprobación.',
+            ogImageAlt: 'Agente de computadora seguro de Aglit AI',
+          },
+          privacy: {
+            title: 'Política de privacidad | Aglit AI',
+            description:
+              'Consulta cómo Aglit AI gestiona datos, analítica, retención y seguridad en su plataforma de agentes de computadora seguros.',
+            ogImageAlt: 'Política de privacidad de Aglit AI',
+          },
+          terms: {
+            title: 'Términos del servicio | Aglit AI',
+            description:
+              'Revisa los términos del servicio de Aglit AI, incluidas advertencias de seguridad y responsabilidades al usar agentes de computadora.',
+            ogImageAlt: 'Términos del servicio de Aglit AI',
+          },
+          security: {
+            title: 'Seguridad | Aglit AI',
+            description:
+              'Descubre cómo Aglit AI protege la automatización con agentes de computadora mediante puertas de aprobación, permisos acotados y acciones auditables.',
+            ogImageAlt: 'Resumen de seguridad de Aglit AI',
+            pageName: 'Seguridad de Aglit AI',
+            pageDescription:
+              'Resumen de seguridad para agentes de computadora de Aglit AI, incluyendo aprobaciones, acceso acotado y observabilidad.',
+          },
+          blog: {
+            title: 'Blog de Aglit AI | Ideas sobre agentes de computadora seguros',
+            description:
+              'Lee guías prácticas sobre agentes de computadora seguros, seguridad en automatización y operación de flujos de IA con control.',
+            ogImageAlt: 'Blog de Aglit AI',
+            topicNotFoundTitle: 'Tema no encontrado | Blog de Aglit AI',
+            topicNotFoundDescription:
+              'Explora el blog de Aglit AI para guías sobre agentes de computadora seguros.',
+            articleNotFoundTitle: 'Artículo no encontrado | Blog de Aglit AI',
+            articleNotFoundDescription:
+              'Explora el blog de Aglit AI para guías sobre agentes de computadora seguros.',
+          },
+          subscription: {
+            successTitle: 'Suscripción activada | Aglit AI',
+            successDescription: 'Estado de activación de la suscripción de Aglit AI.',
+            cancelledTitle: 'Suscripción cancelada | Aglit AI',
+            cancelledDescription: 'Estado de cancelación de la suscripción de Aglit AI.',
+          },
+        },
+      },
     },
   },
   fr: {
@@ -848,6 +1125,63 @@ export const manualAdditions = {
           sizeLabel: 'Taille :',
         },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Laissez votre ordinateur travailler pour vous',
+            description:
+              'Laissez votre ordinateur travailler pour vous avec Aglit AI, un agent informatique sécurisé qui automatise navigateur, applications et terminal avec validations explicites, permissions limitées et contrôle local.',
+            keywords:
+              'agent informatique sécurisé, alternative OpenClaw, usage informatique IA, automatisation navigateur IA, automatisation terminal IA, agent desktop IA, sécurité des agents IA, validations, permissions limitées, agent MCP',
+            ogImageAlt: 'Plateforme d’agent informatique sécurisé Aglit AI',
+          },
+          app: {
+            title: 'Application Aglit AI | Espace de travail sécurisé pour agents informatiques',
+            description:
+              'Utilisez l’application Aglit AI pour exécuter des agents informatiques sécurisés avec accès contrôlé et workflows d’approbation.',
+            ogImageAlt: 'Agent informatique sécurisé Aglit AI',
+          },
+          privacy: {
+            title: 'Politique de confidentialité | Aglit AI',
+            description:
+              'Découvrez comment Aglit AI gère les données, l’analytique, la rétention et la sécurité sur sa plateforme d’agents informatiques sécurisés.',
+            ogImageAlt: 'Politique de confidentialité Aglit AI',
+          },
+          terms: {
+            title: 'Conditions d’utilisation | Aglit AI',
+            description:
+              'Consultez les conditions d’utilisation d’Aglit AI, y compris les avertissements de sécurité et responsabilités liées à l’usage des agents informatiques.',
+            ogImageAlt: 'Conditions d’utilisation Aglit AI',
+          },
+          security: {
+            title: 'Sécurité | Aglit AI',
+            description:
+              'Découvrez comment Aglit AI sécurise l’automatisation par agents informatiques avec validations, permissions limitées et actions auditables.',
+            ogImageAlt: 'Vue d’ensemble sécurité Aglit AI',
+            pageName: 'Sécurité Aglit AI',
+            pageDescription:
+              'Vue d’ensemble de la sécurité des agents informatiques Aglit AI, incluant validations, accès limité et observabilité.',
+          },
+          blog: {
+            title: 'Blog Aglit AI | Insights sur les agents informatiques sécurisés',
+            description:
+              'Lisez des guides pratiques sur les agents informatiques sécurisés, la sécurité de l’automatisation et l’exploitation contrôlée des workflows IA.',
+            ogImageAlt: 'Blog Aglit AI',
+            topicNotFoundTitle: 'Sujet introuvable | Blog Aglit AI',
+            topicNotFoundDescription:
+              'Parcourez le blog Aglit AI pour des guides sur les agents informatiques sécurisés.',
+            articleNotFoundTitle: 'Article introuvable | Blog Aglit AI',
+            articleNotFoundDescription:
+              'Parcourez le blog Aglit AI pour des guides sur les agents informatiques sécurisés.',
+          },
+          subscription: {
+            successTitle: 'Abonnement activé | Aglit AI',
+            successDescription: 'État d’activation de l’abonnement Aglit AI.',
+            cancelledTitle: 'Abonnement annulé | Aglit AI',
+            cancelledDescription: 'État d’annulation de l’abonnement Aglit AI.',
+          },
+        },
+      },
     },
   },
   de: {
@@ -902,6 +1236,63 @@ export const manualAdditions = {
         actions: { title: 'Aktionen', addAction: 'Aktion hinzufügen' },
         notes: { title: 'Notizen' },
         agents: { title: 'Agenten' },
+      },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Lass deinen Computer für dich arbeiten',
+            description:
+              'Lass deinen Computer mit Aglit AI für dich arbeiten: ein sicherer Computer-Agent, der Browser-, App- und Terminal-Workflows mit expliziten Freigaben, begrenzten Rechten und lokalem Kontrollmodell automatisiert.',
+            keywords:
+              'sicherer Computer-Agent, OpenClaw Alternative, KI-Computerbedienung, Browser-Automatisierung KI, Terminal-Automatisierung KI, Desktop-KI-Agent, KI-Agent-Sicherheit, Freigaben, begrenzte Berechtigungen, MCP-Agent',
+            ogImageAlt: 'Aglit AI Plattform für sichere Computer-Agenten',
+          },
+          app: {
+            title: 'Aglit AI App | Sicherer Workspace für Computer-Agenten',
+            description:
+              'Nutze die Aglit AI App, um sichere Computer-Agenten mit kontrolliertem Zugriff und Freigabe-Workflows auszuführen.',
+            ogImageAlt: 'Aglit AI sicherer Computer-Agent',
+          },
+          privacy: {
+            title: 'Datenschutzerklärung | Aglit AI',
+            description:
+              'Erfahre, wie Aglit AI Daten, Analysen, Aufbewahrung und Sicherheit in seiner Plattform für sichere Computer-Agenten verarbeitet.',
+            ogImageAlt: 'Aglit AI Datenschutzerklärung',
+          },
+          terms: {
+            title: 'Nutzungsbedingungen | Aglit AI',
+            description:
+              'Lies die Aglit AI Nutzungsbedingungen einschließlich Sicherheitshinweisen und Verantwortlichkeiten bei der Nutzung von Computer-Agenten.',
+            ogImageAlt: 'Aglit AI Nutzungsbedingungen',
+          },
+          security: {
+            title: 'Sicherheit | Aglit AI',
+            description:
+              'Erfahre, wie Aglit AI die Automatisierung mit Computer-Agenten durch Freigabe-Gates, begrenzte Berechtigungen und auditierbare Aktionen absichert.',
+            ogImageAlt: 'Aglit AI Sicherheitsüberblick',
+            pageName: 'Aglit AI Sicherheit',
+            pageDescription:
+              'Sicherheitsüberblick für Aglit AI Computer-Agenten mit Freigaben, begrenztem Zugriff und Observability.',
+          },
+          blog: {
+            title: 'Aglit AI Blog | Einblicke zu sicheren Computer-Agenten',
+            description:
+              'Lies praxisnahe Leitfäden zu sicheren Computer-Agenten, Automatisierungssicherheit und kontrollierten KI-Workflows.',
+            ogImageAlt: 'Aglit AI Blog',
+            topicNotFoundTitle: 'Thema nicht gefunden | Aglit AI Blog',
+            topicNotFoundDescription:
+              'Durchsuche den Aglit AI Blog nach Leitfäden zu sicheren Computer-Agenten.',
+            articleNotFoundTitle: 'Artikel nicht gefunden | Aglit AI Blog',
+            articleNotFoundDescription:
+              'Durchsuche den Aglit AI Blog nach Leitfäden zu sicheren Computer-Agenten.',
+          },
+          subscription: {
+            successTitle: 'Abonnement aktiviert | Aglit AI',
+            successDescription: 'Aktivierungsstatus des Aglit AI Abonnements.',
+            cancelledTitle: 'Abonnement gekündigt | Aglit AI',
+            cancelledDescription: 'Kündigungsstatus des Aglit AI Abonnements.',
+          },
+        },
       },
     },
   },
@@ -958,6 +1349,63 @@ export const manualAdditions = {
         notes: { title: 'Note' },
         agents: { title: 'Agenti' },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Lascia che il tuo computer lavori per te',
+            description:
+              'Con Aglit AI, il tuo computer lavora per te. È un agente computer sicuro che automatizza browser, app e terminale con approvazioni esplicite, permessi limitati e controllo locale.',
+            keywords:
+              'agente computer sicuro, alternativa a OpenClaw, uso del computer con IA, automazione browser IA, automazione terminale IA, agente desktop IA, sicurezza agenti IA, approvazioni, permessi limitati, agente MCP',
+            ogImageAlt: 'Piattaforma Aglit AI per agenti computer sicuri',
+          },
+          app: {
+            title: 'App Aglit AI | Workspace sicuro per agenti computer',
+            description:
+              'Usa l’app Aglit AI per eseguire agenti computer sicuri con accesso controllato e flussi di approvazione.',
+            ogImageAlt: 'Agente computer sicuro Aglit AI',
+          },
+          privacy: {
+            title: 'Informativa sulla privacy | Aglit AI',
+            description:
+              'Scopri come Aglit AI gestisce dati, analytics, conservazione e sicurezza nella sua piattaforma di agenti computer sicuri.',
+            ogImageAlt: 'Informativa privacy Aglit AI',
+          },
+          terms: {
+            title: 'Termini di servizio | Aglit AI',
+            description:
+              'Consulta i termini di servizio di Aglit AI, incluse avvertenze di sicurezza e responsabilità per l’uso degli agenti computer.',
+            ogImageAlt: 'Termini di servizio Aglit AI',
+          },
+          security: {
+            title: 'Sicurezza | Aglit AI',
+            description:
+              'Scopri come Aglit AI protegge l’automazione con agenti computer tramite gate di approvazione, permessi limitati e azioni verificabili.',
+            ogImageAlt: 'Panoramica sicurezza Aglit AI',
+            pageName: 'Sicurezza Aglit AI',
+            pageDescription:
+              'Panoramica della sicurezza per gli agenti computer Aglit AI, incluse approvazioni, accesso limitato e osservabilità.',
+          },
+          blog: {
+            title: 'Blog Aglit AI | Insight su agenti computer sicuri',
+            description:
+              'Leggi guide pratiche su agenti computer sicuri, sicurezza dell’automazione e gestione controllata dei workflow IA.',
+            ogImageAlt: 'Blog Aglit AI',
+            topicNotFoundTitle: 'Argomento non trovato | Blog Aglit AI',
+            topicNotFoundDescription:
+              'Sfoglia il blog Aglit AI per guide sugli agenti computer sicuri.',
+            articleNotFoundTitle: 'Articolo non trovato | Blog Aglit AI',
+            articleNotFoundDescription:
+              'Sfoglia il blog Aglit AI per guide sugli agenti computer sicuri.',
+          },
+          subscription: {
+            successTitle: 'Abbonamento attivato | Aglit AI',
+            successDescription: 'Stato di attivazione dell’abbonamento Aglit AI.',
+            cancelledTitle: 'Abbonamento annullato | Aglit AI',
+            cancelledDescription: 'Stato di annullamento dell’abbonamento Aglit AI.',
+          },
+        },
+      },
     },
   },
   pt: {
@@ -1013,6 +1461,63 @@ export const manualAdditions = {
         notes: { title: 'Notas' },
         agents: { title: 'Agentes' },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Deixe seu computador trabalhar por você',
+            description:
+              'Com a Aglit AI, seu computador trabalha por você. É um agente de computador seguro que automatiza navegador, apps e terminal com aprovações explícitas, permissões limitadas e controle local.',
+            keywords:
+              'agente de computador seguro, alternativa ao OpenClaw, uso de computador com IA, automação de navegador com IA, automação de terminal com IA, agente de desktop com IA, segurança de agentes de IA, aprovações, permissões limitadas, agente MCP',
+            ogImageAlt: 'Plataforma de agente de computador seguro da Aglit AI',
+          },
+          app: {
+            title: 'App Aglit AI | Espaço seguro para agentes de computador',
+            description:
+              'Use o app da Aglit AI para executar agentes de computador seguros com acesso controlado e fluxos de aprovação.',
+            ogImageAlt: 'Agente de computador seguro da Aglit AI',
+          },
+          privacy: {
+            title: 'Política de privacidade | Aglit AI',
+            description:
+              'Veja como a Aglit AI trata dados, analytics, retenção e segurança em sua plataforma de agentes de computador seguros.',
+            ogImageAlt: 'Política de privacidade da Aglit AI',
+          },
+          terms: {
+            title: 'Termos de serviço | Aglit AI',
+            description:
+              'Revise os termos de serviço da Aglit AI, incluindo alertas de segurança e responsabilidades no uso de agentes de computador.',
+            ogImageAlt: 'Termos de serviço da Aglit AI',
+          },
+          security: {
+            title: 'Segurança | Aglit AI',
+            description:
+              'Saiba como a Aglit AI protege a automação com agentes de computador por meio de aprovações, permissões limitadas e ações auditáveis.',
+            ogImageAlt: 'Visão geral de segurança da Aglit AI',
+            pageName: 'Segurança da Aglit AI',
+            pageDescription:
+              'Visão geral de segurança dos agentes de computador da Aglit AI, incluindo aprovações, acesso limitado e observabilidade.',
+          },
+          blog: {
+            title: 'Blog da Aglit AI | Insights sobre agentes de computador seguros',
+            description:
+              'Leia guias práticos sobre agentes de computador seguros, segurança de automação e operação de fluxos de IA com controle.',
+            ogImageAlt: 'Blog da Aglit AI',
+            topicNotFoundTitle: 'Tópico não encontrado | Blog da Aglit AI',
+            topicNotFoundDescription:
+              'Navegue pelo blog da Aglit AI para guias sobre agentes de computador seguros.',
+            articleNotFoundTitle: 'Artigo não encontrado | Blog da Aglit AI',
+            articleNotFoundDescription:
+              'Navegue pelo blog da Aglit AI para guias sobre agentes de computador seguros.',
+          },
+          subscription: {
+            successTitle: 'Assinatura ativada | Aglit AI',
+            successDescription: 'Status de ativação da assinatura da Aglit AI.',
+            cancelledTitle: 'Assinatura cancelada | Aglit AI',
+            cancelledDescription: 'Status de cancelamento da assinatura da Aglit AI.',
+          },
+        },
+      },
     },
   },
   ru: {
@@ -1062,6 +1567,63 @@ export const manualAdditions = {
         actions: { title: 'Действия', addAction: 'Добавить действие' },
         notes: { title: 'Заметки' },
         agents: { title: 'Агенты' },
+      },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Пусть компьютер работает за вас',
+            description:
+              'С Aglit AI ваш компьютер работает за вас. Это безопасный компьютерный агент, который автоматизирует браузер, приложения и терминал с явными подтверждениями, ограниченными правами и локальным контролем.',
+            keywords:
+              'безопасный компьютерный агент, альтернатива OpenClaw, использование компьютера с ИИ, автоматизация браузера ИИ, автоматизация терминала ИИ, desktop ИИ агент, безопасность ИИ агентов, подтверждения, ограниченные разрешения, MCP агент',
+            ogImageAlt: 'Платформа безопасных компьютерных агентов Aglit AI',
+          },
+          app: {
+            title: 'Приложение Aglit AI | Безопасное рабочее пространство компьютерных агентов',
+            description:
+              'Используйте приложение Aglit AI для запуска безопасных компьютерных агентов с контролируемым доступом и процессами подтверждения.',
+            ogImageAlt: 'Безопасный компьютерный агент Aglit AI',
+          },
+          privacy: {
+            title: 'Политика конфиденциальности | Aglit AI',
+            description:
+              'Узнайте, как Aglit AI обрабатывает данные, аналитику, хранение и безопасность в своей платформе безопасных компьютерных агентов.',
+            ogImageAlt: 'Политика конфиденциальности Aglit AI',
+          },
+          terms: {
+            title: 'Условия использования | Aglit AI',
+            description:
+              'Ознакомьтесь с условиями использования Aglit AI, включая предупреждения по безопасности и ответственность при работе с компьютерными агентами.',
+            ogImageAlt: 'Условия использования Aglit AI',
+          },
+          security: {
+            title: 'Безопасность | Aglit AI',
+            description:
+              'Узнайте, как Aglit AI защищает автоматизацию компьютерных агентов с помощью этапов подтверждения, ограниченных прав и аудируемых действий.',
+            ogImageAlt: 'Обзор безопасности Aglit AI',
+            pageName: 'Безопасность Aglit AI',
+            pageDescription:
+              'Обзор безопасности компьютерных агентов Aglit AI, включая подтверждения, ограниченный доступ и наблюдаемость.',
+          },
+          blog: {
+            title: 'Блог Aglit AI | Инсайты по безопасным компьютерным агентам',
+            description:
+              'Читайте практические руководства по безопасным компьютерным агентам, безопасности автоматизации и управляемым ИИ-процессам.',
+            ogImageAlt: 'Блог Aglit AI',
+            topicNotFoundTitle: 'Тема не найдена | Блог Aglit AI',
+            topicNotFoundDescription:
+              'Просмотрите блог Aglit AI, чтобы найти руководства по безопасным компьютерным агентам.',
+            articleNotFoundTitle: 'Статья не найдена | Блог Aglit AI',
+            articleNotFoundDescription:
+              'Просмотрите блог Aglit AI, чтобы найти руководства по безопасным компьютерным агентам.',
+          },
+          subscription: {
+            successTitle: 'Подписка активирована | Aglit AI',
+            successDescription: 'Статус активации подписки Aglit AI.',
+            cancelledTitle: 'Подписка отменена | Aglit AI',
+            cancelledDescription: 'Статус отмены подписки Aglit AI.',
+          },
+        },
       },
     },
   },
@@ -1118,6 +1680,63 @@ export const manualAdditions = {
         notes: { title: 'Notatki' },
         agents: { title: 'Agenci' },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Pozwól komputerowi pracować za Ciebie',
+            description:
+              'Z Aglit AI Twój komputer może pracować za Ciebie. To bezpieczny agent komputerowy automatyzujący przeglądarkę, aplikacje i terminal dzięki jawnym zgodom, ograniczonym uprawnieniom i lokalnej kontroli.',
+            keywords:
+              'bezpieczny agent komputerowy, alternatywa OpenClaw, użycie komputera z AI, automatyzacja przeglądarki AI, automatyzacja terminala AI, desktopowy agent AI, bezpieczeństwo agentów AI, zgody, ograniczone uprawnienia, agent MCP',
+            ogImageAlt: 'Platforma bezpiecznych agentów komputerowych Aglit AI',
+          },
+          app: {
+            title: 'Aplikacja Aglit AI | Bezpieczna przestrzeń pracy dla agentów komputerowych',
+            description:
+              'Korzystaj z aplikacji Aglit AI, aby uruchamiać bezpiecznych agentów komputerowych z kontrolowanym dostępem i przepływami zatwierdzeń.',
+            ogImageAlt: 'Bezpieczny agent komputerowy Aglit AI',
+          },
+          privacy: {
+            title: 'Polityka prywatności | Aglit AI',
+            description:
+              'Sprawdź, jak Aglit AI obsługuje dane, analitykę, retencję i bezpieczeństwo na swojej platformie bezpiecznych agentów komputerowych.',
+            ogImageAlt: 'Polityka prywatności Aglit AI',
+          },
+          terms: {
+            title: 'Regulamin | Aglit AI',
+            description:
+              'Zapoznaj się z regulaminem Aglit AI, w tym ostrzeżeniami bezpieczeństwa i odpowiedzialnością za korzystanie z agentów komputerowych.',
+            ogImageAlt: 'Regulamin Aglit AI',
+          },
+          security: {
+            title: 'Bezpieczeństwo | Aglit AI',
+            description:
+              'Zobacz, jak Aglit AI zabezpiecza automatyzację agentów komputerowych przez bramki zatwierdzeń, ograniczone uprawnienia i audytowalne działania.',
+            ogImageAlt: 'Przegląd bezpieczeństwa Aglit AI',
+            pageName: 'Bezpieczeństwo Aglit AI',
+            pageDescription:
+              'Przegląd bezpieczeństwa agentów komputerowych Aglit AI: zatwierdzenia, ograniczony dostęp i obserwowalność.',
+          },
+          blog: {
+            title: 'Blog Aglit AI | Wiedza o bezpiecznych agentach komputerowych',
+            description:
+              'Czytaj praktyczne poradniki o bezpiecznych agentach komputerowych, bezpieczeństwie automatyzacji i kontrolowanym prowadzeniu przepływów AI.',
+            ogImageAlt: 'Blog Aglit AI',
+            topicNotFoundTitle: 'Nie znaleziono tematu | Blog Aglit AI',
+            topicNotFoundDescription:
+              'Przeglądaj blog Aglit AI, aby znaleźć poradniki o bezpiecznych agentach komputerowych.',
+            articleNotFoundTitle: 'Nie znaleziono artykułu | Blog Aglit AI',
+            articleNotFoundDescription:
+              'Przeglądaj blog Aglit AI, aby znaleźć poradniki o bezpiecznych agentach komputerowych.',
+          },
+          subscription: {
+            successTitle: 'Subskrypcja aktywowana | Aglit AI',
+            successDescription: 'Status aktywacji subskrypcji Aglit AI.',
+            cancelledTitle: 'Subskrypcja anulowana | Aglit AI',
+            cancelledDescription: 'Status anulowania subskrypcji Aglit AI.',
+          },
+        },
+      },
     },
   },
   nl: {
@@ -1173,6 +1792,63 @@ export const manualAdditions = {
         notes: { title: 'Notities' },
         agents: { title: 'Agents' },
       },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | Laat je computer voor je werken',
+            description:
+              'Met Aglit AI laat je je computer voor je werken. Het is een veilige computeragent die browser-, app- en terminalworkflows automatiseert met expliciete goedkeuringen, beperkte rechten en lokale controle.',
+            keywords:
+              'veilige computeragent, OpenClaw alternatief, AI computergebruik, browserautomatisering AI, terminalautomatisering AI, desktop AI-agent, AI-agentbeveiliging, goedkeuringen, beperkte rechten, MCP-agent',
+            ogImageAlt: 'Aglit AI platform voor veilige computeragenten',
+          },
+          app: {
+            title: 'Aglit AI App | Veilige werkruimte voor computeragenten',
+            description:
+              'Gebruik de Aglit AI-app om veilige computeragenten uit te voeren met gecontroleerde toegang en goedkeuringsworkflows.',
+            ogImageAlt: 'Aglit AI veilige computeragent',
+          },
+          privacy: {
+            title: 'Privacybeleid | Aglit AI',
+            description:
+              'Lees hoe Aglit AI omgaat met data, analytics, bewaartermijnen en beveiliging op zijn platform voor veilige computeragenten.',
+            ogImageAlt: 'Aglit AI privacybeleid',
+          },
+          terms: {
+            title: 'Servicevoorwaarden | Aglit AI',
+            description:
+              'Bekijk de servicevoorwaarden van Aglit AI, inclusief beveiligingswaarschuwingen en verantwoordelijkheden bij gebruik van computeragenten.',
+            ogImageAlt: 'Aglit AI servicevoorwaarden',
+          },
+          security: {
+            title: 'Beveiliging | Aglit AI',
+            description:
+              'Ontdek hoe Aglit AI computeragent-automatisering beveiligt met goedkeuringspoorten, beperkte rechten en auditbare acties.',
+            ogImageAlt: 'Aglit AI beveiligingsoverzicht',
+            pageName: 'Aglit AI Beveiliging',
+            pageDescription:
+              'Beveiligingsoverzicht van Aglit AI computeragenten, inclusief goedkeuringen, beperkte toegang en observability.',
+          },
+          blog: {
+            title: 'Aglit AI Blog | Inzichten over veilige computeragenten',
+            description:
+              'Lees praktische gidsen over veilige computeragenten, automatiseringsveiligheid en gecontroleerde AI-workflows.',
+            ogImageAlt: 'Aglit AI Blog',
+            topicNotFoundTitle: 'Onderwerp niet gevonden | Aglit AI Blog',
+            topicNotFoundDescription:
+              'Bekijk de Aglit AI-blog voor gidsen over veilige computeragenten.',
+            articleNotFoundTitle: 'Artikel niet gevonden | Aglit AI Blog',
+            articleNotFoundDescription:
+              'Bekijk de Aglit AI-blog voor gidsen over veilige computeragenten.',
+          },
+          subscription: {
+            successTitle: 'Abonnement geactiveerd | Aglit AI',
+            successDescription: 'Status van abonnementactivatie van Aglit AI.',
+            cancelledTitle: 'Abonnement geannuleerd | Aglit AI',
+            cancelledDescription: 'Status van abonnementannulering van Aglit AI.',
+          },
+        },
+      },
     },
   },
   yue: {
@@ -1222,6 +1898,55 @@ export const manualAdditions = {
         actions: { title: '動作', addAction: '新增動作' },
         notes: { title: '備註' },
         agents: { title: '代理' },
+      },
+      webApp: {
+        seo: {
+          home: {
+            title: 'Aglit AI | 令你部電腦幫你做事',
+            description:
+              '用 Aglit AI 令你部電腦幫你做事。佢係一個安全電腦代理，可以自動化瀏覽器、App 同終端流程，並提供明確批准、範圍權限同本地優先控制。',
+            keywords:
+              '安全電腦代理, OpenClaw 替代方案, AI 電腦操作, 瀏覽器自動化 AI, 終端自動化 AI, 桌面 AI 代理, AI 代理安全, 批准流程, 範圍權限, MCP 代理',
+            ogImageAlt: 'Aglit AI 安全電腦代理平台',
+          },
+          app: {
+            title: 'Aglit AI App | 安全電腦代理工作區',
+            description: '用 Aglit AI App 執行安全電腦代理，透過受控存取同批准流程保持掌控。',
+            ogImageAlt: 'Aglit AI 安全電腦代理',
+          },
+          privacy: {
+            title: '私隱政策 | Aglit AI',
+            description: '了解 Aglit AI 點樣喺安全電腦代理平台處理資料、分析、保留同安全。',
+            ogImageAlt: 'Aglit AI 私隱政策',
+          },
+          terms: {
+            title: '服務條款 | Aglit AI',
+            description: '查看 Aglit AI 服務條款，包括使用電腦代理時嘅安全警告同責任。',
+            ogImageAlt: 'Aglit AI 服務條款',
+          },
+          security: {
+            title: '安全 | Aglit AI',
+            description: '了解 Aglit AI 點樣用批准關卡、範圍權限同可審計操作保護電腦代理自動化。',
+            ogImageAlt: 'Aglit AI 安全概覽',
+            pageName: 'Aglit AI 安全',
+            pageDescription: 'Aglit AI 電腦代理安全概覽，包括批准、範圍存取同可觀測性。',
+          },
+          blog: {
+            title: 'Aglit AI Blog | 安全電腦代理洞察',
+            description: '閱讀有關安全電腦代理、自動化安全同可控 AI 工作流程嘅實用指南。',
+            ogImageAlt: 'Aglit AI Blog',
+            topicNotFoundTitle: '搵唔到主題 | Aglit AI Blog',
+            topicNotFoundDescription: '瀏覽 Aglit AI Blog，查看安全電腦代理指南。',
+            articleNotFoundTitle: '搵唔到文章 | Aglit AI Blog',
+            articleNotFoundDescription: '瀏覽 Aglit AI Blog，查看安全電腦代理指南。',
+          },
+          subscription: {
+            successTitle: '訂閱已啟用 | Aglit AI',
+            successDescription: 'Aglit AI 訂閱啟用狀態。',
+            cancelledTitle: '訂閱已取消 | Aglit AI',
+            cancelledDescription: 'Aglit AI 訂閱取消狀態。',
+          },
+        },
       },
     },
   },

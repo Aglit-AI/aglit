@@ -6,9 +6,14 @@ type SeoHeadProps = {
   title: string;
   description?: string;
   canonicalUrl?: string;
+  alternateLinks?: Array<{ hrefLang: string; href: string }>;
   keywords?: string;
   robots?: string;
   ogType?: string;
+  siteName?: string;
+  locale?: string;
+  ogLocale?: string;
+  ogAlternateLocales?: string[];
   ogImage?: string;
   ogImageAlt?: string;
   twitterCard?: string;
@@ -17,6 +22,8 @@ type SeoHeadProps = {
 };
 
 const STRUCTURED_DATA_SCRIPT_ID = 'aglit-seo-structured-data';
+const MANAGED_ALTERNATE_LINK_ATTR = 'data-aglit-seo-alternate';
+const MANAGED_OG_ALT_LOCALE_ATTR = 'data-aglit-seo-og-locale-alt';
 
 const upsertMetaByName = (name: string, content?: string) => {
   if (typeof document === 'undefined') {
@@ -75,6 +82,63 @@ const upsertCanonicalLink = (href?: string) => {
   link.setAttribute('href', href);
 };
 
+const upsertHtmlLang = (lang?: string) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  if (!lang) {
+    return;
+  }
+  document.documentElement.setAttribute('lang', lang);
+};
+
+const upsertAlternateLinks = (links?: Array<{ hrefLang: string; href: string }>) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const existing = document.head.querySelectorAll<HTMLLinkElement>(
+    `link[rel="alternate"][${MANAGED_ALTERNATE_LINK_ATTR}="true"]`
+  );
+  existing.forEach(link => link.remove());
+
+  if (!links || links.length === 0) {
+    return;
+  }
+
+  links.forEach(({ hrefLang, href }) => {
+    const link = document.createElement('link');
+    link.setAttribute('rel', 'alternate');
+    link.setAttribute('hreflang', hrefLang);
+    link.setAttribute('href', href);
+    link.setAttribute(MANAGED_ALTERNATE_LINK_ATTR, 'true');
+    document.head.appendChild(link);
+  });
+};
+
+const upsertOgAlternateLocales = (locales?: string[]) => {
+  if (typeof document === 'undefined') {
+    return;
+  }
+
+  const existing = document.head.querySelectorAll<HTMLMetaElement>(
+    `meta[property="og:locale:alternate"][${MANAGED_OG_ALT_LOCALE_ATTR}="true"]`
+  );
+  existing.forEach(tag => tag.remove());
+
+  if (!locales || locales.length === 0) {
+    return;
+  }
+
+  locales.forEach(locale => {
+    const tag = document.createElement('meta');
+    tag.setAttribute('property', 'og:locale:alternate');
+    tag.setAttribute('content', locale);
+    tag.setAttribute(MANAGED_OG_ALT_LOCALE_ATTR, 'true');
+    document.head.appendChild(tag);
+  });
+};
+
 const upsertStructuredData = (structuredData?: JsonLdValue) => {
   if (typeof document === 'undefined') {
     return;
@@ -104,9 +168,14 @@ export function SeoHead({
   title,
   description,
   canonicalUrl,
+  alternateLinks,
   keywords,
   robots,
   ogType = 'website',
+  siteName = 'Aglit AI',
+  locale,
+  ogLocale = 'en_US',
+  ogAlternateLocales,
   ogImage,
   ogImageAlt,
   twitterCard = 'summary_large_image',
@@ -138,19 +207,27 @@ export function SeoHead({
     upsertMetaByProperty('og:url', canonicalUrl);
     upsertMetaByProperty('og:image', ogImage);
     upsertMetaByProperty('og:image:alt', ogImageAlt);
-    upsertMetaByProperty('og:site_name', 'Aglit AI');
-    upsertMetaByProperty('og:locale', 'en_US');
+    upsertMetaByProperty('og:site_name', siteName);
+    upsertMetaByProperty('og:locale', ogLocale);
 
+    upsertHtmlLang(locale);
     upsertCanonicalLink(canonicalUrl);
+    upsertAlternateLinks(alternateLinks);
+    upsertOgAlternateLocales(ogAlternateLocales);
     upsertStructuredData(structuredData);
   }, [
+    alternateLinks,
     canonicalUrl,
     description,
     keywords,
+    locale,
+    ogAlternateLocales,
+    ogLocale,
     ogImage,
     ogImageAlt,
     ogType,
     robots,
+    siteName,
     structuredData,
     title,
     twitterCard,

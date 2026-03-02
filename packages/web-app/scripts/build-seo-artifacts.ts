@@ -48,7 +48,43 @@ const DEFAULT_ROBOTS =
 const SITE_HANDLE = '@aglitai';
 const SITE_NAME = 'Aglit AI';
 const SITE_LOCALE = 'en_US';
+const HTML_LANG = 'en';
+const DEFAULT_LANGUAGE = 'en';
+const PRIMARY_LANGUAGE_CODES = [
+  'en',
+  'zh',
+  'ja',
+  'ko',
+  'hi',
+  'es',
+  'fr',
+  'de',
+  'it',
+  'pt',
+  'ru',
+  'pl',
+  'nl',
+  'yue',
+] as const;
+const OG_LOCALE_BY_LANGUAGE: Record<(typeof PRIMARY_LANGUAGE_CODES)[number], string> = {
+  en: 'en_US',
+  zh: 'zh_CN',
+  ja: 'ja_JP',
+  ko: 'ko_KR',
+  hi: 'hi_IN',
+  es: 'es_ES',
+  fr: 'fr_FR',
+  de: 'de_DE',
+  it: 'it_IT',
+  pt: 'pt_BR',
+  ru: 'ru_RU',
+  pl: 'pl_PL',
+  nl: 'nl_NL',
+  yue: 'yue_Hant_HK',
+};
 const TODAY = new Date().toISOString().slice(0, 10);
+const MANAGED_ALTERNATE_LINK_ATTR = 'data-aglit-seo-alternate';
+const MANAGED_OG_ALT_LOCALE_ATTR = 'data-aglit-seo-og-locale-alt';
 
 const escapeHtml = (value: string): string =>
   value
@@ -120,6 +156,79 @@ const upsertCanonical = (html: string, href: string): string => {
   );
 };
 
+const upsertHtmlLang = (html: string, lang: string): string => {
+  const safeLang = escapeHtml(lang);
+  return html.replace(/<html\b([^>]*)>/i, (match, attrs: string) => {
+    if (/lang="[^"]*"/i.test(attrs)) {
+      return `<html${attrs.replace(/lang="[^"]*"/i, `lang="${safeLang}"`)}>`;
+    }
+    return `<html lang="${safeLang}"${attrs}>`;
+  });
+};
+
+const withLanguageQueryParam = (
+  url: string,
+  languageCode: (typeof PRIMARY_LANGUAGE_CODES)[number]
+): string => {
+  const parsed = new URL(url);
+  if (languageCode === DEFAULT_LANGUAGE) {
+    parsed.searchParams.delete('lang');
+  } else {
+    parsed.searchParams.set('lang', languageCode);
+  }
+  return parsed.toString();
+};
+
+const buildAlternateLanguageLinks = (baseUrl: string): Array<{ hrefLang: string; href: string }> =>
+  PRIMARY_LANGUAGE_CODES.map(code => ({
+    hrefLang: code,
+    href: withLanguageQueryParam(baseUrl, code),
+  }));
+
+const upsertAlternateLinks = (
+  html: string,
+  links: Array<{ hrefLang: string; href: string }>
+): string => {
+  let nextHtml = html.replace(
+    new RegExp(
+      `<link\\s+rel="alternate"[^>]*${MANAGED_ALTERNATE_LINK_ATTR}="true"[^>]*>\\s*`,
+      'gi'
+    ),
+    ''
+  );
+
+  const tags = links
+    .map(
+      link =>
+        `<link rel="alternate" hreflang="${escapeHtml(link.hrefLang)}" href="${escapeHtml(link.href)}" ${MANAGED_ALTERNATE_LINK_ATTR}="true" />`
+    )
+    .join('\n  ');
+  const xDefaultTag = `<link rel="alternate" hreflang="x-default" href="${escapeHtml(withLanguageQueryParam(links[0]?.href ?? HOME_CANONICAL_URL, DEFAULT_LANGUAGE))}" ${MANAGED_ALTERNATE_LINK_ATTR}="true" />`;
+
+  nextHtml = nextHtml.replace('</head>', `  ${tags}\n  ${xDefaultTag}\n  </head>`);
+  return nextHtml;
+};
+
+const upsertOgAlternateLocales = (html: string, locales: string[]): string => {
+  let nextHtml = html.replace(
+    new RegExp(
+      `<meta\\s+property="og:locale:alternate"[^>]*${MANAGED_OG_ALT_LOCALE_ATTR}="true"[^>]*>\\s*`,
+      'gi'
+    ),
+    ''
+  );
+
+  const tags = locales
+    .map(
+      locale =>
+        `<meta property="og:locale:alternate" content="${escapeHtml(locale)}" ${MANAGED_OG_ALT_LOCALE_ATTR}="true" />`
+    )
+    .join('\n  ');
+
+  nextHtml = nextHtml.replace('</head>', `  ${tags}\n  </head>`);
+  return nextHtml;
+};
+
 const upsertJsonLd = (html: string, structuredData: JsonLdValue): string => {
   const script = `<script type="application/ld+json">\n${JSON.stringify(structuredData, null, 2)}\n    </script>`;
   return replaceOrInsert(
@@ -142,6 +251,7 @@ const upsertRssLink = (html: string): string => {
 
 const renderSeoHtml = (templateHtml: string, route: SeoRoute): string => {
   let html = templateHtml;
+  html = upsertHtmlLang(html, HTML_LANG);
   html = upsertTitle(html, route.title);
   html = upsertMetaByName(html, 'description', route.description);
   html = upsertMetaByName(html, 'robots', route.robots);
@@ -165,6 +275,12 @@ const renderSeoHtml = (templateHtml: string, route: SeoRoute): string => {
   html = upsertMetaByProperty(html, 'og:image', route.ogImage);
   html = upsertMetaByProperty(html, 'og:site_name', SITE_NAME);
   html = upsertMetaByProperty(html, 'og:locale', SITE_LOCALE);
+  html = upsertOgAlternateLocales(
+    html,
+    PRIMARY_LANGUAGE_CODES.filter(code => code !== DEFAULT_LANGUAGE)
+      .map(code => OG_LOCALE_BY_LANGUAGE[code])
+      .filter(Boolean)
+  );
 
   if (route.ogImageAlt) {
     html = upsertMetaByProperty(html, 'og:image:alt', route.ogImageAlt);
@@ -183,6 +299,7 @@ const renderSeoHtml = (templateHtml: string, route: SeoRoute): string => {
   }
 
   html = upsertCanonical(html, route.canonicalUrl);
+  html = upsertAlternateLinks(html, buildAlternateLanguageLinks(route.canonicalUrl));
   html = upsertRssLink(html);
 
   if (route.structuredData) {

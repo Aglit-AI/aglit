@@ -13,6 +13,7 @@ import {
   SYSTEM_LANGUAGE,
   parseLanguagePreference,
   getEffectiveLanguage,
+  isPrimaryLanguage,
   type LanguagePreference,
   type PrimaryLanguageCode,
 } from '@aglit-ai/types';
@@ -26,11 +27,29 @@ function detectBrowserLanguage(): PrimaryLanguageCode {
   return normalizeLanguageCode(browserLang);
 }
 
+function detectQueryLanguage(): PrimaryLanguageCode | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const candidate = params.get('lang')?.trim().toLowerCase();
+  if (!candidate || !isPrimaryLanguage(candidate)) {
+    return null;
+  }
+  return candidate;
+}
+
 /**
  * Get the initial language to use.
  * Checks localStorage for preference, falls back to browser language.
  */
 function getInitialLanguage(): PrimaryLanguageCode {
+  const queryLanguage = detectQueryLanguage();
+  if (queryLanguage) {
+    return queryLanguage;
+  }
+
   try {
     const stored = localStorage.getItem(LANGUAGE_PREFERENCE_KEY);
     const preference = parseLanguagePreference(stored);

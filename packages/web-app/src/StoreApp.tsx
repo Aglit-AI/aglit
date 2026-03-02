@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
@@ -6,15 +6,28 @@ import { SeoHead } from './components/SeoHead';
 import { useTypedTranslation } from './i18n';
 import { AgentPage } from './pages/AgentPage';
 import { initAnalytics, trackPageView } from './utils/analytics';
+import {
+  buildAlternateLanguageLinks,
+  buildOgAlternateLocales,
+  resolveSeoLocale,
+  withLanguageQueryParam,
+} from './utils/seoLocalization';
 
 const STORE_CANONICAL_URL = 'https://store.aglit.ai/';
 const STORE_OG_IMAGE = 'https://aglit.ai/logo.png';
 
 function StoreSeoListener() {
-  const { t } = useTypedTranslation();
+  const { t, i18n } = useTypedTranslation();
   const location = useLocation();
   const path = location.pathname || '/';
   const canonicalUrl = path === '/' ? STORE_CANONICAL_URL : `https://store.aglit.ai${path}`;
+  const seoLocale = useMemo(
+    () => resolveSeoLocale(i18n.resolvedLanguage ?? i18n.language),
+    [i18n.language, i18n.resolvedLanguage]
+  );
+  const localizedCanonicalUrl = withLanguageQueryParam(canonicalUrl, seoLocale.languageCode);
+  const alternateLinks = buildAlternateLanguageLinks(canonicalUrl);
+  const ogAlternateLocales = buildOgAlternateLocales(seoLocale.languageCode);
   const storeTitle = t('webApp.store.seo.title');
   const storeDescription = t('webApp.store.seo.description');
   const storeKeywords = t('webApp.store.seo.keywords');
@@ -46,7 +59,11 @@ function StoreSeoListener() {
       <SeoHead
         title={t('webApp.store.seo.agentDetailsTitle')}
         description={t('webApp.store.seo.agentDetailsDescription')}
-        canonicalUrl={canonicalUrl}
+        canonicalUrl={localizedCanonicalUrl}
+        alternateLinks={alternateLinks}
+        locale={seoLocale.htmlLang}
+        ogLocale={seoLocale.ogLocale}
+        ogAlternateLocales={ogAlternateLocales}
         keywords={storeKeywords}
         robots="index, follow"
         ogImage={STORE_OG_IMAGE}
@@ -59,7 +76,11 @@ function StoreSeoListener() {
     <SeoHead
       title={storeTitle}
       description={storeDescription}
-      canonicalUrl={STORE_CANONICAL_URL}
+      canonicalUrl={localizedCanonicalUrl}
+      alternateLinks={alternateLinks}
+      locale={seoLocale.htmlLang}
+      ogLocale={seoLocale.ogLocale}
+      ogAlternateLocales={ogAlternateLocales}
       keywords={storeKeywords}
       robots="index, follow, max-image-preview:large"
       ogImage={STORE_OG_IMAGE}

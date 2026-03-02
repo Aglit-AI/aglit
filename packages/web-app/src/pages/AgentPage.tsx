@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { AgentPreviewTabs, PLATFORM_NAMES, sanitizeDisplayText } from '@aglit-ai/shared-ui';
@@ -11,6 +11,12 @@ import { ArrowLeft, Bot } from '../components/icons';
 import { STORE_BASE_URL } from '../config';
 import { useStartupSplash } from '../hooks/useStartupSplash';
 import { useTypedTranslation } from '../i18n';
+import {
+  buildAlternateLanguageLinks,
+  buildOgAlternateLocales,
+  resolveSeoLocale,
+  withLanguageQueryParam,
+} from '../utils/seoLocalization';
 
 // App URI scheme - defaults to aglit-ai, use aglit-ai-dev for local dev testing
 const APP_SCHEME = import.meta.env.VITE_APP_SCHEME || 'aglit-ai';
@@ -37,8 +43,12 @@ interface AgentPageState {
  * URL pattern: /agents/:agentId (store.aglit.ai)
  */
 export function AgentPage() {
-  const { t } = useTypedTranslation();
+  const { t, i18n } = useTypedTranslation();
   const { agentId } = useParams<{ agentId: string }>();
+  const seoLocale = useMemo(
+    () => resolveSeoLocale(i18n.resolvedLanguage ?? i18n.language),
+    [i18n.language, i18n.resolvedLanguage]
+  );
 
   // Hide startup splash immediately - this page doesn't need auth
   useStartupSplash(true);
@@ -133,13 +143,21 @@ export function AgentPage() {
     fetchAgentInfo();
   }, [agentId, t]);
 
+  const getLocalizedSeoProps = (canonicalUrl: string) => ({
+    canonicalUrl: withLanguageQueryParam(canonicalUrl, seoLocale.languageCode),
+    alternateLinks: buildAlternateLanguageLinks(canonicalUrl),
+    locale: seoLocale.htmlLang,
+    ogLocale: seoLocale.ogLocale,
+    ogAlternateLocales: buildOgAlternateLocales(seoLocale.languageCode),
+  });
+
   if (state.loading) {
     return (
       <>
         <SeoHead
           title={t('webApp.agentPage.seo.loadingTitle')}
           description={t('webApp.agentPage.seo.loadingDescription')}
-          canonicalUrl={getAgentCanonicalUrl(agentId)}
+          {...getLocalizedSeoProps(getAgentCanonicalUrl(agentId))}
           robots="index, follow"
           ogImage={STORE_OG_IMAGE}
           ogImageAlt={t('webApp.agentPage.seo.ogImageAlt')}
@@ -160,7 +178,7 @@ export function AgentPage() {
         <SeoHead
           title={t('webApp.agentPage.seo.notFoundTitle')}
           description={t('webApp.agentPage.seo.notFoundDescription')}
-          canonicalUrl={STORE_CANONICAL_URL}
+          {...getLocalizedSeoProps(STORE_CANONICAL_URL)}
           robots="noindex, nofollow"
           ogImage={STORE_OG_IMAGE}
           ogImageAlt={t('webApp.agentPage.seo.ogImageAlt')}
@@ -235,7 +253,7 @@ export function AgentPage() {
       <SeoHead
         title={t('webApp.agentPage.seo.agentTitle', { name: safeName })}
         description={agentDescription}
-        canonicalUrl={agentCanonicalUrl}
+        {...getLocalizedSeoProps(agentCanonicalUrl)}
         keywords={agentKeywords}
         robots="index, follow"
         ogImage={STORE_OG_IMAGE}

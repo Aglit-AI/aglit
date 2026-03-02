@@ -4088,6 +4088,59 @@ export const en = {
     },
     webApp: {
       brandName: 'Aglit AI',
+      seo: {
+        home: {
+          title: 'Aglit AI | Let your computer work for you',
+          description:
+            'Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control.',
+          keywords:
+            'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent',
+          ogImageAlt: 'Aglit AI secure computer agent platform',
+        },
+        app: {
+          title: 'Aglit AI App | Secure Computer Agent Workspace',
+          description:
+            'Use the Aglit AI app to run secure computer agents with controlled access and approval workflows.',
+          ogImageAlt: 'Aglit AI secure computer agent',
+        },
+        privacy: {
+          title: 'Privacy Policy | Aglit AI',
+          description:
+            'Read how Aglit AI handles data, analytics, retention, and security for its secure computer agent platform.',
+          ogImageAlt: 'Aglit AI privacy policy',
+        },
+        terms: {
+          title: 'Terms of Service | Aglit AI',
+          description:
+            'Review the Aglit AI terms of service, including security warnings and responsibilities for computer agent usage.',
+          ogImageAlt: 'Aglit AI terms of service',
+        },
+        security: {
+          title: 'Security | Aglit AI',
+          description:
+            'Learn how Aglit AI secures computer agent automation with approval gates, scoped permissions, and auditable actions.',
+          ogImageAlt: 'Aglit AI security overview',
+          pageName: 'Aglit AI Security',
+          pageDescription:
+            'Security overview for Aglit AI computer agents, including approvals, scoped access, and observability.',
+        },
+        blog: {
+          title: 'Aglit AI Blog | Secure Computer Agent Insights',
+          description:
+            'Read practical guides on secure computer agents, automation safety, and operating AI workflows with control.',
+          ogImageAlt: 'Aglit AI blog',
+          topicNotFoundTitle: 'Topic Not Found | Aglit AI Blog',
+          topicNotFoundDescription: 'Browse the Aglit AI blog for secure computer agent guides.',
+          articleNotFoundTitle: 'Article Not Found | Aglit AI Blog',
+          articleNotFoundDescription: 'Browse the Aglit AI blog for secure computer agent guides.',
+        },
+        subscription: {
+          successTitle: 'Subscription Activated | Aglit AI',
+          successDescription: 'Aglit AI subscription activation status.',
+          cancelledTitle: 'Subscription Cancelled | Aglit AI',
+          cancelledDescription: 'Aglit AI subscription cancellation status.',
+        },
+      },
       store: {
         seo: {
           siteName: 'Aglit AI Agent Store',

@@ -1,11 +1,18 @@
-import { Suspense, lazy, useEffect } from 'react';
+import { type ComponentProps, Suspense, lazy, useEffect, useMemo } from 'react';
 import { Route, BrowserRouter as Router, Routes, useLocation } from 'react-router-dom';
 
 import { CookieConsentBanner } from './components/CookieConsentBanner';
 import { SeoHead } from './components/SeoHead';
 import { BLOG_POSTS, BLOG_POSTS_BY_SLUG, BLOG_TOPICS_BY_SLUG } from './content/blogPosts';
+import { useTypedTranslation } from './i18n';
 import { HomePage } from './pages/HomePage';
 import { initAnalytics, trackPageView } from './utils/analytics';
+import {
+  buildAlternateLanguageLinks,
+  buildOgAlternateLocales,
+  resolveSeoLocale,
+  withLanguageQueryParam,
+} from './utils/seoLocalization';
 
 const BlogIndexPage = lazy(() =>
   import('./pages/BlogIndexPage').then(module => ({ default: module.BlogIndexPage }))
@@ -30,11 +37,8 @@ const TermsOfServicePage = lazy(() =>
 const SubscriptionCancelledPage = lazy(() => import('./pages/SubscriptionCancelledPage'));
 const SubscriptionSuccessPage = lazy(() => import('./pages/SubscriptionSuccessPage'));
 
-const HOME_TITLE = 'Aglit AI | Let your computer work for you';
 const HOME_DESCRIPTION =
   'Let your computer work for you with Aglit AI, a secure computer agent that automates browser, app, and terminal workflows with explicit approvals, scoped permissions, and local-first control.';
-const HOME_KEYWORDS =
-  'secure computer agent, OpenClaw alternative, AI computer use, browser automation AI, terminal automation AI, desktop AI agent, AI agent security, agent approvals, scoped permissions, MCP agent';
 const HOME_CANONICAL_URL = 'https://aglit.ai/';
 const HOME_OG_IMAGE = 'https://aglit.ai/logo.png';
 const APP_CANONICAL_BASE_URL = 'https://app.aglit.ai';
@@ -124,6 +128,27 @@ const BLOG_INDEX_STRUCTURED_DATA = {
 
 const APP_ROUTE_FALLBACK = <div className="min-h-screen app-background" aria-hidden="true" />;
 
+type LocalizedSeoHeadProps = ComponentProps<typeof SeoHead> & { canonicalUrl: string };
+
+function LocalizedSeoHead({ canonicalUrl, ...props }: LocalizedSeoHeadProps) {
+  const { i18n } = useTypedTranslation();
+  const seoLocale = useMemo(
+    () => resolveSeoLocale(i18n.resolvedLanguage ?? i18n.language),
+    [i18n.language, i18n.resolvedLanguage]
+  );
+
+  return (
+    <SeoHead
+      {...props}
+      canonicalUrl={withLanguageQueryParam(canonicalUrl, seoLocale.languageCode)}
+      alternateLinks={buildAlternateLanguageLinks(canonicalUrl)}
+      locale={seoLocale.htmlLang}
+      ogLocale={seoLocale.ogLocale}
+      ogAlternateLocales={buildOgAlternateLocales(seoLocale.languageCode)}
+    />
+  );
+}
+
 const isAppHost = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -149,63 +174,63 @@ function AnalyticsListener() {
 }
 
 function SeoListener() {
+  const { t } = useTypedTranslation();
   const location = useLocation();
   const path = location.pathname || '/';
 
   if (isAppHost()) {
     return (
-      <SeoHead
-        title="Aglit AI App | Secure Computer Agent Workspace"
-        description="Use the Aglit AI app to run secure computer agents with controlled access and approval workflows."
+      <LocalizedSeoHead
+        title={t('webApp.seo.app.title')}
+        description={t('webApp.seo.app.description')}
         canonicalUrl={resolveAppCanonicalUrl(path)}
         robots={APP_NOINDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI secure computer agent"
+        ogImageAlt={t('webApp.seo.app.ogImageAlt')}
       />
     );
   }
 
   if (path === '/privacy') {
     return (
-      <SeoHead
-        title="Privacy Policy | Aglit AI"
-        description="Read how Aglit AI handles data, analytics, retention, and security for its secure computer agent platform."
+      <LocalizedSeoHead
+        title={t('webApp.seo.privacy.title')}
+        description={t('webApp.seo.privacy.description')}
         canonicalUrl="https://aglit.ai/privacy"
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI privacy policy"
+        ogImageAlt={t('webApp.seo.privacy.ogImageAlt')}
       />
     );
   }
 
   if (path === '/terms') {
     return (
-      <SeoHead
-        title="Terms of Service | Aglit AI"
-        description="Review the Aglit AI terms of service, including security warnings and responsibilities for computer agent usage."
+      <LocalizedSeoHead
+        title={t('webApp.seo.terms.title')}
+        description={t('webApp.seo.terms.description')}
         canonicalUrl="https://aglit.ai/terms"
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI terms of service"
+        ogImageAlt={t('webApp.seo.terms.ogImageAlt')}
       />
     );
   }
 
   if (path === '/security') {
     return (
-      <SeoHead
-        title="Security | Aglit AI"
-        description="Learn how Aglit AI secures computer agent automation with approval gates, scoped permissions, and auditable actions."
+      <LocalizedSeoHead
+        title={t('webApp.seo.security.title')}
+        description={t('webApp.seo.security.description')}
         canonicalUrl="https://aglit.ai/security"
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI security overview"
+        ogImageAlt={t('webApp.seo.security.ogImageAlt')}
         structuredData={{
           '@context': 'https://schema.org',
           '@type': 'WebPage',
-          name: 'Aglit AI Security',
-          description:
-            'Security overview for Aglit AI computer agents, including approvals, scoped access, and observability.',
+          name: t('webApp.seo.security.pageName'),
+          description: t('webApp.seo.security.pageDescription'),
           url: 'https://aglit.ai/security',
         }}
       />
@@ -214,13 +239,13 @@ function SeoListener() {
 
   if (path === '/blog') {
     return (
-      <SeoHead
-        title="Aglit AI Blog | Secure Computer Agent Insights"
-        description="Read practical guides on secure computer agents, automation safety, and operating AI workflows with control."
+      <LocalizedSeoHead
+        title={t('webApp.seo.blog.title')}
+        description={t('webApp.seo.blog.description')}
         canonicalUrl={BLOG_CANONICAL_BASE_URL}
         robots={INDEX_ROBOTS}
         ogImage={HOME_OG_IMAGE}
-        ogImageAlt="Aglit AI blog"
+        ogImageAlt={t('webApp.seo.blog.ogImageAlt')}
         structuredData={BLOG_INDEX_STRUCTURED_DATA}
       />
     );
@@ -238,9 +263,9 @@ function SeoListener() {
     const topic = BLOG_TOPICS_BY_SLUG[topicSlug];
     if (!topic) {
       return (
-        <SeoHead
-          title="Topic Not Found | Aglit AI Blog"
-          description="Browse the Aglit AI blog for secure computer agent guides."
+        <LocalizedSeoHead
+          title={t('webApp.seo.blog.topicNotFoundTitle')}
+          description={t('webApp.seo.blog.topicNotFoundDescription')}
           canonicalUrl={BLOG_CANONICAL_BASE_URL}
           robots={APP_NOINDEX_ROBOTS}
           ogImage={HOME_OG_IMAGE}
@@ -251,7 +276,7 @@ function SeoListener() {
     const topicCanonicalUrl = `${BLOG_CANONICAL_BASE_URL}/topic/${topic.slug}`;
     const topicPosts = BLOG_POSTS.filter(post => post.topic === topic.slug);
     return (
-      <SeoHead
+      <LocalizedSeoHead
         title={`${topic.title} | Aglit AI Blog`}
         description={topic.description}
         canonicalUrl={topicCanonicalUrl}
@@ -295,9 +320,9 @@ function SeoListener() {
 
     if (!post) {
       return (
-        <SeoHead
-          title="Article Not Found | Aglit AI Blog"
-          description="Browse the Aglit AI blog for secure computer agent guides."
+        <LocalizedSeoHead
+          title={t('webApp.seo.blog.articleNotFoundTitle')}
+          description={t('webApp.seo.blog.articleNotFoundDescription')}
           canonicalUrl={BLOG_CANONICAL_BASE_URL}
           robots="noindex, nofollow"
           ogImage={HOME_OG_IMAGE}
@@ -307,7 +332,7 @@ function SeoListener() {
 
     const canonicalUrl = `${BLOG_CANONICAL_BASE_URL}/${post.slug}`;
     return (
-      <SeoHead
+      <LocalizedSeoHead
         title={`${post.title} | Aglit AI Blog`}
         description={post.description}
         canonicalUrl={canonicalUrl}
@@ -344,9 +369,9 @@ function SeoListener() {
 
   if (path === '/subscription-success') {
     return (
-      <SeoHead
-        title="Subscription Activated | Aglit AI"
-        description="Aglit AI subscription activation status."
+      <LocalizedSeoHead
+        title={t('webApp.seo.subscription.successTitle')}
+        description={t('webApp.seo.subscription.successDescription')}
         canonicalUrl="https://aglit.ai/subscription-success"
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
@@ -356,9 +381,9 @@ function SeoListener() {
 
   if (path === '/subscription-cancelled') {
     return (
-      <SeoHead
-        title="Subscription Cancelled | Aglit AI"
-        description="Aglit AI subscription cancellation status."
+      <LocalizedSeoHead
+        title={t('webApp.seo.subscription.cancelledTitle')}
+        description={t('webApp.seo.subscription.cancelledDescription')}
         canonicalUrl="https://aglit.ai/subscription-cancelled"
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
@@ -368,9 +393,9 @@ function SeoListener() {
 
   if (path.startsWith('/oauth/callback') || path === '/auth/apple/callback') {
     return (
-      <SeoHead
-        title="Aglit AI | Let your computer work for you"
-        description={HOME_DESCRIPTION}
+      <LocalizedSeoHead
+        title={t('webApp.seo.home.title')}
+        description={t('webApp.seo.home.description')}
         canonicalUrl={HOME_CANONICAL_URL}
         robots="noindex, nofollow"
         ogImage={HOME_OG_IMAGE}
@@ -379,14 +404,14 @@ function SeoListener() {
   }
 
   return (
-    <SeoHead
-      title={HOME_TITLE}
-      description={HOME_DESCRIPTION}
+    <LocalizedSeoHead
+      title={t('webApp.seo.home.title')}
+      description={t('webApp.seo.home.description')}
       canonicalUrl={HOME_CANONICAL_URL}
-      keywords={HOME_KEYWORDS}
+      keywords={t('webApp.seo.home.keywords')}
       robots={INDEX_ROBOTS}
       ogImage={HOME_OG_IMAGE}
-      ogImageAlt="Aglit AI secure computer agent platform"
+      ogImageAlt={t('webApp.seo.home.ogImageAlt')}
       structuredData={HOME_STRUCTURED_DATA}
     />
   );
