@@ -125,23 +125,25 @@ export class TaskService {
     const byId = new Map<string, Task>();
     tasks.forEach(task => byId.set(task.id, task));
     snapshot.tasks.forEach(entry => {
-      if (!byId.has(entry.task.id)) {
-        byId.set(entry.task.id, entry.task);
-      }
+      // Pointer-managed resources are the source-of-truth; prefer them over legacy copied locals.
+      byId.set(entry.task.id, entry.task);
     });
 
     return this.sortTasks(Array.from(byId.values()));
   }
 
   async getTask(taskId: string): Promise<Task | null> {
+    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managed = snapshot.tasks.find(entry => entry.id === taskId);
+    if (managed) {
+      return managed.task;
+    }
+
     const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (local) {
       return local;
     }
-
-    const snapshot = await getManagedResourcesSnapshot(this.storageManager);
-    const managed = snapshot.tasks.find(entry => entry.id === taskId);
-    return managed?.task ?? null;
+    return null;
   }
 
   private createDefaultTrigger(): CreateTaskRequest['trigger'] {

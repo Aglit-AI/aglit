@@ -195,7 +195,7 @@ interface ElectronAPI {
       containerProfileId?: string;
       browserProfileId?: string;
       referenceId?: string;
-      resourceType?: 'agent' | 'task' | 'custom_tool';
+      resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
       resourceId?: string;
     }) => void
   ) => () => void;

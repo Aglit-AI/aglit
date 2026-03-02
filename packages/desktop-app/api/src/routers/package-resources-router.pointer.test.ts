@@ -67,6 +67,7 @@ const createFixturePackage = (options?: { plainTasks?: boolean }): string => {
   fs.mkdirSync(path.join(defaultsRoot, 'agents'), { recursive: true });
   fs.mkdirSync(path.join(defaultsRoot, 'tasks'), { recursive: true });
   fs.mkdirSync(path.join(defaultsRoot, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'skills'), { recursive: true });
   fs.mkdirSync(path.join(defaultsRoot, 'browsers'), { recursive: true });
   fs.mkdirSync(path.join(defaultsRoot, 'terminals'), { recursive: true });
   fs.mkdirSync(path.join(defaultsRoot, 'desktop-apps'), { recursive: true });
@@ -156,6 +157,24 @@ const createFixturePackage = (options?: { plainTasks?: boolean }): string => {
           testCases: [],
           version: 0,
           isLatest: true,
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'skills', 'skills.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'skill-a',
+          name: 'Fixture Skill',
+          description: 'Fixture skill',
+          kind: 'general',
+          content: 'Use fixture skill.',
+          actions: [],
         },
       ],
       null,
@@ -598,6 +617,7 @@ describe('package-resources router pointer mode', () => {
 
     expect(importResponse.status).toBe(200);
     expect(importResponse.body.success).toBe(true);
+    expect(importResponse.body.reference?.counts?.skills).toBe(1);
     const referenceId = importResponse.body?.reference?.id as string;
     expect(referenceId).toBeTruthy();
 
@@ -633,6 +653,16 @@ describe('package-resources router pointer mode', () => {
           id: expect.stringMatching(/^import[a-f0-9]{10}_tool-a$/),
           originalId: 'tool-a',
           name: 'Fixture Tool',
+          readOnly: true,
+        }),
+      ])
+    );
+    expect(resourcesResponse.body.resources.skills).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: expect.stringMatching(/^import[a-f0-9]{10}_skill-a$/),
+          originalId: 'skill-a',
+          name: 'Fixture Skill',
           readOnly: true,
         }),
       ])

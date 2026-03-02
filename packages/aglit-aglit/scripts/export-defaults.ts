@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
+import { AGLIT_SKILLS } from '../dist/src/skills/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,6 +23,8 @@ async function run(): Promise<void> {
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),
     slug: AGLIT_AGLIT_PACKAGE.slug,
+    displayName: AGLIT_AGLIT_PACKAGE.displayName,
+    version: AGLIT_AGLIT_PACKAGE.version,
     counts: {
       agents: resources.agents.length,
       browserProfiles: resources.browserProfiles.length,
@@ -29,6 +32,7 @@ async function run(): Promise<void> {
       desktopAppProfiles: resources.desktopAppProfiles.length,
       customTools: resources.customTools.length,
       tasks: resources.tasks.length,
+      skills: AGLIT_SKILLS.length,
     },
   });
 
@@ -46,6 +50,7 @@ async function run(): Promise<void> {
     resources.desktopAppProfiles
   );
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
+  await writeJson(path.join(outputRoot, 'skills/skills.json'), AGLIT_SKILLS);
   await writeJson(
     path.join(outputRoot, 'tasks/tasks.json'),
     resources.tasks.map(task => task.task)

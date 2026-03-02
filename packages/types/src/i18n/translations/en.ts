@@ -1630,15 +1630,56 @@ export const en = {
         saveFailed: 'Failed to save linked skills for this agent.',
       },
       import: {
+        title: 'Import Agent',
+        importing: 'Importing...',
+        dialogIntro:
+          'Enter the URL of the agent you want to import. This can be a shared agent link or a direct download URL.',
+        urlLabel: 'Import URL',
         noAgentsFound: 'No agents found in the import package',
         failed: 'Failed to import agent',
         enterUrl: 'Please enter an import URL',
         previewFailed: 'Failed to fetch agent preview',
         acknowledgeSecurityWarning: 'Please acknowledge the security warning before importing',
+        importingResources: 'Importing agent and related resources...',
+        previewAction: 'Preview Agent',
+        confirmAction: 'Confirm Import',
+        securityAcknowledgement:
+          "I understand that importing this agent will grant it access to my computer's resources based on its security configuration. I have reviewed the agent's tools and settings, and I agree that anonymized daily evaluation metrics may be sent to improve agents.",
+        backToUrlInput: 'Back to URL input',
+        autoExecuteWarning: '{{count}} tool(s) are configured to auto-execute without approval.',
+        unknownProfile: 'Unknown Profile',
+        unnamedAgent: 'Unnamed Agent',
+        addedToAgents: '"{{name}}" has been added to your agents.',
+        addedToLibrary: '{{count}} agents have been added to your library.',
+        importedAgentsLabel: 'Imported Agents:',
+        unexpectedError: 'An unexpected error occurred while importing the agent.',
         success: 'Agent imported successfully.',
         success_one: 'Imported 1 agent.',
         success_other: 'Imported {{count}} agents.',
         complete: 'Import complete.',
+      },
+      publishing: {
+        publicChatTitle: 'Public Chat',
+        publicChatPublishedDescription: 'Your agent is published at: {{url}}',
+        publicChatUnpublishedDescription:
+          'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
+        openPublicChat: 'Open public chat',
+        shareableAgentTitle: 'Shareable Agent',
+        shareableAgentPublishedDescription:
+          'Your agent is published and can be imported by other users.',
+        shareableAgentUnpublishedDescription:
+          'Publish an agent (and its related resources) as a downloadable zip so other users can import it locally.',
+        unpublishing: 'Unpublishing…',
+        shareDownloadHelper:
+          'Share the generated download URL with collaborators who want to import the agent.',
+        selectEditableHelper: 'Select an editable agent to enable publishing.',
+        openInBrowser: 'Open in browser',
+        apiKeysTitle: 'API Keys',
+        apiKeysDescription:
+          'Manage scoped keys for public chat access and MCP connectors. Generate, rotate, or revoke keys here.',
+        agentApiKeys: 'Agent API keys',
+        remoteAccess: 'Remote access',
+        selectAgentForApiKeys: 'Select an agent to view and manage its API keys.',
       },
       evaluation: {
         parseAnalysisFailed: 'Could not parse AI analysis response',
@@ -3514,6 +3555,11 @@ export const en = {
         loadingTools: 'Loading tools...',
         loadingVersions: 'Loading versions...',
         created: 'Created:',
+        fields: {
+          name: 'Name',
+          description: 'Description',
+          categories: 'Categories',
+        },
       },
     },
     taskManagement: {

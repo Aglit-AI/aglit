@@ -95,14 +95,15 @@ interface AgentImportDialogProps {
  */
 function toProfileSummary(
   profile: any,
-  type: 'browser' | 'terminal' | 'desktop'
+  type: 'browser' | 'terminal' | 'desktop',
+  unknownProfileLabel: string
 ): PublishableProfileSummary | null {
   if (!profile) return null;
 
   const securitySettings = profile.settings?.securitySettings;
 
   return {
-    name: profile.name || 'Unknown Profile',
+    name: profile.name || unknownProfileLabel,
     description: profile.description,
     // Browser-specific
     allowedOrigins: type === 'browser' ? securitySettings?.allowedOrigins : undefined,
@@ -172,6 +173,7 @@ function AgentImportPreview({
   profiles: ProfilesMap;
   sourceUrl?: string;
 }) {
+  const { t } = useTypedTranslation();
   const security = useMemo(() => getSecuritySummary(agent), [agent]);
 
   // Get the actual profile data for display and convert to PublishableProfileSummary
@@ -182,15 +184,18 @@ function AgentImportPreview({
 
   const browserProfile = toProfileSummary(
     browserProfileId ? profiles.browserProfiles[browserProfileId] : null,
-    'browser'
+    'browser',
+    t('agents.import.unknownProfile')
   );
   const terminalProfile = toProfileSummary(
     terminalProfileId ? profiles.terminalProfiles[terminalProfileId] : null,
-    'terminal'
+    'terminal',
+    t('agents.import.unknownProfile')
   );
   const desktopAppProfile = toProfileSummary(
     desktopAppProfileId ? profiles.desktopAppProfiles[desktopAppProfileId] : null,
-    'desktop'
+    'desktop',
+    t('agents.import.unknownProfile')
   );
 
   // Normalize example phrases to array of { phrase: string }
@@ -246,8 +251,7 @@ function AgentImportPreview({
         <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/60 dark:bg-amber-900/30">
           <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
           <div className="text-xs text-amber-700 dark:text-amber-200">
-            <span className="font-medium">{security.isReadOnlyCount} tool(s)</span> are configured
-            to auto-execute without approval.
+            {t('agents.import.autoExecuteWarning', { count: security.isReadOnlyCount })}
           </div>
         </div>
       )}
@@ -432,7 +436,7 @@ export function AgentImportDialog({
                       <button
                         onClick={handleBack}
                         className="rounded-lg p-1.5 text-slate-500 transition hover:bg-sky-100 hover:text-sky-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-300 flex-shrink-0"
-                        title="Back to URL input"
+                        title={t('agents.import.backToUrlInput')}
                       >
                         <ArrowLeft className="h-5 w-5" />
                       </button>
@@ -453,7 +457,7 @@ export function AgentImportDialog({
                         </div>
                         <div className="min-w-0 flex-1">
                           <Dialog.Title className="text-base font-semibold text-slate-900 dark:text-white truncate">
-                            {previewAgents[0]?.name || 'Unnamed Agent'}
+                            {previewAgents[0]?.name || t('agents.import.unnamedAgent')}
                           </Dialog.Title>
                           {previewAgents[0]?.shortDescription && (
                             <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -464,10 +468,10 @@ export function AgentImportDialog({
                       </div>
                     ) : (
                       <Dialog.Title className="text-lg font-semibold text-slate-900 dark:text-white">
-                        {step === 'input' && 'Import Agent'}
-                        {step === 'importing' && 'Importing...'}
-                        {step === 'success' && 'Import Successful'}
-                        {step === 'error' && 'Import Failed'}
+                        {step === 'input' && t('agents.import.title')}
+                        {step === 'importing' && t('agents.import.importing')}
+                        {step === 'success' && t('agents.import.success')}
+                        {step === 'error' && t('agents.import.failed')}
                       </Dialog.Title>
                     )}
                   </div>
@@ -485,8 +489,7 @@ export function AgentImportDialog({
                   {step === 'input' && (
                     <div className="space-y-4">
                       <p className="text-sm text-slate-600 dark:text-slate-300">
-                        Enter the URL of the agent you want to import. This could be a shared agent
-                        link or a direct download URL.
+                        {t('agents.import.dialogIntro')}
                       </p>
 
                       <div>
@@ -494,7 +497,7 @@ export function AgentImportDialog({
                           htmlFor="import-url"
                           className="block text-sm font-medium text-slate-700 dark:text-slate-200"
                         >
-                          Import URL
+                          {t('agents.import.urlLabel')}
                         </label>
                         <input
                           id="import-url"
@@ -551,7 +554,7 @@ export function AgentImportDialog({
                     <div className="flex flex-col items-center justify-center py-12">
                       <Loader2 className="h-10 w-10 animate-spin text-sky-500" />
                       <p className="mt-4 text-sm text-slate-600 dark:text-slate-300">
-                        Importing agent and related resources...
+                        {t('agents.import.importingResources')}
                       </p>
                     </div>
                   )}
@@ -564,19 +567,21 @@ export function AgentImportDialog({
                           <Download className="h-8 w-8 text-sky-600 dark:text-sky-400" />
                         </div>
                         <h3 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">
-                          Agent Imported Successfully
+                          {t('agents.import.success')}
                         </h3>
                         <p className="mt-2 text-center text-sm text-slate-600 dark:text-slate-300">
                           {importedAgents.length === 1
-                            ? `"${importedAgents[0]?.name || 'Unnamed Agent'}" has been added to your agents.`
-                            : `${importedAgents.length} agents have been added to your library.`}
+                            ? t('agents.import.addedToAgents', {
+                                name: importedAgents[0]?.name || t('agents.import.unnamedAgent'),
+                              })
+                            : t('agents.import.addedToLibrary', { count: importedAgents.length })}
                         </p>
                       </div>
 
                       {importedAgents.length > 0 && (
                         <div className="rounded-lg border border-sky-200 bg-sky-50 p-4 dark:border-slate-700 dark:bg-slate-800/50">
                           <h4 className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                            Imported Agents:
+                            {t('agents.import.importedAgentsLabel')}
                           </h4>
                           <ul className="mt-2 space-y-1">
                             {importedAgents.map((agent, index) => (
@@ -584,7 +589,7 @@ export function AgentImportDialog({
                                 key={agent.id || index}
                                 className="text-sm text-slate-600 dark:text-slate-300"
                               >
-                                {agent.name || 'Unnamed Agent'}
+                                {agent.name || t('agents.import.unnamedAgent')}
                               </li>
                             ))}
                           </ul>
@@ -600,10 +605,10 @@ export function AgentImportDialog({
                         <AlertTriangle className="h-8 w-8 text-red-600 dark:text-red-400" />
                       </div>
                       <h3 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">
-                        Import Failed
+                        {t('agents.import.failed')}
                       </h3>
                       <p className="mt-2 text-center text-sm text-red-600 dark:text-red-400">
-                        {error || 'An unexpected error occurred while importing the agent.'}
+                        {error || t('agents.import.unexpectedError')}
                       </p>
                     </div>
                   )}
@@ -617,7 +622,7 @@ export function AgentImportDialog({
                         onClick={handleClose}
                         className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
-                        Cancel
+                        {t('common.action.cancel')}
                       </button>
                       <button
                         onClick={() => handleFetchPreview()}
@@ -627,12 +632,12 @@ export function AgentImportDialog({
                         {loading ? (
                           <>
                             <Loader2 className="h-4 w-4 animate-spin" />
-                            Loading...
+                            {t('common.status.loading')}
                           </>
                         ) : (
                           <>
                             <Download className="h-4 w-4" />
-                            Preview Agent
+                            {t('agents.import.previewAction')}
                           </>
                         )}
                       </button>
@@ -650,10 +655,7 @@ export function AgentImportDialog({
                           className="mt-0.5 h-3.5 w-3.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
                         />
                         <span className="text-xs text-amber-800 dark:text-amber-200">
-                          I understand that importing this agent will grant it access to my
-                          computer's resources based on its security configuration. I have reviewed
-                          the agent's tools and settings, and I agree that anonymized daily
-                          evaluation metrics may be sent to improve agents.
+                          {t('agents.import.securityAcknowledgement')}
                         </span>
                       </label>
 
@@ -663,7 +665,7 @@ export function AgentImportDialog({
                           onClick={handleBack}
                           className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                         >
-                          Back
+                          {t('common.action.back')}
                         </button>
                         <button
                           onClick={handleConfirmImport}
@@ -671,12 +673,12 @@ export function AgentImportDialog({
                           className="flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500"
                           title={
                             !riskAcknowledged
-                              ? 'Please acknowledge the security warning above'
+                              ? t('agents.import.acknowledgeSecurityWarning')
                               : undefined
                           }
                         >
                           <Download className="h-4 w-4" />
-                          Confirm Import
+                          {t('agents.import.confirmAction')}
                         </button>
                       </div>
                     </div>
@@ -688,7 +690,7 @@ export function AgentImportDialog({
                         onClick={handleClose}
                         className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-500"
                       >
-                        Done
+                        {t('common.action.done')}
                       </button>
                     </div>
                   )}
@@ -699,13 +701,13 @@ export function AgentImportDialog({
                         onClick={handleClose}
                         className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
                       >
-                        Close
+                        {t('common.action.close')}
                       </button>
                       <button
                         onClick={handleRetry}
                         className="rounded-lg bg-sky-500 px-4 py-2 text-sm font-medium text-white transition hover:bg-sky-600 dark:bg-sky-600 dark:hover:bg-sky-500"
                       >
-                        Try Again
+                        {t('common.action.tryAgain')}
                       </button>
                     </div>
                   )}

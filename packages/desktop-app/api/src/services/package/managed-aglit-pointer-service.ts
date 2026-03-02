@@ -14,7 +14,7 @@ const SNAPSHOT_CACHE_TTL_MS = 2_000;
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
 type ManagedScopeType = 'company' | 'organization' | 'team';
-type ManagedResourceType = 'agent' | 'task' | 'custom_tool';
+type ManagedResourceType = 'agent' | 'task' | 'custom_tool' | 'skill';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
 
 interface PackageResourceManifest {
@@ -25,6 +25,7 @@ interface PackageResourceManifest {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
+    skills: Array<Record<string, unknown>>;
   };
 }
 
@@ -60,6 +61,7 @@ export interface PackageReferenceRecord {
     terminalProfiles: number;
     desktopAppProfiles: number;
     customTools: number;
+    skills?: number;
   };
   lastError?: string;
   scopeType?: ManagedScopeType;
@@ -112,6 +114,13 @@ export interface ManagedCustomToolResource {
   source: ManagedSourceDescriptor;
 }
 
+export interface ManagedSkillResource {
+  id: string;
+  originalId: string;
+  skill: Record<string, unknown>;
+  source: ManagedSourceDescriptor;
+}
+
 export interface ManagedResourceConflict {
   resourceType: ManagedResourceType;
   resourceId: string;
@@ -125,6 +134,7 @@ export interface ManagedResourcesSnapshot {
   agents: ManagedAgentResource[];
   tasks: ManagedTaskResource[];
   customTools: ManagedCustomToolResource[];
+  skills: ManagedSkillResource[];
   conflicts: ManagedResourceConflict[];
 }
 
@@ -359,6 +369,26 @@ function deriveTaskTemplateId(taskRecord: Record<string, unknown>, index: number
   return `task-${index + 1}`;
 }
 
+function deriveSkillTemplateId(skillRecord: Record<string, unknown>, index: number): string {
+  const explicitSkillId =
+    typeof skillRecord.id === 'string' && skillRecord.id.trim().length > 0
+      ? skillRecord.id.trim()
+      : undefined;
+  if (explicitSkillId) {
+    return normalizeResourceId(explicitSkillId, `skill-${index + 1}`);
+  }
+
+  const skillName =
+    typeof skillRecord.name === 'string' && skillRecord.name.trim().length > 0
+      ? skillRecord.name.trim()
+      : '';
+  if (skillName) {
+    return normalizeResourceId(skillName, `skill-${index + 1}`);
+  }
+
+  return `skill-${index + 1}`;
+}
+
 function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(rawTasks)) {
     return [];
@@ -397,6 +427,27 @@ function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
 
+function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(rawSkills)) {
+    return [];
+  }
+
+  return rawSkills
+    .map((rawSkill, index) => {
+      if (!rawSkill || typeof rawSkill !== 'object') {
+        return null;
+      }
+      const skillRecord = deepClone(rawSkill as Record<string, unknown>);
+      const normalizedId = normalizeResourceId(
+        typeof skillRecord.id === 'string' ? skillRecord.id : undefined,
+        deriveSkillTemplateId(skillRecord, index)
+      );
+      skillRecord.id = normalizedId;
+      return skillRecord;
+    })
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
 async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageResourceManifest> {
   const readJson = async (relativePath: string, fallback: unknown) => {
     const absolutePath = path.join(defaultsRoot, relativePath);
@@ -418,6 +469,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const customTools = (await readJson('tools/custom-tools.json', [])) as Array<
     Record<string, unknown>
   >;
+  const skills = normalizeSkills(await readJson('skills/skills.json', []));
 
   return {
     slug,
@@ -433,6 +485,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
+      skills,
     },
   };
 }
@@ -461,6 +514,9 @@ async function loadPackageManifest(
           ? (rawManifest.resources as Record<string, unknown>)
           : {};
 
+      const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
+      const fallbackSkills = defaultsManifest.resources.skills;
+
       return {
         source: 'manifest',
         manifest: {
@@ -482,6 +538,9 @@ async function loadPackageManifest(
             customTools: Array.isArray(resources.customTools)
               ? (resources.customTools as Array<Record<string, unknown>>)
               : [],
+            skills: Array.isArray(resources.skills)
+              ? normalizeSkills(resources.skills)
+              : fallbackSkills,
           },
         },
       };
@@ -736,6 +795,58 @@ function toManagedTaskResource(
   };
 }
 
+function toManagedSkillResource(
+  rawSkill: Record<string, unknown>,
+  source: ManagedSourceDescriptor,
+  importPrefix: string,
+  fallbackIndex: number
+): ManagedSkillResource {
+  const originalId = normalizeResourceId(
+    typeof rawSkill.id === 'string' ? rawSkill.id : undefined,
+    `skill-${fallbackIndex + 1}`
+  );
+  const prefixedId = prefixResourceId(importPrefix, originalId, `skill-${fallbackIndex + 1}`);
+  const clonedSkill = deepClone(rawSkill);
+  const skillRecord = toRecord(clonedSkill) ?? {};
+  const sourceUrl = buildManagedSourceUrl(source, 'skill', originalId, prefixedId);
+
+  const tags = uniqueStrings([...toStringArray(skillRecord.tags), 'managed', 'aglit', 'skill']);
+  const agentIds = uniqueStrings(toStringArray(skillRecord.agentIds));
+  if (!agentIds.includes('root-agent')) {
+    agentIds.unshift('root-agent');
+  }
+
+  const normalizedKind =
+    typeof skillRecord.kind === 'string' &&
+    ['website', 'app', 'general'].includes(skillRecord.kind.trim().toLowerCase())
+      ? skillRecord.kind.trim().toLowerCase()
+      : 'general';
+  const nowIso = new Date().toISOString();
+
+  skillRecord.id = prefixedId;
+  skillRecord.kind = normalizedKind;
+  skillRecord.tags = tags;
+  skillRecord.agentIds = agentIds;
+  skillRecord.createdAt =
+    typeof skillRecord.createdAt === 'string' && skillRecord.createdAt.trim().length > 0
+      ? skillRecord.createdAt
+      : nowIso;
+  skillRecord.updatedAt =
+    typeof skillRecord.updatedAt === 'string' && skillRecord.updatedAt.trim().length > 0
+      ? skillRecord.updatedAt
+      : skillRecord.createdAt;
+  skillRecord.readOnly = true;
+  skillRecord.managedSource = buildManagedSourceMetadata(source, 'skill', originalId, prefixedId);
+  skillRecord.managedSourceUrl = sourceUrl;
+
+  return {
+    id: prefixedId,
+    originalId,
+    skill: skillRecord,
+    source,
+  };
+}
+
 function toManagedAgentResource(
   rawAgent: Record<string, unknown>,
   source: ManagedSourceDescriptor,
@@ -826,11 +937,13 @@ export async function getManagedResourcesSnapshot(
   const agents: ManagedAgentResource[] = [];
   const tasks: ManagedTaskResource[] = [];
   const customTools: ManagedCustomToolResource[] = [];
+  const skills: ManagedSkillResource[] = [];
   const conflicts: ManagedResourceConflict[] = [];
 
   const seenAgentIds = new Map<string, string>();
   const seenTaskIds = new Map<string, string>();
   const seenCustomToolIds = new Map<string, string>();
+  const seenSkillIds = new Map<string, string>();
 
   for (const reference of references) {
     if (reference.sourceType === 'zip_url') {
@@ -916,6 +1029,22 @@ export async function getManagedResourcesSnapshot(
       seenCustomToolIds.set(managedTool.id, source.referenceId);
       customTools.push(managedTool);
     });
+
+    context.manifest.resources.skills.forEach((rawSkill, index) => {
+      const managedSkill = toManagedSkillResource(rawSkill, source, reference.importPrefix, index);
+      const existing = seenSkillIds.get(managedSkill.id);
+      if (existing) {
+        conflicts.push({
+          resourceType: 'skill',
+          resourceId: managedSkill.id,
+          keptReferenceId: existing,
+          discardedReferenceId: source.referenceId,
+        });
+        return;
+      }
+      seenSkillIds.set(managedSkill.id, source.referenceId);
+      skills.push(managedSkill);
+    });
   }
 
   const snapshot: ManagedResourcesSnapshot = {
@@ -924,6 +1053,7 @@ export async function getManagedResourcesSnapshot(
     agents,
     tasks,
     customTools,
+    skills,
     conflicts,
   };
 
@@ -965,4 +1095,15 @@ export async function isManagedCustomToolId(
   }
   const snapshot = await getManagedResourcesSnapshot(storageManager);
   return snapshot.customTools.some(tool => tool.id === toolId);
+}
+
+export async function isManagedSkillId(
+  storageManager: FileStorageManager,
+  skillId: string
+): Promise<boolean> {
+  if (!skillId) {
+    return false;
+  }
+  const snapshot = await getManagedResourcesSnapshot(storageManager);
+  return snapshot.skills.some(skill => skill.id === skillId);
 }

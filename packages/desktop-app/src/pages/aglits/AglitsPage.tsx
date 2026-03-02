@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   Blocks,
+  BookOpen,
   Bot,
   FolderTree,
   Globe,
@@ -56,6 +57,7 @@ type TrackedReference = {
     terminalProfiles: number;
     desktopAppProfiles: number;
     customTools: number;
+    skills?: number;
   };
   lastError?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -119,6 +121,7 @@ type ReferenceResources = {
   agents: AglitResource[];
   tasks: AglitResource[];
   customTools: AglitResource[];
+  skills: AglitResource[];
   browserProfiles: AglitResource[];
   containerProfiles: AglitResource[];
   desktopAppProfiles: AglitResource[];
@@ -150,6 +153,7 @@ type AglitsListItem = BaseListItem & {
 type ResourceKind =
   | 'agent'
   | 'task'
+  | 'skill'
   | 'custom_tool'
   | 'browser_profile'
   | 'container_profile'
@@ -194,6 +198,7 @@ const EMPTY_RESOURCES: ReferenceResources = {
   agents: [],
   tasks: [],
   customTools: [],
+  skills: [],
   browserProfiles: [],
   containerProfiles: [],
   desktopAppProfiles: [],
@@ -587,6 +592,7 @@ const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceR
     agents: Array.isArray(resources?.agents) ? resources.agents : [],
     tasks: Array.isArray(resources?.tasks) ? resources.tasks : [],
     customTools: Array.isArray(resources?.customTools) ? resources.customTools : [],
+    skills: Array.isArray(resources?.skills) ? resources.skills : [],
     browserProfiles: Array.isArray(resources?.browserProfiles) ? resources.browserProfiles : [],
     containerProfiles: Array.isArray(resources?.containerProfiles)
       ? resources.containerProfiles
@@ -1136,6 +1142,11 @@ export function AglitsPage() {
         return;
       }
 
+      if (kind === 'skill') {
+        setCurrentView('skills');
+        return;
+      }
+
       if (kind === 'custom_tool') {
         setToolPageToolId(resourceId);
         setCurrentView('tools-custom');
@@ -1205,6 +1216,7 @@ export function AglitsPage() {
           `agents:${reference.counts.agents}`,
           `tasks:${reference.counts.tasks}`,
           `tools:${reference.counts.customTools}`,
+          `skills:${reference.counts.skills ?? 0}`,
           `browser:${reference.counts.browserProfiles}`,
           `containers:${reference.counts.terminalProfiles}`,
           `apps:${reference.counts.desktopAppProfiles}`,
@@ -1287,6 +1299,7 @@ export function AglitsPage() {
     const tabs: string[] = [];
     if (selectedResources.agents.length > 0) tabs.push('agents');
     if (selectedResources.tasks.length > 0) tabs.push('tasks');
+    if (selectedResources.skills.length > 0) tabs.push('skills');
     tabs.push('tools');
     if (selectedResources.browserProfiles.length > 0) tabs.push('browser');
     if (selectedResources.containerProfiles.length > 0) tabs.push('containers');
@@ -1327,6 +1340,25 @@ export function AglitsPage() {
         additionalProps: {
           resources: selectedResources.tasks,
           kind: 'task' as const,
+          loading:
+            !!selectedItem?.reference?.id &&
+            resourceLoadingReferenceId === selectedItem.reference.id,
+          error: selectedResourceError,
+          highlightedResourceId,
+          onOpen: openResource,
+        },
+      });
+    }
+
+    if (selectedResources.skills.length > 0) {
+      tabs.push({
+        id: 'skills',
+        label: `${t('common.nav.skills')} (${selectedResources.skills.length})`,
+        icon: <BookOpen className="h-4 w-4" />,
+        component: ResourceTab,
+        additionalProps: {
+          resources: selectedResources.skills,
+          kind: 'skill' as const,
           loading:
             !!selectedItem?.reference?.id &&
             resourceLoadingReferenceId === selectedItem.reference.id,
@@ -1567,6 +1599,8 @@ export function AglitsPage() {
       setActiveTabId('agents');
     } else if (resourceType === 'task') {
       setActiveTabId('tasks');
+    } else if (resourceType === 'skill') {
+      setActiveTabId('skills');
     } else if (resourceType === 'custom_tool') {
       setActiveTabId('tools');
     }

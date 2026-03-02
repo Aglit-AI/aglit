@@ -1706,6 +1706,43 @@ export class AgentManagementService {
 
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
+    const buildManagedOriginKey = (slug: unknown, originalId: unknown): string | null => {
+      if (typeof slug !== 'string' || typeof originalId !== 'string') {
+        return null;
+      }
+      const normalizedSlug = slug.trim().toLowerCase();
+      const normalizedOriginalId = originalId.trim();
+      if (!normalizedSlug || !normalizedOriginalId) {
+        return null;
+      }
+      return `${normalizedSlug}:${normalizedOriginalId}`;
+    };
+
+    const deriveManagedSlugFromImportSource = (sourceUrl: unknown): string | null => {
+      if (typeof sourceUrl !== 'string') {
+        return null;
+      }
+      const trimmed = sourceUrl.trim();
+      if (!trimmed) {
+        return null;
+      }
+      if (trimmed.startsWith('package:')) {
+        const packageName = trimmed.slice('package:'.length).trim();
+        if (!packageName) {
+          return null;
+        }
+        const segments = packageName.split('/').filter(Boolean);
+        return segments.length > 0 ? segments[segments.length - 1].toLowerCase() : null;
+      }
+      try {
+        const parsed = new URL(trimmed);
+        const slug = parsed.searchParams.get('slug');
+        return slug && slug.trim().length > 0 ? slug.trim().toLowerCase() : null;
+      } catch {
+        return null;
+      }
+    };
+
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
@@ -1724,14 +1761,75 @@ export class AgentManagementService {
       }
     });
 
+    const managedOriginToAgentId = new Map<string, string>();
+    for (const [agentId, agent] of agentMap.entries()) {
+      const managedSource = (agent as any)?.managedSource as Record<string, unknown> | undefined;
+      const managedOriginKey = buildManagedOriginKey(
+        managedSource?.slug,
+        managedSource?.originalId
+      );
+      if (managedOriginKey) {
+        managedOriginToAgentId.set(managedOriginKey, agentId);
+        continue;
+      }
+
+      const importSource = (agent as any)?.importSource as Record<string, unknown> | undefined;
+      const importAgentId =
+        typeof importSource?.agentId === 'string' ? importSource.agentId.trim() : '';
+      const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
+      const importOriginKey = buildManagedOriginKey(importSlug, importAgentId);
+      if (importOriginKey) {
+        managedOriginToAgentId.set(importOriginKey, agentId);
+      }
+    }
+
     const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
     for (const managedAgent of managedSnapshot.agents) {
       const managedConfig = managedAgent.agent;
       if (!managedConfig || typeof managedConfig.id !== 'string') {
         continue;
       }
-      if (!agentMap.has(managedConfig.id)) {
-        agentMap.set(managedConfig.id, managedConfig);
+
+      const originKey = buildManagedOriginKey(managedAgent.source.slug, managedAgent.originalId);
+      if (originKey) {
+        const existingAgentId = managedOriginToAgentId.get(originKey);
+        if (existingAgentId) {
+          const existingAgent = agentMap.get(existingAgentId);
+          const managedSource = (managedConfig as any)?.managedSource;
+          if (
+            existingAgent &&
+            managedSource &&
+            typeof managedSource === 'object' &&
+            !(existingAgent as any)?.managedSource
+          ) {
+            agentMap.set(existingAgentId, {
+              ...existingAgent,
+              managedSource,
+            } as AgentConfig);
+          }
+          continue;
+        }
+      }
+
+      const existingById = agentMap.get(managedConfig.id);
+      if (existingById) {
+        const managedSource = (managedConfig as any)?.managedSource;
+        if (
+          managedSource &&
+          typeof managedSource === 'object' &&
+          !(existingById as any)?.managedSource
+        ) {
+          agentMap.set(managedConfig.id, {
+            ...existingById,
+            managedSource,
+          } as AgentConfig);
+        }
+        continue;
+      }
+
+      agentMap.set(managedConfig.id, managedConfig);
+      if (originKey) {
+        managedOriginToAgentId.set(originKey, managedConfig.id);
       }
     }
 

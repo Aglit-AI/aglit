@@ -1,6 +1,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { container } from 'tsyringe';
+
+import { FileStorageManager } from '../core/file-storage-manager';
 
 let mockUserDataPath = path.join(os.tmpdir(), `aglit-global-skills-${Date.now().toString(36)}`);
 
@@ -20,6 +23,54 @@ import {
 } from './global-skills-service';
 
 const getStorePath = (): string => path.join(mockUserDataPath, 'skills', 'global-skills.json');
+const getPackageResourcesPath = (): string => path.join(mockUserDataPath, 'package-resources.json');
+
+const createManagedSkillFixturePackage = (): string => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-managed-skill-fixture-'));
+  const defaultsRoot = path.join(root, 'dist', 'defaults');
+  fs.mkdirSync(path.join(defaultsRoot, 'agents'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'tasks'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'tools'), { recursive: true });
+  fs.mkdirSync(path.join(defaultsRoot, 'skills'), { recursive: true });
+
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'metadata.json'),
+    JSON.stringify(
+      {
+        slug: 'fixture-aglit',
+        version: '1.0.0',
+        displayName: 'Fixture Aglit',
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  fs.writeFileSync(path.join(defaultsRoot, 'agents', 'user-agents.json'), '[]', 'utf8');
+  fs.writeFileSync(path.join(defaultsRoot, 'tasks', 'tasks.json'), '[]', 'utf8');
+  fs.writeFileSync(path.join(defaultsRoot, 'tools', 'custom-tools.json'), '[]', 'utf8');
+  fs.writeFileSync(
+    path.join(defaultsRoot, 'skills', 'skills.json'),
+    JSON.stringify(
+      [
+        {
+          id: 'managed-skill',
+          name: 'Managed Fixture Skill',
+          description: 'Managed fixture skill',
+          kind: 'general',
+          tags: ['fixture', 'managed'],
+          content: 'Use managed fixture skill.',
+          actions: [],
+        },
+      ],
+      null,
+      2
+    ),
+    'utf8'
+  );
+
+  return root;
+};
 
 const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
   seed_custom_web_amazon: [
@@ -170,6 +221,7 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
 describe('global-skills-service seed skills', () => {
   beforeEach(() => {
     mockUserDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-global-skills-'));
+    container.registerInstance('StorageManager', new FileStorageManager());
   });
 
   afterEach(() => {
@@ -525,5 +577,63 @@ describe('global-skills-service seed skills', () => {
     const readBackIds = new Set(readBack.map(skill => skill.id));
     expect(readBackIds.has(first.id)).toBe(true);
     expect(readBackIds.has(second.id)).toBe(true);
+  });
+
+  it('includes managed package skills from tracked pointer references', async () => {
+    const packageRoot = createManagedSkillFixturePackage();
+    const defaultsRoot = path.join(packageRoot, 'dist', 'defaults');
+
+    fs.writeFileSync(
+      getPackageResourcesPath(),
+      JSON.stringify(
+        {
+          'reference:aglref_fixture': {
+            id: 'aglref_fixture',
+            slug: 'fixture-aglit',
+            displayName: 'Fixture Aglit',
+            sourceType: 'local_path',
+            sourcePath: packageRoot,
+            packageRoot,
+            defaultsRoot,
+            importPrefix: 'importfixture_',
+            version: '1.0.0',
+            source: 'defaults',
+            updatePreference: 'latest',
+            enabled: true,
+            lastCheckedAt: new Date().toISOString(),
+            lastSyncedAt: new Date().toISOString(),
+            contentHash: 'fixturehash',
+            counts: {
+              agents: 0,
+              tasks: 0,
+              browserProfiles: 0,
+              terminalProfiles: 0,
+              desktopAppProfiles: 0,
+              customTools: 0,
+              skills: 1,
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    try {
+      const skills = await listGlobalSkills();
+      const managed = skills.find(skill => skill.id === 'importfixture_managed-skill');
+      expect(managed).toBeDefined();
+      expect(managed?.name).toBe('Managed Fixture Skill');
+      expect(managed?.readOnly).toBe(true);
+      expect(managed?.managedSource).toEqual(
+        expect.objectContaining({
+          referenceId: 'aglref_fixture',
+          resourceType: 'skill',
+        })
+      );
+    } finally {
+      fs.rmSync(packageRoot, { recursive: true, force: true });
+    }
   });
 });

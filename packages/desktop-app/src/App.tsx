@@ -693,7 +693,7 @@ export default function App() {
               containerProfileId?: string;
               browserProfileId?: string;
               referenceId?: string;
-              resourceType?: 'agent' | 'task' | 'custom_tool';
+              resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
               resourceId?: string;
             }) => void
           ) => () => void;
@@ -724,6 +724,7 @@ export default function App() {
           resourceType:
             data.resourceType === 'agent' ||
             data.resourceType === 'task' ||
+            data.resourceType === 'skill' ||
             data.resourceType === 'custom_tool'
               ? data.resourceType
               : undefined,

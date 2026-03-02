@@ -11,7 +11,7 @@ import { AGLIT_CUSTOM_TOOLS } from './tools/index.js';
 
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-aglit',
-  displayName: 'Aglit Internal Package',
+  displayName: 'Aglit',
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
     agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT],

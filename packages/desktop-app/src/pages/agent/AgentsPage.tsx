@@ -20,7 +20,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen,
   Bot,
-  Boxes,
   Brain,
   Copy,
   MessageSquare,
@@ -990,7 +989,6 @@ export function AgentsPage() {
   // Pending agent import from deep link
   const pendingAgentImport = usePageStore(state => state.pendingAgentImport);
   const setPendingAgentImport = usePageStore(state => state.setPendingAgentImport);
-  const setCurrentView = usePageStore(state => state.setCurrentView);
 
   // Count agents by category
   const categoryCounts = useMemo(() => {
@@ -2081,10 +2079,6 @@ export function AgentsPage() {
     setImportUrl('');
   }, []);
 
-  const handleOpenAglitsPage = useCallback(() => {
-    setCurrentView('aglits');
-  }, [setCurrentView]);
-
   // Preview handler - fetches and parses agent without importing
   const handleFetchPreview = useCallback(
     async (url: string) => {
@@ -2190,21 +2184,6 @@ export function AgentsPage() {
       setShowAgentDocs(false);
     },
     [setCurrentAgent]
-  );
-
-  // Aglits manager button as a pill-style header action.
-  const aglitsHeaderAction = useMemo(
-    () => (
-      <button
-        type="button"
-        onClick={handleOpenAglitsPage}
-        className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-cyan-100 transition hover:bg-cyan-500/25 hover:border-cyan-400/60"
-      >
-        <Boxes size={12} />
-        Aglits
-      </button>
-    ),
-    [handleOpenAglitsPage]
   );
 
   const docsButton = useMemo(
@@ -4210,7 +4189,6 @@ export function AgentsPage() {
           onCreateAction={handleCreateAgent}
           createButtonText={t('common.action.create')}
           headerPrimaryActions={headerPrimaryActions}
-          headerActions={aglitsHeaderAction}
           pageTitle={t('builder.agents.title')}
           pageDescription={t('builder.agents.description')}
           titleAction={docsButton}

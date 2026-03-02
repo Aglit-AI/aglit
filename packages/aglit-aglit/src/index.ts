@@ -6,3 +6,4 @@ export * from './agents/index.js';
 export * from './tasks/index.js';
 export * from './tools/index.js';
 export * from './profiles/index.js';
+export * from './skills/index.js';

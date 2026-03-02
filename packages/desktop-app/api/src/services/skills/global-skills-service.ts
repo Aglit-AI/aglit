@@ -4,6 +4,12 @@ import * as path from 'path';
 import { randomUUID } from 'crypto';
 
 import { PathManager } from '../../utils/path-manager';
+import {
+  getManagedResourcesSnapshot,
+  isManagedSkillId,
+} from '../package/managed-aglit-pointer-service';
+import { container } from 'tsyringe';
+import type { FileStorageManager } from '../core/file-storage-manager';
 import { SEED_SKILL_PRESETS } from './seed-skill-presets';
 
 export type GlobalSkillKind = 'website' | 'app' | 'general';
@@ -39,6 +45,9 @@ export interface GlobalSkillRecord {
   agentIds: string[];
   createdAt: string;
   updatedAt: string;
+  readOnly?: boolean;
+  managedSource?: Record<string, unknown>;
+  managedSourceUrl?: string;
 }
 
 export interface CreateGlobalSkillInput {
@@ -116,6 +125,9 @@ const ACTION_TOKEN_OVERRIDES: Record<string, string> = {
 };
 
 let writeQueue: Promise<void> = Promise.resolve();
+
+const getStorageManager = (): FileStorageManager =>
+  container.resolve<FileStorageManager>('StorageManager');
 
 const getSkillsFilePath = (): string =>
   path.join(PathManager.getUserDataPath(), SKILLS_DIR, SKILLS_FILE_NAME);
@@ -722,13 +734,29 @@ const serializeWrite = async <T>(writer: () => Promise<T>): Promise<T> => {
 
 export async function listGlobalSkills(): Promise<GlobalSkillRecord[]> {
   const store = await readStore();
-  return store.skills.map(enrichSkillDisplay);
+  const mergedById = new Map<string, GlobalSkillRecord>();
+  store.skills.forEach(skill => {
+    mergedById.set(skill.id, enrichSkillDisplay(skill));
+  });
+
+  const snapshot = await getManagedResourcesSnapshot(getStorageManager());
+  snapshot.skills.forEach(entry => {
+    const managedSkill = enrichSkillDisplay(entry.skill as unknown as GlobalSkillRecord);
+    mergedById.set(managedSkill.id, managedSkill);
+  });
+
+  return Array.from(mergedById.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function getGlobalSkill(skillId: string): Promise<GlobalSkillRecord | null> {
   const normalizedId = normalizeString(skillId);
   if (!normalizedId) {
     return null;
+  }
+  const snapshot = await getManagedResourcesSnapshot(getStorageManager());
+  const managed = snapshot.skills.find(entry => entry.id === normalizedId);
+  if (managed) {
+    return enrichSkillDisplay(managed.skill as unknown as GlobalSkillRecord);
   }
   const store = await readStore();
   const skill = store.skills.find(entry => entry.id === normalizedId) ?? null;
@@ -784,6 +812,11 @@ export async function updateGlobalSkill(
   const normalizedId = normalizeString(skillId);
   if (!normalizedId) {
     return null;
+  }
+  if (await isManagedSkillId(getStorageManager(), normalizedId)) {
+    throw new Error(
+      `Skill "${normalizedId}" is managed by an Aglit pointer reference and is read-only.`
+    );
   }
 
   return serializeWrite(async () => {
@@ -849,6 +882,11 @@ export async function deleteGlobalSkill(skillId: string): Promise<boolean> {
   const normalizedId = normalizeString(skillId);
   if (!normalizedId) {
     return false;
+  }
+  if (await isManagedSkillId(getStorageManager(), normalizedId)) {
+    throw new Error(
+      `Skill "${normalizedId}" is managed by an Aglit pointer reference and cannot be deleted locally.`
+    );
   }
 
   return serializeWrite(async () => {

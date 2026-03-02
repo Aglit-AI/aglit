@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AlertCircle, CheckCircle, Shield } from 'lucide-react';
@@ -49,6 +51,7 @@ export function ProfileInfoTab({
   saveSignal,
   disabled = false,
 }: ProfileInfoTabProps) {
+  const { t } = useTypedTranslation();
   const [profileName, setProfileName] = useState(item.name);
   const [profileDescription, setProfileDescription] = useState(item.description ?? '');
   const [categoriesInput, setCategoriesInput] = useState(
@@ -133,13 +136,13 @@ export function ProfileInfoTab({
     const trimmedDescription = profileDescription.trim();
 
     if (!trimmedName) {
-      setErrorMessage('Profile name is required.');
+      setErrorMessage(t('profiles.status.nameRequired'));
       setSuccessMessage(null);
       return;
     }
 
     if (!hasChanges) {
-      setSuccessMessage('No changes to save.');
+      setSuccessMessage(null);
       setErrorMessage(null);
       return;
     }
@@ -158,10 +161,10 @@ export function ProfileInfoTab({
       setProfileName(trimmedName);
       setProfileDescription(trimmedDescription);
       setCategoriesInput(parsedCategories.join(', '));
-      setSuccessMessage('Profile details updated.');
+      setSuccessMessage(t('common.status.updated'));
     } catch (error) {
       console.error('Failed to update desktop app profile details:', error);
-      setErrorMessage('Failed to update profile details. Please try again.');
+      setErrorMessage(t('profiles.status.createFailed'));
     } finally {
       setSaving(false);
       onSavingChange?.(false);
@@ -175,6 +178,7 @@ export function ProfileInfoTab({
     parsedCategories,
     profileDescription,
     profileName,
+    t,
   ]);
 
   useEffect(() => {
@@ -192,8 +196,8 @@ export function ProfileInfoTab({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Details"
-        description="Document what this app profile provides so teammates know when to use it."
+        title={t('profiles.apps.tabs.details')}
+        description={t('profiles.apps.pageDescription')}
       >
         {disabled && (
           <div className="flex items-center gap-2 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-neutral-300">
@@ -206,7 +210,7 @@ export function ProfileInfoTab({
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            Name
+            {t('profiles.common.fields.name')}
           </label>
           <input
             value={profileName}
@@ -215,7 +219,7 @@ export function ProfileInfoTab({
               setSuccessMessage(null);
               setErrorMessage(null);
             }}
-            placeholder="Finance Apps Only"
+            placeholder={t('profiles.apps.profileNamePlaceholder')}
             className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
           />
@@ -223,7 +227,7 @@ export function ProfileInfoTab({
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            Description
+            {t('profiles.common.fields.description')}
           </label>
           <textarea
             value={profileDescription}
@@ -232,7 +236,7 @@ export function ProfileInfoTab({
               setSuccessMessage(null);
               setErrorMessage(null);
             }}
-            placeholder="Explain when to use this profile and which applications it allows access to."
+            placeholder={t('profiles.apps.descriptionPlaceholder')}
             rows={4}
             className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
@@ -241,7 +245,7 @@ export function ProfileInfoTab({
 
         <div>
           <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-            Categories
+            {t('profiles.common.fields.categories')}
           </label>
           <input
             value={categoriesInput}
@@ -250,12 +254,12 @@ export function ProfileInfoTab({
               setSuccessMessage(null);
               setErrorMessage(null);
             }}
-            placeholder="Managed, Finance, Internal"
+            placeholder={t('profiles.browser.categoriesPlaceholder')}
             className="mt-1 w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
             disabled={disabled}
           />
           <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-            Separate multiple categories with commas.
+            {t('profiles.containers.form.categoriesHint')}
           </p>
         </div>
 

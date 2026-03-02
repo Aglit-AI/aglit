@@ -24,6 +24,7 @@ import { manualLocalizationAglitsUiBatch1 } from './manual-localization-aglits-u
 import { manualLocalizationAgentsUiBatch1 } from './manual-localization-agents-ui-batch1';
 import { manualLocalizationAgentsUiBatch2 } from './manual-localization-agents-ui-batch2';
 import { manualLocalizationAgentsUiBatch3 } from './manual-localization-agents-ui-batch3';
+import { manualLocalizationAgentsUiBatch4 } from './manual-localization-agents-ui-batch4';
 import { manualLocalizationCommonTouchId } from './manual-localization-common-touch-id';
 import { manualLocalizationAdditions } from './manual-localization-additions';
 import { manualLocalizationSessionHistory } from './manual-localization-session-history';
@@ -33,6 +34,7 @@ import { manualLocalizationToolsSampleUtterances } from './manual-localization-t
 import { manualLocalizationToolsTouchId } from './manual-localization-tools-touch-id';
 import { manualLocalizationToolsUi } from './manual-localization-tools-ui';
 import { manualLocalizationToolsUiBatch2 } from './manual-localization-tools-ui-batch2';
+import { manualLocalizationProfilesFields } from './manual-localization-profiles-fields';
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -71,6 +73,8 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationAgentsUiBatch2[language as keyof typeof manualLocalizationAgentsUiBatch2];
   const agentsUiBatch3Additions =
     manualLocalizationAgentsUiBatch3[language as keyof typeof manualLocalizationAgentsUiBatch3];
+  const agentsUiBatch4Additions =
+    manualLocalizationAgentsUiBatch4[language as keyof typeof manualLocalizationAgentsUiBatch4];
   const commonTouchIdAdditions =
     manualLocalizationCommonTouchId[language as keyof typeof manualLocalizationCommonTouchId];
   const localizationPassAdditions =
@@ -91,6 +95,8 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationToolsUi[language as keyof typeof manualLocalizationToolsUi];
   const toolsUiBatch2Additions =
     manualLocalizationToolsUiBatch2[language as keyof typeof manualLocalizationToolsUiBatch2];
+  const profilesFieldsAdditions =
+    manualLocalizationProfilesFields[language as keyof typeof manualLocalizationProfilesFields];
 
   let mergedTranslation = resource.translation;
   if (aglitsUiBatch1Additions) {
@@ -104,6 +110,9 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   }
   if (agentsUiBatch3Additions) {
     mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch3Additions.translation);
+  }
+  if (agentsUiBatch4Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch4Additions.translation);
   }
   if (commonTouchIdAdditions) {
     mergedTranslation = deepMerge(mergedTranslation, commonTouchIdAdditions.translation);
@@ -135,6 +144,9 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   if (toolsUiBatch2Additions) {
     mergedTranslation = deepMerge(mergedTranslation, toolsUiBatch2Additions.translation);
   }
+  if (profilesFieldsAdditions) {
+    mergedTranslation = deepMerge(mergedTranslation, profilesFieldsAdditions.translation);
+  }
 
   if (
     !additions &&
@@ -142,6 +154,7 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     !agentsUiBatch1Additions &&
     !agentsUiBatch2Additions &&
     !agentsUiBatch3Additions &&
+    !agentsUiBatch4Additions &&
     !commonTouchIdAdditions &&
     !localizationPassAdditions &&
     !sessionHistoryAdditions &&
@@ -150,7 +163,8 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     !toolsSampleUtterancesAdditions &&
     !toolsTouchIdAdditions &&
     !toolsUiAdditions &&
-    !toolsUiBatch2Additions
+    !toolsUiBatch2Additions &&
+    !profilesFieldsAdditions
   ) {
     return resource;
   }

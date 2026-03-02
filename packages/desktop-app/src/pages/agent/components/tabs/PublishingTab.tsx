@@ -1,4 +1,5 @@
 import type { ChatUIMode } from '@/components/chat/dialog/types';
+import { useTypedTranslation } from '@/i18n';
 
 import { ReactNode, useState } from 'react';
 
@@ -66,6 +67,7 @@ export function PublishingTab({
   agent,
   onLaunchAgent,
 }: PublishingTabProps) {
+  const { t } = useTypedTranslation();
   const [copiedShareUrl, setCopiedShareUrl] = useState(false);
 
   const isLocalPublished = Boolean(localPublishState?.shareUrl);
@@ -95,22 +97,22 @@ export function PublishingTab({
   };
 
   const publicChatOption: PublishOptionContent = {
-    title: 'Public Chat',
+    title: t('agents.publishing.publicChatTitle'),
     description:
       isPublicChatPublished && publicChatUrl
-        ? `Your agent is published at: ${publicChatUrl}`
-        : 'Publish chats online for anyone to use while your computer is online and the Aglit AI desktop app is running.',
+        ? t('agents.publishing.publicChatPublishedDescription', { url: publicChatUrl })
+        : t('agents.publishing.publicChatUnpublishedDescription'),
     actions:
       isPublicChatPublished && publicChatUrl
         ? [
             {
-              label: 'Open public chat',
+              label: t('agents.publishing.openPublicChat'),
               onClick: onOpenPublicChatUrl,
               icon: <ExternalLink className="h-4 w-4" />,
               variant: 'primary',
             },
             {
-              label: 'Configure',
+              label: t('common.action.configure'),
               onClick: onOpenPublishDialog,
               icon: <Sparkles className="h-4 w-4" />,
               variant: 'secondary',
@@ -118,7 +120,7 @@ export function PublishingTab({
           ]
         : [
             {
-              label: 'Publish',
+              label: t('common.publish.publish'),
               onClick: onOpenPublishDialog,
               icon: <Sparkles className="h-4 w-4" />,
               variant: 'primary',
@@ -140,14 +142,16 @@ export function PublishingTab({
   };
 
   const sharableAgentOption: PublishOptionContent = {
-    title: 'Sharable Agent',
+    title: t('agents.publishing.shareableAgentTitle'),
     description: isLocalPublished
-      ? 'Your agent is published and can be imported by other users.'
-      : 'Publish an agent (and its related resources) as a downloadable zip so other users can import it locally.',
+      ? t('agents.publishing.shareableAgentPublishedDescription')
+      : t('agents.publishing.shareableAgentUnpublishedDescription'),
     actions: isLocalPublished
       ? [
           {
-            label: localUnpublishLoading ? 'Unpublishing…' : 'Unpublish',
+            label: localUnpublishLoading
+              ? t('agents.publishing.unpublishing')
+              : t('common.publish.unpublish'),
             onClick: onUnpublishLocalAgent,
             disabled: localUnpublishLoading,
             icon: <Trash2 className="h-4 w-4" />,
@@ -156,7 +160,9 @@ export function PublishingTab({
         ]
       : [
           {
-            label: localPublishLoading ? 'Publishing…' : 'Publish',
+            label: localPublishLoading
+              ? t('common.publish.publishing')
+              : t('common.publish.publish'),
             onClick: onPublishLocalAgent,
             disabled: !canPublishLocal || localPublishLoading,
             icon: <Upload className="h-4 w-4" />,
@@ -164,11 +170,13 @@ export function PublishingTab({
         ],
     content: isLocalPublished ? (
       <div className="mt-3 rounded-lg border border-slate-200/60 bg-slate-50/50 p-3 dark:border-slate-700/60 dark:bg-slate-800/50 space-y-2">
-        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Share URL</p>
+        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          {t('common.publish.remoteChatLink')}
+        </p>
         <div
           className="break-all text-xs font-mono text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/60 rounded px-2 py-1.5 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors"
           onClick={handleCopyShareUrl}
-          title={`Click to copy: ${localShareUrl}`}
+          title={t('common.publish.clickToCopy', { url: localShareUrl })}
         >
           {localShareUrl}
         </div>
@@ -176,22 +184,22 @@ export function PublishingTab({
           <button
             onClick={handleCopyShareUrl}
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-700/70 transition-colors"
-            title="Copy URL"
+            title={t('common.publish.copyUrl')}
           >
             {copiedShareUrl ? (
               <Check className="h-2.5 w-2.5 text-green-500" />
             ) : (
               <Copy className="h-2.5 w-2.5" />
             )}
-            {copiedShareUrl ? 'Copied!' : 'Copy URL'}
+            {copiedShareUrl ? t('common.publish.copied') : t('common.publish.copyUrl')}
           </button>
           <button
             onClick={handleOpenShareUrl}
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-slate-800/60 hover:bg-slate-200 dark:hover:bg-slate-700/70 transition-colors"
-            title="Open in browser"
+            title={t('agents.publishing.openInBrowser')}
           >
             <ExternalLink className="h-2.5 w-2.5" />
-            Open
+            {t('common.publish.open')}
           </button>
         </div>
       </div>
@@ -199,31 +207,30 @@ export function PublishingTab({
     helperText: isLocalPublished
       ? undefined
       : canPublishLocal
-        ? 'Share the generated download URL with collaborators who want to import the agent.'
-      : 'Select an editable agent to enable publishing.',
+        ? t('agents.publishing.shareDownloadHelper')
+        : t('agents.publishing.selectEditableHelper'),
   };
 
   const apiKeysOption: PublishOptionContent = {
-    title: 'API Keys',
-    description:
-      'Manage scoped keys for public chat access and MCP connectors. Generate, rotate, or revoke keys here.',
+    title: t('agents.publishing.apiKeysTitle'),
+    description: t('agents.publishing.apiKeysDescription'),
     actions: [],
     content: agent ? (
       <div className="space-y-3 rounded-xl border border-slate-200/70 bg-white/70 p-4 text-slate-900 shadow-sm dark:border-slate-700/60 dark:bg-slate-900/60 dark:text-slate-100">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-amber-400" />
-            <h4 className="text-sm font-semibold">Agent API keys</h4>
+            <h4 className="text-sm font-semibold">{t('agents.publishing.agentApiKeys')}</h4>
           </div>
           <span className="text-[11px] uppercase tracking-wide text-slate-500 dark:text-slate-400">
-            Remote access
+            {t('agents.publishing.remoteAccess')}
           </span>
         </div>
         <ApiKeysPanel agent={agent} />
       </div>
     ) : (
       <p className="text-sm text-slate-600 dark:text-slate-300">
-        Select an agent to view and manage its API keys.
+        {t('agents.publishing.selectAgentForApiKeys')}
       </p>
     ),
   };

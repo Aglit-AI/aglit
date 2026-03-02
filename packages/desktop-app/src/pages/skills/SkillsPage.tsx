@@ -6,6 +6,7 @@ import { BookOpen, RefreshCw, Save, Trash2 } from 'lucide-react';
 
 import { typedApi } from '../../api/desktop-api';
 import { ListCard } from '../../components/ListCard';
+import { makeScopeBadge } from '../../components/ScopeBadge';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { BaseListItem, FilterPill, FooterAction, TabConfig } from '../../components/layouts';
 import { useToast } from '../../hooks/useToast';
@@ -41,6 +42,15 @@ interface GlobalSkillRecord {
   agentIds: string[];
   createdAt: string;
   updatedAt: string;
+  readOnly?: boolean;
+  managedSource?: {
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+    companyName?: string;
+    organizationName?: string;
+    teamName?: string;
+  };
 }
 
 interface SkillsListResponse {
@@ -80,6 +90,24 @@ const getSkillSubheader = (skill: GlobalSkillRecord): string => {
     return 'Device';
   }
   return 'General';
+};
+
+const getManagedSkillBadges = (skill: GlobalSkillRecord): string[] => {
+  const source = skill.managedSource;
+  if (!source || typeof source !== 'object') {
+    return [];
+  }
+  const badges: string[] = [];
+  if (source.companyName || source.companyId) {
+    badges.push(makeScopeBadge('company', source.companyName || source.companyId || ''));
+  }
+  if (source.organizationName || source.organizationId) {
+    badges.push(makeScopeBadge('org', source.organizationName || source.organizationId || ''));
+  }
+  if (source.teamName || source.teamId) {
+    badges.push(makeScopeBadge('team', source.teamName || source.teamId || ''));
+  }
+  return badges.filter(Boolean);
 };
 
 const createDraftAction = (seed?: Partial<SkillActionDraft>): SkillActionDraft => ({
@@ -355,6 +383,10 @@ export function SkillsPage() {
     );
   }, [draft, selectedSkill]);
 
+  const isManagedSelected = useMemo(() => {
+    return Boolean(selectedSkill?.managedSource) || selectedSkill?.readOnly === true;
+  }, [selectedSkill]);
+
   const sortedAgents = useMemo(
     () =>
       [...agents]
@@ -411,6 +443,10 @@ export function SkillsPage() {
     if (!selectedSkill) {
       return;
     }
+    if (selectedSkill.readOnly || selectedSkill.managedSource) {
+      toastError('Managed skills are read-only.');
+      return;
+    }
     if (!draft.name.trim()) {
       toastError('Skill name is required');
       return;
@@ -461,6 +497,10 @@ export function SkillsPage() {
 
   const handleDeleteSkill = useCallback(async () => {
     if (!selectedSkill) {
+      return;
+    }
+    if (selectedSkill.readOnly || selectedSkill.managedSource) {
+      toastError('Managed skills cannot be deleted locally.');
       return;
     }
     const confirmed = window.confirm(`Delete "${selectedSkill.name}"?`);
@@ -590,7 +630,7 @@ export function SkillsPage() {
         label: 'Delete',
         icon: <Trash2 className="h-4 w-4" />,
         variant: 'danger' as const,
-        disabled: deleting || !selectedItem,
+        disabled: deleting || !selectedItem || isManagedSelected,
         loading: deleting,
         onClick: () => {
           void handleDeleteSkill();
@@ -601,22 +641,24 @@ export function SkillsPage() {
         label: 'Save',
         icon: <Save className="h-4 w-4" />,
         variant: 'primary' as const,
-        disabled: saving || !isDirty || !selectedItem,
+        disabled: saving || !isDirty || !selectedItem || isManagedSelected,
         loading: saving,
         onClick: () => {
           void handleSaveSkill();
         },
       },
     ],
-    [deleting, isDirty, saving, selectedItem, handleDeleteSkill, handleSaveSkill]
+    [deleting, isDirty, saving, selectedItem, isManagedSelected, handleDeleteSkill, handleSaveSkill]
   );
 
   const renderSkillItem = useCallback(
     (item: SkillsListItem, _isSelected: boolean, onClick: () => void) => {
-      const badges =
+      const managedBadges = getManagedSkillBadges(item.skill);
+      const actionBadges =
         item.matchedActions.length > 0
           ? item.matchedActions
           : (item.skill.actions || []).map(getActionLabel).filter(Boolean).slice(0, 2);
+      const badges = [...managedBadges, ...actionBadges];
 
       return (
         <ListCard
@@ -626,7 +668,7 @@ export function SkillsPage() {
           description={item.description}
           icon={<BookOpen className="h-4 w-4" />}
           badges={badges.length > 0 ? badges : undefined}
-          actionLabel="Edit"
+          actionLabel={item.skill.readOnly || item.skill.managedSource ? 'View' : 'Edit'}
           onClick={onClick}
         />
       );

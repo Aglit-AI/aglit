@@ -31,7 +31,7 @@ export interface PendingTaskNavigation {
 
 export interface PendingAglitNavigation {
   referenceId?: string;
-  resourceType?: 'agent' | 'task' | 'custom_tool';
+  resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
   resourceId?: string;
   sourceUrl?: string;
   createdAt: number;

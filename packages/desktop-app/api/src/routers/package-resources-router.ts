@@ -33,6 +33,7 @@ interface PackageResourceManifest {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
+    skills: Array<Record<string, unknown>>;
     browserProfiles: Array<Record<string, unknown>>;
     containerProfiles: Array<Record<string, unknown>>;
     desktopAppProfiles: Array<Record<string, unknown>>;
@@ -72,6 +73,7 @@ interface PackageReferenceRecord {
     terminalProfiles: number;
     desktopAppProfiles: number;
     customTools: number;
+    skills?: number;
   };
   lastError?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -142,6 +144,7 @@ interface ReferenceResourceGroups {
   agents: ReferenceResourceSummary[];
   tasks: ReferenceResourceSummary[];
   customTools: ReferenceResourceSummary[];
+  skills: ReferenceResourceSummary[];
   browserProfiles: ReferenceResourceSummary[];
   containerProfiles: ReferenceResourceSummary[];
   desktopAppProfiles: ReferenceResourceSummary[];
@@ -196,6 +199,26 @@ function deriveTaskTemplateId(taskRecord: Record<string, unknown>, index: number
   return `task-${index + 1}`;
 }
 
+function deriveSkillTemplateId(skillRecord: Record<string, unknown>, index: number): string {
+  const explicitSkillId =
+    typeof skillRecord.id === 'string' && skillRecord.id.trim().length > 0
+      ? skillRecord.id.trim()
+      : undefined;
+  if (explicitSkillId) {
+    return normalizeResourceId(explicitSkillId, `skill-${index + 1}`);
+  }
+
+  const skillName =
+    typeof skillRecord.name === 'string' && skillRecord.name.trim().length > 0
+      ? skillRecord.name.trim()
+      : '';
+  if (skillName) {
+    return normalizeResourceId(skillName, `skill-${index + 1}`);
+  }
+
+  return `skill-${index + 1}`;
+}
+
 function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(rawTasks)) {
     return [];
@@ -231,6 +254,27 @@ function normalizeTasks(rawTasks: unknown): Array<Record<string, unknown>> {
       normalizedTaskRecord.id = normalizedTaskId;
 
       return normalizedTaskRecord;
+    })
+    .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
+function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
+  if (!Array.isArray(rawSkills)) {
+    return [];
+  }
+
+  return rawSkills
+    .map((rawSkill, index) => {
+      if (!rawSkill || typeof rawSkill !== 'object') {
+        return null;
+      }
+      const skillRecord = deepClone(rawSkill as Record<string, unknown>);
+      const normalizedId = normalizeResourceId(
+        typeof skillRecord.id === 'string' ? skillRecord.id : undefined,
+        deriveSkillTemplateId(skillRecord, index)
+      );
+      skillRecord.id = normalizedId;
+      return skillRecord;
     })
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
@@ -451,6 +495,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const customTools = (await readJson('tools/custom-tools.json', [])) as Array<
     Record<string, unknown>
   >;
+  const skills = normalizeSkills(await readJson('skills/skills.json', []));
 
   return {
     slug,
@@ -466,6 +511,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
+      skills,
       browserProfiles: Array.isArray(browserProfiles) ? browserProfiles : [],
       containerProfiles: Array.isArray(containerProfiles) ? containerProfiles : [],
       desktopAppProfiles: Array.isArray(desktopAppProfiles) ? desktopAppProfiles : [],
@@ -495,6 +541,8 @@ async function loadPackageManifest(
         rawManifest && typeof rawManifest.resources === 'object'
           ? (rawManifest.resources as Record<string, unknown>)
           : {};
+      const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
+      const fallbackSkills = defaultsManifest.resources.skills;
 
       const manifest: PackageResourceManifest = {
         slug,
@@ -514,6 +562,9 @@ async function loadPackageManifest(
           customTools: Array.isArray(resources.customTools)
             ? (resources.customTools as Array<Record<string, unknown>>)
             : [],
+          skills: Array.isArray(resources.skills)
+            ? normalizeSkills(resources.skills)
+            : fallbackSkills,
           browserProfiles: Array.isArray(resources.browserProfiles)
             ? (resources.browserProfiles as Array<Record<string, unknown>>)
             : [],
@@ -620,6 +671,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
     path.join(context.defaultsRoot, 'agents', 'user-agents.json'),
     path.join(context.defaultsRoot, 'tasks', 'tasks.json'),
     path.join(context.defaultsRoot, 'tools', 'custom-tools.json'),
+    path.join(context.defaultsRoot, 'skills', 'skills.json'),
     path.join(context.defaultsRoot, 'browsers', 'browser-profiles.json'),
     path.join(context.defaultsRoot, 'terminals', 'terminal-profiles.json'),
     path.join(context.defaultsRoot, 'desktop-apps', 'desktop-app-profiles.json'),
@@ -631,6 +683,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
+  hash.update(String(context.manifest.resources.skills.length));
   hash.update(String(context.manifest.resources.browserProfiles.length));
   hash.update(String(context.manifest.resources.containerProfiles.length));
   hash.update(String(context.manifest.resources.desktopAppProfiles.length));
@@ -738,6 +791,7 @@ function emptyReferenceCounts(): PackageReferenceRecord['counts'] {
     terminalProfiles: 0,
     desktopAppProfiles: 0,
     customTools: 0,
+    skills: 0,
   };
 }
 
@@ -745,6 +799,7 @@ const EMPTY_REFERENCE_RESOURCE_GROUPS: ReferenceResourceGroups = {
   agents: [],
   tasks: [],
   customTools: [],
+  skills: [],
   browserProfiles: [],
   containerProfiles: [],
   desktopAppProfiles: [],
@@ -909,6 +964,18 @@ function buildReferenceResourceGroups(
     })
   );
 
+  const skills = dedupeReferenceResources(
+    context.manifest.resources.skills.map((rawSkill, index) => {
+      const skillRecord = toRecord(rawSkill) || {};
+      return mapPrefixedSummary(
+        toTrimmedString(skillRecord.id),
+        `skill-${index + 1}`,
+        toTrimmedString(skillRecord.name),
+        toTrimmedString(skillRecord.description)
+      );
+    })
+  );
+
   const browserProfiles = dedupeReferenceResources(
     context.manifest.resources.browserProfiles.map((rawProfile, index) => {
       return mapPrefixedSummary(
@@ -946,6 +1013,7 @@ function buildReferenceResourceGroups(
     agents,
     tasks,
     customTools,
+    skills,
     browserProfiles,
     containerProfiles,
     desktopAppProfiles,
@@ -1000,6 +1068,7 @@ function buildCounts(context: LoadedPackageContext): PackageReferenceRecord['cou
     terminalProfiles: context.manifest.resources.containerProfiles.length,
     desktopAppProfiles: context.manifest.resources.desktopAppProfiles.length,
     customTools: context.manifest.resources.customTools.length,
+    skills: context.manifest.resources.skills.length,
   };
 }
 
@@ -1489,7 +1558,7 @@ export function createPackageResourcesRouter(
 
   const baseRouter = new BaseRouter({
     ...config,
-    prefix: config?.prefix || 'system/package-resources',
+    prefix: config?.prefix ?? 'system/package-resources',
     vmProxyDefault: false,
   });
 
@@ -1514,6 +1583,11 @@ export function createPackageResourcesRouter(
               source: entry.source,
             })),
             customTools: snapshot.customTools.map(entry => ({
+              id: entry.id,
+              originalId: entry.originalId,
+              source: entry.source,
+            })),
+            skills: snapshot.skills.map(entry => ({
               id: entry.id,
               originalId: entry.originalId,
               source: entry.source,

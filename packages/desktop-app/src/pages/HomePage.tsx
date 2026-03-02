@@ -8,8 +8,8 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
+import type { ActiveAglitAccess } from '@/stores/aglitAccessStore';
 import { useAglitAccessStore } from '@/stores/aglitAccessStore';
-import { usePageStore } from '@/stores/pageStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -40,15 +40,14 @@ import {
   Wrench,
 } from 'lucide-react';
 
-import { ScopeBadge, makeScopeBadge } from '../components/ScopeBadge';
-
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
 type ManagedSource = {
   referenceId?: string;
-  resourceType?: 'agent' | 'task' | 'custom_tool';
+  slug?: string;
+  resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
   resourceId?: string;
   companyId?: string;
   organizationId?: string;
@@ -60,7 +59,47 @@ type ManagedSource = {
   sourceUrl?: string;
 };
 
-const resolveManagedSource = (agent: Agent): ManagedSource | null => {
+const matchesActiveAglitAccess = (
+  source: ManagedSource | null | undefined,
+  activeAccess: ActiveAglitAccess
+): boolean => {
+  if (!source) {
+    return false;
+  }
+
+  if (source.referenceId && source.referenceId === activeAccess.referenceId) {
+    return true;
+  }
+
+  const activeSlug = activeAccess.slug.trim().toLowerCase();
+  if (!activeSlug) {
+    return false;
+  }
+
+  if (typeof source.slug === 'string' && source.slug.trim().toLowerCase() === activeSlug) {
+    return true;
+  }
+
+  const packageSlug = parsePackageSlug(source.sourceUrl);
+  return packageSlug === activeSlug;
+};
+
+const parsePackageSlug = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  const match = trimmed.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+  if (!match || !match[1]) {
+    return null;
+  }
+  return match[1].toLowerCase();
+};
+
+const resolveManagedSource = (
+  agent: Agent,
+  activeAccess?: ActiveAglitAccess | null
+): ManagedSource | null => {
   const managedSourceRaw = (agent as any)?.managedSource;
   const importSourceRaw = (agent as any)?.importSource;
   const managedSource =
@@ -83,37 +122,66 @@ const resolveManagedSource = (agent: Agent): ManagedSource | null => {
   const resourceTypeRaw =
     typeof managedSource?.resourceType === 'string' ? managedSource.resourceType.trim() : '';
   const resourceType =
-    resourceTypeRaw === 'agent' || resourceTypeRaw === 'task' || resourceTypeRaw === 'custom_tool'
+    resourceTypeRaw === 'agent' ||
+    resourceTypeRaw === 'task' ||
+    resourceTypeRaw === 'skill' ||
+    resourceTypeRaw === 'custom_tool'
       ? resourceTypeRaw
       : 'agent';
 
-  if (!referenceId && !sourceUrl?.startsWith('aglit-ai://aglits')) {
+  if (referenceId || sourceUrl?.startsWith('aglit-ai://aglits')) {
+    return {
+      referenceId,
+      slug:
+        (typeof managedSource?.slug === 'string' && managedSource.slug.trim()) ||
+        parsePackageSlug(sourceUrl) ||
+        undefined,
+      resourceType,
+      resourceId,
+      companyId:
+        (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) ||
+        undefined,
+      organizationId:
+        (typeof managedSource?.organizationId === 'string' &&
+          managedSource.organizationId.trim()) ||
+        undefined,
+      teamId:
+        (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) || undefined,
+      companyName:
+        (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+        undefined,
+      organizationName:
+        (typeof managedSource?.organizationName === 'string' &&
+          managedSource.organizationName.trim()) ||
+        undefined,
+      teamName:
+        (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) || undefined,
+      companyLogoUrl:
+        (typeof managedSource?.companyLogoUrl === 'string' &&
+          managedSource.companyLogoUrl.trim()) ||
+        undefined,
+      sourceUrl,
+    };
+  }
+
+  const packageSlug = parsePackageSlug(importSource?.sourceUrl);
+  if (!activeAccess || !packageSlug || packageSlug !== activeAccess.slug.toLowerCase()) {
     return null;
   }
 
   return {
-    referenceId,
-    resourceType,
-    resourceId,
-    companyId:
-      (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) || undefined,
-    organizationId:
-      (typeof managedSource?.organizationId === 'string' && managedSource.organizationId.trim()) ||
-      undefined,
-    teamId: (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) || undefined,
-    companyName:
-      (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
-      undefined,
-    organizationName:
-      (typeof managedSource?.organizationName === 'string' &&
-        managedSource.organizationName.trim()) ||
-      undefined,
-    teamName:
-      (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) || undefined,
-    companyLogoUrl:
-      (typeof managedSource?.companyLogoUrl === 'string' && managedSource.companyLogoUrl.trim()) ||
-      undefined,
-    sourceUrl,
+    referenceId: activeAccess.referenceId,
+    slug: activeAccess.slug,
+    resourceType: 'agent',
+    resourceId: agent.id,
+    companyId: activeAccess.companyId,
+    organizationId: activeAccess.organizationId,
+    teamId: activeAccess.teamId,
+    companyName: activeAccess.companyName,
+    organizationName: activeAccess.organizationName,
+    teamName: activeAccess.teamName,
+    companyLogoUrl: activeAccess.companyLogoUrl,
+    sourceUrl: importSource?.sourceUrl as string,
   };
 };
 
@@ -126,30 +194,81 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .replace(/^\[imported\]\s*/i, '')
     .trim();
 
-const getManagedScopeBadges = (source: ManagedSource): string[] => {
-  const parts: string[] = [];
-  if (source.companyName || source.companyId) {
-    parts.push(makeScopeBadge('company', source.companyName || source.companyId || ''));
+const getManagedTaskReferenceId = (task: unknown): string | null => {
+  const source = getManagedTaskSource(task);
+  if (!source?.referenceId) {
+    return null;
   }
-  if (source.organizationName || source.organizationId) {
-    parts.push(makeScopeBadge('org', source.organizationName || source.organizationId || ''));
-  }
-  if (source.teamName || source.teamId) {
-    parts.push(makeScopeBadge('team', source.teamName || source.teamId || ''));
-  }
-  return parts.filter(Boolean);
+  return source.referenceId;
 };
 
-const getManagedTaskReferenceId = (task: unknown): string | null => {
+const getManagedTaskSource = (task: unknown): ManagedSource | null => {
   if (!task || typeof task !== 'object') {
     return null;
   }
-  const source = (task as any).managedSource;
-  if (!source || typeof source !== 'object') {
+  const taskRecord = task as Record<string, unknown>;
+  const source = taskRecord.managedSource;
+  const sourceRecord =
+    source && typeof source === 'object' ? (source as Record<string, unknown>) : null;
+  const managedSourceUrl =
+    typeof taskRecord.managedSourceUrl === 'string' && taskRecord.managedSourceUrl.trim().length > 0
+      ? taskRecord.managedSourceUrl.trim()
+      : undefined;
+  const referenceId =
+    typeof sourceRecord?.referenceId === 'string' && sourceRecord.referenceId.trim().length > 0
+      ? sourceRecord.referenceId.trim()
+      : undefined;
+
+  if (!referenceId && !managedSourceUrl) {
     return null;
   }
-  const referenceId = typeof source.referenceId === 'string' ? source.referenceId.trim() : '';
-  return referenceId || null;
+
+  return {
+    referenceId,
+    slug:
+      (typeof sourceRecord?.slug === 'string' && sourceRecord.slug.trim().length > 0
+        ? sourceRecord.slug.trim()
+        : undefined) ||
+      parsePackageSlug(managedSourceUrl) ||
+      undefined,
+    resourceType: 'task',
+    resourceId:
+      typeof taskRecord.id === 'string' && taskRecord.id.trim().length > 0
+        ? taskRecord.id.trim()
+        : undefined,
+    companyId:
+      typeof sourceRecord?.companyId === 'string' && sourceRecord.companyId.trim().length > 0
+        ? sourceRecord.companyId.trim()
+        : undefined,
+    organizationId:
+      typeof sourceRecord?.organizationId === 'string' &&
+      sourceRecord.organizationId.trim().length > 0
+        ? sourceRecord.organizationId.trim()
+        : undefined,
+    teamId:
+      typeof sourceRecord?.teamId === 'string' && sourceRecord.teamId.trim().length > 0
+        ? sourceRecord.teamId.trim()
+        : undefined,
+    companyName:
+      typeof sourceRecord?.companyName === 'string' && sourceRecord.companyName.trim().length > 0
+        ? sourceRecord.companyName.trim()
+        : undefined,
+    organizationName:
+      typeof sourceRecord?.organizationName === 'string' &&
+      sourceRecord.organizationName.trim().length > 0
+        ? sourceRecord.organizationName.trim()
+        : undefined,
+    teamName:
+      typeof sourceRecord?.teamName === 'string' && sourceRecord.teamName.trim().length > 0
+        ? sourceRecord.teamName.trim()
+        : undefined,
+    companyLogoUrl:
+      typeof sourceRecord?.companyLogoUrl === 'string' &&
+      sourceRecord.companyLogoUrl.trim().length > 0
+        ? sourceRecord.companyLogoUrl.trim()
+        : undefined,
+    sourceUrl: managedSourceUrl,
+  };
 };
 
 interface HomePageProps {
@@ -166,7 +285,6 @@ const AgentCard = memo(function AgentCard({
   agent,
   onLaunchAgent,
   onNavigateToAgent,
-  onOpenManagedAglit,
   examplePhraseTagFilter,
   defaultDescription,
 }: {
@@ -178,13 +296,10 @@ const AgentCard = memo(function AgentCard({
     mode?: ChatUIMode
   ) => void;
   onNavigateToAgent: (agentId: string) => void;
-  onOpenManagedAglit: (agent: Agent) => void;
   examplePhraseTagFilter?: string | string[] | null;
   defaultDescription: string;
 }) {
   const { t } = useTypedTranslation();
-  const managedSource = useMemo(() => resolveManagedSource(agent), [agent]);
-  const managedBadges = managedSource ? getManagedScopeBadges(managedSource) : [];
   const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
@@ -211,21 +326,6 @@ const AgentCard = memo(function AgentCard({
           {agent.name}
         </button>
         <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
-        {managedBadges.length > 0 ? (
-          <button
-            type="button"
-            onClick={() => onOpenManagedAglit(agent)}
-            className="inline-flex flex-wrap items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 hover:bg-cyan-500/20"
-          >
-            {managedBadges.map(badge => (
-              <ScopeBadge
-                key={`${agent.id}-${badge}`}
-                value={badge}
-                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/50 bg-cyan-950/30 px-2 py-0.5 text-[10px] font-medium text-cyan-200"
-              />
-            ))}
-          </button>
-        ) : null}
       </div>
       <div className="mt-4 grid grid-cols-2 gap-1.5 sm:mt-5 sm:gap-2">
         <button
@@ -268,6 +368,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return context.defaultInitialMessage || t('home.builderFallback.tool');
   }, [t]);
   const agents = useAgentStore(state => state.agents);
+  const refreshAgents = useAgentStore(state => state.refreshAgents);
   const { data: tasks = [] } = useTasks();
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const scopedAgents = useMemo(() => {
@@ -275,13 +376,38 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       if (!activeAglitAccess?.referenceId) {
         return agents;
       }
-      return agents.filter(
-        agent => resolveManagedSource(agent)?.referenceId === activeAglitAccess.referenceId
+      const matched = agents.filter(agent =>
+        matchesActiveAglitAccess(resolveManagedSource(agent, activeAglitAccess), activeAglitAccess)
       );
+      if (matched.length > 0) {
+        return matched;
+      }
+      // Fallback when local active referenceId is stale but slug still matches.
+      const slug = activeAglitAccess.slug.trim().toLowerCase();
+      if (!slug) {
+        const allManaged = agents.filter(agent =>
+          Boolean(resolveManagedSource(agent, activeAglitAccess))
+        );
+        return allManaged.length > 0 ? allManaged : agents;
+      }
+      const slugMatched = agents.filter(agent => {
+        const managed = resolveManagedSource(agent, activeAglitAccess);
+        return Boolean(managed?.slug && managed.slug.trim().toLowerCase() === slug);
+      });
+      if (slugMatched.length > 0) {
+        return slugMatched;
+      }
+      const allManaged = agents.filter(agent =>
+        Boolean(resolveManagedSource(agent, activeAglitAccess))
+      );
+      return allManaged.length > 0 ? allManaged : agents;
     })();
-    const managedNames = new Set(
+    const managedNonLegacyNames = new Set(
       baseAgents
-        .filter(agent => Boolean(resolveManagedSource(agent)))
+        .filter(agent => {
+          const managed = resolveManagedSource(agent, activeAglitAccess);
+          return Boolean(managed) && !hasImportedPrefix(agent.name);
+        })
         .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );
 
@@ -296,19 +422,24 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         return true;
       }
       const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
-      return !managedNames.has(normalizedName);
+      // Keep legacy entries unless there is a non-legacy managed equivalent.
+      return !managedNonLegacyNames.has(normalizedName);
     });
-  }, [activeAglitAccess?.referenceId, agents]);
+  }, [activeAglitAccess, agents]);
   const scopedTasks = useMemo(() => {
     if (!activeAglitAccess?.referenceId) {
       return tasks;
     }
+    const matched = tasks.filter(task =>
+      matchesActiveAglitAccess(getManagedTaskSource(task), activeAglitAccess)
+    );
+    if (matched.length > 0) {
+      return matched;
+    }
     return tasks.filter(task => getManagedTaskReferenceId(task) === activeAglitAccess.referenceId);
-  }, [activeAglitAccess?.referenceId, tasks]);
+  }, [activeAglitAccess, tasks]);
   const runTaskMutation = useRunTask();
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
-  const setCurrentView = usePageStore(state => state.setCurrentView);
-  const requestAglitNavigation = usePageStore(state => state.requestAglitNavigation);
   const openSettings = useSettingsStore(state => state.openSettings);
   const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
@@ -371,23 +502,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return defaultInitialMessage ?? fallbackMessage ?? '';
     },
     []
-  );
-
-  const handleOpenManagedAglit = useCallback(
-    (agent: Agent) => {
-      const managed = resolveManagedSource(agent);
-      if (!managed) {
-        return;
-      }
-      requestAglitNavigation({
-        referenceId: managed.referenceId,
-        resourceType: managed.resourceType ?? 'agent',
-        resourceId: managed.resourceId || agent.id,
-        sourceUrl: managed.sourceUrl,
-      });
-      setCurrentView('aglits');
-    },
-    [requestAglitNavigation, setCurrentView]
   );
 
   const enableWindowedOverlay = useCallback(
@@ -563,9 +677,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const featuredAgents = useMemo(
     () =>
       scopedAgents.filter(
-        agent => agent.id === AGLIT_ASSISTANT_ID || !agent?.categories?.includes('System')
+        agent =>
+          agent.id === AGLIT_ASSISTANT_ID ||
+          !agent?.categories?.includes('System') ||
+          Boolean(resolveManagedSource(agent, activeAglitAccess))
       ),
-    [AGLIT_ASSISTANT_ID, scopedAgents]
+    [AGLIT_ASSISTANT_ID, activeAglitAccess, scopedAgents]
   );
   const homeTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
@@ -577,6 +694,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+
+  useEffect(() => {
+    void refreshAgents();
+  }, [activeAglitAccess?.referenceId, refreshAgents]);
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -836,23 +957,24 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             ) : (
               <div className="overflow-x-auto pb-1 pl-0 pr-1">
                 <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
-                  {featuredAgents.map(agent => (
-                    <div
-                      key={agent.id}
-                      className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
-                    >
-                      <AgentCard
-                        agent={agent}
-                        onLaunchAgent={handleLaunchAgent}
-                        onNavigateToAgent={handleNavigateToAgent}
-                        onOpenManagedAglit={handleOpenManagedAglit}
-                        examplePhraseTagFilter={
-                          agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined
-                        }
-                        defaultDescription={t('home.defaultAgentDescription')}
-                      />
-                    </div>
-                  ))}
+                  {featuredAgents.map(agent => {
+                    return (
+                      <div
+                        key={agent.id}
+                        className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
+                      >
+                        <AgentCard
+                          agent={agent}
+                          onLaunchAgent={handleLaunchAgent}
+                          onNavigateToAgent={handleNavigateToAgent}
+                          examplePhraseTagFilter={
+                            agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined
+                          }
+                          defaultDescription={t('home.defaultAgentDescription')}
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
