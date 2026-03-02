@@ -8,6 +8,8 @@ import { executeTool } from '@/hooks/useToolsAPI';
 import { useTypedTranslation } from '@/i18n';
 import type { Agent } from '@/stores/agentStore';
 import { useAgentStore } from '@/stores/agentStore';
+import { useAglitAccessStore } from '@/stores/aglitAccessStore';
+import { usePageStore } from '@/stores/pageStore';
 import { useProviderSettingsStore } from '@/stores/providerSettingsStore';
 import { useSessionNavigationStore } from '@/stores/sessionNavigationStore';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -44,6 +46,103 @@ type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
 
+type ManagedSource = {
+  referenceId?: string;
+  resourceType?: 'agent' | 'task' | 'custom_tool';
+  resourceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  sourceUrl?: string;
+};
+
+const resolveManagedSource = (agent: Agent): ManagedSource | null => {
+  const managedSourceRaw = (agent as any)?.managedSource;
+  const importSourceRaw = (agent as any)?.importSource;
+  const managedSource =
+    managedSourceRaw && typeof managedSourceRaw === 'object'
+      ? (managedSourceRaw as Record<string, unknown>)
+      : null;
+  const importSource =
+    importSourceRaw && typeof importSourceRaw === 'object'
+      ? (importSourceRaw as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    (typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim()) ||
+    (typeof importSource?.sourceUrl === 'string' && importSource.sourceUrl.trim()) ||
+    undefined;
+  const referenceId =
+    (typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim()) ||
+    undefined;
+  const resourceId =
+    (typeof managedSource?.resourceId === 'string' && managedSource.resourceId.trim()) || undefined;
+  const resourceTypeRaw =
+    typeof managedSource?.resourceType === 'string' ? managedSource.resourceType.trim() : '';
+  const resourceType =
+    resourceTypeRaw === 'agent' || resourceTypeRaw === 'task' || resourceTypeRaw === 'custom_tool'
+      ? resourceTypeRaw
+      : 'agent';
+
+  if (!referenceId && !sourceUrl?.startsWith('aglit-ai://aglits')) {
+    return null;
+  }
+
+  return {
+    referenceId,
+    resourceType,
+    resourceId,
+    companyId:
+      (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) || undefined,
+    organizationId:
+      (typeof managedSource?.organizationId === 'string' && managedSource.organizationId.trim()) ||
+      undefined,
+    teamId: (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) || undefined,
+    companyName:
+      (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+      undefined,
+    organizationName:
+      (typeof managedSource?.organizationName === 'string' &&
+        managedSource.organizationName.trim()) ||
+      undefined,
+    teamName:
+      (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) || undefined,
+    companyLogoUrl:
+      (typeof managedSource?.companyLogoUrl === 'string' && managedSource.companyLogoUrl.trim()) ||
+      undefined,
+    sourceUrl,
+  };
+};
+
+const formatManagedBy = (source: ManagedSource): string => {
+  const parts: string[] = [];
+  if (source.companyName || source.companyId) {
+    parts.push(`Company ${source.companyName || source.companyId}`);
+  }
+  if (source.organizationName || source.organizationId) {
+    parts.push(`Org ${source.organizationName || source.organizationId}`);
+  }
+  if (source.teamName || source.teamId) {
+    parts.push(`Team ${source.teamName || source.teamId}`);
+  }
+  return parts.length > 0 ? `Managed by ${parts.join(', ')}` : 'Managed';
+};
+
+const getManagedTaskReferenceId = (task: unknown): string | null => {
+  if (!task || typeof task !== 'object') {
+    return null;
+  }
+  const source = (task as any).managedSource;
+  if (!source || typeof source !== 'object') {
+    return null;
+  }
+  const referenceId = typeof source.referenceId === 'string' ? source.referenceId.trim() : '';
+  return referenceId || null;
+};
+
 interface HomePageProps {
   onNavigateToAgents?: () => void;
 }
@@ -58,6 +157,7 @@ const AgentCard = memo(function AgentCard({
   agent,
   onLaunchAgent,
   onNavigateToAgent,
+  onOpenManagedAglit,
   examplePhraseTagFilter,
   defaultDescription,
 }: {
@@ -69,10 +169,13 @@ const AgentCard = memo(function AgentCard({
     mode?: ChatUIMode
   ) => void;
   onNavigateToAgent: (agentId: string) => void;
+  onOpenManagedAglit: (agent: Agent) => void;
   examplePhraseTagFilter?: string | string[] | null;
   defaultDescription: string;
 }) {
   const { t } = useTypedTranslation();
+  const managedSource = useMemo(() => resolveManagedSource(agent), [agent]);
+  const managedLabel = managedSource ? formatManagedBy(managedSource) : null;
   const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
@@ -99,6 +202,15 @@ const AgentCard = memo(function AgentCard({
           {agent.name}
         </button>
         <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
+        {managedLabel ? (
+          <button
+            type="button"
+            onClick={() => onOpenManagedAglit(agent)}
+            className="inline-flex rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+          >
+            {managedLabel}
+          </button>
+        ) : null}
       </div>
       <div className="mt-4 grid grid-cols-2 gap-1.5 sm:mt-5 sm:gap-2">
         <button
@@ -149,8 +261,25 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [t]);
   const agents = useAgentStore(state => state.agents);
   const { data: tasks = [] } = useTasks();
+  const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const scopedAgents = useMemo(() => {
+    if (!activeAglitAccess?.referenceId) {
+      return agents;
+    }
+    return agents.filter(
+      agent => resolveManagedSource(agent)?.referenceId === activeAglitAccess.referenceId
+    );
+  }, [activeAglitAccess?.referenceId, agents]);
+  const scopedTasks = useMemo(() => {
+    if (!activeAglitAccess?.referenceId) {
+      return tasks;
+    }
+    return tasks.filter(task => getManagedTaskReferenceId(task) === activeAglitAccess.referenceId);
+  }, [activeAglitAccess?.referenceId, tasks]);
   const runTaskMutation = useRunTask();
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const requestAglitNavigation = usePageStore(state => state.requestAglitNavigation);
   const openSettings = useSettingsStore(state => state.openSettings);
   const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
   const fetchPreferredProvider = useCallback(async (): Promise<{
@@ -214,6 +343,23 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return defaultInitialMessage ?? fallbackMessage ?? '';
     },
     []
+  );
+
+  const handleOpenManagedAglit = useCallback(
+    (agent: Agent) => {
+      const managed = resolveManagedSource(agent);
+      if (!managed) {
+        return;
+      }
+      requestAglitNavigation({
+        referenceId: managed.referenceId,
+        resourceType: managed.resourceType ?? 'agent',
+        resourceId: managed.resourceId || agent.id,
+        sourceUrl: managed.sourceUrl,
+      });
+      setCurrentView('aglits');
+    },
+    [requestAglitNavigation, setCurrentView]
   );
 
   const enableWindowedOverlay = useCallback(
@@ -347,7 +493,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           try {
             const statusMap: Record<string, boolean> = {};
             await Promise.all(
-              agents.map(async agent => {
+              scopedAgents.map(async agent => {
                 try {
                   const result = await executeTool({
                     toolName: 'p1_agent',
@@ -384,25 +530,25 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       clearTimeout(initialCheckTimer);
       clearInterval(interval);
     };
-  }, [agents]);
+  }, [scopedAgents]);
 
   const featuredAgents = useMemo(
     () =>
-      agents.filter(
+      scopedAgents.filter(
         agent => agent.id === AGLIT_ASSISTANT_ID || !agent?.categories?.includes('System')
       ),
-    [AGLIT_ASSISTANT_ID, agents]
+    [AGLIT_ASSISTANT_ID, scopedAgents]
   );
   const homeTasks = useMemo(() => {
     const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
-    return [...tasks].sort((a, b) => {
+    return [...scopedTasks].sort((a, b) => {
       const rankDiff = (statusRank[a.status] ?? 99) - (statusRank[b.status] ?? 99);
       if (rankDiff !== 0) {
         return rankDiff;
       }
       return (a.name || '').localeCompare(b.name || '');
     });
-  }, [tasks]);
+  }, [scopedTasks]);
 
   useEffect(() => {
     // Defer the provider fetch to not block initial render
@@ -589,8 +735,103 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         <div className="my-auto w-full">
+          {homeTasks.length > 0 && (
+            <section className="mb-4 sm:mb-5">
+              <div className="mb-4 flex items-center gap-2">
+                <CalendarClock className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                    {t('home.tasks.title')}
+                  </h2>
+                  <p className="text-xs text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
+                </div>
+              </div>
+              <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
+                {homeTasks.map(task => {
+                  const taskName = task.name?.trim() || t('home.tasks.untitledTask');
+                  const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
+                  return (
+                    <div
+                      key={task.id}
+                      className="flex w-[14.5rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-[15.5rem] sm:px-2.5"
+                    >
+                      <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
+                        {taskName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleLaunchTask(task.id, taskName)}
+                        disabled={runTaskMutation.isPending}
+                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
+                        aria-label={t('home.tasks.launchTask', { name: taskName })}
+                        title={
+                          isRunning
+                            ? t('home.tasks.launching')
+                            : t('home.tasks.launchTask', { name: taskName })
+                        }
+                      >
+                        <PlayCircle size={12} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {/* Your Agents Section */}
+          <section>
+            <div className="flex items-center gap-2 mb-4">
+              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+              <div>
+                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                  {t('home.agentsSection.title')}
+                </h2>
+                <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
+              </div>
+            </div>
+            {featuredAgents.length === 0 ? (
+              <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
+                <div className="space-y-2 max-w-sm">
+                  <p>{t('home.emptyAgents.title')}</p>
+                  <p className="text-[11px] text-slate-500">{t('home.emptyAgents.description')}</p>
+                  <button
+                    type="button"
+                    onClick={onNavigateToAgents}
+                    className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
+                  >
+                    {t('home.emptyAgents.buildFirst')}
+                    <span aria-hidden>→</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="overflow-x-auto pb-1 pl-0 pr-1">
+                <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
+                  {featuredAgents.map(agent => (
+                    <div
+                      key={agent.id}
+                      className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
+                    >
+                      <AgentCard
+                        agent={agent}
+                        onLaunchAgent={handleLaunchAgent}
+                        onNavigateToAgent={handleNavigateToAgent}
+                        onOpenManagedAglit={handleOpenManagedAglit}
+                        examplePhraseTagFilter={
+                          agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined
+                        }
+                        defaultDescription={t('home.defaultAgentDescription')}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
           {/* Build Something New Section */}
-          <section className="mb-6 sm:mb-8">
+          <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
             <div className="flex items-center gap-2 mb-4">
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
@@ -664,97 +905,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 </div>
               </button>
             </div>
-          </section>
-
-          {homeTasks.length > 0 && (
-            <section className="mb-6 sm:mb-8">
-              <div className="mb-2 flex items-center gap-2">
-                <CalendarClock className="h-3 w-3 text-sky-400 sm:h-3.5 sm:w-3.5" />
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-                  {t('home.tasks.title')}
-                </h3>
-              </div>
-              <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
-                {homeTasks.map(task => {
-                  const taskName = task.name?.trim() || t('home.tasks.untitledTask');
-                  const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
-                  return (
-                    <div
-                      key={task.id}
-                      className="flex w-44 shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-48 sm:px-2.5"
-                    >
-                      <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
-                        {taskName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchTask(task.id, taskName)}
-                        disabled={runTaskMutation.isPending}
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
-                        aria-label={t('home.tasks.launchTask', { name: taskName })}
-                        title={
-                          isRunning
-                            ? t('home.tasks.launching')
-                            : t('home.tasks.launchTask', { name: taskName })
-                        }
-                      >
-                        <PlayCircle size={12} />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Your Agents Section */}
-          <section>
-            <div className="flex items-center gap-2 mb-4">
-              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
-              <div>
-                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
-                  {t('home.agentsSection.title')}
-                </h2>
-                <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
-              </div>
-            </div>
-            {featuredAgents.length === 0 ? (
-              <div className="flex min-h-[160px] w-full items-center justify-center rounded-xl border border-slate-800/60 bg-slate-900/70 p-5 text-center text-xs text-slate-400">
-                <div className="space-y-2 max-w-sm">
-                  <p>{t('home.emptyAgents.title')}</p>
-                  <p className="text-[11px] text-slate-500">{t('home.emptyAgents.description')}</p>
-                  <button
-                    type="button"
-                    onClick={onNavigateToAgents}
-                    className="inline-flex items-center gap-2 rounded-md bg-blue-600/20 px-3 py-1.5 text-xs font-medium text-blue-100 shadow-sm transition hover:bg-blue-600/30"
-                  >
-                    {t('home.emptyAgents.buildFirst')}
-                    <span aria-hidden>→</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="overflow-x-auto px-1 pb-1">
-                <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
-                  {featuredAgents.map(agent => (
-                    <div
-                      key={agent.id}
-                      className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
-                    >
-                      <AgentCard
-                        agent={agent}
-                        onLaunchAgent={handleLaunchAgent}
-                        onNavigateToAgent={handleNavigateToAgent}
-                        examplePhraseTagFilter={
-                          agent.id === AGLIT_ASSISTANT_ID ? 'hero' : undefined
-                        }
-                        defaultDescription={t('home.defaultAgentDescription')}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </section>
 
           {/* Anywhere Access Banner */}

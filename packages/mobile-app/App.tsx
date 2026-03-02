@@ -1989,6 +1989,7 @@ export default function App(): React.JSX.Element {
   const [computerMetrics, setComputerMetrics] = useState<ComputerMetricsSnapshot | null>(null);
   const [computerMetricsLoading, setComputerMetricsLoading] = useState(false);
   const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [isClearingSessionData, setIsClearingSessionData] = useState(false);
   const [isEmergencyKillInFlight, setIsEmergencyKillInFlight] = useState(false);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
@@ -3676,6 +3677,25 @@ export default function App(): React.JSX.Element {
                     );
                   })}
                 </View>
+                <Text style={styles.providerMetricsSubtitle}>
+                  {t('settingsDialog.emergencyKillSwitchDescription')}
+                </Text>
+                <TouchableOpacity
+                  style={[
+                    styles.emergencyKillSwitchButton,
+                    isEmergencyKillInFlight && styles.deleteAccountButtonDisabled,
+                  ]}
+                  onPress={confirmEmergencyKillSwitch}
+                  disabled={isEmergencyKillInFlight}
+                >
+                  {isEmergencyKillInFlight ? (
+                    <ActivityIndicator size="small" color="#fee2e2" />
+                  ) : (
+                    <Text style={styles.emergencyKillSwitchButtonText}>
+                      {t('settingsDialog.activateEmergencyKillSwitch')}
+                    </Text>
+                  )}
+                </TouchableOpacity>
               </View>
 
               {SHOW_PROVIDER_SHORTCUTS ? (
@@ -3760,8 +3780,11 @@ export default function App(): React.JSX.Element {
 
               {/* Language Section */}
               <View style={styles.providerSettingsSection}>
-                <Text style={styles.providerSectionLabel}>{t('settings.language')}</Text>
-                <Text style={[styles.providerFieldLabel, { marginBottom: 8, opacity: 0.7 }]}>
+                <View style={styles.providerSettingsHeader}>
+                  <Globe size={16} color="#38bdf8" strokeWidth={2.2} />
+                  <Text style={styles.providerSettingsTitle}>{t('settings.language')}</Text>
+                </View>
+                <Text style={styles.providerSettingsDescription}>
                   {t('settings.languageDescription')}
                 </Text>
                 <View style={styles.providerFieldContainer}>
@@ -3840,21 +3863,25 @@ export default function App(): React.JSX.Element {
               {/* Data Section */}
               <View style={styles.dataSection}>
                 <View style={styles.dataSectionHeader}>
+                  <AlertTriangle size={16} color="#38bdf8" strokeWidth={2.2} />
                   <Text style={styles.dataSectionTitle}>{t('webApp.data')}</Text>
                 </View>
+                <Text style={styles.providerMetricsSubtitle}>
+                  {t('settingsDialog.clearSessionDataDescription')}
+                </Text>
                 <TouchableOpacity
                   style={[
-                    styles.emergencyKillSwitchButton,
-                    isEmergencyKillInFlight && styles.deleteAccountButtonDisabled,
+                    styles.clearSessionDataButton,
+                    isClearingSessionData && styles.deleteAccountButtonDisabled,
                   ]}
-                  onPress={confirmEmergencyKillSwitch}
-                  disabled={isEmergencyKillInFlight}
+                  onPress={confirmClearSessionData}
+                  disabled={isClearingSessionData}
                 >
-                  {isEmergencyKillInFlight ? (
+                  {isClearingSessionData ? (
                     <ActivityIndicator size="small" color="#fee2e2" />
                   ) : (
-                    <Text style={styles.emergencyKillSwitchButtonText}>
-                      {t('settingsDialog.emergencyKillSwitch')}
+                    <Text style={styles.clearSessionDataButtonText}>
+                      {t('settingsDialog.clearAllSessions')}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -8000,6 +8027,99 @@ true;
     ]
   );
 
+  const executeChatTool = useCallback(
+    async (args: Record<string, unknown>, reason: string): Promise<Record<string, unknown>> => {
+      if (!hasSession) {
+        throw new Error('Sign in to manage sessions.');
+      }
+
+      const getBearerToken = async (): Promise<string> => {
+        let token = accessTokenRef.current;
+        if (!token) {
+          await refreshAccessTokenSafely();
+          token = accessTokenRef.current;
+        }
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      };
+
+      const executeOnce = async (): Promise<Response> => {
+        const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+        const chatToolUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+            resolvedAgent.baseAgentId
+          )}/tools/execute`,
+          resolvedAgent.deviceId
+        );
+        const requestPayload = {
+          params: {
+            name: 'p1_chat',
+            arguments: {
+              ...args,
+              x_aglit_ai_tool_reason: reason,
+            },
+          },
+        };
+        const signedRequest = buildSignedRequest('POST', requestPayload, {
+          encrypt: true,
+        });
+        const bearerToken = await getBearerToken();
+        const headers = {
+          ...signedRequest.headers,
+          Authorization: signedRequest.headers.Authorization || bearerToken,
+          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
+        };
+        return fetch(chatToolUrl, {
+          method: 'POST',
+          headers,
+          body: signedRequest.body,
+        });
+      };
+
+      let response = await executeOnce();
+      if (response.status === 401) {
+        await refreshAccessTokenSafely();
+        response = await executeOnce();
+      }
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        if (response.status === 403) {
+          await handleAccountDeleted();
+        }
+        const error = new Error(
+          errorPayload?.message || errorPayload?.error || `Chat request failed (${response.status})`
+        ) as Error & { status?: number; body?: unknown };
+        error.status = response.status;
+        error.body = errorPayload;
+        throw error;
+      }
+
+      const rawData = await response.json();
+      const decryptedData = decryptResponseData<unknown>(rawData);
+      const parsedResult = parseToolExecutionResult(decryptedData);
+      if (!parsedResult) {
+        throw new Error('Invalid chat tool response');
+      }
+      if (parsedResult.success === false) {
+        const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
+        throw new Error(detail || 'Chat action failed');
+      }
+      return parsedResult;
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildSignedRequest,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      parseToolExecutionResult,
+      refreshAccessTokenSafely,
+    ]
+  );
+
   const loadTasks = useCallback(async () => {
     if (!hasSession) {
       setTasks([]);
@@ -8025,6 +8145,66 @@ true;
       setTasksLoading(false);
     }
   }, [executeTaskTool, hasSession, resetRemoteAccessCredentials]);
+
+  const clearSessionData = useCallback(async () => {
+    if (!hasSession) {
+      Alert.alert(t('settings.signInRequired'), t('settings.signInRequiredToDelete'));
+      return;
+    }
+    if (isClearingSessionData) {
+      return;
+    }
+
+    setIsClearingSessionData(true);
+    try {
+      await executeChatTool(
+        { action: 'delete_all' },
+        'UI: Clear all sessions from mobile settings data section'
+      );
+      cancelPendingChatSchedule();
+      closeChatModal();
+      setChats([]);
+      setSearchResults([]);
+      setShowSearchResults(false);
+      setTotalChatCount(0);
+      setChatFetchLimit(CHAT_FETCH_LIMIT);
+      setChatPage(0);
+      setActiveChat(null);
+      Alert.alert(t('settingsDialog.clearSessionData'), t('settingsDialog.sessionDataCleared'));
+    } catch (error) {
+      console.warn('Failed to clear session data:', error);
+      Alert.alert(
+        t('settingsDialog.clearSessionData'),
+        error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+      );
+    } finally {
+      setIsClearingSessionData(false);
+    }
+  }, [
+    cancelPendingChatSchedule,
+    closeChatModal,
+    executeChatTool,
+    hasSession,
+    isClearingSessionData,
+    t,
+  ]);
+
+  const confirmClearSessionData = useCallback(() => {
+    if (!hasSession) {
+      Alert.alert(t('settings.signInRequired'), t('settings.signInRequiredToDelete'));
+      return;
+    }
+    Alert.alert(t('settingsDialog.clearSessionData'), t('settingsDialog.clearSessionDataConfirm'), [
+      { text: t('common.action.cancel'), style: 'cancel' },
+      {
+        text: t('settingsDialog.clearAllSessions'),
+        style: 'destructive',
+        onPress: () => {
+          void clearSessionData();
+        },
+      },
+    ]);
+  }, [clearSessionData, hasSession, t]);
 
   const extractTaskRunSessionId = useCallback((payload: Record<string, unknown>): string | null => {
     const readString = (value: unknown): string | null => {
@@ -10293,7 +10473,8 @@ true;
   }, [windowWidth]);
 
   const taskCardWidth = useMemo(() => {
-    return Math.max(132, Math.min(buildCardSize, 240));
+    // Keep horizontal scroll but reveal more task title text.
+    return Math.max(172, Math.min(Math.round(buildCardSize * 1.3), 312));
   }, [buildCardSize]);
 
   const computerMetricCards = useMemo(
@@ -11798,70 +11979,6 @@ true;
 
           {hasSession ? (
             <>
-              <View style={[styles.section, { maxWidth: sectionMaxWidth }]}>
-                <View style={styles.sectionHeader}>
-                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
-                  <View>
-                    <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
-                    <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
-                  </View>
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.buildButtonsScroller}
-                  style={styles.buildButtonsScrollView}
-                  accessibilityRole="scrollbar"
-                  accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
-                >
-                  <View style={styles.buildButtonsRow}>
-                    {homeBuildShortcuts.map(item => {
-                      const Icon = item.icon;
-                      return (
-                        <TouchableOpacity
-                          key={item.key}
-                          style={[
-                            styles.buildButton,
-                            {
-                              width: buildCardSize,
-                              minHeight: Math.max(90, buildCardSize * 0.5),
-                            },
-                            isRestoringSession && styles.buildButtonDisabled,
-                          ]}
-                          onPress={item.onPress}
-                          activeOpacity={0.9}
-                          disabled={isRestoringSession}
-                        >
-                          <View
-                            style={[
-                              styles.buildButtonSurface,
-                              isRestoringSession && styles.buildButtonSurfaceDisabled,
-                            ]}
-                          >
-                            <View style={styles.buildButtonBody}>
-                              <View style={styles.buildButtonHeader}>
-                                <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
-                                <Text style={styles.buildButtonLabel}>{item.title}</Text>
-                              </View>
-                              <Text style={styles.buildButtonDescription} numberOfLines={3}>
-                                {item.description}
-                              </Text>
-                            </View>
-                            <View style={styles.buildButtonAction}>
-                              <Text style={styles.buildButtonActionLabel}>
-                                {t('common.action.build')}
-                              </Text>
-                              <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
-                            </View>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              </View>
-
               {homeTasks.length > 0 ? (
                 <View
                   style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}
@@ -12114,36 +12231,74 @@ true;
                         ))}
                       </ScrollView>
                     </View>
-                    {totalAgentPages > 1 && (
-                      <View style={styles.agentsPagination}>
-                        <View style={styles.agentsPaginationMeta}>
-                          <Text style={styles.agentsPaginationLabel}>
-                            {t('mobileApp.agents.pagination', {
-                              page: agentsPage + 1,
-                              total: totalAgentPages,
-                            })}
-                          </Text>
-                          <View style={styles.agentsPaginationDots}>
-                            {agentPages.map((_, index) => (
-                              <TouchableOpacity
-                                key={`agent-page-dot-${index}`}
-                                style={[
-                                  styles.agentsPaginationDot,
-                                  index === agentsPage && styles.agentsPaginationDotActive,
-                                ]}
-                                accessibilityRole="button"
-                                accessibilityLabel={t('mobileApp.agents.goToPage', {
-                                  page: index + 1,
-                                })}
-                                onPress={() => goToAgentsPage(index)}
-                              />
-                            ))}
-                          </View>
-                        </View>
-                      </View>
-                    )}
                   </>
                 )}
+              </View>
+
+              <View
+                style={[styles.section, styles.homeBuildSection, { maxWidth: sectionMaxWidth }]}
+              >
+                <View style={styles.sectionHeader}>
+                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
+                  <View>
+                    <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
+                    <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
+                  </View>
+                </View>
+
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.buildButtonsScroller}
+                  style={styles.buildButtonsScrollView}
+                  accessibilityRole="scrollbar"
+                  accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
+                >
+                  <View style={styles.buildButtonsRow}>
+                    {homeBuildShortcuts.map(item => {
+                      const Icon = item.icon;
+                      return (
+                        <TouchableOpacity
+                          key={item.key}
+                          style={[
+                            styles.buildButton,
+                            {
+                              width: buildCardSize,
+                              minHeight: Math.max(90, buildCardSize * 0.5),
+                            },
+                            isRestoringSession && styles.buildButtonDisabled,
+                          ]}
+                          onPress={item.onPress}
+                          activeOpacity={0.9}
+                          disabled={isRestoringSession}
+                        >
+                          <View
+                            style={[
+                              styles.buildButtonSurface,
+                              isRestoringSession && styles.buildButtonSurfaceDisabled,
+                            ]}
+                          >
+                            <View style={styles.buildButtonBody}>
+                              <View style={styles.buildButtonHeader}>
+                                <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
+                                <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                              </View>
+                              <Text style={styles.buildButtonDescription} numberOfLines={3}>
+                                {item.description}
+                              </Text>
+                            </View>
+                            <View style={styles.buildButtonAction}>
+                              <Text style={styles.buildButtonActionLabel}>
+                                {t('common.action.build')}
+                              </Text>
+                              <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </ScrollView>
               </View>
 
               {currentComputerName || canSwitchComputers ? (
@@ -12671,6 +12826,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 13,
   },
+  clearSessionDataButton: {
+    paddingVertical: 10,
+    borderRadius: 12,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(251,191,36,0.5)',
+    backgroundColor: 'rgba(120,53,15,0.55)',
+  },
+  clearSessionDataButtonText: {
+    color: '#fde68a',
+    fontWeight: '700',
+    fontSize: 13,
+  },
   deleteAccountButtonDisabled: {
     opacity: 0.6,
   },
@@ -12885,6 +13053,9 @@ const styles = StyleSheet.create({
   },
   homeAgentsSection: {
     marginBottom: 4,
+  },
+  homeBuildSection: {
+    paddingTop: 8,
   },
   sectionSurface: {
     gap: 12,
@@ -13566,7 +13737,7 @@ const styles = StyleSheet.create({
   },
   agentsPagerContent: {
     paddingBottom: 8,
-    paddingLeft: 4,
+    paddingLeft: 0,
   },
   agentsPage: {
     paddingHorizontal: 0,

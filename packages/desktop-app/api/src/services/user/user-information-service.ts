@@ -213,6 +213,15 @@ export class UserInformationService {
       ...(request.enableAnywhereAccess !== undefined && {
         enableAnywhereAccess: request.enableAnywhereAccess,
       }),
+      ...(request.anywhereAccessShareUnlockExpiresAt !== undefined && {
+        anywhereAccessShareUnlockExpiresAt: request.anywhereAccessShareUnlockExpiresAt,
+      }),
+      ...(request.anywhereAccessShareUnlockClaimedAt !== undefined && {
+        anywhereAccessShareUnlockClaimedAt: request.anywhereAccessShareUnlockClaimedAt,
+      }),
+      ...(request.anywhereAccessShareUnlockPlatform !== undefined && {
+        anywhereAccessShareUnlockPlatform: request.anywhereAccessShareUnlockPlatform,
+      }),
       updatedAt: new Date().toISOString(),
     };
 

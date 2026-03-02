@@ -55,7 +55,6 @@ import { UpgradePlanDialog } from '../UpgradePlanDialog';
 import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { AuthProviderButtons } from '../shared/AuthProviderButtons';
-import { AglitPackageImportDialog } from './AglitPackageImportDialog';
 import { AnywhereAccessUnlockDialog } from './AnywhereAccessUnlockDialog';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
@@ -162,7 +161,6 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [systemBugLoading, setSystemBugLoading] = useState(false);
   const [systemBugError, setSystemBugError] = useState<string | null>(null);
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
-  const [isPackageImportDialogOpen, setIsPackageImportDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
 
@@ -493,6 +491,33 @@ export const SettingsDialog = memo(function SettingsDialog({
       setIsDeletingAccount(false);
     }
   };
+
+  const activateEmergencyKillSwitch = useCallback(async () => {
+    const confirmed = window.confirm(t('settingsDialog.emergencyKillSwitchConfirm'));
+    if (!confirmed) return;
+
+    setIsActivatingEmergencyKillSwitch(true);
+    try {
+      const response = await typedApi.call<{
+        success?: boolean;
+        error?: string;
+      }>({
+        method: 'POST',
+        path: '/system/emergency-kill-switch',
+      });
+
+      if (!response?.success) {
+        throw new Error(response?.error || t('settingsDialog.emergencyKillSwitchRequestFailed'));
+      }
+
+      alert(t('settingsDialog.emergencyKillSwitchActivated'));
+    } catch (error) {
+      console.error('Failed to activate emergency kill switch:', error);
+      alert(t('settingsDialog.emergencyKillSwitchFailed'));
+    } finally {
+      setIsActivatingEmergencyKillSwitch(false);
+    }
+  }, [t]);
 
   const handleAnywhereAccessToggle = async (enabled: boolean) => {
     setIsSavingBuilderAccess(true);
@@ -879,8 +904,8 @@ export const SettingsDialog = memo(function SettingsDialog({
                 {/* Language Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                      <Globe size={16} className="text-slate-300" />
+                    <div className="w-8 h-8 rounded-lg bg-sky-500/10 flex items-center justify-center">
+                      <Globe size={16} className="text-sky-300" />
                     </div>
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium text-slate-100">{t('settings.language')}</p>
@@ -1387,6 +1412,21 @@ export const SettingsDialog = memo(function SettingsDialog({
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2 rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <ComputerMetricsCards containerClassName="mb-0" />
+                  <div className="mt-4 border-t border-slate-700/40 pt-4">
+                    <p className="mb-3 text-[11px] text-slate-400">
+                      {t('settingsDialog.emergencyKillSwitchDescription')}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isActivatingEmergencyKillSwitch}
+                      onClick={() => void activateEmergencyKillSwitch()}
+                      className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      {isActivatingEmergencyKillSwitch
+                        ? t('settingsDialog.activating')
+                        : t('settingsDialog.activateEmergencyKillSwitch')}
+                    </button>
+                  </div>
                 </div>
 
                 {/* App Version & Updates */}
@@ -1513,63 +1553,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </button>
                 </div>
 
-                {/* Emergency Kill Switch */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
-                      <AlertOctagon size={16} className="text-red-300" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">
-                        {t('settingsDialog.emergencyKillSwitch')}
-                      </p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {t('settingsDialog.emergencyKillSwitchDescription')}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isActivatingEmergencyKillSwitch}
-                    onClick={async () => {
-                      const confirmed = window.confirm(
-                        t('settingsDialog.emergencyKillSwitchConfirm')
-                      );
-                      if (!confirmed) return;
-
-                      setIsActivatingEmergencyKillSwitch(true);
-                      try {
-                        const response = await typedApi.call<{
-                          success?: boolean;
-                          error?: string;
-                          message?: string;
-                        }>({
-                          method: 'POST',
-                          path: '/system/emergency-kill-switch',
-                        });
-
-                        if (!response?.success) {
-                          throw new Error(
-                            response?.error || t('settingsDialog.emergencyKillSwitchRequestFailed')
-                          );
-                        }
-
-                        alert(t('settingsDialog.emergencyKillSwitchActivated'));
-                      } catch (error) {
-                        console.error('Failed to activate emergency kill switch:', error);
-                        alert(t('settingsDialog.emergencyKillSwitchFailed'));
-                      } finally {
-                        setIsActivatingEmergencyKillSwitch(false);
-                      }
-                    }}
-                    className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {isActivatingEmergencyKillSwitch
-                      ? t('settingsDialog.activating')
-                      : t('settingsDialog.activateEmergencyKillSwitch')}
-                  </button>
-                </div>
-
                 {/* Bug Reports */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">
@@ -1591,30 +1574,6 @@ export const SettingsDialog = memo(function SettingsDialog({
                     className="w-full px-3 py-1.5 text-xs font-medium text-rose-100 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 rounded-lg transition-colors"
                   >
                     {t('settingsDialog.viewBugReports')}
-                  </button>
-                </div>
-
-                {/* Package Resources */}
-                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-                  <div className="flex items-center gap-2.5 mb-3">
-                    <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
-                      <Download size={16} className="text-cyan-300" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-slate-100">
-                        {t('settingsDialog.aglitPackages')}
-                      </p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {t('settingsDialog.aglitPackagesDescription')}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsPackageImportDialogOpen(true)}
-                    className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
-                  >
-                    {t('settingsDialog.importPackages')}
                   </button>
                 </div>
               </div>
@@ -1794,12 +1753,6 @@ export const SettingsDialog = memo(function SettingsDialog({
           setIsAnywhereAccessUnlockOpen(false);
         }}
       />
-
-      <AglitPackageImportDialog
-        isOpen={isPackageImportDialogOpen}
-        onClose={() => setIsPackageImportDialogOpen(false)}
-      />
-
       {/* Voice Provider Setup Dialog */}
       {voiceSettingsMode && (
         <VoiceProviderSetupDialog
