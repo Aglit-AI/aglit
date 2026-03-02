@@ -20,6 +20,12 @@ const AGLIT_COMPANY_NAME = 'Aglit AI';
 const AGLIT_COMPANY_LOGO_URL = 'https://app.aglit.ai/logo.png';
 const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
 const MAX_REFERENCE_HISTORY_ENTRIES = 200;
+const AUTO_REFRESH_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const AUTO_REFRESH_TIMER_INTERVAL_MS = 60 * 60 * 1000;
+const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
+const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
+const HTTP_URL_PATTERN = /^https?:\/\//i;
+const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
 
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
@@ -129,6 +135,21 @@ interface RefreshReferenceResult {
   lastModifiedAt?: string;
   counts: PackageReferenceRecord['counts'];
   error?: string;
+}
+
+interface PackageAutoRefreshState {
+  lastRunAt?: string;
+  lastSuccessfulRunAt?: string;
+  lastRunError?: string;
+}
+
+export interface PackageAutoRefreshRunResult {
+  ran: boolean;
+  skippedReason?: 'recently_ran';
+  syncedServerReferences: number;
+  checkedReferences: number;
+  changedReferences: number;
+  appliedUpdates: number;
 }
 
 interface ReferenceResourceSummary {
@@ -735,6 +756,165 @@ function toOptionalTrimmedString(value: unknown): string | undefined {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+function isHttpUrl(value: string): boolean {
+  return HTTP_URL_PATTERN.test(value);
+}
+
+function isPathWithinRoot(candidatePath: string, rootPath: string): boolean {
+  const normalizedRoot = path.resolve(rootPath);
+  const normalizedCandidate = path.resolve(candidatePath);
+  return (
+    normalizedCandidate === normalizedRoot ||
+    normalizedCandidate.startsWith(`${normalizedRoot}${path.sep}`)
+  );
+}
+
+function detectSafeImageMime(buffer: Buffer): string | null {
+  // PNG signature.
+  if (
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  // JPEG signature.
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+
+  // GIF signature.
+  if (
+    buffer.length >= 6 &&
+    ((buffer[0] === 0x47 &&
+      buffer[1] === 0x49 &&
+      buffer[2] === 0x46 &&
+      buffer[3] === 0x38 &&
+      buffer[4] === 0x37 &&
+      buffer[5] === 0x61) ||
+      (buffer[0] === 0x47 &&
+        buffer[1] === 0x49 &&
+        buffer[2] === 0x46 &&
+        buffer[3] === 0x38 &&
+        buffer[4] === 0x39 &&
+        buffer[5] === 0x61))
+  ) {
+    return 'image/gif';
+  }
+
+  // WebP signature (RIFF....WEBP).
+  if (
+    buffer.length >= 12 &&
+    buffer[0] === 0x52 &&
+    buffer[1] === 0x49 &&
+    buffer[2] === 0x46 &&
+    buffer[3] === 0x46 &&
+    buffer[8] === 0x57 &&
+    buffer[9] === 0x45 &&
+    buffer[10] === 0x42 &&
+    buffer[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+
+  // BMP signature.
+  if (buffer.length >= 2 && buffer[0] === 0x42 && buffer[1] === 0x4d) {
+    return 'image/bmp';
+  }
+
+  // ICO signature.
+  if (
+    buffer.length >= 4 &&
+    buffer[0] === 0x00 &&
+    buffer[1] === 0x00 &&
+    buffer[2] === 0x01 &&
+    buffer[3] === 0x00
+  ) {
+    return 'image/x-icon';
+  }
+
+  return null;
+}
+
+async function fetchRemoteIconBuffer(url: string): Promise<Buffer> {
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'image/*',
+    },
+  });
+
+  if (!response.ok) {
+    throw new Error(`Remote logo request failed with status ${response.status}`);
+  }
+
+  const declaredContentLength = Number.parseInt(response.headers.get('content-length') || '', 10);
+  if (Number.isFinite(declaredContentLength) && declaredContentLength > MAX_REFERENCE_ICON_BYTES) {
+    throw new Error('Remote logo is too large.');
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
+  if (buffer.length <= 0 || buffer.length > MAX_REFERENCE_ICON_BYTES) {
+    throw new Error('Remote logo file size is invalid.');
+  }
+
+  return buffer;
+}
+
+function resolveReferenceIconPath(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext | null,
+  companyLogoUrl: string
+): string | null {
+  const trimmedPath = companyLogoUrl.trim();
+  if (!trimmedPath || trimmedPath.includes('\0')) {
+    return null;
+  }
+  if (isHttpUrl(trimmedPath) || UNSAFE_URL_SCHEME_PATTERN.test(trimmedPath)) {
+    return null;
+  }
+
+  const allowedRoots = Array.from(
+    new Set(
+      [
+        context?.defaultsRoot,
+        context?.packageRoot,
+        reference.defaultsRoot,
+        reference.packageRoot,
+        reference.sourceType === 'local_path' ? reference.sourcePath : undefined,
+      ]
+        .map(root => (typeof root === 'string' ? root.trim() : ''))
+        .filter(root => root.length > 0)
+        .map(root => path.resolve(root))
+    )
+  );
+
+  if (allowedRoots.length === 0) {
+    return null;
+  }
+
+  const candidates = path.isAbsolute(trimmedPath)
+    ? [path.resolve(trimmedPath)]
+    : allowedRoots.map(root => path.resolve(root, trimmedPath));
+
+  for (const candidate of candidates) {
+    const withinAllowedRoot = allowedRoots.some(root => isPathWithinRoot(candidate, root));
+    if (withinAllowedRoot) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
 function resolvePublicApiBaseUrl(): string {
   const configured = toOptionalTrimmedString(process.env.AGLIT_PUBLIC_API_BASE_URL);
   const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
@@ -1058,6 +1238,26 @@ async function listReferences(
         Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
         Date.parse(a.lastCheckedAt || a.lastSyncedAt)
     );
+}
+
+async function getAutoRefreshState(
+  storageManager: FileStorageManager
+): Promise<PackageAutoRefreshState> {
+  const state = await storageManager.get<PackageAutoRefreshState>(
+    PACKAGE_TRACKING_DATABASE,
+    AUTO_REFRESH_STATE_KEY
+  );
+  if (!state || typeof state !== 'object') {
+    return {};
+  }
+  return state;
+}
+
+async function putAutoRefreshState(
+  storageManager: FileStorageManager,
+  state: PackageAutoRefreshState
+): Promise<void> {
+  await storageManager.put(PACKAGE_TRACKING_DATABASE, AUTO_REFRESH_STATE_KEY, state);
 }
 
 function buildCounts(context: LoadedPackageContext): PackageReferenceRecord['counts'] {
@@ -1547,6 +1747,144 @@ async function syncServerReferences(
     fetched: effectiveReferences.length,
     created,
     updated,
+  };
+}
+
+export async function runPackageReferencesAutoRefresh(
+  storageManager: FileStorageManager,
+  options?: {
+    force?: boolean;
+    skipServerSync?: boolean;
+  }
+): Promise<PackageAutoRefreshRunResult> {
+  const now = Date.now();
+  const state = await getAutoRefreshState(storageManager);
+  const lastRunAtMs =
+    typeof state.lastRunAt === 'string' && state.lastRunAt.trim().length > 0
+      ? Date.parse(state.lastRunAt)
+      : NaN;
+
+  if (!options?.force && Number.isFinite(lastRunAtMs)) {
+    const elapsed = now - lastRunAtMs;
+    if (elapsed >= 0 && elapsed < AUTO_REFRESH_MIN_INTERVAL_MS) {
+      return {
+        ran: false,
+        skippedReason: 'recently_ran',
+        syncedServerReferences: 0,
+        checkedReferences: 0,
+        changedReferences: 0,
+        appliedUpdates: 0,
+      };
+    }
+  }
+
+  let syncedServerReferences = 0;
+  let checkedReferences = 0;
+  let changedReferences = 0;
+  let appliedUpdates = 0;
+  const actor = 'system:auto-refresh';
+
+  try {
+    if (!options?.skipServerSync) {
+      try {
+        const syncResult = await syncServerReferences(storageManager);
+        syncedServerReferences = syncResult.updated + syncResult.created;
+      } catch (error) {
+        // Auto-refresh should continue with local references even without active OAuth.
+        console.warn(
+          '⚠️ [PackageResources] Auto-refresh server sync skipped:',
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
+    const references = await listReferences(storageManager);
+    for (const reference of references) {
+      if (reference.enabled === false) {
+        continue;
+      }
+
+      // Phase 1: metadata-only check.
+      const metadataCheck = await refreshReference(storageManager, reference, {
+        applyUpdates: false,
+        actor,
+      });
+      checkedReferences += 1;
+
+      if (!metadataCheck.changed) {
+        continue;
+      }
+
+      changedReferences += 1;
+      if (reference.updatePreference === 'manual') {
+        continue;
+      }
+
+      // Phase 2: apply updated pointer metadata when a newer version/hash is detected.
+      const applyResult = await refreshReference(storageManager, reference, {
+        applyUpdates: true,
+        actor,
+      });
+      if (applyResult.applied) {
+        appliedUpdates += 1;
+      }
+    }
+
+    const nowIso = new Date(now).toISOString();
+    await putAutoRefreshState(storageManager, {
+      lastRunAt: nowIso,
+      lastSuccessfulRunAt: nowIso,
+      lastRunError: undefined,
+    });
+  } catch (error) {
+    await putAutoRefreshState(storageManager, {
+      ...state,
+      lastRunAt: new Date(now).toISOString(),
+      lastRunError: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+
+  return {
+    ran: true,
+    syncedServerReferences,
+    checkedReferences,
+    changedReferences,
+    appliedUpdates,
+  };
+}
+
+export function startPackageReferencesAutoRefreshJob(
+  storageManager: FileStorageManager
+): () => void {
+  let closed = false;
+  let running = false;
+
+  const tick = async () => {
+    if (closed || running) {
+      return;
+    }
+    running = true;
+    try {
+      await runPackageReferencesAutoRefresh(storageManager);
+    } catch (error) {
+      console.warn(
+        '⚠️ [PackageResources] Auto-refresh tick failed:',
+        error instanceof Error ? error.message : error
+      );
+    } finally {
+      running = false;
+    }
+  };
+
+  void tick();
+  const timer = setInterval(() => {
+    void tick();
+  }, AUTO_REFRESH_TIMER_INTERVAL_MS);
+
+  return () => {
+    closed = true;
+    clearInterval(timer);
   };
 }
 
@@ -2128,6 +2466,108 @@ export function createPackageResourcesRouter(
           referenceId,
           resources: buildReferenceResourceGroups(existing, context),
         });
+      },
+    },
+    {
+      path: '/references/:referenceId/icon',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const companyLogoUrl = toOptionalTrimmedString(existing.companyLogoUrl);
+        if (!companyLogoUrl) {
+          res.status(404).json({
+            success: false,
+            error: 'No company logo configured for this package reference.',
+          });
+          return;
+        }
+
+        if (UNSAFE_URL_SCHEME_PATTERN.test(companyLogoUrl)) {
+          res.status(400).json({
+            success: false,
+            error: 'Unsupported logo URL scheme.',
+          });
+          return;
+        }
+        let buffer: Buffer;
+        if (isHttpUrl(companyLogoUrl)) {
+          try {
+            buffer = await fetchRemoteIconBuffer(companyLogoUrl);
+          } catch (error) {
+            res.status(502).json({
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to fetch remote logo image.',
+            });
+            return;
+          }
+        } else {
+          const context = await loadPackageContextFromReference(existing);
+          const iconPath = resolveReferenceIconPath(existing, context, companyLogoUrl);
+          if (!iconPath) {
+            res.status(404).json({
+              success: false,
+              error: 'Could not resolve logo path inside the package roots.',
+            });
+            return;
+          }
+
+          let stat;
+          try {
+            stat = await fs.stat(iconPath);
+          } catch {
+            stat = null;
+          }
+          if (!stat || !stat.isFile()) {
+            res.status(404).json({
+              success: false,
+              error: 'Logo file was not found.',
+            });
+            return;
+          }
+          if (stat.size <= 0 || stat.size > MAX_REFERENCE_ICON_BYTES) {
+            res.status(413).json({
+              success: false,
+              error: 'Logo file size is invalid.',
+            });
+            return;
+          }
+
+          buffer = await fs.readFile(iconPath);
+        }
+        const mimeType = detectSafeImageMime(buffer);
+        if (!mimeType) {
+          res.status(415).json({
+            success: false,
+            error:
+              'Unsupported logo file type. Only PNG, JPEG, GIF, WebP, BMP, and ICO are allowed.',
+          });
+          return;
+        }
+
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.type(mimeType).send(buffer);
       },
     },
     {

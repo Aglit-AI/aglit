@@ -156,6 +156,18 @@ const getDependencyLabel = (dependencyId: string | null | undefined, t: TypedTFu
   return normalized.replace(/[-_]+/g, ' ');
 };
 
+const resolveAglitLogoSrc = (referenceId?: string, companyLogoUrl?: string): string | null => {
+  const rawLogo = typeof companyLogoUrl === 'string' ? companyLogoUrl.trim() : '';
+  if (!rawLogo) {
+    return null;
+  }
+  const normalizedReferenceId = typeof referenceId === 'string' ? referenceId.trim() : '';
+  if (!normalizedReferenceId) {
+    return null;
+  }
+  return `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/icon`;
+};
+
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
@@ -1812,6 +1824,9 @@ export default function App() {
         return;
       }
 
+      if (view === 'agents') {
+        useAgentStore.getState().setCurrentAgent(null);
+      }
       setCurrentView(view);
     },
     [currentView, hasUnsavedChanges, setCurrentView]
@@ -1822,6 +1837,9 @@ export default function App() {
       return;
     }
 
+    if (pendingNavigationView === 'agents') {
+      useAgentStore.getState().setCurrentAgent(null);
+    }
     setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
   }, [pendingNavigationView, setCurrentView]);
@@ -1840,6 +1858,10 @@ export default function App() {
     }
     return `${activeAglitAccess.displayName || activeAglitAccess.slug} x Aglit AI`;
   }, [activeAglitAccess]);
+  const activeAglitLogoSrc = useMemo(
+    () => resolveAglitLogoSrc(activeAglitAccess?.referenceId, activeAglitAccess?.companyLogoUrl),
+    [activeAglitAccess?.companyLogoUrl, activeAglitAccess?.referenceId]
+  );
 
   const handleNavigateToAgents = useCallback(() => {
     handleSidebarClick('agents');
@@ -1948,9 +1970,9 @@ export default function App() {
                     {activeAglitAccess && activeAglitBannerText ? (
                       <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between gap-3 border-b border-cyan-500/30 bg-cyan-500/10 px-5 py-2">
                         <div className="flex min-w-0 items-center gap-2">
-                          {activeAglitAccess.companyLogoUrl ? (
+                          {activeAglitLogoSrc ? (
                             <img
-                              src={activeAglitAccess.companyLogoUrl}
+                              src={activeAglitLogoSrc}
                               alt={activeAglitBannerText}
                               className="h-6 w-6 rounded border border-cyan-400/40 bg-slate-950 object-cover"
                             />

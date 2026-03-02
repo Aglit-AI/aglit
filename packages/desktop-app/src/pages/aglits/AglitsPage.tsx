@@ -634,6 +634,15 @@ const dedupeReferencesByScope = (references: TrackedReference[]): TrackedReferen
   return Array.from(byKey.values());
 };
 
+const resolveReferenceIconSrc = (reference: TrackedReference): string | null => {
+  const rawLogo =
+    typeof reference.companyLogoUrl === 'string' ? reference.companyLogoUrl.trim() : '';
+  if (!rawLogo) {
+    return null;
+  }
+  return `/system/package-resources/references/${encodeURIComponent(reference.id)}/icon`;
+};
+
 export function AglitsPage() {
   const { t } = useTypedTranslation();
   const queryClient = useQueryClient();
@@ -1192,9 +1201,10 @@ export function AglitsPage() {
         reference.sourceReference ||
         reference.sourcePath ||
         (reference.sourceType === 'zip_url' ? 'Remote package zip' : 'Package source');
-      const iconNode = reference.companyLogoUrl ? (
+      const iconSrc = resolveReferenceIconSrc(reference);
+      const iconNode = iconSrc ? (
         <img
-          src={reference.companyLogoUrl}
+          src={iconSrc}
           alt={getReferenceLabel(reference)}
           className="h-5 w-5 rounded border border-slate-700/70 bg-slate-950 object-cover"
         />

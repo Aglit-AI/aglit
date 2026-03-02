@@ -44,7 +44,10 @@ import { createTerminalSessionsRouter } from './routers/terminal-sessions-router
 import { createGeminiRouter } from './routers/gemini-router';
 import { createPerformanceMetricsRouter } from './routers/performance-metrics-router';
 import { createSkillsRouter } from './routers/skills-router';
-import { createPackageResourcesRouter } from './routers/package-resources-router';
+import {
+  createPackageResourcesRouter,
+  startPackageReferencesAutoRefreshJob,
+} from './routers/package-resources-router';
 // MCP SSE router removed - unguarded HTTP endpoint is a security vulnerability
 // Use stdio-based MCP server instead (mcp-stdio-server.ts)
 
@@ -548,6 +551,11 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
   // Dev-only: prevent local dev log folders from growing without bound.
   startDevLogJanitor();
 
+  // Daily package pointer metadata check + conditional update application.
+  const stopPackageReferencesAutoRefresh = startPackageReferencesAutoRefreshJob(
+    services.storageManager
+  );
+
   // Prewarm TTS/STT and provider caches in background (all in parallel)
   if (!skipWarmup) {
     // Pre-warm tool cache to avoid cold start latency on first request
@@ -605,6 +613,8 @@ export async function startServer(options: ServerOptions = {}): Promise<ServerIn
 
   const close = async () => {
     console.log('[API Server] Shutting down...');
+
+    stopPackageReferencesAutoRefresh();
 
     // Stop task scheduler
     services.taskScheduler.stop();
