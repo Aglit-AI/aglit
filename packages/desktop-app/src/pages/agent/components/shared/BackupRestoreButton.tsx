@@ -3,12 +3,14 @@ import { useCallback, useState } from 'react';
 import { History, Upload } from 'lucide-react';
 
 import { rawApiCall } from '../../../../api/desktop-api';
+import { useTypedTranslation } from '../../../../i18n';
 
 interface BackupRestoreButtonProps {
   provider: 'claude-desktop' | 'claude-cli' | 'codex-cli';
 }
 
 export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
+  const { t } = useTypedTranslation();
   const [restoring, setRestoring] = useState(false);
 
   const handleRestoreFromFile = useCallback(async () => {
@@ -23,19 +25,18 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
 
       const providerLabel =
         provider === 'claude-desktop'
-          ? 'Claude Desktop'
+          ? t('agents.backupRestore.providers.claudeDesktop')
           : provider === 'claude-cli'
-            ? 'Claude CLI'
-            : 'OpenAI Code';
+            ? t('agents.backupRestore.providers.claudeCli')
+            : t('agents.backupRestore.providers.openaiCode');
 
       // Confirm restoration
       if (
         !window.confirm(
-          `Restore configuration from "${file.name}"?\n\n` +
-            `This will:\n` +
-            `• Backup your current ${providerLabel} config\n` +
-            `• Replace it with the selected backup\n\n` +
-            `Are you sure you want to continue?`
+          t('agents.backupRestore.confirmMessage', {
+            filename: file.name,
+            providerLabel,
+          })
         )
       ) {
         return;
@@ -55,16 +56,20 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
         });
 
         if (response.success) {
-          alert('✅ ' + response.message);
+          alert(`✅ ${response.message}`);
         } else {
-          alert('❌ Failed to restore backup: ' + (response.error || 'Unknown error'));
+          alert(
+            `❌ ${t('agents.backupRestore.restoreFailed', {
+              error: response.error || t('agents.backupRestore.unknownError'),
+            })}`
+          );
         }
       } catch (error) {
         console.error('Failed to restore backup:', error);
         if (error instanceof SyntaxError) {
-          alert('❌ Invalid backup file: Not a valid JSON file');
+          alert(`❌ ${t('agents.backupRestore.invalidBackupFile')}`);
         } else {
-          alert('❌ Failed to restore backup');
+          alert(`❌ ${t('agents.backupRestore.restoreFailedGeneric')}`);
         }
       } finally {
         setRestoring(false);
@@ -72,7 +77,7 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
     };
 
     input.click();
-  }, [provider]);
+  }, [provider, t]);
 
   return (
     <button
@@ -83,10 +88,14 @@ export function BackupRestoreButton({ provider }: BackupRestoreButtonProps) {
           ? 'text-neutral-700 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-700'
           : 'text-neutral-400 dark:text-neutral-600 cursor-not-allowed'
       }`}
-      title="Restore configuration from backup file"
+      title={t('agents.backupRestore.buttonTitle')}
     >
       {restoring ? <History className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-      <span>{restoring ? 'Restoring...' : 'Restore Backup'}</span>
+      <span>
+        {restoring
+          ? t('agents.backupRestore.buttonRestoring')
+          : t('agents.backupRestore.buttonRestore')}
+      </span>
     </button>
   );
 }

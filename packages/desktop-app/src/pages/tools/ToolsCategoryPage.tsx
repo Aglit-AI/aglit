@@ -26,6 +26,7 @@ import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
 import { ListCard } from '../../components/ListCard';
+import { isScopeBadgeLabel, makeScopeBadge } from '../../components/ScopeBadge';
 import {
   ActionConfig,
   BaseListItem,
@@ -211,8 +212,8 @@ const stripImportedPrefix = (name: string | undefined): string => {
   return normalized.replace(/^\[imported\]\s*/i, '').trim();
 };
 
-const isManagedScopeLabel = (label: string): boolean =>
-  label.startsWith('Company ') || label.startsWith('Org ') || label.startsWith('Team ');
+const hasImportedPrefix = (value: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((value || '').trim());
 
 const resolveManagedToolBadges = (tool: ToolListItem): string[] => {
   const metadata =
@@ -263,15 +264,15 @@ const resolveManagedToolBadges = (tool: ToolListItem): string[] => {
 
   const badges: string[] = [];
   if (company) {
-    badges.push(`Company ${company}`);
+    badges.push(makeScopeBadge('company', company));
   }
   if (org) {
-    badges.push(`Org ${org}`);
+    badges.push(makeScopeBadge('org', org));
   }
   if (team) {
-    badges.push(`Team ${team}`);
+    badges.push(makeScopeBadge('team', team));
   }
-  return badges;
+  return badges.filter(Boolean);
 };
 
 // Maps category strings to tool type tags (Browser, App, Terminal)
@@ -1309,6 +1310,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
     () => tools.find(tool => tool.id === selectedToolId) || null,
     [tools, selectedToolId]
   );
+  const isSelectedToolManaged = useMemo(
+    () => (selectedTool ? resolveManagedToolBadges(selectedTool).length > 0 : false),
+    [selectedTool]
+  );
 
   const agentsUsingSelectedTool = useMemo(() => {
     if (!selectedTool) {
@@ -1585,13 +1590,24 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       );
 
       const combined = [...customTools, ...builtinTools].sort(ToolBuilderService.sortTools);
+      const managedNames = new Set(
+        combined
+          .filter(tool => resolveManagedToolBadges(tool).length > 0)
+          .map(tool => stripImportedPrefix(tool.displayName || tool.name).toLowerCase())
+      );
+      const dedupedCombined = combined.filter(tool => {
+        const normalizedName = stripImportedPrefix(tool.displayName || tool.name).toLowerCase();
+        const isManaged = resolveManagedToolBadges(tool).length > 0;
+        const isLegacy = hasImportedPrefix(tool.displayName || tool.name) && !isManaged;
+        return !(isLegacy && managedNames.has(normalizedName));
+      });
 
-      setTools(combined);
+      setTools(dedupedCombined);
       setLoading(false);
 
       // Clear selection if it no longer exists, but don't auto-select
       setSelectedToolId(prev => {
-        if (prev && combined.some(tool => tool.id === prev)) {
+        if (prev && dedupedCombined.some(tool => tool.id === prev)) {
           return prev;
         }
         return null;
@@ -2360,6 +2376,10 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
       toast.error(t('toolManagement.builtInCannotDelete'));
       return;
     }
+    if (isSelectedToolManaged) {
+      toast.error(t('profiles.status.cannotDeleteManaged'));
+      return;
+    }
 
     if (agentsUsingSelectedTool.length > 0) {
       const toolLabel = normalizeDisplayName(selectedTool.displayName || selectedTool.name);
@@ -2667,7 +2687,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           },
           createBuildAction({
             label: t('common.action.build'),
-            disabled: selectedTool.isDefault,
+            disabled: selectedTool.isDefault || isSelectedToolManaged,
             onClick: () => {
               void handleEnhanceTool();
             },
@@ -2698,7 +2718,8 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
         variant: 'danger',
         icon: <Trash2 size={16} />,
         onClick: handleDelete,
-        disabled: isAnySaving,
+        disabled: isAnySaving || isSelectedToolManaged,
+        tooltip: isSelectedToolManaged ? t('profiles.status.cannotDeleteManaged') : undefined,
       });
     }
   }
@@ -2712,7 +2733,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           onClick: () => {
             handleCombinedSave();
           },
-          disabled: !hasAnyUnsavedChanges || selectedTool.isDefault,
+          disabled: !hasAnyUnsavedChanges || selectedTool.isDefault || isSelectedToolManaged,
           loading: isAnySaving,
         },
       ]
@@ -2925,7 +2946,7 @@ function ToolsCategoryPage({ category }: ToolsCategoryPageProps) {
           .map(tag =>
             typeof tag === 'string' ? tag : typeof tag?.name === 'string' ? tag.name : ''
           )
-          .filter(isManagedScopeLabel);
+          .filter(isScopeBadgeLabel);
         const allBadges = [...managedBadges, ...badges];
 
         return (

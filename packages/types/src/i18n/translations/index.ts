@@ -20,6 +20,10 @@ import { pl } from './pl';
 import { nl } from './nl';
 import { yue } from './yue';
 import { manualAdditions } from './manual-additions';
+import { manualLocalizationAglitsUiBatch1 } from './manual-localization-aglits-ui-batch1';
+import { manualLocalizationAgentsUiBatch1 } from './manual-localization-agents-ui-batch1';
+import { manualLocalizationAgentsUiBatch2 } from './manual-localization-agents-ui-batch2';
+import { manualLocalizationAgentsUiBatch3 } from './manual-localization-agents-ui-batch3';
 import { manualLocalizationCommonTouchId } from './manual-localization-common-touch-id';
 import { manualLocalizationAdditions } from './manual-localization-additions';
 import { manualLocalizationSessionHistory } from './manual-localization-session-history';
@@ -59,6 +63,14 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   resource: T
 ): T {
   const additions = manualAdditions[language as keyof typeof manualAdditions];
+  const aglitsUiBatch1Additions =
+    manualLocalizationAglitsUiBatch1[language as keyof typeof manualLocalizationAglitsUiBatch1];
+  const agentsUiBatch1Additions =
+    manualLocalizationAgentsUiBatch1[language as keyof typeof manualLocalizationAgentsUiBatch1];
+  const agentsUiBatch2Additions =
+    manualLocalizationAgentsUiBatch2[language as keyof typeof manualLocalizationAgentsUiBatch2];
+  const agentsUiBatch3Additions =
+    manualLocalizationAgentsUiBatch3[language as keyof typeof manualLocalizationAgentsUiBatch3];
   const commonTouchIdAdditions =
     manualLocalizationCommonTouchId[language as keyof typeof manualLocalizationCommonTouchId];
   const localizationPassAdditions =
@@ -81,6 +93,18 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationToolsUiBatch2[language as keyof typeof manualLocalizationToolsUiBatch2];
 
   let mergedTranslation = resource.translation;
+  if (aglitsUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, aglitsUiBatch1Additions.translation);
+  }
+  if (agentsUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch1Additions.translation);
+  }
+  if (agentsUiBatch2Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch2Additions.translation);
+  }
+  if (agentsUiBatch3Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch3Additions.translation);
+  }
   if (commonTouchIdAdditions) {
     mergedTranslation = deepMerge(mergedTranslation, commonTouchIdAdditions.translation);
   }
@@ -114,6 +138,10 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
 
   if (
     !additions &&
+    !aglitsUiBatch1Additions &&
+    !agentsUiBatch1Additions &&
+    !agentsUiBatch2Additions &&
+    !agentsUiBatch3Additions &&
     !commonTouchIdAdditions &&
     !localizationPassAdditions &&
     !sessionHistoryAdditions &&

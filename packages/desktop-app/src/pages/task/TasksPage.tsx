@@ -23,6 +23,7 @@ import { DetailSectionCard } from '../../components/DetailSectionCard';
 import { Dialog } from '../../components/Dialog';
 import { ConfirmDialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
+import { makeScopeBadge, parseScopeBadge } from '../../components/ScopeBadge';
 import {
   type ActionConfig,
   type BaseListItem,
@@ -163,6 +164,9 @@ const stripImportedPrefix = (value: string | undefined): string => {
   return normalized.replace(/^\[imported\]\s*/i, '').trim();
 };
 
+const hasImportedPrefix = (value: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((value || '').trim());
+
 const parseManagedScopeFromUrl = (sourceUrl: string | undefined): Partial<ManagedTaskSource> => {
   if (!sourceUrl) {
     return {};
@@ -261,20 +265,27 @@ const buildManagedTaskBadges = (source: ManagedTaskSource | null | undefined): s
   }
   const badges: string[] = [];
   if (source.companyName || source.companyId) {
-    badges.push(`Company ${source.companyName || source.companyId}`);
+    badges.push(makeScopeBadge('company', source.companyName || source.companyId || ''));
   }
   if (source.organizationName || source.organizationId) {
-    badges.push(`Org ${source.organizationName || source.organizationId}`);
+    badges.push(makeScopeBadge('org', source.organizationName || source.organizationId || ''));
   }
   if (source.teamName || source.teamId) {
-    badges.push(`Team ${source.teamName || source.teamId}`);
+    badges.push(makeScopeBadge('team', source.teamName || source.teamId || ''));
   }
-  return badges;
+  return badges.filter(Boolean);
 };
 
 const buildManagedTaskLabel = (source: ManagedTaskSource | null | undefined): string | null => {
   const badges = buildManagedTaskBadges(source);
-  return badges.length > 0 ? `Managed by ${badges.join(', ')}` : null;
+  if (badges.length === 0) {
+    return null;
+  }
+  const formatted = badges
+    .map(badge => parseScopeBadge(badge).label)
+    .filter(Boolean)
+    .join(', ');
+  return formatted ? `Managed by ${formatted}` : null;
 };
 
 function getDefaultTrigger(): TriggerFormState {
@@ -2231,36 +2242,48 @@ export function TasksPage() {
   }, [currentTask, runs, selectedRunId, isRunningTask]);
 
   const taskItems: TaskListItem[] = useMemo(() => {
-    return tasks.map(task => {
+    const mappedWithMeta = tasks.map(task => {
       const categories = Array.from(
         new Set((task.categories ?? []).map(category => category.trim()).filter(Boolean))
       );
       const managedSource = getManagedTaskSource(task);
       const managedBadges = buildManagedTaskBadges(managedSource);
+      const normalizedName = stripImportedPrefix(task.name) || t('taskManagement.untitledTask');
 
       return {
-        id: task.id,
-        name: stripImportedPrefix(task.name) || t('taskManagement.untitledTask'),
-        description: task.description || t('taskManagement.noDescription'),
-        createdAt: task.createdAt,
-        lastUsed: task.lastRunAt,
-        isActive: task.status === 'active',
-        status: task.status,
-        nextRunAt: task.nextRunAt,
-        categories,
-        tags: [
-          ...managedBadges.map((badge, index) => ({
-            id: `managed-${task.id}-${index}`,
-            name: badge,
-            color: 'bg-cyan-900/30 text-cyan-200',
-          })),
-          ...categories.map(category => ({
-            id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
-            name: category,
-          })),
-        ],
+        item: {
+          id: task.id,
+          name: normalizedName,
+          description: task.description || t('taskManagement.noDescription'),
+          createdAt: task.createdAt,
+          lastUsed: task.lastRunAt,
+          isActive: task.status === 'active',
+          status: task.status,
+          nextRunAt: task.nextRunAt,
+          categories,
+          tags: [
+            ...managedBadges.map((badge, index) => ({
+              id: `managed-${task.id}-${index}`,
+              name: badge,
+              color: 'bg-cyan-900/30 text-cyan-200',
+            })),
+            ...categories.map(category => ({
+              id: `category-${category.toLowerCase().replace(/\s+/g, '-')}`,
+              name: category,
+            })),
+          ],
+        },
+        isManaged: managedBadges.length > 0,
+        isLegacyCandidate: hasImportedPrefix(task.name) && managedBadges.length === 0,
+        dedupeKey: normalizedName.toLowerCase(),
       };
     });
+    const managedKeys = new Set(
+      mappedWithMeta.filter(entry => entry.isManaged).map(entry => entry.dedupeKey)
+    );
+    return mappedWithMeta
+      .filter(entry => !(entry.isLegacyCandidate && managedKeys.has(entry.dedupeKey)))
+      .map(entry => entry.item);
   }, [tasks, t]);
 
   const filteredTaskItems = useMemo(() => {
@@ -2468,6 +2491,10 @@ export function TasksPage() {
 
   const handleDeleteTask = useCallback(async () => {
     if (!currentTask) return;
+    if (isManagedTaskSelected) {
+      toast.error(t('profiles.status.cannotDeleteManaged'));
+      return;
+    }
     if (!window.confirm(t('taskManagement.confirmDelete', { name: currentTask.name }))) {
       return;
     }
@@ -2486,7 +2513,7 @@ export function TasksPage() {
       toast.error(t('taskManagement.messages.taskDeleteFailed'));
       console.error('Failed to delete task:', err);
     }
-  }, [currentTask, deleteTaskMutation, tasks, toast, t]);
+  }, [currentTask, deleteTaskMutation, isManagedTaskSelected, tasks, toast, t]);
 
   const handleCancelRun = useCallback(async () => {
     if (!currentTask) return;
@@ -2781,6 +2808,7 @@ export function TasksPage() {
           icon: <Trash2 size={14} />,
           variant: 'danger',
           onClick: handleDeleteTask,
+          disabled: isManagedTaskSelected,
         },
       ]
     : [];
@@ -2793,7 +2821,7 @@ export function TasksPage() {
           icon: <RotateCcw size={14} />,
           variant: 'secondary',
           onClick: handleReset,
-          disabled: !hasFormChanges || isSavingAll,
+          disabled: !hasFormChanges || isSavingAll || isManagedTaskSelected,
         },
         {
           id: 'save-task',
@@ -2801,7 +2829,7 @@ export function TasksPage() {
           icon: <Save size={14} />,
           variant: 'primary',
           onClick: handleSaveAll,
-          disabled: !hasFormChanges,
+          disabled: !hasFormChanges || isManagedTaskSelected,
           loading: isSavingAll,
         },
       ]

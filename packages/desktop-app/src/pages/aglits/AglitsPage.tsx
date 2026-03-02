@@ -168,6 +168,7 @@ type ManagementTabProps = {
   item: AglitsListItem;
   refreshReference: (referenceId: string, applyUpdates: boolean) => Promise<void>;
   removeReference: (referenceId: string) => Promise<void>;
+  createDemo: (referenceId: string) => Promise<void>;
   workingReferenceId: string | null;
   refreshMessage: string | null;
   apiKeys: ReferenceApiKey[];
@@ -198,15 +199,6 @@ const EMPTY_RESOURCES: ReferenceResources = {
   desktopAppProfiles: [],
 };
 
-const RESOURCE_KIND_LABELS: Record<ResourceKind, string> = {
-  agent: 'Agent',
-  task: 'Task',
-  custom_tool: 'Tool',
-  browser_profile: 'Browser profile',
-  container_profile: 'Container profile',
-  desktop_app_profile: 'Desktop app profile',
-};
-
 function ResourceTab({
   resources,
   kind,
@@ -215,27 +207,28 @@ function ResourceTab({
   highlightedResourceId,
   onOpen,
 }: ResourceTabProps) {
+  const { t } = useTypedTranslation();
   if (loading) {
     return (
       <div className="py-8 text-sm text-slate-300">
         <div className="inline-flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading resources...
+          {t('aglitsPage.resources.loading')}
         </div>
       </div>
     );
   }
 
   if (error) {
-    return <div className="py-8 text-sm text-rose-300">Failed to load resources: {error}</div>;
+    return (
+      <div className="py-8 text-sm text-rose-300">
+        {t('aglitsPage.resources.loadFailed', { error })}
+      </div>
+    );
   }
 
   if (resources.length === 0) {
-    return (
-      <div className="py-8 text-sm text-slate-400">
-        No {RESOURCE_KIND_LABELS[kind]}s in this Aglit.
-      </div>
-    );
+    return <div className="py-8 text-sm text-slate-400">{t('aglitsPage.resources.empty')}</div>;
   }
 
   return (
@@ -268,7 +261,7 @@ function ResourceTab({
                 onClick={() => onOpen(kind, resource.id)}
                 className="inline-flex items-center rounded-md border border-sky-500/40 bg-sky-500/15 px-2 py-1 text-xs font-medium text-sky-100 hover:bg-sky-500/25"
               >
-                Open
+                {t('common.action.open')}
               </button>
             </div>
           </div>
@@ -279,23 +272,28 @@ function ResourceTab({
 }
 
 function HistoryTab({ entries, loading, error }: HistoryTabProps) {
+  const { t } = useTypedTranslation();
   if (loading) {
     return (
       <div className="py-8 text-sm text-slate-300">
         <div className="inline-flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin" />
-          Loading history...
+          {t('aglitsPage.history.loading')}
         </div>
       </div>
     );
   }
 
   if (error) {
-    return <div className="py-8 text-sm text-rose-300">Failed to load history: {error}</div>;
+    return (
+      <div className="py-8 text-sm text-rose-300">
+        {t('aglitsPage.history.loadFailed', { error })}
+      </div>
+    );
   }
 
   if (entries.length === 0) {
-    return <div className="py-8 text-sm text-slate-400">No change history yet.</div>;
+    return <div className="py-8 text-sm text-slate-400">{t('aglitsPage.history.empty')}</div>;
   }
 
   return (
@@ -311,7 +309,9 @@ function HistoryTab({ entries, loading, error }: HistoryTabProps) {
               {new Date(entry.timestamp).toLocaleString()}
             </span>
           </div>
-          <div className="mt-1 text-[11px] text-slate-400">By {entry.actor}</div>
+          <div className="mt-1 text-[11px] text-slate-400">
+            {t('aglitsPage.history.by', { actor: entry.actor })}
+          </div>
           {Array.isArray(entry.changedFields) && entry.changedFields.length > 0 ? (
             <div className="mt-1 flex flex-wrap gap-1">
               {entry.changedFields.map(field => (
@@ -334,6 +334,7 @@ function ManagementTab({
   item,
   refreshReference,
   removeReference,
+  createDemo,
   workingReferenceId,
   refreshMessage,
   apiKeys,
@@ -348,6 +349,7 @@ function ManagementTab({
   activateReference,
   deactivateReference,
 }: ManagementTabProps) {
+  const { t } = useTypedTranslation();
   const reference = item.reference;
   if (!reference) {
     return null;
@@ -361,13 +363,28 @@ function ManagementTab({
     <div className="py-4">
       <div className="rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
         <div className="space-y-1 text-xs text-slate-300">
-          <div>Managed by: {item.managedByLabel.replace(/^Managed by /, '')}</div>
-          <div>Package path: {reference.sourcePath}</div>
-          <div>Version: {reference.version || 'n/a'}</div>
-          <div>Last synced: {new Date(reference.lastSyncedAt).toLocaleString()}</div>
-          <div>Last checked: {new Date(reference.lastCheckedAt).toLocaleString()}</div>
+          <div>
+            {t('aglitsPage.management.managedBy')}:{' '}
+            {item.managedByLabel.replace(/^Managed by /, '')}
+          </div>
+          <div>
+            {t('aglitsPage.management.packagePath')}: {reference.sourcePath}
+          </div>
+          <div>
+            {t('aglitsPage.management.version')}: {reference.version || t('aglitsPage.common.na')}
+          </div>
+          <div>
+            {t('aglitsPage.management.lastSynced')}:{' '}
+            {new Date(reference.lastSyncedAt).toLocaleString()}
+          </div>
+          <div>
+            {t('aglitsPage.management.lastChecked')}:{' '}
+            {new Date(reference.lastCheckedAt).toLocaleString()}
+          </div>
           {reference.lastError ? (
-            <div className="text-rose-300">Error: {reference.lastError}</div>
+            <div className="text-rose-300">
+              {t('aglitsPage.management.error')}: {reference.lastError}
+            </div>
           ) : null}
         </div>
 
@@ -381,7 +398,7 @@ function ManagementTab({
             className="inline-flex items-center gap-1 rounded-lg border border-slate-600/60 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500/80 hover:bg-slate-900 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {isWorking ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-            Check latest
+            {t('aglitsPage.actions.checkLatest')}
           </button>
 
           <button
@@ -393,7 +410,7 @@ function ManagementTab({
             className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-100 transition-colors hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {isWorking ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
-            Apply latest
+            {t('aglitsPage.actions.applyLatest')}
           </button>
 
           <button
@@ -405,7 +422,19 @@ function ManagementTab({
             className="inline-flex items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/25 disabled:cursor-not-allowed disabled:opacity-70"
           >
             <Trash2 size={12} />
-            Remove
+            {t('common.action.remove')}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              void createDemo(reference.id);
+            }}
+            disabled={isWorking || isApiKeyBusy}
+            className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-100 transition-colors hover:bg-indigo-500/25 disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            <Globe size={12} />
+            {t('aglitsPage.actions.createDemo')}
           </button>
 
           {isActiveReference ? (
@@ -414,7 +443,7 @@ function ManagementTab({
               onClick={deactivateReference}
               className="inline-flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-100 hover:bg-amber-500/25"
             >
-              Exit scoped mode
+              {t('aglitsPage.management.exitScopedMode')}
             </button>
           ) : (
             <button
@@ -422,7 +451,7 @@ function ManagementTab({
               onClick={() => activateReference(reference)}
               className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-100 hover:bg-emerald-500/25"
             >
-              Use this Aglit
+              {t('aglitsPage.management.useThisAglit')}
             </button>
           )}
         </div>
@@ -436,7 +465,7 @@ function ManagementTab({
         <div className="mt-5 rounded-xl border border-slate-700/70 bg-slate-950/50 p-3">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-              Aglit API keys
+              {t('aglitsPage.management.apiKeysTitle')}
             </div>
             <button
               type="button"
@@ -451,7 +480,7 @@ function ManagementTab({
               ) : (
                 <RefreshCw className="h-3 w-3" />
               )}
-              Refresh
+              {t('common.action.refresh')}
             </button>
           </div>
 
@@ -459,7 +488,7 @@ function ManagementTab({
             <input
               value={draftApiKeyName}
               onChange={event => setDraftApiKeyName(event.target.value)}
-              placeholder="Key name"
+              placeholder={t('aglitsPage.management.apiKeyNamePlaceholder')}
               className="min-w-[180px] flex-1 rounded-md border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-200"
             />
             <button
@@ -471,13 +500,13 @@ function ManagementTab({
               className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1.5 text-xs text-cyan-100 hover:bg-cyan-500/30 disabled:opacity-60"
             >
               <KeyRound size={12} />
-              Create key
+              {t('aglitsPage.management.createKey')}
             </button>
           </div>
 
           {generatedApiKeyValue ? (
             <div className="mb-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-100">
-              New key (shown once):
+              {t('aglitsPage.management.newKeyShownOnce')}
               <div className="mt-1 break-all font-mono text-[11px] text-emerald-50">
                 {generatedApiKeyValue}
               </div>
@@ -485,7 +514,7 @@ function ManagementTab({
           ) : null}
 
           {apiKeys.length === 0 ? (
-            <div className="text-xs text-slate-400">No keys yet for this Aglit.</div>
+            <div className="text-xs text-slate-400">{t('aglitsPage.management.noKeys')}</div>
           ) : (
             <div className="space-y-1.5">
               {apiKeys.map(key => (
@@ -496,7 +525,8 @@ function ManagementTab({
                   <div className="min-w-0">
                     <div className="truncate text-xs font-medium text-slate-100">{key.name}</div>
                     <div className="text-[11px] text-slate-400">
-                      {key.keyPreview} • created {new Date(key.createdAt).toLocaleString()}
+                      {key.keyPreview} • {t('aglitsPage.management.createdAt')}{' '}
+                      {new Date(key.createdAt).toLocaleString()}
                     </div>
                   </div>
                   <button
@@ -507,7 +537,7 @@ function ManagementTab({
                     disabled={isApiKeyBusy}
                     className="rounded-md border border-rose-500/40 bg-rose-500/10 px-2 py-1 text-[11px] text-rose-100 hover:bg-rose-500/20 disabled:opacity-60"
                   >
-                    Delete
+                    {t('common.action.delete')}
                   </button>
                 </div>
               ))}
@@ -522,22 +552,16 @@ function ManagementTab({
 const buildScopeLabel = (reference: TrackedReference): string => {
   const scopeParts: string[] = [];
   if (reference.companyName || reference.companyId) {
-    scopeParts.push(`Company ${reference.companyName || reference.companyId}`);
+    scopeParts.push(reference.companyName || reference.companyId || '');
   }
   if (reference.organizationName || reference.organizationId) {
-    scopeParts.push(`Org ${reference.organizationName || reference.organizationId}`);
+    scopeParts.push(reference.organizationName || reference.organizationId || '');
   }
   if (reference.teamName || reference.teamId) {
-    scopeParts.push(`Team ${reference.teamName || reference.teamId}`);
+    scopeParts.push(reference.teamName || reference.teamId || '');
   }
   if (scopeParts.length === 0 && reference.scopeType && reference.scopeId) {
-    const prefix =
-      reference.scopeType === 'company'
-        ? 'Company'
-        : reference.scopeType === 'organization'
-          ? 'Org'
-          : 'Team';
-    scopeParts.push(`${prefix} ${reference.scopeId}`);
+    scopeParts.push(reference.scopeId);
   }
 
   if (scopeParts.length === 0) {
@@ -548,7 +572,14 @@ const buildScopeLabel = (reference: TrackedReference): string => {
 };
 
 const getReferenceLabel = (reference: TrackedReference): string => {
-  return reference.displayName || reference.companyName || reference.slug;
+  const displayName = (reference.displayName || '').trim();
+  if (displayName.toLowerCase() === 'aglit internal package') {
+    return 'Aglit';
+  }
+  if (!displayName && reference.slug.trim().toLowerCase() === 'aglit-aglit') {
+    return 'Aglit';
+  }
+  return displayName || reference.companyName || reference.slug;
 };
 
 const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceResources => {
@@ -564,6 +595,37 @@ const normalizeResources = (resources?: Partial<ReferenceResources>): ReferenceR
       ? resources.desktopAppProfiles
       : [],
   };
+};
+
+const dedupeReferencesByScope = (references: TrackedReference[]): TrackedReference[] => {
+  const byKey = new Map<string, TrackedReference>();
+  for (const reference of references) {
+    const key = [
+      reference.slug || '',
+      reference.companyId || reference.companyName || '',
+      reference.organizationId || reference.organizationName || '',
+      reference.teamId || reference.teamName || '',
+    ]
+      .join('|')
+      .toLowerCase();
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, reference);
+      continue;
+    }
+    const existingScore = new Date(existing.lastSyncedAt || 0).getTime();
+    const candidateScore = new Date(reference.lastSyncedAt || 0).getTime();
+    const shouldReplace =
+      Boolean(existing.lastError) && !reference.lastError
+        ? true
+        : !existing.lastError && Boolean(reference.lastError)
+          ? false
+          : candidateScore >= existingScore;
+    if (shouldReplace) {
+      byKey.set(key, reference);
+    }
+  }
+  return Array.from(byKey.values());
 };
 
 export function AglitsPage() {
@@ -632,7 +694,9 @@ export function AglitsPage() {
         throw new Error(t('aglitsPage.errors.loadReferencesFailed'));
       }
 
-      setReferences(Array.isArray(response.references) ? response.references : []);
+      setReferences(
+        dedupeReferencesByScope(Array.isArray(response.references) ? response.references : [])
+      );
     } catch (loadError) {
       const message =
         loadError instanceof Error
@@ -645,77 +709,85 @@ export function AglitsPage() {
     }
   }, [toast, t]);
 
-  const loadReferenceResources = useCallback(async (referenceId: string) => {
-    setResourceLoadingReferenceId(referenceId);
-    setResourceLoadErrorByReference(prev => ({
-      ...prev,
-      [referenceId]: null,
-    }));
-
-    try {
-      const response = await typedApi.call<ReferenceResourcesResponse>({
-        method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`,
-      });
-
-      if (!response?.success) {
-        throw new Error('Failed to load Aglit resources');
-      }
-
-      setResourcesByReference(prev => ({
-        ...prev,
-        [referenceId]: normalizeResources(response.resources),
-      }));
-    } catch (loadResourceError) {
-      const message =
-        loadResourceError instanceof Error
-          ? loadResourceError.message
-          : 'Failed to load Aglit resources';
+  const loadReferenceResources = useCallback(
+    async (referenceId: string) => {
+      setResourceLoadingReferenceId(referenceId);
       setResourceLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: message,
+        [referenceId]: null,
       }));
-    } finally {
-      setResourceLoadingReferenceId(null);
-    }
-  }, []);
 
-  const loadReferenceHistory = useCallback(async (referenceId: string) => {
-    setHistoryLoadingReferenceId(referenceId);
-    setHistoryLoadErrorByReference(prev => ({
-      ...prev,
-      [referenceId]: null,
-    }));
+      try {
+        const response = await typedApi.call<ReferenceResourcesResponse>({
+          method: 'GET',
+          path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`,
+        });
 
-    try {
-      const response = await typedApi.call<{
-        success: boolean;
-        history?: ReferenceHistoryEntry[];
-        error?: string;
-      }>({
-        method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`,
-      });
+        if (!response?.success) {
+          throw new Error(t('aglitsPage.errors.loadResourcesFailed'));
+        }
 
-      if (!response?.success) {
-        throw new Error(response?.error || 'Failed to load Aglit history');
+        setResourcesByReference(prev => ({
+          ...prev,
+          [referenceId]: normalizeResources(response.resources),
+        }));
+      } catch (loadResourceError) {
+        const message =
+          loadResourceError instanceof Error
+            ? loadResourceError.message
+            : t('aglitsPage.errors.loadResourcesFailed');
+        setResourceLoadErrorByReference(prev => ({
+          ...prev,
+          [referenceId]: message,
+        }));
+      } finally {
+        setResourceLoadingReferenceId(null);
       }
+    },
+    [t]
+  );
 
-      setHistoryByReference(prev => ({
-        ...prev,
-        [referenceId]: Array.isArray(response.history) ? response.history : [],
-      }));
-    } catch (historyError) {
-      const message =
-        historyError instanceof Error ? historyError.message : 'Failed to load Aglit history';
+  const loadReferenceHistory = useCallback(
+    async (referenceId: string) => {
+      setHistoryLoadingReferenceId(referenceId);
       setHistoryLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: message,
+        [referenceId]: null,
       }));
-    } finally {
-      setHistoryLoadingReferenceId(null);
-    }
-  }, []);
+
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          history?: ReferenceHistoryEntry[];
+          error?: string;
+        }>({
+          method: 'GET',
+          path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`,
+        });
+
+        if (!response?.success) {
+          throw new Error(response?.error || t('aglitsPage.errors.loadHistoryFailed'));
+        }
+
+        setHistoryByReference(prev => ({
+          ...prev,
+          [referenceId]: Array.isArray(response.history) ? response.history : [],
+        }));
+      } catch (historyError) {
+        const message =
+          historyError instanceof Error
+            ? historyError.message
+            : t('aglitsPage.errors.loadHistoryFailed');
+        setHistoryLoadErrorByReference(prev => ({
+          ...prev,
+          [referenceId]: message,
+        }));
+      } finally {
+        setHistoryLoadingReferenceId(null);
+      }
+    },
+    [t]
+  );
 
   const loadApiKeys = useCallback(
     async (referenceId: string) => {
@@ -731,7 +803,7 @@ export function AglitsPage() {
         });
 
         if (!response?.success) {
-          throw new Error(response?.error || 'Failed to load API keys');
+          throw new Error(response?.error || t('aglitsPage.errors.loadApiKeysFailed'));
         }
 
         setApiKeysByReference(prev => ({
@@ -740,13 +812,15 @@ export function AglitsPage() {
         }));
       } catch (apiKeyError) {
         const message =
-          apiKeyError instanceof Error ? apiKeyError.message : 'Failed to load API keys';
+          apiKeyError instanceof Error
+            ? apiKeyError.message
+            : t('aglitsPage.errors.loadApiKeysFailed');
         toast.error(message);
       } finally {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [toast]
+    [t, toast]
   );
 
   const createApiKey = useCallback(
@@ -772,7 +846,7 @@ export function AglitsPage() {
         });
 
         if (!response?.success || !response.apiKey) {
-          throw new Error(response?.error || 'Failed to create API key');
+          throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
         }
 
         setGeneratedApiKeyValueByReference(prev => ({
@@ -781,16 +855,18 @@ export function AglitsPage() {
         }));
         setDraftApiKeyName('');
         await loadApiKeys(referenceId);
-        toast.success('Aglit API key created.');
+        toast.success(t('aglitsPage.toasts.apiKeyCreated'));
       } catch (createError) {
         const message =
-          createError instanceof Error ? createError.message : 'Failed to create API key';
+          createError instanceof Error
+            ? createError.message
+            : t('aglitsPage.errors.createApiKeyFailed');
         toast.error(message);
       } finally {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [loadApiKeys, toast]
+    [loadApiKeys, t, toast]
   );
 
   const deleteApiKey = useCallback(
@@ -803,27 +879,83 @@ export function AglitsPage() {
         });
 
         if (!response?.success) {
-          throw new Error(response?.error || 'Failed to delete API key');
+          throw new Error(response?.error || t('aglitsPage.errors.deleteApiKeyFailed'));
         }
 
         await loadApiKeys(referenceId);
-        toast.success('Aglit API key deleted.');
+        toast.success(t('aglitsPage.toasts.apiKeyDeleted'));
       } catch (deleteError) {
         const message =
-          deleteError instanceof Error ? deleteError.message : 'Failed to delete API key';
+          deleteError instanceof Error
+            ? deleteError.message
+            : t('aglitsPage.errors.deleteApiKeyFailed');
         toast.error(message);
       } finally {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [loadApiKeys, toast]
+    [loadApiKeys, t, toast]
+  );
+
+  const createDemo = useCallback(
+    async (referenceId: string) => {
+      setApiKeysBusyReferenceId(referenceId);
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          error?: string;
+          apiKey?: {
+            id: string;
+            name: string;
+            key: string;
+            createdAt: string;
+            lastUsed?: string;
+          };
+        }>({
+          method: 'POST',
+          path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
+          body: {
+            name: 'Demo Key',
+          },
+        });
+
+        if (!response?.success || !response.apiKey?.key) {
+          throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
+        }
+
+        await loadApiKeys(referenceId);
+
+        const origin =
+          typeof window !== 'undefined' && window.location?.origin
+            ? window.location.origin
+            : 'https://app.aglit.ai';
+        const demoUrl = `${origin}/remote-access/public/chats?aglitReferenceId=${encodeURIComponent(referenceId)}`;
+        const clipboardPayload = `${demoUrl}\nAPI Key: ${response.apiKey.key}`;
+        if (navigator?.clipboard?.writeText) {
+          await navigator.clipboard.writeText(clipboardPayload);
+        }
+        setGeneratedApiKeyValueByReference(prev => ({
+          ...prev,
+          [referenceId]: response.apiKey?.key || null,
+        }));
+        setRefreshMessage(t('aglitsPage.messages.demoCreated', { url: demoUrl }));
+        toast.success(t('aglitsPage.toasts.demoCreated'));
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : t('aglitsPage.errors.createApiKeyFailed');
+        toast.error(message);
+      } finally {
+        setApiKeysBusyReferenceId(null);
+      }
+    },
+    [loadApiKeys, t, toast]
   );
 
   const importPackage = useCallback(
     async (overridePath?: string) => {
       const normalizedPath = (overridePath || packagePath).trim();
       if (!normalizedPath) {
-        toast.error('Enter a local package path to import.');
+        toast.error(t('aglitsPage.errors.importPathRequired'));
         return;
       }
 
@@ -854,7 +986,11 @@ export function AglitsPage() {
 
         setSelectedItemId(response.reference.id);
         setActiveTabId('agents');
-        toast.success(`Imported ${response.reference.displayName || response.reference.slug}.`);
+        toast.success(
+          t('aglitsPage.toasts.packageImported', {
+            name: response.reference.displayName || response.reference.slug,
+          })
+        );
       } catch (importError) {
         const message =
           importError instanceof Error
@@ -944,7 +1080,7 @@ export function AglitsPage() {
         await loadReferences();
         setSelectedItemId(null);
         setHighlightedResourceId(null);
-        toast.success('Removed Aglit package.');
+        toast.success(t('aglitsPage.toasts.pointerRemoved'));
       } catch (removeError) {
         const message =
           removeError instanceof Error
@@ -972,15 +1108,17 @@ export function AglitsPage() {
         teamName: reference.teamName,
         companyLogoUrl: reference.companyLogoUrl,
       });
-      toast.success(`Scoped workspace enabled for ${getReferenceLabel(reference)}.`);
+      toast.success(
+        t('aglitsPage.toasts.scopedWorkspaceEnabled', { name: getReferenceLabel(reference) })
+      );
     },
-    [setActiveAccess, toast]
+    [setActiveAccess, t, toast]
   );
 
   const deactivateReference = useCallback(() => {
     clearActiveAccess();
-    toast.success('Scoped workspace disabled.');
-  }, [clearActiveAccess, toast]);
+    toast.success(t('aglitsPage.toasts.scopedWorkspaceDisabled'));
+  }, [clearActiveAccess, t, toast]);
 
   const openResource = useCallback(
     (kind: ResourceKind, resourceId: string) => {
@@ -1149,7 +1287,7 @@ export function AglitsPage() {
     const tabs: string[] = [];
     if (selectedResources.agents.length > 0) tabs.push('agents');
     if (selectedResources.tasks.length > 0) tabs.push('tasks');
-    if (selectedResources.customTools.length > 0) tabs.push('tools');
+    tabs.push('tools');
     if (selectedResources.browserProfiles.length > 0) tabs.push('browser');
     if (selectedResources.containerProfiles.length > 0) tabs.push('containers');
     if (selectedResources.desktopAppProfiles.length > 0) tabs.push('apps');
@@ -1164,7 +1302,7 @@ export function AglitsPage() {
     if (selectedResources.agents.length > 0) {
       tabs.push({
         id: 'agents',
-        label: `Agents (${selectedResources.agents.length})`,
+        label: `${t('aglitsPage.tabs.agents')} (${selectedResources.agents.length})`,
         icon: <Bot className="h-4 w-4" />,
         component: ResourceTab,
         additionalProps: {
@@ -1183,7 +1321,7 @@ export function AglitsPage() {
     if (selectedResources.tasks.length > 0) {
       tabs.push({
         id: 'tasks',
-        label: `Tasks (${selectedResources.tasks.length})`,
+        label: `${t('aglitsPage.tabs.tasks')} (${selectedResources.tasks.length})`,
         icon: <Blocks className="h-4 w-4" />,
         component: ResourceTab,
         additionalProps: {
@@ -1199,29 +1337,26 @@ export function AglitsPage() {
       });
     }
 
-    if (selectedResources.customTools.length > 0) {
-      tabs.push({
-        id: 'tools',
-        label: `Tools (${selectedResources.customTools.length})`,
-        icon: <Wrench className="h-4 w-4" />,
-        component: ResourceTab,
-        additionalProps: {
-          resources: selectedResources.customTools,
-          kind: 'custom_tool' as const,
-          loading:
-            !!selectedItem?.reference?.id &&
-            resourceLoadingReferenceId === selectedItem.reference.id,
-          error: selectedResourceError,
-          highlightedResourceId,
-          onOpen: openResource,
-        },
-      });
-    }
+    tabs.push({
+      id: 'tools',
+      label: `${t('aglitsPage.tabs.tools')} (${selectedResources.customTools.length})`,
+      icon: <Wrench className="h-4 w-4" />,
+      component: ResourceTab,
+      additionalProps: {
+        resources: selectedResources.customTools,
+        kind: 'custom_tool' as const,
+        loading:
+          !!selectedItem?.reference?.id && resourceLoadingReferenceId === selectedItem.reference.id,
+        error: selectedResourceError,
+        highlightedResourceId,
+        onOpen: openResource,
+      },
+    });
 
     if (selectedResources.browserProfiles.length > 0) {
       tabs.push({
         id: 'browser',
-        label: `Browser (${selectedResources.browserProfiles.length})`,
+        label: `${t('aglitsPage.tabs.browser')} (${selectedResources.browserProfiles.length})`,
         icon: <Globe className="h-4 w-4" />,
         component: ResourceTab,
         additionalProps: {
@@ -1240,7 +1375,7 @@ export function AglitsPage() {
     if (selectedResources.containerProfiles.length > 0) {
       tabs.push({
         id: 'containers',
-        label: `Containers (${selectedResources.containerProfiles.length})`,
+        label: `${t('aglitsPage.tabs.containers')} (${selectedResources.containerProfiles.length})`,
         icon: <Terminal className="h-4 w-4" />,
         component: ResourceTab,
         additionalProps: {
@@ -1259,7 +1394,7 @@ export function AglitsPage() {
     if (selectedResources.desktopAppProfiles.length > 0) {
       tabs.push({
         id: 'apps',
-        label: `Apps (${selectedResources.desktopAppProfiles.length})`,
+        label: `${t('aglitsPage.tabs.apps')} (${selectedResources.desktopAppProfiles.length})`,
         icon: <Monitor className="h-4 w-4" />,
         component: ResourceTab,
         additionalProps: {
@@ -1277,7 +1412,7 @@ export function AglitsPage() {
 
     tabs.push({
       id: 'history',
-      label: `History (${selectedHistoryEntries.length})`,
+      label: `${t('aglitsPage.tabs.history')} (${selectedHistoryEntries.length})`,
       icon: <RefreshCw className="h-4 w-4" />,
       component: HistoryTab,
       additionalProps: {
@@ -1290,12 +1425,13 @@ export function AglitsPage() {
 
     tabs.push({
       id: 'manage',
-      label: 'Manage',
+      label: t('aglitsPage.actions.manage'),
       icon: <FolderTree className="h-4 w-4" />,
       component: ManagementTab,
       additionalProps: {
         refreshReference,
         removeReference,
+        createDemo,
         workingReferenceId,
         refreshMessage,
         apiKeys: selectedReferenceApiKeys,
@@ -1318,6 +1454,7 @@ export function AglitsPage() {
     activateReference,
     apiKeysBusyReferenceId,
     createApiKey,
+    createDemo,
     deactivateReference,
     deleteApiKey,
     draftApiKeyName,
@@ -1336,6 +1473,7 @@ export function AglitsPage() {
     selectedReferenceApiKeys,
     selectedResourceError,
     selectedResources,
+    t,
     workingReferenceId,
   ]);
 
@@ -1468,15 +1606,17 @@ export function AglitsPage() {
             }
             const suggestedPath = packagePath.trim();
             const importPath = window.prompt(
-              'Import package path',
-              suggestedPath.length > 0 ? suggestedPath : ''
+              t('aglitsPage.prompts.importPackagePath'),
+              suggestedPath.length > 0 ? suggestedPath : t('aglitsPage.create.pathPlaceholder')
             );
             if (importPath === null) {
               return;
             }
             void importPackage(importPath);
           }}
-          createButtonText={isImporting ? 'Importing…' : 'Import package'}
+          createButtonText={
+            isImporting ? t('aglitsPage.create.tracking') : t('aglitsPage.actions.trackPointer')
+          }
           renderItem={(item, isSelected, onClick) => {
             const reference = item.reference;
             const isRefreshing = !!reference && workingReferenceId === reference.id;
@@ -1528,7 +1668,7 @@ export function AglitsPage() {
                     ) : (
                       <RefreshCw className="h-3.5 w-3.5" />
                     )}
-                    Sync
+                    {t('aglitsPage.actions.sync')}
                   </button>
                 </div>
               </div>

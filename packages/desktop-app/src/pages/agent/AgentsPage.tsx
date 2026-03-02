@@ -36,6 +36,7 @@ import { typedApi } from '../../api/desktop-api';
 import { CopyableCodeSnippet } from '../../components/CopyableCodeSnippet';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
+import { makeScopeBadge, parseScopeBadge } from '../../components/ScopeBadge';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import type { ChatUIMode } from '../../components/chat/dialog/types';
 import { DocsExamples } from '../../components/docs/DocsExamples';
@@ -281,26 +282,36 @@ const stripImportedPrefix = (name: string | undefined): string => {
   return normalized.replace(/^\[imported\]\s*/i, '').trim();
 };
 
+const hasImportedPrefix = (name: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((name || '').trim());
+
 const getManagedScopeBadges = (source: ManagedSourceShape | null | undefined): string[] => {
   if (!source) {
     return [];
   }
   const labels: string[] = [];
   if (source.companyName || source.companyId) {
-    labels.push(`Company ${source.companyName || source.companyId}`);
+    labels.push(makeScopeBadge('company', source.companyName || source.companyId || ''));
   }
   if (source.organizationName || source.organizationId) {
-    labels.push(`Org ${source.organizationName || source.organizationId}`);
+    labels.push(makeScopeBadge('org', source.organizationName || source.organizationId || ''));
   }
   if (source.teamName || source.teamId) {
-    labels.push(`Team ${source.teamName || source.teamId}`);
+    labels.push(makeScopeBadge('team', source.teamName || source.teamId || ''));
   }
-  return labels;
+  return labels.filter(Boolean);
 };
 
 const getManagedScopeLabel = (source: ManagedSourceShape | null | undefined): string | null => {
   const labels = getManagedScopeBadges(source);
-  return labels.length > 0 ? `Managed by ${labels.join(', ')}` : null;
+  if (labels.length === 0) {
+    return null;
+  }
+  const formatted = labels
+    .map(label => parseScopeBadge(label).label)
+    .filter(Boolean)
+    .join(', ');
+  return formatted ? `Managed by ${formatted}` : null;
 };
 
 const isStoreImportedAgent = (agent: ApiAgent): boolean => {
@@ -317,6 +328,9 @@ const isStoreImportedAgent = (agent: ApiAgent): boolean => {
     return sourceUrl.toLowerCase().includes('store.aglit.ai/');
   }
 };
+
+const isLegacyPackageImportSource = (sourceUrl: string): boolean =>
+  /^package:@aglit-ai\/[a-z0-9-_.]+$/i.test(sourceUrl.trim());
 
 const normalizeToolNames = (toolIds?: readonly string[]): string[] =>
   (toolIds ?? []).filter(id => typeof id === 'string' && id.trim().length > 0);
@@ -1020,7 +1034,7 @@ export function AgentsPage() {
   // Transform agents to AgentListItem format
   const transformedAgents = useMemo((): AgentListItem[] => {
     const start = performance.now();
-    const mapped = filteredBackendAgents.map(agent => {
+    const mappedWithMeta = filteredBackendAgents.map(agent => {
       const toolIds = normalizeToolNames(agent.toolIds);
       const categoryTags: Array<{ id: string; name: string; color?: string }> = (
         Array.isArray(agent.categories) ? agent.categories : []
@@ -1053,6 +1067,11 @@ export function AgentsPage() {
             ? managedBadgesFromImportPrefix
             : managedBadgesFromPackageSlug;
       const isStoreImported = isStoreImportedAgent(agent);
+      const isLegacyCandidate =
+        hasImportedPrefix(agent.name) &&
+        !isStoreImported &&
+        managedBadges.length === 0 &&
+        isLegacyPackageImportSource(importSourceUrl);
       if (managedBadges.length > 0) {
         categoryTags.unshift(
           ...managedBadges.map((badgeLabel, index) => ({
@@ -1073,22 +1092,33 @@ export function AgentsPage() {
         ? (agent.name ?? agent.id)
         : stripImportedPrefix(agent.name ?? agent.id) || agent.id;
       return {
-        ...agent,
-        id: agent.id,
-        name: normalizedName,
-        toolIds,
-        description: agent.shortDescription || agent.systemPrompt || 'No description available',
-        createdAt: agent.createdAt || new Date().toISOString(),
-        isActive: Boolean(agent.remoteMcpEnabled || agent.remotePublicChatEnabled),
-        tags: categoryTags,
-        icon:
-          agent.id === ROOT_AGENT_ID ? (
-            <Sparkles size={16} className="text-sky-400" />
-          ) : (
-            <Bot size={16} className="text-slate-400" />
-          ),
+        item: {
+          ...agent,
+          id: agent.id,
+          name: normalizedName,
+          toolIds,
+          description: agent.shortDescription || agent.systemPrompt || 'No description available',
+          createdAt: agent.createdAt || new Date().toISOString(),
+          isActive: Boolean(agent.remoteMcpEnabled || agent.remotePublicChatEnabled),
+          tags: categoryTags,
+          icon:
+            agent.id === ROOT_AGENT_ID ? (
+              <Sparkles size={16} className="text-sky-400" />
+            ) : (
+              <Bot size={16} className="text-slate-400" />
+            ),
+        },
+        isManaged: managedBadges.length > 0,
+        isLegacyCandidate,
+        dedupeKey: normalizedName.toLowerCase(),
       };
     });
+    const managedKeys = new Set(
+      mappedWithMeta.filter(entry => entry.isManaged).map(entry => entry.dedupeKey)
+    );
+    const mapped = mappedWithMeta
+      .filter(entry => !(entry.isLegacyCandidate && managedKeys.has(entry.dedupeKey)))
+      .map(entry => entry.item);
     if (import.meta.env.DEV) {
       const duration = performance.now() - start;
       console.debug(
@@ -1243,13 +1273,17 @@ export function AgentsPage() {
           }
           const labels: string[] = [];
           if (reference.companyName || reference.companyId) {
-            labels.push(`Company ${reference.companyName || reference.companyId}`);
+            labels.push(
+              makeScopeBadge('company', reference.companyName || reference.companyId || '')
+            );
           }
           if (reference.organizationName || reference.organizationId) {
-            labels.push(`Org ${reference.organizationName || reference.organizationId}`);
+            labels.push(
+              makeScopeBadge('org', reference.organizationName || reference.organizationId || '')
+            );
           }
           if (reference.teamName || reference.teamId) {
-            labels.push(`Team ${reference.teamName || reference.teamId}`);
+            labels.push(makeScopeBadge('team', reference.teamName || reference.teamId || ''));
           }
           if (labels.length > 0) {
             map[prefix] = labels;
@@ -1319,10 +1353,22 @@ export function AgentsPage() {
         return null;
       }
       const packageLabels = managedScopeLabelsByPackageSlug[packageSlugMatch[1]] || [];
-      return packageLabels.length > 0 ? `Managed by ${packageLabels.join(', ')}` : null;
+      if (packageLabels.length === 0) {
+        return null;
+      }
+      return `Managed by ${packageLabels
+        .map(label => parseScopeBadge(label).label)
+        .filter(Boolean)
+        .join(', ')}`;
     }
     const labels = managedScopeLabelsByImportPrefix[importPrefixMatch[1]] || [];
-    return labels.length > 0 ? `Managed by ${labels.join(', ')}` : null;
+    if (labels.length === 0) {
+      return null;
+    }
+    return `Managed by ${labels
+      .map(label => parseScopeBadge(label).label)
+      .filter(Boolean)
+      .join(', ')}`;
   }, [
     current,
     current?.id,
@@ -1334,7 +1380,7 @@ export function AgentsPage() {
     () => (current ? isStoreImportedAgent(current) : false),
     [current]
   );
-  const isManagedAgent = Boolean(currentManagedSource);
+  const isManagedAgent = Boolean(currentManagedLabel);
   const isSystemAgent =
     current && Array.isArray(current.categories) ? current.categories.includes('System') : false;
   const currentAgentStatus = useAgentStatusStore(state =>
@@ -1421,19 +1467,18 @@ export function AgentsPage() {
       const response = await fetchAgentMemoriesApi(current.id);
       applyMemoriesResponse(response);
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to load agent memories. Please try again.';
+      const message = error instanceof Error ? error.message : t('agents.memories.loadFailed');
       setMemoryDialogError(message);
     } finally {
       setMemoryDialogLoading(false);
     }
-  }, [applyMemoriesResponse, current?.id]);
+  }, [applyMemoriesResponse, current?.id, t]);
   const handleSaveMemories = useCallback(async () => {
     if (!current?.id) {
       return;
     }
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setMemoryDialogSaving(true);
@@ -1443,8 +1488,7 @@ export function AgentsPage() {
       applyMemoriesResponse(response);
       toast.success(t('agents.memories.updated'));
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to update memories. Please try again.';
+      const message = error instanceof Error ? error.message : t('agents.memories.updateFailed');
       setMemoryDialogError(message);
       toast.error(t('agents.memories.updateFailed'));
     } finally {
@@ -1456,7 +1500,7 @@ export function AgentsPage() {
       return;
     }
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setMemoryDialogDeleting(true);
@@ -1466,8 +1510,7 @@ export function AgentsPage() {
       applyMemoriesResponse(response);
       toast.success(t('agents.memories.cleared'));
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to delete memories. Please try again.';
+      const message = error instanceof Error ? error.message : t('agents.memories.clearFailed');
       setMemoryDialogError(message);
       toast.error(t('agents.memories.clearFailed'));
     } finally {
@@ -1521,13 +1564,12 @@ export function AgentsPage() {
       setLinkedSkillIdsSaved(linkedIds);
       setLinkedSkillIdsDraft(linkedIds);
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to load linked skills for this agent.';
+      const message = error instanceof Error ? error.message : t('agents.skills.loadFailed');
       setAgentSkillsError(message);
     } finally {
       setAgentSkillsLoading(false);
     }
-  }, [current?.id, normalizeSkillIds]);
+  }, [current?.id, normalizeSkillIds, t]);
 
   const handleToggleLinkedSkill = useCallback((skillId: string) => {
     setLinkedSkillIdsDraft(prev =>
@@ -1540,7 +1582,7 @@ export function AgentsPage() {
       return;
     }
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setAgentSkillsSaving(true);
@@ -1567,16 +1609,15 @@ export function AgentsPage() {
           return { ...skill, agentIds: nextAgentIds };
         })
       );
-      toast.success('Skills updated');
+      toast.success(t('agents.messages.skillsUpdated'));
     } catch (error) {
-      const message =
-        error instanceof Error ? error.message : 'Failed to save linked skills for this agent.';
+      const message = error instanceof Error ? error.message : t('agents.skills.saveFailed');
       setAgentSkillsError(message);
-      toast.error('Failed to update skills');
+      toast.error(t('agents.messages.skillsUpdateFailed'));
     } finally {
       setAgentSkillsSaving(false);
     }
-  }, [current?.id, isManagedAgent, linkedSkillIdsDraft, normalizeSkillIds, toast]);
+  }, [current?.id, isManagedAgent, linkedSkillIdsDraft, normalizeSkillIds, t, toast]);
   const prevApprovalStateRef = useRef<boolean | null>(null);
   const prevReasonStateRef = useRef<boolean | null>(null);
   const prevAgentIdForRefsRef = useRef<string | null>(null);
@@ -2045,61 +2086,67 @@ export function AgentsPage() {
   }, [setCurrentView]);
 
   // Preview handler - fetches and parses agent without importing
-  const handleFetchPreview = useCallback(async (url: string) => {
-    const result = await executeTool({
-      toolName: 'p1_agent',
-      args: { action: 'preview', url },
-      agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      x_aglit_ai_tool_reason: 'UI: Preview agent before import',
-    });
+  const handleFetchPreview = useCallback(
+    async (url: string) => {
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'preview', url },
+        agentId: ROOT_AGENT_ID, // System tools must use root-agent
+        x_aglit_ai_tool_reason: 'UI: Preview agent before import',
+      });
 
-    if (result.isError || !result.data?.success) {
-      throw new Error(result.error || 'Failed to preview agent');
-    }
+      if (result.isError || !result.data?.success) {
+        throw new Error(result.error || 'Failed to preview agent');
+      }
 
-    const data = result.data as {
-      success: boolean;
-      agents: ApiAgent[];
-      profiles?: {
-        browserProfiles: Record<string, any>;
-        terminalProfiles: Record<string, any>;
-        desktopAppProfiles: Record<string, any>;
+      const data = result.data as {
+        success: boolean;
+        agents: ApiAgent[];
+        profiles?: {
+          browserProfiles: Record<string, any>;
+          terminalProfiles: Record<string, any>;
+          desktopAppProfiles: Record<string, any>;
+        };
       };
-    };
 
-    if (!data.agents || data.agents.length === 0) {
-      throw new Error('No agents found in the import package');
-    }
-    return {
-      agents: data.agents,
-      profiles: data.profiles ?? {
-        browserProfiles: {},
-        terminalProfiles: {},
-        desktopAppProfiles: {},
-      },
-    };
-  }, []);
+      if (!data.agents || data.agents.length === 0) {
+        throw new Error(t('agents.import.noAgentsFound'));
+      }
+      return {
+        agents: data.agents,
+        profiles: data.profiles ?? {
+          browserProfiles: {},
+          terminalProfiles: {},
+          desktopAppProfiles: {},
+        },
+      };
+    },
+    [t]
+  );
 
   // Import handler - actually imports the agent
-  const handleImportAgent = useCallback(async (url: string): Promise<ApiAgent[]> => {
-    const result = await executeTool({
-      toolName: 'p1_agent',
-      args: { action: 'import', importUrl: url },
-      agentId: ROOT_AGENT_ID, // System tools must use root-agent
-      x_aglit_ai_tool_reason: 'UI: Import agent from URL',
-    });
+  const handleImportAgent = useCallback(
+    async (url: string): Promise<ApiAgent[]> => {
+      const result = await executeTool({
+        toolName: 'p1_agent',
+        args: { action: 'import', importUrl: url },
+        agentId: ROOT_AGENT_ID, // System tools must use root-agent
+        x_aglit_ai_tool_reason: 'UI: Import agent from URL',
+      });
 
-    if (result.isError || !(result.data as any)?.success) {
-      throw new Error(result.error || 'Failed to import agent');
-    }
+      if (result.isError || !(result.data as any)?.success) {
+        throw new Error(result.error || t('agents.import.failed'));
+      }
 
-    // Type assertion: the tool returns full ApiAgent objects but schema only defines minimal fields
-    const data = result.data as unknown as { success: boolean; agents: ApiAgent[] };
-    if (!data.agents) {
-      throw new Error('Failed to import agent');
-    }
-    return data.agents;
-  }, []);
+      // Type assertion: the tool returns full ApiAgent objects but schema only defines minimal fields
+      const data = result.data as unknown as { success: boolean; agents: ApiAgent[] };
+      if (!data.agents) {
+        throw new Error(t('agents.import.failed'));
+      }
+      return data.agents;
+    },
+    [t]
+  );
 
   // Callback when import succeeds
   const handleImportSuccess = useCallback(
@@ -3049,7 +3096,7 @@ export function AgentsPage() {
   const handleSave = useCallback(async () => {
     if (!current) return;
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setSaveStatus('saving');
@@ -3171,20 +3218,27 @@ export function AgentsPage() {
   const handleDelete = async () => {
     if (!current) return;
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only and cannot be deleted.');
+      toast.error(t('agents.messages.managedReadOnlyCannotDelete'));
       return;
     }
     if (tasksUsingCurrentAgent.length > 0) {
       const taskNames = tasksUsingCurrentAgent.map(task => task.name || task.id);
       const preview = taskNames.slice(0, 5).join(', ');
-      const suffix = taskNames.length > 5 ? ` and ${taskNames.length - 5} more` : '';
+      const suffix =
+        taskNames.length > 5
+          ? t('agents.deleteBlockedByTasksSuffix', { count: taskNames.length - 5 })
+          : '';
       alert(
-        `"${current.name || current.id}" is referenced by ${taskNames.length} task(s): ${preview}${suffix}. ` +
-          'Delete or update those tasks before deleting the agent.'
+        `${t('agents.deleteBlockedByTasks', {
+          name: current.name || current.id,
+          count: taskNames.length,
+          preview,
+          suffix,
+        })} ${t('agents.deleteBlockedByTasksAction')}`
       );
       return;
     }
-    if (confirm('Are you sure you want to delete this agent? This action cannot be undone.')) {
+    if (confirm(t('agents.deleteConfirm'))) {
       try {
         await deleteAgentMutation.mutateAsync(current.id);
 
@@ -3290,7 +3344,7 @@ export function AgentsPage() {
   const handleDetailsSave = useCallback(async () => {
     if (!current) return;
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setDetailsSaveStatus('saving');
@@ -3509,7 +3563,7 @@ export function AgentsPage() {
   const handleSecuritySave = useCallback(async () => {
     if (!current) return;
     if (isManagedAgent) {
-      toast.error('This managed agent is read-only. Update it from the Aglits page.');
+      toast.error(t('agents.messages.managedReadOnly'));
       return;
     }
     setSecuritySaveStatus('saving');
@@ -3706,7 +3760,7 @@ export function AgentsPage() {
         const agentId = current?.id || 'root-agent';
         const toolIdentifier = (tool.id || tool.name || '').trim();
         if (!toolIdentifier) {
-          throw new Error('Tool identifier is missing.');
+          throw new Error(t('agents.messages.toolIdentifierMissing'));
         }
 
         const result = await executeTool({
@@ -3729,7 +3783,7 @@ export function AgentsPage() {
         throw error;
       }
     },
-    [current?.id]
+    [current?.id, t]
   );
 
   // Actions for detail panel

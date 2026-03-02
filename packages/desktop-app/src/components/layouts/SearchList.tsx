@@ -3,6 +3,7 @@ import React from 'react';
 import { Plus, Search, X } from 'lucide-react';
 
 import { ListCard } from '../ListCard';
+import { isScopeBadgeLabel } from '../ScopeBadge';
 import { FilterPills } from './FilterPills';
 import { BaseListItem, SearchListProps } from './types';
 
@@ -37,8 +38,6 @@ export function SearchList<T extends BaseListItem>({
   footerActions = [],
 }: SearchListProps<T>) {
   const [isFocused, setIsFocused] = React.useState(false);
-  const isManagedScopeBadgeLabel = (label: string) =>
-    label.startsWith('Company ') || label.startsWith('Org ') || label.startsWith('Team ');
 
   const sectionData = React.useMemo(() => {
     if (!sections || sections.length === 0) return [];
@@ -70,7 +69,7 @@ export function SearchList<T extends BaseListItem>({
       isActive={item.isActive}
       badges={(item.tags || [])
         .map(tag => (typeof tag?.name === 'string' ? tag.name.trim() : ''))
-        .filter(isManagedScopeBadgeLabel)}
+        .filter(isScopeBadgeLabel)}
     />
   );
 

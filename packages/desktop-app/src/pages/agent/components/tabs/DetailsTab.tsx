@@ -11,9 +11,10 @@ import type {
   Provider,
 } from '@aglit-ai/types';
 import { getProviderModels, getVisionModels, providerDisplayLabel } from '@aglit-ai/types';
-import { Building, Building2, ChevronDown, ExternalLink, Plus, Users, X } from 'lucide-react';
+import { ChevronDown, ExternalLink, Plus, X } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import { ScopeBadge, makeScopeBadge } from '../../../../components/ScopeBadge';
 import { Agent } from '../../../../stores/agentStore';
 import { useProviderSettingsStore } from '../../../../stores/providerSettingsStore';
 import { useSettingsStore } from '../../../../stores/settingsStore';
@@ -138,29 +139,14 @@ function ImportedPill({
 }
 
 function ManagedScopePills({ labels }: { labels: string[] }) {
-  const iconForLabel = (label: string) => {
-    if (label.startsWith('Company ')) {
-      return <Building2 size={10} />;
-    }
-    if (label.startsWith('Org ')) {
-      return <Building size={10} />;
-    }
-    if (label.startsWith('Team ')) {
-      return <Users size={10} />;
-    }
-    return null;
-  };
-
   return (
     <div className="inline-flex flex-wrap items-center gap-1">
       {labels.map(label => (
-        <span
+        <ScopeBadge
           key={label}
+          value={label}
           className="inline-flex items-center gap-1 rounded-full border border-cyan-500/50 bg-cyan-950/30 px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wide text-cyan-200"
-        >
-          {iconForLabel(label)}
-          {label}
-        </span>
+        />
       ))}
     </div>
   );
@@ -221,15 +207,15 @@ const getManagedScopeLabels = (item: Agent): string[] => {
 
   const labels: string[] = [];
   if (companyName || companyId) {
-    labels.push(`Company ${companyName || companyId}`);
+    labels.push(makeScopeBadge('company', companyName || companyId || ''));
   }
   if (organizationName || organizationId) {
-    labels.push(`Org ${organizationName || organizationId}`);
+    labels.push(makeScopeBadge('org', organizationName || organizationId || ''));
   }
   if (teamName || teamId) {
-    labels.push(`Team ${teamName || teamId}`);
+    labels.push(makeScopeBadge('team', teamName || teamId || ''));
   }
-  return labels;
+  return labels.filter(Boolean);
 };
 
 const isStoreImportSource = (item: Agent): boolean => {

@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useMemo, useState } from 'react';
 
 import type { EvaluationRun, PromptEvaluationResult } from '@aglit-ai/types';
@@ -43,6 +45,7 @@ export function PromptSetEvaluationReportDialog({
   run,
   onViewSession,
 }: PromptSetEvaluationReportDialogProps) {
+  const { t } = useTypedTranslation();
   const [aiAnalysis, setAiAnalysis] = useState<AIErrorAnalysis | null>(null);
   const [aiAnalysisLoading, setAiAnalysisLoading] = useState(false);
   const [aiAnalysisError, setAiAnalysisError] = useState<string | null>(null);
@@ -117,17 +120,19 @@ Please analyze and respond with JSON in this exact format:
           const analysis = JSON.parse(jsonMatch[0]) as AIErrorAnalysis;
           setAiAnalysis(analysis);
         } else {
-          throw new Error('Could not parse AI analysis response');
+          throw new Error(t('agents.evaluation.parseAnalysisFailed'));
         }
       } else {
-        throw new Error(result.error || 'Failed to get AI analysis');
+        throw new Error(result.error || t('agents.evaluation.getAnalysisFailed'));
       }
     } catch (err) {
-      setAiAnalysisError(err instanceof Error ? err.message : 'Failed to analyze errors');
+      setAiAnalysisError(
+        err instanceof Error ? err.message : t('agents.evaluation.analyzeErrorsFailed')
+      );
     } finally {
       setAiAnalysisLoading(false);
     }
-  }, [run]);
+  }, [run, t]);
 
   // Calculate statistics
   const stats = useMemo(() => {

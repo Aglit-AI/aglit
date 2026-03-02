@@ -1,19 +1,21 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useState } from 'react';
 
 import {
-  AgentSecurityConfig,
-  TerminalProfile,
-  DEFAULT_DESKTOP_APP_PROFILE_IDS,
-} from '@aglit-ai/types';
-import {
   BrowserSecurityCard,
-  TerminalSecurityCard,
   DesktopAppSecurityCard,
+  TerminalSecurityCard,
 } from '@aglit-ai/shared-ui';
+import {
+  AgentSecurityConfig,
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  TerminalProfile,
+} from '@aglit-ai/types';
 import { Earth as Globe, Monitor, Terminal } from 'lucide-react';
 
-import { GradientButton } from '../../../../components/GradientButton';
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
+import { GradientButton } from '../../../../components/GradientButton';
 import { p1_profileTools } from '../../../../generated/tool-client';
 import { Agent } from '../../../../stores/agentStore';
 
@@ -60,6 +62,7 @@ export function AgentSecurity({
   disabled = false,
   securityConfigOverride,
 }: AgentSecurityProps) {
+  const { t } = useTypedTranslation();
   const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
   const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
   const [desktopAppProfiles, setDesktopAppProfiles] = useState<DesktopAppProfile[]>([]);
@@ -69,7 +72,7 @@ export function AgentSecurity({
   if (!agent) {
     return (
       <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6 text-sm text-slate-400">
-        No agent selected. Choose an agent to adjust sandbox profiles.
+        {t('agents.security.noAgentSelected')}
       </div>
     );
   }
@@ -88,7 +91,7 @@ export function AgentSecurity({
           'Loading browser profiles for agent security'
         );
         const browserData = browserResult.data as { profiles?: BrowserProfile[] } | undefined;
-        setBrowserProfiles(browserResult.success ? (browserData?.profiles || []) : []);
+        setBrowserProfiles(browserResult.success ? browserData?.profiles || [] : []);
       } catch (browserError) {
         console.warn('Browser profiles not available:', browserError);
         setBrowserProfiles([]);
@@ -101,7 +104,7 @@ export function AgentSecurity({
           'Loading terminal profiles for agent security'
         );
         const terminalData = terminalResult.data as { profiles?: TerminalProfile[] } | undefined;
-        setTerminalProfiles(terminalResult.success ? (terminalData?.profiles || []) : []);
+        setTerminalProfiles(terminalResult.success ? terminalData?.profiles || [] : []);
       } catch (terminalError: unknown) {
         console.warn('Terminal profiles not available:', terminalError);
         setTerminalProfiles([]);
@@ -114,16 +117,14 @@ export function AgentSecurity({
           'Loading desktop app profiles for agent security'
         );
         const desktopData = desktopResult.data as { profiles?: DesktopAppProfile[] } | undefined;
-        setDesktopAppProfiles(
-          desktopResult.success ? (desktopData?.profiles || []) : []
-        );
+        setDesktopAppProfiles(desktopResult.success ? desktopData?.profiles || [] : []);
       } catch (desktopProfileError) {
         console.warn('Desktop app profiles not available:', desktopProfileError);
         setDesktopAppProfiles([]);
       }
     } catch (err) {
       console.error('Failed to load profiles:', err);
-      setError('Failed to load profile data');
+      setError(t('agents.security.loadProfileDataFailed'));
     } finally {
       setLoading(false);
     }
@@ -193,7 +194,7 @@ export function AgentSecurity({
   if (loading) {
     return (
       <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6 text-sm text-slate-400">
-        Loading security profiles...
+        {t('agents.security.loadingProfiles')}
       </div>
     );
   }
@@ -201,11 +202,13 @@ export function AgentSecurity({
   if (error) {
     return (
       <div className="col-span-full rounded-2xl border border-slate-800/60 bg-slate-950/40 p-6">
-        <div className="text-sm font-medium text-red-400 mb-2">Error loading profiles</div>
+        <div className="text-sm font-medium text-red-400 mb-2">
+          {t('agents.security.errorLoadingProfiles')}
+        </div>
         <div className="text-xs text-slate-400">{error}</div>
         <div className="mt-4">
           <GradientButton onClick={loadProfiles} variant="primary-light" size="sm">
-            Retry
+            {t('common.action.retry')}
           </GradientButton>
         </div>
       </div>
@@ -215,8 +218,8 @@ export function AgentSecurity({
   return (
     <>
       <DetailSectionCard
-        title="Browser Profile"
-        description="Select which browser profile to use for web automation tasks."
+        title={t('agents.security.browserProfileTitle')}
+        description={t('agents.security.browserProfileDescription')}
         titleIcon={<Globe className="w-4 h-4 text-blue-500" />}
       >
         <div className="space-y-3">
@@ -234,9 +237,7 @@ export function AgentSecurity({
             ))}
           </select>
           {browserProfiles.length === 0 && (
-            <p className="text-xs text-slate-500">
-              No browser profiles available. Create one in the Browser page.
-            </p>
+            <p className="text-xs text-slate-500">{t('agents.security.noBrowserProfiles')}</p>
           )}
           {selectedBrowserProfile && (
             <BrowserSecurityCard
@@ -251,8 +252,8 @@ export function AgentSecurity({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Terminal Profile"
-        description="Select which terminal profile to use for command execution."
+        title={t('agents.security.terminalProfileTitle')}
+        description={t('agents.security.terminalProfileDescription')}
         titleIcon={<Terminal className="w-4 h-4 text-green-500" />}
       >
         <div className="space-y-3">
@@ -270,9 +271,7 @@ export function AgentSecurity({
             ))}
           </select>
           {terminalProfiles.length === 0 && (
-            <p className="text-xs text-slate-500">
-              No terminal profiles available. Create one in the Terminal page.
-            </p>
+            <p className="text-xs text-slate-500">{t('agents.security.noTerminalProfiles')}</p>
           )}
           {selectedTerminalProfile && (
             <TerminalSecurityCard
@@ -293,13 +292,14 @@ export function AgentSecurity({
       </DetailSectionCard>
 
       <DetailSectionCard
-        title="Desktop & Apps"
-        description="Choose which desktop/app profile this agent uses. Profiles control the bundle IDs the computer agent can automate."
+        title={t('agents.security.desktopAppsTitle')}
+        description={t('agents.security.desktopAppsDescription')}
         titleIcon={<Monitor className="w-4 h-4 text-indigo-400" />}
       >
         <div className="text-xs text-slate-400 mb-3">
-          Include <code className="text-slate-200">desktop</code> in a profile to allow clicks on
-          the raw desktop surface (outside of app windows).
+          {t('agents.security.desktopRawSurfaceHintPrefix')}{' '}
+          <code className="text-slate-200">desktop</code>{' '}
+          {t('agents.security.desktopRawSurfaceHintSuffix')}
         </div>
 
         <div className="space-y-3">
@@ -317,10 +317,7 @@ export function AgentSecurity({
             ))}
           </select>
           {desktopAppProfiles.length === 0 && (
-            <p className="text-xs text-slate-500">
-              No desktop/app profiles available yet. Agents will fall back to the default
-              &ldquo;All Apps & Desktop Access&rdquo; profile.
-            </p>
+            <p className="text-xs text-slate-500">{t('agents.security.noDesktopProfiles')}</p>
           )}
           {selectedDesktopAppProfile && (
             <DesktopAppSecurityCard

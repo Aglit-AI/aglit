@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 
 import { Dialog } from '../../components/Dialog';
+import { makeScopeBadge } from '../../components/ScopeBadge';
 import {
   BaseListItem,
   DetailView,
@@ -61,6 +62,9 @@ const stripImportedPrefix = (value: string | undefined): string => {
   return normalized.replace(/^\[imported\]\s*/i, '').trim();
 };
 
+const hasImportedPrefix = (value: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((value || '').trim());
+
 const resolveManagedProfileBadges = (profile: DesktopAppProfile): string[] => {
   const metadata =
     profile.settings?.metadata && typeof profile.settings.metadata === 'object'
@@ -101,11 +105,17 @@ const resolveManagedProfileBadges = (profile: DesktopAppProfile): string[] => {
   const team = read('teamName') || read('teamId');
 
   const badges: string[] = [];
-  if (company) badges.push(`Company ${company}`);
-  if (org) badges.push(`Org ${org}`);
-  if (team) badges.push(`Team ${team}`);
-  return badges;
+  if (company) badges.push(makeScopeBadge('company', company));
+  if (org) badges.push(makeScopeBadge('org', org));
+  if (team) badges.push(makeScopeBadge('team', team));
+  return badges.filter(Boolean);
 };
+
+const isManagedAppProfile = (profile: DesktopAppProfile | null | undefined): boolean =>
+  Boolean(
+    profile?.settings?.metadata?.managed ||
+    (profile ? resolveManagedProfileBadges(profile).length > 0 : false)
+  );
 
 export function AppsPage() {
   const { t } = useTypedTranslation();
@@ -175,8 +185,20 @@ export function AppsPage() {
         };
       });
 
+      const managedNames = new Set(
+        profileItems
+          .filter(profile => resolveManagedProfileBadges(profile).length > 0)
+          .map(profile => stripImportedPrefix(profile.name).toLowerCase())
+      );
+      const dedupedProfileItems = profileItems.filter(profile => {
+        const normalizedName = stripImportedPrefix(profile.name).toLowerCase();
+        const isManagedProfile = resolveManagedProfileBadges(profile).length > 0;
+        const isLegacy = hasImportedPrefix(profile.name) && !isManagedProfile;
+        return !(isLegacy && managedNames.has(normalizedName));
+      });
+
       // Sort: managed profiles first, then by name
-      profileItems.sort((a, b) => {
+      dedupedProfileItems.sort((a, b) => {
         const aManaged = a.settings?.metadata?.managed === true;
         const bManaged = b.settings?.metadata?.managed === true;
         if (aManaged && !bManaged) return -1;
@@ -184,11 +206,11 @@ export function AppsPage() {
         return a.name.localeCompare(b.name);
       });
 
-      setProfiles(profileItems);
+      setProfiles(dedupedProfileItems);
 
       // Preserve selection if profile still exists
       setSelectedProfileId(prev => {
-        if (prev && profileItems.some(p => p.id === prev)) {
+        if (prev && dedupedProfileItems.some(p => p.id === prev)) {
           return prev;
         }
         return null;
@@ -225,7 +247,7 @@ export function AppsPage() {
   }, [loadProfiles]);
 
   const selectedProfile = profiles.find(p => p.id === selectedProfileId) || null;
-  const isManaged = selectedProfile?.settings?.metadata?.managed === true;
+  const isManaged = isManagedAppProfile(selectedProfile);
 
   // Filter profiles by search query
   const filteredProfiles = useMemo(() => {
@@ -250,7 +272,7 @@ export function AppsPage() {
     const custom: DesktopAppProfile[] = [];
 
     for (const profile of filteredProfiles) {
-      if (profile.settings?.metadata?.managed) {
+      if (isManagedAppProfile(profile)) {
         managed.push(profile);
       } else {
         custom.push(profile);

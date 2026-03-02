@@ -26,6 +26,7 @@ import { typedApi } from '../../api/desktop-api';
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
+import { isScopeBadgeLabel, makeScopeBadge } from '../../components/ScopeBadge';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { DocsExamples } from '../../components/docs/DocsExamples';
@@ -301,13 +302,7 @@ const deriveContainerCategories = (profile: ContainerProfile): string[] => {
   const tagCategories = Array.isArray(profile.tags)
     ? profile.tags
         .map(tag => tag.name)
-        .filter(
-          (label): label is string =>
-            Boolean(label) &&
-            !label.startsWith('Company ') &&
-            !label.startsWith('Org ') &&
-            !label.startsWith('Team ')
-        )
+        .filter((label): label is string => Boolean(label) && !isScopeBadgeLabel(label))
     : [];
 
   return tagCategories;
@@ -334,6 +329,9 @@ const stripImportedPrefix = (value: string | undefined): string => {
   }
   return normalized.replace(/^\[imported\]\s*/i, '').trim();
 };
+
+const hasImportedPrefix = (value: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((value || '').trim());
 
 const resolveManagedContainerBadges = (profile: ContainerProfile): string[] => {
   const metadata =
@@ -375,11 +373,18 @@ const resolveManagedContainerBadges = (profile: ContainerProfile): string[] => {
   const team = read('teamName') || read('teamId');
 
   const badges: string[] = [];
-  if (company) badges.push(`Company ${company}`);
-  if (org) badges.push(`Org ${org}`);
-  if (team) badges.push(`Team ${team}`);
-  return badges;
+  if (company) badges.push(makeScopeBadge('company', company));
+  if (org) badges.push(makeScopeBadge('org', org));
+  if (team) badges.push(makeScopeBadge('team', team));
+  return badges.filter(Boolean);
 };
+
+const isManagedContainerProfile = (profile: ContainerProfile | null | undefined): boolean =>
+  Boolean(
+    profile?.isDefault ||
+    profile?.settings?.metadata?.managed ||
+    (profile ? resolveManagedContainerBadges(profile).length > 0 : false)
+  );
 
 const normalizeContainerProfile = (profile: ContainerProfile): ContainerProfile => {
   const categories = deriveContainerCategories(profile);
@@ -477,20 +482,23 @@ export function ContainersPage() {
   const [terminalDialogKey, setTerminalDialogKey] = useState(0);
   const [terminalStatus, setTerminalStatus] = useState<TerminalStreamStatus | null>(null);
   const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(null);
-  const markProfileLaunching = useCallback((profileId: string | null, launching: boolean) => {
-    if (!profileId) {
-      return;
-    }
-    setLaunchingProfiles(prev => {
-      const next = new Set(prev);
-      if (launching) {
-        next.add(profileId);
-      } else {
-        next.delete(profileId);
+  const markProfileLaunching = useCallback(
+    (profileId: string | null, launching: boolean) => {
+      if (!profileId) {
+        return;
       }
-      return next;
-    });
-  }, []);
+      setLaunchingProfiles(prev => {
+        const next = new Set(prev);
+        if (launching) {
+          next.add(profileId);
+        } else {
+          next.delete(profileId);
+        }
+        return next;
+      });
+    },
+    [t]
+  );
   const serverPortHint = useMemo(() => {
     if (typeof window !== 'undefined' && typeof (window as any) === 'object') {
       const fromWindow = (window as any).AGLIT_SERVER_PORT;
@@ -971,11 +979,22 @@ export function ContainersPage() {
       }
       const resultData = result.data as { profiles?: any[] };
       const profileList = (resultData.profiles ?? []).map(normalizeContainerProfile);
-      setProfiles(profileList);
+      const managedNames = new Set(
+        profileList
+          .filter(profile => resolveManagedContainerBadges(profile).length > 0)
+          .map(profile => stripImportedPrefix(profile.name).toLowerCase())
+      );
+      const dedupedProfiles = profileList.filter(profile => {
+        const normalizedName = stripImportedPrefix(profile.name).toLowerCase();
+        const isManaged = resolveManagedContainerBadges(profile).length > 0;
+        const isLegacy = hasImportedPrefix(profile.name) && !isManaged;
+        return !(isLegacy && managedNames.has(normalizedName));
+      });
+      setProfiles(dedupedProfiles);
 
       // Only clear selection if currently selected profile no longer exists
       setSelectedProfileId(prev => {
-        if (prev && profileList.some((profile: ContainerProfile) => profile.id === prev)) {
+        if (prev && dedupedProfiles.some((profile: ContainerProfile) => profile.id === prev)) {
           return prev;
         }
         return null;
@@ -1360,7 +1379,7 @@ export function ContainersPage() {
     if (descriptor) {
       return descriptor;
     }
-    throw new Error('Terminal session not ready.');
+    throw new Error(t('profiles.status.failedToLaunchProfile'));
   }, []);
 
   const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
@@ -1379,7 +1398,7 @@ export function ContainersPage() {
 
   const handleDeleteProfile = async (profileId: string) => {
     const profile = profiles.find(p => p.id === profileId);
-    if (profile?.isDefault || profile?.settings?.metadata?.managed) {
+    if (isManagedContainerProfile(profile)) {
       toast.error(t('profiles.status.cannotDeleteManaged'));
       return;
     }
@@ -1555,9 +1574,7 @@ export function ContainersPage() {
     }
   }, [executionMode, requiresContainer]);
 
-  const isSelectedProfileManaged = Boolean(
-    selectedProfile?.isDefault || selectedProfile?.settings?.metadata?.managed
-  );
+  const isSelectedProfileManaged = isManagedContainerProfile(selectedProfile);
 
   const containerSessionContext = useMemo(() => {
     if (!selectedProfile) {
@@ -1746,7 +1763,7 @@ export function ContainersPage() {
         return;
       }
 
-      if (selectedProfile.isDefault || selectedProfile.settings?.metadata?.managed) {
+      if (isManagedContainerProfile(selectedProfile)) {
         toast.info(t('profiles.status.cannotEnhanceManaged'));
         return;
       }

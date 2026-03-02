@@ -20,6 +20,7 @@ import {
 import { Dialog } from '../../components/Dialog';
 import { DocsButton } from '../../components/DocsButton';
 import { GradientButton } from '../../components/GradientButton';
+import { isScopeBadgeLabel, makeScopeBadge } from '../../components/ScopeBadge';
 import { Step, Stepper } from '../../components/Stepper';
 import { ChatDialog } from '../../components/chat/dialog/ChatDialog';
 import { DocsExamples } from '../../components/docs/DocsExamples';
@@ -103,7 +104,7 @@ const deriveCategories = (profile: BrowserProfile): string[] => {
   const tagCategories = Array.isArray(profile.tags)
     ? profile.tags
         .map(tag => tag.name)
-        .filter((label): label is string => Boolean(label) && !isManagedScopeLabel(label))
+        .filter((label): label is string => Boolean(label) && !isScopeBadgeLabel(label))
     : [];
 
   return tagCategories;
@@ -123,8 +124,8 @@ const createTagFromLabel = (label: string, index: number) => {
   };
 };
 
-const isManagedScopeLabel = (label: string): boolean =>
-  label.startsWith('Company ') || label.startsWith('Org ') || label.startsWith('Team ');
+const hasImportedPrefix = (value: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((value || '').trim());
 
 const stripImportedPrefix = (value: string | undefined): string => {
   const normalized = (value || '').trim();
@@ -174,10 +175,10 @@ const resolveManagedProfileBadges = (profile: BrowserProfile): string[] => {
   const team = read('teamName') || read('teamId');
 
   const badges: string[] = [];
-  if (company) badges.push(`Company ${company}`);
-  if (org) badges.push(`Org ${org}`);
-  if (team) badges.push(`Team ${team}`);
-  return badges;
+  if (company) badges.push(makeScopeBadge('company', company));
+  if (org) badges.push(makeScopeBadge('org', org));
+  if (team) badges.push(makeScopeBadge('team', team));
+  return badges.filter(Boolean);
 };
 
 const normalizeProfile = (profile: BrowserProfile): BrowserProfile => {
@@ -755,16 +756,26 @@ export function BrowserPage() {
         return;
       }
 
-      const profileList = ((result.data as any).profiles || []).map((profile: BrowserProfile) =>
-        normalizeProfile(profile)
+      const data = result.data as { profiles?: BrowserProfile[] };
+      const profileList = (data.profiles ?? []).map(normalizeProfile);
+      const managedNames = new Set(
+        profileList
+          .filter(profile => resolveManagedProfileBadges(profile).length > 0)
+          .map(profile => stripImportedPrefix(profile.name).toLowerCase())
       );
+      const dedupedProfiles = profileList.filter(profile => {
+        const normalizedName = stripImportedPrefix(profile.name).toLowerCase();
+        const isManaged = resolveManagedProfileBadges(profile).length > 0;
+        const isLegacy = hasImportedPrefix(profile.name) && !isManaged;
+        return !(isLegacy && managedNames.has(normalizedName));
+      });
       // Sort profiles by name alphabetically
-      profileList.sort((a: BrowserProfile, b: BrowserProfile) => a.name.localeCompare(b.name));
-      setProfiles(profileList);
+      dedupedProfiles.sort((a: BrowserProfile, b: BrowserProfile) => a.name.localeCompare(b.name));
+      setProfiles(dedupedProfiles);
 
       // Only clear selection if currently selected profile no longer exists
       setSelectedProfileId(prev => {
-        if (prev && profileList.some((profile: BrowserProfile) => profile.id === prev)) {
+        if (prev && dedupedProfiles.some((profile: BrowserProfile) => profile.id === prev)) {
           return prev;
         }
         return null;
@@ -909,6 +920,9 @@ export function BrowserPage() {
   // Get selected profile
   const selectedProfile = profiles.find(profile => profile.id === selectedProfileId) || null;
   const isSelectedProfileDefault = selectedProfile ? isDefaultProfile(selectedProfile) : false;
+  const isSelectedProfileManaged = selectedProfile
+    ? resolveManagedProfileBadges(selectedProfile).length > 0
+    : false;
 
   const browserSessionContext = useMemo(() => {
     if (!selectedProfile) {
@@ -1068,7 +1082,7 @@ export function BrowserPage() {
           onSavingChange: handleProfileInfoSavingChange,
           resetSignal,
           saveSignal: profileSaveSignal,
-          disabled: isSelectedProfileDefault,
+          disabled: isSelectedProfileDefault || isSelectedProfileManaged,
         },
       },
       {
@@ -1082,7 +1096,7 @@ export function BrowserPage() {
           onSavingChange: handleSecuritySavingChange,
           resetSignal,
           saveSignal: securitySaveSignal,
-          disabled: isSelectedProfileDefault,
+          disabled: isSelectedProfileDefault || isSelectedProfileManaged,
         },
       },
       {
@@ -1106,6 +1120,7 @@ export function BrowserPage() {
       profileSaveSignal,
       securitySaveSignal,
       isSelectedProfileDefault,
+      isSelectedProfileManaged,
       t,
     ]
   );
@@ -1163,6 +1178,10 @@ export function BrowserPage() {
 
     if (selectedProfile.isDefault) {
       toast.error(t('profiles.status.cannotDeleteDefaultProfile'));
+      return;
+    }
+    if (isSelectedProfileManaged) {
+      toast.error(t('profiles.status.cannotDeleteManaged'));
       return;
     }
 
@@ -1225,12 +1244,24 @@ export function BrowserPage() {
   }, []);
 
   const handleFooterSave = useCallback(() => {
-    if (!hasUnsavedChanges || isSelectedProfileDefault || profileInfoSaving || securitySaving) {
+    if (
+      !hasUnsavedChanges ||
+      isSelectedProfileDefault ||
+      isSelectedProfileManaged ||
+      profileInfoSaving ||
+      securitySaving
+    ) {
       return;
     }
     setProfileSaveSignal(prev => prev + 1);
     setSecuritySaveSignal(prev => prev + 1);
-  }, [hasUnsavedChanges, isSelectedProfileDefault, profileInfoSaving, securitySaving]);
+  }, [
+    hasUnsavedChanges,
+    isSelectedProfileDefault,
+    isSelectedProfileManaged,
+    profileInfoSaving,
+    securitySaving,
+  ]);
 
   const generateProfileCloneName = useCallback(
     (baseName: string) => {
@@ -1457,7 +1488,11 @@ export function BrowserPage() {
           icon: <RotateCcw size={16} />,
           onClick: handleFooterReset,
           disabled:
-            !hasUnsavedChanges || profileInfoSaving || securitySaving || isSelectedProfileDefault,
+            !hasUnsavedChanges ||
+            profileInfoSaving ||
+            securitySaving ||
+            isSelectedProfileDefault ||
+            isSelectedProfileManaged,
         },
         {
           id: 'delete',
@@ -1467,10 +1502,16 @@ export function BrowserPage() {
           onClick: () => {
             void handleDeleteProfile();
           },
-          disabled: isSelectedProfileDefault || profileInfoSaving || securitySaving,
+          disabled:
+            isSelectedProfileDefault ||
+            isSelectedProfileManaged ||
+            profileInfoSaving ||
+            securitySaving,
           tooltip: isSelectedProfileDefault
             ? t('profiles.status.cannotDeleteDefaultProfile')
-            : undefined,
+            : isSelectedProfileManaged
+              ? t('profiles.status.cannotDeleteManaged')
+              : undefined,
         },
       ]
     : [];
@@ -1482,7 +1523,7 @@ export function BrowserPage() {
           label: t('common.action.save'),
           variant: 'primary',
           onClick: handleFooterSave,
-          disabled: !hasUnsavedChanges || isSelectedProfileDefault,
+          disabled: !hasUnsavedChanges || isSelectedProfileDefault || isSelectedProfileManaged,
           loading: profileInfoSaving || securitySaving,
         },
       ]

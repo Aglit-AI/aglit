@@ -40,6 +40,8 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { ScopeBadge, makeScopeBadge } from '../components/ScopeBadge';
+
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
@@ -115,18 +117,27 @@ const resolveManagedSource = (agent: Agent): ManagedSource | null => {
   };
 };
 
-const formatManagedBy = (source: ManagedSource): string => {
+const hasImportedPrefix = (name: string | undefined): boolean =>
+  /^\[imported\]\s*/i.test((name || '').trim());
+
+const stripImportedPrefix = (name: string | undefined): string =>
+  (name || '')
+    .trim()
+    .replace(/^\[imported\]\s*/i, '')
+    .trim();
+
+const getManagedScopeBadges = (source: ManagedSource): string[] => {
   const parts: string[] = [];
   if (source.companyName || source.companyId) {
-    parts.push(`Company ${source.companyName || source.companyId}`);
+    parts.push(makeScopeBadge('company', source.companyName || source.companyId || ''));
   }
   if (source.organizationName || source.organizationId) {
-    parts.push(`Org ${source.organizationName || source.organizationId}`);
+    parts.push(makeScopeBadge('org', source.organizationName || source.organizationId || ''));
   }
   if (source.teamName || source.teamId) {
-    parts.push(`Team ${source.teamName || source.teamId}`);
+    parts.push(makeScopeBadge('team', source.teamName || source.teamId || ''));
   }
-  return parts.length > 0 ? `Managed by ${parts.join(', ')}` : 'Managed';
+  return parts.filter(Boolean);
 };
 
 const getManagedTaskReferenceId = (task: unknown): string | null => {
@@ -173,7 +184,7 @@ const AgentCard = memo(function AgentCard({
 }) {
   const { t } = useTypedTranslation();
   const managedSource = useMemo(() => resolveManagedSource(agent), [agent]);
-  const managedLabel = managedSource ? formatManagedBy(managedSource) : null;
+  const managedBadges = managedSource ? getManagedScopeBadges(managedSource) : [];
   const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
   const displayDescription = trimmedDescription
     ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
@@ -200,13 +211,19 @@ const AgentCard = memo(function AgentCard({
           {agent.name}
         </button>
         <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
-        {managedLabel ? (
+        {managedBadges.length > 0 ? (
           <button
             type="button"
             onClick={() => onOpenManagedAglit(agent)}
-            className="inline-flex rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+            className="inline-flex flex-wrap items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 hover:bg-cyan-500/20"
           >
-            {managedLabel}
+            {managedBadges.map(badge => (
+              <ScopeBadge
+                key={`${agent.id}-${badge}`}
+                value={badge}
+                className="inline-flex items-center gap-1 rounded-full border border-cyan-500/50 bg-cyan-950/30 px-2 py-0.5 text-[10px] font-medium text-cyan-200"
+              />
+            ))}
           </button>
         ) : null}
       </div>
@@ -254,12 +271,33 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { data: tasks = [] } = useTasks();
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const scopedAgents = useMemo(() => {
-    if (!activeAglitAccess?.referenceId) {
-      return agents;
-    }
-    return agents.filter(
-      agent => resolveManagedSource(agent)?.referenceId === activeAglitAccess.referenceId
+    const baseAgents = (() => {
+      if (!activeAglitAccess?.referenceId) {
+        return agents;
+      }
+      return agents.filter(
+        agent => resolveManagedSource(agent)?.referenceId === activeAglitAccess.referenceId
+      );
+    })();
+    const managedNames = new Set(
+      baseAgents
+        .filter(agent => Boolean(resolveManagedSource(agent)))
+        .map(agent => stripImportedPrefix(agent.name).toLowerCase())
     );
+
+    return baseAgents.filter(agent => {
+      const importSourceUrl =
+        typeof (agent as any)?.importSource?.sourceUrl === 'string'
+          ? (agent as any).importSource.sourceUrl.trim()
+          : '';
+      const isLegacyPackageImported =
+        hasImportedPrefix(agent.name) && /^package:@aglit-ai\/[a-z0-9-_.]+$/i.test(importSourceUrl);
+      if (!isLegacyPackageImported) {
+        return true;
+      }
+      const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
+      return !managedNames.has(normalizedName);
+    });
   }, [activeAglitAccess?.referenceId, agents]);
   const scopedTasks = useMemo(() => {
     if (!activeAglitAccess?.referenceId) {

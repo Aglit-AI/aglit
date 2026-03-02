@@ -1,15 +1,18 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AgentPreviewTabs } from '@aglit-ai/shared-ui';
 import type {
-    AgentAsset,
-    AgentSecurityConfig,
-    ProviderModelSettings,
-    PublishableProfileSummary,
+  AgentAsset,
+  AgentSecurityConfig,
+  ProviderModelSettings,
+  PublishableProfileSummary,
 } from '@aglit-ai/types';
 import { DEFAULT_DESKTOP_APP_PROFILE_IDS } from '@aglit-ai/types';
 import { Dialog, Transition } from '@headlessui/react';
 import { AlertTriangle, ArrowLeft, Bot, Clock, Download, Loader2, X } from 'lucide-react';
+
 import type { AgentToolContext } from '../../../../stores/agentStore';
 import type { ApiAgent } from '../../../../types/api';
 
@@ -105,13 +108,13 @@ function toProfileSummary(
     allowedOrigins: type === 'browser' ? securitySettings?.allowedOrigins : undefined,
     // Terminal-specific
     allowedCommands: type === 'terminal' ? securitySettings?.allowedCommands : undefined,
-    allowedReadDirectories: type === 'terminal' ? securitySettings?.allowedReadDirectories : undefined,
-    allowedWriteDirectories: type === 'terminal' ? securitySettings?.allowedWriteDirectories : undefined,
+    allowedReadDirectories:
+      type === 'terminal' ? securitySettings?.allowedReadDirectories : undefined,
+    allowedWriteDirectories:
+      type === 'terminal' ? securitySettings?.allowedWriteDirectories : undefined,
     // Desktop-specific (uses allowedAppIds directly or from settings)
     allowedAppIds:
-      type === 'desktop'
-        ? profile.allowedAppIds || securitySettings?.allowedAppIds
-        : undefined,
+      type === 'desktop' ? profile.allowedAppIds || securitySettings?.allowedAppIds : undefined,
   };
 }
 
@@ -193,9 +196,8 @@ function AgentImportPreview({
   // Normalize example phrases to array of { phrase: string }
   const examplePhrases = (agent.examplePhrases ?? [])
     .map(phrase => (typeof phrase === 'string' ? { phrase } : phrase))
-    .filter(
-      (phrase): phrase is { phrase: string; tags?: string[] } =>
-        Boolean(phrase && typeof phrase.phrase === 'string' && phrase.phrase.trim().length > 0)
+    .filter((phrase): phrase is { phrase: string; tags?: string[] } =>
+      Boolean(phrase && typeof phrase.phrase === 'string' && phrase.phrase.trim().length > 0)
     );
 
   // Extract auto-execute tool IDs from the agent's tool context
@@ -244,8 +246,8 @@ function AgentImportPreview({
         <div className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-500/60 dark:bg-amber-900/30">
           <Clock className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600 dark:text-amber-400" />
           <div className="text-xs text-amber-700 dark:text-amber-200">
-            <span className="font-medium">{security.isReadOnlyCount} tool(s)</span> are
-            configured to auto-execute without approval.
+            <span className="font-medium">{security.isReadOnlyCount} tool(s)</span> are configured
+            to auto-execute without approval.
           </div>
         </div>
       )}
@@ -268,6 +270,7 @@ export function AgentImportDialog({
   onImportSuccess,
   initialUrl,
 }: AgentImportDialogProps) {
+  const { t } = useTypedTranslation();
   const [step, setStep] = useState<ImportStep>('input');
   const [importUrl, setImportUrl] = useState('');
   const [previewAgents, setPreviewAgents] = useState<ApiAgent[]>([]);
@@ -323,7 +326,7 @@ export function AgentImportDialog({
     async (urlToFetch?: string) => {
       const url = urlToFetch || importUrl;
       if (!url.trim()) {
-        setError('Please enter an import URL');
+        setError(t('agents.import.enterUrl'));
         return;
       }
 
@@ -336,7 +339,7 @@ export function AgentImportDialog({
       try {
         const { agents, profiles } = await onFetchPreview(normalizedUrl);
         if (!agents || agents.length === 0) {
-          throw new Error('No agents found in the import package');
+          throw new Error(t('agents.import.noAgentsFound'));
         }
         setPreviewAgents(agents);
         setPreviewProfiles(profiles);
@@ -344,13 +347,13 @@ export function AgentImportDialog({
         // Update the URL to the normalized version
         setImportUrl(normalizedUrl);
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to fetch agent preview');
+        setError(err instanceof Error ? err.message : t('agents.import.previewFailed'));
         // Stay on input step if auto-fetch fails
       } finally {
         setLoading(false);
       }
     },
-    [importUrl, onFetchPreview]
+    [importUrl, onFetchPreview, t]
   );
 
   // Auto-fetch preview when a valid import URL is pasted
@@ -369,7 +372,7 @@ export function AgentImportDialog({
 
   const handleConfirmImport = useCallback(async () => {
     if (!riskAcknowledged) {
-      setError('Please acknowledge the security warning before importing');
+      setError(t('agents.import.acknowledgeSecurityWarning'));
       return;
     }
 
@@ -384,10 +387,10 @@ export function AgentImportDialog({
       setStep('success');
       onImportSuccess?.(agents);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import agent');
+      setError(err instanceof Error ? err.message : t('agents.import.failed'));
       setStep('error');
     }
-  }, [importUrl, onImport, onImportSuccess, riskAcknowledged]);
+  }, [importUrl, onImport, onImportSuccess, riskAcknowledged, t]);
 
   const handleRetry = useCallback(() => {
     setError(null);
@@ -439,7 +442,11 @@ export function AgentImportDialog({
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
                         <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-sky-400 to-blue-600">
                           {previewAgents[0]?.picture ? (
-                            <img src={previewAgents[0].picture} alt="" className="h-full w-full rounded-lg object-cover" />
+                            <img
+                              src={previewAgents[0].picture}
+                              alt=""
+                              className="h-full w-full rounded-lg object-cover"
+                            />
                           ) : (
                             <Bot className="h-4 w-4 text-white" />
                           )}
@@ -643,10 +650,10 @@ export function AgentImportDialog({
                           className="mt-0.5 h-3.5 w-3.5 rounded border-amber-300 text-amber-600 focus:ring-amber-500 dark:border-amber-700"
                         />
                         <span className="text-xs text-amber-800 dark:text-amber-200">
-                          I understand that importing this agent will grant it access to my computer's
-                          resources based on its security configuration. I have reviewed the agent's
-                          tools and settings, and I agree that anonymized daily evaluation metrics may
-                          be sent to improve agents.
+                          I understand that importing this agent will grant it access to my
+                          computer's resources based on its security configuration. I have reviewed
+                          the agent's tools and settings, and I agree that anonymized daily
+                          evaluation metrics may be sent to improve agents.
                         </span>
                       </label>
 
