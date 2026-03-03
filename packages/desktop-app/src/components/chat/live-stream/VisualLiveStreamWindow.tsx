@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -361,6 +363,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     annotations,
     status,
   } = event;
+  const { t } = useTypedTranslation();
 
   const isExtensionBrowserStream = useMemo(
     () => typeof streamId === 'string' && streamId.startsWith('browser-tab:'),
@@ -1982,9 +1985,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return keyPanelRows.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
   }, [keyPanelRows, pendingModifier]);
   const sendPreviewLabel = useMemo(() => {
-    if (!pendingModifierLabel) return 'Send';
-    return `Send ${pendingModifierLabel}+${typeInput || '...'}`;
-  }, [pendingModifierLabel, typeInput]);
+    if (!pendingModifierLabel) return t('common.action.send');
+    return t('liveStream.visualWindow.sendWithModifier', {
+      modifier: pendingModifierLabel,
+      text: typeInput || '...',
+    });
+  }, [pendingModifierLabel, t, typeInput]);
   const appWindowTargets = useMemo<RemoteAppWindowTarget[]>(() => {
     return remoteApps.flatMap(app =>
       app.windows.map(window => ({
@@ -2012,7 +2018,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
               });
             }}
             className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-            title="Switch app stream"
+            title={t('liveStream.visualWindow.switchAppStreamTitle')}
           >
             <AppWindow className="h-4 w-4" />
           </button>
@@ -2023,16 +2029,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 disabled={switchingStream}
                 className="mb-2 flex w-full items-center justify-between rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-60"
               >
-                <span>Desktop</span>
+                <span>{t('liveStream.visualWindow.desktop')}</span>
                 {switchingStream ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
               </button>
               {appsLoading ? (
-                <div className="py-3 text-center text-xs text-slate-300">Loading apps...</div>
+                <div className="py-3 text-center text-xs text-slate-300">
+                  {t('liveStream.visualWindow.loadingApps')}
+                </div>
               ) : null}
               {appsError ? <div className="py-2 text-xs text-amber-200">{appsError}</div> : null}
               {!appsLoading && remoteApps.length === 0 && !appsError ? (
                 <div className="py-3 text-center text-xs text-slate-400">
-                  No app windows available.
+                  {t('liveStream.visualWindow.noAppWindowsAvailable')}
                 </div>
               ) : null}
               <div className="flex flex-col gap-1">
@@ -2049,7 +2057,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                       {target.windowTitle ? ` - ${target.windowTitle}` : ''}
                     </span>
                     {target.isFrontmost ? (
-                      <span className="text-[10px] text-emerald-300">active</span>
+                      <span className="text-[10px] text-emerald-300">
+                        {t('liveStream.visualWindow.active')}
+                      </span>
                     ) : null}
                   </button>
                 ))}
@@ -2063,7 +2073,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             setShowTypePanel(value => !value);
           }}
           className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-          title="Type and keys"
+          title={t('liveStream.visualWindow.typeAndKeysTitle')}
         >
           <Keyboard className="h-4 w-4" />
         </button>
@@ -2101,7 +2111,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     handleTypeSubmit();
                   }
                 }}
-                placeholder={pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type text...'}
+                placeholder={
+                  pendingModifierLabel
+                    ? t('liveStream.visualWindow.typeWithModifierPlaceholder', {
+                        modifier: pendingModifierLabel,
+                      })
+                    : t('liveStream.visualWindow.typeTextPlaceholder')
+                }
                 className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
               />
               <button
@@ -2190,7 +2206,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }
       overlays.push({
         id: region.id ?? `image-annotation-${index}`,
-        label: region.label ?? 'Annotation',
+        label: region.label ?? t('liveStream.visualWindow.annotation'),
         color: region.color ?? '#f5b342',
         left: offsetX + normalizedRect.left * imageWidth,
         top: offsetY + normalizedRect.top * imageHeight,
@@ -2199,7 +2215,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       });
       return overlays;
     }, []);
-  }, [annotationLayout, currentAction, frameImageNaturalSize]);
+  }, [annotationLayout, currentAction, frameImageNaturalSize, t]);
 
   // Compute click indicator position for main image
   const clickIndicator = useMemo(() => {
@@ -2290,7 +2306,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         role={isInteractive ? 'application' : undefined}
         aria-label={
           isInteractive
-            ? `Interactive ${streamType} stream - click, scroll, or type to interact`
+            ? t('liveStream.visualWindow.interactiveAriaLabel', { streamType })
             : undefined
         }
       >
@@ -2449,13 +2465,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ) : hasAnnotations && !isPreview ? (
           // Show annotations even when no frames are available (full variant only)
           <div className="flex h-full w-full flex-col items-center justify-center p-4">
-            <div className="mb-4 text-slate-500 text-sm">Waiting for visual content...</div>
+            <div className="mb-4 text-slate-500 text-sm">
+              {t('liveStream.visualWindow.waitingForVisualContent')}
+            </div>
             {latestAnnotation && (
               <div className="rounded-lg bg-slate-900/80 border border-slate-700/60 p-4 max-w-md">
                 <div className="text-xs text-slate-400 uppercase tracking-wide mb-1">
                   {(latestAnnotation as any).displayName ||
                     latestAnnotation.action ||
-                    'Tool Action'}
+                    t('liveStream.visualWindow.toolAction')}
                 </div>
                 <div className="text-slate-200 text-sm">
                   {latestAnnotation.toolReason || latestAnnotation.action}
@@ -2469,13 +2487,13 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             <div className="flex items-center gap-2 text-slate-400">
               <Loader2 className="h-8 w-8 animate-spin" />
               {webRtcBootstrapping ? (
-                <span className="text-xs">Connecting live stream…</span>
+                <span className="text-xs">{t('liveStream.visualWindow.connectingLiveStream')}</span>
               ) : null}
             </div>
           </div>
         ) : (
           <div className="flex h-full items-center justify-center px-4 text-center text-sm text-slate-400">
-            No preview available
+            {t('liveStream.visualWindow.noPreviewAvailable')}
           </div>
         )}
       </div>
@@ -2523,7 +2541,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                     <SecureImage
                       src={thumbSrc ?? ''}
                       assetId={frame.path}
-                      alt={`Frame ${idx + 1}`}
+                      alt={t('liveStream.visualWindow.frameAlt', { index: idx + 1 })}
                       className="h-[35px] w-[56px] object-contain rounded border border-slate-700 bg-black"
                       draggable={false}
                       onLoad={e => {

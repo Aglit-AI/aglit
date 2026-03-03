@@ -16,6 +16,7 @@ const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_custom: 'use a custom tool',
   p1_tool: 'manage tools',
   p1_task: 'manage tasks',
+  p1_widget: 'manage widgets',
   p1_todo: 'manage todos',
   p1_profile: 'use profiles',
   p1_model: 'use model settings',

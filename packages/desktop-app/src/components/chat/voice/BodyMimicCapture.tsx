@@ -5,6 +5,8 @@
  * Captures face expressions (52 blendshapes), body pose, and hand movements
  * from the user's device camera and sends tracking data to the server.
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
@@ -51,6 +53,7 @@ export function BodyMimicCapture({
   apiBaseUrl = '',
   showPreview = false,
 }: BodyMimicCaptureProps) {
+  const { t } = useTypedTranslation();
   const videoRef = useRef<HTMLVideoElement>(null);
   const holisticRef = useRef<Holistic | null>(null);
   const cameraRef = useRef<Camera | null>(null);
@@ -361,7 +364,7 @@ export function BodyMimicCapture({
         console.log('[BodyMimicCapture] Initialized successfully');
       } catch (err: any) {
         console.error('[BodyMimicCapture] Initialization error:', err);
-        setError(err.message || 'Failed to initialize camera');
+        setError(err.message || t('chat.failedToStartCamera'));
         setIsLoading(false);
       }
     };
@@ -390,12 +393,12 @@ export function BodyMimicCapture({
 
       console.log('[BodyMimicCapture] Cleanup complete');
     };
-  }, [request.facingMode, processResults]);
+  }, [processResults, request.facingMode, t]);
 
   if (error) {
     return (
       <div className="body-mimic-error" style={{ color: 'red', padding: '8px' }}>
-        Camera error: {error}
+        {t('chat.bodyMimic.cameraErrorWithReason', { error })}
       </div>
     );
   }
@@ -416,7 +419,9 @@ export function BodyMimicCapture({
         muted
       />
       {isLoading && showPreview && (
-        <div style={{ fontSize: '12px', color: '#888' }}>Loading motion capture...</div>
+        <div style={{ fontSize: '12px', color: '#888' }}>
+          {t('chat.bodyMimic.loadingMotionCapture')}
+        </div>
       )}
     </div>
   );

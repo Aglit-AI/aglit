@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -13,14 +15,21 @@ interface DesktopViewPreviewProps {
 }
 
 export const DesktopViewPreview = memo(
-  ({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => (
-    <ScreenshotPreview
-      title={displayId !== undefined ? `Desktop View (Display ${displayId})` : 'Desktop View'}
-      icon={<Monitor size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    />
-  )
+  ({ reason, screenshotUrl, displayId }: DesktopViewPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={
+          displayId !== undefined
+            ? t('toolPreviews.desktop.viewWithDisplay', { displayId })
+            : t('toolPreviews.desktop.view')
+        }
+        icon={<Monitor size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      />
+    );
+  }
 );
 DesktopViewPreview.displayName = 'DesktopViewPreview';
 
@@ -56,11 +65,12 @@ export const DesktopClickPreview = memo(
     resolveStreamById,
     resolveAssetUrl,
   }: DesktopClickPreviewProps) => {
+    const { t } = useTypedTranslation();
     if (frameSrc || streamId) {
       return (
         <div className="space-y-2">
           <ToolLiveStreamPreview
-            title="Desktop Click"
+            title={t('toolPreviews.desktop.click')}
             frameSrc={frameSrc}
             overlay={overlay ?? null}
             streamLabel={streamLabel ?? undefined}
@@ -73,7 +83,7 @@ export const DesktopClickPreview = memo(
             footer={
               <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-300">
                 <span>
-                  Coordinates:
+                  {t('toolPreviews.desktop.coordinatesLabel')}
                   <code className="ml-1 rounded bg-slate-800 px-2 py-0.5 font-mono text-[10px] text-orange-300">
                     ({x}, {y})
                   </code>
@@ -89,21 +99,21 @@ export const DesktopClickPreview = memo(
 
     return (
       <ScreenshotPreview
-        title="Desktop Click"
+        title={t('toolPreviews.desktop.click')}
         icon={<MousePointer size={16} />}
         reason={reason}
         screenshotUrl={screenshotUrl}
       >
         <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
           <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">Coordinates:</span>
+            <span className="text-slate-500">{t('toolPreviews.desktop.coordinatesLabel')}</span>
             <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
               ({x}, {y})
             </code>
           </div>
           {clickType && (
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Click type:</span>
+              <span className="text-slate-500">{t('toolPreviews.desktop.clickTypeLabel')}</span>
               <span className="text-slate-300 capitalize">{clickType}</span>
             </div>
           )}
@@ -122,31 +132,34 @@ interface DesktopScrollPreviewProps {
 }
 
 export const DesktopScrollPreview = memo(
-  ({ reason, direction, amount, screenshotUrl }: DesktopScrollPreviewProps) => (
-    <ScreenshotPreview
-      title="Desktop Scroll"
-      icon={<Scroll size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      {(direction || amount !== undefined) && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          {direction && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Direction:</span>
-              <span className="text-slate-300 capitalize">{direction}</span>
-            </div>
-          )}
-          {amount !== undefined && (
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">Amount:</span>
-              <span className="text-slate-300">{amount}px</span>
-            </div>
-          )}
-        </div>
-      )}
-    </ScreenshotPreview>
-  )
+  ({ reason, direction, amount, screenshotUrl }: DesktopScrollPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.desktop.scroll')}
+        icon={<Scroll size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        {(direction || amount !== undefined) && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
+            {direction && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.desktop.directionLabel')}</span>
+                <span className="text-slate-300 capitalize">{direction}</span>
+              </div>
+            )}
+            {amount !== undefined && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.desktop.amountLabel')}</span>
+                <span className="text-slate-300">{amount}px</span>
+              </div>
+            )}
+          </div>
+        )}
+      </ScreenshotPreview>
+    );
+  }
 );
 DesktopScrollPreview.displayName = 'DesktopScrollPreview';
 
@@ -160,32 +173,35 @@ interface DesktopDragPreviewProps {
 }
 
 export const DesktopDragPreview = memo(
-  ({ reason, startX, startY, endX, endY, screenshotUrl }: DesktopDragPreviewProps) => (
-    <ScreenshotPreview
-      title="Desktop Drag"
-      icon={<Move size={16} />}
-      reason={reason}
-      screenshotUrl={screenshotUrl}
-    >
-      {startX !== undefined && startY !== undefined && (
-        <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
-          <div className="flex items-center gap-2 text-sm">
-            <span className="text-slate-500">From:</span>
-            <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
-              ({startX}, {startY})
-            </code>
-          </div>
-          {endX !== undefined && endY !== undefined && (
+  ({ reason, startX, startY, endX, endY, screenshotUrl }: DesktopDragPreviewProps) => {
+    const { t } = useTypedTranslation();
+    return (
+      <ScreenshotPreview
+        title={t('toolPreviews.desktop.drag')}
+        icon={<Move size={16} />}
+        reason={reason}
+        screenshotUrl={screenshotUrl}
+      >
+        {startX !== undefined && startY !== undefined && (
+          <div className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-4 py-3 space-y-2">
             <div className="flex items-center gap-2 text-sm">
-              <span className="text-slate-500">To:</span>
-              <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
-                ({endX}, {endY})
+              <span className="text-slate-500">{t('toolPreviews.desktop.fromLabel')}</span>
+              <code className="px-2 py-0.5 rounded bg-slate-800 text-orange-300 font-mono text-xs">
+                ({startX}, {startY})
               </code>
             </div>
-          )}
-        </div>
-      )}
-    </ScreenshotPreview>
-  )
+            {endX !== undefined && endY !== undefined && (
+              <div className="flex items-center gap-2 text-sm">
+                <span className="text-slate-500">{t('toolPreviews.desktop.toLabel')}</span>
+                <code className="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 font-mono text-xs">
+                  ({endX}, {endY})
+                </code>
+              </div>
+            )}
+          </div>
+        )}
+      </ScreenshotPreview>
+    );
+  }
 );
 DesktopDragPreview.displayName = 'DesktopDragPreview';

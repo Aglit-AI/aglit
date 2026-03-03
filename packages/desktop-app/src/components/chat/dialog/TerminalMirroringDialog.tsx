@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { InferToolOutput, ToolInput, TypedToolId } from '@aglit-ai/types';
@@ -37,6 +39,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   onClose,
   useUniversalWindowedSizing,
 }: TerminalMirroringDialogProps) {
+  const { t } = useTypedTranslation();
   const [resolvedSessionId, setResolvedSessionId] = useState<string | null>(targetSessionId);
   const terminalSessionRef = useRef<TerminalSessionDescriptor | null>(null);
   const [terminalLaunchKey, setTerminalLaunchKey] = useState(0);
@@ -47,8 +50,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
   }, [targetSessionId]);
 
   const dialogTitle = useMemo(() => {
-    return 'Terminal';
-  }, []);
+    return t('chat.terminalMirroring.terminal');
+  }, [t]);
 
   const launchTerminal = useCallback(async () => {
     if (terminalSessionRef.current) {
@@ -56,10 +59,10 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     }
     const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
     if (!sessionId) {
-      throw new Error('No active session to open the terminal.');
+      throw new Error(t('chat.terminalMirroring.noActiveSessionOpenTerminal'));
     }
     if (!allowSessionActions) {
-      throw new Error('Terminal access is not available for this session.');
+      throw new Error(t('chat.terminalMirroring.terminalAccessUnavailable'));
     }
     if (resolvedSessionId !== sessionId) {
       setResolvedSessionId(sessionId);
@@ -77,7 +80,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     });
 
     if (!result.success || !result.data) {
-      throw new Error(result.error || 'Unable to open the terminal.');
+      throw new Error(result.error || t('chat.terminalMirroring.unableOpenTerminal'));
     }
 
     const data = result.data as {
@@ -101,7 +104,7 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
     };
     terminalSessionRef.current = descriptor;
     return descriptor;
-  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId]);
+  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, t]);
 
   const handleTerminalStatusChange = useCallback((status: TerminalStreamStatus) => {
     setTerminalStatus(status);
@@ -117,8 +120,8 @@ export const TerminalMirroringDialog = memo(function TerminalMirroringDialog({
 
   useEffect(() => {
     if (!terminalStatus || terminalStatus !== 'error') return;
-    showInfo('Terminal session ended. Open again to restart.');
-  }, [showInfo, terminalStatus]);
+    showInfo(t('chat.terminalMirroring.terminalSessionEndedRestart'));
+  }, [showInfo, t, terminalStatus]);
 
   if (!isPublicLayout) {
     return null;

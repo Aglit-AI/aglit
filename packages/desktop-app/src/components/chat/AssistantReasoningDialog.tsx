@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { type Ref, useMemo } from 'react';
 
 import type {
@@ -55,6 +57,7 @@ export function AssistantReasoningDialog({
   approvingToolId,
   quotaNotice,
 }: AssistantReasoningDialogProps) {
+  const { t } = useTypedTranslation();
   const toolCount = useMemo(
     () =>
       messages.reduce(
@@ -94,7 +97,9 @@ export function AssistantReasoningDialog({
       <div
         className={`flex items-center gap-2 border-b border-slate-800/70 bg-slate-900/50 ${compact ? 'px-4 py-2.5' : 'px-3 py-2'}`}
       >
-        <p className={`flex-1 min-w-0 ${headerTitleClass}`}>Reasoning</p>
+        <p className={`flex-1 min-w-0 ${headerTitleClass}`}>
+          {t('common.assistantReasoningDialog.title')}
+        </p>
         <div className="flex items-center gap-1.5">
           <span className={badgeClass}>
             <Sparkles className={`${compact ? 'h-3 w-3' : 'h-2.5 w-2.5'} text-sky-300`} />
@@ -115,14 +120,14 @@ export function AssistantReasoningDialog({
               }`}
             >
               <ClipboardList className={compact ? 'h-3.5 w-3.5' : 'h-3 w-3'} />
-              Todos
+              {t('common.assistantReasoningDialog.todosAction')}
             </button>
           ) : null}
           <button
             type="button"
             onClick={onClose}
             className={`rounded hover:bg-slate-700/50 text-slate-400 hover:text-slate-200 transition-colors ${compact ? 'p-1.5' : 'p-1'}`}
-            aria-label="Close dialog"
+            aria-label={t('common.assistantReasoningDialog.closeAriaLabel')}
           >
             <X size={compact ? 16 : 14} />
           </button>

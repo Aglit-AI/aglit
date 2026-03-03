@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, VisualFrame } from '@aglit-ai/types';
@@ -65,6 +67,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
   compact,
   borderless = false,
 }: MusicLiveStreamWindowProps) {
+  const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
   const previewHeight = borderless ? PREVIEW_HEIGHT_BORDERLESS : sideHeight;
@@ -90,8 +93,12 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
   const iframeSrc = useMemo(() => (pdfSrc ? withHiddenPdfToolbar(pdfSrc) : null), [pdfSrc]);
 
   const title = useMemo(
-    () => deriveStreamTitle(event.appName || 'Music', event.windowName || 'Song'),
-    [event.appName, event.windowName]
+    () =>
+      deriveStreamTitle(
+        event.appName || t('liveStream.musicWindow.appName'),
+        event.windowName || t('liveStream.musicWindow.song')
+      ),
+    [event.appName, event.windowName, t]
   );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -165,7 +172,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
           title={title}
           appId={WELL_KNOWN_APP_IDS.MUSIC}
           appIcon={event.appIcon ?? undefined}
-          windowTitle={event.windowName || 'Song'}
+          windowTitle={event.windowName || t('liveStream.musicWindow.song')}
           variant={variant}
           status={event.status}
           showControls={showControls}
@@ -194,11 +201,11 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
               setIsPlaying(false);
               setCurrentTime(0);
             }}
-            onTimeUpdate={(event) => {
+            onTimeUpdate={event => {
               const el = event.currentTarget;
               setCurrentTime(el.currentTime || 0);
             }}
-            onLoadedMetadata={(event) => {
+            onLoadedMetadata={event => {
               const el = event.currentTarget;
               setDuration(Number.isFinite(el.duration) ? el.duration : 0);
             }}
@@ -210,7 +217,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
             <iframe
               src={iframeSrc}
               className="h-full w-full border-0 bg-white"
-              title={event.windowName || 'Sheet music'}
+              title={event.windowName || t('liveStream.musicWindow.sheetMusic')}
               loading="lazy"
             />
 
@@ -221,8 +228,14 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                   type="button"
                   onClick={() => void togglePlay()}
                   className="flex h-14 w-14 items-center justify-center rounded-full bg-slate-900/90 text-slate-100 shadow-[0_10px_30px_rgba(0,0,0,0.35)] ring-1 ring-white/10 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300/40"
-                  title={isPlaying ? 'Pause' : 'Play'}
-                  aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                  title={
+                    isPlaying ? t('liveStream.musicWindow.pause') : t('liveStream.musicWindow.play')
+                  }
+                  aria-label={
+                    isPlaying
+                      ? t('liveStream.musicWindow.pauseAudio')
+                      : t('liveStream.musicWindow.playAudio')
+                  }
                 >
                   {isPlaying ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
                 </button>
@@ -230,8 +243,8 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                   type="button"
                   onClick={stop}
                   className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-900/80 text-slate-100 shadow-[0_10px_30px_rgba(0,0,0,0.25)] ring-1 ring-white/10 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300/40"
-                  title="Stop"
-                  aria-label="Stop audio"
+                  title={t('common.action.stop')}
+                  aria-label={t('liveStream.musicWindow.stopAudio')}
                 >
                   <span className="h-4 w-4 rounded-sm bg-slate-100" />
                 </button>
@@ -248,8 +261,16 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                       type="button"
                       onClick={() => void togglePlay()}
                       className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900/80 text-slate-100 ring-1 ring-white/10 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300/40"
-                      title={isPlaying ? 'Pause' : 'Play'}
-                      aria-label={isPlaying ? 'Pause audio' : 'Play audio'}
+                      title={
+                        isPlaying
+                          ? t('liveStream.musicWindow.pause')
+                          : t('liveStream.musicWindow.play')
+                      }
+                      aria-label={
+                        isPlaying
+                          ? t('liveStream.musicWindow.pauseAudio')
+                          : t('liveStream.musicWindow.playAudio')
+                      }
                     >
                       {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
                     </button>
@@ -257,8 +278,8 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                       type="button"
                       onClick={stop}
                       className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-900/60 text-slate-100 ring-1 ring-white/10 hover:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-slate-300/40"
-                      title="Stop"
-                      aria-label="Stop audio"
+                      title={t('common.action.stop')}
+                      aria-label={t('liveStream.musicWindow.stopAudio')}
                     >
                       <span className="h-3 w-3 rounded-sm bg-slate-100" />
                     </button>
@@ -272,7 +293,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                         max={Math.max(1, duration || 1)}
                         step={0.01}
                         value={Math.min(duration || 0, currentTime || 0)}
-                        onChange={(event) => {
+                        onChange={event => {
                           const el = audioRef.current;
                           if (!el) return;
                           const next = Number(event.currentTarget.value);
@@ -285,7 +306,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
                           setCurrentTime(next);
                         }}
                         className="h-1 w-full min-w-0 accent-slate-200"
-                        aria-label="Seek"
+                        aria-label={t('liveStream.musicWindow.seek')}
                       />
                       <span className="w-[44px] text-[11px] tabular-nums text-slate-200/80 text-right">
                         {formatTime(duration)}
@@ -298,7 +319,7 @@ export const MusicLiveStreamWindow = memo(function MusicLiveStreamWindow({
           </div>
         ) : (
           <div className="flex h-full items-center justify-center text-slate-500 text-sm">
-            No PDF attached to this music stream yet.
+            {t('liveStream.musicWindow.noPdfAttached')}
           </div>
         )}
       </div>

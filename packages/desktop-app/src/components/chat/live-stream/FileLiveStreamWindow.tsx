@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
@@ -739,6 +741,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
   compact,
   borderless = false,
 }: FileLiveStreamWindowProps) {
+  const { t } = useTypedTranslation();
   const { sessionId, agentId, appName, windowId, windowName, frames, annotations, status } = event;
 
   const isPreview = variant === 'preview';
@@ -1457,7 +1460,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                 {/* Save button bar */}
                 <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/50 bg-slate-900/60">
                   <span className="text-[11px] text-slate-400">
-                    {hasUnsavedChanges ? 'Unsaved changes' : 'Editing file'}
+                    {hasUnsavedChanges
+                      ? t('liveStream.fileWindow.unsavedChanges')
+                      : t('liveStream.fileWindow.editingFile')}
                   </span>
                   <button
                     type="button"
@@ -1466,7 +1471,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                     className="flex items-center gap-1.5 rounded-md bg-sky-600 px-3 py-1 text-[11px] font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Save className="h-3 w-3" />
-                    {isSaving ? 'Saving...' : 'Save'}
+                    {isSaving ? t('liveStream.fileWindow.saving') : t('common.action.save')}
                   </button>
                 </div>
                 {/* Editable textarea */}
@@ -1495,7 +1500,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               // Historical frame but no diff available - show file content with message
               <div className="h-full flex flex-col">
                 <div className="px-3 py-2 border-b border-slate-800/50 bg-slate-900/60 text-[11px] text-slate-400">
-                  No diff available for this frame. Showing file content.
+                  {t('liveStream.fileWindow.noDiffForFrame')}
                 </div>
                 <CodePreview
                   value={displayContent}
@@ -1513,7 +1518,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
             ) : isPreview && selectedFrameIndex < 0 && latestPreviewDiffSnippet ? (
               <div className="h-full flex flex-col">
                 <div className="flex items-center justify-between border-b border-slate-800/60 bg-slate-900/70 px-2 py-1 text-[10px] text-slate-300">
-                  <span>Latest change</span>
+                  <span>{t('liveStream.fileWindow.latestChange')}</span>
                   {latestPreviewDiffStats ? (
                     <span className="font-mono">
                       <span className="text-emerald-400">+{latestPreviewDiffStats.added}</span>{' '}
@@ -1548,7 +1553,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               />
             ) : (
               <div className="flex h-full items-center justify-center text-slate-500 text-sm">
-                No file content available
+                {t('liveStream.fileWindow.noFileContent')}
               </div>
             )}
           </>
@@ -1557,7 +1562,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           <div className="h-full flex items-center justify-center bg-slate-900/50 p-2">
             <SecureImage
               src={latestImageSrc}
-              alt={windowName || 'File preview'}
+              alt={windowName || t('liveStream.fileWindow.filePreviewAlt')}
               className="max-h-full max-w-full object-contain object-left-top rounded"
             />
           </div>
@@ -1565,8 +1570,10 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           /* Unknown file type with no frames */
           <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-3 p-4">
             <File className="h-12 w-12 text-slate-500" />
-            <span className="text-sm">{windowName || 'Unknown file'}</span>
-            <span className="text-xs text-slate-500">Preview not available</span>
+            <span className="text-sm">{windowName || t('liveStream.fileWindow.unknownFile')}</span>
+            <span className="text-xs text-slate-500">
+              {t('liveStream.fileWindow.previewNotAvailable')}
+            </span>
           </div>
         )}
       </div>
@@ -1578,8 +1585,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
           <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800/30">
             <span className="text-[11px] text-slate-400">
               {fileFrames.length > 0
-                ? `${fileFrames.length} version${fileFrames.length !== 1 ? 's' : ''}`
-                : 'Current file'}
+                ? t('liveStream.fileWindow.versionsCount', { count: fileFrames.length })
+                : t('liveStream.fileWindow.currentFile')}
             </span>
             <div className="flex items-center gap-2">
               {operationLabel && operationStyle && selectedFrameIndex >= 0 && (
@@ -1600,7 +1607,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 text-[10px] font-medium text-cyan-200 hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  {isReverting ? 'Reverting...' : 'Revert'}
+                  {isReverting ? t('liveStream.fileWindow.reverting') : t('common.action.revert')}
                 </button>
               )}
             </div>
@@ -1704,7 +1711,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               {/* Latest label */}
               <div className="flex items-center gap-1.5 mb-1">
                 <FileText className="h-3 w-3 text-sky-400" />
-                <span className="text-[10px] font-semibold text-sky-400">LATEST</span>
+                <span className="text-[10px] font-semibold text-sky-400">
+                  {t('liveStream.fileWindow.latestBadge')}
+                </span>
               </div>
               {/* Preview of latest content */}
               <div className="rounded bg-slate-900/80 p-1.5 border border-slate-700/30 mb-1">
@@ -1712,12 +1721,14 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
                   {latestContent
                     ? latestContent.split('\n').slice(0, 4).join('\n').slice(0, 100) +
                       (latestContent.length > 100 ? '...' : '')
-                    : 'Empty file'}
+                    : t('liveStream.fileWindow.emptyFile')}
                 </pre>
               </div>
               {/* Line count */}
               <div className="text-[9px] text-slate-500">
-                {latestContent ? `${latestContent.split('\n').length} lines` : '0 lines'}
+                {t('liveStream.fileWindow.linesCount', {
+                  count: latestContent ? latestContent.split('\n').length : 0,
+                })}
               </div>
             </div>
           </div>

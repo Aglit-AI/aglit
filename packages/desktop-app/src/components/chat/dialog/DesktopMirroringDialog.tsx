@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { InferToolOutput, LiveStream, ToolInput, TypedToolId } from '@aglit-ai/types';
@@ -55,6 +57,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
   onOpenStream,
   useUniversalWindowedSizing,
 }: DesktopMirroringDialogProps) {
+  const { t } = useTypedTranslation();
   const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
   const [, setRemoteAppsLoading] = useState(false);
   const [remoteAppsError, setRemoteAppsError] = useState<string | null>(null);
@@ -91,7 +94,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
           userInitiated: true,
         });
         if (!result.success || !result.data) {
-          throw new Error(result.error || 'Tool execution failed');
+          throw new Error(result.error || t('chat.desktopMirroring.toolExecutionFailed'));
         }
         const apps =
           (
@@ -106,7 +109,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         const normalized = apps
           .filter(app => app?.appId || app?.appName)
           .map(app => ({
-            name: app.appName || app.appId || 'Unknown App',
+            name: app.appName || app.appId || t('chat.desktopMirroring.unknownApp'),
             appId: app.appId || app.appName || 'unknown',
             frontmost: false,
             windows: (app.windows || []).map(window => ({
@@ -118,12 +121,12 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         setRemoteApps(normalized);
       } catch (error) {
         console.warn('[DesktopMirroringDialog] Failed to fetch running apps:', error);
-        setRemoteAppsError('Unable to load running applications.');
+        setRemoteAppsError(t('chat.desktopMirroring.unableLoadRunningApps'));
       } finally {
         setRemoteAppsLoading(false);
       }
     },
-    [agentId, executeTool, isPublicLayout, resolvedSessionId]
+    [agentId, executeTool, isPublicLayout, resolvedSessionId, t]
   );
 
   useEffect(() => {
@@ -174,19 +177,19 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     async (app: RemoteApplicationInfo) => {
       const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
       if (!sessionId) {
-        showInfo('No active session to open the app.');
+        showInfo(t('chat.desktopMirroring.noActiveSessionOpenApp'));
         return;
       }
       if (resolvedSessionId !== sessionId) {
         setResolvedSessionId(sessionId);
       }
       if (!allowSessionActions) {
-        showInfo('App access is not available for this session.');
+        showInfo(t('chat.desktopMirroring.appAccessUnavailable'));
         return;
       }
       const targetWindow = app.windows.find(window => window.isFrontmost) ?? app.windows[0] ?? null;
       if (!targetWindow) {
-        showInfo('No window available for that application.');
+        showInfo(t('chat.desktopMirroring.noWindowAvailable'));
         return;
       }
       const existing = findMatchingStream(app.appId, targetWindow.id);
@@ -201,7 +204,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       pendingAppTimeoutRef.current = setTimeout(() => {
         if (!pendingAppOpenRef.current) return;
         pendingAppOpenRef.current = null;
-        showInfo('App stream did not start. Try again.');
+        showInfo(t('chat.desktopMirroring.appStreamDidNotStart'));
       }, 7000);
       try {
         const result = await executeTool({
@@ -227,7 +230,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             clearTimeout(pendingAppTimeoutRef.current);
             pendingAppTimeoutRef.current = null;
           }
-          showInfo(result.error || 'Unable to start that app stream.');
+          showInfo(result.error || t('chat.desktopMirroring.unableStartAppStream'));
         }
       } catch (error) {
         pendingAppOpenRef.current = null;
@@ -236,7 +239,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
           pendingAppTimeoutRef.current = null;
         }
         console.warn('[DesktopMirroringDialog] Failed to start app stream:', error);
-        showInfo('Unable to start that app stream.');
+        showInfo(t('chat.desktopMirroring.unableStartAppStream'));
       }
     },
     [
@@ -248,22 +251,23 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       onOpenStream,
       resolvedSessionId,
       showInfo,
+      t,
     ]
   );
 
   const footerApps = useMemo(() => remoteApps.filter(app => app.windows.length > 0), [remoteApps]);
 
   const handleStartDesktop = useCallback(async () => {
-    setDesktopStartStatus('Starting desktop stream...');
+    setDesktopStartStatus(t('chat.desktopMirroring.startingDesktopStream'));
     if (!allowSessionActions) {
-      setDesktopStartStatus('Desktop access is not available for this session.');
-      showInfo('Desktop access is not available for this session.');
+      setDesktopStartStatus(t('chat.desktopMirroring.desktopAccessUnavailable'));
+      showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
       return;
     }
     const sessionId = resolvedSessionId ?? (ensureSessionId ? await ensureSessionId() : null);
     if (!sessionId) {
-      setDesktopStartStatus('No active session to open the computer.');
-      showInfo('No active session to open the computer.');
+      setDesktopStartStatus(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
+      showInfo(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       return;
     }
     if (resolvedSessionId !== sessionId) {
@@ -286,19 +290,19 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         userInitiated: true,
       });
       if (!result.success) {
-        setDesktopStartStatus(result.error || 'Unable to start the desktop stream.');
-        showInfo(result.error || 'Unable to start the desktop stream.');
+        setDesktopStartStatus(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
+        showInfo(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
       } else {
-        setDesktopStartStatus('Waiting for desktop stream...');
+        setDesktopStartStatus(t('chat.desktopMirroring.waitingForDesktopStream'));
       }
     } catch (error) {
       console.warn('[DesktopMirroringDialog] Failed to start desktop stream:', error);
-      setDesktopStartStatus('Unable to start the desktop stream.');
-      showInfo('Unable to start the desktop stream.');
+      setDesktopStartStatus(t('chat.desktopMirroring.unableStartDesktopStream'));
+      showInfo(t('chat.desktopMirroring.unableStartDesktopStream'));
     } finally {
       setStartingDesktop(false);
     }
-  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, showInfo]);
+  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, showInfo, t]);
 
   useEffect(() => {
     if (!isOpen || activeStream || startingDesktop) return;
@@ -328,7 +332,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         onPointerDown={event => event.stopPropagation()}
         role="dialog"
         aria-modal="true"
-        aria-label="Computer"
+        aria-label={t('chat.desktopMirroring.computer')}
       >
         <div className="relative h-full w-full">
           {activeStream ? (
@@ -346,9 +350,11 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             <div className="flex h-full w-full items-center justify-center bg-slate-950 text-slate-200">
               <div className="flex flex-col items-center gap-3 text-center px-6">
                 <div className="h-10 w-10 rounded-full border border-slate-700/70 bg-slate-900/70 animate-pulse" />
-                <div className="text-sm font-medium">Starting desktop stream…</div>
+                <div className="text-sm font-medium">
+                  {t('chat.desktopMirroring.startingDesktopStreamEllipsis')}
+                </div>
                 <div className="text-xs text-slate-400">
-                  This can take a moment while the host captures the screen.
+                  {t('chat.desktopMirroring.hostCaptureHint')}
                 </div>
                 {desktopStartStatus ? (
                   <div className="text-xs text-slate-300">{desktopStartStatus}</div>
@@ -359,7 +365,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
                   disabled={startingDesktop}
                   className="mt-2 rounded-full border border-slate-700/70 bg-slate-900/70 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-800 disabled:opacity-60"
                 >
-                  {startingDesktop ? 'Starting…' : 'Retry Start'}
+                  {startingDesktop
+                    ? t('chat.desktopMirroring.startingButton')
+                    : t('chat.desktopMirroring.retryStart')}
                 </button>
               </div>
             </div>

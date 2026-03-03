@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Provider } from '@aglit-ai/types';
@@ -27,6 +29,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   onAuthenticated,
   onClose,
 }: ProviderReloginDialogProps) {
+  const { t } = useTypedTranslation();
   const autoLaunchKeyRef = useRef<string | null>(null);
   const refreshProviders = useProviderSettingsStore(state => state.refresh);
   const [showCli, setShowCli] = useState(false);
@@ -66,7 +69,8 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
 
     if (!response?.success || !response.data) {
       throw new Error(
-        response?.error || `Unable to launch the ${providerLabel} login. Try again in a moment.`
+        response?.error ||
+          t('chat.providerRelogin.unableLaunchLoginWithProvider', { provider: providerLabel })
       );
     }
 
@@ -76,7 +80,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
       terminalSessionId: response.data.windowId ?? response.data.sessionId ?? '',
       agentId: null,
     };
-  }, [provider, providerLabel]);
+  }, [provider, providerLabel, t]);
 
   const handleTerminalStatus = useCallback(
     (terminalStatus: TerminalStreamStatus) => {
@@ -88,25 +92,31 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   );
 
   const statusLabel = useMemo(() => {
-    if (status === 'authenticated') return 'Connected';
-    if (status === 'launching') return 'Launching sign-in...';
-    if (status === 'waiting') return 'Waiting for OAuth completion...';
-    if (status === 'error') return 'Sign-in failed';
-    return 'Ready to authenticate';
-  }, [status]);
+    if (status === 'authenticated') return t('chat.providerRelogin.status.connected');
+    if (status === 'launching') return t('chat.providerRelogin.status.launchingSignIn');
+    if (status === 'waiting') return t('chat.providerRelogin.status.waitingOAuth');
+    if (status === 'error') return t('chat.providerRelogin.status.signInFailed');
+    return t('chat.providerRelogin.status.readyToAuthenticate');
+  }, [status, t]);
 
   const instructions = useMemo(() => {
     if (mode === 'relogin') {
-      return `We're signing you out and opening ${providerLabel} OAuth in your browser.`;
+      return t('chat.providerRelogin.instructions.reloginWithProvider', {
+        provider: providerLabel,
+      });
     }
-    return `We're opening ${providerLabel} OAuth in your browser.`;
-  }, [mode, providerLabel]);
+    return t('chat.providerRelogin.instructions.connectWithProvider', { provider: providerLabel });
+  }, [mode, providerLabel, t]);
 
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={mode === 'relogin' ? `Swap ${providerLabel} account` : `Connect ${providerLabel}`}
+      title={
+        mode === 'relogin'
+          ? t('chat.providerRelogin.title.swapAccountWithProvider', { provider: providerLabel })
+          : t('chat.providerRelogin.title.connectProvider', { provider: providerLabel })
+      }
       maxWidth="4xl"
       showHeaderIcon={false}
     >
@@ -120,7 +130,9 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             )}
           </div>
           <div className="space-y-1">
-            <p className="text-sm font-semibold text-slate-100">{providerLabel} authentication</p>
+            <p className="text-sm font-semibold text-slate-100">
+              {t('chat.providerRelogin.authenticationWithProvider', { provider: providerLabel })}
+            </p>
             <p className="text-xs text-slate-400">{instructions}</p>
           </div>
         </div>
@@ -141,7 +153,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             onClick={() => void launch(provider, mode)}
             className="rounded-md border border-slate-700/70 px-2 py-1 text-[11px] text-slate-200 transition hover:bg-slate-800/70"
           >
-            Retry
+            {t('common.action.retry')}
           </button>
         </div>
 
@@ -152,14 +164,16 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
         )}
 
         <div className="flex items-center justify-between rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-          <span>Need the CLI instead?</span>
+          <span>{t('chat.providerRelogin.needCli')}</span>
           <button
             type="button"
             onClick={() => setShowCli(prev => !prev)}
             className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-300 underline underline-offset-2 transition hover:text-slate-100"
           >
             <Terminal className="h-3.5 w-3.5" />
-            {showCli ? 'Back to setup' : 'Advanced configuration'}
+            {showCli
+              ? t('chat.providerRelogin.backToSetup')
+              : t('chat.providerRelogin.advancedConfiguration')}
           </button>
         </div>
 
@@ -169,7 +183,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             title={`${providerLabel} login`}
             autoLaunch={isOpen}
             launchTerminal={launchProviderTerminal}
-            restartLabel="Open CLI"
+            restartLabel={t('chat.providerRelogin.openCli')}
             onStatusChange={handleTerminalStatus}
             metadata={{ privacyMode: 'private' }}
             inline
@@ -182,7 +196,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
             onClick={onClose}
             className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80"
           >
-            Done
+            {t('common.action.done')}
           </button>
         </div>
       </div>

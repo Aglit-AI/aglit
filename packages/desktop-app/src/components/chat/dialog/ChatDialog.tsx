@@ -30,6 +30,7 @@ import { executeTool } from '../../../hooks/useToolsAPI';
 import { useAllTools } from '../../../hooks/useUser';
 import { useVoicePlayback } from '../../../hooks/useVoicePlayback';
 import { useVoiceService } from '../../../hooks/useVoiceService';
+import { useTypedTranslation } from '../../../i18n';
 import type { Agent } from '../../../stores/agentStore';
 import { useAttachmentStore } from '../../../stores/attachmentStore';
 import {
@@ -633,6 +634,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const resolvedAllowAudioCapture = allowAudioCapture ?? true;
   const resolvedAllowVideoCapture = allowVideoCapture ?? true;
   const resolvedAllowSketchCapture = allowSketchCapture ?? true;
+  const { t } = useTypedTranslation();
 
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
@@ -798,11 +800,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     if (agentDescriptionFallback.length > 0) {
       return agentDescriptionFallback;
     }
-    return 'Interactive session';
-  }, [sessionTitle, firstActualUserMessage, agentDescriptionFallback]);
+    return t('chatHeader.interactiveSession');
+  }, [agentDescriptionFallback, firstActualUserMessage, sessionTitle, t]);
   const settingsLabel = useMemo(
-    () => (sessionTitle ? `Chat settings for ${sessionTitle}` : 'Chat settings'),
-    [sessionTitle]
+    () =>
+      sessionTitle
+        ? t('chatHeader.settingsForChat', { chatTitle: sessionTitle })
+        : t('chatHeader.settings'),
+    [sessionTitle, t]
   );
   const providerUpgradeUrl = useMemo(() => {
     return getProviderUpgradeUrl(providerQuotaDialog?.provider ?? null);
@@ -858,10 +863,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, [dismissProviderQuotaDialog, providerUpgradeUrl]);
 
   const handleProviderSwapProviderOrAccount = useCallback(() => {
-    showInfo(
-      'Opening provider settings… this can take a few seconds. Complete biometrics if prompted.',
-      7000
-    );
+    showInfo(t('chat.providerSettingsOpening'), 7000);
     if (window.electronAPI?.openSettings) {
       window.electronAPI.openSettings('ai').catch(() => {});
     } else {
@@ -871,7 +873,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       openGlobalSettings('ai');
     }
     dismissProviderQuotaDialog();
-  }, [dismissProviderQuotaDialog, openGlobalSettings, showInfo]);
+  }, [dismissProviderQuotaDialog, openGlobalSettings, showInfo, t]);
 
   const resolveFirstUnauthedProvider = useCallback(
     async (providers: Array<Provider | null | undefined>) => {
@@ -907,16 +909,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const handleProviderSwitch = useCallback(async () => {
     await abortStreaming();
-    showInfo(
-      'Opening provider settings… this can take a few seconds. Complete biometrics if prompted.',
-      7000
-    );
+    showInfo(t('chat.providerSettingsOpening'), 7000);
     if (window.electronAPI?.focusApp) {
       window.electronAPI.focusApp().catch(() => {});
     }
     openGlobalSettings('ai');
     dismissProviderQuotaDialog();
-  }, [abortStreaming, dismissProviderQuotaDialog, openGlobalSettings, showInfo]);
+  }, [abortStreaming, dismissProviderQuotaDialog, openGlobalSettings, showInfo, t]);
 
   // Chat title rename logic - extracted to dedicated hook
   const effectiveSessionIdForRename = currentSession?.id ?? sessionId ?? null;
@@ -1206,7 +1205,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           source: 'remote_camera_prompt',
           reason: 'controls_unavailable',
         });
-        showError('Camera controls are unavailable. Please retry.');
+        showError(t('chat.dialogErrors.cameraControlsUnavailable'));
         return;
       }
       void controls
@@ -1222,10 +1221,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             source: 'remote_camera_prompt',
             reason: 'auto_start_failed',
           });
-          showError('Unable to start camera capture. Please try again.');
+          showError(t('chat.dialogErrors.unableStartCameraCapture'));
         });
     },
-    [showError, trackChatInteraction]
+    [showError, t, trackChatInteraction]
   );
 
   const handleRemoteCameraError = useCallback(
@@ -1234,9 +1233,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         source: 'remote_camera_prompt',
         reason: error ? 'camera_error' : 'camera_unavailable',
       });
-      showError(error || 'Unable to access camera.');
+      showError(error || t('chat.dialogErrors.unableAccessCamera'));
     },
-    [showError, trackChatInteraction]
+    [showError, t, trackChatInteraction]
   );
 
   const handleRemoteCameraApprovalControls = useCallback(
@@ -2210,7 +2209,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           setApprovalLoading(approvalSessionId, false, false);
         }
         if (event.success === false) {
-          showError(event.errorMessage || 'Unable to approve tool. Please try again.');
+          showError(event.errorMessage || t('chat.dialogErrors.unableApproveTool'));
           return;
         }
         // Clear pending approval UI immediately so chips disappear in voice mode
@@ -4195,7 +4194,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const loadPublishAgent = useCallback(async (): Promise<ApiAgent | null> => {
     if (!currentSession?.agentId && !agentId) {
-      showError('Unable to load agent details for publishing.');
+      showError(t('chat.dialogErrors.unableLoadAgentDetailsForPublishing'));
       return null;
     }
     try {
@@ -4212,7 +4211,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return agentData as ApiAgent & { id: string };
     } catch (error) {
       console.error('❌ Failed to open publish dialog', error);
-      showError('Unable to open publish dialog. Please try again.');
+      showError(t('chat.dialogErrors.unableOpenPublishDialog'));
       return null;
     }
   }, [agentId, currentSession?.agentId, showError]);
@@ -4544,7 +4543,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }
       } catch (error) {
         console.error('❌ [ChatDialog] Failed to read attachment:', error);
-        showError('Failed to prepare attachment. Please try attaching the file again.');
+        showError(t('chat.dialogErrors.failedPrepareAttachment'));
         return;
       }
     }
@@ -5165,13 +5164,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       (await ensureSessionForVoice());
     const targetSessionId = ensuredSessionId ?? null;
     if (!targetSessionId) {
-      showInfo('No active session to open the computer.');
+      showInfo(t('chat.desktopMirroring.noActiveSessionOpenComputer'));
       return;
     }
     setComputerDialogOpen(true);
     if (desktopStream) return;
     if (!allowSessionActions) {
-      showInfo('Desktop access is not available for this session.');
+      showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
       return;
     }
     pendingDesktopOpenRef.current = true;
@@ -5181,7 +5180,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     pendingDesktopTimeoutRef.current = setTimeout(() => {
       if (!pendingDesktopOpenRef.current) return;
       pendingDesktopOpenRef.current = false;
-      showInfo('Desktop stream did not start. Try again or ask the agent to open it.');
+      showInfo(t('chat.desktopMirroring.desktopStreamDidNotStart'));
     }, 7000);
     try {
       const result = await executeTool({
@@ -5205,7 +5204,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           clearTimeout(pendingDesktopTimeoutRef.current);
           pendingDesktopTimeoutRef.current = null;
         }
-        showInfo(result.error || 'Unable to start the desktop stream.');
+        showInfo(result.error || t('chat.desktopMirroring.unableStartDesktopStream'));
       }
     } catch (error) {
       pendingDesktopOpenRef.current = false;
@@ -5214,7 +5213,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         pendingDesktopTimeoutRef.current = null;
       }
       console.warn('[ChatDialog] Failed to start desktop stream:', error);
-      showInfo('Unable to start the desktop stream. Ask the agent to open it.');
+      showInfo(t('chat.desktopMirroring.unableStartDesktopStreamAskAgent'));
     }
   }, [
     agentId,
@@ -5228,6 +5227,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     showInfo,
     isPublicLayout,
+    t,
   ]);
 
   const handleOpenTerminal = useCallback(async () => {
@@ -5236,12 +5236,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       (await ensureSessionForVoice());
     const targetSessionId = ensuredSessionId ?? null;
     if (!targetSessionId) {
-      showInfo('No active session to open the terminal.');
+      showInfo(t('chat.terminalMirroring.noActiveSessionOpenTerminal'));
       return;
     }
     setTerminalDialogOpen(true);
     if (!allowSessionActions) {
-      showInfo('Terminal access is not available for this session.');
+      showInfo(t('chat.terminalMirroring.terminalAccessUnavailable'));
     }
   }, [
     allowSessionActions,
@@ -5250,6 +5250,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionId,
     sessionIdForStreams,
     showInfo,
+    t,
   ]);
 
   const dockStreamsAvailable = visibleStreams.length > 0;
@@ -5423,8 +5424,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ? {
         label:
           providerQuotaDialog.kind === 'account'
-            ? 'Account verification required - Open actions'
-            : 'Quota reached - Switch Account or Swap Providers',
+            ? t('chat.providerQuotaNotice.accountVerificationRequired')
+            : t('chat.providerQuotaNotice.quotaReached'),
         onClick: openProviderQuotaDialog,
       }
     : null;
@@ -6489,19 +6490,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     <Dialog
       isOpen={autopilotConfirmOpen}
       onClose={() => handleAutopilotConfirmClose(false)}
-      title="Enable autopilot?"
+      title={t('chat.autopilotDialog.title')}
       maxWidth="sm"
     >
       <div className="space-y-4 text-sm text-slate-200">
-        <p>Autopilot lets the agent execute tools without asking for approval first.</p>
+        <p>{t('chat.autopilotDialog.description')}</p>
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-          This can modify files, interact with apps, and perform actions on your behalf. Use it only
-          when you trust the agent and the task.
+          {t('chat.autopilotDialog.warning')}
         </div>
         <ul className="space-y-1 text-xs text-slate-300">
-          <li>• The agent may take actions without additional prompts.</li>
-          <li>• You can disable autopilot anytime from the chat header.</li>
-          <li>• Review outcomes carefully for sensitive workflows.</li>
+          <li>{t('chat.autopilotDialog.bullet1')}</li>
+          <li>{t('chat.autopilotDialog.bullet2')}</li>
+          <li>{t('chat.autopilotDialog.bullet3')}</li>
         </ul>
         <div className="flex justify-end gap-2">
           <button
@@ -6509,14 +6509,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
             onClick={() => handleAutopilotConfirmClose(false)}
             className="rounded-lg border border-slate-700/70 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-800/80"
           >
-            Cancel
+            {t('common.action.cancel')}
           </button>
           <button
             type="button"
             onClick={() => handleAutopilotConfirmClose(true)}
             className="rounded-lg bg-amber-500 px-3 py-2 text-sm font-semibold text-slate-950 transition hover:bg-amber-400"
           >
-            Confirm and Enable
+            {t('chat.autopilotDialog.confirmEnable')}
           </button>
         </div>
       </div>
@@ -6763,10 +6763,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                             ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                             : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
                         }`}
-                        title={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
-                        aria-label={autoApproveTools ? 'Autopilot On' : 'Autopilot Off'}
+                        title={
+                          autoApproveTools
+                            ? t('chatHeader.autopilotOn')
+                            : t('chatHeader.autopilotOff')
+                        }
+                        aria-label={
+                          autoApproveTools
+                            ? t('chatHeader.autopilotOn')
+                            : t('chatHeader.autopilotOff')
+                        }
                       >
-                        Autopilot
+                        {t('chatHeader.autopilot')}
                         <span
                           className={`h-2 w-2 rounded-full ${
                             autoApproveTools
@@ -6797,8 +6805,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   }}
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
-                  title="Agent Memory"
-                  aria-label="Agent Memory"
+                  title={t('chatHeader.agentMemory')}
+                  aria-label={t('chatHeader.agentMemory')}
                 >
                   <Brain size={12} />
                 </button>
@@ -6833,7 +6841,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   }}
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
-                  title="Close window"
+                  title={t('chat.overlay.closeWindow')}
+                  aria-label={t('chat.overlay.closeWindow')}
                 >
                   <X size={12} />
                 </button>

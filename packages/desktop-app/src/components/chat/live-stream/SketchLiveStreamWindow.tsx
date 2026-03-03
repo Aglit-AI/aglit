@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -67,6 +69,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
   compact,
   borderless = false,
 }: SketchLiveStreamWindowProps) {
+  const { t } = useTypedTranslation();
   const { info: showInfo, error: showError } = useToast();
   const setPendingAttachment = useAttachmentStore(state => state.setPendingAttachment);
   const getScene = useSketchStreamStore(state => state.getScene);
@@ -130,7 +133,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
       analyticsService.trackEvent('chat_sketch_attach_failed', {
         reason: 'missing_session',
       });
-      showError('Could not attach sketch because the chat session is missing.');
+      showError(t('liveStream.sketchWindow.missingSession'));
       return;
     }
     const api = excalidrawApiRef.current;
@@ -140,7 +143,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         stream_id: event.streamId,
         reason: 'canvas_not_ready',
       });
-      showError('Sketch canvas is still loading. Try again in a moment.');
+      showError(t('liveStream.sketchWindow.canvasLoading'));
       return;
     }
 
@@ -181,7 +184,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
           stream_id: event.streamId,
           reason: 'attachment_build_failed',
         });
-        showError(result.error ?? 'Failed to attach sketch');
+        showError(result.error ?? t('liveStream.sketchWindow.failedAttach'));
         return;
       }
 
@@ -195,7 +198,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         session_id: targetSessionId,
         stream_id: event.streamId,
       });
-      showInfo('Sketch attached to your next message.');
+      showInfo(t('liveStream.sketchWindow.attachedSuccess'));
       onClose?.();
     } catch (error) {
       console.error('Failed to attach sketch:', error);
@@ -204,7 +207,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
         stream_id: event.streamId,
         reason: 'unexpected_error',
       });
-      showError('Failed to attach sketch. Please try again.');
+      showError(t('liveStream.sketchWindow.failedAttachRetry'));
     } finally {
       setIsAttaching(false);
     }
@@ -220,6 +223,7 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
     setPendingAttachment,
     showError,
     showInfo,
+    t,
   ]);
 
   const containerClasses = [
@@ -332,13 +336,13 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
           ) : (
             <div className="flex items-center gap-2 text-sm">
               <Pencil size={15} className="text-sky-300" />
-              Sketch
+              {t('liveStream.sketchWindow.previewLabel')}
             </div>
           )}
         </div>
         {!borderless ? (
           <LiveStreamWindowFooter
-            text="Use the expanded view to draw and attach."
+            text={t('liveStream.sketchWindow.footerHint')}
             variant={variant}
           />
         ) : null}
@@ -365,9 +369,11 @@ export const SketchLiveStreamWindow = memo(function SketchLiveStreamWindow({
               onClick={handleAttachSketch}
               disabled={isAttaching}
               className="rounded bg-sky-500/20 px-2 py-1 text-[10px] font-medium text-sky-100 transition-colors hover:bg-sky-500/35 disabled:cursor-not-allowed disabled:opacity-60"
-              title="Attach this sketch to your next message"
+              title={t('liveStream.sketchWindow.attachTitle')}
             >
-              {isAttaching ? 'Attaching...' : 'Attach Sketch'}
+              {isAttaching
+                ? t('liveStream.sketchWindow.attaching')
+                : t('liveStream.sketchWindow.attachAction')}
             </button>
           }
         />

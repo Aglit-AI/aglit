@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import {
   type CSSProperties,
   useCallback,
@@ -41,6 +43,7 @@ export function VoiceMicControl({
   enableDeviceMenu = false,
   className,
 }: VoiceMicControlProps) {
+  const { t } = useTypedTranslation();
   const [showAudioDeviceMenu, setShowAudioDeviceMenu] = useState(false);
   const [audioDevices, setAudioDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
   const audioDeviceMenuRef = useRef<HTMLDivElement>(null);
@@ -58,14 +61,16 @@ export function VoiceMicControl({
           .filter(d => d.kind === 'audioinput')
           .map(d => ({
             deviceId: d.deviceId,
-            label: d.label || `Microphone ${d.deviceId.substring(0, 8)}`,
+            label:
+              d.label ||
+              t('chat.voiceControls.mic.microphoneWithId', { shortId: d.deviceId.substring(0, 8) }),
           }));
         setAudioDevices(audioInputs);
       } catch (error) {
         console.error('Failed to enumerate audio devices:', error);
       }
     },
-    []
+    [t]
   );
 
   useEffect(() => {
@@ -138,15 +143,20 @@ export function VoiceMicControl({
   );
 
   const micStatus = !isVoiceMode
-    ? 'Voice mode off'
+    ? t('chat.voiceControls.mic.voiceModeOff')
     : isMicMuted
-      ? 'Unmute microphone'
+      ? t('chat.voiceControls.mic.unmuteMicrophone')
       : recordingState === 'recording'
-        ? 'Mute microphone'
+        ? t('chat.voiceControls.mic.muteMicrophone')
         : recordingState === 'connecting'
-          ? 'Connecting...'
-          : 'Unmute microphone';
-  const tooltip = selectedDeviceLabel ? `${micStatus}\n🎤 ${selectedDeviceLabel}` : micStatus;
+          ? t('chat.voiceControls.mic.connecting')
+          : t('chat.voiceControls.mic.unmuteMicrophone');
+  const tooltip = selectedDeviceLabel
+    ? t('chat.voiceControls.mic.tooltipWithDevice', {
+        status: micStatus,
+        device: selectedDeviceLabel,
+      })
+    : micStatus;
   const isRecording = recordingState === 'recording' && !isMicMuted;
   const isActiveListening =
     isVoiceMode && isRecording && (!isWakeWordListening || isApprovalListening);
@@ -226,10 +236,12 @@ export function VoiceMicControl({
               }
             >
               <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
-                Select Microphone
+                {t('chat.voiceControls.mic.selectMicrophone')}
               </div>
               {audioDevices.length === 0 ? (
-                <div className="px-3 py-2 text-sm text-slate-500">No devices found</div>
+                <div className="px-3 py-2 text-sm text-slate-500">
+                  {t('chat.voiceControls.mic.noDevicesFound')}
+                </div>
               ) : (
                 audioDevices.map(device => {
                   const isSelected = device.deviceId === selectedAudioDeviceId;
@@ -253,7 +265,9 @@ export function VoiceMicControl({
                       />
                       <span className="truncate flex-1">{device.label}</span>
                       {isVirtual ? (
-                        <span className="text-xs text-amber-400/70 shrink-0">virtual</span>
+                        <span className="text-xs text-amber-400/70 shrink-0">
+                          {t('chat.voiceControls.mic.virtual')}
+                        </span>
                       ) : null}
                     </button>
                   );

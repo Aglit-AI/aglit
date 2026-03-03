@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import { P1TerminalOutput } from '@aglit-ai/types';
@@ -7,6 +9,7 @@ import { ToolResponseProps, extractTypedOutput } from '../../shared';
 
 /** Response preview for p1_terminal (action=open) - shows the created terminal with CWD */
 export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<P1TerminalOutput>(result, _meta);
   const argsCwd = args.cwd || args.working_directory || args.workingDirectory;
 
@@ -17,25 +20,21 @@ export const OpenTerminalResponse = memo(({ args, result, isError, _meta }: Tool
 
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${success ? 'text-emerald-300' : 'text-rose-300'}`}
+      >
         {success ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
         <span className="font-medium text-[11px]">
-          {success ? 'Terminal Opened' : 'Failed to Open'}
+          {success ? t('toolResponse.terminalOpened') : t('toolResponse.failedToOpenTerminal')}
         </span>
       </div>
       {(windowId || workingDirectory || shell) && (
         <div className="flex flex-col items-end gap-0.5 text-[10px]">
-          {windowId && (
-            <code className="text-amber-300 font-mono">{windowId}</code>
-          )}
+          {windowId && <code className="text-amber-300 font-mono">{windowId}</code>}
           {workingDirectory && (
-            <code className="text-slate-400 font-mono truncate max-w-full">
-              {workingDirectory}
-            </code>
+            <code className="text-slate-400 font-mono truncate max-w-full">{workingDirectory}</code>
           )}
-          {shell && (
-            <code className="text-slate-500 font-mono">{shell}</code>
-          )}
+          {shell && <code className="text-slate-500 font-mono">{shell}</code>}
         </div>
       )}
     </div>

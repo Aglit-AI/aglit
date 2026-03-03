@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
@@ -241,6 +243,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     annotations,
     status,
   } = event;
+  const { t } = useTypedTranslation();
 
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -630,16 +633,19 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     return panelKeys.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
   }, [panelKeys, pendingModifier]);
   const sendPreviewLabel = useMemo(() => {
-    if (!pendingModifierLabel) return 'Send';
-    return `Send ${pendingModifierLabel}+${typeInput || '...'}`;
-  }, [pendingModifierLabel, typeInput]);
+    if (!pendingModifierLabel) return t('common.action.send');
+    return t('liveStream.terminalWindow.sendWithModifier', {
+      modifier: pendingModifierLabel,
+      text: typeInput || '...',
+    });
+  }, [pendingModifierLabel, t, typeInput]);
   const headerRightContent =
     !isPreview && isInteractive ? (
       <div className="relative">
         <button
           onClick={() => setShowTypePanel(value => !value)}
           className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-          title="Terminal keys"
+          title={t('liveStream.terminalWindow.terminalKeysTitle')}
         >
           <Keyboard className="h-4 w-4" />
         </button>
@@ -678,7 +684,11 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                   }
                 }}
                 placeholder={
-                  pendingModifierLabel ? `${pendingModifierLabel}+...` : 'Type terminal input'
+                  pendingModifierLabel
+                    ? t('liveStream.terminalWindow.typeWithModifierPlaceholder', {
+                        modifier: pendingModifierLabel,
+                      })
+                    : t('liveStream.terminalWindow.typeInputPlaceholder')
                 }
                 className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
               />
@@ -708,7 +718,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                 onClick={() => handleInput(toTerminalControlChar('c'))}
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
               >
-                Ctrl+C
+                {t('liveStream.terminalWindow.ctrlC')}
               </button>
             </div>
           </div>
@@ -792,7 +802,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           <div className="flex h-full w-full items-center justify-center px-3 text-center">
             <div className="flex flex-col items-center gap-2 text-slate-400">
               <Terminal className="h-4 w-4 text-slate-500" />
-              <span className="text-[11px]">No terminal output yet</span>
+              <span className="text-[11px]">{t('liveStream.terminalWindow.noOutputYet')}</span>
             </div>
           </div>
         ) : (
@@ -817,13 +827,20 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
           <div className="flex items-center justify-between px-3 py-2 border-b border-slate-700/50">
             <div className="flex items-center gap-2">
               <span className="text-xs text-slate-400">
-                {filteredFrames.length} of {terminalFrames.length} snapshots
+                {t('liveStream.terminalWindow.snapshotsCount', {
+                  shown: filteredFrames.length,
+                  total: terminalFrames.length,
+                })}
               </span>
             </div>
             <button
               onClick={() => setShowAllFrames(!showAllFrames)}
               className="flex items-center gap-2 px-2 py-1 text-xs rounded hover:bg-slate-800 transition-colors"
-              title={showAllFrames ? 'Show only snapshots with commands' : 'Show all snapshots'}
+              title={
+                showAllFrames
+                  ? t('liveStream.terminalWindow.showOnlyWithCommands')
+                  : t('liveStream.terminalWindow.showAllSnapshots')
+              }
             >
               <div
                 className={`w-3 h-3 rounded border ${
@@ -842,7 +859,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
                   </svg>
                 )}
               </div>
-              <span className="text-slate-300">Show All</span>
+              <span className="text-slate-300">{t('liveStream.terminalWindow.showAll')}</span>
             </button>
           </div>
 
@@ -861,8 +878,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
               const previewText = cachedContent
                 ? truncateText(getFirstLine(cachedContent), 40)
                 : frame.path
-                  ? `Frame ${idx + 1}`
-                  : '(empty)';
+                  ? t('liveStream.terminalWindow.frameLabel', { index: idx + 1 })
+                  : t('liveStream.terminalWindow.emptyLabel');
 
               return (
                 <div

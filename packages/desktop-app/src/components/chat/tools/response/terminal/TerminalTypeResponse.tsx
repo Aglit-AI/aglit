@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useMemo } from 'react';
 
 import { P1TerminalOutput } from '@aglit-ai/types';
@@ -8,6 +10,7 @@ import { ToolResponseProps, extractTypedOutput, normalizeTerminalOutput } from '
 
 /** Response preview for p1_terminal (action=type) - shows command output */
 export const TerminalTypeResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
   const typedResult = extractTypedOutput<P1TerminalOutput>(undefined, _meta);
 
   const command = args.text;
@@ -34,7 +37,9 @@ export const TerminalTypeResponse = memo(({ args, isError, _meta }: ToolResponse
       >
         {commandSuccess ? <CheckCircle2 size={12} /> : <XCircle size={12} />}
         <span className="font-medium text-[11px]">
-          {commandSuccess ? 'Command Executed' : `Failed (exit ${exitCode})`}
+          {commandSuccess
+            ? t('toolResponse.commandExecuted')
+            : t('toolResponse.commandFailed', { exitCode: exitCode ?? '?' })}
         </span>
       </div>
       {normalizedCommand && (

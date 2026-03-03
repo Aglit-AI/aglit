@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import { ExternalLink, Globe } from 'lucide-react';
@@ -7,6 +9,7 @@ import { ToolRequestProps } from '../../shared';
 
 /** Request preview for p1_browser (action=navigate) */
 export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
+  const { t } = useTypedTranslation();
   const { url } = args as Record<string, unknown>;
   const resolvedUrl = typeof url === 'string' ? url : '';
 
@@ -14,7 +17,7 @@ export const BrowserNavigateRequest = memo(({ args }: ToolRequestProps) => {
     <div className="space-y-1">
       <div className="flex items-center gap-1.5 text-blue-300">
         <Globe size={12} />
-        <span className="font-medium text-[11px]">Navigate</span>
+        <span className="font-medium text-[11px]">{t('toolRequest.navigateToUrl')}</span>
       </div>
       <div className="flex items-center gap-1.5 text-[10px]">
         <ExternalLink size={10} className="text-blue-400 shrink-0" />

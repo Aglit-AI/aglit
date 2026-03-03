@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { useMemo, useState } from 'react';
 
 import type { LiveStream, SessionPausedAction, ToolExecutionRecord } from '@aglit-ai/types';
@@ -62,6 +64,7 @@ export const ToolItem: React.FC<ToolItemProps> = ({
   getToolResultImages,
   getToolResultAnnotation,
 }) => {
+  const { t } = useTypedTranslation();
   const isToolExpanded = forceExpanded || isExpanded;
   const rawArgs = execution.arguments as Record<string, unknown> | undefined;
   const normalizedId = canonicalizeToolIdentifier(execution.toolName || '');
@@ -409,28 +412,28 @@ export const ToolItem: React.FC<ToolItemProps> = ({
         )}
         {isApprovalRejected ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-rose-200">
-            Rejected
+            {t('common.action.reject')}
           </span>
         ) : execution.isError ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-red-200">
-            Error
+            {t('common.status.error')}
           </span>
         ) : showPendingState ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-amber-200">
-            Pending
+            {t('common.status.pending')}
           </span>
         ) : isExecuting ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-blue-500/40 bg-blue-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-blue-200">
             <Loader2 className="h-3 w-3 animate-spin" />
-            Executing
+            {t('common.status.running')}
           </span>
         ) : hasResult || execution.approvalStatus === 'approved' ? (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-emerald-200">
-            Done
+            {t('common.status.completed')}
           </span>
         ) : (
           <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-slate-500/40 bg-slate-500/10 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-200">
-            Pending
+            {t('common.status.pending')}
           </span>
         )}
       </div>
@@ -449,14 +452,16 @@ export const ToolItem: React.FC<ToolItemProps> = ({
       ) : null}
 
       <div className="mt-3 rounded-lg border border-slate-700/60 bg-slate-900/60 px-3 py-2 text-xs text-slate-300">
-        <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">Arguments</div>
+        <div className="text-[11px] uppercase tracking-wide text-slate-400 mb-2">
+          {t('common.toolDetail.tabs.request')}
+        </div>
         {hasDetailedArgs ? (
           <pre className="whitespace-pre-wrap bg-slate-950/40 p-3 text-[11px] font-mono text-slate-200/80 max-h-60 overflow-auto">
             {fullArgsText}
           </pre>
         ) : (
           <span className="block text-[11px] text-slate-500">
-            No structured arguments captured.
+            {t('common.toolDetail.noArguments')}
           </span>
         )}
       </div>

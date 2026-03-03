@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import { Eye, FileEdit, FilePlus, Trash2 } from 'lucide-react';
@@ -15,11 +17,12 @@ interface FileWritePreviewProps {
 
 // Create file: show the proposed file content
 export const FileWritePreview = memo(({ filePath, content, language }: FileWritePreviewProps) => {
+  const { t } = useTypedTranslation();
   return (
     <div className="space-y-1">
       <div className="flex items-center gap-1.5 text-emerald-300">
         <FilePlus size={12} />
-        <span className="font-medium text-[11px]">Create</span>
+        <span className="font-medium text-[11px]">{t('toolPreviews.file.create')}</span>
         <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
           {shortenPath(filePath)}
         </span>
@@ -47,12 +50,13 @@ interface FileUpdatePreviewProps {
 // Edit file: show diff after execution, or content before execution
 export const FileUpdatePreview = memo(
   ({ filePath, diff, content, language }: FileUpdatePreviewProps) => {
+    const { t } = useTypedTranslation();
     if (diff) {
       return (
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-amber-300">
             <FileEdit size={12} />
-            <span className="font-medium text-[11px]">Edit</span>
+            <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
             <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
               {shortenPath(filePath)}
             </span>
@@ -67,7 +71,7 @@ export const FileUpdatePreview = memo(
         <div className="space-y-1">
           <div className="flex items-center gap-1.5 text-amber-300">
             <FileEdit size={12} />
-            <span className="font-medium text-[11px]">Edit</span>
+            <span className="font-medium text-[11px]">{t('toolPreviews.file.edit')}</span>
             <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
               {shortenPath(filePath)}
             </span>
@@ -92,15 +96,22 @@ interface FileDeletePreviewProps {
 }
 
 export const FileDeletePreview = memo(({ filePath }: FileDeletePreviewProps) => (
-  <div className="flex items-center gap-1.5 text-rose-300">
-    <Trash2 size={12} />
-    <span className="font-medium text-[11px]">Delete</span>
-    <span className="text-[10px] font-mono text-rose-200 truncate" title={filePath}>
-      {filePath}
-    </span>
-  </div>
+  <FileDeletePreviewContent filePath={filePath} />
 ));
 FileDeletePreview.displayName = 'FileDeletePreview';
+
+const FileDeletePreviewContent = ({ filePath }: FileDeletePreviewProps) => {
+  const { t } = useTypedTranslation();
+  return (
+    <div className="flex items-center gap-1.5 text-rose-300">
+      <Trash2 size={12} />
+      <span className="font-medium text-[11px]">{t('toolPreviews.file.delete')}</span>
+      <span className="text-[10px] font-mono text-rose-200 truncate" title={filePath}>
+        {filePath}
+      </span>
+    </div>
+  );
+};
 
 interface FileViewPreviewProps {
   filePath: string;
@@ -111,6 +122,7 @@ interface FileViewPreviewProps {
 
 export const FileViewPreview = memo(
   ({ filePath, content, language, mimeType }: FileViewPreviewProps) => {
+    const { t } = useTypedTranslation();
     const normalizedPath = filePath.toLowerCase();
     const normalizedMime = (mimeType || '').toLowerCase();
     const show3dPreview =
@@ -128,7 +140,7 @@ export const FileViewPreview = memo(
       <div className="space-y-1">
         <div className="flex items-center gap-1.5 text-sky-300">
           <Eye size={12} />
-          <span className="font-medium text-[11px]">Read</span>
+          <span className="font-medium text-[11px]">{t('toolPreviews.file.read')}</span>
           <span className="text-[10px] font-mono text-slate-400 truncate" title={filePath}>
             {shortenPath(filePath)}
           </span>

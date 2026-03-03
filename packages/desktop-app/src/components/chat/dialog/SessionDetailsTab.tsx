@@ -68,9 +68,11 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   sessionProviderSettings,
   onProviderSettingsChange,
   providerSettingsDisabled = false,
-  providerSettingsDisabledReason = 'Stop the session before changing providers.',
+  providerSettingsDisabledReason,
 }: SessionDetailsTabProps) {
   const { t } = useTypedTranslation();
+  const resolvedProviderSettingsDisabledReason =
+    providerSettingsDisabledReason ?? t('chat.dialogErrors.stopSessionBeforeChangingProviders');
 
   // Suppress unused prop warnings - these are handled in the parent dialog header now
   void onCloseResources;
@@ -227,7 +229,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
       setProviderDirty(false);
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : 'Failed to update provider settings.';
+        error instanceof Error
+          ? error.message
+          : t('chat.dialogErrors.failedUpdateProviderSettings');
       analyticsService.trackEvent('chat_provider_settings_save_failed', {
         session_id: displaySessionId,
         error_message: message,
@@ -294,7 +298,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
         {/* Chat AI row */}
         <div className="px-3 py-2 border-b border-slate-800/50">
           <div className="space-y-1.5">
-            <span className="text-[11px] sm:text-xs text-slate-400">Chat AI</span>
+            <span className="text-[11px] sm:text-xs text-slate-400">
+              {t('common.sessionSettings.chatAiProvider')}
+            </span>
             <div className="flex items-center gap-1.5">
               {(() => {
                 const iconProvider =
@@ -320,7 +326,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
                 disabled={providerSettingsDisabled}
                 className="flex-1 min-w-0 appearance-none rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60 cursor-pointer"
               >
-                <option value="">{sessionConfigSummary.provider ?? 'Default'}</option>
+                <option value="">
+                  {sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
+                </option>
                 {availableProviders.map((provider: Provider) => (
                   <option key={provider} value={provider}>
                     {providerDisplayLabel(provider)}
@@ -338,7 +346,7 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
               }}
               onBlur={handleChatModelBlur}
               disabled={providerSettingsDisabled || !chatProvider}
-              placeholder={sessionConfigSummary.model ?? 'Model'}
+              placeholder={sessionConfigSummary.model ?? t('agents.model')}
               list={chatProvider ? `chat-model-options-${chatProvider}` : undefined}
               className="w-full rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60"
             />
@@ -357,7 +365,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             {providerError ? (
               <span className="text-[11px] text-rose-300">{providerError}</span>
             ) : providerSettingsDisabled ? (
-              <span className="text-[11px] text-slate-500">{providerSettingsDisabledReason}</span>
+              <span className="text-[11px] text-slate-500">
+                {resolvedProviderSettingsDisabledReason}
+              </span>
             ) : (
               <span />
             )}
@@ -367,7 +377,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
               disabled={providerSettingsDisabled || providerSaving || !onProviderSettingsChange}
               className="rounded-md bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-sky-500 disabled:opacity-60"
             >
-              {providerSaving ? 'Saving…' : 'Save'}
+              {providerSaving
+                ? t('common.sessionSettings.saving')
+                : t('common.sessionSettings.save')}
             </button>
           </div>
         )}

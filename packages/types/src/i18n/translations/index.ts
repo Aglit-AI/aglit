@@ -25,8 +25,28 @@ import { manualLocalizationAgentsUiBatch1 } from './manual-localization-agents-u
 import { manualLocalizationAgentsUiBatch2 } from './manual-localization-agents-ui-batch2';
 import { manualLocalizationAgentsUiBatch3 } from './manual-localization-agents-ui-batch3';
 import { manualLocalizationAgentsUiBatch4 } from './manual-localization-agents-ui-batch4';
+import { manualLocalizationAgentsUiBatch5 } from './manual-localization-agents-ui-batch5';
+import { manualLocalizationAgentsUiBatch6 } from './manual-localization-agents-ui-batch6';
+import { manualLocalizationAgentsUiBatch7 } from './manual-localization-agents-ui-batch7';
+import { manualLocalizationAgentsUiBatch8 } from './manual-localization-agents-ui-batch8';
+import { manualLocalizationAgentsUiBatch9 } from './manual-localization-agents-ui-batch9';
 import { manualLocalizationCommonTouchId } from './manual-localization-common-touch-id';
+import { manualLocalizationCommonUiBatch1 } from './manual-localization-common-ui-batch1';
+import { manualLocalizationHomeUiBatch1 } from './manual-localization-home-ui-batch1';
 import { manualLocalizationAdditions } from './manual-localization-additions';
+import { manualLocalizationSetupWizardBatch1 } from './manual-localization-setup-wizard-batch1';
+import { manualLocalizationSettingsUiBatch1 } from './manual-localization-settings-ui-batch1';
+import { manualLocalizationToolRequestUiBatch1 } from './manual-localization-tool-request-ui-batch1';
+import { manualLocalizationToolPreviewsBatch1 } from './manual-localization-tool-previews-batch1';
+import { manualLocalizationChatVoiceBatch1 } from './manual-localization-chat-voice-batch1';
+import { manualLocalizationChatAutopilotBatch1 } from './manual-localization-chat-autopilot-batch1';
+import { manualLocalizationChatMirroringBatch1 } from './manual-localization-chat-mirroring-batch1';
+import { manualLocalizationChatDialogErrorsBatch1 } from './manual-localization-chat-dialog-errors-batch1';
+import { manualLocalizationChatTimelineBatch1 } from './manual-localization-chat-timeline-batch1';
+import { manualLocalizationChatDialogsBatch2 } from './manual-localization-chat-dialogs-batch2';
+import { manualLocalizationLiveStreamUiBatch1 } from './manual-localization-live-stream-ui-batch1';
+import { manualLocalizationLiveStreamUiBatch2 } from './manual-localization-live-stream-ui-batch2';
+import { manualLocalizationLiveStreamUiBatch3 } from './manual-localization-live-stream-ui-batch3';
 import { manualLocalizationSessionHistory } from './manual-localization-session-history';
 import { manualLocalizationSchemaEditor } from './manual-localization-schema-editor';
 import { manualLocalizationTaskUiBatch1 } from './manual-localization-task-ui-batch1';
@@ -75,6 +95,68 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     manualLocalizationAgentsUiBatch3[language as keyof typeof manualLocalizationAgentsUiBatch3];
   const agentsUiBatch4Additions =
     manualLocalizationAgentsUiBatch4[language as keyof typeof manualLocalizationAgentsUiBatch4];
+  const agentsUiBatch5Additions =
+    manualLocalizationAgentsUiBatch5[language as keyof typeof manualLocalizationAgentsUiBatch5];
+  const agentsUiBatch6Additions =
+    manualLocalizationAgentsUiBatch6[language as keyof typeof manualLocalizationAgentsUiBatch6];
+  const agentsUiBatch7Additions =
+    manualLocalizationAgentsUiBatch7[language as keyof typeof manualLocalizationAgentsUiBatch7];
+  const agentsUiBatch8Additions =
+    manualLocalizationAgentsUiBatch8[language as keyof typeof manualLocalizationAgentsUiBatch8];
+  const agentsUiBatch9Additions =
+    manualLocalizationAgentsUiBatch9[language as keyof typeof manualLocalizationAgentsUiBatch9];
+  const commonUiBatch1Additions =
+    manualLocalizationCommonUiBatch1[language as keyof typeof manualLocalizationCommonUiBatch1];
+  const homeUiBatch1Additions =
+    manualLocalizationHomeUiBatch1[language as keyof typeof manualLocalizationHomeUiBatch1];
+  const setupWizardBatch1Additions =
+    manualLocalizationSetupWizardBatch1[
+      language as keyof typeof manualLocalizationSetupWizardBatch1
+    ];
+  const settingsUiBatch1Additions =
+    manualLocalizationSettingsUiBatch1[language as keyof typeof manualLocalizationSettingsUiBatch1];
+  const toolRequestUiBatch1Additions =
+    manualLocalizationToolRequestUiBatch1[
+      language as keyof typeof manualLocalizationToolRequestUiBatch1
+    ];
+  const toolPreviewsBatch1Additions =
+    manualLocalizationToolPreviewsBatch1[
+      language as keyof typeof manualLocalizationToolPreviewsBatch1
+    ];
+  const chatVoiceBatch1Additions =
+    manualLocalizationChatVoiceBatch1[language as keyof typeof manualLocalizationChatVoiceBatch1];
+  const chatAutopilotBatch1Additions =
+    manualLocalizationChatAutopilotBatch1[
+      language as keyof typeof manualLocalizationChatAutopilotBatch1
+    ];
+  const chatMirroringBatch1Additions =
+    manualLocalizationChatMirroringBatch1[
+      language as keyof typeof manualLocalizationChatMirroringBatch1
+    ];
+  const chatTimelineBatch1Additions =
+    manualLocalizationChatTimelineBatch1[
+      language as keyof typeof manualLocalizationChatTimelineBatch1
+    ];
+  const chatDialogErrorsBatch1Additions =
+    manualLocalizationChatDialogErrorsBatch1[
+      language as keyof typeof manualLocalizationChatDialogErrorsBatch1
+    ];
+  const chatDialogsBatch2Additions =
+    manualLocalizationChatDialogsBatch2[
+      language as keyof typeof manualLocalizationChatDialogsBatch2
+    ];
+  const liveStreamUiBatch1Additions =
+    manualLocalizationLiveStreamUiBatch1[
+      language as keyof typeof manualLocalizationLiveStreamUiBatch1
+    ];
+  const liveStreamUiBatch2Additions =
+    manualLocalizationLiveStreamUiBatch2[
+      language as keyof typeof manualLocalizationLiveStreamUiBatch2
+    ];
+  const liveStreamUiBatch3Additions =
+    manualLocalizationLiveStreamUiBatch3[
+      language as keyof typeof manualLocalizationLiveStreamUiBatch3
+    ];
   const commonTouchIdAdditions =
     manualLocalizationCommonTouchId[language as keyof typeof manualLocalizationCommonTouchId];
   const localizationPassAdditions =
@@ -113,6 +195,66 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
   }
   if (agentsUiBatch4Additions) {
     mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch4Additions.translation);
+  }
+  if (agentsUiBatch5Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch5Additions.translation);
+  }
+  if (agentsUiBatch6Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch6Additions.translation);
+  }
+  if (agentsUiBatch7Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch7Additions.translation);
+  }
+  if (agentsUiBatch8Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch8Additions.translation);
+  }
+  if (agentsUiBatch9Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, agentsUiBatch9Additions.translation);
+  }
+  if (commonUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, commonUiBatch1Additions.translation);
+  }
+  if (homeUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, homeUiBatch1Additions.translation);
+  }
+  if (setupWizardBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, setupWizardBatch1Additions.translation);
+  }
+  if (settingsUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, settingsUiBatch1Additions.translation);
+  }
+  if (toolRequestUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolRequestUiBatch1Additions.translation);
+  }
+  if (toolPreviewsBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, toolPreviewsBatch1Additions.translation);
+  }
+  if (chatVoiceBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatVoiceBatch1Additions.translation);
+  }
+  if (chatAutopilotBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatAutopilotBatch1Additions.translation);
+  }
+  if (chatMirroringBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatMirroringBatch1Additions.translation);
+  }
+  if (chatTimelineBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatTimelineBatch1Additions.translation);
+  }
+  if (chatDialogErrorsBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatDialogErrorsBatch1Additions.translation);
+  }
+  if (chatDialogsBatch2Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, chatDialogsBatch2Additions.translation);
+  }
+  if (liveStreamUiBatch1Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, liveStreamUiBatch1Additions.translation);
+  }
+  if (liveStreamUiBatch2Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, liveStreamUiBatch2Additions.translation);
+  }
+  if (liveStreamUiBatch3Additions) {
+    mergedTranslation = deepMerge(mergedTranslation, liveStreamUiBatch3Additions.translation);
   }
   if (commonTouchIdAdditions) {
     mergedTranslation = deepMerge(mergedTranslation, commonTouchIdAdditions.translation);
@@ -155,6 +297,26 @@ function applyManualAdditions<T extends { translation: Record<string, unknown> }
     !agentsUiBatch2Additions &&
     !agentsUiBatch3Additions &&
     !agentsUiBatch4Additions &&
+    !agentsUiBatch5Additions &&
+    !agentsUiBatch6Additions &&
+    !agentsUiBatch7Additions &&
+    !agentsUiBatch8Additions &&
+    !agentsUiBatch9Additions &&
+    !commonUiBatch1Additions &&
+    !homeUiBatch1Additions &&
+    !setupWizardBatch1Additions &&
+    !settingsUiBatch1Additions &&
+    !toolRequestUiBatch1Additions &&
+    !toolPreviewsBatch1Additions &&
+    !chatVoiceBatch1Additions &&
+    !chatAutopilotBatch1Additions &&
+    !chatMirroringBatch1Additions &&
+    !chatTimelineBatch1Additions &&
+    !chatDialogErrorsBatch1Additions &&
+    !chatDialogsBatch2Additions &&
+    !liveStreamUiBatch1Additions &&
+    !liveStreamUiBatch2Additions &&
+    !liveStreamUiBatch3Additions &&
     !commonTouchIdAdditions &&
     !localizationPassAdditions &&
     !sessionHistoryAdditions &&

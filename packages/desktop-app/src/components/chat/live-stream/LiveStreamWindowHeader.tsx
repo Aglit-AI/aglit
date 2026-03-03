@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { type ReactNode, memo } from 'react';
 
 import type { LiveStream } from '@aglit-ai/types';
@@ -60,6 +62,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
   onFocus,
   onOpenInEditor,
 }: LiveStreamWindowHeaderProps) {
+  const { t } = useTypedTranslation();
   const isPreview = variant === 'preview';
   const isRunning = status === 'running';
   const isError = status === 'error';
@@ -123,7 +126,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             onClick={onFocus}
             className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
-            title="Focus window"
+            title={t('liveStream.windowHeader.focusWindow')}
           >
             <Focus className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
           </button>
@@ -132,7 +135,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             onClick={onOpenInEditor}
             className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
-            title="Open in editor"
+            title={t('liveStream.windowHeader.openInEditor')}
           >
             <ExternalLink className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
           </button>
@@ -141,7 +144,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             onClick={onSettings}
             className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
-            title="Settings"
+            title={t('liveStream.windowHeader.settings')}
           >
             <Settings className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
           </button>
@@ -150,7 +153,7 @@ export const LiveStreamWindowHeader = memo(function LiveStreamWindowHeader({
           <button
             onClick={onClose}
             className="p-1 hover:bg-slate-700 text-slate-400 hover:text-white rounded transition-colors"
-            title="Close"
+            title={t('liveStream.windowHeader.close')}
           >
             <X className={isPreview ? 'h-3 w-3' : 'h-4 w-4'} />
           </button>

@@ -371,43 +371,69 @@ export const AppOpenResponsePreview = memo(
     const { t } = useTypedTranslation();
     const statuses: StatusEntry[] = [];
     statuses.push({
-      label: 'Status',
-      value: success ? 'Opened successfully' : 'Failed to open',
+      label: t('toolPreviews.app.statusLabel'),
+      value: success
+        ? t('toolPreviews.app.openedSuccessfully')
+        : t('toolPreviews.app.failedToOpen'),
       tone: success ? 'success' : 'danger',
     });
 
     if (launchConfirmed === true) {
-      statuses.push({ label: 'Launch confirmation', value: 'Windows detected', tone: 'success' });
+      statuses.push({
+        label: t('toolPreviews.app.launchConfirmationLabel'),
+        value: t('toolPreviews.app.windowsDetected'),
+        tone: 'success',
+      });
     } else if (launchConfirmed === false) {
-      statuses.push({ label: 'Launch confirmation', value: 'Not detected yet', tone: 'warning' });
+      statuses.push({
+        label: t('toolPreviews.app.launchConfirmationLabel'),
+        value: t('toolPreviews.app.notDetectedYet'),
+        tone: 'warning',
+      });
     }
 
     if (frontmost === true) {
-      statuses.push({ label: 'Frontmost status', value: 'Confirmed frontmost', tone: 'success' });
+      statuses.push({
+        label: t('toolPreviews.app.frontmostStatusLabel'),
+        value: t('toolPreviews.app.confirmedFrontmost'),
+        tone: 'success',
+      });
     } else if (frontmost === false) {
-      statuses.push({ label: 'Frontmost status', value: 'Window in background', tone: 'warning' });
+      statuses.push({
+        label: t('toolPreviews.app.frontmostStatusLabel'),
+        value: t('toolPreviews.app.windowInBackground'),
+        tone: 'warning',
+      });
     } else if (activateApp) {
       statuses.push({
-        label: 'Frontmost status',
-        value: 'macOS did not confirm foreground yet',
+        label: t('toolPreviews.app.frontmostStatusLabel'),
+        value: t('toolPreviews.app.macDidNotConfirmForegroundYet'),
         tone: 'neutral',
       });
     }
 
     statuses.push({
-      label: 'Live stream',
-      value: liveStreamEnabled ? 'Enabled for this app' : 'Bundle ID required for streaming',
+      label: t('toolPreviews.app.liveStreamLabel'),
+      value: liveStreamEnabled
+        ? t('toolPreviews.app.liveStreamEnabledForApp')
+        : t('toolPreviews.app.bundleIdRequiredForStreaming'),
       tone: liveStreamEnabled ? 'success' : 'warning',
     });
 
     statuses.push({
-      label: 'Focus requested',
-      value: activateApp ? 'Agent asked to activate window' : 'Leave background as-is',
+      label: t('toolPreviews.app.focusRequestedLabel'),
+      value: activateApp
+        ? t('toolPreviews.app.agentAskedToActivateWindow')
+        : t('toolPreviews.app.leaveBackgroundAsIs'),
       tone: 'neutral',
     });
 
     const headerTone = success ? 'text-emerald-300' : 'text-rose-300';
-    const title = success ? (appName ? `Opened ${appName}` : 'Open App Result') : 'Open App Failed';
+    const title = success
+      ? appName
+        ? t('toolPreviews.app.openedAppTitle', { name: appName })
+        : t('toolPreviews.app.openAppResult')
+      : t('toolPreviews.app.openAppFailed');
     const previewSource = streamFrameSrc ?? screenshotUrl;
     const showStreamPreview = Boolean(previewSource || streamLabel || streamId);
 
@@ -429,7 +455,7 @@ export const AppOpenResponsePreview = memo(
             resolveStreamById={resolveStreamById}
             resolveAssetUrl={resolveAssetUrl}
             preferLiveStreamFrames
-            emptyLabel="Waiting for live stream frame…"
+            emptyLabel={t('toolPreviews.app.waitingForLiveStreamFrame')}
           />
         )}
         {summary && (

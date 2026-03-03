@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 // Terminal response components
 import { memo } from 'react';
 
@@ -10,6 +12,7 @@ export { TerminalTypeResponse } from './TerminalTypeResponse';
 
 // p1_terminal (action=close)
 export const CloseTerminalResponse = memo(({ isError }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
   return (
     <div className="flex items-center gap-1.5">
       {isError ? (
@@ -18,7 +21,7 @@ export const CloseTerminalResponse = memo(({ isError }: ToolResponseProps) => {
         <CheckCircle2 size={12} className="text-emerald-300" />
       )}
       <span className={`font-medium text-[11px] ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
-        {isError ? 'Close Failed' : 'Terminal Closed'}
+        {isError ? t('toolResponse.closeFailed') : t('toolResponse.terminalClosed')}
       </span>
     </div>
   );
@@ -27,6 +30,7 @@ CloseTerminalResponse.displayName = 'CloseTerminalResponse';
 
 // p1_terminal (action=list)
 export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
   const listSessions = !args.windowId;
   const result = extractTypedOutput<{
     output?: string;
@@ -42,7 +46,8 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
     result?.output ??
     (typeof _meta?.terminal === 'object'
       ? (((_meta.terminal as Record<string, unknown>).lastOutputPreview as string) ??
-         ((_meta.terminal as Record<string, unknown>).content as string) ?? null)
+        ((_meta.terminal as Record<string, unknown>).content as string) ??
+        null)
       : null) ??
     (_meta?.content as string) ??
     null;
@@ -50,14 +55,16 @@ export const ViewTerminalResponse = memo(({ args, isError, _meta }: ToolResponse
 
   return (
     <div className="space-y-1">
-      <div className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}>
+      <div
+        className={`flex items-center gap-1.5 ${isError ? 'text-rose-300' : 'text-emerald-300'}`}
+      >
         {isError ? <XCircle size={12} /> : <Eye size={12} />}
         <span className="font-medium text-[11px]">
           {isError
-            ? 'List Failed'
+            ? t('toolResponse.listFailed')
             : listSessions
-              ? `${sessionCount} terminal${sessionCount !== 1 ? 's' : ''}`
-              : 'Terminal Snapshot'}
+              ? t('toolResponse.sessionCount', { count: sessionCount })
+              : t('toolResponse.terminalSnapshot')}
         </span>
       </div>
       {hasOutput && (

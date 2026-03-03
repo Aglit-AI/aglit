@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo } from 'react';
 
 import { CheckCircle, ExternalLink, XCircle } from 'lucide-react';
@@ -16,6 +18,7 @@ interface CapturedFrame {
 
 /** Response preview for p1_browser (action=navigate) */
 export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolResponseProps) => {
+  const { t } = useTypedTranslation();
   const result = extractTypedOutput<{
     url?: string;
     title?: string;
@@ -38,7 +41,7 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
       >
         {success ? <CheckCircle size={12} /> : <XCircle size={12} />}
         <span className="font-medium text-[11px]">
-          {success ? 'Page Loaded' : 'Navigation Failed'}
+          {success ? t('toolResponse.pageLoaded') : t('toolResponse.navigationFailed')}
         </span>
       </div>
       <div className="flex items-center gap-1.5 text-[10px]">
@@ -62,7 +65,7 @@ export const BrowserNavigateResponse = memo(({ args, isError, _meta }: ToolRespo
         <div className="rounded overflow-hidden border border-slate-700/60">
           <SecureImage
             src={screenshotUrl}
-            alt={title || 'Page screenshot'}
+            alt={title || t('toolResponse.pageLoaded')}
             className="w-full h-auto max-h-[100px] object-contain bg-slate-900"
             loading="lazy"
           />

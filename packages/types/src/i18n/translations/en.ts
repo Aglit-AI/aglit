@@ -145,6 +145,9 @@ export const en = {
         launching: 'Launching...',
         revoking: 'Revoking...',
       },
+      toast: {
+        closeNotification: 'Close notification',
+      },
       nav: {
         home: 'Home',
         agents: 'Agents',
@@ -279,6 +282,22 @@ export const en = {
         pending: 'Pending',
         completed: 'Completed',
         failed: 'Failed',
+      },
+      searchList: {
+        searchPlaceholder: 'Search...',
+        createButtonText: 'Create',
+        emptyStateTitle: 'No items yet',
+        emptyStateDescription: 'Create your first item to get started',
+        noResultsTitle: 'No results found',
+        noResultsDescription: 'Try a different search term',
+        configureActionLabel: 'Configure',
+        loading: 'Loading...',
+        clearSearch: 'Clear search',
+      },
+      assistantReasoningDialog: {
+        title: 'Reasoning',
+        todosAction: 'Todos',
+        closeAriaLabel: 'Close dialog',
       },
       time: {
         justNow: 'Just now',
@@ -735,6 +754,37 @@ export const en = {
         task: 'Create an automated task for me',
         tool: 'Help me build a tool',
       },
+      widgets: {
+        title: 'Widgets',
+        subtitle: 'Package-managed snapshots populated by recent tasks.',
+        loading: 'Loading widgets...',
+        loadError: 'Failed to load widgets.',
+        noChartData: 'No chart data yet.',
+        noMetricData: 'No metric data yet.',
+        noTablePreview: 'No table preview yet.',
+        mediaFallback: 'Media',
+        tooltip: {
+          valueLabel: 'y',
+          xLabel: 'x: {{label}}',
+        },
+        aria: {
+          selectWidget: 'Select widget',
+          deselectWidget: 'Deselect widget',
+        },
+        delete: {
+          single: 'Delete widget',
+          multiple: 'Delete {{count}} widgets',
+        },
+        detail: {
+          closeAriaLabel: 'Close',
+          updatedAt: 'Updated {{value}}',
+          noDataYet: 'No data yet',
+          noTableData: 'No table data.',
+          pageOf: 'Page {{page}} of {{total}}',
+          previous: 'Previous',
+          next: 'Next',
+        },
+      },
       welcome: {
         title: 'Welcome to Aglit',
         subtitle: 'Your AI-powered assistant for automation and productivity.',
@@ -824,6 +874,81 @@ export const en = {
       // Documentation
       modelSpiDocs: 'Custom Endpoint Docs',
       avatarDocs: 'Avatar Documentation',
+      anywhereAccessUnlock: {
+        title: 'Unlock Anywhere Access',
+        description:
+          'Use a paid plan or share Aglit AI to get a one-time 30-day Anywhere Access unlock.',
+        shareText: 'I use Aglit AI to run agents from desktop, web, and mobile.',
+        platform: {
+          facebook: 'Facebook',
+          messages: 'Messages',
+          tiktok: 'TikTok',
+          instagram: 'Instagram',
+          shareLink: 'Share Link',
+        },
+        optionUpgrade: {
+          title: 'Option 1: Upgrade your plan',
+          description: 'Paid plans include persistent Anywhere Access without a monthly re-share.',
+          action: 'Upgrade plan',
+        },
+        optionShare: {
+          title: 'Option 2: Share and unlock for 30 days',
+          description: 'Share Aglit AI on one supported platform, then claim your one-time unlock.',
+        },
+        badges: {
+          oneTimeUnlock: 'One-time unlock',
+          platformRequired: 'Platform required',
+        },
+        actions: {
+          copyShareableLink: 'Copy shareable link',
+          activating: 'Activating unlock...',
+          selectPlatform: 'Select a platform to continue',
+          confirmingShareIntent: 'Confirming share intent ({{seconds}}s)',
+          activateAfterShare: 'I shared on {{platform}} - Activate Anywhere Access',
+        },
+        messages: {
+          postThenClaim:
+            'Post your share on {{platform}}, then come back and claim your 1-month unlock.',
+          completeThenClaim:
+            'Complete your {{platform}} share, then come back and claim your 1-month unlock.',
+          shareLinkCopied:
+            'Shareable link copied. Share it anywhere, then claim your 1-month unlock.',
+          bestEffortWait:
+            'Best-effort check: wait {{seconds}}s after opening the share flow before claiming.',
+        },
+        errors: {
+          copyFailedWithReason: '{{reason}}. You can still share manually: {{shareLink}}',
+          copyFailed: 'Could not copy link. You can still share manually: {{shareLink}}',
+          activateFailed: 'Unable to activate Anywhere Access. Please try again.',
+          alreadyClaimed:
+            'This account has already used the one-time social unlock. Upgrade to keep Anywhere Access enabled.',
+          claimFailed: 'Failed to claim unlock.',
+        },
+      },
+      sttCorrections: {
+        title: 'Speech Corrections',
+        subtitle: 'Fix commonly misheard words',
+        noCorrectionsConfigured: 'No corrections configured',
+        correctionCount: '{{count}} correction',
+        correctionCount_other: '{{count}} corrections',
+        dialogDescription:
+          'Add corrections for words that are commonly misheard by speech recognition. For example, \"you kiss\" might be misheard for \"Lucas\".',
+        fields: {
+          misheard: 'Misheard',
+          corrected: 'Corrected',
+          misheardWord: 'Misheard word',
+          correctWord: 'Correct word',
+        },
+        actions: {
+          removeCorrection: 'Remove correction',
+          addNewCorrection: 'Add new correction',
+          addCorrection: 'Add correction',
+        },
+        errors: {
+          loadFailed: 'Failed to load STT corrections:',
+          saveFailed: 'Failed to save STT corrections:',
+        },
+      },
     },
     settingsDialog: {
       tabs: {
@@ -1131,6 +1256,14 @@ export const en = {
       },
       preview: {
         assistant: 'Assistant',
+      },
+    },
+    auth: {
+      providerButtons: {
+        signInWithGoogle: 'Sign in with Google',
+        signInWithApple: 'Sign in with Apple',
+        google: 'Google',
+        apple: 'Apple',
       },
     },
     voice: {
@@ -1681,10 +1814,482 @@ export const en = {
         remoteAccess: 'Remote access',
         selectAgentForApiKeys: 'Select an agent to view and manage its API keys.',
       },
+      apiKeysPanel: {
+        noAgentSelected: 'No agent selected',
+        failedToLoad: 'Failed to load API keys',
+        loadFallbackWarn: 'API keys config not found, using defaults',
+        failedToDelete: 'Failed to delete API key',
+        copyFailed: 'Failed to copy to clipboard',
+        loading: 'Loading API keys...',
+        pageOf: '{{page}} of {{total}}',
+        hideKey: 'Hide key',
+        showKey: 'Show key',
+        copyToClipboard: 'Copy to clipboard',
+        created: 'Created {{date}}',
+        lastUsed: 'Last used {{date}}',
+        deleteApiKey: 'Delete API key',
+        noKeys: 'No API keys generated yet',
+        generateFirstHint: 'Generate your first API key above to get started with integrations',
+      },
+      apiKeyGenerator: {
+        placeholder: "Enter a name for this key (e.g., 'Production App', 'Mobile Client')",
+        enterNameError: 'Please enter a name for the API key',
+        failedCreate: 'Failed to create API key',
+        failedGenerate: 'Failed to generate API key',
+        copyFailed: 'Failed to copy to clipboard',
+        createAction: 'Create API Key',
+        creatingAction: 'Creating...',
+        nameDialogTitle: 'Name Your API Key',
+        nameLabel: 'API Key Name',
+        nameFieldPlaceholder: 'e.g., Production App, Mobile Client',
+        generateAction: 'Generate',
+        generatingAction: 'Generating...',
+        generateApiKeyAction: 'Generate API Key',
+        generatedTitle: 'API Key Generated',
+        keyLabel: 'API Key',
+        importantNotice:
+          'Important: This API key will only be displayed once for security reasons. Make sure to copy it now and store it in a secure location.',
+        generatedWithName: 'API Key Generated: {{name}}',
+        inlineImportantNotice:
+          'Important: This key will only be shown once. Copy and store it securely.',
+        generateNewTitle: 'Generate New API Key',
+        fullImportantNotice:
+          'Important: API keys are only shown in full when first created. After that, they are permanently truncated for security. Make sure to copy and store them securely when generated.',
+        generatedSuccessTitle: 'API Key Generated Successfully',
+        nameWithColon: 'Name:',
+        keyWithColon: 'API Key:',
+        securityNotice:
+          "Security Notice: This API key will only be displayed once for security reasons. Make sure to copy it now and store it in a secure location. You won't be able to view the full key again.",
+        copyToClipboard: 'Copy to clipboard',
+      },
+      toolsTab: {
+        settingsAriaLabel: 'Tool access settings',
+        title: 'Tool Access',
+        description:
+          'Select the capabilities this agent can call and configure any required context.',
+        loadingTools: 'Loading available tools…',
+        loadError: 'We couldn’t load the tool catalog. Please try again in a moment.',
+        savedSuccess: 'Saved successfully.',
+        controls: {
+          title: 'Tool Access Controls',
+          description: 'Choose how this agent requests approval before running tools.',
+          riskyApproval: {
+            title: 'Approval for Risky Tools',
+            description:
+              'Pause execution and ask for a human decision before running tools that could modify files, exfiltrate data, or trigger new agents.',
+          },
+          askReason: {
+            title: 'Ask for a reason',
+            description: 'Show the agent’s explanation alongside approval requests.',
+          },
+          timeout: {
+            title: 'Tool timeout',
+            description:
+              'Abort tools that run longer than this limit to keep sessions responsive. Leave blank for no timeout.',
+            unit: 'sec',
+          },
+        },
+      },
+      skillsTab: {
+        title: 'Skills',
+        description: 'Attach global skills this agent should receive as recommended guidance.',
+        searchPlaceholder: 'Search skills',
+        loading: 'Loading skills...',
+        empty: 'No skills found.',
+        actionsSummary: 'Actions: {{actions}}',
+        skillSubtitle: {
+          website: 'Website: {{website}}',
+          appWithName: 'App: {{appName}} ({{appId}})',
+          app: 'App: {{appId}}',
+          none: 'No description',
+        },
+      },
+      publishConfigurator: {
+        toggleAriaLabel: 'Toggle {{title}}',
+        freePlan: {
+          noticeTitle: 'Free plan notice',
+          noticeDescription:
+            'Free links rotate occasionally. Upgrade to lock a custom domain and faster provisioning.',
+          upgradeAction: 'Upgrade plan',
+        },
+        visibility: {
+          title: 'Visibility settings',
+          description: 'Decide what visitors can see in the remote chat experience.',
+          publishFirstHint: 'Publish first to unlock these switches. Updates save instantly.',
+        },
+        preferences: {
+          showToolActivity: {
+            title: 'Show Tool Activity',
+            description: 'Include tool executions within the timeline.',
+          },
+        },
+        requireApiKey: {
+          title: 'Require API key',
+          description: 'Gate the remote chat behind a key you control.',
+          toggleAriaLabel: 'Toggle API key requirement',
+        },
+        apiKey: {
+          title: 'Generate an API key',
+          description: 'Create a scoped key for integrations or quick sharing.',
+          generating: 'Generating…',
+          generate: 'Generate',
+          copied: 'Copied!',
+          savedAsHint: 'Saved as {{name}}. Store it now—we only show it once.',
+          keysIncludeTimestamp: 'Keys include a timestamp so you can rotate or revoke them later.',
+        },
+        warning: {
+          title: 'Warning:',
+          description:
+            'This is a 3rd party chat. Avoid entering sensitive information unless you know the creator.',
+        },
+      },
+      versionHistoryPanel: {
+        systemActor: 'system',
+        loadingHistory: 'Loading version history…',
+        compareLabel: 'Compare',
+        toLabel: 'to',
+        selectFrom: 'Select from…',
+        selectTo: 'Select to…',
+        selectTwoVersions: 'Select two versions to compare.',
+        loadingDelta: 'Loading delta…',
+        sameVersionNoDifferences: 'Comparing the same version - no differences.',
+        noDifferences: 'No differences between these versions.',
+        summary: 'Changes — Added {{added}}, Removed {{removed}}, Modified {{modified}}',
+        oldLabel: 'Old',
+        newLabel: 'New',
+        empty: {
+          currentVersionPrefix: 'This agent is currently on version',
+          currentVersionValue: 'v1.0',
+          nextVersionHint: 'Making changes to tools or description will create version v1.1',
+        },
+        changeDescription: {
+          added: 'Added {{field}}',
+          removed: 'Removed {{field}}',
+          modified: 'Modified {{field}}',
+        },
+      },
+      toolCard: {
+        operationFallback: 'Performs the {{operation}} operation.',
+      },
+      connectors: {
+        title: 'Connectors',
+        description:
+          'Connect your agent to ChatGPT, Claude Desktop, Codex, Claude Web/Mobile, and other AI assistants.',
+        providers: {
+          claudeWeb: 'Claude Web',
+          claudeDesktop: 'Claude Desktop',
+          claudeCode: 'Claude Code',
+          chatgpt: 'ChatGPT',
+          codex: 'Codex',
+          geminiCode: 'Gemini Code',
+          geminiWeb: 'Gemini Web',
+          qwenCode: 'Qwen Code',
+        },
+        common: {
+          setupInstructions: 'Setup Instructions:',
+          publishing: 'Publishing...',
+          publishNow: 'Publish now',
+          resolvingCliPaths: 'Resolving CLI paths…',
+        },
+        mcp: {
+          title: 'MCP',
+          description:
+            'Access your agent via Model Context Protocol (MCP). Use the URL for remote HTTP/SSE clients, or StdIO for local integrations.',
+          providers: {
+            url: 'URL',
+            stdio: 'StdIO',
+          },
+        },
+        cli: {
+          status: {
+            enabling: 'Enabling…',
+            enabled: '✅ MCP Enabled',
+            enableMcpServer: 'Enable MCP Server',
+          },
+          mcpUrlPublished: '✓ MCP URL published',
+          publishMcpUrlFirst: 'Publish your MCP URL first.',
+          steps: {
+            reviewCommands: 'Review the commands below. They remove the server and add this agent.',
+            clickLaunch: 'Click Launch to run them automatically.',
+            copyAndPaste: 'Or copy and paste them into your terminal.',
+          },
+          commandsWeRun: 'Commands we run',
+          copyCommands: 'Copy commands',
+          emptyMessage: {
+            claudeCode:
+              'Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available.',
+            codex:
+              'Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available.',
+            geminiCode:
+              'Unable to locate the packaged Gemini CLI. We will fall back to the global `gemini` binary if available.',
+            qwenCode:
+              'Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available.',
+          },
+        },
+        claudeDesktop: {
+          status: {
+            configuring: 'Configuring...',
+            configured: '✅ Configured',
+          },
+          steps: {
+            pressConfigure: 'Press the Configure button below.',
+            autoConfigure: 'This will automatically configure Claude Desktop with this agent.',
+            launchClaudeDesktop: 'Launch Claude Desktop to start using this agent.',
+          },
+          note: 'Note: Disable other connectors to avoid confusing the LLM.',
+          successMessage: '✅ Successfully configured for Claude Desktop',
+          errorMessage: '❌ Configuration failed. Use the Configure button below to try again.',
+          imageAlt: 'Claude Desktop Guide',
+        },
+        remote: {
+          anthropic: {
+            goTo: 'Go to',
+            addCustomConnector: 'Click "Add custom connector"',
+            enterMcpEndpoint: 'Enter the MCP endpoint above',
+            note: 'Note: We recommend disabling your other connectors to avoid confusing the LLM.',
+            guideImageAlt: 'Anthropic Remote Guide - How to add MCP connector in Claude.ai',
+          },
+          chatgpt: {
+            steps: {
+              openChatgpt: 'Open ChatGPT and create or edit a Custom GPT.',
+              openActions:
+                'In the Configure tab, open the Actions section and choose "Add action".',
+              useEndpoint:
+                'Use the MCP endpoint above with a generated API key to connect your agent.',
+            },
+            tip: 'Tip: Use the Generate Instructions button below to finish the Custom GPT setup.',
+            images: {
+              connectorsAlt: 'OpenAI connectors panel showing how to add an MCP endpoint',
+              devModeAlt: 'OpenAI dev mode instructions for configuring custom GPT actions',
+            },
+          },
+          generic: {
+            steps: {
+              copyEndpoint: 'Copy the MCP endpoint above and generate an API key.',
+              addServer:
+                'Add a new MCP server in clients like Cursor, Windsurf, or Claude Desktop.',
+              useEndpointAndKey: 'Use the copied endpoint URL and API key when prompted.',
+            },
+          },
+          publishDescription:
+            'Publish your agent to get a secure MCP endpoint compatible with Cursor, Windsurf, Claude Desktop, and other MCP clients.',
+          publishHint: 'Use the "Publish" button below to create an MCP endpoint.',
+        },
+        stdio: {
+          addStandaloneTitle: 'Add the standalone MCP server over stdio:',
+          steps: {
+            updateConfig:
+              'Update your MCP config (Claude Desktop/CLI: ~/.claude.json, Codex CLI: ~/.config/codex/config.json).',
+            insertJsonEntry: 'Insert the JSON entry below under "mcpServers".',
+            restartClient: 'Restart your MCP client so it picks up the {{serverKey}} entry.',
+          },
+          fallbackCommandLabel: 'Fallback command (prints packaged path):',
+          copyCommand: 'Copy command',
+          unableToGenerateCommand: 'Unable to generate command.',
+          resolvingPackagedPath: 'Resolving packaged path…',
+          unableResolvePackagedPath:
+            'Unable to resolve packaged path automatically. Use the fallback command below to print it.',
+        },
+      },
+      wakeWordUpsell: {
+        title: 'Enable Smart Summon',
+        description: 'Turn on wake words to summon an agent hands-free.',
+        introPrefix: 'After enabling, just say',
+        examplePhrase: '"Hey Lucas"',
+        introSuffix:
+          'whenever you need your assistant. A voice window opens instantly so you can keep working without clicking around.',
+        whatYouGetTitle: 'What you get',
+        benefits: {
+          handsFree: 'Say "Hey Lucas" to summon your assistant hands-free.',
+          customizePhrases: 'Customize wake phrases for each agent.',
+          alwaysOn: 'Always-on listening while you work.',
+        },
+        settingsHint: 'You can turn this off anytime in Settings → System.',
+        actions: {
+          openSettings: 'Open settings',
+          notNow: 'Not now',
+          enable: 'Enable Smart Summons',
+        },
+      },
+      toolSelection: {
+        filters: {
+          selected: 'Selected',
+        },
+        searchPlaceholder: 'Search tools...',
+        emptyState: {
+          title: 'No tools match your filters',
+          description: 'Try adjusting your search or filters',
+        },
+        showingRange: 'Showing {{start}}-{{end}} of {{total}} tools',
+        pageOf: 'Page {{page}} of {{total}}',
+      },
       evaluation: {
         parseAnalysisFailed: 'Could not parse AI analysis response',
         getAnalysisFailed: 'Failed to get AI analysis',
         analyzeErrorsFailed: 'Failed to analyze errors',
+        retryMessage: 'Try this task again and improve based on the previous evaluation feedback.',
+        defaultSummary: 'Evaluation',
+        fallbackAgentName: 'Agent',
+        emptyState: {
+          title: 'No session evaluations yet',
+          description:
+            'Session evaluations will appear here once your agent completes sessions. Each session is automatically scored based on task completion, tool usage, and overall performance.',
+        },
+        stats: {
+          totalSessions: 'Total Sessions',
+          avgScore: 'Avg Score',
+          completionRate: 'Completion Rate',
+        },
+        metrics: {
+          avgChainOfThought: {
+            label: 'Avg Chain of Thought',
+            subtext: 'reasoning steps',
+          },
+          avgToolsUsed: {
+            label: 'Avg Tools Used',
+            subtext: 'tool executions',
+          },
+          avgSessionDuration: {
+            label: 'Avg Session Duration',
+            subtext: 'per session',
+          },
+          completionRate: {
+            label: 'Completion Rate',
+            sessions: '{{completed}}/{{total}} sessions',
+          },
+        },
+        details: {
+          loadError: 'Unable to load session details for this evaluation.',
+          title: 'Evaluation details',
+          openChat: 'Open chat',
+          tabs: {
+            overview: 'Overview',
+            request: 'Request',
+            scores: 'Scores',
+            errors: 'Errors',
+          },
+          labels: {
+            feedback: 'Feedback',
+            score: 'Score',
+            version: 'Version',
+            toolsUsed: 'Tools used',
+            completed: 'Completed',
+            chainOfThought: 'Chain of thought',
+            duration: 'Duration',
+            status: 'Status',
+            providerModel: 'Provider / Model',
+            summary: 'Summary',
+            input: 'Input',
+            output: 'Output',
+          },
+          noFeedback: 'No feedback provided',
+          stepCount: '{{count}} reasoning steps',
+          stoppedByUser: 'Stopped by user',
+          loadingSessionData: 'Loading session data...',
+          lastUserRequest: 'Last user request',
+          noUserMessages: 'No user messages found in this session.',
+          sessionDataUnavailable: 'Session data unavailable.',
+          noSubscores: 'No subscores available.',
+          noFailedTools: 'No failed tools found.',
+          selectEvaluation: 'Select an evaluation to view details',
+        },
+        feedbackTable: {
+          title: 'Session feedback',
+          description: 'Recent evaluation feedback across sessions',
+          columns: {
+            feedback: 'Feedback',
+            score: 'Score',
+            timestamp: 'Timestamp',
+            version: 'Version',
+          },
+          noFeedbackProvided: 'No feedback provided',
+          showingRange: 'Showing {{start}}-{{end}} of {{total}}',
+          pageOf: 'Page {{page}} of {{total}}',
+        },
+        trend: {
+          title: 'Evaluation trend',
+          description: 'Weighted score trend for {{agentName}}',
+          noData: 'No trend data available for the selected range.',
+          providerModelLabel: 'Providers / Models',
+          versionChangeLabel: 'Version change',
+          daySummary: '{{count}} evaluation completed',
+          daySummary_other: '{{count}} evaluations completed',
+          timeRanges: {
+            '7d': '7d',
+            '30d': '30d',
+            '90d': '90d',
+            all: 'All',
+          },
+          tooltip: {
+            dayNumber: 'Day {{number}}',
+            version: 'Version: {{version}}',
+            provider: 'Provider: {{list}}',
+            providers: 'Providers: {{list}}',
+            model: 'Model: {{list}}',
+            models: 'Models: {{list}}',
+            scoreWithDailyAverage: 'Score {{score}}% (daily avg {{average}}%)',
+            evaluationsCount: '{{count}} evaluation',
+            evaluationsCount_other: '{{count}} evaluations',
+            versionChanged: 'Version changed to {{version}}',
+          },
+        },
+        promptSets: {
+          title: 'Prompt set evaluations',
+          description: 'Run and review benchmark evaluations by prompt set.',
+          noPromptSetsAvailable: 'No prompt sets available',
+          promptCount: '{{count}} prompts',
+          runEvaluation: 'Run Evaluation',
+          scoreByAgentVersion: 'Score by agent version',
+          noRunsYet: 'No evaluation runs yet',
+          noRunsHint: 'Run an evaluation to start building benchmark history.',
+          columns: {
+            promptSet: 'Prompt Set',
+            agentVersion: 'Agent Version',
+            status: 'Status',
+            score: 'Score',
+            date: 'Date',
+            report: 'Report',
+          },
+          perPromptResults: 'Per-prompt results',
+          loadingResults: 'Loading results...',
+          errorPrefix: 'Error: {{error}}',
+          commonErrors: 'Common errors ({{count}})',
+          unknownError: 'Unknown error',
+          showingRange: 'Showing {{start}}-{{end}} of {{total}}',
+          pageOf: 'Page {{page}} of {{total}}',
+          errors: {
+            failedToFetchData: 'Failed to fetch prompt set evaluation data',
+            failedToStart: 'Failed to start prompt set evaluation',
+          },
+        },
+        report: {
+          title: 'Evaluation report',
+          summary: {
+            passed: 'Passed',
+            failed: 'Failed',
+            averageScore: 'Avg score',
+            averageDuration: 'Avg duration',
+          },
+          scoreDistribution: 'Score distribution',
+          aiAnalysis: {
+            title: 'AI analysis',
+            analyzeAction: 'Analyze errors',
+            analyzing: 'Analyzing...',
+            errorPatterns: 'Error patterns',
+            promptsAffected: '{{count}} prompts affected',
+            rootCauseLabel: 'Root cause:',
+            recommendations: 'Recommendations',
+            emptyHint:
+              'Run AI analysis to identify root causes and get recommendations for improving pass rate.',
+          },
+          perPromptResults: 'Per-prompt results ({{count}})',
+          errorPrefix: 'Error: {{error}}',
+          proofOfCompletion: 'Proof of completion',
+          proofImageAlt: 'Proof of completion image',
+          runId: 'Run ID: {{id}}',
+          createdAt: 'Created: {{date}}',
+          completedAt: 'Completed: {{date}}',
+        },
       },
       toolConfigureDialog: {
         title: 'Configure {{toolName}}',
@@ -2315,6 +2920,154 @@ export const en = {
       microphoneDevice: 'Microphone device',
       noCameraDevicesFound: 'No camera devices found.',
       noMicrophoneDevicesFound: 'No microphone devices found.',
+      voiceControls: {
+        output: {
+          communications: 'Communications',
+          systemDefault: 'System Default',
+          speakerWithId: 'Speaker {{shortId}}',
+          tooltipWithDevice: '{{percent}}% - {{device}}',
+          selectSpeakers: 'Select Speakers',
+          volume: 'Volume',
+          noOutputDevicesFound: 'No output devices found',
+        },
+        mic: {
+          microphoneWithId: 'Microphone {{shortId}}',
+          voiceModeOff: 'Voice mode off',
+          unmuteMicrophone: 'Unmute microphone',
+          muteMicrophone: 'Mute microphone',
+          connecting: 'Connecting...',
+          tooltipWithDevice: '{{status}}\nMic: {{device}}',
+          selectMicrophone: 'Select Microphone',
+          noDevicesFound: 'No devices found',
+          virtual: 'virtual',
+        },
+      },
+      renameDialog: {
+        title: 'Rename Chat',
+        description: 'This updates the session title shown in chat history.',
+      },
+      autopilotDialog: {
+        title: 'Enable autopilot?',
+        description: 'Autopilot lets the agent execute tools without asking for approval first.',
+        warning:
+          'This can modify files, interact with apps, and perform actions on your behalf. Use it only when you trust the agent and the task.',
+        bullet1: '• The agent may take actions without additional prompts.',
+        bullet2: '• You can disable autopilot anytime from the chat header.',
+        bullet3: '• Review outcomes carefully for sensitive workflows.',
+        confirmEnable: 'Confirm and Enable',
+      },
+      overlay: {
+        closeWindow: 'Close window',
+      },
+      timeline: {
+        loadingConversation: 'Loading conversation...',
+        examplePhrasesCarousel: 'Example phrases carousel',
+        carouselIndicators: 'Carousel indicators',
+        swipeToViewMore: 'Swipe to view more',
+        previousExamplePhrases: 'Previous example phrases',
+        nextExamplePhrases: 'Next example phrases',
+        manualActionRequired: 'Manual action required',
+        toolApprovalPending: 'Tool approval pending',
+        completeManualStep: 'Complete the manual step to continue.',
+        reviewRequestApproveReject: 'Review the request to approve or reject.',
+        review: 'Review',
+        loadingOlderHistory: 'Loading older history...',
+        loadOlderHistory: 'Load older history',
+      },
+      deleteDialog: {
+        titleWithName: 'Delete "{{name}}"?',
+        titleDefault: 'Delete chat?',
+        description:
+          'This removes the transcript, attachments, recordings, and live-stream assets for',
+        thisChat: 'this chat',
+        warningCannotUndo: 'This action cannot be undone.',
+        deleting: 'Deleting...',
+        success: {
+          chatDeleted: 'Chat deleted.',
+        },
+        errors: {
+          sessionNotStarted: 'Session has not started yet.',
+          failedDeleteChat: 'Failed to delete chat.',
+        },
+      },
+      providerRelogin: {
+        title: {
+          swapAccountWithProvider: 'Swap {{provider}} account',
+          connectProvider: 'Connect {{provider}}',
+        },
+        authenticationWithProvider: '{{provider}} authentication',
+        unableLaunchLoginWithProvider:
+          'Unable to launch the {{provider}} login. Try again in a moment.',
+        status: {
+          connected: 'Connected',
+          launchingSignIn: 'Launching sign-in...',
+          waitingOAuth: 'Waiting for OAuth completion...',
+          signInFailed: 'Sign-in failed',
+          readyToAuthenticate: 'Ready to authenticate',
+        },
+        instructions: {
+          reloginWithProvider:
+            "We're signing you out and opening {{provider}} OAuth in your browser.",
+          connectWithProvider: "We're opening {{provider}} OAuth in your browser.",
+        },
+        needCli: 'Need the CLI instead?',
+        backToSetup: 'Back to setup',
+        advancedConfiguration: 'Advanced configuration',
+        openCli: 'Open CLI',
+      },
+      desktopMirroring: {
+        toolExecutionFailed: 'Tool execution failed',
+        unknownApp: 'Unknown App',
+        unableLoadRunningApps: 'Unable to load running applications.',
+        noActiveSessionOpenApp: 'No active session to open the app.',
+        appAccessUnavailable: 'App access is not available for this session.',
+        noWindowAvailable: 'No window available for that application.',
+        appStreamDidNotStart: 'App stream did not start. Try again.',
+        unableStartAppStream: 'Unable to start that app stream.',
+        startingDesktopStream: 'Starting desktop stream...',
+        desktopAccessUnavailable: 'Desktop access is not available for this session.',
+        noActiveSessionOpenComputer: 'No active session to open the computer.',
+        desktopStreamDidNotStart:
+          'Desktop stream did not start. Try again or ask the agent to open it.',
+        unableStartDesktopStream: 'Unable to start the desktop stream.',
+        unableStartDesktopStreamAskAgent:
+          'Unable to start the desktop stream. Ask the agent to open it.',
+        waitingForDesktopStream: 'Waiting for desktop stream...',
+        computer: 'Computer',
+        startingDesktopStreamEllipsis: 'Starting desktop stream...',
+        hostCaptureHint: 'This can take a moment while the host captures the screen.',
+        startingButton: 'Starting...',
+        retryStart: 'Retry Start',
+      },
+      terminalMirroring: {
+        terminal: 'Terminal',
+        noActiveSessionOpenTerminal: 'No active session to open the terminal.',
+        terminalAccessUnavailable: 'Terminal access is not available for this session.',
+        unableOpenTerminal: 'Unable to open the terminal.',
+        terminalSessionEndedRestart: 'Terminal session ended. Open again to restart.',
+      },
+      providerQuotaNotice: {
+        accountVerificationRequired: 'Account verification required - Open actions',
+        quotaReached: 'Quota reached - Switch Account or Swap Providers',
+      },
+      providerSettingsOpening:
+        'Opening provider settings... this can take a few seconds. Complete biometrics if prompted.',
+      dialogErrors: {
+        cameraControlsUnavailable: 'Camera controls are unavailable. Please retry.',
+        unableStartCameraCapture: 'Unable to start camera capture. Please try again.',
+        unableAccessCamera: 'Unable to access camera.',
+        unableApproveTool: 'Unable to approve tool. Please try again.',
+        stopSessionBeforeChangingProviders: 'Stop the session before changing providers.',
+        failedUpdateProviderSettings: 'Failed to update provider settings.',
+        unableLoadAgentDetailsForPublishing: 'Unable to load agent details for publishing.',
+        unableOpenPublishDialog: 'Unable to open publish dialog. Please try again.',
+        failedPrepareAttachment:
+          'Failed to prepare attachment. Please try attaching the file again.',
+      },
+      bodyMimic: {
+        cameraErrorWithReason: 'Camera error: {{error}}',
+        loadingMotionCapture: 'Loading motion capture...',
+      },
       noVisibleWindowsFound: 'No visible application windows found.',
       windowCount: '{{count}} window',
       windowCount_other: '{{count}} windows',
@@ -2429,6 +3182,7 @@ export const en = {
       desktopSessions: 'Desktop Sessions',
       desktopResources: 'Desktop Resources',
       addTodos: 'Add Todos',
+      viewTodoList: 'View Todo List',
       calendarAction: 'Calendar: {{action}}',
       remindersAction: 'Reminders: {{action}}',
       notesAction: 'Notes: {{action}}',
@@ -2587,6 +3341,8 @@ export const en = {
         app: 'App',
         menu: 'Menu',
         item: 'Item',
+        filter: 'Filter',
+        includeProofs: 'Include proofs',
         direction: 'Direction',
         amount: 'Amount',
         shell: 'Shell',
@@ -2604,6 +3360,11 @@ export const en = {
         submit: 'Submit',
         closeAll: 'Close All',
         reason: 'Reason',
+        notes: 'Notes',
+        todoId: 'Todo ID',
+        toolExecution: 'Tool execution',
+        proofTool: 'Proof tool',
+        cancelType: 'Cancel type',
         directory: 'Directory',
         annotations: 'Annotations',
         query: 'Query',
@@ -4314,6 +5075,19 @@ export const en = {
         sessionError: 'Unable to create a session. Please try again.',
         connectionError: 'Connection error. Please try again.',
       },
+      apiKeyAccess: {
+        title: 'Access company Aglit',
+        description:
+          'Enter an Aglit API key to open a scoped, read-only workspace for that company/org/team.',
+        apiKeyLabel: 'API key',
+        apiKeyPlaceholder: 'sk_...',
+        validating: 'Validating...',
+        submit: 'Enter workspace',
+        errors: {
+          required: 'API key is required.',
+          invalid: 'Invalid API key',
+        },
+      },
       remoteDevice: {
         title: 'Approve remote device',
         enterCode: 'Enter this code on {{device}} to approve Anywhere Access.',
@@ -4427,11 +5201,283 @@ export const en = {
     setup: {
       readyToInstall: 'Ready to install',
     },
+    setupWizard: {
+      dialog: {
+        title: 'System Setup',
+        back: 'Back',
+        checking: 'Checking…',
+        finishSetup: 'Finish setup',
+        continue: 'Continue',
+      },
+      steps: {
+        chromeJsFallback: {
+          title: 'Enable AppleScript with JavaScript',
+          subtitle: 'Fallback path for macOS when extension install is unavailable.',
+          imageAlt: 'Chrome Developer menu showing Allow JavaScript from Apple Events option',
+          waitingForToggle: 'Waiting for toggle…',
+          openSetup: 'Open setup in Chrome',
+          refreshStatus: 'Refresh status',
+          status: {
+            chromeNotDetected: 'Chrome is not detected on this machine.',
+            enabled: 'JavaScript from Apple Events is enabled.',
+            disabled: 'JavaScript from Apple Events is currently disabled.',
+          },
+          instructions: {
+            step1: 'Click "Open setup in Chrome".',
+            step2: 'In Chrome, open View and then Developer.',
+            step3: 'Enable "Allow JavaScript from Apple Events".',
+            step4: 'Return here and refresh status.',
+          },
+        },
+        chromeExtension: {
+          title: 'Browser extension',
+          subtitle: 'Complete these two steps, then use Verify setup or continue below.',
+          enableFallback: 'I cannot install the extension',
+          imageAlt: 'Browser extension details page with Allow user scripts toggle',
+          status: {
+            ready: 'Browser extension setup looks complete.',
+            incomplete: 'Browser extension setup is incomplete.',
+          },
+          download: {
+            title: '1. Download browser extension',
+            description: 'Install from the Chrome Web Store.',
+          },
+          userScripts: {
+            title: '2. Enable user scripts',
+            descriptionPrefix: 'Open extension details and enable',
+            allowUserScripts: 'Allow user scripts',
+          },
+          actions: {
+            open: 'Open',
+            copyLink: 'Copy link',
+            verifySetup: 'Verify setup',
+            showScreenshot: 'Show screenshot',
+          },
+        },
+        desktopPermissions: {
+          title: 'Desktop permissions (macOS)',
+          subtitle: 'Grant these once so Aglit can automate desktop workflows reliably.',
+          completion: {
+            ready: 'All required desktop permissions are granted.',
+            incomplete:
+              'Setup is incomplete until Accessibility and Screen Recording are both granted.',
+          },
+          status: {
+            granted: 'Granted',
+            notRequested: 'Not requested',
+            restrictedByPolicy: 'Restricted by macOS policy',
+            denied: 'Denied',
+            unknown: 'Unknown',
+          },
+          accessibility: {
+            title: 'Accessibility',
+            description: 'Needed to click, type, and inspect native app UI.',
+            detail:
+              'Open System Settings > Privacy & Security > Accessibility and enable "Aglit AI".',
+            requestLabel: 'Open accessibility settings',
+          },
+          screenRecording: {
+            title: 'Screen Recording',
+            description:
+              'Needed to read the screen for screenshots, context, and visual validation.',
+            detail: 'Grant "Aglit AI" in System Settings > Privacy & Security > Screen Recording.',
+            requestLabel: 'Request screen recording',
+          },
+          actions: {
+            working: 'Working...',
+            recheckPermissions: 'Re-check permissions',
+          },
+          recheckHint: 'If macOS just granted access, re-check here before continuing.',
+        },
+        anywhereAccessMobile: {
+          title: 'Download Anywhere Access mobile app',
+          subtitle: 'Optional. Install on iOS or Android, or press {{advanceLabel}} to skip.',
+          markedComplete: 'Marked complete.',
+          actions: {
+            openIos: 'Open iOS App Store',
+            openAndroid: 'Open Google Play',
+          },
+        },
+        enterpriseExtensionMaintenance: {
+          title: 'Enterprise extension maintenance',
+          subtitle: 'Optional tools for managed environments and unpacked extension workflows.',
+          bullets: {
+            unpackedSetup: 'Unpacked setup for enterprise environments.',
+            reconnectOffline: 'Reconnect when extension is installed but offline.',
+            reloadUpdates: 'Reload to apply bundled extension updates.',
+          },
+          actions: {
+            downloading: 'Downloading…',
+            downloadBundle: 'Download extension bundle',
+            openExtensions: 'Open chrome://extensions',
+            copyExtensions: 'Copy chrome://extensions',
+            openDetails: 'Open extension details',
+            copyDetails: 'Copy details link',
+            refreshStatus: 'Refresh status',
+          },
+        },
+        smartSummons: {
+          title: 'Preferences',
+          subtitle: 'Choose how autonomous smart summons should be.',
+          wakeWord: {
+            title: 'Wake Word',
+            description: 'Allow wake words to start a new session.',
+          },
+          toolApproval: {
+            title: 'Tool Approval',
+            description:
+              'Read-only mode allows file viewing without prompts and may expose sensitive local files to the LLM/provider.',
+          },
+          agentLearning: {
+            title: 'Agent Learning',
+            description: 'Let completed sessions generate learning proposals.',
+          },
+          options: {
+            on: 'On',
+            off: 'Off',
+            readOnly: 'Read-only',
+            askAlways: 'Ask Always',
+          },
+        },
+        providerSelection: {
+          title: 'Select your LLM provider',
+          subtitle:
+            'Choose the provider you want to use for chat. You can change this any time in Settings and per session.',
+          providerLabel: 'Provider',
+          apiKeySupportNote:
+            'Gemini, Claude, Codex, and Qwen also support API keys. Configure API keys in the Settings dialog after initial setup.',
+          providerDescriptions: {
+            gemini: 'Free to start. Upgrading can unlock higher quotas.',
+            claude: 'Requires a paid subscription.',
+            codex: 'Requires a paid subscription.',
+            qwen: 'Free to use.',
+            ollama: 'Runs locally on your machine.',
+            default: 'Configure this provider in settings.',
+          },
+        },
+        geminiQuickStart: {
+          connectTitle: 'Connect {{provider}}',
+          actions: {
+            launching: 'Launching…',
+            retryLaunch: "Didn't launch? Click to retry",
+          },
+          description: {
+            requiresAuth:
+              "We're starting {{provider}} login in the background. Complete the auth flow, then come back here and continue.",
+            noAuthRequired:
+              "{{provider}} does not require CLI login. Press Continue when you're ready.",
+            settingsHint: 'You can change chat and vision models anytime in Settings → System.',
+          },
+          status: {
+            ready: '{{provider}} is configured and ready.',
+            incompleteAuth:
+              '{{provider}} setup is incomplete. Complete sign-in, then press Continue.',
+            incompleteNoAuth:
+              '{{provider}} is selected but not saved yet. Press Continue to apply this provider.',
+          },
+        },
+      },
+    },
     liveStream: {
       browserProfileOpening: 'Opening browser profile. Complete the login in the new window.',
       browserProfileFailed: 'Failed to open browser profile.',
       browserProfileUnreachable:
         'Failed to open browser profile. Ensure the browser agent is reachable.',
+      preview: {
+        defaultTitle: 'Live Stream Preview',
+        imageAlt: 'Live stream preview',
+        noFrameYet: 'No frame available yet',
+        loadingFrame: 'Loading frame...',
+        loadingTerminalContent: 'Loading terminal content...',
+        terminalTitle: 'Terminal',
+        updating: 'Updating...',
+        terminalConnected: 'Terminal stream connected. Content will appear shortly.',
+      },
+      windowHeader: {
+        focusWindow: 'Focus window',
+        openInEditor: 'Open in editor',
+        settings: 'Settings',
+        close: 'Close',
+      },
+      terminalWindow: {
+        sendWithModifier: 'Send {{modifier}}+{{text}}',
+        terminalKeysTitle: 'Terminal keys',
+        typeWithModifierPlaceholder: '{{modifier}}+...',
+        typeInputPlaceholder: 'Type terminal input',
+        ctrlC: 'Ctrl+C',
+        noOutputYet: 'No terminal output yet',
+        snapshotsCount: '{{shown}} of {{total}} snapshots',
+        showOnlyWithCommands: 'Show only snapshots with commands',
+        showAllSnapshots: 'Show all snapshots',
+        showAll: 'Show All',
+        frameLabel: 'Frame {{index}}',
+        emptyLabel: '(empty)',
+      },
+      visualWindow: {
+        sendWithModifier: 'Send {{modifier}}+{{text}}',
+        switchAppStreamTitle: 'Switch app stream',
+        desktop: 'Desktop',
+        loadingApps: 'Loading apps...',
+        noAppWindowsAvailable: 'No app windows available.',
+        active: 'active',
+        typeAndKeysTitle: 'Type and keys',
+        typeWithModifierPlaceholder: '{{modifier}}+...',
+        typeTextPlaceholder: 'Type text...',
+        interactiveAriaLabel:
+          'Interactive {{streamType}} stream - click, scroll, or type to interact',
+        annotation: 'Annotation',
+        waitingForVisualContent: 'Waiting for visual content...',
+        toolAction: 'Tool Action',
+        connectingLiveStream: 'Connecting live stream...',
+        noPreviewAvailable: 'No preview available',
+        frameAlt: 'Frame {{index}}',
+      },
+      musicWindow: {
+        appName: 'Music',
+        song: 'Song',
+        sheetMusic: 'Sheet music',
+        play: 'Play',
+        pause: 'Pause',
+        playAudio: 'Play audio',
+        pauseAudio: 'Pause audio',
+        stopAudio: 'Stop audio',
+        seek: 'Seek',
+        noPdfAttached: 'No PDF attached to this music stream yet.',
+      },
+      splitDiff: {
+        noChanges: 'No changes detected for this entry.',
+      },
+      sketchWindow: {
+        missingSession: 'Could not attach sketch because the chat session is missing.',
+        canvasLoading: 'Sketch canvas is still loading. Try again in a moment.',
+        failedAttach: 'Failed to attach sketch',
+        attachedSuccess: 'Sketch attached to your next message.',
+        failedAttachRetry: 'Failed to attach sketch. Please try again.',
+        previewLabel: 'Sketch',
+        footerHint: 'Use the expanded view to draw and attach.',
+        attachTitle: 'Attach this sketch to your next message',
+        attaching: 'Attaching...',
+        attachAction: 'Attach Sketch',
+      },
+      fileWindow: {
+        unsavedChanges: 'Unsaved changes',
+        editingFile: 'Editing file',
+        saving: 'Saving...',
+        noDiffForFrame: 'No diff available for this frame. Showing file content.',
+        latestChange: 'Latest change',
+        noFileContent: 'No file content available',
+        filePreviewAlt: 'File preview',
+        unknownFile: 'Unknown file',
+        previewNotAvailable: 'Preview not available',
+        versionsCount: '{{count}} version',
+        versionsCount_other: '{{count}} versions',
+        currentFile: 'Current file',
+        reverting: 'Reverting...',
+        latestBadge: 'LATEST',
+        emptyFile: 'Empty file',
+        linesCount: '{{count}} line',
+        linesCount_other: '{{count}} lines',
+      },
       debugger: {
         title: 'Live Stream Debugger',
         tabs: {
@@ -4524,6 +5570,30 @@ export const en = {
         savedToLabel: 'Saved to:',
         sizeLabel: 'Size:',
       },
+      desktop: {
+        view: 'Desktop View',
+        viewWithDisplay: 'Desktop View (Display {{displayId}})',
+        click: 'Desktop Click',
+        scroll: 'Desktop Scroll',
+        drag: 'Desktop Drag',
+        coordinatesLabel: 'Coordinates:',
+        clickTypeLabel: 'Click type:',
+        directionLabel: 'Direction:',
+        amountLabel: 'Amount:',
+        fromLabel: 'From:',
+        toLabel: 'To:',
+      },
+      terminal: {
+        snapshot: 'Terminal Snapshot',
+        terminalLabel: 'Terminal:',
+        commandsCapturedLabel: 'Commands captured:',
+      },
+      file: {
+        create: 'Create',
+        edit: 'Edit',
+        delete: 'Delete',
+        read: 'Read',
+      },
       app: {
         viewAppWithName: 'View App: {{name}}',
         viewApp: 'View App',
@@ -4546,6 +5616,26 @@ export const en = {
         booleanYes: 'Yes',
         booleanNo: 'No',
         appStream: 'App Stream',
+        statusLabel: 'Status',
+        openedSuccessfully: 'Opened successfully',
+        failedToOpen: 'Failed to open',
+        launchConfirmationLabel: 'Launch confirmation',
+        windowsDetected: 'Windows detected',
+        notDetectedYet: 'Not detected yet',
+        frontmostStatusLabel: 'Frontmost status',
+        confirmedFrontmost: 'Confirmed frontmost',
+        windowInBackground: 'Window in background',
+        macDidNotConfirmForegroundYet: 'macOS did not confirm foreground yet',
+        liveStreamLabel: 'Live stream',
+        liveStreamEnabledForApp: 'Enabled for this app',
+        bundleIdRequiredForStreaming: 'Bundle ID required for streaming',
+        focusRequestedLabel: 'Focus requested',
+        agentAskedToActivateWindow: 'Agent asked to activate window',
+        leaveBackgroundAsIs: 'Leave background as-is',
+        openedAppTitle: 'Opened {{name}}',
+        openAppResult: 'Open App Result',
+        openAppFailed: 'Open App Failed',
+        waitingForLiveStreamFrame: 'Waiting for live stream frame...',
       },
     },
     toolStatus: {

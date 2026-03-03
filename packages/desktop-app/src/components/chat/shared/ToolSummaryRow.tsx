@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useState } from 'react';
 
 import {
@@ -218,6 +220,7 @@ export const ToolSummaryList = memo(function ToolSummaryList({
   filterInternal = true,
   pageSize = 5,
 }: ToolSummaryListProps) {
+  const { t } = useTypedTranslation();
   const [currentPage, setCurrentPage] = useState(0);
   const displayTools = filterInternal ? filterToolSummary(tools) : tools;
 
@@ -269,19 +272,19 @@ export const ToolSummaryList = memo(function ToolSummaryList({
             onClick={goToPrevPage}
             disabled={currentPage === 0}
             className="p-1 rounded hover:bg-slate-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            aria-label="Previous page"
+            aria-label={t('common.action.previous')}
           >
             <ChevronLeft className="h-4 w-4 text-slate-400" />
           </button>
           <span className="text-xs text-slate-500 min-w-[7rem] text-center">
-            {startIndex + 1}–{endIndex} of {displayTools.length} tools
+            {startIndex + 1}–{endIndex} / {displayTools.length}
           </span>
           <button
             type="button"
             onClick={goToNextPage}
             disabled={currentPage === totalPages - 1}
             className="p-1 rounded hover:bg-slate-800/50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-            aria-label="Next page"
+            aria-label={t('common.action.next')}
           >
             <ChevronRight className="h-4 w-4 text-slate-400" />
           </button>

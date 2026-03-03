@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useMemo } from 'react';
 
 interface SplitDiffPreviewProps {
@@ -122,6 +124,7 @@ const DiffCell = ({ text, type }: { text: string | null; type: DiffVisualType })
 };
 
 function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProps) {
+  const { t } = useTypedTranslation();
   const rows = useMemo(() => parseDiffRows(diffText), [diffText]);
 
   if (rows.length === 0) {
@@ -129,7 +132,7 @@ function SplitDiffPreviewComponent({ diffText, className }: SplitDiffPreviewProp
       <div
         className={`rounded-2xl border border-slate-800/70 bg-slate-950/60 p-4 ${className ?? ''}`}
       >
-        <p className="text-sm text-slate-400">No changes detected for this entry.</p>
+        <p className="text-sm text-slate-400">{t('liveStream.splitDiff.noChanges')}</p>
       </div>
     );
   }

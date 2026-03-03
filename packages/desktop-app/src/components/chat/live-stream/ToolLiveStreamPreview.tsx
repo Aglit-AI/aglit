@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { type ReactNode, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { LiveStream } from '@aglit-ai/types';
@@ -61,7 +63,7 @@ interface ToolLiveStreamPreviewProps {
 }
 
 export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
-  title = 'Live Stream Preview',
+  title: rawTitle,
   frameSrc,
   overlay,
   streamLabel,
@@ -78,6 +80,9 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   resolveAssetUrl,
   preferLiveStreamFrames = false,
 }: ToolLiveStreamPreviewProps) {
+  const { t } = useTypedTranslation();
+  const title = rawTitle ?? t('liveStream.preview.defaultTitle');
+
   const shouldLogPreview = useMemo(() => {
     if (typeof window === 'undefined') {
       return false;
@@ -402,7 +407,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       ? rawEmptyLabel
       : rawEmptyLabel === null
         ? null
-        : 'No frame available yet';
+        : t('liveStream.preview.noFrameYet');
 
   const headerClassName =
     headerVariant === 'compact' ? 'px-3 py-1.5 text-[10px]' : 'px-4 py-2 text-[11px]';
@@ -433,7 +438,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             <SecureImage
               src={displayFrameSrc}
               assetId={displayFrameAssetId ?? undefined}
-              alt="Live stream preview"
+              alt={t('liveStream.preview.imageAlt')}
               className="h-auto w-full select-none object-contain"
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
@@ -456,7 +461,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/50">
                 <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
                   <Loader2 size={14} className="animate-spin text-slate-200/85" />
-                  <span>Loading frame…</span>
+                  <span>{t('liveStream.preview.loadingFrame')}</span>
                 </div>
               </div>
             ) : null}
@@ -478,14 +483,16 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
             {terminalLoading && terminalContent === null ? (
               <div className="flex items-center justify-center gap-2 py-8">
                 <Loader2 size={16} className="animate-spin text-slate-400" />
-                <span className="text-sm text-slate-400">Loading terminal content...</span>
+                <span className="text-sm text-slate-400">
+                  {t('liveStream.preview.loadingTerminalContent')}
+                </span>
               </div>
             ) : terminalContent !== null ? (
               <div className="relative h-48 min-h-[12rem]">
                 <TerminalStreamView
                   content={terminalContent}
                   variant="compact"
-                  title={streamLabel || 'Terminal'}
+                  title={streamLabel || t('liveStream.preview.terminalTitle')}
                   showHeader={!hideHeader}
                   autoScroll={false}
                 />
@@ -493,7 +500,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">
                     <div className="flex items-center gap-2 rounded-md border border-slate-700/60 bg-slate-900/70 px-2.5 py-1.5 text-xs text-slate-200">
                       <Loader2 size={14} className="animate-spin text-slate-200/80" />
-                      <span>Updating…</span>
+                      <span>{t('liveStream.preview.updating')}</span>
                     </div>
                   </div>
                 ) : null}
@@ -503,11 +510,11 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 <div className="flex items-center gap-2 mb-2">
                   <Terminal size={16} className="text-emerald-400" />
                   <span className="text-sm font-medium text-slate-200">
-                    {streamLabel || 'Terminal'}
+                    {streamLabel || t('liveStream.preview.terminalTitle')}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
-                  Terminal stream connected. Content will appear shortly.
+                  {t('liveStream.preview.terminalConnected')}
                 </p>
               </div>
             )}

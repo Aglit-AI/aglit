@@ -20,6 +20,7 @@ import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useAuth } from '../../../hooks/useAuth';
+import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
@@ -1460,6 +1461,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   compactSizing = false,
   analyticsContext,
 }: TextChatTimelineProps) {
+  const { t } = useTypedTranslation();
   // ============================================================================
   // Store reads - session data
   // ============================================================================
@@ -2509,7 +2511,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     streamingPreviewVisibleRef.current = streamingPreviewVisible;
   }, [streamingPreviewVisible, trackTimelineEvent]);
 
-  const thinkingText = 'thinking…';
+  const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
       <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
@@ -2547,13 +2549,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             <div>
               <p className="text-sm font-semibold text-white">
                 {pendingApproval.type === 'manual'
-                  ? 'Manual action required'
-                  : 'Tool approval pending'}
+                  ? t('chat.timeline.manualActionRequired')
+                  : t('chat.timeline.toolApprovalPending')}
               </p>
               <p className="text-xs text-slate-300/80">
                 {pendingApproval.type === 'manual'
-                  ? 'Complete the manual step to continue.'
-                  : 'Review the request to approve or reject.'}
+                  ? t('chat.timeline.completeManualStep')
+                  : t('chat.timeline.reviewRequestApproveReject')}
               </p>
             </div>
             <button
@@ -2561,7 +2563,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
               onClick={onOpenApprovalDialog}
             >
-              Review
+              {t('chat.timeline.review')}
             </button>
           </div>
         </div>
@@ -2576,7 +2578,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               <span className="text-xs font-semibold uppercase text-emerald-300">
                 {derivedAgentName}
               </span>
-              <span className="text-xs text-emerald-200/80">thinking…</span>
+              <span className="text-xs text-emerald-200/80">{thinkingText}</span>
               <span className="ml-auto flex gap-1">
                 <span
                   className="h-2 w-2 rounded-full bg-emerald-400 animate-bounce"
@@ -2607,7 +2609,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
           {isSessionHydrating ? (
             <div className={`w-full max-w-2xl mx-auto ${timelineEmptyStateInnerPaddingClass}`}>
               <div className="rounded-2xl border border-slate-800/70 bg-slate-900/80 px-4 py-3 text-sm text-slate-200 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
-                Loading conversation...
+                {t('chat.timeline.loadingConversation')}
               </div>
             </div>
           ) : null}
@@ -2633,7 +2635,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                     ref={compactCarouselRef}
                     className="flex w-full gap-4 overflow-x-auto px-1 py-1 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
                     role="group"
-                    aria-label="Example phrases carousel"
+                    aria-label={t('chat.timeline.examplePhrasesCarousel')}
                   >
                     {Array.from({ length: swipeablePageCount }, (_, pageIndex) => {
                       const startIdx = pageIndex * 3;
@@ -2664,7 +2666,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       <div
                         className="flex items-center gap-1.5"
                         role="tablist"
-                        aria-label="Carousel indicators"
+                        aria-label={t('chat.timeline.carouselIndicators')}
                       >
                         {Array.from({ length: swipeablePageCount }, (_, index) => (
                           <span
@@ -2679,7 +2681,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           />
                         ))}
                       </div>
-                      <span className="text-[10px] text-slate-500">Swipe to view more</span>
+                      <span className="text-[10px] text-slate-500">
+                        {t('chat.timeline.swipeToViewMore')}
+                      </span>
                     </div>
                   ) : null}
                 </>
@@ -2693,7 +2697,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       disabled={!canStepPrev}
                       aria-disabled={!canStepPrev}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
-                      aria-label="Previous example phrases"
+                      aria-label={t('chat.timeline.previousExamplePhrases')}
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
@@ -2727,7 +2731,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                       disabled={!canStepNext}
                       aria-disabled={!canStepNext}
                       className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-sky-400/40 bg-slate-900/70 text-sky-200 transition hover:border-sky-300 hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:border-sky-400/40 disabled:hover:bg-slate-900/70"
-                      aria-label="Next example phrases"
+                      aria-label={t('chat.timeline.nextExamplePhrases')}
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -2749,12 +2753,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
-            {pendingApproval.type === 'manual' ? 'Manual action required' : 'Tool approval pending'}
+            {pendingApproval.type === 'manual'
+              ? t('chat.timeline.manualActionRequired')
+              : t('chat.timeline.toolApprovalPending')}
           </p>
           <p className="text-xs text-slate-300/80">
             {pendingApproval.type === 'manual'
-              ? 'Complete the manual step to continue.'
-              : 'Review the request to approve or reject.'}
+              ? t('chat.timeline.completeManualStep')
+              : t('chat.timeline.reviewRequestApproveReject')}
           </p>
         </div>
         {onOpenApprovalDialog ? (
@@ -2763,7 +2769,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
             className="ml-auto rounded-lg border border-sky-400/50 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
             onClick={onOpenApprovalDialog}
           >
-            Review
+            {t('chat.timeline.review')}
           </button>
         ) : null}
       </div>
@@ -2810,7 +2816,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 disabled={loadingOlderHistory}
                 className="rounded-full border border-slate-700/80 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
               >
-                {loadingOlderHistory ? 'Loading older history…' : 'Load older history'}
+                {loadingOlderHistory
+                  ? t('chat.timeline.loadingOlderHistory')
+                  : t('chat.timeline.loadOlderHistory')}
               </button>
             </div>
           ) : null}

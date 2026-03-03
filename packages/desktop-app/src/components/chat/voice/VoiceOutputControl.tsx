@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import {
   type CSSProperties,
   useCallback,
@@ -32,6 +34,7 @@ export function VoiceOutputControl({
   showVolumeSlider = true,
   className,
 }: VoiceOutputControlProps) {
+  const { t } = useTypedTranslation();
   const [showOutputMenu, setShowOutputMenu] = useState(false);
   const [audioOutputs, setAudioOutputs] = useState<Array<{ deviceId: string; label: string }>>([]);
   const outputMenuRef = useRef<HTMLDivElement>(null);
@@ -54,10 +57,12 @@ export function VoiceOutputControl({
             label:
               d.label ||
               (d.deviceId === 'communications'
-                ? 'Communications'
+                ? t('chat.voiceControls.output.communications')
                 : d.deviceId === 'default'
-                  ? 'System Default'
-                  : `Speaker ${d.deviceId.substring(0, 8)}`),
+                  ? t('chat.voiceControls.output.systemDefault')
+                  : t('chat.voiceControls.output.speakerWithId', {
+                      shortId: d.deviceId.substring(0, 8),
+                    })),
           }));
 
         const unique = new Map<string, { deviceId: string; label: string }>();
@@ -67,14 +72,17 @@ export function VoiceOutputControl({
           }
         });
         if (!unique.has('default')) {
-          unique.set('default', { deviceId: 'default', label: 'System Default' });
+          unique.set('default', {
+            deviceId: 'default',
+            label: t('chat.voiceControls.output.systemDefault'),
+          });
         }
         setAudioOutputs(Array.from(unique.values()));
       } catch (error) {
         console.error('Failed to enumerate audio output devices:', error);
       }
     },
-    []
+    [t]
   );
 
   useEffect(() => {
@@ -143,11 +151,15 @@ export function VoiceOutputControl({
 
   const effectiveDeviceId = selectedAudioOutputDeviceId ?? 'default';
   const selectedDeviceLabel =
-    audioOutputs.find(d => d.deviceId === effectiveDeviceId)?.label ?? 'System Default';
+    audioOutputs.find(d => d.deviceId === effectiveDeviceId)?.label ??
+    t('chat.voiceControls.output.systemDefault');
 
   const clampedVolume = Math.min(1, Math.max(0, volume));
   const VolumeIcon = clampedVolume <= 0.01 ? VolumeX : Volume2;
-  const tooltip = `${Math.round(clampedVolume * 100)}% · ${selectedDeviceLabel}`;
+  const tooltip = t('chat.voiceControls.output.tooltipWithDevice', {
+    percent: Math.round(clampedVolume * 100),
+    device: selectedDeviceLabel,
+  });
 
   return (
     <div className={`relative ${className ?? ''}`}>
@@ -182,12 +194,12 @@ export function VoiceOutputControl({
               }
             >
               <div className="px-3 py-1.5 text-xs font-medium text-slate-400 border-b border-slate-700">
-                Select Speakers
+                {t('chat.voiceControls.output.selectSpeakers')}
               </div>
               {showVolumeSlider ? (
                 <div className="px-3 py-2 border-b border-slate-700/60">
                   <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-                    <span>Volume</span>
+                    <span>{t('chat.voiceControls.output.volume')}</span>
                     <span>{Math.round(clampedVolume * 100)}%</span>
                   </div>
                   <input
@@ -202,7 +214,9 @@ export function VoiceOutputControl({
                 </div>
               ) : null}
               {audioOutputs.length === 0 ? (
-                <div className="px-3 py-2 text-sm text-slate-500">No output devices found</div>
+                <div className="px-3 py-2 text-sm text-slate-500">
+                  {t('chat.voiceControls.output.noOutputDevicesFound')}
+                </div>
               ) : (
                 audioOutputs.map(device => {
                   const isSelected = device.deviceId === effectiveDeviceId;
