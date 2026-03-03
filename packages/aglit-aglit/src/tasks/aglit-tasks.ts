@@ -33,6 +33,19 @@ const GA_DIRECT_NAVIGATION_INSTRUCTIONS = `Google Analytics extraction policy:
 3. If Advisor/chat input is missing, continue by navigating GA report pages (filters/date range = last 2 days), reading visible cards/tables with query_dom, and extracting best-available hourly/cumulative values.
 4. custom_web_google_analytics is optional helper only; if it fails, continue with direct GA page navigation and extraction in the same tab.`;
 
+const GA_ASSISTANT_PRIMARY_INSTRUCTIONS = `Google Analytics assistant-first extraction policy:
+1. For each required metric, call p1_custom invoke custom_web_google_analytics action=ask first before direct browser scraping.
+2. Reuse the returned windowId/tabId from the prior ask result for follow-up asks in the same run.
+3. Parse usable numeric outputs from data.responseText even when responseMethod is dom_fallback/dom_fallback_after_poll.
+4. If response text says no matching events were found for the requested period, treat that metric value as 0 (not as extraction failure).
+5. For dom_fallback key/value blocks, map available keys when present:
+   - downloads -> download_event_count
+   - tools used -> tool_execution_event_count (fallback: tools_views)
+   - creates/agents launched -> agents_views
+   - total errors -> client_error_event_count + provider_error_event_count
+6. Treat a parseable dom_fallback value as usable GA data. Mark status stale when date_hint is not the required last-2-days range, but still write/update the widget.
+7. Only mark a metric blocked after up to 2 ask attempts return no parseable numeric value and direct query_dom fallback also fails.`;
+
 const GA_FAST_PATH_HINTS_INSTRUCTIONS = `Fast-path hints (speed + reliability):
 1. Start with direct GA URLs instead of exploratory clicks:
    - reports snapshot: https://analytics.google.com/analytics/web/#/a376174245p514490748/reports/reportinghub
@@ -86,6 +99,21 @@ const PARTIAL_DATA_FALLBACK_INSTRUCTIONS = `Partial-data fallback policy:
    where x is a real date label (prefer GA range end date), not tokens like "last_2d_total" or "last_24h_total".
 2. In this case set status="stale" and set error to a concrete message such as "Hourly breakdown unavailable; 2-day total only from GA."
 3. Never leave a target widget unwritten just because hourly bins are unavailable.`;
+
+const HISTORICAL_BACKFILL_INSTRUCTIONS = `Historical backfill policy (up to 14 days):
+1. Before writing each of the five target widgets, call p1_widget get and inspect existing payload points/bars.
+2. Treat "missing history" as fewer than 14 daily entries (YYYY-MM-DD labels) across the last 14 calendar days ending at the GA range end date.
+3. If history is missing, run a backfill pass for missing days only, going day-by-day (newest to oldest) up to 14 days total.
+4. For each missing day, set GA date range explicitly to that day and extract best-available daily totals:
+   - downloads, creates/agents launched, tools used, total errors (client_error + provider_error), and provider breakdown.
+5. Append/merge recovered daily points by date label without deleting existing valid points.
+6. Keep date labels as real dates (YYYY-MM-DD), sorted ascending, and deduplicate by date (latest confirmed value wins for duplicate dates).
+7. Do not fabricate values. If a day cannot be extracted after retries, leave that day missing and continue to remaining days/metrics.
+8. After backfill attempts, write each widget with the merged data that is actually known, and set status:
+   - "ok" when full intended shape is present,
+   - "stale" when partial history remains missing,
+   - "error" only when no usable data exists at all.
+9. In status/error text, clearly state how many of the last 14 days were backfilled and how many remain missing.`;
 
 const WIDGET_WRITE_VERIFICATION_INSTRUCTIONS = `Widget write verification policy:
 1. After each p1_widget create/update, immediately call p1_widget get for the same widgetId.
@@ -258,6 +286,8 @@ Return:
 
 ${TASK_RELIABILITY_INSTRUCTIONS}
 
+${GA_ASSISTANT_PRIMARY_INSTRUCTIONS}
+
 ${GA_DIRECT_NAVIGATION_INSTRUCTIONS}
 
 ${GA_FAST_PATH_HINTS_INSTRUCTIONS}
@@ -280,11 +310,16 @@ ${EXECUTION_EFFICIENCY_INSTRUCTIONS}
 
 ${PARTIAL_DATA_FALLBACK_INSTRUCTIONS}
 
+${HISTORICAL_BACKFILL_INSTRUCTIONS}
+
 ${FINAL_COMPLETION_INSTRUCTIONS}
 
 If all Google Analytics retries remain blocked, stop browser extraction and immediately complete widget writes using stale/error handling (do not keep waiting on pending browser executions).
 
-Date window requirement: all metric values in this run must reflect Google Analytics "Last 2 days" date range, even though widget IDs keep their existing 24h names.
+Date window requirement:
+- Primary snapshot for this run: Google Analytics "Last 2 days".
+- Backfill mode: when history is missing, query additional single-day ranges as needed to fill gaps up to the last 14 days.
+- Keep widget IDs unchanged even when payload date coverage extends beyond 24h.
 
 Use p1_widget action=list first and find each by originalId. Prefer the returned managed id as widgetId; originalId is acceptable when needed:
 1. aglit-cumsum-downloads-24h-widget
@@ -335,7 +370,7 @@ Use p1_widget action=list first and find each by originalId. Prefer the returned
 
 If any source is unavailable after retries, DO NOT fabricate values. Preserve existing non-empty payload as status "stale" + error reason; only write status "error" with payload.reason "No data yet" when no prior usable payload exists.`,
             },
-            timeoutMs: 240000,
+            timeoutMs: 720000,
             metadata: {
               taskExecution: {
                 openWindowedChat: false,

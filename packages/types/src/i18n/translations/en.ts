@@ -1155,7 +1155,7 @@ export const en = {
         title: 'Import Aglit Package',
         description:
           'Import a local Aglit package as a managed reference. This does not create local copies.',
-        pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+        pathPlaceholder: '/path/to/aglit-package',
         updatePreference: 'Update preference',
         tracking: 'Importing...',
       },

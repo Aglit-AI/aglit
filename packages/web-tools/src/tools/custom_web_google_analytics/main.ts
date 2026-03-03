@@ -79,10 +79,11 @@ const MAX_WAIT_MS = 4000;
 const NAVIGATION_TIMEOUT_MS = 95_000;
 const BROWSER_NAV_TIMEOUT_MS = 60_000;
 const SCRIPT_TIMEOUT_MS = 25_000;
-const RESPONSE_POLL_INTERVAL_MS = 5_000;
-const RESPONSE_MAX_WAIT_MS = 30_000;
-const FOLLOW_UP_POLL_INTERVAL_MS = 5_000;
-const FOLLOW_UP_MAX_WAIT_MS = 25_000;
+const RESPONSE_POLL_INTERVAL_MS = 3_000;
+const RESPONSE_MAX_WAIT_MS = 15_000;
+const FOLLOW_UP_POLL_INTERVAL_MS = 3_000;
+const FOLLOW_UP_MAX_WAIT_MS = 10_000;
+const TOOL_RUNTIME_BUDGET_MS = 40_000;
 const ADVISOR_DOM_POLL_SELECTOR = [
   'analytics-chat-panel [data-message-author-role]',
   'analytics-chat-panel [data-author-role]',
@@ -1503,6 +1504,7 @@ const pollAdvisorResponse = async (
 };
 
 const run = async () => {
+  const runStartedAt = Date.now();
   const input = normalizeInput(resolveToolInput());
   const targetUrl = buildTargetUrl(input.propertyId);
 
@@ -1576,8 +1578,34 @@ const run = async () => {
   );
 
   let finalResponseResult = responseResult;
-  const shouldFollowUp = shouldFollowUpForExactAnswer(responseResult.responseText);
-  if (shouldFollowUp) {
+  // If polling did not yield an answer, recover quickly with a deterministic DOM fallback
+  // instead of returning an empty/blocked result to callers.
+  const needsFallbackAfterPoll =
+    !responseResult.responseFound ||
+    !responseResult.responseText ||
+    isLikelyInterimAdvisorText(responseResult.responseText) ||
+    !hasAnyNumber(responseResult.responseText);
+
+  if (needsFallbackAfterPoll) {
+    try {
+      const domFallbackResponseText = await readDomFallbackAnswer(nav.windowId, input.query);
+      if (domFallbackResponseText) {
+        finalResponseResult = {
+          ...responseResult,
+          responseFound: true,
+          responseText: domFallbackResponseText,
+          responseMethod: 'dom_fallback_after_poll',
+          reason: undefined,
+        };
+      }
+    } catch {
+      // Keep the polled response as-is when fallback read fails.
+    }
+  }
+
+  const shouldFollowUp = shouldFollowUpForExactAnswer(finalResponseResult.responseText);
+  const remainingBudgetMs = TOOL_RUNTIME_BUDGET_MS - (Date.now() - runStartedAt);
+  if (shouldFollowUp && remainingBudgetMs > FOLLOW_UP_POLL_INTERVAL_MS + 1500) {
     const followUpQuery = buildExactAnswerFollowUpQuery(input.query);
     const followUpSubmit = await openAndSubmitQuery(nav.windowId, followUpQuery);
     if (followUpSubmit.querySubmitted) {
@@ -1586,7 +1614,7 @@ const run = async () => {
         followUpQuery,
         followUpSubmit.baselineAssistantText,
         {
-          maxWaitMs: FOLLOW_UP_MAX_WAIT_MS,
+          maxWaitMs: Math.min(FOLLOW_UP_MAX_WAIT_MS, Math.max(3_000, remainingBudgetMs - 1000)),
           pollIntervalMs: FOLLOW_UP_POLL_INTERVAL_MS,
           tabId: nav.tabId,
         }

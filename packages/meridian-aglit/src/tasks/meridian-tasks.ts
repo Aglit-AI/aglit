@@ -27,18 +27,23 @@ export const MERIDIAN_TASKS: AglitTaskTemplate[] = [
 3. Ask the Meridian agent to create mock stock price data for the past month.
 
 Fast execution rules (strict):
-- Use only p1_terminal, p1_browser, p1_todo, p1_widget.
-- Do NOT use p1_desktop, p1_avatar, p1_file, p1_custom, p1_browser open_tab, or p1_browser view.
+- Use only p1_terminal, p1_browser, p1_todo, p1_widget, and p1_file.
+- Do NOT use p1_desktop, p1_avatar, p1_custom, p1_browser open_tab, or p1_browser view.
 - Do NOT run exploratory diagnostics/DOM inventories.
 - Single attempt per step; retry once only if the tool call errors.
 - If a step fails, record fail and continue; do not restart the whole flow.
 - Keep Meridian in background when possible; do not intentionally foreground/focus it.
+- If any p1_browser action fails with "Target page, context or browser has been closed", re-run the CDP attach navigate once, retry only the failed action once, then continue (do not loop).
 
-Required bootstrap (before browser attach):
-1) Open one terminal with p1_terminal action="open".
-2) Run this single command with p1_terminal action="type":
-   - osascript -e 'tell application "Meridian" to quit' || true; pkill -f '/Applications/Meridian.app/Contents/MacOS/Meridian' || true; open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1; sleep 1; curl -sS http://127.0.0.1:59218/json/version
-3) If that command errors, rerun it once after 2 seconds.
+Bootstrap fallback (only when attach fails):
+1) Attempt CDP attach first.
+2) Only if attach itself fails:
+   - Open one terminal with p1_terminal action="open".
+   - Run this single command with p1_terminal action="type":
+     osascript -e 'tell application "Meridian" to quit' || true; pkill -f Meridian.app/Contents/MacOS/Meridian || true; open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1; sleep 1; curl -sS http://127.0.0.1:59218/json/version
+   - Re-attach via CDP once after bootstrap.
+3) If the bootstrap command errors, rerun that same command once after 2 seconds.
+4) Do NOT call p1_terminal action="list" or action="query" in this task.
 
 CDP attach requirements:
 - Attach with p1_browser action="navigate" using:
@@ -47,8 +52,10 @@ CDP attach requirements:
   - electronAutomationAppId="meridian"
 - Keep these exact runtime/window/app fields on all later p1_browser calls.
 - Do not switch to numeric window IDs from tool output.
-- Run one short execute_javascript check for { title, href }.
-- If href/title shows Google Analytics or a non-Meridian context, mark all checks fail with that reason.
+- Do NOT run pre-check execute_javascript context probes for this task.
+- If a browser tool response includes a concrete image file path (for example latestFrame/afterFrame/sessionAssetUri ending in .png/.jpg/.jpeg/.webp), call p1_file action="view" on that file path once before additional click/type actions.
+- If the returned path is a directory (for example capturePath folder), skip file viewing immediately and continue; do NOT run directory listings/searches.
+- If browser actions clearly indicate a non-Meridian context (for example Google Analytics URLs/titles), mark remaining checks fail with that reason.
 
 Todo requirements:
 - Add exactly these todos via p1_todo action="add" before checks:
@@ -60,13 +67,26 @@ Todo requirements:
 
 Run the 3 checks quickly:
 1) Click one editable grid cell, then p1_browser type_text "diag-1".
-2) Send exact p1_browser type_text (submit_command=true): "create a checker board"
-3) Send exact p1_browser type_text (submit_command=true): "create mock stock price data for the past month"
+   - Prefer cell selectors in this order: [role="gridcell"], td, [data-cell], [contenteditable="true"] inside a grid/sheet container.
+2) Resolve chat composer using selector-based attempts (no execute_javascript):
+   - Try selectors in order until one type_text succeeds:
+     a) textarea[placeholder*="message" i]
+     b) textarea
+     c) [aria-label*="message" i]
+     d) [data-testid*="chat" i]
+     e) [role="textbox"]:not([role="gridcell"])
+   - Use the first successful selector as chatSelector.
+   - If none works, mark checks 2 and 3 fail and continue.
+3) Send checkerboard prompt with selector targeting chat composer:
+   - p1_browser type_text with selector=chatSelector, submit_command=true, text="create a checker board"
+4) Send stock prompt with selector targeting chat composer:
+   - p1_browser type_text with selector=chatSelector, submit_command=true, text="create mock stock price data for the past month"
+5) Do NOT send checkerboard/stock prompts without a chat selector. Typing those prompts into a sheet/grid cell is a failure.
 
 Pass/fail criteria:
 - Check 1 PASS = click succeeded and type_text sent "diag-1" without tool error.
-- Check 2 PASS = exact checker board message sent without tool error.
-- Check 3 PASS = exact stock data message sent without tool error.
+- Check 2 PASS = exact checker board message sent to chatSelector with submit_command=true and no tool error.
+- Check 3 PASS = exact stock data message sent to chatSelector with submit_command=true and no tool error.
 - Response-content verification is optional notes only and must not change PASS to FAIL.
 
 Build session deep link using the current sessionId:
@@ -95,6 +115,11 @@ Update this widget via p1_widget (Latest QA Report):
      ]
    }
 
+Status rule for widget writes:
+- If the flow completed and you produced the 3 QA rows, set top-level status to "ok" even when individual rows are fail.
+- Use top-level status "error" only when Meridian is unavailable/unattachable or the QA flow could not run at all.
+- Do NOT set top-level status "error" just because one or more test rows failed.
+
 If Meridian is unavailable, still write widget data with status "error" and payload.reason containing the concrete failure reason.`,
   }),
   createOnDemandCreateChatTask({
@@ -105,7 +130,7 @@ If Meridian is unavailable, still write widget data with status "error" and payl
     agentId: 'root-agent',
     categories: ['meridian', 'implementation', 'coding', 'on-demand'],
     message: `You are working in the Meridian repository at:
-/Users/allen/Projects/meridian
+~/Projects/meridian
 
 Flow:
 1. Confirm this repo path and verify you can access it.

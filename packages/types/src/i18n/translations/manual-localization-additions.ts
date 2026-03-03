@@ -57,7 +57,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: '跟踪 Aglit 指针',
           description: '将本地包路径注册为指针，不会创建本地副本。',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: '更新偏好',
           tracking: '跟踪中...',
         },
@@ -165,7 +165,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Aglit ポインターを追跡',
           description: 'ローカルパスをポインターとして登録します。ローカルコピーは作成しません。',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: '更新方針',
           tracking: '追跡中...',
         },
@@ -268,7 +268,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Aglit 포인터 추적',
           description: '로컬 패키지 경로를 포인터로 등록합니다. 로컬 복사본은 만들지 않습니다.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: '업데이트 선호도',
           tracking: '추적 중...',
         },
@@ -376,7 +376,7 @@ export const manualLocalizationAdditions = {
           title: 'Aglit पॉइंटर ट्रैक करें',
           description:
             'लोकल पैकेज पाथ को पॉइंटर के रूप में रजिस्टर करें। इससे लोकल कॉपी नहीं बनती।',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'अपडेट प्राथमिकता',
           tracking: 'ट्रैक किया जा रहा है...',
         },
@@ -500,7 +500,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Rastrear puntero Aglit',
           description: 'Registra una ruta de paquete local como puntero. No crea copias locales.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Preferencia de actualización',
           tracking: 'Rastreando...',
         },
@@ -618,7 +618,7 @@ export const manualLocalizationAdditions = {
           title: 'Suivre un pointeur Aglit',
           description:
             'Enregistrez un chemin local comme pointeur. Aucune copie locale n’est créée.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Préférence de mise à jour',
           tracking: 'Suivi en cours...',
         },
@@ -732,7 +732,7 @@ export const manualLocalizationAdditions = {
           title: 'Aglit-Pointer verfolgen',
           description:
             'Lokalen Paketpfad als Pointer registrieren. Es werden keine lokalen Kopien erstellt.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Update-Präferenz',
           tracking: 'Wird verfolgt...',
         },
@@ -844,7 +844,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Traccia pointer Aglit',
           description: 'Registra un percorso locale come pointer. Non crea copie locali.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Preferenza aggiornamento',
           tracking: 'Tracciamento...',
         },
@@ -960,7 +960,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Rastrear ponteiro Aglit',
           description: 'Registre um caminho local como ponteiro. Isso não cria cópias locais.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Preferência de atualização',
           tracking: 'Rastreando...',
         },
@@ -1076,7 +1076,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: 'Отслеживать pointer Aglit',
           description: 'Зарегистрируйте локальный путь как pointer. Локальные копии не создаются.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Предпочтение обновления',
           tracking: 'Отслеживание...',
         },
@@ -1189,7 +1189,7 @@ export const manualLocalizationAdditions = {
           title: 'Śledź pointer Aglit',
           description:
             'Zarejestruj lokalną ścieżkę pakietu jako pointer. Nie tworzy lokalnych kopii.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Preferencja aktualizacji',
           tracking: 'Śledzenie...',
         },
@@ -1303,7 +1303,7 @@ export const manualLocalizationAdditions = {
           title: 'Aglit-pointer volgen',
           description:
             'Registreer een lokaal pakketpad als pointer. Dit maakt geen lokale kopieën.',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: 'Updatevoorkeur',
           tracking: 'Bezig met volgen...',
         },
@@ -1407,7 +1407,7 @@ export const manualLocalizationAdditions = {
         create: {
           title: '追蹤 Aglit pointer',
           description: '將本地套件路徑註冊成 pointer。唔會建立本地副本。',
-          pathPlaceholder: '/Users/allen/Projects/aglit-ai/packages/aglit-aglit',
+          pathPlaceholder: '/path/to/aglit-package',
           updatePreference: '更新偏好',
           tracking: '追蹤中...',
         },
