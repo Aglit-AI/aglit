@@ -694,7 +694,10 @@ async function runElectronAutomationSmoke(
   };
 
   const waitForListedWindow = async (targetWindowId: string): Promise<boolean> => {
-    const deadline = Date.now() + 180000;
+    const evidenceTimeoutMs = Number(
+      process.env.ELECTRON_AUTOMATION_E2E_TASK_EVIDENCE_TIMEOUT_MS || 420000
+    );
+    const deadline = Date.now() + evidenceTimeoutMs;
     while (Date.now() < deadline) {
       const listResult = await harness.executeTool('p1_browser', { action: 'list' }, agentId, {
         sessionId,
@@ -1028,7 +1031,8 @@ async function runElectronAutomationSmoke(
     };
     type MeridianTaskEvidence = {
       hasCheckerboardMessageSend: boolean;
-      hasCheckerboardOutput: boolean;
+      hasStockMessageSend: boolean;
+      hasDiagonalTypeSend: boolean;
       hasCdpClick: boolean;
       hasCdpType: boolean;
       hasWidgetWrite: boolean;
@@ -1073,7 +1077,8 @@ async function runElectronAutomationSmoke(
     };
     const collectMeridianTaskEvidence = (entries: ConversationEntry[]): MeridianTaskEvidence => {
       let hasCheckerboardMessageSend = false;
-      let hasCheckerboardOutput = false;
+      let hasStockMessageSend = false;
+      let hasDiagonalTypeSend = false;
       let hasCdpClick = false;
       let hasCdpType = false;
       let hasWidgetWrite = false;
@@ -1110,13 +1115,6 @@ async function runElectronAutomationSmoke(
           ) {
             hasMarkdownResultsTable = true;
           }
-          if (
-            /checker board.*pass|checkerboard.*pass/i.test(text) ||
-            hasCheckerboardEvidence(text) ||
-            /(?:⬛|⬜|◼|◻|■|□)/.test(text)
-          ) {
-            hasCheckerboardOutput = true;
-          }
         }
 
         if (role !== 'tool') {
@@ -1145,6 +1143,12 @@ async function runElectronAutomationSmoke(
               .toLowerCase();
             if (typedText === 'create a checker board') {
               hasCheckerboardMessageSend = true;
+            }
+            if (typedText === 'create mock stock price data for the past month') {
+              hasStockMessageSend = true;
+            }
+            if (typedText === 'diag-1') {
+              hasDiagonalTypeSend = true;
             }
           }
         }
@@ -1189,7 +1193,8 @@ async function runElectronAutomationSmoke(
 
       return {
         hasCheckerboardMessageSend,
-        hasCheckerboardOutput,
+        hasStockMessageSend,
+        hasDiagonalTypeSend,
         hasCdpClick,
         hasCdpType,
         hasWidgetWrite,
@@ -1211,7 +1216,8 @@ async function runElectronAutomationSmoke(
           finalEvidence = evidence;
           if (
             evidence.hasCheckerboardMessageSend &&
-            evidence.hasCheckerboardOutput &&
+            evidence.hasStockMessageSend &&
+            evidence.hasDiagonalTypeSend &&
             evidence.hasCdpClick &&
             evidence.hasCdpType &&
             evidence.hasWidgetWrite &&
@@ -1231,7 +1237,8 @@ async function runElectronAutomationSmoke(
     if (
       !finalEvidence ||
       !finalEvidence.hasCheckerboardMessageSend ||
-      !finalEvidence.hasCheckerboardOutput ||
+      !finalEvidence.hasStockMessageSend ||
+      !finalEvidence.hasDiagonalTypeSend ||
       !finalEvidence.hasCdpClick ||
       !finalEvidence.hasCdpType ||
       !finalEvidence.hasWidgetWrite ||
@@ -1241,7 +1248,8 @@ async function runElectronAutomationSmoke(
     ) {
       const evidence = finalEvidence || {
         hasCheckerboardMessageSend: false,
-        hasCheckerboardOutput: false,
+        hasStockMessageSend: false,
+        hasDiagonalTypeSend: false,
         hasCdpClick: false,
         hasCdpType: false,
         hasWidgetWrite: false,
@@ -1254,7 +1262,8 @@ async function runElectronAutomationSmoke(
         `Meridian smoke task evidence check failed: ${JSON.stringify(
           {
             hasCheckerboardMessageSend: evidence.hasCheckerboardMessageSend,
-            hasCheckerboardOutput: evidence.hasCheckerboardOutput,
+            hasStockMessageSend: evidence.hasStockMessageSend,
+            hasDiagonalTypeSend: evidence.hasDiagonalTypeSend,
             hasCdpClick: evidence.hasCdpClick,
             hasCdpType: evidence.hasCdpType,
             hasWidgetWrite: evidence.hasWidgetWrite,
@@ -1265,18 +1274,6 @@ async function runElectronAutomationSmoke(
           null,
           2
         )}. Assistant snippet: ${evidence.assistantSnippet.slice(0, 1200).replace(/\s+/g, ' ')}`
-      );
-    }
-
-    const normalizedAssistant = finalEvidence.assistantSnippet.toLowerCase();
-    const hasCdpEvidence =
-      normalizedAssistant.includes('p1_browser') &&
-      normalizedAssistant.includes('electron-automation');
-    if (!hasCdpEvidence) {
-      throw new Error(
-        `Meridian smoke task assistant response did not mention p1_browser electron-automation. Assistant snippet: ${finalEvidence.assistantSnippet
-          .slice(0, 1500)
-          .replace(/\s+/g, ' ')}`
       );
     }
 

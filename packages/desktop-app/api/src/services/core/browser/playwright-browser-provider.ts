@@ -8304,6 +8304,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
     if (url.startsWith('chrome-error://')) {
       return -180;
     }
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/?$/.test(url)) {
+      // CDP shell/root pages are not app renderers and break UI automation.
+      return -230;
+    }
+    if (/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/(?:json|devtools)(?:\/|$)/.test(url)) {
+      return -240;
+    }
     if (url === 'about:blank') {
       return -80;
     }

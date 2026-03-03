@@ -281,6 +281,92 @@ const buildExactAnswerFollowUpQuery = (originalQuery: string): string => {
   return `Provide the exact numeric answer for: "${normalized}". Reply with only the number and the GA4 metric label used.`;
 };
 
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const extractMetricValueByLabel = (text: string, label: string): string | undefined => {
+  if (!text || !label) return undefined;
+  const pattern = new RegExp(`${escapeRegex(label)}\\s+([0-9][0-9.,]*(?:\\s*[KkMm])?)`, 'i');
+  const match = text.match(pattern);
+  const raw = match?.[1]?.trim();
+  return raw || undefined;
+};
+
+const extractDateHint = (text: string): string | undefined => {
+  if (!text) return undefined;
+  const match = text.match(
+    /\b(Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|Jan)\s+\d{1,2},\s+\d{4}\s*[–-]\s*(?:\w+\s+\d{1,2},\s+\d{4})\s+Last\s+\d+\s+days\b/i
+  );
+  if (match?.[0]) return match[0].trim();
+  const fallback = text.match(/\bLast\s+\d+\s+days\b/i);
+  return fallback?.[0]?.trim();
+};
+
+const buildDomFallbackSummaryText = (text: string, query: string): string => {
+  const dateHint = extractDateHint(text);
+  const metrics: Array<{ key: string; value: string }> = [];
+  const pushMetric = (key: string, value?: string) => {
+    if (!value) return;
+    metrics.push({ key, value });
+  };
+
+  pushMetric('agents_views', extractMetricValueByLabel(text, 'Aglit AI - Agents'));
+  pushMetric('tools_views', extractMetricValueByLabel(text, 'Aglit AI - Tools'));
+  pushMetric('tasks_views', extractMetricValueByLabel(text, 'Aglit AI - Tasks'));
+  pushMetric('tool_execution_event_count', extractMetricValueByLabel(text, 'tool_execution'));
+  pushMetric('message_sent_event_count', extractMetricValueByLabel(text, 'message_sent'));
+  pushMetric('page_view_event_count', extractMetricValueByLabel(text, 'page_view'));
+  pushMetric('provider_error_event_count', extractMetricValueByLabel(text, 'provider_error'));
+  pushMetric('client_error_event_count', extractMetricValueByLabel(text, 'client_error'));
+  pushMetric('download_event_count', extractMetricValueByLabel(text, 'download'));
+
+  const queryHint = normalizeAdvisorResponseText(query).toLowerCase();
+  const preferredKeys = queryHint.includes('error')
+    ? ['client_error_event_count', 'provider_error_event_count']
+    : queryHint.includes('download')
+      ? ['download_event_count']
+      : queryHint.includes('tool')
+        ? ['tool_execution_event_count', 'tools_views']
+        : queryHint.includes('agent') || queryHint.includes('create')
+          ? ['agents_views']
+          : [];
+  const preferred = metrics.filter(metric => preferredKeys.includes(metric.key));
+  const metricBlock = (preferred.length > 0 ? preferred : metrics)
+    .map(metric => `${metric.key}=${metric.value}`)
+    .join('; ');
+
+  const excerpt = normalizeAdvisorResponseText(text).slice(0, 900);
+  const datePart = dateHint ? `date_hint=${dateHint}; ` : '';
+  const metricsPart = metricBlock ? `metrics=${metricBlock}; ` : '';
+  return `DOM fallback (Advisor unavailable). ${datePart}${metricsPart}excerpt=${excerpt}`;
+};
+
+const readDomFallbackAnswer = async (
+  windowId: string,
+  originalQuery: string
+): Promise<string | undefined> => {
+  const domRead = await runBrowserScript(
+    windowId,
+    `(() => {
+      const text = String(document?.body?.innerText || '').replace(/\\s+/g, ' ').trim();
+      return {
+        url: location.href,
+        title: document.title,
+        text: text.slice(0, 12000),
+      };
+    })()`,
+    'Read Google Analytics page text for fast fallback answer',
+    12_000
+  );
+
+  const text = typeof domRead?.text === 'string' ? domRead.text.trim() : '';
+  if (!text) return undefined;
+  const summary = buildDomFallbackSummaryText(text, originalQuery);
+  const url = typeof domRead?.url === 'string' ? domRead.url : '';
+  const title = typeof domRead?.title === 'string' ? domRead.title : '';
+  const locationPart = [title, url].filter(Boolean).join(' | ');
+  return locationPart ? `${summary} | source=${locationPart}` : summary;
+};
+
 const isDebuggerUnavailableTypeError = (message: string): boolean => {
   const normalized = message.trim().toLowerCase();
   if (!normalized) return false;
@@ -487,7 +573,7 @@ const navigateTo = async (
 
 const buildDebugHint = (tabId?: string, windowId?: string): string => {
   const target = tabId || windowId || 'the active Analytics tab';
-  return `Debug hint: ask always begins with navigation and may open or target a different tab if windowId is omitted. Reuse windowId/tabId ${target} on retries. If progress is unclear, run p1_browser action="query_dom" every 5 seconds on the same tab/window with selector "${ADVISOR_DOM_POLL_SELECTOR}", visibleOnly=true, includeText=true, includeCoordinates=false, limit=${DOM_QUERY_LIMIT}. Prefer the latest line that contains a metric+number (for example: "43 New users").`;
+  return `Debug hint: ask always begins with navigation and may open or target a different tab if windowId is omitted. Reuse windowId/tabId ${target} on retries. Do not call list_tabs for recovery; if context is lost, open a fresh Analytics reports URL in background and continue. If progress is unclear, run p1_browser action="query_dom" every 5 seconds on the same tab/window with selector "${ADVISOR_DOM_POLL_SELECTOR}", visibleOnly=true, includeText=true, includeCoordinates=false, limit=${DOM_QUERY_LIMIT}. Prefer the latest line that contains a metric+number (for example: "43 New users").`;
 };
 
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
@@ -863,7 +949,7 @@ const findAdvisorInput = async (
       if (btn) {
         btn.el.click();
         openMethod = 'clicked:' + btn.selector;
-        for (let i = 0; i < 12; i++) {
+        for (let i = 0; i < 4; i++) {
           await delay(250);
           field = findVisible(inputSels);
           if (field) break;
@@ -892,7 +978,7 @@ const findAdvisorInput = async (
       if (heuristicButton) {
         heuristicButton.click();
         openMethod = 'clicked:heuristic-advisor-button';
-        for (let i = 0; i < 32; i++) {
+        for (let i = 0; i < 8; i++) {
           await delay(250);
           field = findVisible(inputSels);
           if (field) break;
@@ -1443,6 +1529,20 @@ const run = async () => {
   const submitResult = await openAndSubmitQuery(nav.windowId, input.query);
 
   if (!submitResult.querySubmitted) {
+    let domFallbackResponseText: string | undefined;
+    try {
+      domFallbackResponseText = await readDomFallbackAnswer(nav.windowId, input.query);
+    } catch {
+      domFallbackResponseText = undefined;
+    }
+    const fallbackData: Partial<AskResult> = domFallbackResponseText
+      ? {
+          responseFound: true,
+          responseText: domFallbackResponseText,
+          responseMethod: 'dom_fallback',
+        }
+      : {};
+
     // Return recoverable state so the agent can continue in-place with this windowId.
     const output: GoogleAnalyticsToolOutput = {
       success: true,
@@ -1455,8 +1555,13 @@ const run = async () => {
       tabId: nav.tabId,
       appId: nav.appId,
       debugHint: buildDebugHint(nav.tabId, nav.windowId),
-      data: submitResult,
-      error: submitResult.reason || 'Failed to submit query to Analytics Advisor.',
+      data: {
+        ...submitResult,
+        ...fallbackData,
+      },
+      ...(domFallbackResponseText
+        ? {}
+        : { error: submitResult.reason || 'Failed to submit query to Analytics Advisor.' }),
     };
     console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
     process.exit(0);

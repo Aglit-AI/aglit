@@ -14,7 +14,7 @@ Always:
 
 const TASK_RELIABILITY_INSTRUCTIONS = `Reliability policy:
 1. Do not stop after the first tool failure.
-2. For each blocked source/step, retry up to 4 times with short waits (5-10s) and a refreshed background-tab attempt.
+2. For each blocked source/step, retry at most 2 times with short waits (2-4s) and one refreshed background-tab attempt.
 3. Continue with remaining required metrics even if one source is blocked.
 4. Finish only after all required widget writes are completed.`;
 
@@ -42,10 +42,10 @@ const GA_FAST_PATH_HINTS_INSTRUCTIONS = `Fast-path hints (speed + reliability):
    - query_dom selectors: "table tr, [role='row']", "button,[role='button']", "a"
    - execute_javascript extraction should regex-match visible labels like "Active users", "New users", "Event count", and table rows.
 4. Use custom_web_google_analytics action=ask as an accelerator, then fallback to direct extraction:
-   - For each metric, attempt ask up to 3 times with short, explicit prompts (exact count + Last 2 days scope).
-   - Reuse the same GA windowId/tabId between ask retries and carry forward prior error/debugHint in the next ask prompt.
-   - If querySubmitted=false, responseFound=false, or the response has no numeric answer, run one direct query_dom/execute_javascript extraction pass before the next ask retry.
-   - If the ask result says Analytics Advisor input is missing, do not spend time on deep Advisor UI hunting; immediately run direct extraction on report pages and only retry ask after one simple refresh/navigate of the same GA tab.
+   - For each metric, attempt ask once with a short, explicit prompt (exact count + Last 2 days scope).
+   - Reuse the same GA windowId/tabId for one optional follow-up ask only when the first answer is missing numeric data.
+   - If querySubmitted=false, responseFound=false, or the response has no numeric answer, run one direct query_dom/execute_javascript extraction pass immediately.
+   - If the ask result says Analytics Advisor input is missing, skip Advisor hunting and continue with direct extraction right away.
 5. Write provisional partial widgets quickly when only totals are visible (single-point fallback), then continue trying to enrich remaining metrics.
 6. Do not use p1_file or p1_terminal for GA metric extraction; stay in p1_browser (query_dom + execute_javascript) unless a hard blocker requires otherwise.`;
 
@@ -74,10 +74,11 @@ const INTERACTION_GUARDRAILS_INSTRUCTIONS = `Browser interaction guardrails:
 
 const EXECUTION_EFFICIENCY_INSTRUCTIONS = `Execution efficiency policy:
 1. Do not call p1_avatar or p1_todo for this scheduled task.
-2. Do not call p1_browser action=list_tabs unless windowId is completely unknown and no prior tool result provides it.
-3. If list_tabs is absolutely required, call it at most once and immediately continue with the first GA tab found (do not enumerate/repeat).
+2. Never call p1_browser action=list_tabs for this task (it is high-noise and can stall completion).
+3. If windowId/tabId context is missing, open a fresh GA background tab/window target and continue; do not enumerate all tabs.
 4. Avoid long, recursive execute_javascript probes that crawl the full DOM/shadow tree; prefer short query_dom + targeted execute_javascript reads.
-5. Keep a hard budget of about 60-90 seconds per metric attempt path, then move to fallback write logic.`;
+5. Keep a hard budget of about 20-30 seconds per metric attempt path, then move to fallback write logic.
+6. Keep total task runtime under 3 minutes; prioritize finishing all 5 widget writes over deep retries on one metric.`;
 
 const PARTIAL_DATA_FALLBACK_INSTRUCTIONS = `Partial-data fallback policy:
 1. If only a 2-day total is available (hourly breakdown unavailable), still write the widget with one point:
@@ -92,13 +93,12 @@ const WIDGET_WRITE_VERIFICATION_INSTRUCTIONS = `Widget write verification policy
 3. If verification fails or payload is unexpectedly empty, retry that widget write up to 2 more times before moving on.`;
 
 const METRIC_RETRY_INSTRUCTIONS = `Per-metric retry policy:
-1. For each required metric, attempt at least three extraction methods before declaring blocked:
+1. For each required metric, attempt at most two extraction methods before declaring blocked:
    - custom_web_google_analytics action=ask (assistant query path)
    - direct query_dom reads from GA report pages
-   - execute_javascript scrape of visible report cards/tables
-2. If any method yields a 2-day total, write partial fallback data immediately and continue trying to enrich.
-3. Use up to 6 total attempts per metric across refreshed background tabs before final stale/error write.
-4. After every failed attempt, record one concrete recovery hint and apply it on the next attempt (selector, GA page, or query phrasing change).`;
+2. If any method yields a 2-day total, write partial fallback data immediately and continue to the next metric.
+3. Use up to 2 total attempts per metric across refreshed background tabs before final stale/error write.
+4. After a failed attempt, apply exactly one concrete recovery hint, then stop retrying that metric.`;
 
 const FINAL_COMPLETION_INSTRUCTIONS = `Completion policy:
 1. After all five widgets are written, send a concise final confirmation message.
@@ -333,7 +333,7 @@ Use p1_widget action=list first and find each by originalId. Prefer the returned
 
 If any source is unavailable after retries, DO NOT fabricate values. Preserve existing non-empty payload as status "stale" + error reason; only write status "error" with payload.reason "No data yet" when no prior usable payload exists.`,
             },
-            timeoutMs: 900000,
+            timeoutMs: 240000,
             metadata: {
               taskExecution: {
                 openWindowedChat: false,

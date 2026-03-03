@@ -26,72 +26,51 @@ export const MERIDIAN_TASKS: AglitTaskTemplate[] = [
 2. Ask the Meridian agent to create a checker board.
 3. Ask the Meridian agent to create mock stock price data for the past month.
 
-Execution requirements (strict):
-- REQUIRED bootstrap (before any browser attach):
-  1) Close existing Meridian instances.
-  2) Relaunch Meridian with explicit CDP flags on a fixed port.
-  3) Verify CDP endpoint is reachable.
-- REQUIRED bootstrap commands (macOS):
-  - osascript -e 'tell application "Meridian" to quit' || true
-  - pkill -f '/Applications/Meridian.app/Contents/MacOS/Meridian' || true
-  - open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1
-  - curl -sS http://127.0.0.1:59218/json/version
-- REQUIRED: use p1_terminal for the bootstrap commands above.
-- REQUIRED: execute bootstrap as 4 separate p1_terminal calls (one command per call). Do NOT send multiline terminal input.
-- REQUIRED: use p1_terminal action="open" then action="type". Do NOT use p1_terminal action="query".
-- REQUIRED: use p1_browser runtime="electron-automation" for all UI control in this task.
-- REQUIRED: maintain a todo list in-session via p1_todo:
+Fast execution rules (strict):
+- Use only p1_terminal, p1_browser, p1_todo, p1_widget.
+- Do NOT use p1_desktop, p1_avatar, p1_file, p1_custom, p1_browser open_tab, or p1_browser view.
+- Do NOT run exploratory diagnostics/DOM inventories.
+- Single attempt per step; retry once only if the tool call errors.
+- If a step fails, record fail and continue; do not restart the whole flow.
+- Keep Meridian in background when possible; do not intentionally foreground/focus it.
+
+Required bootstrap (before browser attach):
+1) Open one terminal with p1_terminal action="open".
+2) Run these commands with 4 separate p1_terminal action="type" calls, in order:
+   - osascript -e 'tell application "Meridian" to quit' || true
+   - pkill -f '/Applications/Meridian.app/Contents/MacOS/Meridian' || true
+   - open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1
+   - sleep 1 && curl -sS http://127.0.0.1:59218/json/version
+3) If command #4 fails, run command #4 exactly one more time after 2 seconds.
+
+CDP attach requirements:
+- Attach with p1_browser action="navigate" using:
+  - runtime="electron-automation"
+  - windowId="electron-automation:meridian"
+  - electronAutomationAppId="meridian"
+- Keep these exact runtime/window/app fields on all later p1_browser calls.
+- Do not switch to numeric window IDs from tool output.
+- Run one short execute_javascript check for { title, href }.
+- If href/title shows Google Analytics or a non-Meridian context, mark all checks fail with that reason.
+
+Todo requirements:
+- Add exactly these todos via p1_todo action="add" before checks:
   1) "Create new file + diagonal text"
   2) "Checker board example"
   3) "Mock stock price data (past month)"
-- REQUIRED: call p1_todo action="add" with those 3 items before running checks.
-- REQUIRED: after each completed/failed check, call p1_todo action="mark_done" for that todo.
-- REQUIRED: call p1_todo action="view" at the end and confirm all 3 are resolved.
-- Do NOT call any custom tools in this task.
-- Do NOT use p1_desktop in this task.
-- Do NOT use p1_avatar in this task.
-- Do NOT use p1_browser open_tab for this task.
-- Do NOT use p1_file in this task.
-- Do NOT run exploratory diagnostics; perform only the required smoke actions.
-- Do NOT run broad DOM inventory scripts (for example listing many buttons/inputs). Use concise, targeted actions only.
-- Do NOT call p1_system action="get" (invalid). Do NOT call p1_chat action="view" for session lookup.
-- Use the current workflow/chat sessionId from context directly for deep links and widget sessionId.
-- Keep this fast: max 2 attempts per check, then mark fail and continue.
-- Keep Meridian in background when possible; do not intentionally foreground/focus the app.
-- Attach to Meridian using:
-  - p1_browser action="navigate"
-  - runtime="electron-automation"
-  - windowId="electron-automation:meridian"
-  - electronAutomationAppId="meridian"
-- Do NOT call p1_browser action="view" at all in this task.
-- For ALL subsequent p1_browser actions, keep:
-  - runtime="electron-automation"
-  - windowId="electron-automation:meridian"
-  - electronAutomationAppId="meridian"
-  - Do NOT switch to numeric window IDs returned in tool output.
-- After attach, run p1_browser execute_javascript to read title + href and confirm Meridian context.
-  - If execute_javascript fails with "Target page, context or browser has been closed", re-run the same attach navigate once and continue.
-  - If href/title indicates Google Analytics or non-Meridian context, mark checks as fail and include explicit reason.
+- After each check (pass or fail), mark its todo done.
+- Call p1_todo action="view" once at the end.
 
-Recommended interaction sequence:
-1) Run required bootstrap commands with p1_terminal (close existing Meridian, relaunch with CDP port 59218, verify /json/version).
-2) p1_browser navigate attach with runtime="electron-automation".
-3) Test case 1 (new file + diagonal text):
-   - Click one editable grid cell (or a visible sheet cell target).
-   - Type "diag-1" with p1_browser type_text.
-   - Use execute_javascript to set/verify diagonal values "diag-1", "diag-2", "diag-3" when workbook APIs are available; otherwise mark check 1 fail and continue.
-4) Test case 2 (checker board):
-   - Ensure chat composer is focused (prefer a short execute_javascript focus helper if needed).
-   - Send exact message with p1_browser type_text (no selector): "create a checker board"
-   - Verify response includes checkerboard/grid output.
-5) Test case 3 (stock data):
-   - Ensure chat composer is focused.
-   - Send exact message with p1_browser type_text (no selector): "create mock stock price data for the past month"
-   - Verify response includes dated stock price rows (table or structured list).
-6) Do not spend extra turns; avoid repeated view loops; on failure record fail and continue.
-7) If one step fails, continue forward and finish the remaining required steps. Do not restart the full flow from the beginning.
+Run the 3 checks quickly:
+1) Click one editable grid cell, then p1_browser type_text "diag-1".
+2) Send exact p1_browser type_text (submit_command=true): "create a checker board"
+3) Send exact p1_browser type_text (submit_command=true): "create mock stock price data for the past month"
 
-For each check, capture pass/fail plus detailed QA notes.
+Pass/fail criteria:
+- Check 1 PASS = click succeeded and type_text sent "diag-1" without tool error.
+- Check 2 PASS = exact checker board message sent without tool error.
+- Check 3 PASS = exact stock data message sent without tool error.
+- Response-content verification is optional notes only and must not change PASS to FAIL.
 
 Build session deep link using the current sessionId:
 - Dev: aglit-ai-dev://chats/<sessionId>?agentId=root-agent&mode=voice

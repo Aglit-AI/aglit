@@ -22,6 +22,11 @@ interface PrivatePlaywrightBrowserProvider extends PlaywrightBrowserProvider {
     current: ElectronAutomationConfigShape,
     candidates: Array<ElectronAutomationConfigShape | null | undefined>
   ): ElectronAutomationConfigShape | null;
+  scoreElectronAutomationPage(page: { url: () => string }, appIdHint?: string): number;
+  selectPreferredElectronAutomationPage(
+    contexts: Array<{ pages: () => Array<{ url: () => string }> }>,
+    appIdHint?: string
+  ): { context: { pages: () => Array<{ url: () => string }> }; page: { url: () => string } } | null;
 }
 
 const createProvider = (): PrivatePlaywrightBrowserProvider =>
@@ -105,5 +110,24 @@ describe('PlaywrightBrowserProvider electron-automation config selection', () =>
       '/Applications/Meridian.app/Contents/MacOS/Meridian --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1';
 
     expect(provider.isLikelyElectronAutomationCommand(meridianCommand, 'meridian')).toBe(true);
+  });
+
+  it('penalizes local CDP shell page and prefers renderer file URL', () => {
+    const provider = createProvider();
+    const shellPage = { url: () => 'http://127.0.0.1:59218/' };
+    const rendererPage = {
+      url: () =>
+        'file:///Applications/Meridian.app/Contents/Resources/app.asar/dist/renderer/index.html',
+    };
+
+    const shellScore = provider.scoreElectronAutomationPage(shellPage, 'meridian');
+    const rendererScore = provider.scoreElectronAutomationPage(rendererPage, 'meridian');
+    expect(shellScore).toBeLessThan(rendererScore);
+
+    const selected = provider.selectPreferredElectronAutomationPage(
+      [{ pages: () => [shellPage, rendererPage] }],
+      'meridian'
+    );
+    expect(selected?.page).toBe(rendererPage);
   });
 });
