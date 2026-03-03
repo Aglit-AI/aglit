@@ -460,6 +460,11 @@ function DetailsTab({
     : reference.sourceType === 'package'
       ? 'Package'
       : 'Code Path';
+  const copyLabel = isZipSource
+    ? 'Copy ZIP URL'
+    : reference.sourceType === 'package'
+      ? 'Copy Package ID'
+      : 'Copy Code Path';
 
   return (
     <div className="py-4">
@@ -491,7 +496,7 @@ function DetailsTab({
               className="inline-flex items-center gap-1 rounded-lg border border-slate-600/60 bg-slate-900/70 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500/80 hover:bg-slate-900"
             >
               <Copy size={12} />
-              Copy Pointer
+              {copyLabel}
             </button>
           ) : null}
 
