@@ -1,0 +1,201 @@
+import { ApiKeyService } from '../auth/api-key-service.js';
+import { FileStorageManager } from '../core/file-storage-manager.js';
+
+const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
+const AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX = 'aglit_reference';
+
+interface PackageReferenceRecord {
+  id: string;
+  slug: string;
+  displayName?: string;
+  enabled?: boolean;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+}
+
+export interface AglitReferenceAccess {
+  referenceId: string;
+  slug: string;
+  displayName?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  apiKeyId?: string;
+  apiKeyName?: string;
+}
+
+export interface ResolveAglitReferenceAccessOptions {
+  expectedReferenceId?: string;
+}
+
+export interface ApiKeyValidationResult {
+  valid: boolean;
+  source: 'agent' | 'aglit_reference' | null;
+  aglitAccess?: AglitReferenceAccess;
+}
+
+export interface ValidateAgentOrAglitApiKeyOptions {
+  agentId: string;
+  apiKey: string;
+  apiKeyService: ApiKeyService;
+  storageManager: FileStorageManager;
+  expectedReferenceId?: string;
+}
+
+const trimOptionalString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const buildReferenceApiKeyScopeId = (referenceId: string): string =>
+  `${AGLIT_REFERENCE_API_KEY_NAMESPACE_PREFIX}:${referenceId}`;
+
+const toAglitReferenceAccess = (
+  record: PackageReferenceRecord,
+  apiKeyId?: string,
+  apiKeyName?: string
+): AglitReferenceAccess => ({
+  referenceId: record.id,
+  slug: record.slug,
+  displayName: trimOptionalString(record.displayName),
+  companyId: trimOptionalString(record.companyId),
+  organizationId: trimOptionalString(record.organizationId),
+  teamId: trimOptionalString(record.teamId),
+  companyName: trimOptionalString(record.companyName),
+  organizationName: trimOptionalString(record.organizationName),
+  teamName: trimOptionalString(record.teamName),
+  companyLogoUrl: trimOptionalString(record.companyLogoUrl),
+  apiKeyId: trimOptionalString(apiKeyId),
+  apiKeyName: trimOptionalString(apiKeyName),
+});
+
+const listEnabledAglitReferences = async (
+  storageManager: FileStorageManager,
+  expectedReferenceId?: string
+): Promise<PackageReferenceRecord[]> => {
+  if (expectedReferenceId) {
+    const key = `${PACKAGE_REFERENCE_KEY_PREFIX}${expectedReferenceId}`;
+    const single = await storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key);
+    if (
+      !single ||
+      single.enabled === false ||
+      trimOptionalString(single.id) !== expectedReferenceId
+    ) {
+      return [];
+    }
+    return [single];
+  }
+
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, PACKAGE_REFERENCE_KEY_PREFIX);
+  if (keys.length === 0) {
+    return [];
+  }
+
+  const references = await Promise.all(
+    keys.map(key => storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key))
+  );
+
+  return references.filter((entry): entry is PackageReferenceRecord => {
+    if (!entry) {
+      return false;
+    }
+    const id = trimOptionalString(entry.id);
+    const slug = trimOptionalString(entry.slug);
+    if (!id || !slug) {
+      return false;
+    }
+    return entry.enabled !== false;
+  });
+};
+
+export async function resolveAglitReferenceAccessByApiKey(
+  apiKey: string,
+  apiKeyService: ApiKeyService,
+  storageManager: FileStorageManager,
+  options: ResolveAglitReferenceAccessOptions = {}
+): Promise<AglitReferenceAccess | null> {
+  const trimmedApiKey = trimOptionalString(apiKey);
+  if (!trimmedApiKey) {
+    return null;
+  }
+
+  const expectedReferenceId = trimOptionalString(options.expectedReferenceId);
+  const references = await listEnabledAglitReferences(storageManager, expectedReferenceId);
+  for (const reference of references) {
+    const scopeId = buildReferenceApiKeyScopeId(reference.id);
+    const isValid = await apiKeyService.validateApiKey(scopeId, trimmedApiKey);
+    if (!isValid) {
+      continue;
+    }
+
+    const keys = await apiKeyService.getApiKeys(scopeId);
+    const matched = keys.find(entry => entry.key === trimmedApiKey);
+    return toAglitReferenceAccess(reference, matched?.id, matched?.name);
+  }
+
+  return null;
+}
+
+export async function validateAgentOrAglitApiKey(
+  options: ValidateAgentOrAglitApiKeyOptions
+): Promise<ApiKeyValidationResult> {
+  const trimmedAgentId = trimOptionalString(options.agentId);
+  const trimmedApiKey = trimOptionalString(options.apiKey);
+  if (!trimmedAgentId || !trimmedApiKey) {
+    return { valid: false, source: null };
+  }
+
+  const expectedReferenceId = trimOptionalString(options.expectedReferenceId);
+  const preferReference = Boolean(expectedReferenceId);
+
+  if (preferReference) {
+    const referenceAccess = await resolveAglitReferenceAccessByApiKey(
+      trimmedApiKey,
+      options.apiKeyService,
+      options.storageManager,
+      { expectedReferenceId }
+    );
+    if (referenceAccess) {
+      return {
+        valid: true,
+        source: 'aglit_reference',
+        aglitAccess: referenceAccess,
+      };
+    }
+  }
+
+  const isAgentKeyValid = await options.apiKeyService.validateApiKey(trimmedAgentId, trimmedApiKey);
+  if (isAgentKeyValid) {
+    return { valid: true, source: 'agent' };
+  }
+
+  if (!preferReference) {
+    const referenceAccess = await resolveAglitReferenceAccessByApiKey(
+      trimmedApiKey,
+      options.apiKeyService,
+      options.storageManager
+    );
+    if (referenceAccess) {
+      return {
+        valid: true,
+        source: 'aglit_reference',
+        aglitAccess: referenceAccess,
+      };
+    }
+  }
+
+  return { valid: false, source: null };
+}

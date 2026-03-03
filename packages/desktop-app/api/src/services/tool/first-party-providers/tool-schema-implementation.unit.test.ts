@@ -26,7 +26,7 @@ const EXPECTED_TOOL_IDS = [
   // Model management (1)
   'p1_model', // consolidated model + provider management
 
-  // System tools (18)
+  // System tools (19)
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_music', // music create/edit jobs with background auto-install
@@ -45,6 +45,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_task', // task management
   'p1_todo', // todo operations
   'p1_tool', // tool discovery/execution
+  'p1_widget', // managed home widget runtime data
   'p1_video', // local video generation with optional start image
 
   // Terminal tools (1)
@@ -62,13 +63,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 26 first-party tools', () => {
+  it('verifies the schema has exactly 27 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(26);
+    expect(firstPartyIds.length).toBe(27);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 

@@ -1,10 +1,12 @@
 import { createHash } from 'crypto';
+import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
 import type { Request, Response } from 'express';
 import { container } from 'tsyringe';
+import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/types';
 
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
@@ -20,10 +22,13 @@ const AGLIT_COMPANY_NAME = 'Aglit AI';
 const AGLIT_COMPANY_LOGO_URL = 'https://app.aglit.ai/logo.png';
 const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
 const MAX_REFERENCE_HISTORY_ENTRIES = 200;
+const MAX_GIT_HISTORY_ENTRIES = 50;
 const AUTO_REFRESH_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const AUTO_REFRESH_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
 const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
+const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
+const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
 
@@ -40,6 +45,7 @@ interface PackageResourceManifest {
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
     skills: Array<Record<string, unknown>>;
+    widgets: AglitWidgetDefinition[];
     browserProfiles: Array<Record<string, unknown>>;
     containerProfiles: Array<Record<string, unknown>>;
     desktopAppProfiles: Array<Record<string, unknown>>;
@@ -80,6 +86,7 @@ interface PackageReferenceRecord {
     desktopAppProfiles: number;
     customTools: number;
     skills?: number;
+    widgets?: number;
   };
   lastError?: string;
   scopeType?: 'company' | 'organization' | 'team';
@@ -101,6 +108,26 @@ interface ReferenceChangeEntry {
   action: string;
   summary: string;
   changedFields: string[];
+}
+
+type ReferenceHistorySource = 'local' | 'server_audit' | 'git';
+
+interface UnifiedReferenceHistoryEntry extends ReferenceChangeEntry {
+  source: ReferenceHistorySource;
+  actorEmail?: string;
+  actorUserId?: string;
+  commitHash?: string;
+  commitShortHash?: string;
+}
+
+interface ServerReferenceAuditEntry {
+  id: string;
+  timestamp: string;
+  action: string;
+  summary: string;
+  changedFields?: string[];
+  actorUserId?: string;
+  actorEmail?: string;
 }
 
 interface ScopedReferencePayload {
@@ -166,9 +193,41 @@ interface ReferenceResourceGroups {
   tasks: ReferenceResourceSummary[];
   customTools: ReferenceResourceSummary[];
   skills: ReferenceResourceSummary[];
+  widgets: ReferenceResourceSummary[];
   browserProfiles: ReferenceResourceSummary[];
   containerProfiles: ReferenceResourceSummary[];
   desktopAppProfiles: ReferenceResourceSummary[];
+}
+
+interface HomeWidgetItem {
+  id: string;
+  originalId: string;
+  name: string;
+  description?: string;
+  primitive: string;
+  icon?: string;
+  iconUrl?: string;
+  dataFilePath: string;
+  updateTaskId?: string;
+  refreshIntervalMinutes?: number;
+  staleAfterMinutes?: number;
+  order?: number;
+  enabled?: boolean;
+  tags?: string[];
+  readOnly: true;
+  managedSource: Record<string, unknown>;
+  managedSourceUrl?: string;
+  data: AglitWidgetDataDocument | null;
+  dataError?: string;
+  media?: Array<{
+    id: string;
+    label?: string;
+    type?: string;
+    url: string;
+    mimeType?: string;
+    description?: string;
+    thumbnailUrl?: string;
+  }>;
 }
 
 export interface PackageResourcesRouterDependencies {
@@ -298,6 +357,45 @@ function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
       return skillRecord;
     })
     .filter((entry): entry is Record<string, unknown> => entry !== null);
+}
+
+function normalizeWidgets(rawWidgets: unknown): AglitWidgetDefinition[] {
+  if (!Array.isArray(rawWidgets)) {
+    return [];
+  }
+
+  return rawWidgets
+    .map((rawWidget, index) => {
+      if (!rawWidget || typeof rawWidget !== 'object') {
+        return null;
+      }
+      const widgetRecord = deepClone(rawWidget as Record<string, unknown>);
+      const fallbackId = `widget-${index + 1}`;
+      const id = normalizeResourceId(
+        typeof widgetRecord.id === 'string' ? widgetRecord.id : undefined,
+        fallbackId
+      );
+      const name =
+        typeof widgetRecord.name === 'string' && widgetRecord.name.trim().length > 0
+          ? widgetRecord.name.trim()
+          : id;
+      const primitive =
+        typeof widgetRecord.primitive === 'string' ? widgetRecord.primitive.trim() : '';
+      const dataFilePath =
+        typeof widgetRecord.dataFilePath === 'string' ? widgetRecord.dataFilePath.trim() : '';
+      if (!primitive || !dataFilePath) {
+        return null;
+      }
+
+      return {
+        ...(widgetRecord as unknown as AglitWidgetDefinition),
+        id,
+        name,
+        primitive: primitive as AglitWidgetDefinition['primitive'],
+        dataFilePath,
+      };
+    })
+    .filter((entry): entry is AglitWidgetDefinition => entry !== null);
 }
 
 function toRecord(value: unknown): Record<string, unknown> | null {
@@ -517,6 +615,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     Record<string, unknown>
   >;
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
+  const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
   return {
     slug,
@@ -533,6 +632,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
       skills,
+      widgets,
       browserProfiles: Array.isArray(browserProfiles) ? browserProfiles : [],
       containerProfiles: Array.isArray(containerProfiles) ? containerProfiles : [],
       desktopAppProfiles: Array.isArray(desktopAppProfiles) ? desktopAppProfiles : [],
@@ -544,6 +644,14 @@ async function loadPackageManifest(
   packageRoot: string,
   defaultsRoot: string
 ): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
+  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
+  if (await pathExists(defaultsMetadataPath)) {
+    return {
+      manifest: await loadManifestFromDefaults(defaultsRoot),
+      source: 'defaults',
+    };
+  }
+
   const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
   if (await pathExists(manifestPath)) {
     try {
@@ -564,6 +672,7 @@ async function loadPackageManifest(
           : {};
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
       const fallbackSkills = defaultsManifest.resources.skills;
+      const fallbackWidgets = defaultsManifest.resources.widgets;
 
       const manifest: PackageResourceManifest = {
         slug,
@@ -586,6 +695,9 @@ async function loadPackageManifest(
           skills: Array.isArray(resources.skills)
             ? normalizeSkills(resources.skills)
             : fallbackSkills,
+          widgets: Array.isArray(resources.widgets)
+            ? normalizeWidgets(resources.widgets)
+            : fallbackWidgets,
           browserProfiles: Array.isArray(resources.browserProfiles)
             ? (resources.browserProfiles as Array<Record<string, unknown>>)
             : [],
@@ -693,6 +805,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
     path.join(context.defaultsRoot, 'tasks', 'tasks.json'),
     path.join(context.defaultsRoot, 'tools', 'custom-tools.json'),
     path.join(context.defaultsRoot, 'skills', 'skills.json'),
+    path.join(context.defaultsRoot, 'widgets', 'widgets.json'),
     path.join(context.defaultsRoot, 'browsers', 'browser-profiles.json'),
     path.join(context.defaultsRoot, 'terminals', 'terminal-profiles.json'),
     path.join(context.defaultsRoot, 'desktop-apps', 'desktop-app-profiles.json'),
@@ -705,6 +818,7 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
   hash.update(String(context.manifest.resources.skills.length));
+  hash.update(String(context.manifest.resources.widgets.length));
   hash.update(String(context.manifest.resources.browserProfiles.length));
   hash.update(String(context.manifest.resources.containerProfiles.length));
   hash.update(String(context.manifest.resources.desktopAppProfiles.length));
@@ -915,10 +1029,764 @@ function resolveReferenceIconPath(
   return null;
 }
 
+function resolveRuntimeWidgetJsonPath(
+  storageManager: FileStorageManager,
+  dataFilePath: string
+): string | null {
+  const trimmed = dataFilePath.trim();
+  if (!trimmed || trimmed.includes('\0') || UNSAFE_URL_SCHEME_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  if (!trimmed.toLowerCase().startsWith('runtime://')) {
+    return null;
+  }
+
+  const relativePath = trimmed.slice('runtime://'.length).replace(/^\/+/, '');
+  if (!relativePath || !relativePath.toLowerCase().startsWith('widgets/')) {
+    return null;
+  }
+
+  const candidate = path.resolve(storageManager.userDataPath, relativePath);
+  const allowedRoot = path.resolve(storageManager.userDataPath, 'widgets');
+  if (!isPathWithinRoot(candidate, allowedRoot)) {
+    return null;
+  }
+
+  if (path.extname(candidate).toLowerCase() !== '.json') {
+    return null;
+  }
+
+  return candidate;
+}
+
+function resolveRuntimeWidgetMediaPath(
+  storageManager: FileStorageManager,
+  mediaPath: string
+): string | null {
+  const trimmed = mediaPath.trim();
+  if (!trimmed || trimmed.includes('\0') || UNSAFE_URL_SCHEME_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  if (!trimmed.toLowerCase().startsWith('runtime://')) {
+    return null;
+  }
+  const relativePath = trimmed.slice('runtime://'.length).replace(/^\/+/, '');
+  if (!relativePath || !relativePath.toLowerCase().startsWith('widgets/')) {
+    return null;
+  }
+
+  const candidate = path.resolve(storageManager.userDataPath, relativePath);
+  const allowedRoot = path.resolve(storageManager.userDataPath, 'widgets');
+  if (!isPathWithinRoot(candidate, allowedRoot)) {
+    return null;
+  }
+  return candidate;
+}
+
+function inferMediaMimeType(filePath: string): string | null {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === '.png') return 'image/png';
+  if (ext === '.jpg' || ext === '.jpeg') return 'image/jpeg';
+  if (ext === '.gif') return 'image/gif';
+  if (ext === '.webp') return 'image/webp';
+  if (ext === '.bmp') return 'image/bmp';
+  if (ext === '.ico') return 'image/x-icon';
+  if (ext === '.svg') return 'image/svg+xml';
+  if (ext === '.mp4') return 'video/mp4';
+  if (ext === '.webm') return 'video/webm';
+  if (ext === '.mov') return 'video/quicktime';
+  if (ext === '.mp3') return 'audio/mpeg';
+  if (ext === '.wav') return 'audio/wav';
+  if (ext === '.ogg') return 'audio/ogg';
+  if (ext === '.pdf') return 'application/pdf';
+  if (ext === '.json') return 'application/json';
+  if (ext === '.csv') return 'text/csv; charset=utf-8';
+  if (ext === '.txt') return 'text/plain; charset=utf-8';
+  return null;
+}
+
+function normalizeWidgetMediaType(
+  value: unknown
+): 'image' | 'video' | 'audio' | 'file' | 'url' | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (
+    normalized === 'image' ||
+    normalized === 'video' ||
+    normalized === 'audio' ||
+    normalized === 'file' ||
+    normalized === 'url'
+  ) {
+    return normalized;
+  }
+  return undefined;
+}
+
+async function readWidgetDataDocument(
+  storageManager: FileStorageManager,
+  widgetId: string,
+  dataFilePath: string
+): Promise<{ data: AglitWidgetDataDocument | null; error?: string }> {
+  const resolvedPath = resolveRuntimeWidgetJsonPath(storageManager, dataFilePath);
+  if (!resolvedPath) {
+    return { data: null, error: 'Invalid runtime widget data path.' };
+  }
+
+  try {
+    const stat = await fs.stat(resolvedPath);
+    if (!stat.isFile()) {
+      return { data: null, error: 'No data yet.' };
+    }
+    if (stat.size <= 0 || stat.size > MAX_WIDGET_DATA_BYTES) {
+      return { data: null, error: 'Widget data file size is invalid.' };
+    }
+
+    const raw = await fs.readFile(resolvedPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') {
+      return { data: null, error: 'Widget data JSON is invalid.' };
+    }
+
+    const schemaVersion =
+      typeof parsed.schemaVersion === 'string' && parsed.schemaVersion.trim().length > 0
+        ? parsed.schemaVersion.trim()
+        : '1';
+    const parsedWidgetId =
+      typeof parsed.widgetId === 'string' && parsed.widgetId.trim().length > 0
+        ? parsed.widgetId.trim()
+        : widgetId;
+    const sessionId =
+      typeof parsed.sessionId === 'string' && parsed.sessionId.trim().length > 0
+        ? parsed.sessionId.trim()
+        : undefined;
+    const updatedAt =
+      typeof parsed.updatedAt === 'string' && parsed.updatedAt.trim().length > 0
+        ? parsed.updatedAt.trim()
+        : new Date(stat.mtimeMs).toISOString();
+    const statusRaw =
+      typeof parsed.status === 'string' && parsed.status.trim().length > 0
+        ? parsed.status.trim().toLowerCase()
+        : 'ok';
+    const status: AglitWidgetDataDocument['status'] =
+      statusRaw === 'ok' ||
+      statusRaw === 'stale' ||
+      statusRaw === 'error' ||
+      statusRaw === 'loading'
+        ? statusRaw
+        : 'ok';
+    const media = Array.isArray(parsed.media)
+      ? parsed.media
+          .map((entry, index) => {
+            const mediaRecord = toRecord(entry);
+            if (!mediaRecord) {
+              return null;
+            }
+            const url =
+              typeof mediaRecord.url === 'string' && mediaRecord.url.trim().length > 0
+                ? mediaRecord.url.trim()
+                : undefined;
+            const runtimePath =
+              typeof mediaRecord.path === 'string' && mediaRecord.path.trim().length > 0
+                ? mediaRecord.path.trim()
+                : undefined;
+            if (!url && !runtimePath) {
+              return null;
+            }
+            if (url && !isHttpUrl(url)) {
+              return null;
+            }
+            return {
+              id:
+                typeof mediaRecord.id === 'string' && mediaRecord.id.trim().length > 0
+                  ? mediaRecord.id.trim()
+                  : `media-${index + 1}`,
+              label:
+                typeof mediaRecord.label === 'string' && mediaRecord.label.trim().length > 0
+                  ? mediaRecord.label.trim()
+                  : undefined,
+              type: normalizeWidgetMediaType(mediaRecord.type),
+              url,
+              path: runtimePath,
+              mimeType:
+                typeof mediaRecord.mimeType === 'string' && mediaRecord.mimeType.trim().length > 0
+                  ? mediaRecord.mimeType.trim()
+                  : undefined,
+              description:
+                typeof mediaRecord.description === 'string' &&
+                mediaRecord.description.trim().length > 0
+                  ? mediaRecord.description.trim()
+                  : undefined,
+              thumbnailUrl:
+                typeof mediaRecord.thumbnailUrl === 'string' &&
+                mediaRecord.thumbnailUrl.trim().length > 0
+                  ? mediaRecord.thumbnailUrl.trim()
+                  : undefined,
+            };
+          })
+          .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+      : undefined;
+
+    return {
+      data: {
+        schemaVersion,
+        widgetId: parsedWidgetId,
+        ...(sessionId ? { sessionId } : {}),
+        updatedAt,
+        status,
+        payload: parsed.payload,
+        error:
+          typeof parsed.error === 'string' && parsed.error.trim().length > 0
+            ? parsed.error.trim()
+            : undefined,
+        media,
+      },
+    };
+  } catch (error) {
+    const errorCode =
+      error && typeof error === 'object' ? (error as NodeJS.ErrnoException).code : undefined;
+    if (errorCode === 'ENOENT') {
+      return {
+        data: null,
+        error: 'No data yet.',
+      };
+    }
+    return {
+      data: null,
+      error: error instanceof Error ? error.message : 'Failed to read widget data JSON.',
+    };
+  }
+}
+
 function resolvePublicApiBaseUrl(): string {
   const configured = toOptionalTrimmedString(process.env.AGLIT_PUBLIC_API_BASE_URL);
   const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
   return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+}
+
+function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  const candidates = [`${normalizedBase}/me/aglits`];
+  try {
+    const parsed = new URL(normalizedBase);
+    const trimmedPath = parsed.pathname.replace(/\/+$/g, '');
+    const endsWithUsers = trimmedPath === '/users' || trimmedPath.endsWith('/users');
+    const hasApiSuffix = trimmedPath === '/api' || trimmedPath.endsWith('/api');
+    if (hasApiSuffix && !endsWithUsers) {
+      candidates.push(`${normalizedBase}/users/me/aglits`);
+    }
+    if (!hasApiSuffix) {
+      parsed.pathname = `${trimmedPath || ''}/api`;
+      const withApiBase = parsed.toString().replace(/\/$/, '');
+      if (!(withApiBase.endsWith('/users') || withApiBase.endsWith('/users/'))) {
+        candidates.push(`${withApiBase}/users/me/aglits`);
+      }
+      candidates.push(`${withApiBase}/me/aglits`);
+    }
+  } catch {
+    // Ignore invalid configured base URL; let the request fail on the primary candidate.
+  }
+  return Array.from(new Set(candidates));
+}
+
+function normalizeSourceReferenceForComparison(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+function doesReferenceScopeMatchEffectiveReference(
+  reference: PackageReferenceRecord,
+  effectiveReference: ScopedReferencePayload
+): boolean {
+  if (reference.scopeType && reference.scopeId) {
+    return (
+      effectiveReference.scopeType === reference.scopeType &&
+      effectiveReference.scopeId === reference.scopeId
+    );
+  }
+
+  if (reference.companyId && effectiveReference.scopeType === 'company') {
+    return effectiveReference.scopeId === reference.companyId;
+  }
+  if (reference.organizationId && effectiveReference.scopeType === 'organization') {
+    return effectiveReference.scopeId === reference.organizationId;
+  }
+  if (reference.teamId && effectiveReference.scopeType === 'team') {
+    return effectiveReference.scopeId === reference.teamId;
+  }
+
+  return (
+    !reference.scopeType &&
+    !reference.scopeId &&
+    !reference.companyId &&
+    !reference.organizationId &&
+    !reference.teamId
+  );
+}
+
+function isReferenceAuthorizedForEffectiveReference(
+  reference: PackageReferenceRecord,
+  effectiveReference: ScopedReferencePayload,
+  options?: {
+    expectedSourceType?: ReferenceSourceType;
+    sourceReference?: string;
+    requireSourceMatch?: boolean;
+  }
+): boolean {
+  if (!effectiveReference) {
+    return false;
+  }
+
+  const effectiveId = toOptionalTrimmedString(effectiveReference.id);
+  if (effectiveId && effectiveId === reference.id) {
+    return true;
+  }
+
+  const expectedSourceType = options?.expectedSourceType || reference.sourceType;
+  if (expectedSourceType && effectiveReference.sourceType !== expectedSourceType) {
+    return false;
+  }
+
+  if (!doesReferenceScopeMatchEffectiveReference(reference, effectiveReference)) {
+    return false;
+  }
+
+  const shouldRequireSourceMatch = options?.requireSourceMatch ?? false;
+  if (shouldRequireSourceMatch) {
+    const expectedSourceReference = toOptionalTrimmedString(options?.sourceReference);
+    const effectiveSource = toOptionalTrimmedString(effectiveReference.source);
+    if (!effectiveSource || !expectedSourceReference) {
+      return false;
+    }
+
+    const normalizedEffectiveSource = normalizeSourceReferenceForComparison(effectiveSource);
+    const normalizedExpectedSource = normalizeSourceReferenceForComparison(expectedSourceReference);
+    if (!normalizedEffectiveSource || normalizedEffectiveSource !== normalizedExpectedSource) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+function requiresEffectiveReferenceAuthorization(reference: PackageReferenceRecord): boolean {
+  if (reference.origin === 'server') {
+    return true;
+  }
+  if (reference.scopeType || reference.scopeId) {
+    return true;
+  }
+  if (reference.companyId || reference.organizationId || reference.teamId) {
+    return true;
+  }
+  return false;
+}
+
+async function fetchEffectiveReferencesForReferenceAuthorization(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): Promise<{ email: string; effectiveReferences: ScopedReferencePayload[] }> {
+  const session = await getCurrentOAuthSession(storageManager);
+  if (!session.accessToken || !session.email) {
+    throw new Error('Sign in is required to access this managed reference.');
+  }
+
+  const endpointCandidates = buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl());
+  let effectiveReferences: ScopedReferencePayload[] | null = null;
+  let lastFailureMessage: string | null = null;
+
+  for (const endpointCandidate of endpointCandidates) {
+    const endpoint = new URL(endpointCandidate);
+    if (reference.companyId) {
+      endpoint.searchParams.set('companyId', reference.companyId);
+    }
+    if (reference.organizationId) {
+      endpoint.searchParams.set('organizationId', reference.organizationId);
+    }
+    if (reference.teamId) {
+      endpoint.searchParams.set('teamId', reference.teamId);
+    }
+
+    const response = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      lastFailureMessage =
+        bodyText || `Failed to verify managed reference access (${response.status}).`;
+      continue;
+    }
+
+    const payload = (await response.json()) as {
+      success?: boolean;
+      effectiveReferences?: ScopedReferencePayload[];
+      error?: string;
+    };
+    if (!payload?.success) {
+      lastFailureMessage = payload?.error || 'Failed to verify managed reference access.';
+      continue;
+    }
+
+    effectiveReferences = Array.isArray(payload.effectiveReferences)
+      ? payload.effectiveReferences
+      : [];
+    break;
+  }
+
+  if (!effectiveReferences) {
+    throw new Error(
+      `Unable to verify managed reference access for ${session.email}.${lastFailureMessage ? ` ${lastFailureMessage}` : ''}`
+    );
+  }
+
+  return {
+    email: session.email,
+    effectiveReferences,
+  };
+}
+
+async function authorizeManagedReferenceAccess(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): Promise<void> {
+  if (!requiresEffectiveReferenceAuthorization(reference)) {
+    return;
+  }
+
+  const sourceReference =
+    toOptionalTrimmedString(reference.sourceReference) ||
+    toOptionalTrimmedString(reference.sourcePath);
+  const accessContext = await fetchEffectiveReferencesForReferenceAuthorization(
+    storageManager,
+    reference
+  );
+  const authorized = accessContext.effectiveReferences.some(effectiveReference =>
+    isReferenceAuthorizedForEffectiveReference(reference, effectiveReference, {
+      expectedSourceType: reference.sourceType,
+      sourceReference: sourceReference || undefined,
+      requireSourceMatch: Boolean(sourceReference),
+    })
+  );
+
+  if (!authorized) {
+    throw new Error(`Managed reference access is not authorized for ${accessContext.email}.`);
+  }
+}
+
+async function authorizeZipReferenceAccess(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): Promise<{ email: string; sourceReference: string }> {
+  if (reference.sourceType !== 'zip_url') {
+    throw new Error('This reference does not point to a ZIP source.');
+  }
+
+  const sourceReference =
+    toOptionalTrimmedString(reference.sourceReference) ||
+    toOptionalTrimmedString(reference.sourcePath);
+  if (!sourceReference) {
+    throw new Error('This ZIP reference does not have a source URL configured.');
+  }
+  if (!isHttpUrl(sourceReference) || UNSAFE_URL_SCHEME_PATTERN.test(sourceReference)) {
+    throw new Error('Unsupported ZIP source URL scheme.');
+  }
+
+  const accessContext = await fetchEffectiveReferencesForReferenceAuthorization(
+    storageManager,
+    reference
+  );
+  const isAuthorized = accessContext.effectiveReferences.some(effectiveReference =>
+    isReferenceAuthorizedForEffectiveReference(reference, effectiveReference, {
+      expectedSourceType: 'zip_url',
+      sourceReference,
+      requireSourceMatch: true,
+    })
+  );
+  if (!isAuthorized) {
+    throw new Error(`ZIP source access is not authorized for ${accessContext.email}.`);
+  }
+
+  return {
+    email: accessContext.email,
+    sourceReference,
+  };
+}
+
+function deriveZipDownloadFilename(
+  reference: PackageReferenceRecord,
+  sourceReference: string
+): string {
+  const fallbackName = `${toOptionalTrimmedString(reference.slug) || 'aglit-package'}.zip`;
+  try {
+    const parsed = new URL(sourceReference);
+    const candidate = path.basename(parsed.pathname || '').trim();
+    if (candidate) {
+      const sanitized = candidate.replace(/[^a-zA-Z0-9._-]+/g, '_');
+      return sanitized.toLowerCase().endsWith('.zip') ? sanitized : `${sanitized}.zip`;
+    }
+  } catch {
+    // Use fallback name when source URL cannot be parsed.
+  }
+  return fallbackName;
+}
+
+function parseActorEmail(actor: string): string | undefined {
+  const normalized = actor.trim();
+  if (!normalized) {
+    return undefined;
+  }
+  if (normalized.includes('<') && normalized.includes('>')) {
+    const between = normalized.slice(normalized.indexOf('<') + 1, normalized.lastIndexOf('>'));
+    const trimmed = between.trim().toLowerCase();
+    return trimmed.includes('@') ? trimmed : undefined;
+  }
+  const lower = normalized.toLowerCase();
+  return lower.includes('@') ? lower : undefined;
+}
+
+function toTimestampValue(timestamp: string): number {
+  const parsed = Date.parse(timestamp);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function normalizeLocalHistoryEntry(entry: ReferenceChangeEntry): UnifiedReferenceHistoryEntry {
+  return {
+    ...entry,
+    source: 'local',
+    actorEmail: parseActorEmail(entry.actor),
+  };
+}
+
+function buildReferenceHistoryEndpointCandidates(referenceId: string): string[] {
+  const encodedReferenceId = encodeURIComponent(referenceId);
+  return buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl())
+    .map(candidate => {
+      if (candidate.endsWith('/me/aglits')) {
+        return candidate.replace(
+          /\/me\/aglits$/,
+          `/me/aglits/references/${encodedReferenceId}/history`
+        );
+      }
+      return `${candidate}/references/${encodedReferenceId}/history`;
+    })
+    .filter(Boolean);
+}
+
+async function fetchServerReferenceAuditHistory(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): Promise<UnifiedReferenceHistoryEntry[]> {
+  if (reference.origin !== 'server') {
+    return [];
+  }
+  if (!reference.scopeType || !reference.scopeId) {
+    return [];
+  }
+
+  const session = await getCurrentOAuthSession(storageManager);
+  if (!session.accessToken) {
+    return [];
+  }
+
+  const endpointCandidates = buildReferenceHistoryEndpointCandidates(reference.id);
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = new URL(endpointCandidates[index]);
+    endpoint.searchParams.set('scopeType', reference.scopeType);
+    endpoint.searchParams.set('scopeId', reference.scopeId);
+    if (reference.companyId) {
+      endpoint.searchParams.set('companyId', reference.companyId);
+    }
+    if (reference.organizationId) {
+      endpoint.searchParams.set('organizationId', reference.organizationId);
+    }
+    if (reference.teamId) {
+      endpoint.searchParams.set('teamId', reference.teamId);
+    }
+
+    const response = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const hasAnotherCandidate = index < endpointCandidates.length - 1;
+      if (response.status === 404 && hasAnotherCandidate) {
+        continue;
+      }
+      continue;
+    }
+
+    const payload = (await response.json()) as {
+      success?: boolean;
+      history?: ServerReferenceAuditEntry[];
+    };
+    if (!payload?.success || !Array.isArray(payload.history)) {
+      continue;
+    }
+
+    return payload.history
+      .filter(entry => entry && typeof entry === 'object')
+      .map(entry => {
+        const actorEmail =
+          typeof entry.actorEmail === 'string' && entry.actorEmail.trim().length > 0
+            ? entry.actorEmail.trim().toLowerCase()
+            : undefined;
+        const actorUserId =
+          typeof entry.actorUserId === 'string' && entry.actorUserId.trim().length > 0
+            ? entry.actorUserId.trim()
+            : undefined;
+        return {
+          id: `server_${entry.id || createHash('sha256').update(JSON.stringify(entry)).digest('hex').slice(0, 12)}`,
+          timestamp:
+            typeof entry.timestamp === 'string' && entry.timestamp.trim().length > 0
+              ? entry.timestamp
+              : new Date().toISOString(),
+          actor: actorEmail || actorUserId || 'unknown',
+          action: typeof entry.action === 'string' ? entry.action : 'updated',
+          summary: typeof entry.summary === 'string' ? entry.summary : 'Reference updated.',
+          changedFields: Array.isArray(entry.changedFields)
+            ? entry.changedFields.filter(field => typeof field === 'string')
+            : [],
+          source: 'server_audit',
+          actorEmail,
+          actorUserId,
+        } satisfies UnifiedReferenceHistoryEntry;
+      });
+  }
+
+  return [];
+}
+
+async function resolveHistoryGitPath(reference: PackageReferenceRecord): Promise<string | null> {
+  const candidates: string[] = [];
+  if (reference.packageRoot) {
+    candidates.push(reference.packageRoot);
+  }
+  if (reference.sourcePath && !HTTP_URL_PATTERN.test(reference.sourcePath)) {
+    candidates.push(reference.sourcePath);
+  }
+  for (const candidate of candidates) {
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      continue;
+    }
+    try {
+      const stat = await fs.stat(trimmed);
+      if (stat.isDirectory()) {
+        return trimmed;
+      }
+      return path.dirname(trimmed);
+    } catch {
+      // Ignore missing paths and continue.
+    }
+  }
+  return null;
+}
+
+async function loadGitReferenceHistory(
+  reference: PackageReferenceRecord
+): Promise<UnifiedReferenceHistoryEntry[]> {
+  const localPath = await resolveHistoryGitPath(reference);
+  if (!localPath) {
+    return [];
+  }
+
+  let repoRoot = '';
+  try {
+    repoRoot = execFileSync('git', ['-C', localPath, 'rev-parse', '--show-toplevel'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+  } catch {
+    return [];
+  }
+
+  if (!repoRoot) {
+    return [];
+  }
+
+  let scopedRelativePath: string | null = null;
+  const preferredScopePath = reference.packageRoot || localPath;
+  if (preferredScopePath && isPathWithinRoot(preferredScopePath, repoRoot)) {
+    const relative = path.relative(repoRoot, preferredScopePath).trim();
+    scopedRelativePath = relative && relative !== '.' ? relative : null;
+  }
+
+  const gitArgs = [
+    '-C',
+    repoRoot,
+    'log',
+    `--max-count=${MAX_GIT_HISTORY_ENTRIES}`,
+    '--date=iso-strict',
+    '--pretty=format:%H%x1f%h%x1f%an%x1f%ae%x1f%ad%x1f%s',
+  ];
+  if (scopedRelativePath) {
+    gitArgs.push('--', scopedRelativePath);
+  }
+
+  let rawLog = '';
+  try {
+    rawLog = execFileSync('git', gitArgs, {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch {
+    return [];
+  }
+
+  if (!rawLog.trim()) {
+    return [];
+  }
+
+  return rawLog
+    .split('\n')
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map((line, index) => {
+      const [commitHash, commitShortHash, authorName, authorEmailRaw, authoredAtRaw, subject] =
+        line.split('\x1f');
+      const authoredAt =
+        typeof authoredAtRaw === 'string' && authoredAtRaw.trim().length > 0
+          ? authoredAtRaw.trim()
+          : new Date().toISOString();
+      const actorEmail =
+        typeof authorEmailRaw === 'string' && authorEmailRaw.trim().length > 0
+          ? authorEmailRaw.trim().toLowerCase()
+          : undefined;
+      const actorName =
+        typeof authorName === 'string' && authorName.trim().length > 0 ? authorName.trim() : 'git';
+      return {
+        id: `git_${(commitShortHash || String(index)).trim()}`,
+        timestamp: authoredAt,
+        actor: actorEmail ? `${actorName} <${actorEmail}>` : actorName,
+        action: 'git_commit',
+        summary:
+          typeof subject === 'string' && subject.trim().length > 0 ? subject.trim() : 'Commit',
+        changedFields: [],
+        source: 'git',
+        actorEmail,
+        commitHash: typeof commitHash === 'string' ? commitHash.trim() : undefined,
+        commitShortHash: typeof commitShortHash === 'string' ? commitShortHash.trim() : undefined,
+      } satisfies UnifiedReferenceHistoryEntry;
+    });
 }
 
 async function getCurrentOAuthSession(
@@ -972,6 +1840,7 @@ function emptyReferenceCounts(): PackageReferenceRecord['counts'] {
     desktopAppProfiles: 0,
     customTools: 0,
     skills: 0,
+    widgets: 0,
   };
 }
 
@@ -980,6 +1849,7 @@ const EMPTY_REFERENCE_RESOURCE_GROUPS: ReferenceResourceGroups = {
   tasks: [],
   customTools: [],
   skills: [],
+  widgets: [],
   browserProfiles: [],
   containerProfiles: [],
   desktopAppProfiles: [],
@@ -1096,7 +1966,8 @@ function buildReferenceResourceGroups(
     rawOriginalId: string | undefined,
     fallbackId: string,
     name: string | undefined,
-    description?: string
+    description?: string,
+    icon?: string
   ): ReferenceResourceSummary => {
     const originalId = normalizeResourceId(rawOriginalId, fallbackId);
     return {
@@ -1104,6 +1975,7 @@ function buildReferenceResourceGroups(
       originalId,
       name: name || originalId,
       description,
+      icon,
       readOnly: true,
     };
   };
@@ -1156,6 +2028,27 @@ function buildReferenceResourceGroups(
     })
   );
 
+  const widgets = dedupeReferenceResources(
+    context.manifest.resources.widgets.map((rawWidget, index) => {
+      const widgetRecord = toRecord(rawWidget) || {};
+      const originalId = normalizeResourceId(
+        toTrimmedString(widgetRecord.id),
+        `widget-${index + 1}`
+      );
+      const prefixedId = `${importPrefix}${originalId}`;
+      return {
+        id: prefixedId,
+        originalId,
+        name: toTrimmedString(widgetRecord.name) || originalId,
+        description: toTrimmedString(widgetRecord.description),
+        icon: toTrimmedString(widgetRecord.icon)
+          ? `/system/package-resources/references/${encodeURIComponent(reference.id)}/widgets/${encodeURIComponent(prefixedId)}/icon`
+          : undefined,
+        readOnly: true,
+      };
+    })
+  );
+
   const browserProfiles = dedupeReferenceResources(
     context.manifest.resources.browserProfiles.map((rawProfile, index) => {
       return mapPrefixedSummary(
@@ -1194,6 +2087,7 @@ function buildReferenceResourceGroups(
     tasks,
     customTools,
     skills,
+    widgets,
     browserProfiles,
     containerProfiles,
     desktopAppProfiles,
@@ -1269,6 +2163,7 @@ function buildCounts(context: LoadedPackageContext): PackageReferenceRecord['cou
     desktopAppProfiles: context.manifest.resources.desktopAppProfiles.length,
     customTools: context.manifest.resources.customTools.length,
     skills: context.manifest.resources.skills.length,
+    widgets: context.manifest.resources.widgets.length,
   };
 }
 
@@ -1631,39 +2526,72 @@ async function syncServerReferences(
     throw new Error('No company/org/team scope available to resolve server packages.');
   }
 
-  const endpoint = new URL(`${resolvePublicApiBaseUrl()}/me/aglits/effective`);
-  if (companyId) {
-    endpoint.searchParams.set('companyId', companyId);
-  }
-  if (organizationId) {
-    endpoint.searchParams.set('organizationId', organizationId);
-  }
-  if (teamId) {
-    endpoint.searchParams.set('teamId', teamId);
-  }
-
-  const response = await fetch(endpoint.toString(), {
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${session.accessToken}`,
-    },
-  });
-
-  if (!response.ok) {
-    const bodyText = await response.text();
-    throw new Error(
-      `Failed to fetch server package pointers (${response.status}): ${bodyText || response.statusText}`
-    );
-  }
-
-  const payload = (await response.json()) as {
+  const endpointCandidates = buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl());
+  let payload: {
     success?: boolean;
     effectiveReferences?: ScopedReferencePayload[];
     error?: string;
-  };
+  } | null = null;
 
-  if (!payload?.success) {
-    throw new Error(payload?.error || 'Failed to fetch server package pointers.');
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = new URL(endpointCandidates[index]);
+    if (companyId) {
+      endpoint.searchParams.set('companyId', companyId);
+    }
+    if (organizationId) {
+      endpoint.searchParams.set('organizationId', organizationId);
+    }
+    if (teamId) {
+      endpoint.searchParams.set('teamId', teamId);
+    }
+
+    const response = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      const isNotFound = response.status === 404;
+      const hasAnotherCandidate = index < endpointCandidates.length - 1;
+      if (isNotFound && hasAnotherCandidate) {
+        continue;
+      }
+      if (isNotFound) {
+        // Older public-api deployments may not expose this route yet.
+        return {
+          references: [],
+          fetched: 0,
+          created: 0,
+          updated: 0,
+        };
+      }
+      throw new Error(
+        `Failed to fetch server package pointers (${response.status}): ${bodyText || response.statusText}`
+      );
+    }
+
+    const candidatePayload = (await response.json()) as {
+      success?: boolean;
+      effectiveReferences?: ScopedReferencePayload[];
+      error?: string;
+    };
+    if (!candidatePayload?.success) {
+      throw new Error(candidatePayload?.error || 'Failed to fetch server package pointers.');
+    }
+    payload = candidatePayload;
+    break;
+  }
+
+  if (!payload) {
+    return {
+      references: [],
+      fetched: 0,
+      created: 0,
+      updated: 0,
+    };
   }
 
   const effectiveReferences = Array.isArray(payload.effectiveReferences)
@@ -1926,6 +2854,11 @@ export function createPackageResourcesRouter(
               source: entry.source,
             })),
             skills: snapshot.skills.map(entry => ({
+              id: entry.id,
+              originalId: entry.originalId,
+              source: entry.source,
+            })),
+            widgets: snapshot.widgets.map(entry => ({
               id: entry.id,
               originalId: entry.originalId,
               source: entry.source,
@@ -2414,10 +3347,184 @@ export function createPackageResourcesRouter(
           return;
         }
 
+        const localHistory = Array.isArray(existing.changeHistory) ? existing.changeHistory : [];
+        const [serverAuditHistory, gitHistory] = await Promise.all([
+          fetchServerReferenceAuditHistory(storageManager, existing),
+          loadGitReferenceHistory(existing),
+        ]);
+
+        const mergedHistory = [
+          ...localHistory.map(normalizeLocalHistoryEntry),
+          ...serverAuditHistory,
+          ...gitHistory,
+        ].sort((a, b) => toTimestampValue(b.timestamp) - toTimestampValue(a.timestamp));
+
         res.json({
           success: true,
           referenceId,
-          history: Array.isArray(existing.changeHistory) ? existing.changeHistory : [],
+          history: mergedHistory,
+          sources: {
+            local: localHistory.length,
+            serverAudit: serverAuditHistory.length,
+            git: gitHistory.length,
+          },
+        });
+      },
+    },
+    {
+      path: '/home-widgets',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId =
+          typeof req.query?.referenceId === 'string' ? req.query.referenceId.trim() : '';
+        const includeData = req.query?.includeData !== 'false';
+        const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
+
+        const scopedWidgets = snapshot.widgets.filter(widget =>
+          referenceId ? widget.source.referenceId === referenceId : true
+        );
+
+        const widgets: HomeWidgetItem[] = [];
+        for (const entry of scopedWidgets) {
+          const widget = entry.widget;
+          if (widget.enabled === false) {
+            continue;
+          }
+          const dataFilePath =
+            typeof widget.dataFilePath === 'string' ? widget.dataFilePath.trim() : '';
+          if (!dataFilePath) {
+            continue;
+          }
+
+          const icon =
+            typeof widget.icon === 'string' && widget.icon.trim().length > 0
+              ? widget.icon.trim()
+              : undefined;
+          const { data, error } = includeData
+            ? await readWidgetDataDocument(storageManager, entry.id, dataFilePath)
+            : { data: null, error: undefined };
+          const media = Array.isArray(data?.media)
+            ? data.media
+                .map((mediaEntry, mediaIndex) => {
+                  const httpUrl =
+                    typeof mediaEntry?.url === 'string' && isHttpUrl(mediaEntry.url)
+                      ? mediaEntry.url.trim()
+                      : null;
+                  const runtimePath =
+                    typeof mediaEntry?.path === 'string' ? mediaEntry.path.trim() : '';
+                  const runtimeUrl = runtimePath
+                    ? `/system/package-resources/references/${encodeURIComponent(entry.source.referenceId)}/widgets/${encodeURIComponent(entry.id)}/media/${mediaIndex}`
+                    : null;
+                  const resolvedUrl = httpUrl || runtimeUrl;
+                  if (!resolvedUrl) {
+                    return null;
+                  }
+                  return {
+                    id:
+                      typeof mediaEntry?.id === 'string' && mediaEntry.id.trim().length > 0
+                        ? mediaEntry.id.trim()
+                        : `media-${mediaIndex + 1}`,
+                    label:
+                      typeof mediaEntry?.label === 'string' && mediaEntry.label.trim().length > 0
+                        ? mediaEntry.label.trim()
+                        : undefined,
+                    type: normalizeWidgetMediaType(mediaEntry?.type),
+                    url: resolvedUrl,
+                    mimeType:
+                      typeof mediaEntry?.mimeType === 'string' &&
+                      mediaEntry.mimeType.trim().length > 0
+                        ? mediaEntry.mimeType.trim()
+                        : undefined,
+                    description:
+                      typeof mediaEntry?.description === 'string' &&
+                      mediaEntry.description.trim().length > 0
+                        ? mediaEntry.description.trim()
+                        : undefined,
+                    thumbnailUrl:
+                      typeof mediaEntry?.thumbnailUrl === 'string' &&
+                      mediaEntry.thumbnailUrl.trim().length > 0 &&
+                      isHttpUrl(mediaEntry.thumbnailUrl)
+                        ? mediaEntry.thumbnailUrl.trim()
+                        : undefined,
+                  };
+                })
+                .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+            : undefined;
+
+          widgets.push({
+            id: entry.id,
+            originalId: entry.originalId,
+            name:
+              (typeof widget.name === 'string' && widget.name.trim().length > 0
+                ? widget.name.trim()
+                : entry.id) || entry.id,
+            description:
+              typeof widget.description === 'string' && widget.description.trim().length > 0
+                ? widget.description.trim()
+                : undefined,
+            primitive:
+              typeof widget.primitive === 'string' && widget.primitive.trim().length > 0
+                ? widget.primitive.trim()
+                : 'metric_tiles',
+            icon,
+            iconUrl: icon
+              ? `/system/package-resources/references/${encodeURIComponent(entry.source.referenceId)}/widgets/${encodeURIComponent(entry.id)}/icon`
+              : undefined,
+            dataFilePath,
+            updateTaskId:
+              typeof widget.updateTaskId === 'string' && widget.updateTaskId.trim().length > 0
+                ? widget.updateTaskId.trim()
+                : undefined,
+            refreshIntervalMinutes:
+              typeof widget.refreshIntervalMinutes === 'number' &&
+              Number.isFinite(widget.refreshIntervalMinutes)
+                ? widget.refreshIntervalMinutes
+                : undefined,
+            staleAfterMinutes:
+              typeof widget.staleAfterMinutes === 'number' &&
+              Number.isFinite(widget.staleAfterMinutes)
+                ? widget.staleAfterMinutes
+                : undefined,
+            order:
+              typeof widget.order === 'number' && Number.isFinite(widget.order)
+                ? widget.order
+                : undefined,
+            enabled: widget.enabled ?? true,
+            tags: Array.isArray(widget.tags)
+              ? widget.tags.filter(
+                  (tag): tag is string => typeof tag === 'string' && tag.trim().length > 0
+                )
+              : undefined,
+            readOnly: true,
+            managedSource:
+              widget.managedSource && typeof widget.managedSource === 'object'
+                ? widget.managedSource
+                : {},
+            managedSourceUrl:
+              typeof widget.managedSourceUrl === 'string' &&
+              widget.managedSourceUrl.trim().length > 0
+                ? widget.managedSourceUrl.trim()
+                : undefined,
+            data,
+            dataError: error,
+            media,
+          });
+        }
+
+        widgets.sort((a, b) => {
+          const orderA = typeof a.order === 'number' ? a.order : Number.MAX_SAFE_INTEGER;
+          const orderB = typeof b.order === 'number' ? b.order : Number.MAX_SAFE_INTEGER;
+          if (orderA !== orderB) {
+            return orderA - orderB;
+          }
+          return a.name.localeCompare(b.name);
+        });
+
+        res.json({
+          success: true,
+          referenceId: referenceId || undefined,
+          widgets,
+          generatedAt: snapshot.generatedAt,
         });
       },
     },
@@ -2447,6 +3554,19 @@ export function createPackageResourcesRouter(
           return;
         }
 
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
         const context = await loadPackageContextFromReference(existing);
         if (!context) {
           res.json({
@@ -2466,6 +3586,373 @@ export function createPackageResourcesRouter(
           referenceId,
           resources: buildReferenceResourceGroups(existing, context),
         });
+      },
+    },
+    {
+      path: '/references/:referenceId/source-zip',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        if (existing.sourceType !== 'zip_url') {
+          res.status(400).json({
+            success: false,
+            error: 'This reference is not a ZIP source.',
+          });
+          return;
+        }
+
+        let authorizedSource: { email: string; sourceReference: string };
+        try {
+          authorizedSource = await authorizeZipReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'ZIP source access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        let upstreamResponse: globalThis.Response;
+        try {
+          upstreamResponse = await fetch(authorizedSource.sourceReference, {
+            method: 'GET',
+          });
+        } catch (error) {
+          res.status(502).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to fetch ZIP source.',
+          });
+          return;
+        }
+
+        if (!upstreamResponse.ok) {
+          const bodyText = await upstreamResponse.text();
+          res.status(502).json({
+            success: false,
+            error:
+              bodyText ||
+              `Failed to fetch ZIP source (${upstreamResponse.status} ${upstreamResponse.statusText}).`,
+          });
+          return;
+        }
+
+        const buffer = Buffer.from(await upstreamResponse.arrayBuffer());
+        const contentType =
+          toOptionalTrimmedString(upstreamResponse.headers.get('content-type')) ||
+          'application/zip';
+        const downloadFilename = deriveZipDownloadFilename(
+          existing,
+          authorizedSource.sourceReference
+        );
+
+        res.setHeader('Cache-Control', 'private, no-store');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${downloadFilename.replace(/"/g, '')}"`
+        );
+        res.type(contentType).send(buffer);
+      },
+    },
+    {
+      path: '/references/:referenceId/widgets/:widgetId/icon',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const widgetId = (req.params.widgetId || '').trim();
+        if (!referenceId || !widgetId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId and widgetId are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const context = await loadPackageContextFromReference(existing);
+        if (!context) {
+          res.status(404).json({
+            success: false,
+            error: 'Package source for this reference is not available locally.',
+          });
+          return;
+        }
+
+        const importPrefix = buildReferenceImportPrefix(existing, context);
+        let widgetIconPath: string | null = null;
+        for (let index = 0; index < context.manifest.resources.widgets.length; index += 1) {
+          const widget = context.manifest.resources.widgets[index];
+          const originalId = normalizeResourceId(widget.id, `widget-${index + 1}`);
+          const prefixedId = `${importPrefix}${originalId}`;
+          if (widgetId !== prefixedId && widgetId !== originalId) {
+            continue;
+          }
+          const iconPath = typeof widget.icon === 'string' ? widget.icon.trim() : '';
+          if (!iconPath) {
+            res.status(404).json({
+              success: false,
+              error: 'This widget does not define an icon.',
+            });
+            return;
+          }
+          widgetIconPath = iconPath;
+          break;
+        }
+
+        if (!widgetIconPath) {
+          res.status(404).json({
+            success: false,
+            error: `Widget not found for reference: ${widgetId}`,
+          });
+          return;
+        }
+
+        if (UNSAFE_URL_SCHEME_PATTERN.test(widgetIconPath)) {
+          res.status(400).json({
+            success: false,
+            error: 'Unsupported widget icon URL scheme.',
+          });
+          return;
+        }
+
+        let buffer: Buffer;
+        if (isHttpUrl(widgetIconPath)) {
+          try {
+            buffer = await fetchRemoteIconBuffer(widgetIconPath);
+          } catch (error) {
+            res.status(502).json({
+              success: false,
+              error: error instanceof Error ? error.message : 'Failed to fetch remote widget icon.',
+            });
+            return;
+          }
+        } else {
+          const iconPath = resolveReferenceIconPath(existing, context, widgetIconPath);
+          if (!iconPath) {
+            res.status(404).json({
+              success: false,
+              error: 'Could not resolve widget icon path inside the package roots.',
+            });
+            return;
+          }
+
+          let stat;
+          try {
+            stat = await fs.stat(iconPath);
+          } catch {
+            stat = null;
+          }
+          if (!stat || !stat.isFile()) {
+            res.status(404).json({
+              success: false,
+              error: 'Widget icon file was not found.',
+            });
+            return;
+          }
+          if (stat.size <= 0 || stat.size > MAX_REFERENCE_ICON_BYTES) {
+            res.status(413).json({
+              success: false,
+              error: 'Widget icon file size is invalid.',
+            });
+            return;
+          }
+          buffer = await fs.readFile(iconPath);
+        }
+
+        const mimeType = detectSafeImageMime(buffer);
+        if (!mimeType) {
+          res.status(415).json({
+            success: false,
+            error:
+              'Unsupported icon file type. Only PNG, JPEG, GIF, WebP, BMP, and ICO are allowed.',
+          });
+          return;
+        }
+
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.type(mimeType).send(buffer);
+      },
+    },
+    {
+      path: '/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const widgetId = (req.params.widgetId || '').trim();
+        const mediaIndexRaw = (req.params.mediaIndex || '').trim();
+        const mediaIndex = Number.parseInt(mediaIndexRaw, 10);
+        if (!referenceId || !widgetId || !Number.isInteger(mediaIndex) || mediaIndex < 0) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId, widgetId, and a valid mediaIndex are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const context = await loadPackageContextFromReference(existing);
+        if (!context) {
+          res.status(404).json({
+            success: false,
+            error: 'Package source for this reference is not available locally.',
+          });
+          return;
+        }
+
+        const importPrefix = buildReferenceImportPrefix(existing, context);
+        let matchedWidget: AglitWidgetDefinition | null = null;
+        let matchedWidgetPrefixedId = widgetId;
+        for (let index = 0; index < context.manifest.resources.widgets.length; index += 1) {
+          const widget = context.manifest.resources.widgets[index];
+          const originalId = normalizeResourceId(widget.id, `widget-${index + 1}`);
+          const prefixedId = `${importPrefix}${originalId}`;
+          if (widgetId !== prefixedId && widgetId !== originalId) {
+            continue;
+          }
+          matchedWidget = widget;
+          matchedWidgetPrefixedId = prefixedId;
+          break;
+        }
+        if (!matchedWidget) {
+          res.status(404).json({
+            success: false,
+            error: `Widget not found for reference: ${widgetId}`,
+          });
+          return;
+        }
+
+        const dataFilePath =
+          typeof matchedWidget.dataFilePath === 'string' ? matchedWidget.dataFilePath.trim() : '';
+        if (!dataFilePath) {
+          res.status(404).json({
+            success: false,
+            error: 'Widget does not define a data file path.',
+          });
+          return;
+        }
+
+        const { data, error } = await readWidgetDataDocument(
+          storageManager,
+          matchedWidgetPrefixedId,
+          dataFilePath
+        );
+        if (!data) {
+          res.status(404).json({
+            success: false,
+            error: error || 'Widget data not found.',
+          });
+          return;
+        }
+
+        const mediaEntry =
+          Array.isArray(data.media) && data.media.length > mediaIndex
+            ? data.media[mediaIndex]
+            : null;
+        if (!mediaEntry) {
+          res.status(404).json({
+            success: false,
+            error: `Media entry not found at index ${mediaIndex}.`,
+          });
+          return;
+        }
+
+        if (typeof mediaEntry.url === 'string' && isHttpUrl(mediaEntry.url)) {
+          res.redirect(mediaEntry.url);
+          return;
+        }
+
+        const runtimePath = typeof mediaEntry.path === 'string' ? mediaEntry.path.trim() : '';
+        const resolvedMediaPath = runtimePath
+          ? resolveRuntimeWidgetMediaPath(storageManager, runtimePath)
+          : null;
+        if (!resolvedMediaPath) {
+          res.status(404).json({
+            success: false,
+            error: 'Media path is invalid or unavailable.',
+          });
+          return;
+        }
+
+        let stat;
+        try {
+          stat = await fs.stat(resolvedMediaPath);
+        } catch {
+          stat = null;
+        }
+        if (!stat || !stat.isFile()) {
+          res.status(404).json({
+            success: false,
+            error: 'Media file was not found.',
+          });
+          return;
+        }
+        if (stat.size <= 0 || stat.size > MAX_WIDGET_MEDIA_BYTES) {
+          res.status(413).json({
+            success: false,
+            error: 'Media file size is invalid.',
+          });
+          return;
+        }
+
+        const mimeType =
+          (typeof mediaEntry.mimeType === 'string' && mediaEntry.mimeType.trim().length > 0
+            ? mediaEntry.mimeType.trim()
+            : null) ||
+          inferMediaMimeType(resolvedMediaPath) ||
+          'application/octet-stream';
+        const buffer = await fs.readFile(resolvedMediaPath);
+
+        res.setHeader('Cache-Control', 'private, max-age=60');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.type(mimeType).send(buffer);
       },
     },
     {

@@ -11,6 +11,8 @@
  * - Tool approvals
  * - Avatar mode vs Chat mode (based on mode prop)
  */
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Agent } from '../../stores/agentStore';
@@ -61,6 +63,7 @@ function getWindowedChatAPI(): WindowedChatAPI | null {
 }
 
 export function WindowedChatApp() {
+  const { t } = useTypedTranslation();
   // Session state
   const [agentId, setAgentId] = useState<string | null>(null);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -336,7 +339,9 @@ export function WindowedChatApp() {
           boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
         }}
       >
-        <div style={{ color: 'rgba(148, 163, 184, 0.8)', fontSize: '14px' }}>Initializing...</div>
+        <div style={{ color: 'rgba(148, 163, 184, 0.8)', fontSize: '14px' }}>
+          {t('common.status.loading')}
+        </div>
       </div>
     );
   }

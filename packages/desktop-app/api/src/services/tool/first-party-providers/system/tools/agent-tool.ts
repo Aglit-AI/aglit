@@ -821,10 +821,16 @@ export class AgentTool extends BaseAgentBuilderTool {
       ...configFields
     } = args;
 
+    const executionOnlyFields = new Set([
+      'browserProfileId',
+      'terminalProfileId',
+      'desktopAppProfileId',
+    ]);
+
     // Filter out internal fields
     const filtered: Record<string, any> = {};
     for (const [key, value] of Object.entries(configFields)) {
-      if (!key.startsWith('x_aglit_ai_')) {
+      if (!key.startsWith('x_aglit_ai_') && !executionOnlyFields.has(key)) {
         filtered[key] = value;
       }
     }

@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useMemo } from 'react';
 
 interface TerminalPreviewProps {
@@ -7,6 +9,7 @@ interface TerminalPreviewProps {
 }
 
 export const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPreviewProps) => {
+  const { t } = useTypedTranslation();
   const content = useMemo(() => {
     if (!commands.length) {
       return '';
@@ -17,7 +20,7 @@ export const TerminalPreview = ({ commands, loading, emptyMessage }: TerminalPre
   if (!commands.length) {
     return (
       <div className="rounded-xl border border-slate-700/70 bg-slate-950/80 px-3 py-3 text-xs text-slate-300">
-        {loading ? 'Resolving CLI paths…' : emptyMessage}
+        {loading ? t('agents.connectors.common.resolvingCliPaths') : emptyMessage}
       </div>
     );
   }

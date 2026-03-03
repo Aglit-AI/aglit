@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useMemo } from 'react';
 
 import { AlertTriangle, EyeOff, Key, Loader2 } from 'lucide-react';
@@ -76,6 +78,7 @@ export function PublishConfiguratorDialog({
   isPreferenceDisabled,
   chatConfigError,
 }: PublishConfiguratorDialogProps) {
+  const { t } = useTypedTranslation();
   const preferenceBlocks = useMemo(
     () => [
       // Live stream toggles hidden for now
@@ -93,12 +96,12 @@ export function PublishConfiguratorDialog({
       // },
       {
         key: 'showToolActivity' as const,
-        title: 'Show Tool Activity',
-        description: 'Include tool executions within the timeline.',
+        title: t('agents.publishConfigurator.preferences.showToolActivity.title'),
+        description: t('agents.publishConfigurator.preferences.showToolActivity.description'),
         icon: <EyeOff className="h-4 w-4" />,
       },
     ],
-    []
+    [t]
   );
 
   const publicContent = (
@@ -107,22 +110,24 @@ export function PublishConfiguratorDialog({
         <section className="space-y-2 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-5">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-amber-100">
             <AlertTriangle className="h-3.5 w-3.5" />
-            <span>Free plan notice</span>
+            <span>{t('agents.publishConfigurator.freePlan.noticeTitle')}</span>
           </div>
           <p className="text-xs text-amber-100/90">
-            Free links rotate occasionally. Upgrade to lock a custom domain and faster provisioning.
+            {t('agents.publishConfigurator.freePlan.noticeDescription')}
           </p>
           <UpgradePlanDialog currentTier={subscriptionTier as any} size="sm" variant="primary">
-            Upgrade plan
+            {t('agents.publishConfigurator.freePlan.upgradeAction')}
           </UpgradePlanDialog>
         </section>
       ) : null}
 
       <section className="space-y-4 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
         <div>
-          <p className="text-sm font-semibold text-white">Visibility settings</p>
+          <p className="text-sm font-semibold text-white">
+            {t('agents.publishConfigurator.visibility.title')}
+          </p>
           <p className="mt-1 text-xs text-slate-300/80">
-            Decide what visitors can see in the remote chat experience.
+            {t('agents.publishConfigurator.visibility.description')}
           </p>
         </div>
         <div className="grid gap-3 md:auto-rows-fr md:grid-cols-2">
@@ -144,7 +149,7 @@ export function PublishConfiguratorDialog({
                 value={chatPreferences[block.key]}
                 onChange={value => onTogglePreference(block.key, value)}
                 disabled={!isPublished || isPreferenceDisabled(block.key)}
-                ariaLabel={`Toggle ${block.title}`}
+                ariaLabel={t('agents.publishConfigurator.toggleAriaLabel', { title: block.title })}
               />
             </div>
           ))}
@@ -154,9 +159,11 @@ export function PublishConfiguratorDialog({
                 <Key className="h-4 w-4" />
               </div>
               <div>
-                <p className="text-sm font-semibold text-white">Require API key</p>
+                <p className="text-sm font-semibold text-white">
+                  {t('agents.publishConfigurator.requireApiKey.title')}
+                </p>
                 <p className="mt-1 text-xs text-slate-300/80">
-                  Gate the remote chat behind a key you control.
+                  {t('agents.publishConfigurator.requireApiKey.description')}
                 </p>
               </div>
             </div>
@@ -164,13 +171,13 @@ export function PublishConfiguratorDialog({
               value={requireApiKey}
               onChange={value => onTogglePreference('requireApiKey', value)}
               disabled={!isPublished || isPreferenceDisabled('requireApiKey')}
-              ariaLabel="Toggle API key requirement"
+              ariaLabel={t('agents.publishConfigurator.requireApiKey.toggleAriaLabel')}
             />
           </div>
         </div>
         {!isPublished ? (
           <p className="text-xs text-slate-400">
-            Publish first to unlock these switches. Updates save instantly.
+            {t('agents.publishConfigurator.visibility.publishFirstHint')}
           </p>
         ) : null}
         {chatConfigError ? <p className="text-xs text-amber-300/90">{chatConfigError}</p> : null}
@@ -179,9 +186,11 @@ export function PublishConfiguratorDialog({
       <section className="space-y-3 rounded-2xl border border-slate-700/50 bg-slate-900/40 p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-sm font-semibold text-white">Generate an API key</p>
+            <p className="text-sm font-semibold text-white">
+              {t('agents.publishConfigurator.apiKey.title')}
+            </p>
             <p className="text-xs text-slate-300/80">
-              Create a scoped key for integrations or quick sharing.
+              {t('agents.publishConfigurator.apiKey.description')}
             </p>
           </div>
           <button
@@ -193,12 +202,12 @@ export function PublishConfiguratorDialog({
             {generatingApiKey ? (
               <>
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>Generating…</span>
+                <span>{t('agents.publishConfigurator.apiKey.generating')}</span>
               </>
             ) : (
               <>
                 <Key className="h-3.5 w-3.5" />
-                <span>Generate</span>
+                <span>{t('agents.publishConfigurator.apiKey.generate')}</span>
               </>
             )}
           </button>
@@ -213,24 +222,27 @@ export function PublishConfiguratorDialog({
                 onClick={onCopyGeneratedKey}
                 className="whitespace-nowrap rounded-md border border-slate-600/60 px-2 py-1 font-sans text-[11px] font-medium uppercase tracking-wide text-slate-200 transition hover:bg-slate-800/70"
               >
-                {copiedGeneratedKey ? 'Copied!' : 'Copy'}
+                {copiedGeneratedKey
+                  ? t('agents.publishConfigurator.apiKey.copied')
+                  : t('common.action.copy')}
               </button>
             </div>
             <p className="text-[11px] text-slate-400">
-              Saved as <span className="font-semibold">{generatedApiKey.name}</span>. Store it
-              now—we only show it once.
+              {t('agents.publishConfigurator.apiKey.savedAsHint', {
+                name: generatedApiKey.name,
+              })}
             </p>
           </div>
         ) : (
           <p className="text-[11px] text-slate-400">
-            Keys include a timestamp so you can rotate or revoke them later.
+            {t('agents.publishConfigurator.apiKey.keysIncludeTimestamp')}
           </p>
         )}
         <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
           <AlertTriangle className="h-4 w-4 flex-shrink-0 text-amber-400" />
           <p className="text-xs text-amber-200/90">
-            <span className="font-semibold">Warning:</span> This is a 3rd party chat. Avoid entering
-            sensitive information unless you know the creator.
+            <span className="font-semibold">{t('agents.publishConfigurator.warning.title')}</span>{' '}
+            {t('agents.publishConfigurator.warning.description')}
           </p>
         </div>
       </section>

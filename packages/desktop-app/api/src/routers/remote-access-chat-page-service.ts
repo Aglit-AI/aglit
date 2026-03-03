@@ -18,6 +18,7 @@ import type {
 import { resolveDesktopIndexHtmlPath } from '../utils/dist-path-resolver.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import type { SystemSettings } from '../services/system-settings-service.js';
+import type { AglitReferenceAccess } from '../services/package/aglit-reference-api-key-service.js';
 
 const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
 const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
@@ -306,6 +307,7 @@ export interface RenderChatPageOptions {
   chatConfig: any;
   res: Response;
   scope?: RemoteChatScope;
+  aglitAccess?: AglitReferenceAccess | null;
 }
 
 const VITE_DEV_PORT = process.env.VITE_DESKTOP_APP_PORT || '5174';
@@ -350,6 +352,7 @@ export async function renderChatPage({
   chatConfig: _chatConfig,
   res,
   scope = 'public',
+  aglitAccess = null,
 }: RenderChatPageOptions): Promise<void> {
   const resolvedAgent = await hydrateAgentWithSystemDefaults(agent);
   const safeAgentPayload = buildSafeAgentBootstrapPayload(resolvedAgent, agentId);
@@ -399,6 +402,7 @@ export async function renderChatPage({
   const serializedScope = safeJsonForScript(scope);
   const serializedBasePath = safeJsonForScript(basePath);
   const serializedApiBasePath = safeJsonForScript(apiBasePath);
+  const serializedAglitAccess = safeJsonForScript(aglitAccess);
 
   // Bootstrap script MUST be injected into <head> BEFORE the React bundle loads
   // to set __CHAT_MODE__ before agentStore.ts module initialization runs.
@@ -413,6 +417,7 @@ export async function renderChatPage({
       window.__REMOTE_CHAT_BASE_PATH__ = ${serializedBasePath};
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${serializedApiBasePath};
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
+      window.__AGLIT_ACCESS__ = ${serializedAglitAccess};
       (function() {
         try {
           const origin =

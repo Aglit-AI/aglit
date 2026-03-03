@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import { ROOT_AGENT_ID } from '../../../../components/chat/dialog/types';
@@ -9,6 +11,7 @@ interface AgentVersionsProps {
 }
 
 export function AgentVersions({ agent }: AgentVersionsProps) {
+  const { t, i18n } = useTypedTranslation();
   // Versions state
   const [versionsLoading, setVersionsLoading] = useState(false);
   const [versionHistory, setVersionHistory] = useState<{
@@ -69,7 +72,10 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
         } else {
           setVersionHistory({
             agentId: data.agentId || agent.id,
-            versions: data.versions.map(v => ({ ...v, createdBy: v.createdBy || 'system' })),
+            versions: data.versions.map(v => ({
+              ...v,
+              createdBy: v.createdBy || t('agents.versionHistoryPanel.systemActor'),
+            })),
             currentVersion: data.currentVersion || 1,
           });
         }
@@ -140,7 +146,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             changes.push({
               field,
               type: 'added',
-              description: `Added ${field}`,
+              description: t('agents.versionHistoryPanel.changeDescription.added', { field }),
               newValue: value,
             });
           }
@@ -151,7 +157,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             changes.push({
               field,
               type: 'removed',
-              description: `Removed ${field}`,
+              description: t('agents.versionHistoryPanel.changeDescription.removed', { field }),
               oldValue: value,
             });
           }
@@ -162,7 +168,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
             changes.push({
               field,
               type: 'modified',
-              description: `Modified ${field}`,
+              description: t('agents.versionHistoryPanel.changeDescription.modified', { field }),
               oldValue: value.old,
               newValue: value.new,
             });
@@ -189,7 +195,7 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     return () => {
       aborted = true;
     };
-  }, [agent?.id, fromVersion, toVersion]);
+  }, [agent?.id, fromVersion, t, toVersion]);
 
   // Set default version selections when version history changes
   useEffect(() => {
@@ -216,18 +222,20 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
     <div className="p-8 space-y-4 flex-1 min-h-0 flex flex-col">
       {versionsLoading ? (
         <div className="text-sm text-neutral-600 dark:text-neutral-400">
-          Loading version history…
+          {t('agents.versionHistoryPanel.loadingHistory')}
         </div>
       ) : !versionHistory || versionOptions.length === 0 ? (
         <div className="space-y-3">
           <div className="text-sm text-neutral-600 dark:text-neutral-400">
             <div className="space-y-2">
               <div>
-                This agent is currently on version{' '}
-                <span className="font-medium text-neutral-800 dark:text-neutral-200">v1.0</span>
+                {t('agents.versionHistoryPanel.empty.currentVersionPrefix')}{' '}
+                <span className="font-medium text-neutral-800 dark:text-neutral-200">
+                  {t('agents.versionHistoryPanel.empty.currentVersionValue')}
+                </span>
               </div>
               <div className="text-xs text-neutral-500 dark:text-neutral-400">
-                Making changes to tools or description will create version v1.1
+                {t('agents.versionHistoryPanel.empty.nextVersionHint')}
               </div>
             </div>
           </div>
@@ -235,29 +243,33 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
       ) : (
         <>
           <div className="flex items-center gap-3">
-            <div className="text-xs text-neutral-700 dark:text-neutral-300">Compare</div>
+            <div className="text-xs text-neutral-700 dark:text-neutral-300">
+              {t('agents.versionHistoryPanel.compareLabel')}
+            </div>
             <select
               className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               value={fromVersion || ''}
               onChange={e => setFromVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
-              <option value="">Select from…</option>
+              <option value="">{t('agents.versionHistoryPanel.selectFrom')}</option>
               {versionOptions.map(v => (
                 <option key={v.version} value={v.version}>
-                  {v.version} — {new Date(v.createdAt).toLocaleString()}
+                  {v.version} — {new Date(v.createdAt).toLocaleString(i18n.language)}
                 </option>
               ))}
             </select>
-            <div className="text-xs text-neutral-700 dark:text-neutral-300">to</div>
+            <div className="text-xs text-neutral-700 dark:text-neutral-300">
+              {t('agents.versionHistoryPanel.toLabel')}
+            </div>
             <select
               className="px-2 py-1.5 border border-neutral-300 dark:border-neutral-600 rounded-md text-xs bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100"
               value={toVersion || ''}
               onChange={e => setToVersion(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
-              <option value="">Select to…</option>
+              <option value="">{t('agents.versionHistoryPanel.selectTo')}</option>
               {versionOptions.map(v => (
                 <option key={v.version} value={v.version}>
-                  {v.version} — {new Date(v.createdAt).toLocaleString()}
+                  {v.version} — {new Date(v.createdAt).toLocaleString(i18n.language)}
                 </option>
               ))}
             </select>
@@ -266,22 +278,27 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
           <div className="flex-1 min-h-0 overflow-auto border border-neutral-200 dark:border-neutral-700 rounded-lg p-4 bg-white dark:bg-neutral-900/30">
             {!fromVersion || !toVersion ? (
               <div className="text-xs text-neutral-600 dark:text-neutral-400">
-                Select two versions to compare.
+                {t('agents.versionHistoryPanel.selectTwoVersions')}
               </div>
             ) : deltaLoading ? (
-              <div className="text-xs text-neutral-600 dark:text-neutral-400">Loading delta…</div>
+              <div className="text-xs text-neutral-600 dark:text-neutral-400">
+                {t('agents.versionHistoryPanel.loadingDelta')}
+              </div>
             ) : !delta ? (
               <div className="text-xs text-neutral-600 dark:text-neutral-400">
                 {fromVersion === toVersion
-                  ? 'Comparing the same version - no differences.'
-                  : 'No differences between these versions.'}
+                  ? t('agents.versionHistoryPanel.sameVersionNoDifferences')
+                  : t('agents.versionHistoryPanel.noDifferences')}
               </div>
             ) : (
               <div className="space-y-2">
                 {delta.summary && (
                   <div className="text-xs text-neutral-700 dark:text-neutral-300">
-                    Changes — Added {delta.summary.added}, Removed {delta.summary.removed}, Modified{' '}
-                    {delta.summary.modified}
+                    {t('agents.versionHistoryPanel.summary', {
+                      added: delta.summary.added,
+                      removed: delta.summary.removed,
+                      modified: delta.summary.modified,
+                    })}
                   </div>
                 )}
                 {delta.changes.map((c, idx) => (
@@ -296,13 +313,17 @@ export function AgentVersions({ agent }: AgentVersionsProps) {
                     {'oldValue' in c || 'newValue' in c ? (
                       <div className="mt-1 grid grid-cols-2 gap-2">
                         <div>
-                          <div className="text-[10px] uppercase text-neutral-500">Old</div>
+                          <div className="text-[10px] uppercase text-neutral-500">
+                            {t('agents.versionHistoryPanel.oldLabel')}
+                          </div>
                           <pre className="text-[11px] whitespace-pre-wrap break-words bg-white dark:bg-neutral-900 p-2 rounded border border-neutral-200 dark:border-neutral-700 max-h-40 overflow-auto">
                             {JSON.stringify(c.oldValue, null, 2)}
                           </pre>
                         </div>
                         <div>
-                          <div className="text-[10px] uppercase text-neutral-500">New</div>
+                          <div className="text-[10px] uppercase text-neutral-500">
+                            {t('agents.versionHistoryPanel.newLabel')}
+                          </div>
                           <pre className="text-[11px] whitespace-pre-wrap break-words bg-white dark:bg-neutral-900 p-2 rounded border border-neutral-200 dark:border-neutral-700 max-h-40 overflow-auto">
                             {JSON.stringify(c.newValue, null, 2)}
                           </pre>

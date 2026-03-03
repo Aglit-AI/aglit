@@ -424,6 +424,10 @@ const navigateTo = async (
     ...(input.windowId ? { windowId: input.windowId } : {}),
     ...(input.browserType ? { browserType: input.browserType } : {}),
     ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
+    // Keep automation off the user's active tab/window by default.
+    openInBackground: true,
+    background: true,
+    active: false,
   };
 
   let navResponse: unknown;

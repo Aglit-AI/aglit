@@ -441,7 +441,7 @@ export class ApprovalsTool extends BaseTool {
         }
       }
 
-      // Enable agent mode so future tools auto-execute without approval
+      // Enable autopilot so future tools auto-execute without approval
       // Get agentId from context or from the first pending approval
       const agentId = pendingApprovals[0]?.agentId || context?.agentId;
       if (approvedTools.length > 0) {

@@ -3447,702 +3447,735 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
           { persist: false } // Don't persist until we have the full entry with process details
         );
 
-        perfLog(
-          `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
-        );
-        const invocationWorkingDirectory = sessionConfigWorkingDirectory
-          ? sessionConfigWorkingDirectory
-          : sessionAutoApproveTools === true
-            ? (resolveWorkspaceRoot() ?? sessionPath)
-            : sessionPath;
-        sessionOrchestratorService
-          .startInvocation({
-            provider: effectiveProviderForAgent,
-            agentId,
-            sessionId: actualSessionId,
-            sessionPath,
-            prompt: effectivePrompt,
-            model: effectiveModelForAgent ?? null,
-            agentConfig,
-            workingDirectory: invocationWorkingDirectory,
-            toolCatalogSection,
-            imageAttachment: requestImageAttachment,
-          })
-          .then((invocationHandle: ProviderInvocationHandle) => {
-            const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
-            const toolUseDir = path.join(sessionPath, 'tool-use');
-            // Skip for hidden mode (ephemeral invocations)
-            if (!hidden) {
-              try {
-                fs.mkdirSync(toolUseDir, { recursive: true });
-              } catch (dirError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
-                  dirError
-                );
-              }
-            }
-
-            let assistantOutputBuffer = '';
-            let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
-            let followUpFirstTextLogged = false;
-            const appendAssistantOutput = (chunk: string) => {
-              if (!chunk) {
-                return;
-              }
-              const sanitizedChunk = stripRecoveryScaffoldInline(chunk);
-              if (!sanitizedChunk || !sanitizedChunk.trim()) {
-                return;
-              }
-              if (wasSessionFinalized(actualSessionId)) {
-                return;
-              }
-              if (followUpLatencyMark && !followUpFirstTextLogged) {
-                followUpFirstTextLogged = true;
-                const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
-                console.log(
-                  `ðŸŽ¤ [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
-                );
-              }
-              assistantOutputBuffer += sanitizedChunk;
-              verboseLog(
-                'ðŸ“¤ [ProviderInvocationRouter] Assistant chunk:',
-                sanitizedChunk.slice(0, 200)
-              );
-
-              // Emit text_delta SSE event for real-time UI updates
-              // This allows the frontend to render partial text as it streams in
-              safeWrite({
-                type: 'text_delta',
-                delta: sanitizedChunk,
-                timestamp: Date.now(),
-              });
-            };
-
-            const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
-              try {
-                invocationHandle.kill(signal);
-              } catch (error) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Failed to terminate provider invocation:',
-                  error
-                );
-              }
-            };
-
-            const adapterContext: AdapterInvocationContext = {
+        const startInvocationAttempt = (capacityRetryAttempt: number): void => {
+          perfLog(
+            `[PERF] startInvocation dispatch after ${(performance.now() - requestReceivedAt).toFixed(1)}ms`
+          );
+          const invocationWorkingDirectory = sessionConfigWorkingDirectory
+            ? sessionConfigWorkingDirectory
+            : sessionAutoApproveTools === true
+              ? (resolveWorkspaceRoot() ?? sessionPath)
+              : sessionPath;
+          sessionOrchestratorService
+            .startInvocation({
+              provider: effectiveProviderForAgent,
               agentId,
               sessionId: actualSessionId,
               sessionPath,
-              toolUseDir,
-              conversationLogPath,
-              safeWrite: payload => safeWrite(payload),
-              logAssistantMessage: (content, options) => {
-                if (!content || !content.trim()) return;
-                const sanitizedContent = sanitizeRecoveryScaffoldContent(content);
-                if (!sanitizedContent) {
-                  return;
+              prompt: effectivePrompt,
+              model: effectiveModelForAgent ?? null,
+              agentConfig,
+              workingDirectory: invocationWorkingDirectory,
+              toolCatalogSection,
+              imageAttachment: requestImageAttachment,
+            })
+            .then((invocationHandle: ProviderInvocationHandle) => {
+              const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);
+              const toolUseDir = path.join(sessionPath, 'tool-use');
+              // Skip for hidden mode (ephemeral invocations)
+              if (!hidden) {
+                try {
+                  fs.mkdirSync(toolUseDir, { recursive: true });
+                } catch (dirError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Failed to ensure tool-use directory:',
+                    dirError
+                  );
                 }
-                if (options?.skipConversationLog) {
-                  return;
-                }
-
-                const metadata = {
-                  provider: effectiveProviderForAgent,
-                  mode: 'one-shot',
-                  messageType: 'thought', // LLM direct output is considered a "thought"
-                  ...(options?.metadata ?? {}),
-                };
-                const normalizedMessageType =
-                  typeof metadata.messageType === 'string'
-                    ? metadata.messageType.trim().toLowerCase()
-                    : '';
-                if (wasSessionFinalized(actualSessionId) && normalizedMessageType !== 'message') {
-                  return;
-                }
-
-                const assistantLogEntry = {
-                  role: 'assistant',
-                  content: sanitizedContent,
-                  timestamp: new Date().toISOString(),
-                  ...(isPrewarmInvocation ? { hidden: true } : {}),
-                  metadata,
-                };
-                // Skip file I/O in hidden mode (ephemeral invocations)
-                if (!hidden) {
-                  try {
-                    fs.appendFileSync(
-                      conversationLogPath,
-                      JSON.stringify(assistantLogEntry) + '\n',
-                      'utf-8'
-                    );
-                  } catch (error) {
-                    console.warn(
-                      'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',
-                      error
-                    );
-                  }
-                }
-              },
-              appendAssistantOutput,
-              getAssistantOutput: () => assistantOutputBuffer,
-              requestAbortDueToToolError: () => terminateChild('SIGTERM'),
-              verboseLog,
-              runtimeState: {},
-            };
-
-            if (typeof adapter.handleInvocationStart === 'function') {
-              try {
-                adapter.handleInvocationStart(
-                  { prompt: effectivePrompt, conversationPrefill },
-                  adapterContext
-                );
-              } catch (adapterError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation start:',
-                  adapterError
-                );
               }
-            }
 
-            let assistantStreamStarted = false;
-            const ensureAssistantMessageStart = () => {
-              if (assistantStreamStarted) {
-                return;
-              }
-              assistantStreamStarted = true;
-              safeWrite({
-                type: 'message_start',
-                sessionId: actualSessionId,
-                agentId,
-                timestamp: new Date(),
-              });
-            };
+              let assistantOutputBuffer = '';
+              let followUpLatencyMark: { deliveredAt: number; messageChars?: number } | null = null;
+              let followUpFirstTextLogged = false;
+              const appendAssistantOutput = (chunk: string) => {
+                if (!chunk) {
+                  return;
+                }
+                const sanitizedChunk = stripRecoveryScaffoldInline(chunk);
+                if (!sanitizedChunk || !sanitizedChunk.trim()) {
+                  return;
+                }
+                if (wasSessionFinalized(actualSessionId)) {
+                  return;
+                }
+                if (followUpLatencyMark && !followUpFirstTextLogged) {
+                  followUpFirstTextLogged = true;
+                  const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
+                  console.log(
+                    `ðŸŽ¤ [VoiceLatency] Provider first text_delta after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
+                  );
+                }
+                assistantOutputBuffer += sanitizedChunk;
+                verboseLog(
+                  'ðŸ“¤ [ProviderInvocationRouter] Assistant chunk:',
+                  sanitizedChunk.slice(0, 200)
+                );
 
-            ensureAssistantMessageStart();
-
-            const cleanupResources = () => {};
-
-            // Update the pre-registered session entry with process details now that we have the handle.
-            // The session was already registered before startInvocation() to avoid race conditions
-            // where the provider makes tool calls before the .then() callback runs.
-            registerProviderInvocation(registryStreamId, {
-              process: { kill: invocationHandle.kill },
-              agentId,
-              startTime,
-              lastUserMessageAt: userMessageTimestamp,
-              sessionId: actualSessionId,
-              writeEvent: safeWrite,
-              terminate: terminateChild,
-              stdinWrite: invocationHandle.write,
-              pid: invocationHandle.pid,
-              lastActivity: Date.now(),
-              agentName: agentConfig?.name,
-              // For recovery sessions, use agent name (not the recovery prompt) as title
-              title: isRecoverySession
-                ? String(agentConfig?.name || 'Session')
-                : String(query || agentConfig?.name || 'Session'),
-              provider: effectiveProviderForAgent,
-              autoApproveTools: sessionAutoApproveTools,
-              status: 'active', // Mark as fully active now that we have process details
-              // Do not re-apply prewarm hidden flags here: the entry may have already been
-              // claimed/unhidden by an incoming user message while the invocation was starting.
-            });
-
-            let jsonLineBuffer = '';
-            let firstParsedEventLogged = false;
-            let firstContentEventLogged = false;
-            const formatEventPreview = (event: unknown, maxLength = 500): string => {
-              try {
-                const serialized = JSON.stringify(event, (_key, value) => {
-                  if (typeof value === 'string' && value.length > 200) {
-                    return `${value.slice(0, 200)}â€¦`;
-                  }
-                  return value;
+                // Emit text_delta SSE event for real-time UI updates
+                // This allows the frontend to render partial text as it streams in
+                safeWrite({
+                  type: 'text_delta',
+                  delta: sanitizedChunk,
+                  timestamp: Date.now(),
                 });
-                if (!serialized) {
-                  return '';
-                }
-                return serialized.length > maxLength
-                  ? `${serialized.slice(0, maxLength)}â€¦`
-                  : serialized;
-              } catch (error) {
-                return `[unserializable event: ${String(error)}]`;
-              }
-            };
-            const extractEventText = (event: any): string | null => {
-              if (!event || typeof event !== 'object') {
-                return null;
-              }
-              if (typeof event.text === 'string') {
-                return event.text;
-              }
-              if (typeof event.content === 'string') {
-                return event.content;
-              }
-              if (event.delta) {
-                if (typeof event.delta.text === 'string') {
-                  return event.delta.text;
-                }
-                if (typeof event.delta.content === 'string') {
-                  return event.delta.content;
-                }
-              }
-              if (event.event?.delta?.text && typeof event.event.delta.text === 'string') {
-                return event.event.delta.text;
-              }
-              if (event.content?.text && typeof event.content.text === 'string') {
-                return event.content.text;
-              }
-              if (Array.isArray(event.message?.content)) {
-                for (const content of event.message.content) {
-                  if (content?.text && typeof content.text === 'string') {
-                    return content.text;
-                  }
-                }
-              }
-              if (Array.isArray(event.content)) {
-                for (const content of event.content) {
-                  if (content?.text && typeof content.text === 'string') {
-                    return content.text;
-                  }
-                }
-              }
-              return null;
-            };
-            const flushBufferedJsonEvent = (label: string) => {
-              const remaining = jsonLineBuffer.trim();
-              if (!remaining) {
-                jsonLineBuffer = '';
-                return;
-              }
-              try {
-                const event = JSON.parse(remaining);
-                handleInvocationEvent(event);
-              } catch (parseError) {
-                console.warn(
-                  `âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
-                  { buffer: remaining.slice(0, 500), error: parseError }
-                );
-              } finally {
-                jsonLineBuffer = '';
-              }
-            };
+              };
 
-            const tryParseCompleteJsonBuffer = (
-              buffer: string
-            ): { value: any; rest: string } | null => {
-              const trimmed = buffer.trimStart();
-              if (!trimmed) return null;
-              const firstChar = trimmed[0];
-              if (firstChar !== '{' && firstChar !== '[') return null;
+              const terminateChild = (signal: NodeJS.Signals = 'SIGTERM') => {
+                try {
+                  invocationHandle.kill(signal);
+                } catch (error) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Failed to terminate provider invocation:',
+                    error
+                  );
+                }
+              };
 
-              let depth = 0;
-              let inString = false;
-              let isEscaped = false;
-              for (let i = 0; i < trimmed.length; i += 1) {
-                const ch = trimmed[i];
-                if (inString) {
-                  if (isEscaped) {
-                    isEscaped = false;
-                  } else if (ch === '\\') {
-                    isEscaped = true;
-                  } else if (ch === '"') {
-                    inString = false;
+              const adapterContext: AdapterInvocationContext = {
+                agentId,
+                sessionId: actualSessionId,
+                sessionPath,
+                toolUseDir,
+                conversationLogPath,
+                safeWrite: payload => safeWrite(payload),
+                logAssistantMessage: (content, options) => {
+                  if (!content || !content.trim()) return;
+                  const sanitizedContent = sanitizeRecoveryScaffoldContent(content);
+                  if (!sanitizedContent) {
+                    return;
                   }
-                  continue;
-                }
+                  if (options?.skipConversationLog) {
+                    return;
+                  }
 
-                if (ch === '"') {
-                  inString = true;
-                  continue;
-                }
-                if (ch === '{' || ch === '[') {
-                  depth += 1;
-                  continue;
-                }
-                if (ch === '}' || ch === ']') {
-                  depth -= 1;
-                  if (depth === 0) {
-                    const jsonText = trimmed.slice(0, i + 1);
+                  const metadata = {
+                    provider: effectiveProviderForAgent,
+                    mode: 'one-shot',
+                    messageType: 'thought', // LLM direct output is considered a "thought"
+                    ...(options?.metadata ?? {}),
+                  };
+                  const normalizedMessageType =
+                    typeof metadata.messageType === 'string'
+                      ? metadata.messageType.trim().toLowerCase()
+                      : '';
+                  if (wasSessionFinalized(actualSessionId) && normalizedMessageType !== 'message') {
+                    return;
+                  }
+
+                  const assistantLogEntry = {
+                    role: 'assistant',
+                    content: sanitizedContent,
+                    timestamp: new Date().toISOString(),
+                    ...(isPrewarmInvocation ? { hidden: true } : {}),
+                    metadata,
+                  };
+                  // Skip file I/O in hidden mode (ephemeral invocations)
+                  if (!hidden) {
                     try {
-                      const value = JSON.parse(jsonText);
-                      return { value, rest: trimmed.slice(i + 1) };
-                    } catch (parseError) {
-                      console.warn(
-                        'âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider JSON:',
-                        { buffer: jsonText.slice(0, 500), error: parseError }
+                      fs.appendFileSync(
+                        conversationLogPath,
+                        JSON.stringify(assistantLogEntry) + '\n',
+                        'utf-8'
                       );
-                      return null;
+                    } catch (error) {
+                      console.warn(
+                        'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',
+                        error
+                      );
+                    }
+                  }
+                },
+                appendAssistantOutput,
+                getAssistantOutput: () => assistantOutputBuffer,
+                requestAbortDueToToolError: () => terminateChild('SIGTERM'),
+                verboseLog,
+                runtimeState: {},
+              };
+
+              if (typeof adapter.handleInvocationStart === 'function') {
+                try {
+                  adapter.handleInvocationStart(
+                    { prompt: effectivePrompt, conversationPrefill },
+                    adapterContext
+                  );
+                } catch (adapterError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation start:',
+                    adapterError
+                  );
+                }
+              }
+
+              let assistantStreamStarted = false;
+              const ensureAssistantMessageStart = () => {
+                if (assistantStreamStarted) {
+                  return;
+                }
+                assistantStreamStarted = true;
+                safeWrite({
+                  type: 'message_start',
+                  sessionId: actualSessionId,
+                  agentId,
+                  timestamp: new Date(),
+                });
+              };
+
+              ensureAssistantMessageStart();
+
+              const cleanupResources = () => {};
+
+              // Update the pre-registered session entry with process details now that we have the handle.
+              // The session was already registered before startInvocation() to avoid race conditions
+              // where the provider makes tool calls before the .then() callback runs.
+              registerProviderInvocation(registryStreamId, {
+                process: { kill: invocationHandle.kill },
+                agentId,
+                startTime,
+                lastUserMessageAt: userMessageTimestamp,
+                sessionId: actualSessionId,
+                writeEvent: safeWrite,
+                terminate: terminateChild,
+                stdinWrite: invocationHandle.write,
+                pid: invocationHandle.pid,
+                lastActivity: Date.now(),
+                agentName: agentConfig?.name,
+                // For recovery sessions, use agent name (not the recovery prompt) as title
+                title: isRecoverySession
+                  ? String(agentConfig?.name || 'Session')
+                  : String(query || agentConfig?.name || 'Session'),
+                provider: effectiveProviderForAgent,
+                autoApproveTools: sessionAutoApproveTools,
+                status: 'active', // Mark as fully active now that we have process details
+                // Do not re-apply prewarm hidden flags here: the entry may have already been
+                // claimed/unhidden by an incoming user message while the invocation was starting.
+              });
+
+              let jsonLineBuffer = '';
+              let firstParsedEventLogged = false;
+              let firstContentEventLogged = false;
+              const formatEventPreview = (event: unknown, maxLength = 500): string => {
+                try {
+                  const serialized = JSON.stringify(event, (_key, value) => {
+                    if (typeof value === 'string' && value.length > 200) {
+                      return `${value.slice(0, 200)}â€¦`;
+                    }
+                    return value;
+                  });
+                  if (!serialized) {
+                    return '';
+                  }
+                  return serialized.length > maxLength
+                    ? `${serialized.slice(0, maxLength)}â€¦`
+                    : serialized;
+                } catch (error) {
+                  return `[unserializable event: ${String(error)}]`;
+                }
+              };
+              const extractEventText = (event: any): string | null => {
+                if (!event || typeof event !== 'object') {
+                  return null;
+                }
+                if (typeof event.text === 'string') {
+                  return event.text;
+                }
+                if (typeof event.content === 'string') {
+                  return event.content;
+                }
+                if (event.delta) {
+                  if (typeof event.delta.text === 'string') {
+                    return event.delta.text;
+                  }
+                  if (typeof event.delta.content === 'string') {
+                    return event.delta.content;
+                  }
+                }
+                if (event.event?.delta?.text && typeof event.event.delta.text === 'string') {
+                  return event.event.delta.text;
+                }
+                if (event.content?.text && typeof event.content.text === 'string') {
+                  return event.content.text;
+                }
+                if (Array.isArray(event.message?.content)) {
+                  for (const content of event.message.content) {
+                    if (content?.text && typeof content.text === 'string') {
+                      return content.text;
                     }
                   }
                 }
-              }
-
-              return null;
-            };
-
-            const handleInvocationEvent = (event: any) => {
-              if (!event || typeof event !== 'object') {
-                return;
-              }
-              if (!firstParsedEventLogged) {
-                firstParsedEventLogged = true;
-                console.log(
-                  `ðŸ§¾ [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
-                  formatEventPreview(event).replace(/\n/g, '\\n')
-                );
-              }
-              if (!firstContentEventLogged) {
-                const content = extractEventText(event);
-                if (content) {
-                  firstContentEventLogged = true;
-                  const preview = content.length > 500 ? `${content.slice(0, 500)}â€¦` : content;
-                  console.log(
-                    `ðŸ§¾ [ProviderInvocationRouter] First content event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}):`,
-                    preview.replace(/\n/g, '\\n')
-                  );
+                if (Array.isArray(event.content)) {
+                  for (const content of event.content) {
+                    if (content?.text && typeof content.text === 'string') {
+                      return content.text;
+                    }
+                  }
                 }
-              }
-
-              const streamResult = sessionOrchestratorService.handleStreamEvent(
-                effectiveProviderForAgent as Provider,
-                event,
-                {
-                  sessionId: actualSessionId,
-                  safeWrite,
-                  logAssistantMessage: (content: string) => {
-                    adapterContext.logAssistantMessage(content);
-                  },
-                  appendAssistantOutput,
-                }
-              );
-
-              if (streamResult?.suppressDefault) {
-                return;
-              }
-
-              try {
-                const invocationResult = adapter.handleInvocationEvent?.(event, adapterContext);
-                if (invocationResult?.suppressDefault) {
+                return null;
+              };
+              const flushBufferedJsonEvent = (label: string) => {
+                const remaining = jsonLineBuffer.trim();
+                if (!remaining) {
+                  jsonLineBuffer = '';
                   return;
                 }
-              } catch (adapterError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation event:',
-                  adapterError
-                );
-              }
+                try {
+                  const event = JSON.parse(remaining);
+                  handleInvocationEvent(event);
+                } catch (parseError) {
+                  console.warn(
+                    `âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider event on ${label}:`,
+                    { buffer: remaining.slice(0, 500), error: parseError }
+                  );
+                } finally {
+                  jsonLineBuffer = '';
+                }
+              };
 
-              const stopReason =
-                typeof event === 'object' &&
-                event !== null &&
-                event.type === 'message_delta' &&
-                event.delta &&
-                typeof event.delta === 'object' &&
-                typeof event.delta.stop_reason === 'string'
-                  ? event.delta.stop_reason
-                  : null;
-              const shouldEmitMessageEnd =
-                (typeof stopReason === 'string' && stopReason.length > 0) ||
-                event?.type === 'message_stop';
+              const tryParseCompleteJsonBuffer = (
+                buffer: string
+              ): { value: any; rest: string } | null => {
+                const trimmed = buffer.trimStart();
+                if (!trimmed) return null;
+                const firstChar = trimmed[0];
+                if (firstChar !== '{' && firstChar !== '[') return null;
 
-              if (shouldEmitMessageEnd) {
-                safeWrite({
-                  type: 'message_stream_end',
-                  timestamp: new Date(),
-                  sessionId: actualSessionId,
-                });
-              }
-            };
+                let depth = 0;
+                let inString = false;
+                let isEscaped = false;
+                for (let i = 0; i < trimmed.length; i += 1) {
+                  const ch = trimmed[i];
+                  if (inString) {
+                    if (isEscaped) {
+                      isEscaped = false;
+                    } else if (ch === '\\') {
+                      isEscaped = true;
+                    } else if (ch === '"') {
+                      inString = false;
+                    }
+                    continue;
+                  }
 
-            invocationHandle.stdout.on('data', (data: string | Buffer) => {
-              const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-              const strippedChunk = stripAnsi(rawChunk);
-
-              if (!followUpLatencyMark) {
-                followUpLatencyMark =
-                  pendingUserMessageService.takeLastDeliveredAt(actualSessionId);
-              }
-              if (followUpLatencyMark) {
-                const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
-                console.log(
-                  `ðŸŽ¤ [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
-                );
-              }
-
-              if (!firstOutputReceived) {
-                firstOutputReceived = true;
-              }
-              safeWrite({
-                type: 'output',
-                data: rawChunk,
-              });
-
-              try {
-                adapter.handleStdoutChunk?.(
-                  { raw: rawChunk, stripped: strippedChunk },
-                  adapterContext
-                );
-              } catch (adapterError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
-                  adapterError
-                );
-              }
-
-              const chunkHasNewline = strippedChunk.includes('\n');
-              const chunkLooksJson =
-                strippedChunk.trim().startsWith('{') || strippedChunk.trim().startsWith('[');
-              if (chunkHasNewline || chunkLooksJson || jsonLineBuffer.length > 0) {
-                jsonLineBuffer += strippedChunk;
-              }
-
-              let newlineIndex = jsonLineBuffer.indexOf('\n');
-
-              while (newlineIndex !== -1) {
-                const rawLine = jsonLineBuffer.slice(0, newlineIndex);
-                jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
-
-                const line = rawLine.trim();
-                if (!line) {
-                  newlineIndex = jsonLineBuffer.indexOf('\n');
-                  continue;
+                  if (ch === '"') {
+                    inString = true;
+                    continue;
+                  }
+                  if (ch === '{' || ch === '[') {
+                    depth += 1;
+                    continue;
+                  }
+                  if (ch === '}' || ch === ']') {
+                    depth -= 1;
+                    if (depth === 0) {
+                      const jsonText = trimmed.slice(0, i + 1);
+                      try {
+                        const value = JSON.parse(jsonText);
+                        return { value, rest: trimmed.slice(i + 1) };
+                      } catch (parseError) {
+                        console.warn(
+                          'âš ï¸ [ProviderInvocationRouter] Failed to parse buffered provider JSON:',
+                          { buffer: jsonText.slice(0, 500), error: parseError }
+                        );
+                        return null;
+                      }
+                    }
+                  }
                 }
 
-                const isPotentialJson = line.startsWith('{') || line.startsWith('[');
-                if (!isPotentialJson) {
-                  newlineIndex = jsonLineBuffer.indexOf('\n');
-                  continue;
+                return null;
+              };
+
+              const handleInvocationEvent = (event: any) => {
+                if (!event || typeof event !== 'object') {
+                  return;
+                }
+                if (!firstParsedEventLogged) {
+                  firstParsedEventLogged = true;
+                  console.log(
+                    `ðŸ§¾ [ProviderInvocationRouter] First parsed event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}, type=${event?.type ?? 'unknown'}):`,
+                    formatEventPreview(event).replace(/\n/g, '\\n')
+                  );
+                }
+                if (!firstContentEventLogged) {
+                  const content = extractEventText(event);
+                  if (content) {
+                    firstContentEventLogged = true;
+                    const preview = content.length > 500 ? `${content.slice(0, 500)}â€¦` : content;
+                    console.log(
+                      `ðŸ§¾ [ProviderInvocationRouter] First content event (provider=${effectiveProviderForAgent}, session=${actualSessionId}, stream=${registryStreamId}):`,
+                      preview.replace(/\n/g, '\\n')
+                    );
+                  }
+                }
+
+                const streamResult = sessionOrchestratorService.handleStreamEvent(
+                  effectiveProviderForAgent as Provider,
+                  event,
+                  {
+                    sessionId: actualSessionId,
+                    safeWrite,
+                    logAssistantMessage: (content: string) => {
+                      adapterContext.logAssistantMessage(content);
+                    },
+                    appendAssistantOutput,
+                  }
+                );
+
+                if (streamResult?.suppressDefault) {
+                  return;
                 }
 
                 try {
-                  const event = JSON.parse(line);
-                  handleInvocationEvent(event);
-                } catch (parseError) {
-                  if (parseError instanceof SyntaxError) {
-                    jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
-                    break;
+                  const invocationResult = adapter.handleInvocationEvent?.(event, adapterContext);
+                  if (invocationResult?.suppressDefault) {
+                    return;
                   }
-                  console.warn('âš ï¸ [ProviderInvocationRouter] Failed to parse provider event:', {
-                    line,
-                    error: parseError,
+                } catch (adapterError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle invocation event:',
+                    adapterError
+                  );
+                }
+
+                const stopReason =
+                  typeof event === 'object' &&
+                  event !== null &&
+                  event.type === 'message_delta' &&
+                  event.delta &&
+                  typeof event.delta === 'object' &&
+                  typeof event.delta.stop_reason === 'string'
+                    ? event.delta.stop_reason
+                    : null;
+                const shouldEmitMessageEnd =
+                  (typeof stopReason === 'string' && stopReason.length > 0) ||
+                  event?.type === 'message_stop';
+
+                if (shouldEmitMessageEnd) {
+                  safeWrite({
+                    type: 'message_stream_end',
+                    timestamp: new Date(),
+                    sessionId: actualSessionId,
+                  });
+                }
+              };
+
+              invocationHandle.stdout.on('data', (data: string | Buffer) => {
+                const rawChunk = data.toString().replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+                const strippedChunk = stripAnsi(rawChunk);
+
+                if (!followUpLatencyMark) {
+                  followUpLatencyMark =
+                    pendingUserMessageService.takeLastDeliveredAt(actualSessionId);
+                }
+                if (followUpLatencyMark) {
+                  const deltaMs = Date.now() - followUpLatencyMark.deliveredAt;
+                  console.log(
+                    `ðŸŽ¤ [VoiceLatency] Provider first output after follow-up session=${actualSessionId} ms=${deltaMs} messageChars=${followUpLatencyMark.messageChars ?? 'n/a'}`
+                  );
+                }
+
+                if (!firstOutputReceived) {
+                  firstOutputReceived = true;
+                }
+                safeWrite({
+                  type: 'output',
+                  data: rawChunk,
+                });
+
+                try {
+                  adapter.handleStdoutChunk?.(
+                    { raw: rawChunk, stripped: strippedChunk },
+                    adapterContext
+                  );
+                } catch (adapterError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stdout chunk:',
+                    adapterError
+                  );
+                }
+
+                const chunkHasNewline = strippedChunk.includes('\n');
+                const chunkLooksJson =
+                  strippedChunk.trim().startsWith('{') || strippedChunk.trim().startsWith('[');
+                if (chunkHasNewline || chunkLooksJson || jsonLineBuffer.length > 0) {
+                  jsonLineBuffer += strippedChunk;
+                }
+
+                let newlineIndex = jsonLineBuffer.indexOf('\n');
+
+                while (newlineIndex !== -1) {
+                  const rawLine = jsonLineBuffer.slice(0, newlineIndex);
+                  jsonLineBuffer = jsonLineBuffer.slice(newlineIndex + 1);
+
+                  const line = rawLine.trim();
+                  if (!line) {
+                    newlineIndex = jsonLineBuffer.indexOf('\n');
+                    continue;
+                  }
+
+                  const isPotentialJson = line.startsWith('{') || line.startsWith('[');
+                  if (!isPotentialJson) {
+                    newlineIndex = jsonLineBuffer.indexOf('\n');
+                    continue;
+                  }
+
+                  try {
+                    const event = JSON.parse(line);
+                    handleInvocationEvent(event);
+                  } catch (parseError) {
+                    if (parseError instanceof SyntaxError) {
+                      jsonLineBuffer = `${rawLine}\n${jsonLineBuffer}`;
+                      break;
+                    }
+                    console.warn(
+                      'âš ï¸ [ProviderInvocationRouter] Failed to parse provider event:',
+                      {
+                        line,
+                        error: parseError,
+                      }
+                    );
+                  }
+
+                  newlineIndex = jsonLineBuffer.indexOf('\n');
+                }
+
+                let parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
+                while (parsed) {
+                  handleInvocationEvent(parsed.value);
+                  jsonLineBuffer = parsed.rest;
+                  parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
+                }
+              });
+
+              invocationHandle.stdout.on('close', () => {
+                flushBufferedJsonEvent('stdout close');
+              });
+
+              invocationHandle.stderr.on('data', (data: string | Buffer) => {
+                const chunk = data.toString();
+                const stripped = stripAnsi(chunk);
+                appendStderrDetailHints(chunk);
+                if (chunk.trim()) {
+                  verboseLog(
+                    `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
+                    chunk
+                  );
+                }
+
+                try {
+                  adapter.handleStderrChunk?.({ raw: chunk, stripped }, adapterContext);
+                } catch (adapterError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stderr chunk:',
+                    adapterError
+                  );
+                }
+              });
+
+              // Handle process completion
+              invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
+                cleanupResources();
+
+                const duration = Date.now() - startTime;
+                const success = !code || code === 0;
+                flushStderrDetailHints();
+
+                // Set exit signal on context so adapter can distinguish user-initiated stops
+                adapterContext.exitSignal = signal;
+
+                let assistantResponse: string | undefined;
+                let trimmedAssistantResponse: string | undefined;
+                let providerEventPayload: ProviderEventPayload | undefined;
+                try {
+                  const processResult = adapter.handleProcessExit?.(adapterContext);
+                  assistantResponse = processResult?.assistantResponse;
+                  providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
+                } catch (adapterError) {
+                  console.warn(
+                    'âš ï¸ [ProviderInvocationRouter] Adapter failed during process exit handling:',
+                    adapterError
+                  );
+                }
+
+                const providerEventDetails =
+                  providerEventPayload?.details &&
+                  typeof providerEventPayload.details === 'object' &&
+                  !Array.isArray(providerEventPayload.details)
+                    ? (providerEventPayload.details as Record<string, unknown>)
+                    : null;
+                const shouldRetryTransientGeminiCapacity =
+                  effectiveProviderForAgent === 'gemini' &&
+                  capacityRetryAttempt < 1 &&
+                  code !== 143 &&
+                  signal == null &&
+                  providerEventDetails?.transientCapacity === true;
+                if (shouldRetryTransientGeminiCapacity) {
+                  const nextAttempt = capacityRetryAttempt + 1;
+                  verboseLog(
+                    `🔁 [ProviderInvocationRouter] Retrying Gemini invocation after transient capacity (attempt ${nextAttempt}/1)`
+                  );
+                  providerErrorWithSpecificMessageObserved = false;
+                  providerErrorDetailHint = null;
+                  stderrLineBuffer = '';
+                  setTimeout(() => {
+                    startInvocationAttempt(nextAttempt);
+                  }, 250);
+                  return;
+                }
+
+                if (assistantResponse && assistantResponse.trim()) {
+                  trimmedAssistantResponse = sanitizeRecoveryScaffoldContent(assistantResponse);
+                  if (trimmedAssistantResponse) {
+                    trimmedAssistantResponse = trimmedAssistantResponse.trim();
+                  }
+                }
+
+                if (trimmedAssistantResponse && trimmedAssistantResponse.trim()) {
+                  const providerEventType = providerEventPayload?.type;
+                  const providerEventMetadata =
+                    providerEventType === 'provider_quota_exceeded' ||
+                    providerEventType === 'provider_error'
+                      ? { providerEventType, messageType: 'message' }
+                      : undefined;
+                  adapterContext.logAssistantMessage(
+                    trimmedAssistantResponse,
+                    providerEventMetadata ? { metadata: providerEventMetadata } : undefined
+                  );
+                  appendAssistantOutput(
+                    trimmedAssistantResponse.endsWith('\n')
+                      ? trimmedAssistantResponse
+                      : `${trimmedAssistantResponse}\n`
+                  );
+                  safeWrite({
+                    type: 'message_added',
+                    message: {
+                      role: 'assistant',
+                      content: trimmedAssistantResponse,
+                      timestamp: new Date(),
+                    },
                   });
                 }
 
-                newlineIndex = jsonLineBuffer.indexOf('\n');
-              }
-
-              let parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
-              while (parsed) {
-                handleInvocationEvent(parsed.value);
-                jsonLineBuffer = parsed.rest;
-                parsed = tryParseCompleteJsonBuffer(jsonLineBuffer);
-              }
-            });
-
-            invocationHandle.stdout.on('close', () => {
-              flushBufferedJsonEvent('stdout close');
-            });
-
-            invocationHandle.stderr.on('data', (data: string | Buffer) => {
-              const chunk = data.toString();
-              const stripped = stripAnsi(chunk);
-              appendStderrDetailHints(chunk);
-              if (chunk.trim()) {
-                verboseLog(
-                  `âš ï¸ [ProviderInvocationRouter][stderr:${effectiveProviderForAgent}]`,
-                  chunk
-                );
-              }
-
-              try {
-                adapter.handleStderrChunk?.({ raw: chunk, stripped }, adapterContext);
-              } catch (adapterError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Adapter failed to handle stderr chunk:',
-                  adapterError
-                );
-              }
-            });
-
-            // Handle process completion
-            invocationHandle.onExit((code: number | null, signal: NodeJS.Signals | null) => {
-              cleanupResources();
-
-              const duration = Date.now() - startTime;
-              const success = !code || code === 0;
-              flushStderrDetailHints();
-
-              // Set exit signal on context so adapter can distinguish user-initiated stops
-              adapterContext.exitSignal = signal;
-
-              let assistantResponse: string | undefined;
-              let trimmedAssistantResponse: string | undefined;
-              let providerEventPayload: ProviderEventPayload | undefined;
-              try {
-                const processResult = adapter.handleProcessExit?.(adapterContext);
-                assistantResponse = processResult?.assistantResponse;
-                providerEventPayload = providerEventPayload ?? processResult?.providerEvent;
-              } catch (adapterError) {
-                console.warn(
-                  'âš ï¸ [ProviderInvocationRouter] Adapter failed during process exit handling:',
-                  adapterError
-                );
-              }
-
-              if (assistantResponse && assistantResponse.trim()) {
-                trimmedAssistantResponse = sanitizeRecoveryScaffoldContent(assistantResponse);
-                if (trimmedAssistantResponse) {
-                  trimmedAssistantResponse = trimmedAssistantResponse.trim();
-                }
-              }
-
-              if (trimmedAssistantResponse && trimmedAssistantResponse.trim()) {
-                const providerEventType = providerEventPayload?.type;
-                const providerEventMetadata =
-                  providerEventType === 'provider_quota_exceeded' ||
-                  providerEventType === 'provider_error'
-                    ? { providerEventType, messageType: 'message' }
-                    : undefined;
-                adapterContext.logAssistantMessage(
-                  trimmedAssistantResponse,
-                  providerEventMetadata ? { metadata: providerEventMetadata } : undefined
-                );
-                appendAssistantOutput(
-                  trimmedAssistantResponse.endsWith('\n')
-                    ? trimmedAssistantResponse
-                    : `${trimmedAssistantResponse}\n`
-                );
-                safeWrite({
-                  type: 'message_added',
-                  message: {
-                    role: 'assistant',
-                    content: trimmedAssistantResponse,
-                    timestamp: new Date(),
-                  },
-                });
-              }
-
-              // Only show error if:
-              // 1. Process failed (!success)
-              // 2. No provider event payload (adapter didn't provide specific error)
-              // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
-              const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
-              if (
-                !success &&
-                !providerEventPayload &&
-                !isUserInitiatedStop &&
-                !providerErrorWithSpecificMessageObserved
-              ) {
-                const fallbackDetail = providerErrorDetailHint;
-                const fallbackMessage = buildProviderFallbackMessage(
-                  effectiveProviderForAgent,
-                  fallbackDetail
-                );
-                providerEventPayload = {
-                  type: 'provider_error',
-                  message: fallbackMessage,
-                  details: {
-                    exitCode: code,
-                    signal,
-                    isUnexpectedCrash: true,
-                    ...(fallbackDetail ? { detail: fallbackDetail } : {}),
-                  },
-                };
-              }
-
-              if (providerEventPayload) {
-                const providerEvent = {
-                  type: providerEventPayload.type,
-                  provider: effectiveProviderForAgent,
-                  model: effectiveModelForAgent ?? undefined,
-                  message: providerEventPayload.message,
-                  details: providerEventPayload.details,
-                  prewarm: isPrewarmInvocation,
-                  sessionId: actualSessionId,
-                  agentId,
-                };
-                safeWrite(providerEvent);
-
-                const shouldSuppressAssistantFallback = Boolean(
-                  providerEventPayload.details &&
-                  typeof providerEventPayload.details === 'object' &&
-                  (providerEventPayload.details as Record<string, unknown>)
-                    .suppressAssistantMessage === true
-                );
-
+                // Only show error if:
+                // 1. Process failed (!success)
+                // 2. No provider event payload (adapter didn't provide specific error)
+                // 3. NOT a user-initiated termination (exit code 143 = SIGTERM from stop button)
+                const isUserInitiatedStop = code === 143; // SIGTERM (128 + 15)
                 if (
-                  !trimmedAssistantResponse &&
-                  !shouldSuppressAssistantFallback &&
-                  providerEventPayload.message.trim().length > 0
+                  !success &&
+                  !providerEventPayload &&
+                  !isUserInitiatedStop &&
+                  !providerErrorWithSpecificMessageObserved
                 ) {
-                  const fallbackMessage = sanitizeRecoveryScaffoldContent(
-                    providerEventPayload.message.trim()
+                  const fallbackDetail = providerErrorDetailHint;
+                  const fallbackMessage = buildProviderFallbackMessage(
+                    effectiveProviderForAgent,
+                    fallbackDetail
                   );
-                  if (fallbackMessage) {
-                    adapterContext.logAssistantMessage(fallbackMessage, {
-                      metadata: {
-                        providerEventType: providerEventPayload.type,
-                        messageType: 'message',
-                      },
-                    });
-                    appendAssistantOutput(
-                      fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
+                  providerEventPayload = {
+                    type: 'provider_error',
+                    message: fallbackMessage,
+                    details: {
+                      exitCode: code,
+                      signal,
+                      isUnexpectedCrash: true,
+                      ...(fallbackDetail ? { detail: fallbackDetail } : {}),
+                    },
+                  };
+                }
+
+                if (providerEventPayload) {
+                  const providerEvent = {
+                    type: providerEventPayload.type,
+                    provider: effectiveProviderForAgent,
+                    model: effectiveModelForAgent ?? undefined,
+                    message: providerEventPayload.message,
+                    details: providerEventPayload.details,
+                    prewarm: isPrewarmInvocation,
+                    sessionId: actualSessionId,
+                    agentId,
+                  };
+                  safeWrite(providerEvent);
+
+                  const shouldSuppressAssistantFallback = Boolean(
+                    providerEventPayload.details &&
+                    typeof providerEventPayload.details === 'object' &&
+                    (providerEventPayload.details as Record<string, unknown>)
+                      .suppressAssistantMessage === true
+                  );
+
+                  if (
+                    !trimmedAssistantResponse &&
+                    !shouldSuppressAssistantFallback &&
+                    providerEventPayload.message.trim().length > 0
+                  ) {
+                    const fallbackMessage = sanitizeRecoveryScaffoldContent(
+                      providerEventPayload.message.trim()
                     );
-                    safeWrite({
-                      type: 'message_added',
-                      message: {
-                        role: 'assistant',
-                        content: fallbackMessage,
-                        timestamp: new Date(),
-                      },
-                    });
+                    if (fallbackMessage) {
+                      adapterContext.logAssistantMessage(fallbackMessage, {
+                        metadata: {
+                          providerEventType: providerEventPayload.type,
+                          messageType: 'message',
+                        },
+                      });
+                      appendAssistantOutput(
+                        fallbackMessage.endsWith('\n') ? fallbackMessage : `${fallbackMessage}\n`
+                      );
+                      safeWrite({
+                        type: 'message_added',
+                        message: {
+                          role: 'assistant',
+                          content: fallbackMessage,
+                          timestamp: new Date(),
+                        },
+                      });
+                    }
                   }
                 }
-              }
 
-              // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
-              // is responsible for properly ending sessions with session_finalized event.
-              // If the provider exits without calling finalize, the ChatOrchestratorService
-              // will restart it to steer it toward proper finalization (up to 3 attempts).
-              // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
+                // NOTE: We no longer emit session_stop here. The p1_system respond_to_user tool
+                // is responsible for properly ending sessions with session_finalized event.
+                // If the provider exits without calling finalize, the ChatOrchestratorService
+                // will restart it to steer it toward proper finalization (up to 3 attempts).
+                // The ChatOrchestratorService onExit handler will emit session_stop when appropriate.
 
-              void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
-                cleanupResources();
+                void finalizeQueuedMessage(success ? 'completed' : 'failed').finally(() => {
+                  cleanupResources();
+                  if (!res.writableEnded) {
+                    res.end();
+                  }
+                  resolve();
+                });
+              });
+
+              // Handle process error
+              invocationHandle.onError((error: Error) => {
+                console.error('âŒ [ProviderInvocationRouter] Process error:', error);
+                safeWrite({
+                  type: 'error',
+                  error: error.message,
+                });
+              });
+            })
+            .catch(err => {
+              console.error(
+                'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
+                err
+              );
+              safeWrite({
+                type: 'error',
+                error: err instanceof Error ? err.message : 'Failed to create invocation spec',
+              });
+
+              void finalizeQueuedMessage('failed').finally(() => {
                 if (!res.writableEnded) {
                   res.end();
                 }
                 resolve();
               });
             });
+        };
 
-            // Handle process error
-            invocationHandle.onError((error: Error) => {
-              console.error('âŒ [ProviderInvocationRouter] Process error:', error);
-              safeWrite({
-                type: 'error',
-                error: error.message,
-              });
-            });
-          })
-          .catch(err => {
-            console.error(
-              'âŒ [ProviderInvocationRouter] Failed to create provider invocation spec:',
-              err
-            );
-            safeWrite({
-              type: 'error',
-              error: err instanceof Error ? err.message : 'Failed to create invocation spec',
-            });
-
-            void finalizeQueuedMessage('failed').finally(() => {
-              if (!res.writableEnded) {
-                res.end();
-              }
-              resolve();
-            });
-          });
+        startInvocationAttempt(0);
       });
     } catch (error) {
       console.error('âŒ [ProviderInvocationRouter] Handler error:', error);

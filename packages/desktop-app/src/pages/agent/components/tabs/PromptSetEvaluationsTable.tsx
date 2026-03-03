@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type {
@@ -55,16 +57,13 @@ interface RunWithPromptSet extends EvaluationRun {
   promptSetVersion?: PromptSetVersion;
 }
 
-const STATUS_CONFIG: Record<
-  EvaluationRunStatus,
-  { icon: typeof CheckCircle2; color: string; label: string }
-> = {
-  pending: { icon: Clock, color: 'text-slate-400', label: 'Pending' },
-  running: { icon: Loader2, color: 'text-sky-400', label: 'Running' },
-  paused: { icon: Pause, color: 'text-amber-400', label: 'Paused' },
-  completed: { icon: CheckCircle2, color: 'text-emerald-400', label: 'Completed' },
-  failed: { icon: XCircle, color: 'text-red-400', label: 'Failed' },
-  cancelled: { icon: XCircle, color: 'text-slate-500', label: 'Cancelled' },
+const STATUS_CONFIG: Record<EvaluationRunStatus, { icon: typeof CheckCircle2; color: string }> = {
+  pending: { icon: Clock, color: 'text-slate-400' },
+  running: { icon: Loader2, color: 'text-sky-400' },
+  paused: { icon: Pause, color: 'text-amber-400' },
+  completed: { icon: CheckCircle2, color: 'text-emerald-400' },
+  failed: { icon: XCircle, color: 'text-red-400' },
+  cancelled: { icon: XCircle, color: 'text-slate-500' },
 };
 
 export function PromptSetEvaluationsTable({
@@ -72,6 +71,7 @@ export function PromptSetEvaluationsTable({
   agentVersion: _agentVersion, // Reserved for future filtering by agent version
   onViewSession,
 }: PromptSetEvaluationsTableProps) {
+  const { t, i18n } = useTypedTranslation();
   const [promptSets, setPromptSets] = useState<PromptSetVersion[]>([]);
   const [evaluationRuns, setEvaluationRuns] = useState<RunWithPromptSet[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,7 +133,9 @@ export function PromptSetEvaluationsTable({
     }
 
     // Get unique prompt set names and assign colors
-    const names = [...new Set(runsForChart.map(r => r.promptSetName || 'Unknown'))];
+    const names = [
+      ...new Set(runsForChart.map(r => r.promptSetName || t('common.status.unknown'))),
+    ];
     const colorMap: Record<string, string> = {};
     names.forEach((name, idx) => {
       colorMap[name] = PROMPT_SET_COLORS[idx % PROMPT_SET_COLORS.length];
@@ -143,7 +145,7 @@ export function PromptSetEvaluationsTable({
     const versionMap = new Map<string, Record<string, number>>();
     runsForChart.forEach(run => {
       const version = `v${run.agentVersion || '1'}`;
-      const setName = run.promptSetName || 'Unknown';
+      const setName = run.promptSetName || t('common.status.unknown');
       const existing = versionMap.get(version) || {};
       // If multiple runs for same version/set, take the latest (highest score or just overwrite)
       existing[setName] = run.aggregateScore!;
@@ -164,7 +166,7 @@ export function PromptSetEvaluationsTable({
     });
 
     return { chartData: data, promptSetNames: names, promptSetColorMap: colorMap };
-  }, [evaluationRuns, selectedPromptSet, promptSets]);
+  }, [evaluationRuns, selectedPromptSet, promptSets, t]);
 
   // Fetch prompt sets and evaluation runs
   const fetchData = useCallback(async () => {
@@ -196,11 +198,15 @@ export function PromptSetEvaluationsTable({
         setEvaluationRuns(runs);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch data');
+      setError(
+        err instanceof Error
+          ? err.message
+          : t('agents.evaluation.promptSets.errors.failedToFetchData')
+      );
     } finally {
       setLoading(false);
     }
-  }, [agentId, selectedPromptSet]);
+  }, [agentId, selectedPromptSet, t]);
 
   useEffect(() => {
     void fetchData();
@@ -277,12 +283,33 @@ export function PromptSetEvaluationsTable({
         // Refresh data to show new run
         await fetchData();
       } else {
-        setError(result.error || 'Failed to start evaluation');
+        setError(result.error || t('agents.evaluation.promptSets.errors.failedToStart'));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to start evaluation');
+      setError(
+        err instanceof Error ? err.message : t('agents.evaluation.promptSets.errors.failedToStart')
+      );
     } finally {
       setRunningEvaluation(null);
+    }
+  };
+
+  const getStatusLabel = (status: EvaluationRunStatus): string => {
+    switch (status) {
+      case 'pending':
+        return t('common.status.pending');
+      case 'running':
+        return t('common.status.running');
+      case 'paused':
+        return t('common.status.paused');
+      case 'completed':
+        return t('common.status.completed');
+      case 'failed':
+        return t('common.status.failed');
+      case 'cancelled':
+        return t('common.status.cancelled');
+      default:
+        return t('common.status.unknown');
     }
   };
 
@@ -307,7 +334,10 @@ export function PromptSetEvaluationsTable({
 
   if (loading) {
     return (
-      <DetailSectionCard title="Prompt Set Evaluations" description="Loading...">
+      <DetailSectionCard
+        title={t('agents.evaluation.promptSets.title')}
+        description={t('common.status.loading')}
+      >
         <div className="flex items-center justify-center py-12">
           <Loader2 className="h-6 w-6 animate-spin text-slate-400" />
         </div>
@@ -317,8 +347,8 @@ export function PromptSetEvaluationsTable({
 
   return (
     <DetailSectionCard
-      title="Prompt Set Evaluations"
-      description="Run structured evaluations against prompt sets to track agent performance over time."
+      title={t('agents.evaluation.promptSets.title')}
+      description={t('agents.evaluation.promptSets.description')}
     >
       {/* Run Evaluation Controls */}
       <div className="mb-4 flex items-center gap-3 rounded-xl border border-slate-800/60 bg-slate-900/40 p-3">
@@ -331,13 +361,14 @@ export function PromptSetEvaluationsTable({
           className="flex-1 rounded-lg border border-slate-700/60 bg-slate-800/60 px-3 py-2 text-sm text-slate-200 focus:border-sky-500 focus:outline-none"
         >
           {latestPromptSets.length === 0 ? (
-            <option value="">No prompt sets available</option>
+            <option value="">{t('agents.evaluation.promptSets.noPromptSetsAvailable')}</option>
           ) : (
             <>
-              <option value="">All prompt sets</option>
+              <option value="">{t('common.action.all')}</option>
               {latestPromptSets.map(ps => (
                 <option key={ps.id} value={ps.id}>
-                  {ps.name} v{ps.version} ({ps.totalPrompts} prompts)
+                  {ps.name} v{ps.version} (
+                  {t('agents.evaluation.promptSets.promptCount', { count: ps.totalPrompts })})
                 </option>
               ))}
             </>
@@ -351,12 +382,12 @@ export function PromptSetEvaluationsTable({
           {runningEvaluation ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Running...
+              {t('common.status.running')}
             </>
           ) : (
             <>
               <Play className="h-4 w-4" />
-              Run Evaluation
+              {t('agents.evaluation.promptSets.runEvaluation')}
             </>
           )}
         </button>
@@ -372,7 +403,9 @@ export function PromptSetEvaluationsTable({
       {/* Benchmark Score Trend Chart */}
       {chartData.length > 0 && (
         <div className="mb-6 rounded-xl border border-slate-800/60 bg-slate-900/40 p-4">
-          <h3 className="mb-3 text-sm font-semibold text-slate-300">Score by Agent Version</h3>
+          <h3 className="mb-3 text-sm font-semibold text-slate-300">
+            {t('agents.evaluation.promptSets.scoreByAgentVersion')}
+          </h3>
           <div className="h-48">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={chartData} margin={{ top: 10, right: 20, left: 0, bottom: 5 }}>
@@ -439,9 +472,9 @@ export function PromptSetEvaluationsTable({
           <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-slate-800/60">
             <Clock className="h-6 w-6 text-slate-500" />
           </div>
-          <p className="text-sm text-slate-400">No evaluation runs yet</p>
+          <p className="text-sm text-slate-400">{t('agents.evaluation.promptSets.noRunsYet')}</p>
           <p className="mt-1 text-xs text-slate-500">
-            Select a prompt set and click "Run Evaluation" to start
+            {t('agents.evaluation.promptSets.noRunsHint')}
           </p>
         </div>
       ) : (
@@ -450,12 +483,24 @@ export function PromptSetEvaluationsTable({
             <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
               <tr>
                 <th className="w-8 px-2 py-3"></th>
-                <th className="px-4 py-3 text-left font-semibold">Prompt Set</th>
-                <th className="px-4 py-3 text-left font-semibold">Agent Version</th>
-                <th className="px-4 py-3 text-left font-semibold">Status</th>
-                <th className="px-4 py-3 text-left font-semibold">Score</th>
-                <th className="px-4 py-3 text-left font-semibold">Date</th>
-                <th className="px-4 py-3 text-left font-semibold">Report</th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.promptSet')}
+                </th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.agentVersion')}
+                </th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.status')}
+                </th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.score')}
+                </th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.date')}
+                </th>
+                <th className="px-4 py-3 text-left font-semibold">
+                  {t('agents.evaluation.promptSets.columns.report')}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -479,8 +524,14 @@ export function PromptSetEvaluationsTable({
                         )}
                       </td>
                       <td className="px-4 py-3">
-                        <div className="font-medium text-slate-200">{run.promptSetName}</div>
-                        <div className="text-xs text-slate-500">{run.totalPrompts} prompts</div>
+                        <div className="font-medium text-slate-200">
+                          {run.promptSetName || t('common.status.unknown')}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {t('agents.evaluation.promptSets.promptCount', {
+                            count: run.totalPrompts,
+                          })}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-slate-400">v{run.agentVersion || '1.0'}</td>
                       <td className="px-4 py-3">
@@ -490,9 +541,7 @@ export function PromptSetEvaluationsTable({
                           <StatusIcon
                             className={`h-4 w-4 ${run.status === 'running' ? 'animate-spin' : ''}`}
                           />
-                          <span className="text-xs font-medium">
-                            {STATUS_CONFIG[run.status].label}
-                          </span>
+                          <span className="text-xs font-medium">{getStatusLabel(run.status)}</span>
                         </div>
                       </td>
                       <td className="px-4 py-3">
@@ -527,7 +576,9 @@ export function PromptSetEvaluationsTable({
                         </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-slate-400">
-                        {run.createdAt ? new Date(run.createdAt).toLocaleDateString() : '—'}
+                        {run.createdAt
+                          ? new Date(run.createdAt).toLocaleDateString(i18n.language)
+                          : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <button
@@ -539,7 +590,7 @@ export function PromptSetEvaluationsTable({
                           className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 hover:text-slate-100"
                         >
                           <FileText className="h-3.5 w-3.5" />
-                          View
+                          {t('common.action.view')}
                         </button>
                       </td>
                     </tr>
@@ -550,13 +601,13 @@ export function PromptSetEvaluationsTable({
                         <td colSpan={7} className="bg-slate-900/30 px-4 py-4">
                           <div className="space-y-3">
                             <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                              Per-Prompt Results
+                              {t('agents.evaluation.promptSets.perPromptResults')}
                             </div>
                             {loadingRunId === run.id ? (
                               <div className="flex items-center justify-center py-8">
                                 <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
                                 <span className="ml-2 text-sm text-slate-400">
-                                  Loading results...
+                                  {t('agents.evaluation.promptSets.loadingResults')}
                                 </span>
                               </div>
                             ) : (
@@ -576,7 +627,9 @@ export function PromptSetEvaluationsTable({
                                         </p>
                                         {result.errorMessage && (
                                           <p className="mt-1 text-xs text-red-400">
-                                            Error: {result.errorMessage}
+                                            {t('agents.evaluation.promptSets.errorPrefix', {
+                                              error: result.errorMessage,
+                                            })}
                                           </p>
                                         )}
                                       </div>
@@ -611,7 +664,7 @@ export function PromptSetEvaluationsTable({
                                             }}
                                             className="text-xs text-sky-400 hover:text-sky-300"
                                           >
-                                            View
+                                            {t('common.action.view')}
                                           </button>
                                         )}
                                       </div>
@@ -627,7 +680,9 @@ export function PromptSetEvaluationsTable({
                               expandedRunDetails[run.id]?.results && (
                                 <div className="mt-4 rounded-lg border border-red-500/20 bg-red-500/5 p-3">
                                   <div className="text-xs font-semibold text-red-400">
-                                    Common Errors ({run.erroredCount})
+                                    {t('agents.evaluation.promptSets.commonErrors', {
+                                      count: run.erroredCount,
+                                    })}
                                   </div>
                                   <div className="mt-2 space-y-1">
                                     {expandedRunDetails[run.id].results
@@ -635,7 +690,9 @@ export function PromptSetEvaluationsTable({
                                       .slice(0, 3)
                                       .map((r: PromptEvaluationResult) => (
                                         <p key={r.promptId} className="text-xs text-red-300/70">
-                                          • {r.errorMessage || 'Unknown error'}
+                                          •{' '}
+                                          {r.errorMessage ||
+                                            t('agents.evaluation.promptSets.unknownError')}
                                         </p>
                                       ))}
                                   </div>
@@ -655,8 +712,11 @@ export function PromptSetEvaluationsTable({
           {totalPages > 1 && (
             <div className="flex items-center justify-between border-t border-slate-800/60 bg-slate-900/40 px-4 py-3">
               <div className="text-xs text-slate-500">
-                Showing {(currentPage - 1) * PAGE_SIZE + 1}–
-                {Math.min(currentPage * PAGE_SIZE, filteredRuns.length)} of {filteredRuns.length}
+                {t('agents.evaluation.promptSets.showingRange', {
+                  start: (currentPage - 1) * PAGE_SIZE + 1,
+                  end: Math.min(currentPage * PAGE_SIZE, filteredRuns.length),
+                  total: filteredRuns.length,
+                })}
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -665,17 +725,20 @@ export function PromptSetEvaluationsTable({
                   className="inline-flex items-center gap-1 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
-                  Prev
+                  {t('common.action.previous')}
                 </button>
                 <span className="text-xs text-slate-400">
-                  Page {currentPage} of {totalPages}
+                  {t('agents.evaluation.promptSets.pageOf', {
+                    page: currentPage,
+                    total: totalPages,
+                  })}
                 </span>
                 <button
                   onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
                   disabled={currentPage === totalPages}
                   className="inline-flex items-center gap-1 rounded-lg bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-slate-700/60 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Next
+                  {t('common.action.next')}
                   <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>

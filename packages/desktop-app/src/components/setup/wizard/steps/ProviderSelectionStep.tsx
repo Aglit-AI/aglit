@@ -1,3 +1,4 @@
+import { type TranslationKey, useTypedTranslation } from '@/i18n';
 import { getAssetPath } from '@/utils/assets';
 
 import type { Provider } from '@aglit-ai/types';
@@ -8,12 +9,12 @@ import {
   type ProviderSelectorOption,
 } from '../../../chat/shared/ProviderSelectorChips';
 
-const PROVIDER_DESCRIPTIONS: Partial<Record<Provider, string>> = {
-  gemini: 'Free to start. Upgrading can unlock higher quotas.',
-  claude: 'Requires a paid subscription.',
-  codex: 'Requires a paid subscription.',
-  qwen: 'Free to use.',
-  ollama: 'Runs locally on your machine.',
+const PROVIDER_DESCRIPTION_KEYS: Partial<Record<Provider, TranslationKey>> = {
+  gemini: 'setupWizard.steps.providerSelection.providerDescriptions.gemini',
+  claude: 'setupWizard.steps.providerSelection.providerDescriptions.claude',
+  codex: 'setupWizard.steps.providerSelection.providerDescriptions.codex',
+  qwen: 'setupWizard.steps.providerSelection.providerDescriptions.qwen',
+  ollama: 'setupWizard.steps.providerSelection.providerDescriptions.ollama',
 };
 
 type ProviderSelectionStepProps = {
@@ -27,21 +28,23 @@ export function ProviderSelectionStep({
   providerOptions,
   onSelectProvider,
 }: ProviderSelectionStepProps) {
-  const selectedDescription =
-    PROVIDER_DESCRIPTIONS[selectedProvider] ?? 'Configure this provider in settings.';
+  const { t } = useTypedTranslation();
+  const selectedDescriptionKey = PROVIDER_DESCRIPTION_KEYS[selectedProvider];
+  const selectedDescription = selectedDescriptionKey
+    ? t(selectedDescriptionKey)
+    : t('setupWizard.steps.providerSelection.providerDescriptions.default');
 
   return (
     <div className="flex flex-col gap-4 text-sm text-slate-200">
       <div>
-        <p className="text-lg font-semibold text-slate-100">Select your LLM provider</p>
-        <p className="mt-1 text-slate-300">
-          Choose the provider you want to use for chat. You can change this any time in Settings and
-          per session.
+        <p className="text-lg font-semibold text-slate-100">
+          {t('setupWizard.steps.providerSelection.title')}
         </p>
+        <p className="mt-1 text-slate-300">{t('setupWizard.steps.providerSelection.subtitle')}</p>
       </div>
 
       <ProviderSelectorChips
-        label="Provider"
+        label={t('setupWizard.steps.providerSelection.providerLabel')}
         options={providerOptions.map(option => ({
           ...option,
           iconSrc: getAssetPath(getProviderLogoFile(option.value)),
@@ -55,8 +58,7 @@ export function ProviderSelectionStep({
       </div>
 
       <div className="rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
-        Gemini, Claude, Codex, and Qwen also support API keys. Configure API keys in the Settings
-        dialog after initial setup.
+        {t('setupWizard.steps.providerSelection.apiKeySupportNote')}
       </div>
     </div>
   );

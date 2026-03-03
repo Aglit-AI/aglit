@@ -6,6 +6,7 @@ export interface AglitAglitExample {
   agentIds: string[];
   taskIds: string[];
   customToolIds: string[];
+  widgetIds: string[];
   browserProfileIds: string[];
   containerProfileIds: string[];
   desktopAppProfileIds: string[];
@@ -20,6 +21,7 @@ export function createAglitAglitExample(): AglitAglitExample {
     agentIds: resources.agents.map(agent => agent.id),
     taskIds: resources.tasks.map(task => task.id),
     customToolIds: resources.customTools.map(tool => tool.id),
+    widgetIds: Array.isArray(resources.widgets) ? resources.widgets.map(widget => widget.id) : [],
     browserProfileIds: resources.browserProfiles.map(profile => profile.id),
     containerProfileIds: resources.containerProfiles.map(profile => profile.id),
     desktopAppProfileIds: resources.desktopAppProfiles.map(profile => profile.id),

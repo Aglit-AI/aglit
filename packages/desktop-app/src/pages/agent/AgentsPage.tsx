@@ -18,7 +18,6 @@ import {
 } from '@aglit-ai/types';
 import { useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen,
   Bot,
   Brain,
   Copy,
@@ -795,6 +794,15 @@ const SkillsTabContent = ({
     onToggleSkill={onToggleSkill}
     onSave={onSaveSkills}
   />
+);
+
+interface ToolsAndSkillsTabContentProps extends ToolsTabContentProps, SkillsTabContentProps {}
+
+const ToolsAndSkillsTabContent = (props: ToolsAndSkillsTabContentProps) => (
+  <div className="space-y-6">
+    <ToolsTabContent {...props} />
+    <SkillsTabContent {...props} />
+  </div>
 );
 
 interface EvaluationTabContentProps {
@@ -3967,10 +3975,10 @@ export function AgentsPage() {
         },
       },
       {
-        id: 'tools',
-        label: 'Tools',
+        id: 'tools-and-skills',
+        label: 'Tools and Skills',
         icon: <Wrench size={16} />,
-        component: ToolsTabContent,
+        component: ToolsAndSkillsTabContent,
         additionalProps: {
           allTools: toolsForSelection,
           readOnly: isManagedAgent,
@@ -3991,6 +3999,14 @@ export function AgentsPage() {
           onRequireReasonChange: handleRequireReasonSettingChange,
           toolTimeoutSeconds,
           onToolTimeoutChange: handleToolTimeoutChange,
+          skills: skillsCatalog,
+          linkedSkillIds: linkedSkillIdsDraft,
+          savedSkillIds: linkedSkillIdsSaved,
+          skillsLoading: agentSkillsLoading,
+          skillsSaving: agentSkillsSaving,
+          skillsError: agentSkillsError,
+          onToggleSkill: handleToggleLinkedSkill,
+          onSaveSkills: handleSaveAgentSkills,
         },
       },
       {
@@ -4013,23 +4029,6 @@ export function AgentsPage() {
           onDeleteAgentMemories: handleDeleteMemories,
           agentMemoriesDeleting: memoryDialogDeleting,
           agentMemoriesError: memoryDialogError,
-        },
-      },
-      {
-        id: 'skills',
-        label: 'Skills',
-        icon: <BookOpen size={16} />,
-        component: SkillsTabContent,
-        additionalProps: {
-          readOnly: isManagedAgent,
-          skills: skillsCatalog,
-          linkedSkillIds: linkedSkillIdsDraft,
-          savedSkillIds: linkedSkillIdsSaved,
-          skillsLoading: agentSkillsLoading,
-          skillsSaving: agentSkillsSaving,
-          skillsError: agentSkillsError,
-          onToggleSkill: handleToggleLinkedSkill,
-          onSaveSkills: handleSaveAgentSkills,
         },
       },
       {
@@ -4157,7 +4156,7 @@ export function AgentsPage() {
   }, [detailActiveTab, current?.id, loadAgentMemories]);
 
   useEffect(() => {
-    if (detailActiveTab === 'skills' && current?.id) {
+    if (detailActiveTab === 'tools-and-skills' && current?.id) {
       void loadAgentSkills();
     }
   }, [detailActiveTab, current?.id, loadAgentSkills]);

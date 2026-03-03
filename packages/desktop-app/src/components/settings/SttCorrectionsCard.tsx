@@ -9,6 +9,7 @@ import { memo, useCallback, useEffect, useState } from 'react';
 import { MessageSquareText, Plus, Trash2 } from 'lucide-react';
 
 import { getApiUrl } from '../../config/api';
+import { useTypedTranslation } from '../../i18n';
 import { Dialog } from '../Dialog';
 
 interface SttCorrection {
@@ -23,6 +24,7 @@ interface SttCorrectionsCardProps {
 export const SttCorrectionsCard = memo(function SttCorrectionsCard({
   agentId = 'root-agent',
 }: SttCorrectionsCardProps) {
+  const { t } = useTypedTranslation();
   const [corrections, setCorrections] = useState<Record<string, string>>({});
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -44,7 +46,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
           setCorrections(data.corrections);
         }
       } catch (error) {
-        console.error('Failed to load STT corrections:', error);
+        console.error(t('settings.sttCorrections.errors.loadFailed'), error);
       } finally {
         setIsLoading(false);
       }
@@ -123,7 +125,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
       setCorrections(correctionsObj);
       handleCloseDialog();
     } catch (error) {
-      console.error('Failed to save STT corrections:', error);
+      console.error(t('settings.sttCorrections.errors.saveFailed'), error);
     } finally {
       setIsSaving(false);
     }
@@ -139,17 +141,19 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
             <MessageSquareText size={16} className="text-violet-400" />
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-slate-100">Speech Corrections</p>
-            <p className="text-[11px] text-slate-400">Fix commonly misheard words</p>
+            <p className="text-sm font-medium text-slate-100">
+              {t('settings.sttCorrections.title')}
+            </p>
+            <p className="text-[11px] text-slate-400">{t('settings.sttCorrections.subtitle')}</p>
           </div>
         </div>
         <div className="flex items-center justify-between mb-3">
           <span className="text-xs text-slate-400">
             {isLoading
-              ? 'Loading...'
+              ? t('common.status.loading')
               : correctionCount === 0
-                ? 'No corrections configured'
-                : `${correctionCount} correction${correctionCount === 1 ? '' : 's'}`}
+                ? t('settings.sttCorrections.noCorrectionsConfigured')
+                : t('settings.sttCorrections.correctionCount', { count: correctionCount })}
           </span>
         </div>
         <button
@@ -158,7 +162,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
           disabled={isLoading}
           className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
         >
-          {correctionCount > 0 ? 'Edit' : 'Configure'}
+          {correctionCount > 0 ? t('common.action.edit') : t('common.action.configure')}
         </button>
       </div>
 
@@ -166,14 +170,11 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
       <Dialog
         isOpen={isDialogOpen}
         onClose={handleCloseDialog}
-        title="Speech Corrections"
+        title={t('settings.sttCorrections.title')}
         maxWidth="md"
       >
         <div className="p-4 space-y-4">
-          <p className="text-xs text-slate-400">
-            Add corrections for words that are commonly misheard by speech recognition. For example,
-            "you kiss" might be misheard for "Lucas".
-          </p>
+          <p className="text-xs text-slate-400">{t('settings.sttCorrections.dialogDescription')}</p>
 
           {/* Existing corrections */}
           <div className="space-y-2 max-h-64 overflow-y-auto">
@@ -183,7 +184,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
                   type="text"
                   value={correction.misheard}
                   onChange={e => handleUpdateCorrection(index, 'misheard', e.target.value)}
-                  placeholder="Misheard"
+                  placeholder={t('settings.sttCorrections.fields.misheard')}
                   className="flex-1 px-2 py-1.5 text-xs bg-slate-800 border border-slate-600/50 rounded-md text-slate-200 placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
                 />
                 <span className="text-slate-500 text-xs">&rarr;</span>
@@ -191,14 +192,14 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
                   type="text"
                   value={correction.corrected}
                   onChange={e => handleUpdateCorrection(index, 'corrected', e.target.value)}
-                  placeholder="Corrected"
+                  placeholder={t('settings.sttCorrections.fields.corrected')}
                   className="flex-1 px-2 py-1.5 text-xs bg-slate-800 border border-slate-600/50 rounded-md text-slate-200 placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => handleRemoveCorrection(index)}
                   className="p-1.5 text-slate-400 hover:text-red-400 transition-colors"
-                  title="Remove correction"
+                  title={t('settings.sttCorrections.actions.removeCorrection')}
                 >
                   <Trash2 size={14} />
                 </button>
@@ -208,13 +209,15 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
 
           {/* Add new correction */}
           <div className="pt-3 border-t border-slate-700/50">
-            <p className="text-xs text-slate-300 mb-2">Add new correction</p>
+            <p className="text-xs text-slate-300 mb-2">
+              {t('settings.sttCorrections.actions.addNewCorrection')}
+            </p>
             <div className="flex items-center gap-2">
               <input
                 type="text"
                 value={newMisheard}
                 onChange={e => setNewMisheard(e.target.value)}
-                placeholder="Misheard word"
+                placeholder={t('settings.sttCorrections.fields.misheardWord')}
                 className="flex-1 px-2 py-1.5 text-xs bg-slate-800 border border-slate-600/50 rounded-md text-slate-200 placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
                 onKeyDown={e => {
                   if (e.key === 'Enter') {
@@ -228,7 +231,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
                 type="text"
                 value={newCorrected}
                 onChange={e => setNewCorrected(e.target.value)}
-                placeholder="Correct word"
+                placeholder={t('settings.sttCorrections.fields.correctWord')}
                 className="flex-1 px-2 py-1.5 text-xs bg-slate-800 border border-slate-600/50 rounded-md text-slate-200 placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
                 onKeyDown={e => {
                   if (e.key === 'Enter') {
@@ -242,7 +245,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
                 onClick={handleAddCorrection}
                 disabled={!newMisheard.trim() || !newCorrected.trim()}
                 className="p-1.5 text-violet-400 hover:text-violet-300 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Add correction"
+                title={t('settings.sttCorrections.actions.addCorrection')}
               >
                 <Plus size={14} />
               </button>
@@ -256,7 +259,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
               onClick={handleCloseDialog}
               className="px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-slate-100 transition-colors"
             >
-              Cancel
+              {t('common.action.cancel')}
             </button>
             <button
               type="button"
@@ -264,7 +267,7 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
               disabled={isSaving}
               className="px-3 py-1.5 text-xs font-medium text-white bg-violet-600 hover:bg-violet-500 rounded-md transition-colors disabled:opacity-50"
             >
-              {isSaving ? 'Saving...' : 'Save'}
+              {isSaving ? t('common.status.saving') : t('common.action.save')}
             </button>
           </div>
         </div>

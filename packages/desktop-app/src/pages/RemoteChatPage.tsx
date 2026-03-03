@@ -33,6 +33,7 @@ import {
 import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import { useActiveSessionsConnectionState } from '../hooks/useConnectionState';
 import { executeTool } from '../hooks/useToolsAPI';
+import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
@@ -54,6 +55,7 @@ import {
 import { decodeScenarioContextParam, runAgentScenario } from '../utils/scenarios';
 import { buildSessionAssetUrl } from '../utils/sessionAssetUtils';
 import { deleteApiKey, hasCryptoKey, storeApiKey } from '../utils/symmetricCrypto';
+import { HomePage } from './HomePage';
 
 // Use LiveStream directly - unified type with required identity fields
 type PersistedStreamSnapshot = LiveStream;
@@ -81,6 +83,23 @@ interface RemoteChatConfigPayload {
   defaultVoiceMode?: boolean;
   scenarios?: AgentScenario[];
 }
+
+interface RemoteAglitAccessPayload {
+  referenceId: string;
+  slug: string;
+  displayName?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  apiKeyId?: string;
+  apiKeyName?: string;
+}
+
+type RemoteSurfaceMode = 'chat' | 'home';
 
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
@@ -561,6 +580,8 @@ const classifyRemoteChatClickAction = (descriptor: string): string => {
  */
 export function RemoteChatPage() {
   const { t } = useTypedTranslation();
+  const setActiveAglitAccess = useAglitAccessStore(state => state.setActiveAccess);
+  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
 
   const resolveChatMode = (): 'user' | 'public' => {
     if (typeof window === 'undefined') {
@@ -646,6 +667,7 @@ export function RemoteChatPage() {
   const hasParsedInitialUrlParamsRef = useRef(false);
   const [sessionIdParam, setSessionIdParam] = useState<string | null>(null);
   const [sessionContextParam, setSessionContextParam] = useState<string | null>(null);
+  const [surfaceMode, setSurfaceMode] = useState<RemoteSurfaceMode>('chat');
   const [chatModeParam, setChatModeParam] = useState<ChatUIMode>('text');
   const [sessionExampleFilterParam, setSessionExampleFilterParam] = useState<
     string | string[] | null
@@ -687,6 +709,37 @@ export function RemoteChatPage() {
   const lastTrackedSessionIdRef = useRef<string | null>(null);
   const scenarioSessionInitInFlightRef = useRef(false);
   const launchedScenarioKeysRef = useRef<Set<string>>(new Set());
+  const applyAglitAccess = useCallback(
+    (value: unknown) => {
+      if (!value || typeof value !== 'object') {
+        clearActiveAglitAccess();
+        return;
+      }
+      const parsed = value as Partial<RemoteAglitAccessPayload>;
+      const referenceId =
+        typeof parsed.referenceId === 'string' ? parsed.referenceId.trim() : undefined;
+      const slug = typeof parsed.slug === 'string' ? parsed.slug.trim() : undefined;
+      if (!referenceId || !slug) {
+        clearActiveAglitAccess();
+        return;
+      }
+      setActiveAglitAccess({
+        referenceId,
+        slug,
+        displayName: parsed.displayName,
+        companyId: parsed.companyId,
+        organizationId: parsed.organizationId,
+        teamId: parsed.teamId,
+        companyName: parsed.companyName,
+        organizationName: parsed.organizationName,
+        teamName: parsed.teamName,
+        companyLogoUrl: parsed.companyLogoUrl,
+        apiKeyId: parsed.apiKeyId,
+        apiKeyName: parsed.apiKeyName,
+      });
+    },
+    [setActiveAglitAccess, clearActiveAglitAccess]
+  );
 
   const launchPendingScenario = useCallback(
     async (sessionId: string | null) => {
@@ -1413,6 +1466,16 @@ export function RemoteChatPage() {
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
 
+  useEffect(() => {
+    if (!isPublicChat || typeof window === 'undefined') {
+      return;
+    }
+    const injected = (window as any).__AGLIT_ACCESS__;
+    if (injected !== undefined && injected !== null) {
+      applyAglitAccess(injected);
+    }
+  }, [isPublicChat, applyAglitAccess]);
+
   // Keep requiresTwoFactorRef in sync with state so the callback can read
   // the latest value without needing requiresTwoFactor in the dependency array
   useEffect(() => {
@@ -1722,6 +1785,15 @@ export function RemoteChatPage() {
         }
         const trimmedBody = typeof responseBodyText === 'string' ? responseBodyText.trim() : '';
         const receivedHtmlDocument = isHtmlDocumentPayload(trimmedBody);
+
+        if (
+          isPublicChat &&
+          payload &&
+          typeof payload === 'object' &&
+          Object.prototype.hasOwnProperty.call(payload, 'aglitAccess')
+        ) {
+          applyAglitAccess((payload as { aglitAccess?: unknown }).aglitAccess);
+        }
 
         if (isPublicChat && payload?.sessionId && typeof payload.sessionId === 'string') {
           setPublicChatAuthSessionId(payload.sessionId);
@@ -2227,6 +2299,7 @@ export function RemoteChatPage() {
           clearRemoteSessionToken();
           setRemoteSessionId(null);
           clearPublicChatAuthSessionId();
+          clearActiveAglitAccess();
           setShowLoginDialog(true);
           setIsAuthenticated(false);
           return;
@@ -2339,7 +2412,7 @@ export function RemoteChatPage() {
         }
       }
     },
-    [remoteChatAuthPath, isPublicChat]
+    [remoteChatAuthPath, isPublicChat, applyAglitAccess, clearActiveAglitAccess]
   );
 
   useEffect(() => {
@@ -3280,6 +3353,12 @@ export function RemoteChatPage() {
       scenarioParam && scenarioParam.trim().length > 0 ? scenarioParam.trim() : null;
     pendingScenarioIdRef.current = normalizedScenario;
     const modeParam = params.get('mode');
+    const surfaceParam = params.get('surface');
+    const normalizedSurface =
+      typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home'
+        ? 'home'
+        : 'chat';
+    setSurfaceMode(normalizedSurface);
     // Track if an explicit mode param was provided - if so, respect it over config default
     // Use shared normalizeChatModeParam to handle 'speak' -> 'voice' and 'chat' -> 'text'
     const normalizedMode = normalizeChatModeParam(modeParam);
@@ -3291,6 +3370,7 @@ export function RemoteChatPage() {
     console.log('[RemoteChatPage] Parsing URL params:', {
       url: window.location.href,
       mode: modeParam,
+      surface: normalizedSurface,
       exampleFilters,
       allParams: Object.fromEntries(params.entries()),
     });
@@ -3790,6 +3870,7 @@ export function RemoteChatPage() {
 
   // Render session dialog full screen; embedded views keep transparent background
   const hasMainContent = isAuthenticated && agent && agentId;
+  const isHomeSurface = surfaceMode === 'home';
   const showBackground = true;
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
@@ -3802,6 +3883,7 @@ export function RemoteChatPage() {
     !isInitialSessionSnapshotReady
   );
   const showSessionLoading = Boolean(
+    !isHomeSurface &&
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
@@ -3828,38 +3910,42 @@ export function RemoteChatPage() {
         </div>
       ) : hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
-          <ChatDialog
-            isOpen={true}
-            onClose={() => {
-              // Remote chat is a dedicated page; closing is a no-op.
-            }}
-            agentId={agentId}
-            mode={chatModeParam}
-            initialMessage=""
-            autoLaunch={false}
-            onAutoLaunchComplete={() => {}}
-            initialSession={initialSessionSnapshot}
-            forkSessionId={forkSessionId}
-            allowSessionActions={true}
-            streamPreferencesOverride={streamPreferencesOverride ?? undefined}
-            hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
-            agentConfigOverride={agent}
-            useOverlayChrome={false}
-            useCardChrome={false}
-            containerClassName="flex flex-1 min-h-0 max-h-full bg-slate-950"
-            layout="public"
-            allowAgentNavigation={false}
-            headerVariant="publicChat"
-            onBack={isMobileEmbed ? handleMobileBack : undefined}
-            sessionContext={sessionContextParam}
-            examplePhraseTagFilter={sessionExampleFilterParam}
-            sessionApiConfig={sessionApiConfig}
-            onSessionIdChange={handleSessionIdChange}
-            onChatDeleted={handleChatDeleted}
-            onModeChange={handleModeChange}
-            voiceInputModeOverride="voice"
-            allowAppCapture={true}
-          />
+          {isHomeSurface ? (
+            <HomePage />
+          ) : (
+            <ChatDialog
+              isOpen={true}
+              onClose={() => {
+                // Remote chat is a dedicated page; closing is a no-op.
+              }}
+              agentId={agentId}
+              mode={chatModeParam}
+              initialMessage=""
+              autoLaunch={false}
+              onAutoLaunchComplete={() => {}}
+              initialSession={initialSessionSnapshot}
+              forkSessionId={forkSessionId}
+              allowSessionActions={true}
+              streamPreferencesOverride={streamPreferencesOverride ?? undefined}
+              hideToolEvents={streamPreferencesOverride?.hideToolUse === true}
+              agentConfigOverride={agent}
+              useOverlayChrome={false}
+              useCardChrome={false}
+              containerClassName="flex flex-1 min-h-0 max-h-full bg-slate-950"
+              layout="public"
+              allowAgentNavigation={false}
+              headerVariant="publicChat"
+              onBack={isMobileEmbed ? handleMobileBack : undefined}
+              sessionContext={sessionContextParam}
+              examplePhraseTagFilter={sessionExampleFilterParam}
+              sessionApiConfig={sessionApiConfig}
+              onSessionIdChange={handleSessionIdChange}
+              onChatDeleted={handleChatDeleted}
+              onModeChange={handleModeChange}
+              voiceInputModeOverride="voice"
+              allowAppCapture={true}
+            />
+          )}
         </main>
       ) : showBootstrapLoading ? (
         <div className="flex flex-1 items-center justify-center">

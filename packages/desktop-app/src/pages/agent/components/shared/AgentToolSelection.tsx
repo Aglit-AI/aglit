@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useEffect, useMemo, useState } from 'react';
 
 import { ALWAYS_ENABLED_TOOL_IDS, isAlwaysEnabledTool } from '@aglit-ai/types';
@@ -50,6 +52,7 @@ export function AgentToolSelection({
   requireReason = false,
   onViewTool,
 }: AgentToolSelectionProps) {
+  const { t } = useTypedTranslation();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [showOnlySelected, setShowOnlySelected] = useState(true); // Default to true to show selected tools
@@ -114,7 +117,12 @@ export function AgentToolSelection({
     const badges = [
       ...priorityCategories.map(cat => ({
         id: cat as string,
-        name: (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
+        name:
+          cat === 'all'
+            ? t('common.filter.all')
+            : cat === 'selected'
+              ? t('agents.toolSelection.filters.selected')
+              : (cat as string).charAt(0).toUpperCase() + (cat as string).slice(1),
         count: categoryCounts[cat as string] || 0,
       })),
       ...remainingCategories.map(cat => ({
@@ -125,7 +133,7 @@ export function AgentToolSelection({
     ];
 
     return { categories: sortedCategories, categoryBadges: badges };
-  }, [tools, selectedTools]);
+  }, [t, tools, selectedTools]);
 
   // Filter tools based on search and filters
   const filteredTools = useMemo(() => {
@@ -221,7 +229,7 @@ export function AgentToolSelection({
               />
               <input
                 type="text"
-                placeholder="Search tools..."
+                placeholder={t('agents.toolSelection.searchPlaceholder')}
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
                 className="w-full rounded-xl border border-slate-800/70 bg-slate-950/70 px-10 py-2 text-sm text-slate-100 placeholder-slate-500 shadow-sm transition-all duration-200 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
@@ -245,8 +253,10 @@ export function AgentToolSelection({
           <div className="flex items-center justify-center py-12">
             <div className="text-center">
               <Filter size={20} className="mx-auto text-slate-500 mb-2" />
-              <p className="text-sm text-slate-400">No tools match your filters</p>
-              <p className="text-xs text-slate-500 mt-1">Try adjusting your search or filters</p>
+              <p className="text-sm text-slate-400">{t('agents.toolSelection.emptyState.title')}</p>
+              <p className="text-xs text-slate-500 mt-1">
+                {t('agents.toolSelection.emptyState.description')}
+              </p>
             </div>
           </div>
         ) : (
@@ -254,13 +264,15 @@ export function AgentToolSelection({
             {/* Tool count indicator */}
             <div className="flex items-center justify-between mb-2 text-xs text-slate-400">
               <span>
-                Showing {Math.min(filteredTools.length, (currentPage - 1) * itemsPerPage + 1)}-
-                {Math.min(filteredTools.length, currentPage * itemsPerPage)} of{' '}
-                {filteredTools.length} tools
+                {t('agents.toolSelection.showingRange', {
+                  start: Math.min(filteredTools.length, (currentPage - 1) * itemsPerPage + 1),
+                  end: Math.min(filteredTools.length, currentPage * itemsPerPage),
+                  total: filteredTools.length,
+                })}
               </span>
               {totalPages > 1 && (
                 <span>
-                  Page {currentPage} of {totalPages}
+                  {t('agents.toolSelection.pageOf', { page: currentPage, total: totalPages })}
                 </span>
               )}
             </div>

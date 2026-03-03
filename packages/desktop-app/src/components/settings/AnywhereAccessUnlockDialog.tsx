@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect, useMemo, useState } from 'react';
 
 import { CheckCircle2, Clock3, ExternalLink, Share2, Sparkles } from 'lucide-react';
@@ -17,14 +19,6 @@ interface AnywhereAccessUnlockDialogProps {
   currentTier: UserTier;
   onEnabled: (nextRequireTwoFactor: boolean) => void;
 }
-
-const SHARE_LABELS: Record<SharePlatform, string> = {
-  facebook: 'Facebook',
-  messages: 'Messages',
-  tiktok: 'TikTok',
-  instagram: 'Instagram',
-  share_link: 'Share Link',
-};
 
 const SHARE_ORDER: SharePlatform[] = ['facebook', 'messages', 'tiktok', 'instagram'];
 const MIN_SHARE_WAIT_MS = 7_000;
@@ -62,6 +56,7 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
   currentTier,
   onEnabled,
 }: AnywhereAccessUnlockDialogProps) {
+  const { t } = useTypedTranslation();
   const [selectedPlatform, setSelectedPlatform] = useState<SharePlatform | null>(null);
   const [shareIntentOpenedAt, setShareIntentOpenedAt] = useState<number | null>(null);
   const [shareIntentPlatform, setShareIntentPlatform] = useState<SharePlatform | null>(null);
@@ -70,12 +65,22 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
   const [infoMessage, setInfoMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const shareLink = 'https://aglit.ai';
-  const shareText = 'I use Aglit AI to run agents from desktop, web, and mobile.';
+  const shareText = t('settings.anywhereAccessUnlock.shareText');
+  const shareLabels = useMemo<Record<SharePlatform, string>>(
+    () => ({
+      facebook: t('settings.anywhereAccessUnlock.platform.facebook'),
+      messages: t('settings.anywhereAccessUnlock.platform.messages'),
+      tiktok: t('settings.anywhereAccessUnlock.platform.tiktok'),
+      instagram: t('settings.anywhereAccessUnlock.platform.instagram'),
+      share_link: t('settings.anywhereAccessUnlock.platform.shareLink'),
+    }),
+    [t]
+  );
 
   const selectedPlatformLabel = useMemo(() => {
     if (!selectedPlatform) return null;
-    return SHARE_LABELS[selectedPlatform];
-  }, [selectedPlatform]);
+    return shareLabels[selectedPlatform];
+  }, [selectedPlatform, shareLabels]);
 
   const resetState = () => {
     setSelectedPlatform(null);
@@ -116,8 +121,12 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
       setShareIntentPlatform(platform);
       setInfoMessage(
         platform === 'tiktok' || platform === 'instagram'
-          ? `Post your share on ${SHARE_LABELS[platform]}, then come back and claim your 1-month unlock.`
-          : `Complete your ${SHARE_LABELS[platform]} share, then come back and claim your 1-month unlock.`
+          ? t('settings.anywhereAccessUnlock.messages.postThenClaim', {
+              platform: shareLabels[platform],
+            })
+          : t('settings.anywhereAccessUnlock.messages.completeThenClaim', {
+              platform: shareLabels[platform],
+            })
       );
     } catch (_error) {
       window.open(shareUrl, '_blank', 'noopener,noreferrer');
@@ -137,13 +146,16 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
       setSelectedPlatform('share_link');
       setShareIntentOpenedAt(openedAt);
       setShareIntentPlatform('share_link');
-      setInfoMessage('Shareable link copied. Share it anywhere, then claim your 1-month unlock.');
+      setInfoMessage(t('settings.anywhereAccessUnlock.messages.shareLinkCopied'));
       setErrorMessage(null);
     } catch (error) {
       setErrorMessage(
         error instanceof Error
-          ? `${error.message}. You can still share manually: ${shareLink}`
-          : `Could not copy link. You can still share manually: ${shareLink}`
+          ? t('settings.anywhereAccessUnlock.errors.copyFailedWithReason', {
+              reason: error.message,
+              shareLink,
+            })
+          : t('settings.anywhereAccessUnlock.errors.copyFailed', { shareLink })
       );
     }
   };
@@ -194,14 +206,16 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
         return;
       }
 
-      setErrorMessage('Unable to activate Anywhere Access. Please try again.');
+      setErrorMessage(t('settings.anywhereAccessUnlock.errors.activateFailed'));
     } catch (error) {
       if (isUnlockAlreadyClaimedError(error)) {
-        setErrorMessage(
-          'This account has already used the one-time social unlock. Upgrade to keep Anywhere Access enabled.'
-        );
+        setErrorMessage(t('settings.anywhereAccessUnlock.errors.alreadyClaimed'));
       } else {
-        setErrorMessage(error instanceof Error ? error.message : 'Failed to claim unlock.');
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : t('settings.anywhereAccessUnlock.errors.claimFailed')
+        );
       }
     } finally {
       setIsClaiming(false);
@@ -213,19 +227,21 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
       isOpen={isOpen}
       onClose={handleClose}
       maxWidth="lg"
-      title="Unlock Anywhere Access"
-      description="Use a paid plan or share Aglit AI to get a one-time 30-day Anywhere Access unlock."
+      title={t('settings.anywhereAccessUnlock.title')}
+      description={t('settings.anywhereAccessUnlock.description')}
       showHeaderIcon={false}
     >
       <div className="space-y-4">
         <div className="rounded-xl border border-slate-700/70 bg-slate-900/70 p-4">
-          <p className="text-sm font-semibold text-slate-100">Option 1: Upgrade your plan</p>
+          <p className="text-sm font-semibold text-slate-100">
+            {t('settings.anywhereAccessUnlock.optionUpgrade.title')}
+          </p>
           <p className="mt-1 text-xs text-slate-400">
-            Paid plans include persistent Anywhere Access without a monthly re-share.
+            {t('settings.anywhereAccessUnlock.optionUpgrade.description')}
           </p>
           <div className="mt-3">
             <UpgradePlanDialog currentTier={currentTier} currentPlan={currentPlan} size="sm">
-              Upgrade plan
+              {t('settings.anywhereAccessUnlock.optionUpgrade.action')}
             </UpgradePlanDialog>
           </div>
         </div>
@@ -233,10 +249,12 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
         <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-4">
           <div className="flex items-center gap-2 text-sky-100">
             <Sparkles size={16} />
-            <p className="text-sm font-semibold">Option 2: Share and unlock for 30 days</p>
+            <p className="text-sm font-semibold">
+              {t('settings.anywhereAccessUnlock.optionShare.title')}
+            </p>
           </div>
           <p className="mt-1 text-xs text-sky-100/80">
-            Share Aglit AI on one supported platform, then claim your one-time unlock.
+            {t('settings.anywhereAccessUnlock.optionShare.description')}
           </p>
 
           <div className="mt-3 grid grid-cols-2 gap-2">
@@ -253,7 +271,7 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
                       : 'border-slate-600/50 bg-slate-800/70 text-slate-200 hover:border-slate-500'
                   }`}
                 >
-                  <span>{SHARE_LABELS[platform]}</span>
+                  <span>{shareLabels[platform]}</span>
                   <ExternalLink size={12} />
                 </button>
               );
@@ -266,17 +284,17 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
             className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-600/60 bg-slate-800/70 px-3 py-2 text-xs font-semibold text-slate-100 transition-colors hover:border-slate-500 hover:bg-slate-700/70"
           >
             <Share2 size={13} />
-            Copy shareable link
+            {t('settings.anywhereAccessUnlock.actions.copyShareableLink')}
           </button>
 
           <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
             <div className="inline-flex items-center gap-1 rounded-full border border-slate-600/60 px-2 py-1">
               <Clock3 size={12} />
-              <span>One-time unlock</span>
+              <span>{t('settings.anywhereAccessUnlock.badges.oneTimeUnlock')}</span>
             </div>
             <div className="inline-flex items-center gap-1 rounded-full border border-slate-600/60 px-2 py-1">
               <Share2 size={12} />
-              <span>Platform required</span>
+              <span>{t('settings.anywhereAccessUnlock.badges.platformRequired')}</span>
             </div>
           </div>
 
@@ -292,8 +310,9 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
           ) : null}
           {!canClaimByBestEffort && selectedPlatform ? (
             <p className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-              Best-effort check: wait {Math.ceil(shareWaitRemainingMs / 1000)}s after opening the
-              share flow before claiming.
+              {t('settings.anywhereAccessUnlock.messages.bestEffortWait', {
+                seconds: Math.ceil(shareWaitRemainingMs / 1000),
+              })}
             </p>
           ) : null}
 
@@ -305,14 +324,18 @@ export const AnywhereAccessUnlockDialog = memo(function AnywhereAccessUnlockDial
           >
             <CheckCircle2 size={15} />
             {isClaiming
-              ? 'Activating unlock...'
+              ? t('settings.anywhereAccessUnlock.actions.activating')
               : !selectedPlatformLabel
-                ? 'Select a platform to continue'
+                ? t('settings.anywhereAccessUnlock.actions.selectPlatform')
                 : !canClaimByBestEffort
-                  ? `Confirming share intent (${Math.ceil(shareWaitRemainingMs / 1000)}s)`
+                  ? t('settings.anywhereAccessUnlock.actions.confirmingShareIntent', {
+                      seconds: Math.ceil(shareWaitRemainingMs / 1000),
+                    })
                   : selectedPlatformLabel
-                    ? `I shared on ${selectedPlatformLabel} - Activate Anywhere Access`
-                    : 'Select a platform to continue'}
+                    ? t('settings.anywhereAccessUnlock.actions.activateAfterShare', {
+                        platform: selectedPlatformLabel,
+                      })
+                    : t('settings.anywhereAccessUnlock.actions.selectPlatform')}
           </button>
         </div>
       </div>

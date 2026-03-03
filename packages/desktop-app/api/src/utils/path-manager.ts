@@ -544,6 +544,19 @@ export class PathManager {
     return path.join(directory, `${sanitizedId}.json`);
   }
 
+  // Electron automation aliases (preferred naming).
+  static normalizeElectronAutomationAppId(value?: string | null): string {
+    return this.normalizeSelfAutomationAppId(value);
+  }
+
+  static getElectronAutomationDirectory(): string {
+    return this.getSelfAutomationDirectory();
+  }
+
+  static getElectronAutomationConfigPath(appId?: string | null): string {
+    return this.getSelfAutomationConfigPath(appId);
+  }
+
   // ───────────────────────────────────────────────────────────────
   // General resource resolution (dev + prod)
   // ───────────────────────────────────────────────────────────────

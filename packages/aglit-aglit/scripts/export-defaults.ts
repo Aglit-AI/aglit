@@ -12,6 +12,19 @@ async function writeJson(filePath: string, value: unknown): Promise<void> {
   await fs.writeFile(filePath, JSON.stringify(value, null, 2), 'utf8');
 }
 
+async function copyDirectoryIfExists(sourceDir: string, targetDir: string): Promise<void> {
+  try {
+    const stat = await fs.stat(sourceDir);
+    if (!stat.isDirectory()) {
+      return;
+    }
+  } catch {
+    return;
+  }
+  await fs.mkdir(path.dirname(targetDir), { recursive: true });
+  await fs.cp(sourceDir, targetDir, { recursive: true, force: true });
+}
+
 async function run(): Promise<void> {
   const outputRootArg = process.argv[2];
   const outputRoot = outputRootArg
@@ -33,6 +46,7 @@ async function run(): Promise<void> {
       customTools: resources.customTools.length,
       tasks: resources.tasks.length,
       skills: AGLIT_SKILLS.length,
+      widgets: Array.isArray(resources.widgets) ? resources.widgets.length : 0,
     },
   });
 
@@ -51,9 +65,14 @@ async function run(): Promise<void> {
   );
   await writeJson(path.join(outputRoot, 'tools/custom-tools.json'), resources.customTools);
   await writeJson(path.join(outputRoot, 'skills/skills.json'), AGLIT_SKILLS);
+  await writeJson(path.join(outputRoot, 'widgets/widgets.json'), resources.widgets || []);
   await writeJson(
     path.join(outputRoot, 'tasks/tasks.json'),
     resources.tasks.map(task => task.task)
+  );
+  await copyDirectoryIfExists(
+    path.resolve(__dirname, '../assets'),
+    path.join(outputRoot, 'assets')
   );
 
   console.log(

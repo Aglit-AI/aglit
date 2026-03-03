@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 interface AuthProviderButtonsProps {
   isSigningIn: boolean;
   onGoogleSignIn: () => void | Promise<void>;
@@ -11,6 +13,8 @@ export function AuthProviderButtons({
   onAppleSignIn,
   className = '',
 }: AuthProviderButtonsProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <div className={`flex items-center gap-2 ${className}`.trim()}>
       <button
@@ -19,7 +23,7 @@ export function AuthProviderButtons({
         }}
         disabled={isSigningIn}
         className="px-3 py-2 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm border border-gray-200"
-        title="Sign in with Google"
+        title={t('auth.providerButtons.signInWithGoogle')}
       >
         {isSigningIn ? (
           <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
@@ -43,7 +47,7 @@ export function AuthProviderButtons({
                 d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
               />
             </svg>
-            Google
+            {t('auth.providerButtons.google')}
           </>
         )}
       </button>
@@ -53,7 +57,7 @@ export function AuthProviderButtons({
         }}
         disabled={isSigningIn}
         className="px-3 py-2 text-xs font-medium text-white bg-black hover:bg-gray-900 disabled:opacity-50 rounded-lg transition-colors flex items-center justify-center gap-1.5 shadow-sm"
-        title="Sign in with Apple"
+        title={t('auth.providerButtons.signInWithApple')}
       >
         {isSigningIn ? (
           <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -65,7 +69,7 @@ export function AuthProviderButtons({
                 d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"
               />
             </svg>
-            Apple
+            {t('auth.providerButtons.apple')}
           </>
         )}
       </button>

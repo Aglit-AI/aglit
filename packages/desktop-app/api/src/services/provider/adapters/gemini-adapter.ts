@@ -1906,6 +1906,7 @@ export class GeminiAdapter implements ProviderAdapter {
       const authHint = this.extractAuthRequiredHint(combined);
       const limitHint = this.extractTerminalCapacityHint(combined);
       const shouldSuppressLimitNotice = this.shouldSuppressLimitNotice(combined);
+      const retryableCapacityExhausted = this.isRetryableCapacityExhausted(combined);
 
       if (!providerEvent && authHint) {
         const guidance =
@@ -1926,17 +1927,23 @@ export class GeminiAdapter implements ProviderAdapter {
           `⚠️ Gemini could not return a response and may have hit usage limits. ` +
           `Try switching to a different Gemini model or another provider.`;
         assistantResponse = guidance;
+        const quotaDetails: Record<string, unknown> = detail ? { detail } : {};
+        if (retryableCapacityExhausted) {
+          quotaDetails.transientCapacity = true;
+        }
         providerEvent = {
           type: 'provider_quota_exceeded',
           message: guidance,
-          details: detail ? { detail } : undefined,
+          details: Object.keys(quotaDetails).length > 0 ? quotaDetails : undefined,
         };
       } else if (!providerEvent && shouldSuppressLimitNotice) {
         // Suppress non-terminal quota/rate-limit errors from surfacing in chat.
         assistantResponse = undefined;
         const suppressibleDetails: Record<string, unknown> = detail ? { detail } : {};
         suppressibleDetails.suppressAssistantMessage = true;
-        suppressibleDetails.transientCapacity = true;
+        if (retryableCapacityExhausted) {
+          suppressibleDetails.transientCapacity = true;
+        }
         providerEvent = {
           type: 'provider_error',
           message: detail ?? combined,
@@ -2034,6 +2041,42 @@ export class GeminiAdapter implements ProviderAdapter {
       'http 429',
     ];
     return indicators.some(indicator => lower.includes(indicator));
+  }
+
+  private isRetryableCapacityExhausted(text: string | null): boolean {
+    if (!text) {
+      return false;
+    }
+    const lower = text.toLowerCase();
+    const retryableIndicators = [
+      'status 429',
+      'http 429',
+      'too many requests',
+      'resource exhausted',
+      'resource_exhausted',
+      'exhausted your capacity',
+      'capacity on this model',
+      'no capacity available for model',
+      'terminal quota',
+      'terminal capacity',
+    ];
+    const nonRetryableIndicators = [
+      'billing has not been enabled',
+      'billing account',
+      'please check your plan and billing details',
+      'payment',
+      'credit card',
+      'insufficient balance',
+      'project is not set up for billing',
+      'permission denied',
+      'forbidden',
+      'status 403',
+      'http 403',
+    ];
+    return (
+      retryableIndicators.some(indicator => lower.includes(indicator)) &&
+      !nonRetryableIndicators.some(indicator => lower.includes(indicator))
+    );
   }
 
   private extractMessageFromDetail(detail: string | null): string | null {

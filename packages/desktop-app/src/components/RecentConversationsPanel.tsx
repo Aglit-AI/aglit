@@ -1629,7 +1629,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           ) : (
                             defaultIcon
                           )}
-                          <div className="min-w-0 flex-1 max-w-[84%] truncate text-xs font-medium text-slate-200">
+                          <div
+                            className={`min-w-0 flex-1 truncate text-xs font-medium text-slate-200 ${previewFrameSrc ? 'max-w-[84%]' : ''}`}
+                          >
                             {displayTitle}
                           </div>
                           {metadata?.badge ? (
@@ -1682,9 +1684,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                           </div>
                         ) : null}
                       </div>
-                      <div className="w-[80px] self-start flex-shrink-0 flex justify-center">
-                        <div className="h-[64px] w-[76px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
-                          {previewFrameSrc ? (
+                      {previewFrameSrc ? (
+                        <div className="w-[80px] self-start flex-shrink-0 flex justify-center">
+                          <div className="h-[64px] w-[76px] overflow-hidden rounded-md border border-slate-700/70 bg-[linear-gradient(45deg,rgba(15,23,42,0.95)_25%,rgba(30,41,59,0.9)_25%,rgba(30,41,59,0.9)_50%,rgba(15,23,42,0.95)_50%,rgba(15,23,42,0.95)_75%,rgba(30,41,59,0.9)_75%,rgba(30,41,59,0.9))] bg-[length:10px_10px]">
                             <SecureImage
                               src={previewFrameSrc}
                               alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
@@ -1692,13 +1694,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                               loading="lazy"
                               decoding="async"
                             />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center text-slate-500">
-                              {renderChannelIcon(channelType, 'text-slate-500')}
-                            </div>
-                          )}
+                          </div>
                         </div>
-                      </div>
+                      ) : null}
                     </div>
                   </button>
                 );

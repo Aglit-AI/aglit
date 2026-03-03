@@ -1,4 +1,5 @@
 import type { ChatUIMode } from '@/components/chat/dialog/types';
+import { useTypedTranslation } from '@/i18n';
 import { getAssetPath } from '@/utils/assets';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -57,6 +58,7 @@ interface InstallationInfoResponse {
 }
 
 export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: ConnectorsTabProps) {
+  const { t } = useTypedTranslation();
   // Provider state
   const [activeMCPProvider, setActiveMCPProvider] = useState<MCPProvider>('mcp');
   const [activeConnectorProvider, setActiveConnectorProvider] =
@@ -444,9 +446,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   const getMCPProviderLabel = (provider: MCPProvider) => {
     switch (provider) {
       case 'mcp':
-        return 'URL';
+        return t('agents.connectors.mcp.providers.url');
       case 'stdio':
-        return 'StdIO';
+        return t('agents.connectors.mcp.providers.stdio');
     }
   };
 
@@ -494,21 +496,21 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   const getConnectorLabel = (provider: ConnectorProvider) => {
     switch (provider) {
       case 'claude-web':
-        return 'Claude Web';
+        return t('agents.connectors.providers.claudeWeb');
       case 'claude-desktop':
-        return 'Claude Desktop';
+        return t('agents.connectors.providers.claudeDesktop');
       case 'claude-code':
-        return 'Claude Code';
+        return t('agents.connectors.providers.claudeCode');
       case 'chatgpt':
-        return 'ChatGPT';
+        return t('agents.connectors.providers.chatgpt');
       case 'codex':
-        return 'Codex';
+        return t('agents.connectors.providers.codex');
       case 'gemini-code':
-        return 'Gemini Code';
+        return t('agents.connectors.providers.geminiCode');
       case 'gemini-web':
-        return 'Gemini Web';
+        return t('agents.connectors.providers.geminiWeb');
       case 'qwen-code':
-        return 'Qwen Code';
+        return t('agents.connectors.providers.qwenCode');
     }
   };
 
@@ -834,16 +836,16 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
   }, [agent.id, appInstallationPath, mcpStandalonePath, stdioServerKey]);
 
   const stdioConfigStatusMessage = installationInfoLoading
-    ? 'Resolving packaged path…'
-    : 'Unable to resolve packaged path automatically. Use the fallback command below to print it.';
+    ? t('agents.connectors.stdio.resolvingPackagedPath')
+    : t('agents.connectors.stdio.unableResolvePackagedPath');
 
   return (
     <div className="space-y-6">
       {/* MCP Card */}
       <DetailSectionCard
-        title="MCP"
+        title={t('agents.connectors.mcp.title')}
         titleIcon={<Server className="h-4 w-4 text-slate-400" />}
-        description="Access your agent via Model Context Protocol (MCP). Use the URL for remote HTTP/SSE clients, or StdIO for local integrations."
+        description={t('agents.connectors.mcp.description')}
       >
         <div className="space-y-6">
           <div className="overflow-x-auto">
@@ -899,9 +901,9 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
 
       {/* Connectors Card */}
       <DetailSectionCard
-        title="Connectors"
+        title={t('agents.connectors.title')}
         titleIcon={<Plug className="h-4 w-4 text-slate-400" />}
-        description="Connect your agent to ChatGPT, Claude Desktop, Codex, Claude Web/Mobile, and other AI assistants."
+        description={t('agents.connectors.description')}
       >
         <div className="space-y-6">
           <div className="overflow-x-auto">
@@ -961,7 +963,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                 onLaunch={() => getConnectorHandler('claude-code')?.()}
                 status={getConnectorStatus('claude-code')}
                 launchDisabled={claudeCliCommands.length === 0}
-                emptyMessage="Unable to locate the packaged Claude CLI. We will fall back to the global `claude` binary if available."
+                emptyMessage={t('agents.connectors.cli.emptyMessage.claudeCode')}
               />
             )}
 
@@ -994,7 +996,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                 onLaunch={() => getConnectorHandler('codex')?.()}
                 status={getConnectorStatus('codex')}
                 launchDisabled={codexCliCommands.length === 0}
-                emptyMessage="Unable to locate the packaged Codex CLI. We will fall back to the global `codex` binary if available."
+                emptyMessage={t('agents.connectors.cli.emptyMessage.codex')}
               />
             )}
 
@@ -1010,7 +1012,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                 onLaunch={() => getConnectorHandler('gemini-code')?.()}
                 status={getConnectorStatus('gemini-code')}
                 launchDisabled={geminiCliCommands.length === 0}
-                emptyMessage="Unable to locate the packaged Gemini CLI. We will fall back to the global `gemini` binary if available."
+                emptyMessage={t('agents.connectors.cli.emptyMessage.geminiCode')}
               />
             )}
 
@@ -1026,7 +1028,7 @@ export function ConnectorsTab({ item: agent, onLaunchAgent: _onLaunchAgent }: Co
                 onLaunch={() => getConnectorHandler('qwen-code')?.()}
                 status={getConnectorStatus('qwen-code')}
                 launchDisabled={qwenCliCommands.length === 0}
-                emptyMessage="Unable to locate the packaged Qwen CLI. We will fall back to the global `qwen` binary if available."
+                emptyMessage={t('agents.connectors.cli.emptyMessage.qwenCode')}
               />
             )}
           </div>

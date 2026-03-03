@@ -1,5 +1,6 @@
 import type {
   AgentConfig,
+  AglitWidgetDefinition,
   BrowserProfile,
   CreateTaskRequest,
   CustomToolRecordDef,
@@ -28,6 +29,7 @@ export interface AglitRepoResources {
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
+  widgets?: AglitWidgetDefinition[];
   browserProfiles: BrowserProfile[];
   containerProfiles: TerminalProfile[];
   desktopAppProfiles: DesktopAppProfile[];

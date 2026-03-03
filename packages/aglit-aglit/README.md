@@ -22,6 +22,7 @@ Company package for Aglit's own agents, tasks, profiles, and tool references.
 - 2 isolated high-risk agents (Cloudflare + Reddit)
 - Browser/container/desktop profiles for high-risk agents
 - Custom tool allowlist for high-risk flows
+- Home widgets (line chart + metric tiles) backed by runtime JSON files
 
 ## Import
 
@@ -68,3 +69,24 @@ console.log(example);
 ```
 
 `createAglitAglitExample()` is derived directly from `AGLIT_AGLIT_PACKAGE`, so the example data stays in sync with the imported package resources.
+
+## Electron Automation E2E (Aglit + Meridian)
+
+Runs the `p1_browser` `runtime=electron-automation` E2E that:
+- opens Aglit
+- opens Meridian
+- attaches to each via CDP
+- runs the same browser-tool smoke checks (`navigate` attach-only, `view`, `execute_javascript`)
+
+```bash
+RUN_ELECTRON_AUTOMATION_E2E=1 \
+pnpm --filter @aglit-ai/aglit-aglit run test:e2e:electron-automation
+```
+
+Optional launch overrides (if auto-open by bundle ID is not sufficient):
+- `ELECTRON_AUTOMATION_E2E_AGLIT_EXECUTABLE`
+- `ELECTRON_AUTOMATION_E2E_MERIDIAN_EXECUTABLE`
+- `ELECTRON_AUTOMATION_E2E_AGLIT_APP_ID` (default: `com.github.Electron`)
+- `ELECTRON_AUTOMATION_E2E_MERIDIAN_APP_ID` (default: `com.meridian.desktop.staging`)
+- `ELECTRON_AUTOMATION_E2E_AGLIT_AUTOMATION_ID` (default: `aglit`)
+- `ELECTRON_AUTOMATION_E2E_MERIDIAN_AUTOMATION_ID` (default: `meridian`)

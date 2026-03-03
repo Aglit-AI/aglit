@@ -13,6 +13,7 @@ import {
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
 } from '../config/api';
+import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
 
@@ -21,11 +22,28 @@ interface ApiKeyLoginDialogProps {
   onSuccess: () => void;
 }
 
+interface AglitAccessPayload {
+  referenceId: string;
+  slug: string;
+  displayName?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  apiKeyId?: string;
+  apiKeyName?: string;
+}
+
 export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   isOpen,
   onSuccess,
 }: ApiKeyLoginDialogProps) {
   const { t } = useTypedTranslation();
+  const setActiveAglitAccess = useAglitAccessStore(state => state.setActiveAccess);
+  const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +93,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           baseUrl: resolvedBaseUrl,
           endpoint: ChatApiEndpoint.AUTHENTICATE,
           params: {},
+          query:
+            typeof window !== 'undefined'
+              ? {
+                  aglitReferenceId:
+                    new URLSearchParams(window.location.search).get('aglitReferenceId') ||
+                    undefined,
+                }
+              : undefined,
           headers: {
             ...getRemoteUserAuthHeaders(),
           },
@@ -96,6 +122,25 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
               await storeApiKey(responseBody.sessionId, trimmedKey);
             }
           }
+          const aglitAccess = responseBody?.aglitAccess as AglitAccessPayload | null | undefined;
+          if (aglitAccess?.referenceId && aglitAccess?.slug) {
+            setActiveAglitAccess({
+              referenceId: aglitAccess.referenceId,
+              slug: aglitAccess.slug,
+              displayName: aglitAccess.displayName,
+              companyId: aglitAccess.companyId,
+              organizationId: aglitAccess.organizationId,
+              teamId: aglitAccess.teamId,
+              companyName: aglitAccess.companyName,
+              organizationName: aglitAccess.organizationName,
+              teamName: aglitAccess.teamName,
+              companyLogoUrl: aglitAccess.companyLogoUrl,
+              apiKeyId: aglitAccess.apiKeyId,
+              apiKeyName: aglitAccess.apiKeyName,
+            });
+          } else {
+            clearActiveAglitAccess();
+          }
           setPublicChatApiKey(trimmedKey);
           setApiKey('');
           trackEvent('remote_chat_api_key_login_success', { is_auto: isAuto ? 1 : 0 });
@@ -110,10 +155,12 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_key' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidKey'));
           clearPublicChatApiKey();
+          clearActiveAglitAccess();
         } else if (response.status === 400) {
           trackEvent('remote_chat_api_key_login_failed', { reason: 'invalid_format' });
           setError(messageFromServer ?? t('dialogs.apiKeyLogin.invalidFormat'));
           clearPublicChatApiKey();
+          clearActiveAglitAccess();
         } else {
           trackEvent('remote_chat_api_key_login_failed', {
             reason: 'session_error',
@@ -129,7 +176,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setValidating(false);
       }
     },
-    [onSuccess, remoteChatApiBasePath, t, trackEvent]
+    [onSuccess, remoteChatApiBasePath, t, trackEvent, setActiveAglitAccess, clearActiveAglitAccess]
   );
 
   useEffect(() => {

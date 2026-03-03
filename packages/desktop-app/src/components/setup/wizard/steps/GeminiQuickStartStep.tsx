@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import type { Provider } from '@aglit-ai/types';
 import { providerDisplayLabel } from '@aglit-ai/types';
 
@@ -18,13 +20,16 @@ export function GeminiQuickStartStep({
   errorMessage,
   onRetryStart,
 }: GeminiQuickStartStepProps) {
+  const { t } = useTypedTranslation();
   const providerLabel = providerDisplayLabel(provider);
 
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <p className="text-lg font-semibold text-slate-100">Connect {providerLabel}</p>
+          <p className="text-lg font-semibold text-slate-100">
+            {t('setupWizard.steps.geminiQuickStart.connectTitle', { provider: providerLabel })}
+          </p>
         </div>
         {requiresAuth ? (
           <button
@@ -33,7 +38,9 @@ export function GeminiQuickStartStep({
             disabled={isLaunching}
             className="shrink-0 text-xs text-cyan-200 underline underline-offset-2 transition hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isLaunching ? 'Launching…' : "Didn't launch? Click to retry"}
+            {isLaunching
+              ? t('setupWizard.steps.geminiQuickStart.actions.launching')
+              : t('setupWizard.steps.geminiQuickStart.actions.retryLaunch')}
           </button>
         ) : null}
       </div>
@@ -41,9 +48,13 @@ export function GeminiQuickStartStep({
       <div>
         <p className="mt-1 text-slate-300">
           {requiresAuth
-            ? `We're starting ${providerLabel} login in the background. Complete the auth flow, then come back here and continue.`
-            : `${providerLabel} does not require CLI login. Press Continue when you're ready.`}{' '}
-          You can change chat and vision models anytime in Settings → System.
+            ? t('setupWizard.steps.geminiQuickStart.description.requiresAuth', {
+                provider: providerLabel,
+              })
+            : t('setupWizard.steps.geminiQuickStart.description.noAuthRequired', {
+                provider: providerLabel,
+              })}{' '}
+          {t('setupWizard.steps.geminiQuickStart.description.settingsHint')}
         </p>
       </div>
 
@@ -55,10 +66,14 @@ export function GeminiQuickStartStep({
         }`}
       >
         {isReady
-          ? `${providerLabel} is configured and ready.`
+          ? t('setupWizard.steps.geminiQuickStart.status.ready', { provider: providerLabel })
           : requiresAuth
-            ? `${providerLabel} setup is incomplete. Complete sign-in, then press Continue.`
-            : `${providerLabel} is selected but not saved yet. Press Continue to apply this provider.`}
+            ? t('setupWizard.steps.geminiQuickStart.status.incompleteAuth', {
+                provider: providerLabel,
+              })
+            : t('setupWizard.steps.geminiQuickStart.status.incompleteNoAuth', {
+                provider: providerLabel,
+              })}
       </div>
 
       {errorMessage ? (

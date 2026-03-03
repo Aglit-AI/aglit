@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { Sparkles } from 'lucide-react';
 
 import { GradientButton } from '../../../../../components/GradientButton';
@@ -13,25 +15,26 @@ export const ClaudeDesktopConnectorSection = ({
   onConfigure,
   theme,
 }: ClaudeDesktopConnectorSectionProps) => {
+  const { t } = useTypedTranslation();
   const statusLabel =
     status === 'configuring'
-      ? 'Configuring...'
+      ? t('agents.connectors.claudeDesktop.status.configuring')
       : status === 'success'
-        ? '✅ Configured'
+        ? t('agents.connectors.claudeDesktop.status.configured')
         : status === 'error'
-          ? 'Try Again'
-          : 'Configure';
+          ? t('common.action.tryAgain')
+          : t('common.action.configure');
 
   return (
     <div>
       <div className="text-xs text-neutral-600 dark:text-neutral-400 mb-3">
-        <p className="mb-2 font-medium">Setup Instructions:</p>
+        <p className="mb-2 font-medium">{t('agents.connectors.common.setupInstructions')}</p>
         <ol className="list-decimal list-inside space-y-1 ml-2">
-          <li>Press the Configure button below.</li>
-          <li>This will automatically configure Claude Desktop with this agent.</li>
-          <li>Launch Claude Desktop to start using this agent.</li>
+          <li>{t('agents.connectors.claudeDesktop.steps.pressConfigure')}</li>
+          <li>{t('agents.connectors.claudeDesktop.steps.autoConfigure')}</li>
+          <li>{t('agents.connectors.claudeDesktop.steps.launchClaudeDesktop')}</li>
           <br />
-          <i>Note: Disable other connectors to avoid confusing the LLM.</i>
+          <i>{t('agents.connectors.claudeDesktop.note')}</i>
         </ol>
       </div>
 
@@ -40,7 +43,7 @@ export const ClaudeDesktopConnectorSection = ({
           <div className="flex items-center space-x-2">
             <div className="w-2 h-2 bg-green-500 rounded-full"></div>
             <span className="text-sm font-medium text-green-800 dark:text-green-300">
-              ✅ Successfully configured for Claude Desktop
+              {t('agents.connectors.claudeDesktop.successMessage')}
             </span>
           </div>
         </div>
@@ -49,7 +52,7 @@ export const ClaudeDesktopConnectorSection = ({
       {status === 'error' && (
         <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg mb-3">
           <span className="text-sm text-red-800 dark:text-red-300">
-            ❌ Configuration failed. Use the Configure button below to try again.
+            {t('agents.connectors.claudeDesktop.errorMessage')}
           </span>
         </div>
       )}
@@ -57,7 +60,7 @@ export const ClaudeDesktopConnectorSection = ({
       <div className="mb-4">
         <img
           src={`/anthropic-local-guide-${theme}.png`}
-          alt="Claude Desktop Guide"
+          alt={t('agents.connectors.claudeDesktop.imageAlt')}
           className="w-full rounded-lg border border-neutral-200 dark:border-neutral-600 shadow-sm"
         />
       </div>

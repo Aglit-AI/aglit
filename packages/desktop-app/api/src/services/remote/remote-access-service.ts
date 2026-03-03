@@ -31,6 +31,7 @@ import {
   TryCloudflareTunnelProvider,
   TunnelProvider,
 } from './tunnel-providers';
+import type { AglitReferenceAccess } from '../package/aglit-reference-api-key-service.js';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -248,6 +249,8 @@ interface PublicChatSession {
   cryptoEnabled: boolean;
   /** Key hint (first 8 chars of SHA-256(apiKey)) for client verification */
   keyHint?: string;
+  /** Optional compact/reference context resolved from an Aglit API key. */
+  aglitAccess?: AglitReferenceAccess | null;
 }
 
 interface PublicChatSessionOwner {
@@ -1197,7 +1200,7 @@ export class RemoteAccessService extends EventEmitter {
   createPublicChatSession(
     agentId: string,
     apiKey: string,
-    options?: { cryptoEnabled?: boolean }
+    options?: { cryptoEnabled?: boolean; aglitAccess?: AglitReferenceAccess | null }
   ): { sessionId: string; expiresAt: number; keyHint?: string; cryptoEnabled: boolean } {
     const trimmedAgentId = agentId?.trim();
     const trimmedApiKey = apiKey?.trim();
@@ -1231,6 +1234,7 @@ export class RemoteAccessService extends EventEmitter {
       expiresAt,
       cryptoEnabled,
       keyHint,
+      aglitAccess: options?.aglitAccess ?? null,
     });
 
     return { sessionId, expiresAt, keyHint, cryptoEnabled };
@@ -1239,7 +1243,13 @@ export class RemoteAccessService extends EventEmitter {
   validatePublicChatSession(
     agentId: string,
     sessionId: string
-  ): { apiKey: string; expiresAt: number; cryptoEnabled: boolean; keyHint?: string } | null {
+  ): {
+    apiKey: string;
+    expiresAt: number;
+    cryptoEnabled: boolean;
+    keyHint?: string;
+    aglitAccess?: AglitReferenceAccess | null;
+  } | null {
     const trimmedAgentId = agentId?.trim();
     const trimmedSessionId = sessionId?.trim();
 
@@ -1270,6 +1280,7 @@ export class RemoteAccessService extends EventEmitter {
       expiresAt: session.expiresAt,
       cryptoEnabled: session.cryptoEnabled,
       keyHint: session.keyHint,
+      aglitAccess: session.aglitAccess ?? null,
     };
   }
 

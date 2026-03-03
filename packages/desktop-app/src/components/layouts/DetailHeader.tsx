@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { memo } from 'react';
 
 import { ArrowLeft } from 'lucide-react';
@@ -31,6 +33,7 @@ export const DetailHeader = memo(function DetailHeader({
   className = 'px-6 md:px-16 lg:px-32 xl:px-48',
   onBack,
 }: DetailHeaderProps) {
+  const { t } = useTypedTranslation();
   return (
     <div className={`${className} pt-6 pb-4`}>
       <div className="flex flex-wrap items-start justify-between gap-2 sm:gap-4">
@@ -47,7 +50,7 @@ export const DetailHeader = memo(function DetailHeader({
                   onBack();
                 }}
                 className="flex-shrink-0 w-9 h-9 flex items-center justify-center rounded-full border border-slate-700/60 bg-slate-800/50 text-slate-400 hover:text-slate-200 hover:bg-slate-700 hover:border-slate-600 transition-colors"
-                title="Go back"
+                title={t('common.action.back')}
               >
                 <ArrowLeft size={18} />
               </button>
@@ -93,7 +96,7 @@ export const DetailHeader = memo(function DetailHeader({
                   className={action.id === 'enhance' ? 'animate-pulse-inner' : ''}
                 >
                   {action.loading ? (
-                    'Loading...'
+                    t('common.status.loading')
                   ) : (
                     <div className="flex items-center gap-2">
                       {action.icon}

@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Provider, SessionConversation } from '@aglit-ai/types';
@@ -49,8 +51,6 @@ export type EvaluationEntry = {
   stoppedByUser?: boolean;
 };
 
-const TRY_AGAIN_MESSAGE = 'Replay';
-
 export function AgentEvaluation({
   agent,
   versionHistory,
@@ -58,6 +58,8 @@ export function AgentEvaluation({
   onEvaluationToolsToggle: _onEvaluationToolsToggle,
   evaluationToggleDisabled: _evaluationToggleDisabled = false,
 }: AgentEvaluationProps) {
+  const { t, i18n } = useTypedTranslation();
+  const retryMessage = t('agents.evaluation.retryMessage');
   // Evaluation pagination state
   const [evaluationPage, setEvaluationPage] = useState(1);
   const [evaluationPageSize] = useState(3);
@@ -424,7 +426,7 @@ export function AgentEvaluation({
 
       entries.push({
         id: item.id,
-        summary: metadata?.summary || item.evaluation || 'Evaluation',
+        summary: metadata?.summary || item.evaluation || t('agents.evaluation.defaultSummary'),
         score: normalizedScore,
         rawScore: typeof normalizedScore === 'number' ? Math.round(normalizedScore * 100) : null,
         feedback: item.evaluation,
@@ -555,12 +557,12 @@ export function AgentEvaluation({
           setSessionCache(prev => ({ ...prev, [cacheKey]: conversation }));
           setDetailsSession(conversation);
         } else {
-          setDetailsError('Unable to load session details for this evaluation.');
+          setDetailsError(t('agents.evaluation.details.loadError'));
         }
       })
       .catch(error => {
         console.error('[AgentEvaluation] Failed to load session details:', error);
-        setDetailsError('Unable to load session details for this evaluation.');
+        setDetailsError(t('agents.evaluation.details.loadError'));
       })
       .finally(() => {
         setDetailsLoading(false);
@@ -698,13 +700,13 @@ export function AgentEvaluation({
 
       const weightedAverage = totalWeight > 0 ? weightedSum / totalWeight : 0;
       const currentDay = dailyEntries[i];
-      const currentVersion = currentDay.latestEntry.agentVersion || 'Unknown';
+      const currentVersion = currentDay.latestEntry.agentVersion || t('common.status.unknown');
 
       // Detect version change for vertical marker
       const isVersionChange = previousVersion !== undefined && previousVersion !== currentVersion;
       previousVersion = currentVersion;
 
-      const dateStr = currentDay.dateObj.toLocaleDateString('en-US', {
+      const dateStr = currentDay.dateObj.toLocaleDateString(i18n.language, {
         month: 'short',
         day: 'numeric',
       });
@@ -713,7 +715,9 @@ export function AgentEvaluation({
       const providerModel =
         currentDay.latestEntry.provider && currentDay.latestEntry.model
           ? `${currentDay.latestEntry.provider}/${currentDay.latestEntry.model}`
-          : currentDay.latestEntry.provider || currentDay.latestEntry.model || 'Unknown';
+          : currentDay.latestEntry.provider ||
+            currentDay.latestEntry.model ||
+            t('common.status.unknown');
 
       trends.push({
         x: i,
@@ -722,7 +726,7 @@ export function AgentEvaluation({
         date: currentDay.date,
         dateLabel: dateStr,
         actualScore: Math.round(currentDay.weightedAverage * 100),
-        summary: `${currentDay.count} evaluation${currentDay.count > 1 ? 's' : ''} completed`,
+        summary: t('agents.evaluation.trend.daySummary', { count: currentDay.count }),
         agentVersion: currentVersion,
         reportNumber: i + 1,
         evaluationsCount: currentDay.count,
@@ -734,7 +738,7 @@ export function AgentEvaluation({
     }
 
     return trends;
-  }, [scoreTrend, timeRange]);
+  }, [scoreTrend, timeRange, i18n.language, t]);
 
   // Color mapping for different provider+model combinations
   const providerModelColors = useMemo(() => {
@@ -787,7 +791,9 @@ export function AgentEvaluation({
       const base: Record<string, any> = {
         name: point.dateLabel,
         reportNumber: point.reportNumber,
-        fullDate: point.date ? new Date(point.date).toLocaleDateString() : 'Unknown',
+        fullDate: point.date
+          ? new Date(point.date).toLocaleDateString(i18n.language)
+          : t('common.status.unknown'),
         summary: point.summary,
         x: idx,
         isVersionChange: point.isVersionChange,
@@ -808,7 +814,7 @@ export function AgentEvaluation({
     });
 
     return result;
-  }, [trendData, uniqueProviderModels]);
+  }, [trendData, uniqueProviderModels, i18n.language, t]);
 
   // Calculate session metrics averages
   const sessionMetrics = useMemo(() => {
@@ -913,7 +919,7 @@ export function AgentEvaluation({
             setRetryInitialSession(null);
           }}
           agentId={retryAgentId}
-          initialMessage={TRY_AGAIN_MESSAGE}
+          initialMessage={retryMessage}
           autoLaunch
           initialSession={retryInitialSession}
         />
@@ -931,24 +937,27 @@ export function AgentEvaluation({
               <BarChart3 className="h-8 w-8 text-slate-500" />
             </div>
             <h3 className="text-lg font-semibold text-slate-200 mb-2">
-              No session evaluations yet
+              {t('agents.evaluation.emptyState.title')}
             </h3>
             <p className="text-sm text-slate-400 text-center max-w-md mb-6">
-              Session evaluations will appear here once your agent completes sessions. Each session
-              is automatically scored based on task completion, tool usage, and overall performance.
+              {t('agents.evaluation.emptyState.description')}
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 w-full max-w-2xl">
               <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
                 <p className="text-2xl font-semibold text-sky-100 mb-1">0</p>
-                <p className="text-xs text-slate-500">Total Sessions</p>
+                <p className="text-xs text-slate-500">
+                  {t('agents.evaluation.stats.totalSessions')}
+                </p>
               </div>
               <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
                 <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
-                <p className="text-xs text-slate-500">Avg Score</p>
+                <p className="text-xs text-slate-500">{t('agents.evaluation.stats.avgScore')}</p>
               </div>
               <div className="rounded-xl bg-slate-900/50 ring-1 ring-slate-700/40 p-4 text-center">
                 <p className="text-2xl font-semibold text-sky-100 mb-1">—</p>
-                <p className="text-xs text-slate-500">Completion Rate</p>
+                <p className="text-xs text-slate-500">
+                  {t('agents.evaluation.stats.completionRate')}
+                </p>
               </div>
             </div>
           </div>
@@ -972,7 +981,7 @@ export function AgentEvaluation({
       {dialogs}
       <div className="space-y-6 py-8 h-full overflow-y-auto">
         <EvaluationTrendCard
-          agentName={agent.name ?? 'Agent'}
+          agentName={agent.name ?? t('agents.evaluation.fallbackAgentName')}
           chartData={chartData}
           uniqueProviderModels={uniqueProviderModels}
           providerModelColors={providerModelColors}
@@ -984,25 +993,35 @@ export function AgentEvaluation({
         {sessionMetrics && (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
-              <p className="text-xs text-slate-400 font-medium mb-1">Avg Chain of Thought</p>
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                {t('agents.evaluation.metrics.avgChainOfThought.label')}
+              </p>
               <p className="text-2xl font-semibold text-sky-100">
                 {sessionMetrics.avgThinkingChain !== null
                   ? sessionMetrics.avgThinkingChain.toFixed(1)
                   : '—'}
               </p>
-              <p className="text-xs text-slate-500 mt-1">reasoning steps</p>
+              <p className="text-xs text-slate-500 mt-1">
+                {t('agents.evaluation.metrics.avgChainOfThought.subtext')}
+              </p>
             </div>
             <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
-              <p className="text-xs text-slate-400 font-medium mb-1">Avg Tools Used</p>
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                {t('agents.evaluation.metrics.avgToolsUsed.label')}
+              </p>
               <p className="text-2xl font-semibold text-sky-100">
                 {sessionMetrics.avgToolsUsed !== null
                   ? sessionMetrics.avgToolsUsed.toFixed(1)
                   : '—'}
               </p>
-              <p className="text-xs text-slate-500 mt-1">tool executions</p>
+              <p className="text-xs text-slate-500 mt-1">
+                {t('agents.evaluation.metrics.avgToolsUsed.subtext')}
+              </p>
             </div>
             <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
-              <p className="text-xs text-slate-400 font-medium mb-1">Avg Session Duration</p>
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                {t('agents.evaluation.metrics.avgSessionDuration.label')}
+              </p>
               <p className="text-2xl font-semibold text-sky-100">
                 {sessionMetrics.avgDurationSeconds !== null
                   ? sessionMetrics.avgDurationSeconds >= 60
@@ -1010,17 +1029,24 @@ export function AgentEvaluation({
                     : `${Math.round(sessionMetrics.avgDurationSeconds)}s`
                   : '—'}
               </p>
-              <p className="text-xs text-slate-500 mt-1">per session</p>
+              <p className="text-xs text-slate-500 mt-1">
+                {t('agents.evaluation.metrics.avgSessionDuration.subtext')}
+              </p>
             </div>
             <div className="bg-slate-900/70 ring-1 ring-slate-700/50 rounded-xl p-4">
-              <p className="text-xs text-slate-400 font-medium mb-1">Completion Rate</p>
+              <p className="text-xs text-slate-400 font-medium mb-1">
+                {t('agents.evaluation.metrics.completionRate.label')}
+              </p>
               <p className="text-2xl font-semibold text-sky-100">
                 {sessionMetrics.totalSessions > 0
                   ? `${Math.round((sessionMetrics.completedSessions / sessionMetrics.totalSessions) * 100)}%`
                   : '—'}
               </p>
               <p className="text-xs text-slate-500 mt-1">
-                {sessionMetrics.completedSessions}/{sessionMetrics.totalSessions} sessions
+                {t('agents.evaluation.metrics.completionRate.sessions', {
+                  completed: sessionMetrics.completedSessions,
+                  total: sessionMetrics.totalSessions,
+                })}
               </p>
             </div>
           </div>

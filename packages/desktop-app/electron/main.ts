@@ -302,7 +302,10 @@ const ensureSystemBinaryPaths = (): void => {
 ensureSystemBinaryPaths();
 // Self-automation check must be a function to read env AFTER dotenv loads
 const isSelfAutomationEnabled = (): boolean => {
-  const envVal = `${process.env.AGLIT_SELF_AUTOMATION ?? ''}`.trim().toLowerCase();
+  const envVal =
+    `${process.env.AGLIT_ELECTRON_AUTOMATION ?? process.env.AGLIT_SELF_AUTOMATION ?? ''}`
+      .trim()
+      .toLowerCase();
   const isDisabled = envVal === '0' || envVal === 'false' || envVal === 'off';
   return !isDisabled && (envVal === '' || envVal === '1' || envVal === 'true' || envVal === 'on');
 };
@@ -1430,11 +1433,12 @@ import { fixAllVenvConfigs } from '../api/src/utils/python-env';
 fixAllVenvConfigs();
 
 const rawSelfAutomationId =
+  process.env.AGLIT_ELECTRON_AUTOMATION_ID ??
   process.env.AGLIT_SELF_AUTOMATION_ID ??
   process.env.AGLIT_APP_INSTANCE_ID ??
   process.env.npm_lifecycle_event ??
   'default';
-const SELF_AUTOMATION_APP_ID = PathManager.normalizeSelfAutomationAppId(rawSelfAutomationId);
+const SELF_AUTOMATION_APP_ID = PathManager.normalizeElectronAutomationAppId(rawSelfAutomationId);
 
 const closeSelfAutomationProxy = async () => {
   if (!selfAutomationProxyServer) {
@@ -1685,7 +1689,7 @@ const createSelfAutomationProxy = async (params: {
 };
 
 const ensureSelfAutomationDebugging = () => {
-  const configPath = PathManager.getSelfAutomationConfigPath(SELF_AUTOMATION_APP_ID);
+  const configPath = PathManager.getElectronAutomationConfigPath(SELF_AUTOMATION_APP_ID);
 
   if (!isSelfAutomationEnabled()) {
     void closeSelfAutomationProxy();
@@ -1703,7 +1707,10 @@ const ensureSelfAutomationDebugging = () => {
   console.log(`🆔 [SelfAutomation] Instance ID: ${SELF_AUTOMATION_APP_ID}`);
 
   const host = '127.0.0.1';
-  const requestedPublicPort = Number.parseInt(process.env.AGLIT_SELF_DEBUG_PORT ?? '', 10);
+  const requestedPublicPort = Number.parseInt(
+    process.env.AGLIT_ELECTRON_DEBUG_PORT ?? process.env.AGLIT_SELF_DEBUG_PORT ?? '',
+    10
+  );
   const randomPublicStart = randomInt(SELF_AUTOMATION_PORT_MIN, SELF_AUTOMATION_PORT_MAX);
   const randomInternalStart = randomInt(SELF_AUTOMATION_PORT_MIN, SELF_AUTOMATION_PORT_MAX);
   const token = randomBytes(24).toString('hex');
@@ -1749,7 +1756,7 @@ const ensureSelfAutomationDebugging = () => {
           `🛰️ [SelfAutomation] Instance "${SELF_AUTOMATION_APP_ID}" listening on ${host}:${publicPort}`
         );
         console.log(
-          `🔐 [SelfAutomation] Attachments require the shared token and browserId aglit-self:${SELF_AUTOMATION_APP_ID}`
+          `🔐 [SelfAutomation] Attachments require the shared token and browserId electron-automation:${SELF_AUTOMATION_APP_ID}`
         );
       } catch (error) {
         console.warn('⚠️ [SelfAutomation] Failed to persist config file:', error);

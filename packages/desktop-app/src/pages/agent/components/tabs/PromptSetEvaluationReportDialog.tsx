@@ -194,7 +194,9 @@ Please analyze and respond with JSON in this exact format:
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-800/60 px-6 py-4">
           <div>
-            <h2 className="text-lg font-semibold text-slate-100">Evaluation Report</h2>
+            <h2 className="text-lg font-semibold text-slate-100">
+              {t('agents.evaluation.report.title')}
+            </h2>
             <p className="text-sm text-slate-400">
               {run.promptSetName} • v{run.agentVersion || '1.0'}
             </p>
@@ -218,14 +220,18 @@ Please analyze and respond with JSON in this exact format:
                     <CheckCircle2 className="h-5 w-5 text-emerald-400" />
                     <span className="text-2xl font-bold text-emerald-400">{stats.passed}</span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">Passed</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {t('agents.evaluation.report.summary.passed')}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4 text-center">
                   <div className="flex items-center justify-center gap-2">
                     <XCircle className="h-5 w-5 text-red-400" />
                     <span className="text-2xl font-bold text-red-400">{stats.failed}</span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">Failed</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {t('agents.evaluation.report.summary.failed')}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4 text-center">
                   <div className="flex items-center justify-center gap-2">
@@ -234,7 +240,9 @@ Please analyze and respond with JSON in this exact format:
                       {stats.avgScore !== null ? `${Math.round(stats.avgScore)}%` : '—'}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">Avg Score</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {t('agents.evaluation.report.summary.averageScore')}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-slate-800/60 bg-slate-950/50 p-4 text-center">
                   <div className="flex items-center justify-center gap-2">
@@ -247,7 +255,9 @@ Please analyze and respond with JSON in this exact format:
                         : '—'}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">Avg Duration</p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {t('agents.evaluation.report.summary.averageDuration')}
+                  </p>
                 </div>
               </div>
 
@@ -255,7 +265,7 @@ Please analyze and respond with JSON in this exact format:
               <div className="rounded-xl border border-slate-800/60 bg-slate-950/40 p-4">
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-300">
                   <BarChart3 className="h-4 w-4" />
-                  Score Distribution
+                  {t('agents.evaluation.report.scoreDistribution')}
                 </h3>
                 <div className="space-y-2">
                   <div className="flex items-center gap-3">
@@ -323,7 +333,7 @@ Please analyze and respond with JSON in this exact format:
                   <div className="mb-3 flex items-center justify-between">
                     <h3 className="flex items-center gap-2 text-sm font-semibold text-purple-400">
                       <Sparkles className="h-4 w-4" />
-                      AI Error Analysis
+                      {t('agents.evaluation.report.aiAnalysis.title')}
                     </h3>
                     {!aiAnalysis && (
                       <button
@@ -334,12 +344,12 @@ Please analyze and respond with JSON in this exact format:
                         {aiAnalysisLoading ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            Analyzing...
+                            {t('agents.evaluation.report.aiAnalysis.analyzing')}
                           </>
                         ) : (
                           <>
                             <Sparkles className="h-3.5 w-3.5" />
-                            Analyze with AI
+                            {t('agents.evaluation.report.aiAnalysis.analyzeAction')}
                           </>
                         )}
                       </button>
@@ -362,7 +372,9 @@ Please analyze and respond with JSON in this exact format:
                       {/* Error Patterns */}
                       {aiAnalysis.patterns.length > 0 && (
                         <div className="space-y-2">
-                          <p className="text-xs font-medium text-slate-400">Error Patterns</p>
+                          <p className="text-xs font-medium text-slate-400">
+                            {t('agents.evaluation.report.aiAnalysis.errorPatterns')}
+                          </p>
                           {aiAnalysis.patterns.map((pattern, idx) => (
                             <div
                               key={idx}
@@ -374,12 +386,16 @@ Please analyze and respond with JSON in this exact format:
                                     {pattern.category}
                                   </p>
                                   <p className="mt-1 text-xs text-slate-500">
-                                    {pattern.count} prompt{pattern.count > 1 ? 's' : ''} affected
+                                    {t('agents.evaluation.report.aiAnalysis.promptsAffected', {
+                                      count: pattern.count,
+                                    })}
                                   </p>
                                 </div>
                               </div>
                               <p className="mt-2 text-xs text-slate-400">
-                                <span className="font-medium text-slate-300">Root cause:</span>{' '}
+                                <span className="font-medium text-slate-300">
+                                  {t('agents.evaluation.report.aiAnalysis.rootCauseLabel')}
+                                </span>{' '}
                                 {pattern.rootCause}
                               </p>
                               <div className="mt-2 flex items-start gap-2 rounded-lg bg-emerald-500/10 p-2">
@@ -394,7 +410,9 @@ Please analyze and respond with JSON in this exact format:
                       {/* Overall Recommendations */}
                       {aiAnalysis.overallRecommendations.length > 0 && (
                         <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3">
-                          <p className="mb-2 text-xs font-medium text-sky-400">Recommendations</p>
+                          <p className="mb-2 text-xs font-medium text-sky-400">
+                            {t('agents.evaluation.report.aiAnalysis.recommendations')}
+                          </p>
                           <ul className="space-y-1.5">
                             {aiAnalysis.overallRecommendations.map((rec, idx) => (
                               <li key={idx} className="flex items-start gap-2 text-xs text-sky-200">
@@ -416,8 +434,7 @@ Please analyze and respond with JSON in this exact format:
                   ) : (
                     !aiAnalysisLoading && (
                       <p className="text-xs text-slate-500">
-                        Click "Analyze with AI" to get intelligent insights about error patterns and
-                        improvement suggestions.
+                        {t('agents.evaluation.report.aiAnalysis.emptyHint')}
                       </p>
                     )
                   )}
@@ -428,7 +445,7 @@ Please analyze and respond with JSON in this exact format:
               <div className="rounded-xl border border-slate-800/60 bg-slate-950/40 p-4">
                 <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-300">
                   <FileText className="h-4 w-4" />
-                  Per-Prompt Results ({run.results.length})
+                  {t('agents.evaluation.report.perPromptResults', { count: run.results.length })}
                 </h3>
                 <div className="max-h-80 space-y-2 overflow-y-auto">
                   {run.results.map((result: PromptEvaluationResult, idx: number) => (
@@ -444,7 +461,9 @@ Please analyze and respond with JSON in this exact format:
                           <p className="line-clamp-2 text-xs text-slate-300">{result.promptText}</p>
                           {result.errorMessage && (
                             <p className="mt-1 text-xs text-red-400">
-                              Error: {result.errorMessage}
+                              {t('agents.evaluation.report.errorPrefix', {
+                                error: result.errorMessage,
+                              })}
                             </p>
                           )}
                         </div>
@@ -474,7 +493,7 @@ Please analyze and respond with JSON in this exact format:
                               onClick={() => onViewSession(result.sessionId!, run.agentId)}
                               className="text-xs text-sky-400 hover:text-sky-300"
                             >
-                              View
+                              {t('common.action.view')}
                             </button>
                           )}
                         </div>
@@ -486,7 +505,7 @@ Please analyze and respond with JSON in this exact format:
                           <div className="flex items-center gap-2 mb-1.5">
                             <Image className="h-3.5 w-3.5 text-emerald-400" />
                             <span className="text-xs font-medium text-emerald-400">
-                              Proof of Completion
+                              {t('agents.evaluation.report.proofOfCompletion')}
                             </span>
                           </div>
                           <button
@@ -495,7 +514,7 @@ Please analyze and respond with JSON in this exact format:
                           >
                             <img
                               src={result.proofAssetUrl}
-                              alt="Proof of task completion"
+                              alt={t('agents.evaluation.report.proofImageAlt')}
                               className="h-24 w-auto max-w-full object-cover"
                             />
                             <div className="absolute inset-0 flex items-center justify-center bg-black/50 opacity-0 transition group-hover:opacity-100">
@@ -511,12 +530,18 @@ Please analyze and respond with JSON in this exact format:
 
               {/* Metadata */}
               <div className="flex flex-wrap gap-4 text-xs text-slate-500">
-                <span>Run ID: {run.id}</span>
+                <span>{t('agents.evaluation.report.runId', { id: run.id })}</span>
                 <span>
-                  Created: {run.createdAt ? new Date(run.createdAt).toLocaleString() : '—'}
+                  {t('agents.evaluation.report.createdAt', {
+                    date: run.createdAt ? new Date(run.createdAt).toLocaleString() : '—',
+                  })}
                 </span>
                 {run.completedAt && (
-                  <span>Completed: {new Date(run.completedAt).toLocaleString()}</span>
+                  <span>
+                    {t('agents.evaluation.report.completedAt', {
+                      date: new Date(run.completedAt).toLocaleString(),
+                    })}
+                  </span>
                 )}
               </div>
             </div>
@@ -539,7 +564,7 @@ Please analyze and respond with JSON in this exact format:
             </button>
             <img
               src={selectedProofUrl}
-              alt="Proof of task completion"
+              alt={t('agents.evaluation.report.proofImageAlt')}
               className="max-h-[85vh] max-w-[85vw] rounded-lg object-contain shadow-2xl"
               onClick={e => e.stopPropagation()}
             />

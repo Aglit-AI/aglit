@@ -3120,7 +3120,7 @@ export default function App(): React.JSX.Element {
               if (apiResponse.ok) {
                 console.log(`[Notifications] Tool ${action} successful for ${toolExecutionId}`);
 
-                // For "Autopilot", also enable agent mode (auto-approve) for the session
+                // For "Autopilot", also enable autopilot (auto-approve) for the session
                 if (actionIdentifier === 'approve_all' && sessionId) {
                   const agentModeUrl = appendRemoteAccessDeviceId(
                     `${REMOTE_ACCESS_API_URL}/chats/${encodeURIComponent(sessionId)}/agent-mode`,

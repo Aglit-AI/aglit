@@ -163,7 +163,7 @@ const deriveStreamIdFromWindow = (
   return deriveBrowserStreamId(sessionId, { windowId: resolvedWindowId ?? resolvedBrowserId });
 };
 
-type BrowserRuntime = 'chrome' | 'electron' | 'aglit-self';
+type BrowserRuntime = 'chrome' | 'electron' | 'electron-automation' | 'aglit-self';
 
 export interface BrowserCookieDefinition {
   name: string;
@@ -188,7 +188,8 @@ export interface BrowserSecurityOptions {
   startInFocus?: boolean;
   forkProfile?: boolean; // If true, clone profile data to isolated session directory
   displayNumber?: number; // Which display/screen to open the window on (0 = primary, 1 = secondary, etc.)
-  selfAutomationAppId?: string; // Target app identifier for aglit-self runtime
+  electronAutomationAppId?: string; // Target app identifier for electron-automation runtime
+  selfAutomationAppId?: string; // Legacy alias for electronAutomationAppId
   initialCookies?: BrowserCookieDefinition[];
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge'; // Browser type for desktop automation (OSA)
   tabId?: number; // Optional tab ID for extension sessions
@@ -239,6 +240,7 @@ export interface BrowserSession {
   profileForked?: boolean;
   sessionProfilePath?: string;
   profileSourcePath?: string;
+  electronAutomationAppId?: string;
   selfAutomationAppId?: string;
   lastActivity: number;
 }
@@ -296,7 +298,7 @@ export interface DebuggerSessionState {
   windowId: string;
 }
 
-interface SelfAutomationConfig {
+interface ElectronAutomationConfig {
   port: number;
   host: string;
   updatedAt?: string;
@@ -582,6 +584,18 @@ export class PlaywrightBrowserProvider {
     }
 
     return trimmed;
+  }
+
+  private isElectronAutomationRuntime(runtime: BrowserRuntime | undefined): boolean {
+    return runtime === 'electron-automation' || runtime === 'aglit-self';
+  }
+
+  private isElectronAutomationWindowId(windowId: string | undefined): boolean {
+    if (typeof windowId !== 'string') {
+      return false;
+    }
+    const normalized = windowId.trim().toLowerCase();
+    return normalized.startsWith('electron-automation') || normalized.startsWith('aglit-self');
   }
 
   private async configureDevtoolsPreferences(sessionProfilePath: string): Promise<void> {
@@ -2147,13 +2161,13 @@ export class PlaywrightBrowserProvider {
     const internalSessionId = this.buildInternalSessionId(sessionId, agentId, normalizedBrowserId);
     let existingSession = this.sessions.get(internalSessionId);
     const requestedRuntimeRaw = options.runtime;
-    const isSelfBrowserId = normalizedBrowserId.startsWith('aglit-self');
-    const preferSelfRuntime = !requestedRuntimeRaw && isSelfBrowserId;
+    const isElectronAutomationBrowserId = this.isElectronAutomationWindowId(normalizedBrowserId);
+    const preferElectronAutomationRuntime = !requestedRuntimeRaw && isElectronAutomationBrowserId;
     const normalizedRequestedRuntime: BrowserRuntime =
       requestedRuntimeRaw === 'electron'
         ? 'electron'
-        : requestedRuntimeRaw === 'aglit-self' || preferSelfRuntime
-          ? 'aglit-self'
+        : this.isElectronAutomationRuntime(requestedRuntimeRaw) || preferElectronAutomationRuntime
+          ? 'electron-automation'
           : 'chrome';
     const runtime: BrowserRuntime = normalizedRequestedRuntime;
     const isChromeRuntime = runtime === 'chrome';
@@ -2272,13 +2286,12 @@ export class PlaywrightBrowserProvider {
 
     const profileInitialCookies = this.extractProfileCookies(loadedBrowserProfile);
 
-    const selfAutomationAppId =
-      runtime === 'aglit-self'
-        ? this.resolveSelfAutomationAppId(normalizedBrowserId, options)
-        : undefined;
+    const electronAutomationAppId = this.isElectronAutomationRuntime(runtime)
+      ? this.resolveElectronAutomationAppId(normalizedBrowserId, options)
+      : undefined;
 
-    if (runtime === 'aglit-self') {
-      return this.attachToSelfRuntime({
+    if (this.isElectronAutomationRuntime(runtime)) {
+      return this.attachToElectronAutomationRuntime({
         agentId,
         sessionId,
         windowId: normalizedBrowserId,
@@ -2286,7 +2299,7 @@ export class PlaywrightBrowserProvider {
         timeoutMs,
         allowedOrigins,
         sessionPath,
-        appId: selfAutomationAppId ?? 'default',
+        appId: electronAutomationAppId ?? 'default',
       });
     }
 
@@ -2646,24 +2659,34 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private resolveSelfAutomationAppId(windowId: string, options?: BrowserSecurityOptions): string {
+  private resolveElectronAutomationAppId(
+    windowId: string,
+    options?: BrowserSecurityOptions
+  ): string {
+    if (options?.electronAutomationAppId) {
+      return PathManager.normalizeElectronAutomationAppId(options.electronAutomationAppId);
+    }
     if (options?.selfAutomationAppId) {
-      return PathManager.normalizeSelfAutomationAppId(options.selfAutomationAppId);
+      return PathManager.normalizeElectronAutomationAppId(options.selfAutomationAppId);
     }
 
-    if (windowId?.toLowerCase().startsWith('aglit-self')) {
+    const normalizedWindowId = windowId?.toLowerCase?.() ?? '';
+    if (
+      normalizedWindowId.startsWith('aglit-self') ||
+      normalizedWindowId.startsWith('electron-automation')
+    ) {
       const parts = windowId.split(':');
       if (parts.length > 1) {
-        return PathManager.normalizeSelfAutomationAppId(parts.slice(1).join(':'));
+        return PathManager.normalizeElectronAutomationAppId(parts.slice(1).join(':'));
       }
     }
 
     return 'default';
   }
 
-  private readSelfAutomationConfig(appId: string): SelfAutomationConfig | null {
+  private readElectronAutomationConfig(appId: string): ElectronAutomationConfig | null {
     try {
-      const configPath = PathManager.getSelfAutomationConfigPath(appId);
+      const configPath = PathManager.getElectronAutomationConfigPath(appId);
       if (!fs.existsSync(configPath)) {
         return null;
       }
@@ -2690,12 +2713,12 @@ export class PlaywrightBrowserProvider {
         appId,
       };
     } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to read self-automation config:', error);
+      console.warn('⚠️ [BrowserService] Failed to read electron-automation config:', error);
       return null;
     }
   }
 
-  private async attachToSelfRuntime(params: {
+  private async attachToElectronAutomationRuntime(params: {
     agentId: string;
     sessionId: string;
     windowId: string;
@@ -2705,10 +2728,10 @@ export class PlaywrightBrowserProvider {
     sessionPath: string;
     appId: string;
   }): Promise<BrowserSession> {
-    const config = this.readSelfAutomationConfig(params.appId);
+    const config = this.readElectronAutomationConfig(params.appId);
     if (!config) {
       throw new Error(
-        `Self automation runtime is not configured for app "${params.appId}". Launch the corresponding desktop app with self automation enabled to attach.`
+        `Electron automation runtime is not configured for app "${params.appId}". Launch the desktop app with automation enabled to attach.`
       );
     }
 
@@ -2750,7 +2773,7 @@ export class PlaywrightBrowserProvider {
       userActions: [],
       agentId: params.agentId,
       createdAt: new Date(),
-      runtime: 'aglit-self',
+      runtime: 'electron-automation',
       browserPid: config.pid,
       debuggingPort: config.port,
       tracingSupported: false,
@@ -2767,6 +2790,7 @@ export class PlaywrightBrowserProvider {
       profileSourcePath: undefined,
       networkBlockingEnabled: false,
       networkBlockingAllowedOrigins: null,
+      electronAutomationAppId: params.appId,
       selfAutomationAppId: params.appId,
       lastActivity: Date.now(),
     };
@@ -2791,7 +2815,7 @@ export class PlaywrightBrowserProvider {
     await this.registerProfileSessionStart(session);
 
     console.log(
-      `🤝 [BrowserService] Attached to self automation session ${params.sessionId} for app "${params.appId}" (${config.host}:${config.port})`
+      `🤝 [BrowserService] Attached to electron automation session ${params.sessionId} for app "${params.appId}" (${config.host}:${config.port})`
     );
 
     return session;
@@ -5864,7 +5888,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
     if (
       session.runtime !== 'chrome' &&
       session.runtime !== 'electron' &&
-      session.runtime !== 'aglit-self'
+      !this.isElectronAutomationRuntime(session.runtime)
     ) {
       throw new Error(
         `Screencast is only supported for chromium or electron sessions (session: ${sessionId})`
@@ -8015,7 +8039,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<{ success: boolean; pageIndex: number; url: string; title: string }> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime === 'electron' || session.runtime === 'aglit-self') {
+    if (session.runtime === 'electron' || this.isElectronAutomationRuntime(session.runtime)) {
       throw new Error('Electron runtime does not support opening additional tabs.');
     }
 
@@ -8054,7 +8078,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
   ): Promise<{ success: boolean; remainingPages: number }> {
     const session = this.requireSession(sessionId);
 
-    if (session.runtime === 'electron' || session.runtime === 'aglit-self') {
+    if (session.runtime === 'electron' || this.isElectronAutomationRuntime(session.runtime)) {
       throw new Error(
         'Electron runtime does not support closing individual tabs. Use close_browser instead.'
       );

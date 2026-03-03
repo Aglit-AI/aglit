@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
 import { DetailSectionCard } from '../../../../components/DetailSectionCard';
@@ -22,23 +24,32 @@ export function EvaluationFeedbackTable({
   onPageChange,
   onOpenDetails,
 }: EvaluationFeedbackTableProps) {
+  const { t } = useTypedTranslation();
   const totalPages = Math.ceil(totalEntries / pageSize);
   const start = (page - 1) * pageSize + 1;
   const end = Math.min(page * pageSize, totalEntries);
 
   return (
     <DetailSectionCard
-      title="Evaluation Feedback"
-      description="Click a row to view detailed evaluation context."
+      title={t('agents.evaluation.feedbackTable.title')}
+      description={t('agents.evaluation.feedbackTable.description')}
     >
       <div className="overflow-x-auto rounded-2xl border border-slate-800/60 bg-slate-950/40">
         <table className="min-w-full text-sm text-slate-200">
           <thead className="bg-slate-900/60 text-[11px] font-semibold uppercase tracking-[0.2em] text-slate-400">
             <tr>
-              <th className="px-4 py-3 text-left font-semibold">Feedback</th>
-              <th className="px-4 py-3 text-left font-semibold">Score</th>
-              <th className="px-4 py-3 text-left font-semibold">Timestamp</th>
-              <th className="px-4 py-3 text-left font-semibold">Version</th>
+              <th className="px-4 py-3 text-left font-semibold">
+                {t('agents.evaluation.feedbackTable.columns.feedback')}
+              </th>
+              <th className="px-4 py-3 text-left font-semibold">
+                {t('agents.evaluation.feedbackTable.columns.score')}
+              </th>
+              <th className="px-4 py-3 text-left font-semibold">
+                {t('agents.evaluation.feedbackTable.columns.timestamp')}
+              </th>
+              <th className="px-4 py-3 text-left font-semibold">
+                {t('agents.evaluation.feedbackTable.columns.version')}
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/70">
@@ -55,16 +66,22 @@ export function EvaluationFeedbackTable({
                         {entry.feedback}
                       </div>
                     ) : (
-                      <span className="text-slate-500">No feedback provided</span>
+                      <span className="text-slate-500">
+                        {t('agents.evaluation.feedbackTable.noFeedbackProvided')}
+                      </span>
                     )}
                   </td>
                   <td className="px-4 py-4 align-top text-xs whitespace-nowrap">
                     {typeof entry.score === 'number' ? (
-                      <span className={`font-medium ${
-                        entry.score >= 0.7 ? 'text-emerald-400' :
-                        entry.score >= 0.4 ? 'text-amber-400' :
-                        'text-red-400'
-                      }`}>
+                      <span
+                        className={`font-medium ${
+                          entry.score >= 0.7
+                            ? 'text-emerald-400'
+                            : entry.score >= 0.4
+                              ? 'text-amber-400'
+                              : 'text-red-400'
+                        }`}
+                      >
                         {Math.round(entry.score * 100)}%
                       </span>
                     ) : (
@@ -72,7 +89,9 @@ export function EvaluationFeedbackTable({
                     )}
                   </td>
                   <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
-                    {entry.completedAt ? new Date(entry.completedAt).toLocaleString() : 'Unknown'}
+                    {entry.completedAt
+                      ? new Date(entry.completedAt).toLocaleString()
+                      : t('common.status.unknown')}
                   </td>
                   <td className="px-4 py-4 align-top text-xs text-slate-400 whitespace-nowrap">
                     {entry.agentVersion || versionFallback || 'v1.0'}
@@ -87,7 +106,11 @@ export function EvaluationFeedbackTable({
       {totalPages > 1 && (
         <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-800/60 bg-slate-950/50 px-4 py-3 text-xs text-slate-400">
           <div>
-            Showing {start}–{end} of {totalEntries} evaluations
+            {t('agents.evaluation.feedbackTable.showingRange', {
+              start,
+              end,
+              total: totalEntries,
+            })}
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -96,17 +119,17 @@ export function EvaluationFeedbackTable({
               className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
-              Previous
+              {t('common.action.previous')}
             </button>
             <span className="text-xs text-slate-400">
-              {page} of {totalPages}
+              {t('agents.evaluation.feedbackTable.pageOf', { page, total: totalPages })}
             </span>
             <button
               onClick={() => onPageChange(Math.min(totalPages, page + 1))}
               disabled={page === totalPages}
               className="inline-flex items-center gap-1 rounded-full border border-slate-700/60 px-3 py-1 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Next
+              {t('common.action.next')}
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           </div>

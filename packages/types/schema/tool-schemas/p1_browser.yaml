@@ -52,10 +52,20 @@ p1_browser:
       # Navigate params
       url:
         type: string
-        description: "URL to open."
+        description: "URL to open. Required for runtime=chrome. Optional for runtime=electron-automation (attach-only)."
+      runtime:
+        type: string
+        enum: [ chrome, electron-automation ]
+        description: "Execution runtime. Use electron-automation to attach to an Electron app exposed via CDP."
+      electronAutomationAppId:
+        type: string
+        description: "Electron automation app ID. For attach-only flows this resolves the per-app CDP config file."
+      selfAutomationAppId:
+        type: string
+        description: "Legacy alias for electronAutomationAppId."
       windowId:
         type: string
-        description: "Existing browser session ID."
+        description: "Existing browser session ID. For electron automation, use electron-automation:<appId>."
       browserType:
         type: string
         enum: [ chrome, safari, firefox, edge ]

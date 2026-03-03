@@ -22,7 +22,7 @@ import {
   Container as ContainerIcon,
   Earth,
   Home,
-  Monitor,
+  LayoutGrid,
   Printer,
   Puzzle,
   Settings,
@@ -391,41 +391,40 @@ export const Sidebar = memo(function Sidebar({
       Icon: Puzzle,
       title: t('common.sidebar.tools.items.mcp.description'),
     },
+    {
+      view: 'skills',
+      label: t('common.nav.skills'),
+      Icon: BookOpen,
+      title: t('common.nav.skills'),
+    },
   ];
-  const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp'];
+  const toolsGroupViews: View[] = ['tools-builtin', 'tools-custom', 'tools-mcp', 'skills'];
   const isToolsSectionActive = toolsGroupViews.includes(currentView);
+  const toolsAndSkillsLabel = `${t('common.nav.tools')} & ${t('common.nav.skills')}`;
 
-  const devicesCategoryItems: Array<{
-    view: View;
-    label: string;
-    Icon: SidebarIcon;
-    title: string;
-  }> = [
-    {
-      view: 'devices',
-      label: t('common.sidebar.devices.items.tvs.label'),
-      Icon: Tv,
-      title: t('common.sidebar.devices.items.tvs.description'),
-    },
-    {
-      view: 'devices-smart-home',
-      label: t('common.sidebar.devices.items.smartHome.label'),
-      Icon: Home,
-      title: t('common.sidebar.devices.items.smartHome.description'),
-    },
-    {
-      view: 'devices-printers',
-      label: t('common.sidebar.devices.items.printers.label'),
-      Icon: Printer,
-      title: t('common.sidebar.devices.items.printers.description'),
-    },
+  const securityGroupViews: View[] = [
+    'security-sessions',
+    'apps',
+    'browser',
+    'container',
+    'devices',
+    'devices-smart-home',
+    'devices-printers',
   ];
-  const devicesGroupViews: View[] = ['devices', 'devices-smart-home', 'devices-printers'];
-  const isDevicesSectionActive = devicesGroupViews.includes(currentView);
-
-  const securityGroupViews: View[] = ['security-sessions', 'browser', 'container'];
   const isSecuritySectionActive = securityGroupViews.includes(currentView);
   const isAglitsSectionActive = isActiveView('aglits');
+  const primaryNavButtonClass = (active: boolean): string =>
+    `group flex w-full items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+      active
+        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+        : 'border-transparent bg-transparent text-slate-300 hover:bg-slate-900/45 hover:text-white'
+    }`;
+  const subgroupPillClass = (active: boolean): string =>
+    `group inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+      active
+        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
+        : 'border-transparent bg-transparent text-slate-300 hover:bg-slate-900/45 hover:text-white'
+    }`;
 
   const securityCategoryItems: Array<{
     view: View;
@@ -444,6 +443,24 @@ export const Sidebar = memo(function Sidebar({
       label: t('common.sidebar.security.items.apps.label'),
       Icon: Puzzle,
       title: t('common.sidebar.security.items.apps.description'),
+    },
+    {
+      view: 'devices',
+      label: t('common.sidebar.devices.items.tvs.label'),
+      Icon: Tv,
+      title: t('common.sidebar.devices.items.tvs.description'),
+    },
+    {
+      view: 'devices-smart-home',
+      label: t('common.sidebar.devices.items.smartHome.label'),
+      Icon: Home,
+      title: t('common.sidebar.devices.items.smartHome.description'),
+    },
+    {
+      view: 'devices-printers',
+      label: t('common.sidebar.devices.items.printers.label'),
+      Icon: Printer,
+      title: t('common.sidebar.devices.items.printers.description'),
     },
     {
       view: 'browser',
@@ -465,70 +482,74 @@ export const Sidebar = memo(function Sidebar({
     </span>
   ) : null;
 
-  const arcNavRows: Array<
-    Array<{
-      key: string;
-      view: View;
-      label: string;
-      Icon: SidebarIcon;
-      active: boolean;
-      title: string;
-      badge?: React.ReactNode;
-    }>
-  > = [
-    [
-      {
-        key: 'home',
-        view: 'home',
-        label: t('common.nav.home'),
-        Icon: Home,
-        active: isActiveView('home'),
-        title: t('common.nav.home'),
-      },
-      {
-        key: 'agents',
-        view: 'agents',
-        label: t('common.nav.agents'),
-        Icon: Bot,
-        active: isActiveView('agents'),
-        title: t('common.nav.agents'),
-        badge: publishedAgentsBadge,
-      },
-      {
-        key: 'tasks',
-        view: 'tasks',
-        label: t('common.nav.tasks'),
-        Icon: CalendarClock,
-        active: isActiveView('tasks'),
-        title: t('common.nav.tasks'),
-      },
-    ],
-    [
-      {
-        key: 'tools',
-        view: 'tools-builtin',
-        label: t('common.nav.tools'),
-        Icon: Wrench,
-        active: isToolsSectionActive,
-        title: t('common.nav.tools'),
-      },
-      {
-        key: 'skills',
-        view: 'skills',
-        label: t('common.nav.skills'),
-        Icon: BookOpen,
-        active: isActiveView('skills'),
-        title: t('common.nav.skills'),
-      },
-      {
-        key: 'devices',
-        view: 'devices',
-        label: t('common.nav.devices'),
-        Icon: Monitor,
-        active: isDevicesSectionActive,
-        title: t('common.nav.devices'),
-      },
-    ],
+  const primaryPillItems: Array<{
+    key: string;
+    view: View;
+    label: string;
+    Icon: SidebarIcon;
+    active: boolean;
+    title: string;
+    onClick?: () => void;
+    badge?: React.ReactNode;
+  }> = [
+    {
+      key: 'home',
+      view: 'home',
+      label: t('common.nav.home'),
+      Icon: Home,
+      active: isActiveView('home'),
+      title: t('common.nav.home'),
+    },
+    {
+      key: 'agents',
+      view: 'agents',
+      label: t('common.nav.agents'),
+      Icon: Bot,
+      active: isActiveView('agents'),
+      title: t('common.nav.agents'),
+      badge: publishedAgentsBadge,
+    },
+    {
+      key: 'tasks',
+      view: 'tasks',
+      label: t('common.nav.tasks'),
+      Icon: CalendarClock,
+      active: isActiveView('tasks'),
+      title: t('common.nav.tasks'),
+    },
+    {
+      key: 'widgets',
+      view: 'widgets',
+      label: t('home.widgets.title'),
+      Icon: LayoutGrid,
+      active: isActiveView('widgets'),
+      title: t('home.widgets.subtitle'),
+    },
+    {
+      key: 'tools',
+      view: 'tools-builtin',
+      label: toolsAndSkillsLabel,
+      Icon: Wrench,
+      active: isToolsSectionActive,
+      title: toolsAndSkillsLabel,
+    },
+    {
+      key: 'security',
+      view: 'security-sessions',
+      label: t('common.nav.security'),
+      Icon: Shield,
+      active: isSecuritySectionActive,
+      title: t('common.nav.security'),
+    },
+    {
+      key: 'aglits',
+      view: 'aglits',
+      label: t('common.nav.aglits'),
+      Icon: Boxes,
+      active: isAglitsSectionActive,
+      title: t('common.sidebar.aglitsDescription'),
+      onClick: handleOpenAglitsPage,
+    },
   ];
 
   return (
@@ -553,9 +574,9 @@ export const Sidebar = memo(function Sidebar({
           )}
           */}
 
-          <nav className="space-y-2 px-2 pt-8">
+          <nav className="space-y-1 px-2 pt-5">
             {collapsed ? (
-              <div className="space-y-1">
+              <div className="space-y-0.5">
                 <SidebarNavButton
                   collapsed={collapsed}
                   icon={Home}
@@ -596,28 +617,19 @@ export const Sidebar = memo(function Sidebar({
                 <SidebarNavButton
                   collapsed={collapsed}
                   icon={Wrench}
-                  label={t('common.nav.tools')}
-                  title={t('common.nav.tools')}
+                  label={toolsAndSkillsLabel}
+                  title={toolsAndSkillsLabel}
                   active={isToolsSectionActive}
                   onClick={() => onNavigate?.('tools-builtin')}
                   className="hover:-translate-y-[1px]"
                 />
                 <SidebarNavButton
                   collapsed={collapsed}
-                  icon={BookOpen}
-                  label={t('common.nav.skills')}
-                  title={t('common.nav.skills')}
-                  active={isActiveView('skills')}
-                  onClick={() => onNavigate?.('skills')}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Monitor}
-                  label={t('common.nav.devices')}
-                  title={t('common.nav.devices')}
-                  active={isDevicesSectionActive}
-                  onClick={() => onNavigate?.('devices')}
+                  icon={LayoutGrid}
+                  label={t('home.widgets.title')}
+                  title={t('home.widgets.subtitle')}
+                  active={isActiveView('widgets')}
+                  onClick={() => onNavigate?.('widgets')}
                   className="hover:-translate-y-[1px]"
                 />
                 <SidebarNavButton
@@ -632,56 +644,49 @@ export const Sidebar = memo(function Sidebar({
               </div>
             ) : (
               <>
-                <div className="space-y-2">
-                  {arcNavRows.map((row, rowIndex) => (
-                    <div key={`arc-row-${rowIndex}`} className="grid grid-cols-3 gap-2">
-                      {row.map(item => (
-                        <button
-                          key={item.key}
-                          onClick={() => onNavigate?.(item.view)}
-                          title={item.title}
-                          className={`group relative h-[66px] rounded-2xl border p-2.5 text-left transition-all duration-200 ${
-                            item.active
-                              ? 'border-sky-400/45 bg-slate-800/95 text-white shadow-[0_8px_18px_rgba(14,116,144,0.24)]'
-                              : 'border-slate-800 bg-slate-900/60 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                          }`}
-                        >
-                          <div className="flex h-full flex-col items-center justify-center gap-1.5">
-                            <span className="relative inline-flex">
-                              <item.Icon
-                                size={16}
-                                className="transition-transform group-hover:scale-105"
-                              />
-                              {item.badge}
-                            </span>
-                            <span className="truncate text-[11px] font-semibold leading-none">
-                              {item.label}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
+                <div className="space-y-0.5">
+                  {primaryPillItems.map(item => (
+                    <button
+                      key={item.key}
+                      onClick={() => {
+                        if (item.onClick) {
+                          item.onClick();
+                          return;
+                        }
+                        onNavigate?.(item.view);
+                      }}
+                      title={item.title}
+                      className={primaryNavButtonClass(item.active)}
+                    >
+                      <span className="relative inline-flex">
+                        <item.Icon
+                          size={14}
+                          className="transition-transform group-hover:scale-105"
+                        />
+                        {item.badge}
+                      </span>
+                      <span className="min-w-0 truncate text-left">{item.label}</span>
+                    </button>
                   ))}
                 </div>
 
                 {isToolsSectionActive && (
-                  <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
-                    <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
+                  <div className="pt-0.5">
+                    <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500/90">
                       {t('common.sidebar.tools.title')}
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5">
+                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
                       {toolsCategoryItems.map(item => (
                         <button
                           key={item.view}
                           onClick={() => onNavigate?.(item.view)}
                           title={item.title}
-                          className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
-                            isActiveView(item.view)
-                              ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
-                              : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                          }`}
+                          className={subgroupPillClass(isActiveView(item.view))}
                         >
-                          <item.Icon size={12} />
+                          <item.Icon
+                            size={14}
+                            className="transition-transform group-hover:scale-105"
+                          />
                           <span className="truncate">{item.label}</span>
                         </button>
                       ))}
@@ -689,75 +694,27 @@ export const Sidebar = memo(function Sidebar({
                   </div>
                 )}
 
-                {isDevicesSectionActive && (
-                  <div className="rounded-2xl border border-slate-800/80 bg-slate-900/45 p-1.5">
-                    <div className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500">
-                      {t('common.sidebar.devices.title')}
+                {isSecuritySectionActive && (
+                  <div className="pt-0.5">
+                    <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500/90">
+                      {t('common.nav.security')}
                     </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {devicesCategoryItems.map(item => (
+                    <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-thin scrollbar-thumb-slate-700/70 scrollbar-track-transparent">
+                      {securityCategoryItems.map(item => (
                         <button
                           key={item.view}
                           onClick={() => onNavigate?.(item.view)}
                           title={item.title}
-                          className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
-                            isActiveView(item.view)
-                              ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
-                              : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                          }`}
+                          className={subgroupPillClass(isActiveView(item.view))}
                         >
-                          <item.Icon size={12} />
+                          <item.Icon
+                            size={14}
+                            className="transition-transform group-hover:scale-105"
+                          />
                           <span className="truncate">{item.label}</span>
                         </button>
                       ))}
                     </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                  <button
-                    onClick={handleOpenAglitsPage}
-                    className={`group flex w-full items-center justify-center gap-2 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
-                      isAglitsSectionActive
-                        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
-                        : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                    }`}
-                    title={t('common.sidebar.aglitsDescription')}
-                  >
-                    <Boxes size={14} className="transition-transform group-hover:scale-105" />
-                    <span>{t('common.nav.aglits')}</span>
-                  </button>
-                  <button
-                    onClick={() => onNavigate?.('security-sessions')}
-                    className={`group flex w-full items-center justify-center gap-2 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
-                      isSecuritySectionActive
-                        ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
-                        : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                    }`}
-                    title={t('common.nav.security')}
-                  >
-                    <Shield size={14} className="transition-transform group-hover:scale-105" />
-                    <span>{t('common.nav.security')}</span>
-                  </button>
-                </div>
-
-                {isSecuritySectionActive && (
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {securityCategoryItems.map(item => (
-                      <button
-                        key={item.view}
-                        onClick={() => onNavigate?.(item.view)}
-                        title={item.title}
-                        className={`flex items-center justify-center gap-1 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition-colors ${
-                          isActiveView(item.view)
-                            ? 'border-sky-400/45 bg-slate-800/90 text-sky-100'
-                            : 'border-slate-800 bg-slate-900/55 text-slate-300 hover:border-slate-700 hover:bg-slate-800/70 hover:text-white'
-                        }`}
-                      >
-                        <item.Icon size={12} />
-                        <span className="truncate">{item.label}</span>
-                      </button>
-                    ))}
                   </div>
                 )}
               </>
@@ -767,7 +724,7 @@ export const Sidebar = memo(function Sidebar({
           {/* Recent Conversations Panel */}
           <div
             className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
-              collapsed ? 'mt-4 opacity-95' : 'mt-6 opacity-100'
+              collapsed ? 'mt-1.5 opacity-95' : 'mt-2 opacity-100'
             }`}
           >
             {!collapsed && (

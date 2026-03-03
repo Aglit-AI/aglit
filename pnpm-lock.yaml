@@ -592,6 +592,19 @@ importers:
         specifier: workspace:*
         version: file:packages/testing
 
+  packages/meridian-aglit:
+    dependencies:
+      '@aglit-ai/template-aglit':
+        specifier: workspace:*
+        version: link:../template-aglit
+      '@aglit-ai/types':
+        specifier: workspace:*
+        version: link:../types
+    devDependencies:
+      typescript:
+        specifier: ^5.0.0
+        version: 5.9.3
+
   packages/mobile-app:
     dependencies:
       '@aglit-ai/types':

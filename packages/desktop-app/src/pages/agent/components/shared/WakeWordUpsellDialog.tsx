@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { Mic, Sparkles } from 'lucide-react';
 
 import { Dialog } from '../../../../components/Dialog';
@@ -16,18 +18,22 @@ export function WakeWordUpsellDialog({
   onEnable,
   onOpenSettings,
 }: WakeWordUpsellDialogProps) {
+  const { t } = useTypedTranslation();
+
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="Enable Smart Summon"
-      description="Turn on wake words to summon an agent hands-free."
+      title={t('agents.wakeWordUpsell.title')}
+      description={t('agents.wakeWordUpsell.description')}
     >
       <div className="space-y-4 text-sm text-slate-200">
         <p>
-          After enabling, just say <span className="font-semibold text-sky-300">"Hey Lucas"</span>{' '}
-          whenever you need your assistant. A voice window opens instantly so you can keep working
-          without clicking around.
+          {t('agents.wakeWordUpsell.introPrefix')}{' '}
+          <span className="font-semibold text-sky-300">
+            {t('agents.wakeWordUpsell.examplePhrase')}
+          </span>{' '}
+          {t('agents.wakeWordUpsell.introSuffix')}
         </p>
         <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-3">
           <div className="flex items-start gap-3">
@@ -35,27 +41,27 @@ export function WakeWordUpsellDialog({
               <Mic size={16} />
             </span>
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-100">What you get</p>
+              <p className="text-xs font-semibold text-slate-100">
+                {t('agents.wakeWordUpsell.whatYouGetTitle')}
+              </p>
               <ul className="space-y-1 text-xs text-slate-300">
                 <li className="flex items-center gap-2">
                   <Sparkles size={12} className="text-emerald-300" />
-                  Say "Hey Lucas" to summon your assistant hands-free.
+                  {t('agents.wakeWordUpsell.benefits.handsFree')}
                 </li>
                 <li className="flex items-center gap-2">
                   <Sparkles size={12} className="text-emerald-300" />
-                  Customize wake phrases for each agent.
+                  {t('agents.wakeWordUpsell.benefits.customizePhrases')}
                 </li>
                 <li className="flex items-center gap-2">
                   <Sparkles size={12} className="text-emerald-300" />
-                  Always-on listening while you work.
+                  {t('agents.wakeWordUpsell.benefits.alwaysOn')}
                 </li>
               </ul>
             </div>
           </div>
         </div>
-        <p className="text-xs text-slate-400">
-          You can turn this off anytime in Settings → System.
-        </p>
+        <p className="text-xs text-slate-400">{t('agents.wakeWordUpsell.settingsHint')}</p>
         <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800/70">
           {onOpenSettings ? (
             <button
@@ -63,7 +69,7 @@ export function WakeWordUpsellDialog({
               onClick={onOpenSettings}
               className="rounded-lg border border-slate-700/60 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800/60"
             >
-              Open settings
+              {t('agents.wakeWordUpsell.actions.openSettings')}
             </button>
           ) : null}
           <button
@@ -71,10 +77,10 @@ export function WakeWordUpsellDialog({
             onClick={onClose}
             className="rounded-lg border border-slate-700/60 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800/60"
           >
-            Not now
+            {t('agents.wakeWordUpsell.actions.notNow')}
           </button>
           <GradientButton onClick={onEnable} size="sm">
-            Enable Smart Summons
+            {t('agents.wakeWordUpsell.actions.enable')}
           </GradientButton>
         </div>
       </div>

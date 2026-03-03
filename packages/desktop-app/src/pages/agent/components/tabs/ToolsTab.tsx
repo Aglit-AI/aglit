@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { ChangeEvent, Fragment } from 'react';
 
 import { Popover, Transition } from '@headlessui/react';
@@ -56,6 +58,7 @@ export function ToolsTab({
   toolTimeoutSeconds,
   onToolTimeoutChange,
 }: ToolsTabProps) {
+  const { t } = useTypedTranslation();
   const isSystemAgent = (item?.categories?.includes('System') ?? false) || readOnly === true;
 
   const handleTimeoutInputChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -78,7 +81,7 @@ export function ToolsTab({
         <>
           <Popover.Button
             type="button"
-            aria-label="Tool access settings"
+            aria-label={t('agents.toolsTab.settingsAriaLabel')}
             className={`inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/60 text-slate-300 transition focus:outline-none focus:ring-2 focus:ring-sky-500 focus:ring-offset-1 focus:ring-offset-slate-950 ${
               open
                 ? 'bg-slate-900 text-white'
@@ -98,17 +101,18 @@ export function ToolsTab({
           >
             <Popover.Panel className="absolute right-0 z-20 mt-2 w-80 origin-top-right">
               <DetailSectionCard
-                title="Tool Access Controls"
-                description="Choose how this agent requests approval before running tools."
+                title={t('agents.toolsTab.controls.title')}
+                description={t('agents.toolsTab.controls.description')}
                 className="shadow-xl ring-1 ring-slate-800/80 bg-slate-950/90"
               >
                 <div className="space-y-4">
                   <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-700/70 bg-slate-950/60 px-3 py-2">
                     <div className="flex-1">
-                      <p className="text-sm font-medium text-slate-100">Approval for Risky Tools</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('agents.toolsTab.controls.riskyApproval.title')}
+                      </p>
                       <p className="text-xs text-slate-400">
-                        Pause execution and ask for a human decision before running tools that could
-                        modify files, exfiltrate data, or trigger new agents.
+                        {t('agents.toolsTab.controls.riskyApproval.description')}
                       </p>
                     </div>
                     <button
@@ -136,9 +140,11 @@ export function ToolsTab({
                     }`}
                   >
                     <div className="flex-1">
-                      <p className="text-sm font-medium text-slate-100">Ask for a reason</p>
+                      <p className="text-sm font-medium text-slate-100">
+                        {t('agents.toolsTab.controls.askReason.title')}
+                      </p>
                       <p className="text-xs text-slate-400">
-                        Show the agent’s explanation alongside approval requests.
+                        {t('agents.toolsTab.controls.askReason.description')}
                       </p>
                     </div>
                     <button
@@ -167,10 +173,11 @@ export function ToolsTab({
                   <div className="space-y-2 rounded-lg border border-slate-700/70 px-3 py-2 bg-slate-950/60">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex-1">
-                        <p className="text-sm font-medium text-slate-100">Tool timeout</p>
+                        <p className="text-sm font-medium text-slate-100">
+                          {t('agents.toolsTab.controls.timeout.title')}
+                        </p>
                         <p className="text-xs text-slate-400">
-                          Abort tools that run longer than this limit to keep sessions responsive.
-                          Leave blank for no timeout.
+                          {t('agents.toolsTab.controls.timeout.description')}
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -183,7 +190,9 @@ export function ToolsTab({
                           onChange={handleTimeoutInputChange}
                           className="w-20 rounded-md border border-slate-700/70 bg-slate-950/70 px-2 py-1 text-sm text-slate-100 shadow-sm transition focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500 disabled:cursor-not-allowed disabled:opacity-60"
                         />
-                        <span className="text-xs font-medium text-slate-400">sec</span>
+                        <span className="text-xs font-medium text-slate-400">
+                          {t('agents.toolsTab.controls.timeout.unit')}
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -199,15 +208,15 @@ export function ToolsTab({
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Tool Access"
-        description="Select the capabilities this agent can call and configure any required context."
+        title={t('agents.toolsTab.title')}
+        description={t('agents.toolsTab.description')}
         headerRight={settingsMenu}
       >
         {toolsLoading ? (
-          <div className="text-sm text-slate-400">Loading available tools…</div>
+          <div className="text-sm text-slate-400">{t('agents.toolsTab.loadingTools')}</div>
         ) : toolsError ? (
           <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200">
-            We couldn’t load the tool catalog. Please try again in a moment.
+            {t('agents.toolsTab.loadError')}
           </div>
         ) : (
           <AgentToolSelection
@@ -226,7 +235,9 @@ export function ToolsTab({
           />
         )}
         {saveStatus === 'saved' && !isSystemAgent ? (
-          <div className="text-xs text-green-600 dark:text-green-400">Saved successfully.</div>
+          <div className="text-xs text-green-600 dark:text-green-400">
+            {t('agents.toolsTab.savedSuccess')}
+          </div>
         ) : null}
       </DetailSectionCard>
     </div>

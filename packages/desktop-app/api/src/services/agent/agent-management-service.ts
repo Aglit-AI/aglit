@@ -1,4 +1,5 @@
 import * as crypto from 'crypto';
+import { spawnSync } from 'child_process';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
 import { container, delay, inject, singleton } from 'tsyringe';
@@ -106,6 +107,7 @@ const TOOL_ID_APPROVAL_REPLACEMENTS: Record<string, string> = {
   p1_custom: 'use a custom tool',
   p1_tool: 'manage tools',
   p1_task: 'manage tasks',
+  p1_widget: 'manage widgets',
   p1_todo: 'manage todos',
   p1_profile: 'use profiles',
   p1_model: 'use model settings',
@@ -452,7 +454,8 @@ const parsedDeferredRecoveryTimeout = parseDeferredRecoveryTimeoutSeconds(
 );
 const DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS =
   parsedDeferredRecoveryTimeout ?? DEFAULT_DEFERRED_TOOL_RECOVERY_TIMEOUT_SECONDS;
-const GEMINI_MIN_TOOL_DURATION_MS = 4_000;
+const GEMINI_MIN_TOOL_DURATION_MS = 2_000;
+const GEMINI_PRO_STATUS_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
 class ToolExecutionCancelledError extends Error {
   constructor(message: string) {
@@ -569,6 +572,13 @@ export class AgentManagementService {
   private pushNotificationService?: PushNotificationService;
   private liveStreamControllerService: LiveStreamControllerService | null;
   private approvalIntentClassifier: ApprovalIntentClassifier;
+  private geminiProStatusCache: {
+    checkedAt: number;
+    isPro: boolean | null;
+  } = {
+    checkedAt: 0,
+    isPro: null,
+  };
 
   constructor(
     private toolsProviderService: ToolsProviderService | null,
@@ -804,36 +814,138 @@ export class AgentManagementService {
       return 0;
     }
 
-    if (this.isGeminiProviderForToolTiming(params.providerHint)) {
-      return GEMINI_MIN_TOOL_DURATION_MS;
-    }
+    let geminiProviderDetected = this.isGeminiProviderForToolTiming(params.providerHint);
 
     const sessionPath =
       typeof params.sessionPath === 'string' && params.sessionPath.trim().length > 0
         ? params.sessionPath
         : null;
-    if (!sessionPath) {
+
+    if (!geminiProviderDetected && sessionPath) {
+      try {
+        const sessionConfig = readSessionConfig(sessionPath);
+        const providerSettings =
+          sessionConfig?.providerSettings && typeof sessionConfig.providerSettings === 'object'
+            ? (sessionConfig.providerSettings as Record<string, unknown>)
+            : null;
+        const chatProvider = providerSettings?.chatProvider;
+        if (this.isGeminiProviderForToolTiming(chatProvider)) {
+          geminiProviderDetected = true;
+        }
+        if (
+          !geminiProviderDetected &&
+          this.isGeminiProviderForToolTiming(sessionConfig?.provider)
+        ) {
+          geminiProviderDetected = true;
+        }
+      } catch {
+        // Best-effort only; if session config cannot be read, skip Gemini provider detection.
+      }
+    }
+
+    if (!geminiProviderDetected) {
       return 0;
     }
 
-    try {
-      const sessionConfig = readSessionConfig(sessionPath);
-      const providerSettings =
-        sessionConfig?.providerSettings && typeof sessionConfig.providerSettings === 'object'
-          ? (sessionConfig.providerSettings as Record<string, unknown>)
-          : null;
-      const chatProvider = providerSettings?.chatProvider;
-      if (this.isGeminiProviderForToolTiming(chatProvider)) {
-        return GEMINI_MIN_TOOL_DURATION_MS;
-      }
-      if (this.isGeminiProviderForToolTiming(sessionConfig?.provider)) {
-        return GEMINI_MIN_TOOL_DURATION_MS;
-      }
-    } catch {
-      // Best-effort only; if session config cannot be read, skip the Gemini delay.
+    const isGeminiPro = this.readGeminiProAccountStatus();
+    if (isGeminiPro === true) {
+      return 0;
     }
 
-    return 0;
+    return GEMINI_MIN_TOOL_DURATION_MS;
+  }
+
+  private readGeminiProAccountStatus(): boolean | null {
+    const now = Date.now();
+    const cacheAge = now - this.geminiProStatusCache.checkedAt;
+    if (cacheAge >= 0 && cacheAge < GEMINI_PRO_STATUS_CACHE_TTL_MS) {
+      return this.geminiProStatusCache.isPro;
+    }
+
+    const isPro = this.probeGeminiProAccountStatus();
+    this.geminiProStatusCache = {
+      checkedAt: now,
+      isPro,
+    };
+    return isPro;
+  }
+
+  private probeGeminiProAccountStatus(): boolean | null {
+    const geminiConfigDir = PathManager.getGeminiConfigDir();
+    const geminiHomeDir = path.dirname(geminiConfigDir);
+    let nodeExecutable = process.execPath;
+    try {
+      nodeExecutable = PathManager.getNodeExecutablePath();
+    } catch {
+      // Fall back to current runtime executable in dev/test contexts.
+    }
+    let moduleCwd = process.cwd();
+    try {
+      const geminiCorePackagePath = require.resolve('@google/gemini-cli-core/package.json');
+      moduleCwd = path.resolve(path.dirname(geminiCorePackagePath), '../../..');
+    } catch {
+      // Fall back to current working directory if package resolution fails.
+    }
+    const probeScript = `
+import { getOauthClient } from '@google/gemini-cli-core/dist/src/code_assist/oauth2.js';
+import { setupUser } from '@google/gemini-cli-core/dist/src/code_assist/setup.js';
+import { AuthType } from '@google/gemini-cli-core/dist/src/core/contentGenerator.js';
+
+const cfg = {
+  getProxy: () => undefined,
+  isBrowserLaunchSuppressed: () => true,
+};
+
+try {
+  const client = await getOauthClient(AuthType.LOGIN_WITH_GOOGLE, cfg);
+  const user = await setupUser(client);
+  const tier = typeof user?.userTier === 'string' ? user.userTier : '';
+  const tierName = typeof user?.userTierName === 'string' ? user.userTierName : '';
+  const isPro =
+    tier === 'standard-tier' ||
+    /\\b(pro|paid|standard|enterprise|business|advanced)\\b/i.test(tierName);
+  process.stdout.write(JSON.stringify({ isPro }));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ isPro: null }));
+  process.exitCode = 1;
+}
+`;
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GEMINI_CONFIG_DIR: geminiConfigDir,
+      GEMINI_HOST_CONFIG_DIR: geminiConfigDir,
+      GEMINI_DEFAULT_AUTH_TYPE: 'oauth-personal',
+      GEMINI_FORCE_FILE_STORAGE: 'true',
+      HOME: geminiHomeDir,
+      GEMINI_CLI_HOME: geminiHomeDir,
+      NODE_NO_WARNINGS: '1',
+    };
+    if (process.platform === 'win32') {
+      env.USERPROFILE = geminiHomeDir;
+      if (geminiHomeDir.length >= 2 && geminiHomeDir[1] === ':') {
+        env.HOMEDRIVE = geminiHomeDir.slice(0, 2);
+        env.HOMEPATH = geminiHomeDir.slice(2) || '\\';
+      }
+    }
+
+    const result = spawnSync(nodeExecutable, ['--input-type=module', '-e', probeScript], {
+      cwd: moduleCwd,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      encoding: 'utf8',
+      timeout: 15000,
+    });
+    if (result.status !== 0) {
+      return null;
+    }
+
+    try {
+      const parsed = JSON.parse((result.stdout || '').trim()) as { isPro?: unknown };
+      return parsed.isPro === true;
+    } catch {
+      return null;
+    }
   }
 
   private async waitForMinimumToolDuration(

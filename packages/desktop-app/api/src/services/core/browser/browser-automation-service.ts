@@ -788,6 +788,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     agentId: string,
     retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
+    const requestedRuntime = options.runtime;
+    if (requestedRuntime === 'electron-automation' || requestedRuntime === 'aglit-self') {
+      this.untrackDesktopSession(sessionId);
+      this.untrackExtensionSession(sessionId);
+      return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
+    }
+
     if (options.forcePlaywright) {
       this.untrackDesktopSession(sessionId);
       this.untrackExtensionSession(sessionId);

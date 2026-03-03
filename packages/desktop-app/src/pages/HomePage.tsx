@@ -1,6 +1,8 @@
 import analyticsService from '@/analytics';
+import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
+import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
@@ -469,17 +471,20 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       };
     }
   }, []);
-  const [, setShowChatDialog] = useState(false);
-  const [, setSessionAgentId] = useState('');
+  const [showChatDialog, setShowChatDialog] = useState(false);
+  const [sessionAgentId, setSessionAgentId] = useState('');
   const [, setSessionProvider] = useState<Provider>('codex');
   const [, setSessionModel] = useState<string | undefined>(undefined);
   const preferredProviderRef = useRef<Provider>('codex');
   const preferredModelRef = useRef<string | undefined>(undefined);
-  const [, setSessionInitialMessage] = useState('');
-  const [, setSessionAutoLaunch] = useState(false);
-  const [, setSessionMode] = useState<ChatUIMode>('text');
-  const [, setChatDialogKey] = useState(0);
-  const [, setSessionInitialSession] = useState<SessionConversation | null>(null);
+  const [sessionInitialMessage, setSessionInitialMessage] = useState('');
+  const [sessionAutoLaunch, setSessionAutoLaunch] = useState(false);
+  const [sessionMode, setSessionMode] = useState<ChatUIMode>('text');
+  const [chatDialogKey, setChatDialogKey] = useState(0);
+  const [sessionInitialSession, setSessionInitialSession] = useState<SessionConversation | null>(
+    null
+  );
+  const [sessionContext, setSessionContext] = useState<string | null>(null);
   const [sessionExampleTagFilter, setSessionExampleTagFilter] = useState<string | string[] | null>(
     null
   );
@@ -487,6 +492,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const pendingNavigation = useSessionNavigationStore(state => state.pendingRequest);
   const consumeNavigation = useSessionNavigationStore(state => state.consumeNavigation);
   const preferredUIMode = useProviderSettingsStore(state => state.preferredUIMode);
+  const canUseWindowedOverlay = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return Boolean((window as any).electronAPI?.avatarMode?.enable);
+  }, []);
 
   const applyRootAgentContext = useCallback(
     (
@@ -556,50 +567,46 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     []
   );
 
+  const openRootContextDialog = useCallback(
+    (contextId: RootAgentContextId, fallbackMessage: string) => {
+      const contextPayload = resolveRootAgentContext(contextId, fallbackMessage);
+      const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
+        examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
+        sessionContext: contextPayload.sessionContext,
+        skipMinimize: true,
+      });
+      if (opened) {
+        return;
+      }
+
+      const initialMessage = applyRootAgentContext(
+        contextId,
+        fallbackMessage,
+        contextPayload.sessionContext
+      );
+      setSessionAgentId(AGLIT_ASSISTANT_ID);
+      setSessionInitialSession(null);
+      setSessionInitialMessage(initialMessage);
+      setSessionAutoLaunch(Boolean(initialMessage));
+      setSessionMode('text');
+      setSessionContext(contextPayload.sessionContext ?? null);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
+    },
+    [AGLIT_ASSISTANT_ID, applyRootAgentContext, enableWindowedOverlay]
+  );
+
   const openBuildAgentDialog = useCallback(() => {
-    const contextPayload = resolveRootAgentContext(
-      ROOT_AGENT_CONTEXT_IDS.agentBuilder,
-      agentBuilderDefaultPhrase
-    );
-    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
-      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
-      sessionContext: contextPayload.sessionContext,
-      skipMinimize: true,
-    });
-    if (!opened) {
-      console.warn('[HomePage] Failed to open agent builder overlay.');
-    }
-  }, [AGLIT_ASSISTANT_ID, agentBuilderDefaultPhrase, enableWindowedOverlay]);
+    openRootContextDialog(ROOT_AGENT_CONTEXT_IDS.agentBuilder, agentBuilderDefaultPhrase);
+  }, [agentBuilderDefaultPhrase, openRootContextDialog]);
 
   const openBuildTaskDialog = useCallback(() => {
-    const contextPayload = resolveRootAgentContext(
-      ROOT_AGENT_CONTEXT_IDS.taskBuilder,
-      taskBuilderDefaultPhrase
-    );
-    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
-      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
-      sessionContext: contextPayload.sessionContext,
-      skipMinimize: true,
-    });
-    if (!opened) {
-      console.warn('[HomePage] Failed to open task builder overlay.');
-    }
-  }, [AGLIT_ASSISTANT_ID, enableWindowedOverlay, taskBuilderDefaultPhrase]);
+    openRootContextDialog(ROOT_AGENT_CONTEXT_IDS.taskBuilder, taskBuilderDefaultPhrase);
+  }, [openRootContextDialog, taskBuilderDefaultPhrase]);
 
   const openBuildToolDialog = useCallback(() => {
-    const contextPayload = resolveRootAgentContext(
-      ROOT_AGENT_CONTEXT_IDS.toolBuilder,
-      toolBuilderDefaultPhrase
-    );
-    const opened = enableWindowedOverlay(AGLIT_ASSISTANT_ID, null, 'text', {
-      examplePhraseTagFilter: contextPayload.examplePhraseTagFilter,
-      sessionContext: contextPayload.sessionContext,
-      skipMinimize: true,
-    });
-    if (!opened) {
-      console.warn('[HomePage] Failed to open tool builder overlay.');
-    }
-  }, [AGLIT_ASSISTANT_ID, enableWindowedOverlay, toolBuilderDefaultPhrase]);
+    openRootContextDialog(ROOT_AGENT_CONTEXT_IDS.toolBuilder, toolBuilderDefaultPhrase);
+  }, [openRootContextDialog, toolBuilderDefaultPhrase]);
 
   // Check remote configuration status for all agents using individual status endpoints
   // Use deferred execution to not block initial render
@@ -724,6 +731,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setSessionInitialMessage('');
     setSessionAutoLaunch(false);
     setSessionMode('text');
+    setSessionContext(null);
     setChatDialogKey(prev => prev + 1);
     setShowChatDialog(true);
     consumeNavigation();
@@ -767,21 +775,27 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         });
 
         if (effectiveMode === 'voice') {
-          enableWindowedOverlay(agentId, null, 'voice', {
+          const opened = enableWindowedOverlay(agentId, null, 'voice', {
             agentName: selectedAgent?.name,
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
             agentConfig: selectedAgent,
           });
+          if (!opened) {
+            setShowChatDialog(true);
+          }
         } else {
-          enableWindowedOverlay(agentId, null, 'text', {
+          const opened = enableWindowedOverlay(agentId, null, 'text', {
             agentName: selectedAgent?.name,
             introductionPhrases: selectedAgent?.introductionPhrases,
             examplePhraseTagFilter: nextExampleTagFilter,
             skipMinimize: true,
             agentConfig: selectedAgent,
           });
+          if (!opened) {
+            setShowChatDialog(true);
+          }
         }
 
         if (agentId !== AGLIT_ASSISTANT_ID) {
@@ -792,8 +806,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
         setSessionAutoLaunch(shouldAutoLaunch);
+        setSessionContext(null);
         setChatDialogKey(prev => prev + 1); // Force remount with new key
-        setShowChatDialog(true);
       } catch (error) {
         console.error('❌ [HomePage] Failed to open session dialog:', error);
         // Fallback: use current provider ref if fetch fails
@@ -807,6 +821,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         setSessionInitialSession(null);
         setSessionInitialMessage(starterMessage);
         setSessionAutoLaunch(shouldAutoLaunch);
+        setSessionContext(null);
         setChatDialogKey(prev => prev + 1);
         setShowChatDialog(true);
       }
@@ -850,15 +865,12 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   return (
-    <div className="relative flex h-full flex-col overflow-x-hidden overflow-y-auto bg-slate-950 text-slate-100">
-      {/* Background gradient matching web app */}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950" />
-
+    <div className="relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950 text-slate-100">
       {/* Grid overlay */}
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
+      <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
 
       {/* Floating particles */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
         {[...Array(12)].map((_, i) => (
           <div
             key={i}
@@ -884,6 +896,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         <div className="my-auto w-full">
+          <HomeAglitWidgetsRow />
+
           {homeTasks.length > 0 && (
             <section className="mb-4 sm:mb-5">
               <div className="mb-4 flex items-center gap-2">
@@ -1100,7 +1114,32 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         </div>
       </div>
 
-      {/* ChatDialog intentionally not rendered in main app; windowed overlay handles chat UI */}
+      {showChatDialog && !canUseWindowedOverlay && sessionAgentId ? (
+        <div className="fixed inset-0 z-50 bg-slate-950">
+          <ChatDialog
+            key={`home-session-${chatDialogKey}`}
+            isOpen={showChatDialog}
+            onClose={() => setShowChatDialog(false)}
+            agentId={sessionAgentId}
+            mode={sessionMode}
+            initialMessage={sessionInitialMessage}
+            autoLaunch={sessionAutoLaunch}
+            onAutoLaunchComplete={() => setSessionAutoLaunch(false)}
+            initialSession={sessionInitialSession}
+            allowSessionActions={true}
+            useOverlayChrome={false}
+            useCardChrome={false}
+            containerClassName="flex h-full min-h-0 bg-slate-950"
+            layout="public"
+            allowAgentNavigation={false}
+            headerVariant="publicChat"
+            sessionContext={sessionContext}
+            examplePhraseTagFilter={sessionExampleTagFilter}
+            voiceInputModeOverride="voice"
+            allowAppCapture={true}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }

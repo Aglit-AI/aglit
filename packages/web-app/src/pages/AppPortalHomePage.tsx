@@ -20,6 +20,7 @@ import { AnywhereAccessHint } from '../components/AnywhereAccessHint';
 import { AnywhereAccessSetupDialog } from '../components/AnywhereAccessSetupDialog';
 import { Footer } from '../components/Footer';
 import { LogoBadge } from '../components/LogoBadge';
+import { HomeWidgetsSection } from '../components/home/HomeWidgetsSection';
 import {
   Apple,
   ArrowRight,
@@ -2901,6 +2902,8 @@ export function AppPortalHomePage() {
                     })}
                   </div>
                 </div>
+
+                <HomeWidgetsSection enabled={Boolean(user)} />
 
                 <div className="space-y-4 pt-2 sm:pt-3">
                   <div className="flex items-center gap-2">

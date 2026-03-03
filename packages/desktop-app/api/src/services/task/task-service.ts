@@ -35,6 +35,14 @@ const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
 const RUN_KEY_PREFIX = 'run:';
+const MANAGED_TASK_RUNTIME_DATABASE = 'managed-task-runtime';
+const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
+
+type ManagedTaskRuntimeState = {
+  nextRunAt?: string;
+  lastRunAt?: string;
+  updatedAt: string;
+};
 
 function ensureTaskId(id: string): TaskId {
   return id as TaskId;
@@ -98,6 +106,46 @@ export class TaskService {
     return `${RUN_KEY_PREFIX}${runId}`;
   }
 
+  private getManagedTaskRuntimeKey(taskId: string): string {
+    return `${MANAGED_TASK_RUNTIME_KEY_PREFIX}${taskId}`;
+  }
+
+  private async getManagedTaskRuntimeState(
+    taskId: string
+  ): Promise<ManagedTaskRuntimeState | null> {
+    const runtime = await this.storageManager.get<ManagedTaskRuntimeState>(
+      MANAGED_TASK_RUNTIME_DATABASE,
+      this.getManagedTaskRuntimeKey(taskId)
+    );
+    if (!runtime || typeof runtime !== 'object') {
+      return null;
+    }
+    return runtime;
+  }
+
+  private async putManagedTaskRuntimeState(
+    taskId: string,
+    state: ManagedTaskRuntimeState
+  ): Promise<void> {
+    await this.storageManager.put(
+      MANAGED_TASK_RUNTIME_DATABASE,
+      this.getManagedTaskRuntimeKey(taskId),
+      state
+    );
+  }
+
+  private applyManagedTaskRuntimeState(task: Task, runtime: ManagedTaskRuntimeState | null): Task {
+    if (!runtime) {
+      return task;
+    }
+
+    return {
+      ...task,
+      ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
+      ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
+    };
+  }
+
   private sortTasks(tasks: Task[]): Task[] {
     return [...tasks].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -124,10 +172,11 @@ export class TaskService {
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const byId = new Map<string, Task>();
     tasks.forEach(task => byId.set(task.id, task));
-    snapshot.tasks.forEach(entry => {
+    for (const entry of snapshot.tasks) {
       // Pointer-managed resources are the source-of-truth; prefer them over legacy copied locals.
-      byId.set(entry.task.id, entry.task);
-    });
+      const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
+      byId.set(entry.task.id, this.applyManagedTaskRuntimeState(entry.task, runtimeState));
+    }
 
     return this.sortTasks(Array.from(byId.values()));
   }
@@ -136,7 +185,8 @@ export class TaskService {
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managed = snapshot.tasks.find(entry => entry.id === taskId);
     if (managed) {
-      return managed.task;
+      const runtimeState = await this.getManagedTaskRuntimeState(taskId);
+      return this.applyManagedTaskRuntimeState(managed.task, runtimeState);
     }
 
     const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
@@ -210,10 +260,35 @@ export class TaskService {
   }
 
   async updateTask(taskId: string, updates: UpdateTaskRequest): Promise<Task> {
-    if (await isManagedTaskId(this.storageManager, taskId)) {
-      throw new Error(
-        `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
-      );
+    const managedTask = await isManagedTaskId(this.storageManager, taskId);
+    if (managedTask) {
+      const providedKeys = Object.entries(updates)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+      const disallowed = providedKeys.filter(key => key !== 'nextRunAt');
+      if (disallowed.length > 0) {
+        throw new Error(
+          `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
+        );
+      }
+
+      const existing = await this.getTask(taskId);
+      if (!existing) {
+        throw new Error(`Task not found: ${taskId}`);
+      }
+      if (providedKeys.length === 0) {
+        return existing;
+      }
+
+      const now = new Date().toISOString();
+      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
+      const nextRuntime: ManagedTaskRuntimeState = {
+        ...runtime,
+        ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
+        updatedAt: now,
+      };
+      await this.putManagedTaskRuntimeState(taskId, nextRuntime);
+      return this.applyManagedTaskRuntimeState(existing, nextRuntime);
     }
 
     const existing = await this.getTask(taskId);
@@ -320,6 +395,14 @@ export class TaskService {
       };
 
       await this.storageManager.put(TASK_DATABASE, this.getTaskKey(taskId), updatedTask);
+    } else {
+      const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
+      const nextRuntime: ManagedTaskRuntimeState = {
+        ...runtime,
+        lastRunAt: run.finishedAt ?? run.startedAt,
+        updatedAt: now,
+      };
+      await this.putManagedTaskRuntimeState(taskId, nextRuntime);
     }
 
     return run;

@@ -175,6 +175,11 @@ const isRemoteChatEnv = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
+  const search = window.location?.search ?? '';
+  const surfaceParam = new URLSearchParams(search).get('surface');
+  if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
+    return false;
+  }
   const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'public' || chatMode === 'user') {
     return true;

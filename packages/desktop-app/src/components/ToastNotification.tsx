@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { memo, useEffect, useState } from 'react';
 import ReactDOM from 'react-dom';
 
@@ -10,7 +12,11 @@ interface ToastNotificationProps {
   onClose: () => void;
 }
 
-const ToastNotification = memo(function ToastNotification({ toast, onClose }: ToastNotificationProps) {
+const ToastNotification = memo(function ToastNotification({
+  toast,
+  onClose,
+}: ToastNotificationProps) {
+  const { t } = useTypedTranslation();
   const [isVisible, setIsVisible] = useState(true);
 
   useEffect(() => {
@@ -61,7 +67,7 @@ const ToastNotification = memo(function ToastNotification({ toast, onClose }: To
             setTimeout(onClose, 300);
           }}
           className={`${getTextColor()} hover:opacity-70 transition-opacity flex-shrink-0`}
-          aria-label="Close notification"
+          aria-label={t('common.toast.closeNotification')}
         >
           <X className="h-4 w-4" />
         </button>
@@ -75,7 +81,10 @@ interface ToastContainerProps {
   onRemoveToast: (id: string) => void;
 }
 
-export const ToastContainer = memo(function ToastContainer({ toasts, onRemoveToast }: ToastContainerProps) {
+export const ToastContainer = memo(function ToastContainer({
+  toasts,
+  onRemoveToast,
+}: ToastContainerProps) {
   if (toasts.length === 0) return null;
 
   const content = (

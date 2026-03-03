@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import type { SessionMessage } from '@aglit-ai/types';
 import { ExternalLink } from 'lucide-react';
 
@@ -31,13 +33,6 @@ interface EvaluationDetailsDialogProps {
   onOpenChat?: (entry: EvaluationEntry) => void;
 }
 
-const DETAIL_TABS: Array<{ id: string; name: string }> = [
-  { id: 'overview', name: 'Overview' },
-  { id: 'request', name: 'Request' },
-  { id: 'scores', name: 'Scores' },
-  { id: 'errors', name: 'Errors' },
-];
-
 export function EvaluationDetailsDialog({
   isOpen,
   entry,
@@ -51,6 +46,13 @@ export function EvaluationDetailsDialog({
   onClose,
   onOpenChat,
 }: EvaluationDetailsDialogProps) {
+  const { t } = useTypedTranslation();
+  const detailTabs: Array<{ id: string; name: string }> = [
+    { id: 'overview', name: t('agents.evaluation.details.tabs.overview') },
+    { id: 'request', name: t('agents.evaluation.details.tabs.request') },
+    { id: 'scores', name: t('agents.evaluation.details.tabs.scores') },
+    { id: 'errors', name: t('agents.evaluation.details.tabs.errors') },
+  ];
   const canOpenChat = entry?.sessionId && entry?.agentId;
   const errors = entry ? sessionErrors[entry.id] : undefined;
   const hasErrors = errors && errors.errorCount > 0;
@@ -64,7 +66,7 @@ export function EvaluationDetailsDialog({
         <div className="flex items-center justify-between px-4 sm:px-8 py-4 sm:py-6 bg-gradient-to-r from-slate-900/95 to-slate-950/95 backdrop-blur-xl border-b border-blue-400/20 flex-shrink-0">
           <div className="flex items-center gap-3 min-w-0 flex-1">
             <h2 className="text-lg sm:text-xl font-bold text-slate-100 truncate">
-              {entry?.summary || 'Evaluation Details'}
+              {entry?.summary || t('agents.evaluation.details.title')}
             </h2>
           </div>
           {canOpenChat && onOpenChat && (
@@ -73,7 +75,7 @@ export function EvaluationDetailsDialog({
               className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 transition hover:border-sky-400/60 hover:bg-sky-500/30 flex-shrink-0 ml-4"
             >
               <ExternalLink className="h-3.5 w-3.5" />
-              Open Chat
+              {t('agents.evaluation.details.openChat')}
             </button>
           )}
         </div>
@@ -82,7 +84,7 @@ export function EvaluationDetailsDialog({
       {entry ? (
         <div className="space-y-4">
           <FlexibleTabs
-            tabs={DETAIL_TABS}
+            tabs={detailTabs}
             activeTab={activeTab}
             onTabChange={tabId => onTabChange(tabId as typeof activeTab)}
             variant="pills"
@@ -95,64 +97,82 @@ export function EvaluationDetailsDialog({
                 {/* Feedback */}
                 <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-4 space-y-2">
                   <div className="text-xs uppercase tracking-wide text-slate-400">
-                    Feedback
+                    {t('agents.evaluation.details.labels.feedback')}
                   </div>
                   <p className="text-sm leading-relaxed text-slate-200">
-                    {entry.feedback || 'No feedback provided for this evaluation.'}
+                    {entry.feedback || t('agents.evaluation.details.noFeedback')}
                   </p>
                 </div>
 
                 {/* Metrics Grid */}
                 <div className="grid gap-3 sm:grid-cols-4">
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                    <div className="text-xs uppercase tracking-wide text-slate-400">Score</div>
-                    <div className={`mt-1 text-xl font-semibold ${
-                      typeof entry.score === 'number'
-                        ? entry.score >= 0.7 ? 'text-emerald-400' :
-                          entry.score >= 0.4 ? 'text-amber-400' : 'text-red-400'
-                        : 'text-slate-400'
-                    }`}>
-                      {typeof entry.score === 'number'
-                        ? `${Math.round(entry.score * 100)}%`
-                        : '—'}
+                    <div className="text-xs uppercase tracking-wide text-slate-400">
+                      {t('agents.evaluation.details.labels.score')}
+                    </div>
+                    <div
+                      className={`mt-1 text-xl font-semibold ${
+                        typeof entry.score === 'number'
+                          ? entry.score >= 0.7
+                            ? 'text-emerald-400'
+                            : entry.score >= 0.4
+                              ? 'text-amber-400'
+                              : 'text-red-400'
+                          : 'text-slate-400'
+                      }`}
+                    >
+                      {typeof entry.score === 'number' ? `${Math.round(entry.score * 100)}%` : '—'}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                    <div className="text-xs uppercase tracking-wide text-slate-400">Version</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-400">
+                      {t('agents.evaluation.details.labels.version')}
+                    </div>
                     <div className="mt-1 text-sm font-medium text-slate-200">
                       {entry.agentVersion || defaultAgentVersion || 'v1.0'}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                    <div className="text-xs uppercase tracking-wide text-slate-400">Tools Used</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-400">
+                      {t('agents.evaluation.details.labels.toolsUsed')}
+                    </div>
                     <div className="mt-1 text-sm font-medium text-slate-200">
                       {entry.toolsUsedCount ?? entry.toolsUsed.length}
                     </div>
                   </div>
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                    <div className="text-xs uppercase tracking-wide text-slate-400">Completed</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-400">
+                      {t('agents.evaluation.details.labels.completed')}
+                    </div>
                     <div className="mt-1 text-sm font-medium text-slate-200">
                       {entry.completedAt
                         ? new Date(entry.completedAt).toLocaleDateString()
-                        : 'Unknown'}
+                        : t('common.status.unknown')}
                     </div>
                   </div>
                 </div>
 
                 {/* Session Metrics */}
-                {(entry.thinkingChainCount !== undefined || entry.sessionDurationSeconds !== undefined) && (
+                {(entry.thinkingChainCount !== undefined ||
+                  entry.sessionDurationSeconds !== undefined) && (
                   <div className="grid gap-3 sm:grid-cols-3">
                     {entry.thinkingChainCount !== undefined && (
                       <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Chain of Thought</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">
+                          {t('agents.evaluation.details.labels.chainOfThought')}
+                        </div>
                         <div className="mt-1 text-sm font-medium text-slate-200">
-                          {entry.thinkingChainCount} steps
+                          {t('agents.evaluation.details.stepCount', {
+                            count: entry.thinkingChainCount,
+                          })}
                         </div>
                       </div>
                     )}
                     {entry.sessionDurationSeconds !== undefined && (
                       <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                        <div className="text-xs uppercase tracking-wide text-slate-400">Duration</div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">
+                          {t('agents.evaluation.details.labels.duration')}
+                        </div>
                         <div className="mt-1 text-sm font-medium text-slate-200">
                           {entry.sessionDurationSeconds >= 60
                             ? `${(entry.sessionDurationSeconds / 60).toFixed(1)}m`
@@ -162,9 +182,11 @@ export function EvaluationDetailsDialog({
                     )}
                     {entry.stoppedByUser && (
                       <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
-                        <div className="text-xs uppercase tracking-wide text-amber-400">Status</div>
+                        <div className="text-xs uppercase tracking-wide text-amber-400">
+                          {t('agents.evaluation.details.labels.status')}
+                        </div>
                         <div className="mt-1 text-sm font-medium text-amber-300">
-                          Stopped by user
+                          {t('agents.evaluation.details.stoppedByUser')}
                         </div>
                       </div>
                     )}
@@ -174,7 +196,9 @@ export function EvaluationDetailsDialog({
                 {/* Provider/Model Info */}
                 {(entry.provider || entry.model) && (
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3">
-                    <div className="text-xs uppercase tracking-wide text-slate-400 mb-2">Provider / Model</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-400 mb-2">
+                      {t('agents.evaluation.details.labels.providerModel')}
+                    </div>
                     <div className="text-sm text-slate-200">
                       {[entry.provider, entry.model].filter(Boolean).join(' / ')}
                     </div>
@@ -187,7 +211,9 @@ export function EvaluationDetailsDialog({
               <div className="space-y-3">
                 {detailsLoading && (
                   <div className="flex items-center justify-center py-8">
-                    <p className="text-sm text-slate-400">Loading session data…</p>
+                    <p className="text-sm text-slate-400">
+                      {t('agents.evaluation.details.loadingSessionData')}
+                    </p>
                   </div>
                 )}
                 {!detailsLoading && detailsError && (
@@ -198,7 +224,7 @@ export function EvaluationDetailsDialog({
                 {!detailsLoading && lastUserRequest && (
                   <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-4">
                     <div className="text-xs uppercase tracking-wide text-slate-400 mb-2">
-                      User's Last Request
+                      {t('agents.evaluation.details.lastUserRequest')}
                     </div>
                     <div className="text-sm text-slate-200 whitespace-pre-wrap">
                       {lastUserRequest.content}
@@ -209,8 +235,8 @@ export function EvaluationDetailsDialog({
                   <div className="flex items-center justify-center py-8">
                     <p className="text-sm text-slate-400">
                       {entry.sessionId
-                        ? 'No user messages were found in this session.'
-                        : 'Session data is not available for this evaluation.'}
+                        ? t('agents.evaluation.details.noUserMessages')
+                        : t('agents.evaluation.details.sessionDataUnavailable')}
                     </p>
                   </div>
                 )}
@@ -220,7 +246,9 @@ export function EvaluationDetailsDialog({
             {activeTab === 'scores' && (
               <div className="space-y-4">
                 <div className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-4">
-                  <div className="text-xs uppercase tracking-wide text-slate-400 mb-2">Summary</div>
+                  <div className="text-xs uppercase tracking-wide text-slate-400 mb-2">
+                    {t('agents.evaluation.details.labels.summary')}
+                  </div>
                   <p className="text-sm text-slate-200">{entry.summary}</p>
                 </div>
 
@@ -231,9 +259,7 @@ export function EvaluationDetailsDialog({
                         key={key}
                         className="rounded-lg border border-slate-700/50 bg-slate-900/60 p-3"
                       >
-                        <div className="text-xs uppercase tracking-wide text-slate-400">
-                          {key}
-                        </div>
+                        <div className="text-xs uppercase tracking-wide text-slate-400">{key}</div>
                         <div className="mt-1 text-lg font-semibold text-sky-100">
                           {typeof value === 'number'
                             ? `${value > 1 ? Math.round(value) : Math.round(value * 100)}%`
@@ -244,7 +270,9 @@ export function EvaluationDetailsDialog({
                   </div>
                 ) : (
                   <div className="flex items-center justify-center py-8">
-                    <p className="text-sm text-slate-400">No subscore data available.</p>
+                    <p className="text-sm text-slate-400">
+                      {t('agents.evaluation.details.noSubscores')}
+                    </p>
                   </div>
                 )}
               </div>
@@ -255,7 +283,7 @@ export function EvaluationDetailsDialog({
                 {!entry.sessionId ? (
                   <div className="flex items-center justify-center py-8">
                     <p className="text-sm text-slate-400">
-                      Session data is not available for this evaluation.
+                      {t('agents.evaluation.details.sessionDataUnavailable')}
                     </p>
                   </div>
                 ) : detailsError ? (
@@ -265,7 +293,7 @@ export function EvaluationDetailsDialog({
                 ) : !hasErrors ? (
                   <div className="flex items-center justify-center py-8">
                     <p className="text-sm text-slate-400">
-                      No failed tools were recorded for this session.
+                      {t('agents.evaluation.details.noFailedTools')}
                     </p>
                   </div>
                 ) : (
@@ -278,13 +306,17 @@ export function EvaluationDetailsDialog({
                         <div className="font-semibold text-red-300">{errorRecord.toolName}</div>
                         <div className="mt-3 space-y-2">
                           <div>
-                            <div className="text-xs uppercase tracking-wide text-red-400/80">Input</div>
+                            <div className="text-xs uppercase tracking-wide text-red-400/80">
+                              {t('agents.evaluation.details.labels.input')}
+                            </div>
                             <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-red-500/20 bg-red-500/5 p-2 text-xs text-red-200/90">
                               {JSON.stringify(errorRecord.arguments, null, 2)}
                             </pre>
                           </div>
                           <div>
-                            <div className="text-xs uppercase tracking-wide text-red-400/80">Output</div>
+                            <div className="text-xs uppercase tracking-wide text-red-400/80">
+                              {t('agents.evaluation.details.labels.output')}
+                            </div>
                             <pre className="mt-1 max-h-32 overflow-y-auto whitespace-pre-wrap rounded border border-red-500/20 bg-red-500/5 p-2 text-xs text-red-200/90">
                               {typeof errorRecord.result === 'string'
                                 ? errorRecord.result
@@ -301,7 +333,7 @@ export function EvaluationDetailsDialog({
           </div>
         </div>
       ) : (
-        <p className="text-sm text-slate-400">Select an evaluation to view its details.</p>
+        <p className="text-sm text-slate-400">{t('agents.evaluation.details.selectEvaluation')}</p>
       )}
     </Dialog>
   );

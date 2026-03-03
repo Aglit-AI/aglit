@@ -220,9 +220,21 @@ const REMOTE_CHAT_DEVICE_COOKIE = 'aglit_chat_device_id';
 const REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_session_token'] as const;
 const AGLIT_REFERENCE_PREFIX = 'aglit-reference:';
+const MAX_AGLIT_REFERENCE_AUDIT_ENTRIES = 200;
 
 type AglitReferenceScopeType = 'team' | 'organization' | 'company';
 type AglitReferenceSourceType = 'local_path' | 'zip_url' | 'package';
+type AglitReferenceAction = 'created' | 'updated' | 'refreshed' | 'deleted';
+
+type AglitReferenceAuditEntry = {
+  id: string;
+  timestamp: string;
+  action: AglitReferenceAction;
+  summary: string;
+  changedFields: string[];
+  actorUserId: string;
+  actorEmail: string;
+};
 
 type AglitScopedReference = {
   id: string;
@@ -237,11 +249,15 @@ type AglitScopedReference = {
   idPrefix?: string;
   enabled: boolean;
   ownerUserId: string;
+  ownerUserEmail?: string;
+  lastUpdatedByUserId?: string;
+  lastUpdatedByEmail?: string;
   createdAt: string;
   updatedAt: string;
   lastIndexedAt?: string;
   lastError?: string;
   metadata?: Record<string, unknown>;
+  auditLog?: AglitReferenceAuditEntry[];
 };
 
 /**
@@ -1241,6 +1257,38 @@ const isAglitEmail = (email: string | null | undefined): boolean => {
   return email.trim().toLowerCase().endsWith('@aglit.ai');
 };
 
+const getEmailDomain = (email: string | null | undefined): string | null => {
+  if (typeof email !== 'string') {
+    return null;
+  }
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex >= normalized.length - 1) {
+    return null;
+  }
+  return normalized.slice(atIndex + 1);
+};
+
+const canReadAglitScope = (
+  authenticatedUser: AuthenticatedContextUser | undefined,
+  scopeType: AglitReferenceScopeType,
+  scopeId: string
+): boolean => {
+  const normalizedScopeId = scopeId.trim().toLowerCase();
+  if (!normalizedScopeId || !authenticatedUser?.email) {
+    return false;
+  }
+
+  if (scopeType === 'company') {
+    const emailDomain = getEmailDomain(authenticatedUser.email);
+    return !!emailDomain && emailDomain === normalizedScopeId;
+  }
+
+  // Organization/team scope IDs are internal identifiers and currently restricted
+  // to internal users until explicit membership mapping exists in public API.
+  return isAglitEmail(authenticatedUser.email);
+};
+
 const buildAglitReferenceKey = (
   scopeType: AglitReferenceScopeType,
   scopeId: string,
@@ -1255,6 +1303,67 @@ const buildAglitReferenceScopePrefix = (
 const createAglitReferenceId = async (seed: string): Promise<string> => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(seed));
   return `aglref_${toHex(digest).slice(0, 12)}`;
+};
+
+const createAglitReferenceAuditEntry = (params: {
+  authenticatedUser: AuthenticatedContextUser;
+  action: AglitReferenceAction;
+  summary: string;
+  changedFields?: string[];
+}): AglitReferenceAuditEntry => {
+  const nowIso = new Date().toISOString();
+  const randomSuffix = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  return {
+    id: `agraud_${randomSuffix}`,
+    timestamp: nowIso,
+    action: params.action,
+    summary: params.summary,
+    changedFields: Array.isArray(params.changedFields)
+      ? Array.from(new Set(params.changedFields.filter(Boolean)))
+      : [],
+    actorUserId: params.authenticatedUser.id,
+    actorEmail: params.authenticatedUser.email,
+  };
+};
+
+const appendAglitReferenceAuditEntry = (
+  existing: AglitReferenceAuditEntry[] | undefined,
+  entry: AglitReferenceAuditEntry
+): AglitReferenceAuditEntry[] => {
+  const previous = Array.isArray(existing) ? existing : [];
+  return [entry, ...previous].slice(0, MAX_AGLIT_REFERENCE_AUDIT_ENTRIES);
+};
+
+const extractAglitReferenceChangedFields = (
+  previous: AglitScopedReference | null,
+  next: AglitScopedReference
+): string[] => {
+  if (!previous) {
+    return ['created'];
+  }
+
+  const trackedFields: Array<keyof AglitScopedReference> = [
+    'scopeType',
+    'scopeId',
+    'sourceType',
+    'source',
+    'slug',
+    'displayName',
+    'version',
+    'checksum',
+    'idPrefix',
+    'enabled',
+    'lastIndexedAt',
+    'lastError',
+    'metadata',
+  ];
+  const changed: string[] = [];
+  for (const field of trackedFields) {
+    if (JSON.stringify(previous[field]) !== JSON.stringify(next[field])) {
+      changed.push(String(field));
+    }
+  }
+  return changed;
 };
 
 const listAglitReferencesForScope = async (
@@ -6295,6 +6404,11 @@ app.post('/me/push/send', requireAuth, async c => {
  */
 app.get('/me/aglits/references', requireAuth, async c => {
   try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.email) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
     const scopeTypeQuery = (c.req.query('scopeType') || '').trim();
     const scopeIdQuery = (c.req.query('scopeId') || '').trim();
 
@@ -6303,6 +6417,15 @@ app.get('/me/aglits/references', requireAuth, async c => {
         return c.json(
           { success: false, error: 'scopeType must be team, organization, or company' },
           400
+        );
+      }
+      if (!canReadAglitScope(authenticatedUser, scopeTypeQuery, scopeIdQuery)) {
+        return c.json(
+          {
+            success: false,
+            error: `You are not authorized to access ${scopeTypeQuery} scoped aglit references for ${scopeIdQuery}.`,
+          },
+          403
         );
       }
       const references = await listAglitReferencesForScope(c.env, scopeTypeQuery, scopeIdQuery);
@@ -6320,6 +6443,36 @@ app.get('/me/aglits/references', requireAuth, async c => {
           error: 'Provide scopeType+scopeId or at least one of teamId, organizationId, companyId.',
         },
         400
+      );
+    }
+
+    if (companyId && !canReadAglitScope(authenticatedUser, 'company', companyId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access company scoped aglit references for ${companyId}.`,
+        },
+        403
+      );
+    }
+
+    if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access organization scoped aglit references for ${organizationId}.`,
+        },
+        403
+      );
+    }
+
+    if (teamId && !canReadAglitScope(authenticatedUser, 'team', teamId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access team scoped aglit references for ${teamId}.`,
+        },
+        403
       );
     }
 
@@ -6356,12 +6509,13 @@ app.get('/me/aglits/references', requireAuth, async c => {
  */
 app.post('/me/aglits/references', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser');
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
     const userId = authenticatedUser?.id;
-    if (!userId) {
+    const userEmail = authenticatedUser?.email;
+    if (!userId || !userEmail) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
     }
-    if (!isAglitEmail(authenticatedUser?.email)) {
+    if (!isAglitEmail(userEmail)) {
       return c.json(
         {
           success: false,
@@ -6425,7 +6579,7 @@ app.post('/me/aglits/references', requireAuth, async c => {
     const existing = existingRaw ? (JSON.parse(existingRaw) as AglitScopedReference) : null;
     const nowIso = new Date().toISOString();
 
-    const record: AglitScopedReference = {
+    const baseRecord: AglitScopedReference = {
       id: referenceId,
       scopeType: scopeTypeRaw,
       scopeId,
@@ -6450,6 +6604,9 @@ app.post('/me/aglits/references', requireAuth, async c => {
           : existing?.idPrefix,
       enabled: typeof body.enabled === 'boolean' ? body.enabled : (existing?.enabled ?? true),
       ownerUserId: userId,
+      ownerUserEmail: existing?.ownerUserEmail || userEmail,
+      lastUpdatedByUserId: userId,
+      lastUpdatedByEmail: userEmail,
       createdAt: existing?.createdAt ?? nowIso,
       updatedAt: nowIso,
       lastIndexedAt:
@@ -6461,6 +6618,20 @@ app.post('/me/aglits/references', requireAuth, async c => {
           ? body.lastError.trim()
           : undefined,
       metadata: body.metadata ?? existing?.metadata,
+      auditLog: existing?.auditLog,
+    };
+
+    const record: AglitScopedReference = {
+      ...baseRecord,
+      auditLog: appendAglitReferenceAuditEntry(
+        existing?.auditLog,
+        createAglitReferenceAuditEntry({
+          authenticatedUser,
+          action: existing ? 'updated' : 'created',
+          summary: existing ? 'Updated scoped aglit reference.' : 'Created scoped aglit reference.',
+          changedFields: extractAglitReferenceChangedFields(existing, baseRecord),
+        })
+      ),
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(record));
@@ -6491,8 +6662,13 @@ app.post('/me/aglits/references', requireAuth, async c => {
  */
 app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser');
-    if (!isAglitEmail(authenticatedUser?.email)) {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const userId = authenticatedUser?.id;
+    const userEmail = authenticatedUser?.email;
+    if (!userId || !userEmail) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+    if (!isAglitEmail(userEmail)) {
       return c.json(
         {
           success: false,
@@ -6533,7 +6709,7 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
     }
 
     const existing = JSON.parse(existingRaw) as AglitScopedReference;
-    const updated: AglitScopedReference = {
+    const updatedBase: AglitScopedReference = {
       ...existing,
       displayName:
         typeof body.displayName === 'string' && body.displayName.trim().length > 0
@@ -6561,7 +6737,22 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
           ? body.lastError.trim() || undefined
           : existing.lastError,
       metadata: body.metadata ?? existing.metadata,
+      lastUpdatedByUserId: userId,
+      lastUpdatedByEmail: userEmail,
       updatedAt: new Date().toISOString(),
+    };
+
+    const updated: AglitScopedReference = {
+      ...updatedBase,
+      auditLog: appendAglitReferenceAuditEntry(
+        existing.auditLog,
+        createAglitReferenceAuditEntry({
+          authenticatedUser,
+          action: 'updated',
+          summary: 'Updated scoped aglit reference metadata.',
+          changedFields: extractAglitReferenceChangedFields(existing, updatedBase),
+        })
+      ),
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(updated));
@@ -6583,8 +6774,13 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
  */
 app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
   try {
-    const authenticatedUser = c.get('authenticatedUser');
-    if (!isAglitEmail(authenticatedUser?.email)) {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const userId = authenticatedUser?.id;
+    const userEmail = authenticatedUser?.email;
+    if (!userId || !userEmail) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+    if (!isAglitEmail(userEmail)) {
       return c.json(
         {
           success: false,
@@ -6623,7 +6819,7 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
 
     const existing = JSON.parse(existingRaw) as AglitScopedReference;
     const nowIso = new Date().toISOString();
-    const updated: AglitScopedReference = {
+    const updatedBase: AglitScopedReference = {
       ...existing,
       version:
         typeof body.version === 'string' && body.version.trim().length > 0
@@ -6642,7 +6838,22 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
           ? body.lastError.trim() || undefined
           : existing.lastError,
       metadata: body.metadata ?? existing.metadata,
+      lastUpdatedByUserId: userId,
+      lastUpdatedByEmail: userEmail,
       updatedAt: nowIso,
+    };
+
+    const updated: AglitScopedReference = {
+      ...updatedBase,
+      auditLog: appendAglitReferenceAuditEntry(
+        existing.auditLog,
+        createAglitReferenceAuditEntry({
+          authenticatedUser,
+          action: 'refreshed',
+          summary: 'Refreshed scoped aglit reference metadata.',
+          changedFields: extractAglitReferenceChangedFields(existing, updatedBase),
+        })
+      ),
     };
 
     await c.env.USER_REGISTRY.put(key, JSON.stringify(updated));
@@ -6652,6 +6863,65 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
       {
         success: false,
         error: error instanceof Error ? error.message : 'Failed to refresh aglit reference',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * GET /me/aglits/references/:referenceId/history?scopeType=...&scopeId=...
+ * Returns the audit history for a scoped aglit reference.
+ */
+app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.email) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
+    const referenceId = (c.req.param('referenceId') || '').trim();
+    const scopeTypeRaw = (c.req.query('scopeType') || '').trim();
+    const scopeId = (c.req.query('scopeId') || '').trim();
+
+    if (!referenceId || !isScopeType(scopeTypeRaw) || !scopeId) {
+      return c.json(
+        {
+          success: false,
+          error: 'referenceId, scopeType, and scopeId are required',
+        },
+        400
+      );
+    }
+
+    if (!canReadAglitScope(authenticatedUser, scopeTypeRaw, scopeId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access ${scopeTypeRaw} scoped aglit references for ${scopeId}.`,
+        },
+        403
+      );
+    }
+
+    const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
+    const existingRaw = await c.env.USER_REGISTRY.get(key);
+    if (!existingRaw) {
+      return c.json({ success: false, error: 'Reference not found' }, 404);
+    }
+
+    const existing = JSON.parse(existingRaw) as AglitScopedReference;
+    const history = Array.isArray(existing.auditLog) ? existing.auditLog : [];
+    return c.json({
+      success: true,
+      referenceId,
+      history,
+    });
+  } catch (error) {
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to load aglit reference history',
       },
       500
     );
@@ -6705,11 +6975,16 @@ app.delete('/me/aglits/references/:referenceId', requireAuth, async c => {
 });
 
 /**
- * GET /me/aglits/effective?teamId=...&organizationId=...&companyId=...
+ * GET /me/aglits?teamId=...&organizationId=...&companyId=...
  * Resolution order: team > organization > company.
  */
-app.get('/me/aglits/effective', requireAuth, async c => {
+const getEffectiveAglitsHandler = async (c: WorkerContext) => {
   try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!authenticatedUser?.email) {
+      return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+
     const teamId = (c.req.query('teamId') || '').trim();
     const organizationId = (c.req.query('organizationId') || '').trim();
     const companyId = (c.req.query('companyId') || '').trim();
@@ -6721,6 +6996,36 @@ app.get('/me/aglits/effective', requireAuth, async c => {
           error: 'Provide at least one of teamId, organizationId, companyId.',
         },
         400
+      );
+    }
+
+    if (companyId && !canReadAglitScope(authenticatedUser, 'company', companyId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access company scoped aglit references for ${companyId}.`,
+        },
+        403
+      );
+    }
+
+    if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access organization scoped aglit references for ${organizationId}.`,
+        },
+        403
+      );
+    }
+
+    if (teamId && !canReadAglitScope(authenticatedUser, 'team', teamId)) {
+      return c.json(
+        {
+          success: false,
+          error: `You are not authorized to access team scoped aglit references for ${teamId}.`,
+        },
+        403
       );
     }
 
@@ -6764,7 +7069,9 @@ app.get('/me/aglits/effective', requireAuth, async c => {
       500
     );
   }
-});
+};
+
+app.get('/me/aglits', requireAuth, getEffectiveAglitsHandler);
 
 // 404 handler
 app.notFound(c => {

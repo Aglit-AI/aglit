@@ -70,7 +70,7 @@ p1_chat:
             description: "Hidden context."
           enable_agent_mode:
             type: boolean
-            description: "Enable agent mode."
+            description: "Enable autopilot."
           history_limit:
             type: number
             description: "History entries."
@@ -128,7 +128,7 @@ p1_chat:
             description: "Hidden context."
           enable_agent_mode:
             type: boolean
-            description: "Enable agent mode."
+            description: "Enable autopilot."
           await_response:
             type: boolean
             description: "Wait for response."

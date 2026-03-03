@@ -1,7 +1,8 @@
 import { executeTool } from '@/hooks/useToolsAPI';
+import { useTypedTranslation } from '@/i18n';
 import { Agent } from '@/stores/agentStore';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import {
   AlertTriangle,
@@ -33,6 +34,7 @@ interface ApiKeysPanelProps {
 }
 
 export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
+  const { t } = useTypedTranslation();
   const [config, setConfig] = useState<ApiKeysConfig>({
     keys: [],
   });
@@ -46,7 +48,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     return (
       <div className="flex-1 min-h-0 flex flex-col">
         <div className="flex items-center justify-center py-16">
-          <div className="text-sm text-slate-400">No agent selected</div>
+          <div className="text-sm text-slate-400">{t('agents.apiKeysPanel.noAgentSelected')}</div>
         </div>
       </div>
     );
@@ -68,7 +70,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
           x_aglit_ai_tool_reason: `UI: List API keys for ${agent.id}`,
         });
         if (!result.success || !result.data?.apiKeys) {
-          throw new Error(result.error || 'Failed to load API keys');
+          throw new Error(result.error || t('agents.apiKeysPanel.failedToLoad'));
         }
         setConfig({
           keys: result.data.apiKeys.map(apiKey => ({
@@ -76,15 +78,15 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
             key: apiKey.key ?? '',
           })),
         });
-      } catch {
-        console.warn('API keys config not found, using defaults');
+      } catch (err) {
+        console.warn(t('agents.apiKeysPanel.loadFallbackWarn'), err);
       } finally {
         setLoading(false);
       }
     };
 
     loadConfig();
-  }, [agent.id]);
+  }, [agent.id, t]);
 
   const handleKeyGenerated = (newKey: ApiKey) => {
     setConfig(prev => ({
@@ -102,36 +104,39 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     setError(errorMessage);
   };
 
-  const deleteApiKey = async (keyId: string) => {
-    try {
-      setSaving(true);
-      setError(null);
-      const result = await executeTool({
-        toolName: 'p1_agent',
-        args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
-        x_aglit_ai_tool_reason: `UI: Delete API key ${keyId}`,
-      });
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to delete API key');
+  const deleteApiKey = useCallback(
+    async (keyId: string) => {
+      try {
+        setSaving(true);
+        setError(null);
+        const result = await executeTool({
+          toolName: 'p1_agent',
+          args: { action: 'delete_api_key', agentId: agent.id, apiKeyId: keyId },
+          x_aglit_ai_tool_reason: `UI: Delete API key ${keyId}`,
+        });
+        if (!result.success) {
+          throw new Error(result.error || t('agents.apiKeysPanel.failedToDelete'));
+        }
+
+        setConfig(prev => ({
+          ...prev,
+          keys: prev.keys.filter(key => key.id !== keyId),
+        }));
+
+        // Remove from visible keys
+        setVisibleKeys(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(keyId);
+          return newSet;
+        });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : t('agents.apiKeysPanel.failedToDelete'));
+      } finally {
+        setSaving(false);
       }
-
-      setConfig(prev => ({
-        ...prev,
-        keys: prev.keys.filter(key => key.id !== keyId),
-      }));
-
-      // Remove from visible keys
-      setVisibleKeys(prev => {
-        const newSet = new Set(prev);
-        newSet.delete(keyId);
-        return newSet;
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete API key');
-    } finally {
-      setSaving(false);
-    }
-  };
+    },
+    [agent.id, t]
+  );
 
   const toggleKeyVisibility = (keyId: string) => {
     setVisibleKeys(prev => {
@@ -145,23 +150,29 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
     });
   };
 
-  const copyToClipboard = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch (err) {
-      console.error('Failed to copy to clipboard:', err);
-      return false;
-    }
-  };
+  const copyToClipboard = useCallback(
+    async (text: string) => {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (err) {
+        console.error(t('agents.apiKeysPanel.copyFailed'), err);
+        return false;
+      }
+    },
+    [t]
+  );
 
-  const handleCopyKey = async (keyId: string, key: string) => {
-    const success = await copyToClipboard(key);
-    if (success) {
-      setCopiedKey(keyId);
-      setTimeout(() => setCopiedKey(null), 2000);
-    }
-  };
+  const handleCopyKey = useCallback(
+    async (keyId: string, key: string) => {
+      const success = await copyToClipboard(key);
+      if (success) {
+        setCopiedKey(keyId);
+        setTimeout(() => setCopiedKey(null), 2000);
+      }
+    },
+    [copyToClipboard]
+  );
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
@@ -186,7 +197,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
   if (loading) {
     return (
       <div className="flex-1 min-h-0 flex items-center justify-center">
-        <div className="text-slate-500">Loading API keys...</div>
+        <div className="text-slate-500">{t('agents.apiKeysPanel.loading')}</div>
       </div>
     );
   }
@@ -207,7 +218,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
         <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3">
           <div className="flex items-center gap-2 text-red-800 dark:text-red-200">
             <AlertTriangle size={14} />
-            <span className="text-sm font-medium">Error</span>
+            <span className="text-sm font-medium">{t('common.status.error')}</span>
           </div>
           <p className="text-xs text-red-700 dark:text-red-300 mt-1">{error}</p>
         </div>
@@ -235,7 +246,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
               <ChevronLeft size={14} />
             </button>
             <span className="px-2 text-xs text-slate-400">
-              {currentPage} of {totalPages}
+              {t('agents.apiKeysPanel.pageOf', { page: currentPage, total: totalPages })}
             </span>
             <button
               onClick={() => goToPage(currentPage + 1)}
@@ -264,7 +275,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                       <h5 className="text-sm font-medium text-slate-100 truncate">{apiKey.name}</h5>
                       {keyTruncated && (
                         <span className="text-xs bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded">
-                          Hidden
+                          {t('common.action.hide')}
                         </span>
                       )}
                     </div>
@@ -277,7 +288,11 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                         <button
                           onClick={() => toggleKeyVisibility(apiKey.id)}
                           className="p-1 text-slate-400 hover:text-slate-200"
-                          title={isVisible ? 'Hide key' : 'Show key'}
+                          title={
+                            isVisible
+                              ? t('agents.apiKeysPanel.hideKey')
+                              : t('agents.apiKeysPanel.showKey')
+                          }
                         >
                           {isVisible ? <EyeOff size={12} /> : <Eye size={12} />}
                         </button>
@@ -286,20 +301,26 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                         <button
                           onClick={() => handleCopyKey(apiKey.id, apiKey.key)}
                           className="p-1 text-slate-400 hover:text-slate-200"
-                          title="Copy to clipboard"
+                          title={t('agents.apiKeysPanel.copyToClipboard')}
                         >
                           <Copy size={12} />
                         </button>
                       )}
                       {!keyTruncated && isCopied && (
-                        <span className="text-xs text-green-600 dark:text-green-400">Copied!</span>
+                        <span className="text-xs text-green-600 dark:text-green-400">
+                          {t('common.publish.copied')}
+                        </span>
                       )}
                     </div>
 
                     <div className="flex items-center justify-between">
                       <div className="text-xs text-slate-400">
-                        Created {formatDate(apiKey.createdAt)}
-                        {apiKey.lastUsed && ` • Last used ${formatDate(apiKey.lastUsed)}`}
+                        {t('agents.apiKeysPanel.created', { date: formatDate(apiKey.createdAt) })}
+                        {apiKey.lastUsed
+                          ? ` • ${t('agents.apiKeysPanel.lastUsed', {
+                              date: formatDate(apiKey.lastUsed),
+                            })}`
+                          : ''}
                       </div>
                     </div>
                   </div>
@@ -308,7 +329,7 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
                     onClick={() => deleteApiKey(apiKey.id)}
                     disabled={saving}
                     className="p-1.5 text-red-400 hover:text-red-200 hover:bg-red-900/20 rounded transition-colors"
-                    title="Delete API key"
+                    title={t('agents.apiKeysPanel.deleteApiKey')}
                   >
                     <Trash2 size={12} />
                   </button>
@@ -320,10 +341,8 @@ export function ApiKeysPanel({ agent }: ApiKeysPanelProps) {
           {config.keys.length === 0 && (
             <div className="text-center py-6 text-slate-400">
               <Key size={24} className="mx-auto mb-2 opacity-50" />
-              <p className="text-sm">No API keys generated yet</p>
-              <p className="text-xs text-slate-500">
-                Generate your first API key above to get started with integrations
-              </p>
+              <p className="text-sm">{t('agents.apiKeysPanel.noKeys')}</p>
+              <p className="text-xs text-slate-500">{t('agents.apiKeysPanel.generateFirstHint')}</p>
             </div>
           )}
         </div>

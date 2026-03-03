@@ -1,8 +1,11 @@
 import { useCallback, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 
 import { BarChart3, Link2, X } from 'lucide-react-native';
+
+import { MobileMarkdownRenderer } from './MobileMarkdownRenderer';
 
 type WidgetDataDocument = {
   schemaVersion: string;
@@ -18,7 +21,7 @@ export type MobileHomeWidgetItem = {
   originalId: string;
   name: string;
   description?: string;
-  primitive: 'line_chart' | 'bar_chart' | 'csv_preview' | 'metric_tiles';
+  primitive: 'line_chart' | 'bar_chart' | 'csv_preview' | 'metric_tiles' | 'markdown_text';
   icon?: string;
   iconUrl?: string;
   dataFilePath: string;
@@ -60,6 +63,7 @@ const SUPPORTED_MOBILE_PRIMITIVES = new Set<MobileHomeWidgetItem['primitive']>([
   'bar_chart',
   'metric_tiles',
   'csv_preview',
+  'markdown_text',
 ]);
 
 const metricLabelTagPrefix = 'metric_label:';
@@ -214,6 +218,30 @@ const normalizeCsvPreview = (
   return { columns: columns.slice(0, columnLimit), rows };
 };
 
+const normalizeMarkdownContent = (payload: unknown): string | null => {
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+
+  const record = asRecord(payload);
+  if (!record) {
+    return null;
+  }
+
+  const candidates = [record.markdown, record.content, record.text];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+
+  return null;
+};
+
 const getMetricTileLabelFilter = (tags: string[] | undefined): string | null => {
   if (!Array.isArray(tags)) {
     return null;
@@ -332,6 +360,7 @@ type WidgetCardContentProps = {
 };
 
 function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardContentProps) {
+  const { t } = useTranslation();
   const statusError = widget.dataError || widget.data?.error;
   const payload = widget.data?.payload;
   const tiles =
@@ -344,6 +373,7 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
     widget.primitive === 'bar_chart' ? normalizeBars(payload).slice(expanded ? -24 : -12) : [];
   const points =
     widget.primitive === 'line_chart' ? normalizePoints(payload).slice(expanded ? -72 : -24) : [];
+  const markdown = widget.primitive === 'markdown_text' ? normalizeMarkdownContent(payload) : null;
 
   return (
     <>
@@ -354,6 +384,18 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
         >
           {statusError}
         </Text>
+      ) : widget.primitive === 'markdown_text' ? (
+        markdown ? (
+          <View style={[styles.markdownCard, expanded && styles.markdownCardExpanded]}>
+            <MobileMarkdownRenderer
+              content={markdown}
+              compact={!expanded}
+              maxBlocks={expanded ? 32 : 6}
+            />
+          </View>
+        ) : (
+          <Text style={styles.emptyText}>{t('home.widgets.noMarkdownContent')}</Text>
+        )
       ) : widget.primitive === 'line_chart' ? (
         <MiniLineChart points={points} height={expanded ? 180 : 88} />
       ) : widget.primitive === 'bar_chart' ? (
@@ -414,7 +456,7 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
           ))}
         </View>
       ) : (
-        <Text style={styles.emptyText}>No table preview yet.</Text>
+        <Text style={styles.emptyText}>{t('home.widgets.noTablePreview')}</Text>
       )}
 
       {hasLinkWidgetTag(widget) && Array.isArray(widget.media) && widget.media.length > 0 ? (
@@ -453,6 +495,7 @@ export function MobileHomeWidgetsSection({
   cardWidth,
   onOpenLink,
 }: MobileHomeWidgetsSectionProps) {
+  const { t } = useTranslation();
   const [expandedWidgetId, setExpandedWidgetId] = useState<string | null>(null);
 
   const supportedWidgets = useMemo(() => {
@@ -560,7 +603,7 @@ export function MobileHomeWidgetsSection({
                   style={styles.modalCloseButton}
                   onPress={closeExpandedWidget}
                   accessibilityRole="button"
-                  accessibilityLabel="Close widget details"
+                  accessibilityLabel={t('home.widgets.detail.closeAriaLabel')}
                   activeOpacity={0.85}
                 >
                   <X size={16} color="#cbd5e1" strokeWidth={2.2} />
@@ -665,6 +708,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(2,6,23,0.8)',
     paddingVertical: 6,
     paddingHorizontal: 6,
+  },
+  markdownCard: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(51,65,85,0.9)',
+    backgroundColor: 'rgba(2,6,23,0.8)',
+    paddingVertical: 7,
+    paddingHorizontal: 8,
+    maxHeight: 130,
+    overflow: 'hidden',
+  },
+  markdownCardExpanded: {
+    maxHeight: undefined,
   },
   metricGrid: {
     flexDirection: 'row',

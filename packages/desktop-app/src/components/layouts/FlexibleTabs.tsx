@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React, { memo } from 'react';
 
 interface Tab {
@@ -27,12 +29,17 @@ export const FlexibleTabs = memo(function FlexibleTabs({
   className = '',
   tone = 'default',
 }: FlexibleTabsProps) {
+  const { t } = useTypedTranslation();
+
   if (variant === 'underline') {
     // Original TabNavigation style
     return (
       <div className={`tab-strip w-full ${className}`}>
         <div className="px-12 sm:px-16 lg:px-20 pt-2 overflow-x-auto">
-          <nav className="flex space-x-8 w-max" aria-label="Tabs">
+          <nav
+            className="flex space-x-8 w-max"
+            aria-label={tabs.map(tab => tab.name).join(', ') || t('common.action.view')}
+          >
             {tabs.map(tab => (
               <button
                 key={tab.id}

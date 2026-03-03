@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 export type DesktopPermissionStatus =
   | 'not-determined'
   | 'granted'
@@ -26,10 +28,17 @@ function getStatusBadgeClass(status: DesktopPermissionStatus): string {
   return 'border-slate-600/70 bg-slate-900/50 text-slate-200';
 }
 
-function getStatusLabel(status: DesktopPermissionStatus): string {
-  if (status === 'not-determined') return 'Not requested';
-  if (status === 'restricted') return 'Restricted by macOS policy';
-  return status.charAt(0).toUpperCase() + status.slice(1);
+function getStatusLabel(
+  status: DesktopPermissionStatus,
+  t: ReturnType<typeof useTypedTranslation>['t']
+): string {
+  if (status === 'not-determined')
+    return t('setupWizard.steps.desktopPermissions.status.notRequested');
+  if (status === 'restricted')
+    return t('setupWizard.steps.desktopPermissions.status.restrictedByPolicy');
+  if (status === 'denied') return t('setupWizard.steps.desktopPermissions.status.denied');
+  if (status === 'unknown') return t('setupWizard.steps.desktopPermissions.status.unknown');
+  return t('setupWizard.steps.desktopPermissions.status.granted');
 }
 
 type PermissionCardProps = {
@@ -51,6 +60,7 @@ function PermissionCard({
   requestLabel,
   onRequest,
 }: PermissionCardProps) {
+  const { t } = useTypedTranslation();
   const isGranted = status === 'granted';
 
   return (
@@ -66,7 +76,9 @@ function PermissionCard({
             status
           )}`}
         >
-          {isGranted ? 'Granted' : getStatusLabel(status)}
+          {isGranted
+            ? t('setupWizard.steps.desktopPermissions.status.granted')
+            : getStatusLabel(status, t)}
         </span>
       </div>
 
@@ -77,7 +89,7 @@ function PermissionCard({
           disabled={pending}
           className="inline-flex items-center justify-center rounded-full border border-cyan-400/70 bg-cyan-500/25 px-4 py-2 text-xs font-semibold text-cyan-50 transition hover:border-cyan-300 hover:bg-cyan-500/35 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {pending ? 'Working...' : requestLabel}
+          {pending ? t('setupWizard.steps.desktopPermissions.actions.working') : requestLabel}
         </button>
       </div>
     </section>
@@ -94,15 +106,16 @@ export function DesktopPermissionsStep({
   onRequestScreenRecording,
   onRefreshStatus,
 }: DesktopPermissionsStepProps) {
+  const { t } = useTypedTranslation();
   const complete = accessibilityStatus === 'granted' && screenRecordingStatus === 'granted';
 
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
       <div>
-        <p className="text-lg font-semibold text-slate-100">Desktop permissions (macOS)</p>
-        <p className="mt-1 text-slate-300">
-          Grant these once so Aglit can automate desktop workflows reliably.
+        <p className="text-lg font-semibold text-slate-100">
+          {t('setupWizard.steps.desktopPermissions.title')}
         </p>
+        <p className="mt-1 text-slate-300">{t('setupWizard.steps.desktopPermissions.subtitle')}</p>
       </div>
 
       <div
@@ -113,27 +126,27 @@ export function DesktopPermissionsStep({
         }`}
       >
         {complete
-          ? 'All required desktop permissions are granted.'
-          : 'Setup is incomplete until Accessibility and Screen Recording are both granted.'}
+          ? t('setupWizard.steps.desktopPermissions.completion.ready')
+          : t('setupWizard.steps.desktopPermissions.completion.incomplete')}
       </div>
 
       <PermissionCard
-        title="Accessibility"
-        description="Needed to click, type, and inspect native app UI."
-        detail='Open System Settings > Privacy & Security > Accessibility and enable "Aglit AI".'
+        title={t('setupWizard.steps.desktopPermissions.accessibility.title')}
+        description={t('setupWizard.steps.desktopPermissions.accessibility.description')}
+        detail={t('setupWizard.steps.desktopPermissions.accessibility.detail')}
         status={accessibilityStatus}
         pending={accessibilityPending}
-        requestLabel="Open accessibility settings"
+        requestLabel={t('setupWizard.steps.desktopPermissions.accessibility.requestLabel')}
         onRequest={onRequestAccessibility}
       />
 
       <PermissionCard
-        title="Screen Recording"
-        description="Needed to read the screen for screenshots, context, and visual validation."
-        detail='Grant "Aglit AI" in System Settings > Privacy & Security > Screen Recording.'
+        title={t('setupWizard.steps.desktopPermissions.screenRecording.title')}
+        description={t('setupWizard.steps.desktopPermissions.screenRecording.description')}
+        detail={t('setupWizard.steps.desktopPermissions.screenRecording.detail')}
         status={screenRecordingStatus}
         pending={screenRecordingPending}
-        requestLabel="Request screen recording"
+        requestLabel={t('setupWizard.steps.desktopPermissions.screenRecording.requestLabel')}
         onRequest={onRequestScreenRecording}
       />
 
@@ -143,10 +156,10 @@ export function DesktopPermissionsStep({
           onClick={onRefreshStatus}
           className="inline-flex items-center justify-center rounded-full border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-100 transition hover:border-emerald-400/70 hover:bg-emerald-500/25"
         >
-          Re-check permissions
+          {t('setupWizard.steps.desktopPermissions.actions.recheckPermissions')}
         </button>
         <p className="text-[11px] text-slate-400">
-          If macOS just granted access, re-check here before continuing.
+          {t('setupWizard.steps.desktopPermissions.recheckHint')}
         </p>
       </div>
 

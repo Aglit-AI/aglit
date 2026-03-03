@@ -1,5 +1,6 @@
 import { Dialog } from '@/components/Dialog';
 import { Stepper } from '@/components/Stepper';
+import { useTypedTranslation } from '@/i18n';
 
 import { useMemo } from 'react';
 
@@ -36,6 +37,7 @@ export function SetupWizardDialog({
   nextValidationMessage = null,
   children,
 }: SetupWizardDialogProps) {
+  const { t } = useTypedTranslation();
   const { stepStatuses } = useMemo(() => {
     const currentIndex = steps.findIndex(step => step.key === currentStepKey);
     const statuses: Record<string, 'completed' | 'current' | 'upcoming'> = {};
@@ -67,7 +69,7 @@ export function SetupWizardDialog({
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title="System Setup"
+      title={t('setupWizard.dialog.title')}
       maxWidth="3xl"
       contentClassName="p-0"
     >
@@ -101,7 +103,7 @@ export function SetupWizardDialog({
             disabled={!canGoBack || nextPending}
             className="inline-flex items-center justify-center rounded-full border border-slate-600/80 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Back
+            {t('setupWizard.dialog.back')}
           </button>
 
           {nextValidationMessage ? (
@@ -116,7 +118,11 @@ export function SetupWizardDialog({
             disabled={nextPending}
             className="inline-flex items-center justify-center rounded-full border border-cyan-400/60 bg-cyan-500/20 px-6 py-2 text-xs font-semibold text-cyan-50 transition hover:border-cyan-300/80 hover:bg-cyan-500/30"
           >
-            {nextPending ? 'Checking…' : isLastStep ? 'Finish setup' : 'Continue'}
+            {nextPending
+              ? t('setupWizard.dialog.checking')
+              : isLastStep
+                ? t('setupWizard.dialog.finishSetup')
+                : t('setupWizard.dialog.continue')}
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { CopyableCodeSnippet } from '@/components/CopyableCodeSnippet';
 import { type ToolOutput, executeTool } from '@/hooks/useToolsAPI';
+import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -382,6 +383,7 @@ export function DocsExamples({
   contextOverrides,
   className,
 }: DocsExamplesProps) {
+  const { t } = useTypedTranslation();
   const [context, setContext] = useState<DocsExampleContext>(DEFAULT_CONTEXT);
   const [activeLanguages, setActiveLanguages] = useState<Record<string, DocsExampleLanguage>>({});
   const [executionState, setExecutionState] = useState<
@@ -543,7 +545,11 @@ export function DocsExamples({
         }
       } catch (error: unknown) {
         const message =
-          error instanceof Error ? error.message : error ? String(error) : 'Unknown error';
+          error instanceof Error
+            ? error.message
+            : error
+              ? String(error)
+              : t('common.status.unknown');
         setExecutionState(prev => ({
           ...prev,
           [example.id]: {
@@ -553,7 +559,7 @@ export function DocsExamples({
         }));
       }
     },
-    [baseUrl]
+    [baseUrl, t]
   );
 
   const handleLanguageChange = useCallback((exampleId: string, language: DocsExampleLanguage) => {
@@ -562,7 +568,9 @@ export function DocsExamples({
 
   if (loadingTools && resolvedExamples.length === 0) {
     return (
-      <div className={`text-sm text-slate-500 ${className ?? ''}`.trim()}>Loading examples…</div>
+      <div className={`text-sm text-slate-500 ${className ?? ''}`.trim()}>
+        {t('common.status.loading')}
+      </div>
     );
   }
 
@@ -608,12 +616,12 @@ export function DocsExamples({
                   {isRunning ? (
                     <>
                       <div className="w-3 h-3 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                      Running...
+                      {t('common.status.running')}
                     </>
                   ) : (
                     <>
                       <Play size={12} />
-                      Execute
+                      {t('toolRequest.execute')}
                     </>
                   )}
                 </button>

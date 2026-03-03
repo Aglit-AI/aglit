@@ -13,6 +13,7 @@ export type View =
   | 'devices-smart-home'
   | 'devices-printers'
   | 'security-sessions'
+  | 'widgets'
   | 'apps'
   | 'browser'
   | 'container'

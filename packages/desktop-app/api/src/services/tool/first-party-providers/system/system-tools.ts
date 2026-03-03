@@ -137,6 +137,7 @@ import { OfficeTool } from './tools/office-tool';
 import { ProfileTool } from './tools/profile-tool';
 import { TaskTool } from './tools/task-tool';
 import { TodoTool } from './tools/todo-tool';
+import { WidgetTool } from './tools/widget-tool';
 import { requireBiometricToolApproval } from './tools/biometric-approval';
 import { UpdateSystemTool } from './tools/update-system-tool';
 import { ViewLiveStreamsTool } from './tools/view-live-streams-tool';
@@ -359,6 +360,7 @@ export class SystemToolsProvider {
   private todoTool: TodoTool;
   private approvalsTool: ApprovalsTool;
   private taskTool: TaskTool;
+  private widgetTool: WidgetTool;
   private publicChatTool: PublicChatTool;
   private desktopSessionTool: DesktopSessionTool;
   private createApiKeyTool: CreateApiKeyTool;
@@ -459,6 +461,7 @@ export class SystemToolsProvider {
       this.systemSettingsService
     );
     this.taskTool = new TaskTool(this.taskService, this.taskWebhookService);
+    this.widgetTool = new WidgetTool();
     this.publicChatTool = new PublicChatTool(this.remoteAccessService);
     this.createApiKeyTool = new CreateApiKeyTool(this.apiKeyService);
     this.previewAgentTool = new PreviewAgentTool(this.agentSyncService);
@@ -503,6 +506,7 @@ export class SystemToolsProvider {
       { ...this.toProviderTool(this.todoTool), categories: ['System'] },
       { ...this.toProviderTool(this.approvalsTool), categories: ['System'] },
       { ...this.toProviderTool(this.taskTool), categories: ['Builder'] },
+      { ...this.toProviderTool(this.widgetTool), categories: ['Builder'] },
       // NOTE: publicChatTool is NOT registered separately - its publish/unpublish actions
       // are handled by chatTool which delegates to publicChatTool internally
       { ...this.toProviderTool(this.profileTool), categories: ['System'] },
@@ -785,6 +789,9 @@ export class SystemToolsProvider {
 
       case 'p1_task':
         return this.taskTool.execute(args, context);
+
+      case 'p1_widget':
+        return this.widgetTool.execute(args, context);
 
       case 'p1_system_public_chat':
         // Cast to P1ChatInput since PublicChatTool only handles publish/unpublish actions

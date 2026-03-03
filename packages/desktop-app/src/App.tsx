@@ -49,6 +49,7 @@ import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { SkillsPage } from './pages/skills/SkillsPage';
 import { TasksPage } from './pages/task/TasksPage';
 import { BuiltInToolsPage, CustomToolsPage, McpToolsPage } from './pages/tools/ToolsCategoryPage';
+import { WidgetsPage } from './pages/widgets/WidgetsPage';
 import { useAgentStore } from './stores/agentStore';
 import { useAglitAccessStore } from './stores/aglitAccessStore';
 import { View, usePageStore } from './stores/pageStore';
@@ -210,6 +211,8 @@ export default function App() {
         return '/skills';
       case 'security-sessions':
         return '/security/sessions';
+      case 'widgets':
+        return '/widgets';
       case 'apps':
         return '/apps';
       case 'browser':
@@ -309,8 +312,9 @@ export default function App() {
       : platformLower.startsWith('win') || platformLower.includes('windows');
 
   // Authentication state
-  const { isAuthenticated, isAuthResolved } = useAuth();
+  const { user, isAuthenticated, isAuthResolved } = useAuth();
   const isBootstrapping = !initialSetupChecked || !dependencyInstallChecked;
+  const lastAglitSyncIdentityRef = useRef<string | null>(null);
 
   // Hide HTML splash when app is ready (APIs loaded)
   useEffect(() => {
@@ -697,7 +701,15 @@ export default function App() {
       | {
           onDeepLinkNavigate?: (
             callback: (data: {
-              view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+              view:
+                | 'home'
+                | 'aglits'
+                | 'agents'
+                | 'tasks'
+                | 'chat'
+                | 'container'
+                | 'browser'
+                | 'widgets';
               sourceUrl?: string;
               searchQuery?: string;
               agentId?: string;
@@ -1469,6 +1481,62 @@ export default function App() {
     };
   }, [syncNow, isAuthenticated]); // Only run once on auth state change
 
+  // When auth completes, force a server-scope Aglit sync so company pointers
+  // are available immediately instead of waiting for the background auto-refresh window.
+  useEffect(() => {
+    if (!isAuthResolved || !isAuthenticated || !user) {
+      lastAglitSyncIdentityRef.current = null;
+      return;
+    }
+
+    const identity = `${user.userId}:${user.id}:${user.email}`;
+    if (lastAglitSyncIdentityRef.current === identity) {
+      return;
+    }
+    lastAglitSyncIdentityRef.current = identity;
+
+    let cancelled = false;
+    const syncTimer = setTimeout(() => {
+      void (async () => {
+        try {
+          const response = await typedApi.call<{ success?: boolean; error?: string }>({
+            method: 'POST',
+            path: '/system/package-resources/references/sync-server',
+            body: {},
+          });
+
+          if (!response?.success) {
+            throw new Error(response?.error || 'Failed to sync company Aglits after sign-in.');
+          }
+        } catch (error) {
+          console.warn(
+            '⚠️ [App] Company Aglit sync after sign-in failed:',
+            error instanceof Error ? error.message : error
+          );
+          return;
+        }
+
+        if (cancelled) {
+          return;
+        }
+
+        try {
+          await useAgentStore.getState().refreshAgents();
+        } catch (error) {
+          console.warn(
+            '⚠️ [App] Failed to refresh agents after company Aglit sync:',
+            error instanceof Error ? error.message : error
+          );
+        }
+      })();
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(syncTimer);
+    };
+  }, [isAuthResolved, isAuthenticated, user]);
+
   useEffect(() => {
     if (isOverlayWindow) {
       return;
@@ -2096,6 +2164,15 @@ export default function App() {
                         }`}
                       >
                         <SecuritySessionsPage />
+                      </div>
+                    )}
+                    {currentView === 'widgets' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
+                        <WidgetsPage />
                       </div>
                     )}
                     {currentView === 'apps' && (

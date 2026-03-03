@@ -7,7 +7,7 @@ const enHomeUiBatch1 = {
     home: {
       widgets: {
         title: 'Widgets',
-        subtitle: 'Package-managed snapshots populated by recent tasks.',
+        subtitle: 'UI widgets updated by your agents or tasks.',
         loading: 'Loading widgets...',
         loadError: 'Failed to load widgets.',
         noChartData: 'No chart data yet.',

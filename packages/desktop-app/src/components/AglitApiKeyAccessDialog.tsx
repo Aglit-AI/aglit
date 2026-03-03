@@ -42,7 +42,7 @@ export const AglitApiKeyAccessDialog = memo(function AglitApiKeyAccessDialog({
     event.preventDefault();
     const trimmed = apiKey.trim();
     if (!trimmed) {
-      setError('API key is required.');
+      setError(t('dialogs.apiKeyAccess.errors.required'));
       return;
     }
 
@@ -59,23 +59,27 @@ export const AglitApiKeyAccessDialog = memo(function AglitApiKeyAccessDialog({
         body: { apiKey: trimmed },
       });
       if (!result?.success || !result.reference) {
-        throw new Error(result?.error || 'Invalid API key');
+        throw new Error(result?.error || t('dialogs.apiKeyAccess.errors.invalid'));
       }
       setApiKey('');
       onResolved(result.reference);
       onClose();
     } catch (resolveError) {
-      setError(resolveError instanceof Error ? resolveError.message : 'Invalid API key');
+      setError(
+        resolveError instanceof Error
+          ? resolveError.message
+          : t('dialogs.apiKeyAccess.errors.invalid')
+      );
     } finally {
       setIsValidating(false);
     }
   };
 
   return (
-    <Dialog isOpen={isOpen} onClose={onClose} title="Access company Aglit" maxWidth="md">
+    <Dialog isOpen={isOpen} onClose={onClose} title={t('dialogs.apiKeyAccess.title')} maxWidth="md">
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 text-xs text-cyan-100">
-          Enter an Aglit API key to open a scoped, read-only workspace for that company/org/team.
+          {t('dialogs.apiKeyAccess.description')}
         </div>
 
         {error ? (
@@ -86,13 +90,13 @@ export const AglitApiKeyAccessDialog = memo(function AglitApiKeyAccessDialog({
 
         <div className="space-y-1.5">
           <label className="text-xs font-semibold uppercase tracking-wide text-slate-300">
-            API key
+            {t('dialogs.apiKeyAccess.apiKeyLabel')}
           </label>
           <input
             type="password"
             value={apiKey}
             onChange={event => setApiKey(event.target.value)}
-            placeholder="sk_..."
+            placeholder={t('dialogs.apiKeyAccess.apiKeyPlaceholder')}
             autoFocus
             disabled={isValidating}
             className="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-cyan-400 focus:outline-none"
@@ -117,7 +121,7 @@ export const AglitApiKeyAccessDialog = memo(function AglitApiKeyAccessDialog({
             ) : (
               <ShieldCheck size={14} />
             )}
-            {isValidating ? 'Validating...' : 'Enter workspace'}
+            {isValidating ? t('dialogs.apiKeyAccess.validating') : t('dialogs.apiKeyAccess.submit')}
           </button>
         </div>
       </form>

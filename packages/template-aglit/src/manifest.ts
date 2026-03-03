@@ -13,6 +13,7 @@ export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
     agents: SPECIAL_RISK_AGENTS,
     tasks: TASKS,
     customTools: CUSTOM_TOOLS,
+    widgets: [],
     browserProfiles: BROWSER_PROFILES,
     containerProfiles: CONTAINER_PROFILES,
     desktopAppProfiles: DESKTOP_APP_PROFILES,

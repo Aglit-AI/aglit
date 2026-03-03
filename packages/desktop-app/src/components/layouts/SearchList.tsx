@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import React from 'react';
 
 import { Plus, Search, X } from 'lucide-react';
@@ -22,22 +24,31 @@ export function SearchList<T extends BaseListItem>({
   titleAction,
   searchQuery,
   onSearchChange,
-  searchPlaceholder = 'Search...',
+  searchPlaceholder,
   filters,
   activeFilter = 'all',
   onFilterChange,
   onCreateAction,
-  createButtonText = 'Create',
+  createButtonText,
   headerPrimaryActions,
   headerActions,
   renderItem,
-  emptyStateTitle = 'No items yet',
-  emptyStateDescription = 'Create your first item to get started',
-  noResultsTitle = 'No results found',
-  noResultsDescription = 'Try a different search term',
+  emptyStateTitle,
+  emptyStateDescription,
+  noResultsTitle,
+  noResultsDescription,
   footerActions = [],
 }: SearchListProps<T>) {
+  const { t } = useTypedTranslation();
   const [isFocused, setIsFocused] = React.useState(false);
+  const resolvedSearchPlaceholder = searchPlaceholder ?? t('common.searchList.searchPlaceholder');
+  const resolvedCreateButtonText = createButtonText ?? t('common.searchList.createButtonText');
+  const resolvedEmptyStateTitle = emptyStateTitle ?? t('common.searchList.emptyStateTitle');
+  const resolvedEmptyStateDescription =
+    emptyStateDescription ?? t('common.searchList.emptyStateDescription');
+  const resolvedNoResultsTitle = noResultsTitle ?? t('common.searchList.noResultsTitle');
+  const resolvedNoResultsDescription =
+    noResultsDescription ?? t('common.searchList.noResultsDescription');
 
   const sectionData = React.useMemo(() => {
     if (!sections || sections.length === 0) return [];
@@ -65,7 +76,7 @@ export function SearchList<T extends BaseListItem>({
       description={item.description}
       icon={item.icon}
       onClick={onClick}
-      actionLabel="Configure"
+      actionLabel={t('common.searchList.configureActionLabel')}
       isActive={item.isActive}
       badges={(item.tags || [])
         .map(tag => (typeof tag?.name === 'string' ? tag.name.trim() : ''))
@@ -107,7 +118,7 @@ export function SearchList<T extends BaseListItem>({
                 onClick={onCreateAction}
                 className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30 focus:outline-none focus:ring-2 focus:ring-sky-400/50"
               >
-                <Plus size={16} /> {createButtonText}
+                <Plus size={16} /> {resolvedCreateButtonText}
               </button>
             ) : null}
           </div>
@@ -129,7 +140,7 @@ export function SearchList<T extends BaseListItem>({
           />
           <input
             type="text"
-            placeholder={searchPlaceholder}
+            placeholder={resolvedSearchPlaceholder}
             value={searchQuery}
             onChange={e => onSearchChange(e.target.value)}
             onFocus={() => setIsFocused(true)}
@@ -174,16 +185,16 @@ export function SearchList<T extends BaseListItem>({
           <div className="flex items-center justify-center py-16">
             <div className="flex items-center gap-3 text-slate-500">
               <div className="w-5 h-5 border-2 border-slate-700 border-t-sky-400 rounded-full animate-spin" />
-              <span className="text-sm">Loading...</span>
+              <span className="text-sm">{t('common.searchList.loading')}</span>
             </div>
           </div>
         ) : allItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-16 text-center">
             <div className="text-slate-400 text-base mb-2">
-              {searchQuery.trim() ? noResultsTitle : emptyStateTitle}
+              {searchQuery.trim() ? resolvedNoResultsTitle : resolvedEmptyStateTitle}
             </div>
             <div className="text-sm text-slate-500 mb-6 max-w-sm">
-              {searchQuery.trim() ? noResultsDescription : emptyStateDescription}
+              {searchQuery.trim() ? resolvedNoResultsDescription : resolvedEmptyStateDescription}
             </div>
             {searchQuery.trim() ? (
               <button
@@ -191,7 +202,7 @@ export function SearchList<T extends BaseListItem>({
                 onClick={handleClearSearch}
                 className="text-sm text-sky-400 hover:text-sky-300 transition-colors"
               >
-                Clear search
+                {t('common.searchList.clearSearch')}
               </button>
             ) : onCreateAction ? (
               <button
@@ -199,7 +210,7 @@ export function SearchList<T extends BaseListItem>({
                 onClick={onCreateAction}
                 className="inline-flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 transition hover:border-sky-400/50 hover:bg-sky-500/30"
               >
-                <Plus size={16} /> {createButtonText}
+                <Plus size={16} /> {resolvedCreateButtonText}
               </button>
             ) : null}
           </div>

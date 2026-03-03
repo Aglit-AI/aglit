@@ -3013,7 +3013,10 @@ export class ChatOrchestratorService {
       rawSystemPrompt = buildSystemPromptWithAssets(agentConfig, memoryText);
       // rawSystemPrompt = appendToolCatalog(rawSystemPrompt, request.toolCatalogSection ?? null);
 
-      const containsSelfAutomation = rawSystemPrompt?.includes('aglit-self') ?? false;
+      const containsSelfAutomation =
+        rawSystemPrompt?.includes('aglit-self') ||
+        rawSystemPrompt?.includes('electron-automation') ||
+        false;
       const versionLabel = agentConfig.version ? `v${agentConfig.version}` : 'v?';
       console.log(
         `📋 [ChatOrchestratorService] Built system prompt for agent ${agentConfig.id} (${versionLabel}) — self-automation hint: ${containsSelfAutomation ? 'present' : 'absent'}`

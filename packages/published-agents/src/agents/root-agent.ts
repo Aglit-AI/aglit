@@ -539,13 +539,18 @@ export const ROOT_AGENT_QUEUED_MESSAGE_PHRASES: string[] = [
 ];
 
 export const ROOT_AGENT_ID = 'root-agent';
+const ROOT_AGENT_REQUIRED_TOOL_IDS: readonly ToolId[] = ['p1_widget'];
 
 // All first-party tools (p1_*) from the generated tool-ids, excluding remote and approvals.
-export const ROOT_AGENT_TOOLS: ToolId[] = [
-  ...getAllToolIds().filter(
+const rootAgentToolSet = new Set<ToolId>(
+  getAllToolIds().filter(
     (id): id is ToolId => id.startsWith('p1_') && id !== 'p1_remote' && id !== 'p1_approvals'
-  ),
-];
+  )
+);
+for (const toolId of ROOT_AGENT_REQUIRED_TOOL_IDS) {
+  rootAgentToolSet.add(toolId);
+}
+export const ROOT_AGENT_TOOLS: ToolId[] = Array.from(rootAgentToolSet).sort();
 
 export const ALL_ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   ...ROOT_AGENT_EXAMPLE_PHRASES,
@@ -598,7 +603,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 113, // Bump to trigger packaged prompt refresh
+  version: 114, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

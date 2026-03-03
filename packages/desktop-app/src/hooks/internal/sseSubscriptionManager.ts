@@ -1000,6 +1000,9 @@ class SSESubscriptionManager {
         session.lastActivity = Date.now();
         this.notifyListeners(true);
       }
+      // Keep recent-chat metadata (including toolExecutionCount) in sync while the
+      // session is still open. Without this, counts can lag until session end or chat open.
+      this.requestRecentHistoryRefresh();
       if (!hasSessionSubscription) {
         sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }

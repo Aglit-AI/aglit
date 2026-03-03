@@ -1368,4 +1368,283 @@ describe('User management auth routes', () => {
     expect(listPayload.success).toBe(true);
     expect(listPayload.references?.some(reference => reference.slug === 'aglit-aglit')).toBe(true);
   });
+
+  it('rejects company-scoped aglit reads when the email domain does not match', async () => {
+    authState.bearerUser = {
+      id: 'google-302',
+      email: 'outside@example.com',
+      given_name: 'Outside',
+      family_name: 'User',
+    };
+
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-reference:company:aglit.ai:aglref_company_guard',
+      JSON.stringify({
+        id: 'aglref_company_guard',
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        sourceType: 'package',
+        source: 'package:@aglit-ai/aglit-aglit',
+        slug: 'aglit-aglit',
+        displayName: 'Aglit Aglit',
+        enabled: true,
+        ownerUserId: 'google_301',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+
+    const scopedListResponse = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(scopedListResponse.status).toBe(403);
+    const scopedListPayload = (await scopedListResponse.json()) as {
+      success?: boolean;
+      error?: string;
+    };
+    expect(scopedListPayload.success).toBe(false);
+    expect(scopedListPayload.error).toContain('not authorized');
+
+    const effectiveResponse = await app.request(
+      '/me/aglits?companyId=aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(effectiveResponse.status).toBe(403);
+    const effectivePayload = (await effectiveResponse.json()) as {
+      success?: boolean;
+      error?: string;
+    };
+    expect(effectivePayload.success).toBe(false);
+    expect(effectivePayload.error).toContain('not authorized');
+  });
+
+  it('allows company-scoped aglit reads when the email domain matches companyId', async () => {
+    authState.bearerUser = {
+      id: 'google-303',
+      email: 'allen@aglit.ai',
+      given_name: 'Builder',
+      family_name: 'Acme',
+    };
+
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-reference:company:acme.com:aglref_company_match',
+      JSON.stringify({
+        id: 'aglref_company_match',
+        scopeType: 'company',
+        scopeId: 'acme.com',
+        sourceType: 'package',
+        source: 'package:@acme/agent-pack',
+        slug: 'acme-agent-pack',
+        displayName: 'Acme Agent Pack',
+        enabled: true,
+        ownerUserId: 'google_303',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+    );
+
+    const scopedListResponse = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=acme.com',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(scopedListResponse.status).toBe(200);
+    const scopedListPayload = (await scopedListResponse.json()) as {
+      success?: boolean;
+      references?: Array<{ id?: string; scopeId?: string }>;
+    };
+    expect(scopedListPayload.success).toBe(true);
+    expect(
+      scopedListPayload.references?.some(
+        reference => reference.id === 'aglref_company_match' && reference.scopeId === 'acme.com'
+      )
+    ).toBe(true);
+
+    const effectiveResponse = await app.request(
+      '/me/aglits?companyId=acme.com',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(effectiveResponse.status).toBe(200);
+    const effectivePayload = (await effectiveResponse.json()) as {
+      success?: boolean;
+      effectiveReferences?: Array<{ id?: string; scopeId?: string }>;
+    };
+    expect(effectivePayload.success).toBe(true);
+    expect(
+      effectivePayload.effectiveReferences?.some(
+        reference => reference.id === 'aglref_company_match' && reference.scopeId === 'acme.com'
+      )
+    ).toBe(true);
+  });
+
+  it('returns scoped aglit audit history with actor user id/email', async () => {
+    authState.bearerUser = {
+      id: 'google-304',
+      email: 'builder@aglit.ai',
+      given_name: 'Builder',
+      family_name: 'Aglit',
+    };
+
+    const env = createEnv();
+    const createResponse = await app.request(
+      '/me/aglits/references',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          sourceType: 'package',
+          source: 'package:@aglit-ai/aglit-aglit',
+          slug: 'aglit-audit-pack',
+          displayName: 'Aglit Audit Pack',
+        }),
+      },
+      env
+    );
+    expect(createResponse.status).toBe(201);
+    const created = (await createResponse.json()) as {
+      reference?: { id?: string };
+    };
+    const referenceId = created.reference?.id;
+    expect(referenceId).toBeTruthy();
+    if (!referenceId) {
+      return;
+    }
+
+    const updateResponse = await app.request(
+      `/me/aglits/references/${encodeURIComponent(referenceId)}`,
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          displayName: 'Aglit Audit Pack Updated',
+        }),
+      },
+      env
+    );
+    expect(updateResponse.status).toBe(200);
+
+    const historyResponse = await app.request(
+      `/me/aglits/references/${encodeURIComponent(referenceId)}/history?scopeType=company&scopeId=aglit.ai`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(historyResponse.status).toBe(200);
+    const historyPayload = (await historyResponse.json()) as {
+      success?: boolean;
+      history?: Array<{
+        action?: string;
+        actorUserId?: string;
+        actorEmail?: string;
+      }>;
+    };
+    expect(historyPayload.success).toBe(true);
+    expect(Array.isArray(historyPayload.history)).toBe(true);
+    expect(historyPayload.history?.some(entry => entry.action === 'created')).toBe(true);
+    expect(historyPayload.history?.some(entry => entry.action === 'updated')).toBe(true);
+    expect(
+      historyPayload.history?.every(
+        entry =>
+          typeof entry.actorUserId === 'string' &&
+          entry.actorUserId.length > 0 &&
+          entry.actorEmail === 'builder@aglit.ai'
+      )
+    ).toBe(true);
+  });
+
+  it('guards scoped aglit audit history by company domain access', async () => {
+    authState.bearerUser = {
+      id: 'google-305',
+      email: 'outside@example.com',
+      given_name: 'Outside',
+      family_name: 'User',
+    };
+
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-reference:company:aglit.ai:aglref_history_guard',
+      JSON.stringify({
+        id: 'aglref_history_guard',
+        scopeType: 'company',
+        scopeId: 'aglit.ai',
+        sourceType: 'package',
+        source: 'package:@aglit-ai/aglit-aglit',
+        slug: 'aglit-history-guard',
+        displayName: 'Aglit History Guard',
+        enabled: true,
+        ownerUserId: 'google_301',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        auditLog: [
+          {
+            id: 'agraud_seed',
+            timestamp: nowIso,
+            action: 'created',
+            summary: 'Created scoped aglit reference.',
+            changedFields: ['created'],
+            actorUserId: 'google_301',
+            actorEmail: 'builder@aglit.ai',
+          },
+        ],
+      })
+    );
+
+    const historyResponse = await app.request(
+      '/me/aglits/references/aglref_history_guard/history?scopeType=company&scopeId=aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(historyResponse.status).toBe(403);
+    const historyPayload = (await historyResponse.json()) as { success?: boolean; error?: string };
+    expect(historyPayload.success).toBe(false);
+    expect(historyPayload.error).toContain('not authorized');
+  });
 });

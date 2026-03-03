@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
-import type { AgentConfig, Task } from '@aglit-ai/types';
+import type { AgentConfig, AglitWidgetDefinition, Task } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 
@@ -14,7 +14,7 @@ const SNAPSHOT_CACHE_TTL_MS = 2_000;
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
 type ManagedScopeType = 'company' | 'organization' | 'team';
-type ManagedResourceType = 'agent' | 'task' | 'custom_tool' | 'skill';
+type ManagedResourceType = 'agent' | 'task' | 'custom_tool' | 'skill' | 'widget';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
 
 interface PackageResourceManifest {
@@ -26,6 +26,7 @@ interface PackageResourceManifest {
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
     skills: Array<Record<string, unknown>>;
+    widgets: AglitWidgetDefinition[];
   };
 }
 
@@ -62,6 +63,7 @@ export interface PackageReferenceRecord {
     desktopAppProfiles: number;
     customTools: number;
     skills?: number;
+    widgets?: number;
   };
   lastError?: string;
   scopeType?: ManagedScopeType;
@@ -121,6 +123,17 @@ export interface ManagedSkillResource {
   source: ManagedSourceDescriptor;
 }
 
+export interface ManagedWidgetResource {
+  id: string;
+  originalId: string;
+  widget: AglitWidgetDefinition & {
+    managedSource?: Record<string, unknown>;
+    managedSourceUrl?: string;
+    readOnly?: boolean;
+  };
+  source: ManagedSourceDescriptor;
+}
+
 export interface ManagedResourceConflict {
   resourceType: ManagedResourceType;
   resourceId: string;
@@ -135,6 +148,7 @@ export interface ManagedResourcesSnapshot {
   tasks: ManagedTaskResource[];
   customTools: ManagedCustomToolResource[];
   skills: ManagedSkillResource[];
+  widgets: ManagedWidgetResource[];
   conflicts: ManagedResourceConflict[];
 }
 
@@ -448,6 +462,45 @@ function normalizeSkills(rawSkills: unknown): Array<Record<string, unknown>> {
     .filter((entry): entry is Record<string, unknown> => entry !== null);
 }
 
+function normalizeWidgets(rawWidgets: unknown): AglitWidgetDefinition[] {
+  if (!Array.isArray(rawWidgets)) {
+    return [];
+  }
+
+  return rawWidgets
+    .map((rawWidget, index) => {
+      if (!rawWidget || typeof rawWidget !== 'object') {
+        return null;
+      }
+      const widgetRecord = deepClone(rawWidget as Record<string, unknown>);
+      const fallbackId = `widget-${index + 1}`;
+      const id = normalizeResourceId(
+        typeof widgetRecord.id === 'string' ? widgetRecord.id : undefined,
+        fallbackId
+      );
+      const name =
+        typeof widgetRecord.name === 'string' && widgetRecord.name.trim().length > 0
+          ? widgetRecord.name.trim()
+          : id;
+      const primitive =
+        typeof widgetRecord.primitive === 'string' ? widgetRecord.primitive.trim() : '';
+      const dataFilePath =
+        typeof widgetRecord.dataFilePath === 'string' ? widgetRecord.dataFilePath.trim() : '';
+      if (!primitive || !dataFilePath) {
+        return null;
+      }
+
+      return {
+        ...(widgetRecord as unknown as AglitWidgetDefinition),
+        id,
+        name,
+        primitive: primitive as AglitWidgetDefinition['primitive'],
+        dataFilePath,
+      };
+    })
+    .filter((entry): entry is AglitWidgetDefinition => entry !== null);
+}
+
 async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageResourceManifest> {
   const readJson = async (relativePath: string, fallback: unknown) => {
     const absolutePath = path.join(defaultsRoot, relativePath);
@@ -470,6 +523,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     Record<string, unknown>
   >;
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
+  const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
   return {
     slug,
@@ -486,6 +540,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
       skills,
+      widgets,
     },
   };
 }
@@ -494,6 +549,14 @@ async function loadPackageManifest(
   packageRoot: string,
   defaultsRoot: string
 ): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
+  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
+  if (await pathExists(defaultsMetadataPath)) {
+    return {
+      manifest: await loadManifestFromDefaults(defaultsRoot),
+      source: 'defaults',
+    };
+  }
+
   const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
   if (await pathExists(manifestPath)) {
     try {
@@ -516,6 +579,7 @@ async function loadPackageManifest(
 
       const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
       const fallbackSkills = defaultsManifest.resources.skills;
+      const fallbackWidgets = defaultsManifest.resources.widgets;
 
       return {
         source: 'manifest',
@@ -541,6 +605,9 @@ async function loadPackageManifest(
             skills: Array.isArray(resources.skills)
               ? normalizeSkills(resources.skills)
               : fallbackSkills,
+            widgets: Array.isArray(resources.widgets)
+              ? normalizeWidgets(resources.widgets)
+              : fallbackWidgets,
           },
         },
       };
@@ -847,6 +914,37 @@ function toManagedSkillResource(
   };
 }
 
+function toManagedWidgetResource(
+  rawWidget: AglitWidgetDefinition,
+  source: ManagedSourceDescriptor,
+  importPrefix: string,
+  fallbackIndex: number
+): ManagedWidgetResource | null {
+  const originalId = normalizeResourceId(rawWidget.id, `widget-${fallbackIndex + 1}`);
+  const prefixedId = prefixResourceId(importPrefix, originalId, `widget-${fallbackIndex + 1}`);
+  const sourceUrl = buildManagedSourceUrl(source, 'widget', originalId, prefixedId);
+  const metadata = buildManagedSourceMetadata(source, 'widget', originalId, prefixedId);
+
+  const widget: ManagedWidgetResource['widget'] = {
+    ...deepClone(rawWidget),
+    id: prefixedId,
+    readOnly: true,
+    managedSource: metadata,
+    managedSourceUrl: sourceUrl,
+  };
+
+  if (!widget.primitive || !widget.dataFilePath) {
+    return null;
+  }
+
+  return {
+    id: prefixedId,
+    originalId,
+    widget,
+    source,
+  };
+}
+
 function toManagedAgentResource(
   rawAgent: Record<string, unknown>,
   source: ManagedSourceDescriptor,
@@ -938,12 +1036,14 @@ export async function getManagedResourcesSnapshot(
   const tasks: ManagedTaskResource[] = [];
   const customTools: ManagedCustomToolResource[] = [];
   const skills: ManagedSkillResource[] = [];
+  const widgets: ManagedWidgetResource[] = [];
   const conflicts: ManagedResourceConflict[] = [];
 
   const seenAgentIds = new Map<string, string>();
   const seenTaskIds = new Map<string, string>();
   const seenCustomToolIds = new Map<string, string>();
   const seenSkillIds = new Map<string, string>();
+  const seenWidgetIds = new Map<string, string>();
 
   for (const reference of references) {
     if (reference.sourceType === 'zip_url') {
@@ -1045,6 +1145,30 @@ export async function getManagedResourcesSnapshot(
       seenSkillIds.set(managedSkill.id, source.referenceId);
       skills.push(managedSkill);
     });
+
+    context.manifest.resources.widgets.forEach((rawWidget, index) => {
+      const managedWidget = toManagedWidgetResource(
+        rawWidget,
+        source,
+        reference.importPrefix,
+        index
+      );
+      if (!managedWidget) {
+        return;
+      }
+      const existing = seenWidgetIds.get(managedWidget.id);
+      if (existing) {
+        conflicts.push({
+          resourceType: 'widget',
+          resourceId: managedWidget.id,
+          keptReferenceId: existing,
+          discardedReferenceId: source.referenceId,
+        });
+        return;
+      }
+      seenWidgetIds.set(managedWidget.id, source.referenceId);
+      widgets.push(managedWidget);
+    });
   }
 
   const snapshot: ManagedResourcesSnapshot = {
@@ -1054,6 +1178,7 @@ export async function getManagedResourcesSnapshot(
     tasks,
     customTools,
     skills,
+    widgets,
     conflicts,
   };
 
@@ -1106,4 +1231,15 @@ export async function isManagedSkillId(
   }
   const snapshot = await getManagedResourcesSnapshot(storageManager);
   return snapshot.skills.some(skill => skill.id === skillId);
+}
+
+export async function isManagedWidgetId(
+  storageManager: FileStorageManager,
+  widgetId: string
+): Promise<boolean> {
+  if (!widgetId) {
+    return false;
+  }
+  const snapshot = await getManagedResourcesSnapshot(storageManager);
+  return snapshot.widgets.some(widget => widget.id === widgetId);
 }

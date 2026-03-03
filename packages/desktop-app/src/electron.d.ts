@@ -187,7 +187,7 @@ interface ElectronAPI {
   ) => () => void;
   onDeepLinkNavigate?: (
     callback: (data: {
-      view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser';
+      view: 'home' | 'aglits' | 'agents' | 'tasks' | 'chat' | 'container' | 'browser' | 'widgets';
       sourceUrl?: string;
       searchQuery?: string;
       agentId?: string;

@@ -1,3 +1,5 @@
+import { useTypedTranslation } from '@/i18n';
+
 import { useMemo, useState } from 'react';
 
 import { Save } from 'lucide-react';
@@ -47,6 +49,7 @@ export function SkillsTab({
   onToggleSkill,
   onSave,
 }: SkillsTabProps) {
+  const { t } = useTypedTranslation();
   const [searchQuery, setSearchQuery] = useState('');
 
   const isDirty = useMemo(() => {
@@ -88,15 +91,18 @@ export function SkillsTab({
       return skill.description.trim();
     }
     if (skill.kind === 'website' && skill.website?.trim()) {
-      return `Website: ${skill.website.trim()}`;
+      return t('agents.skillsTab.skillSubtitle.website', { website: skill.website.trim() });
     }
     if (skill.kind === 'app' && skill.appId?.trim()) {
       if (skill.appDisplayName?.trim()) {
-        return `App: ${skill.appDisplayName.trim()} (${skill.appId.trim()})`;
+        return t('agents.skillsTab.skillSubtitle.appWithName', {
+          appName: skill.appDisplayName.trim(),
+          appId: skill.appId.trim(),
+        });
       }
-      return `App: ${skill.appId.trim()}`;
+      return t('agents.skillsTab.skillSubtitle.app', { appId: skill.appId.trim() });
     }
-    return 'No description';
+    return t('agents.skillsTab.skillSubtitle.none');
   };
 
   const getActionSummary = (skill: AgentSkillOption): string => {
@@ -115,14 +121,14 @@ export function SkillsTab({
     if (labels.length === 0) {
       return '';
     }
-    return `Actions: ${labels.join(' · ')}`;
+    return t('agents.skillsTab.actionsSummary', { actions: labels.join(' · ') });
   };
 
   return (
     <div className="space-y-6 py-8">
       <DetailSectionCard
-        title="Skills"
-        description="Attach global skills this agent should receive as recommended guidance."
+        title={t('agents.skillsTab.title')}
+        description={t('agents.skillsTab.description')}
         headerRight={
           <button
             type="button"
@@ -131,7 +137,7 @@ export function SkillsTab({
             className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />
-            Save
+            {t('common.action.save')}
           </button>
         }
       >
@@ -139,13 +145,13 @@ export function SkillsTab({
           <input
             value={searchQuery}
             onChange={event => setSearchQuery(event.target.value)}
-            placeholder="Search skills"
+            placeholder={t('agents.skillsTab.searchPlaceholder')}
             className="w-full rounded-md border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-slate-100 focus:border-sky-500 focus:outline-none"
           />
 
           {loading ? (
             <div className="rounded-lg border border-slate-700/70 bg-slate-950/50 p-4 text-sm text-slate-400">
-              Loading skills...
+              {t('agents.skillsTab.loading')}
             </div>
           ) : error ? (
             <div className="rounded-lg border border-rose-700/70 bg-rose-950/30 p-4 text-sm text-rose-200">
@@ -153,7 +159,7 @@ export function SkillsTab({
             </div>
           ) : filteredSkills.length === 0 ? (
             <div className="rounded-lg border border-slate-700/70 bg-slate-950/50 p-4 text-sm text-slate-400">
-              No skills found.
+              {t('agents.skillsTab.empty')}
             </div>
           ) : (
             <div className="max-h-[440px] space-y-2 overflow-y-auto rounded-lg border border-slate-700/70 bg-slate-950/50 p-3">

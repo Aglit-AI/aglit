@@ -8,7 +8,7 @@ function run(): void {
   const { resources } = manifest;
 
   assert(resources.agents.length === 2, 'Expected exactly 2 isolated high-risk agents.');
-  assert(resources.tasks.length === 3, 'Expected exactly 3 low-risk root-agent tasks.');
+  assert(resources.tasks.length === 5, 'Expected exactly 5 low-risk root-agent tasks.');
 
   const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
   const terminalIds = new Set(resources.containerProfiles.map(profile => profile.id));
@@ -74,16 +74,45 @@ function run(): void {
   const expectedRootTaskIds = new Set([
     'aglit-designer-on-demand',
     'aglit-release-canary-on-demand',
+    'aglit-cloudflare-error-log-breakdown-on-demand',
+    'aglit-key-metrics-24h-on-demand',
     'aglit-marketing-video-on-demand',
   ]);
 
   for (const taskTemplate of resources.tasks) {
     assert(expectedRootTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
-    assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
-    assert(
-      taskTemplate.task.trigger.length === 0,
-      `Task ${taskTemplate.id} should have empty trigger for on-demand.`
-    );
+    const isHourlyDataTask =
+      taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand' ||
+      taskTemplate.id === 'aglit-key-metrics-24h-on-demand';
+
+    if (isHourlyDataTask) {
+      assert(taskTemplate.runMode === 'scheduled', `Task ${taskTemplate.id} must be scheduled.`);
+      assert(
+        Array.isArray(taskTemplate.task.trigger) && taskTemplate.task.trigger.length === 1,
+        `Task ${taskTemplate.id} should have exactly one hourly trigger.`
+      );
+      const trigger = taskTemplate.task.trigger[0] as Record<string, unknown>;
+      assert(trigger.type === 'time', `Task ${taskTemplate.id} trigger must be time-based.`);
+      assert(trigger.frequency === 'hourly', `Task ${taskTemplate.id} trigger must be hourly.`);
+      assert(
+        typeof trigger.startDate === 'string' && trigger.startDate.length > 0,
+        `Task ${taskTemplate.id} must define startDate.`
+      );
+      assert(
+        typeof trigger.timeOfDay === 'string' && trigger.timeOfDay.length > 0,
+        `Task ${taskTemplate.id} must define timeOfDay.`
+      );
+      assert(
+        typeof trigger.timezone === 'string' && trigger.timezone.length > 0,
+        `Task ${taskTemplate.id} must define timezone.`
+      );
+    } else {
+      assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
+      assert(
+        taskTemplate.task.trigger.length === 0,
+        `Task ${taskTemplate.id} should have empty trigger for on-demand.`
+      );
+    }
     const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
     const message = String(args?.message || '');
     assert(args?.agent_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);
@@ -100,6 +129,20 @@ function run(): void {
     if (taskTemplate.id === 'aglit-marketing-video-on-demand') {
       assert(/marketing/i.test(message), 'Marketing video task should mention marketing.');
       assert(/video/i.test(message), 'Marketing video task should mention video output.');
+    }
+    if (taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand') {
+      assert(/cloudflare/i.test(message), 'Cloudflare task should mention Cloudflare.');
+      assert(/24 hours/i.test(message), 'Cloudflare task should mention 24-hour scope.');
+      assert(/table/i.test(message), 'Cloudflare task should request table output.');
+      assert(/error/i.test(message), 'Cloudflare task should mention error logs.');
+    }
+    if (taskTemplate.id === 'aglit-key-metrics-24h-on-demand') {
+      assert(/24-hour|24 hours/i.test(message), 'Metrics task should mention 24-hour scope.');
+      assert(/google analytics/i.test(message), 'Metrics task should mention Google Analytics.');
+      assert(/downloads/i.test(message), 'Metrics task should mention downloads.');
+      assert(/agents launched/i.test(message), 'Metrics task should mention agents launched.');
+      assert(/provider errors/i.test(message), 'Metrics task should mention provider errors.');
+      assert(/breakdown/i.test(message), 'Metrics task should mention breakdown output.');
     }
   }
 

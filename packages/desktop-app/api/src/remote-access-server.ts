@@ -48,6 +48,8 @@ import { AgentManagementService } from './services/agent/agent-management-servic
 import { ApiKeyService } from './services/auth/api-key-service.js';
 import { ChatHistoryService } from './services/chat/chat-history-service.js';
 import { ComputerMetricsService } from './services/core/computer-metrics-service.js';
+import { FileStorageManager } from './services/core/file-storage-manager.js';
+import { validateAgentOrAglitApiKey } from './services/package/aglit-reference-api-key-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
@@ -353,6 +355,22 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   const remoteAccessSvc = container.resolve<RemoteAccessService>('RemoteAccessService');
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
   const agentManagementSvc = container.resolve<AgentManagementService>('AgentManagementService');
+  const getStorageManager = (): FileStorageManager => {
+    try {
+      return container.resolve<FileStorageManager>('FileStorageManager');
+    } catch {
+      return container.resolve<FileStorageManager>('StorageManager');
+    }
+  };
+  const extractExpectedAglitReferenceId = (req: any): string | undefined => {
+    const rawValue = req?.query?.aglitReferenceId;
+    const value = Array.isArray(rawValue) ? rawValue[0] : rawValue;
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
 
   const getRemoteUserEmail = (req: any): string | null => {
     const headers = req.headers || {};
@@ -513,9 +531,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
     // Validate API key
     try {
-      const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+      const validation = await validateAgentOrAglitApiKey({
+        agentId,
+        apiKey,
+        apiKeyService,
+        storageManager: getStorageManager(),
+        expectedReferenceId: extractExpectedAglitReferenceId(req),
+      });
 
-      if (!isValid) {
+      if (!validation.valid) {
         if (sessionIdFromCookie) {
           remoteAccessSvc.revokePublicChatSession(agentId, sessionIdFromCookie);
           res.clearCookie(

@@ -1,3 +1,4 @@
+import { useTypedTranslation } from '@/i18n';
 import { MCPTool } from '@/types/toolTypes';
 
 import React, { useMemo, useState } from 'react';
@@ -6,6 +7,7 @@ import { ExtendedJSONSchema } from '@aglit-ai/types';
 import { Check, Earth as Globe, Monitor, Play, Settings, Terminal } from 'lucide-react';
 
 import type { AgentToolContext } from '../../../../stores/agentStore';
+
 interface OperationMeta {
   name: string;
   label: string;
@@ -16,9 +18,7 @@ interface OperationMeta {
  * Extract operation metadata from a tool's inputSchema.
  * Looks for 'action' or 'operation' properties with enum values.
  */
-const extractOperationMeta = (
-  schema: ExtendedJSONSchema | null | undefined
-): OperationMeta[] => {
+const extractOperationMeta = (schema: ExtendedJSONSchema | null | undefined): OperationMeta[] => {
   if (!schema) return [];
   const properties = (schema.properties as Record<string, any> | undefined) ?? {};
   const candidate = properties.action ?? properties.operation;
@@ -33,9 +33,7 @@ const extractOperationMeta = (
       name: value,
       label: value.replace(/_/g, ' '),
       description:
-        typeof presentation?.[value] === 'string'
-          ? String(presentation[value]).trim()
-          : undefined,
+        typeof presentation?.[value] === 'string' ? String(presentation[value]).trim() : undefined,
     }));
 };
 
@@ -102,6 +100,7 @@ export function ToolCard({
   disabled = false,
   requireApproval: _requireApproval = false,
 }: ToolCardProps) {
+  const { t } = useTypedTranslation();
   const [expandedOperation, setExpandedOperation] = useState<string | null>(null);
 
   const approvalActive = toolContext?.requires_approval === true;
@@ -224,7 +223,9 @@ export function ToolCard({
                 <div className="mt-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1.5">
                   <p className="text-[10px] text-sky-200">
                     {operations.find(op => op.name === expandedOperation)?.description ||
-                      `Performs the ${expandedOperation.replace(/_/g, ' ')} operation.`}
+                      t('agents.toolCard.operationFallback', {
+                        operation: expandedOperation.replace(/_/g, ' '),
+                      })}
                   </p>
                 </div>
               )}
@@ -242,10 +243,10 @@ export function ToolCard({
                   onTestTool();
                 }}
                 className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-slate-900 text-white hover:bg-slate-800"
-                title="Test this tool"
+                title={t('common.action.test')}
               >
                 <Play className="h-3 w-3" />
-                Test
+                {t('common.action.test')}
               </button>
             )}
             {showConfigureButton && (
@@ -255,16 +256,16 @@ export function ToolCard({
                   onConfigureTool();
                 }}
                 className="flex items-center gap-1 px-2 py-1 rounded text-xs font-medium transition-colors bg-slate-900 text-slate-200 hover:bg-slate-800"
-                title="Configure this tool"
+                title={t('common.action.configure')}
               >
                 <Settings className="h-3 w-3" />
-                Configure
+                {t('common.action.configure')}
               </button>
             )}
           </div>
           {isMandatory && (
             <span className="px-1.5 py-0.5 text-xs font-medium bg-blue-500/20 text-blue-300 border border-blue-400/30 rounded">
-              Required
+              {t('agents.toolConfigureDialog.badges.required')}
             </span>
           )}
         </div>
