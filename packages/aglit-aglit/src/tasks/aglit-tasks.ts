@@ -163,6 +163,7 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
               agent_id: 'root-agent',
               enable_autopilot: true,
               await_final_message: true,
+              focus: false,
               message: `Open this Cloudflare Workers events page with browser tools in a dedicated tab/window for this task (do not reuse or navigate the user's active tab), then view the data:
 https://dash.cloudflare.com/8ccd8a0c0c37fbe50594937c55680004/workers/services/view/aglit-public-api/production/observability/events?filterCombination=%22and%22&calculations=%5B%7B%22operator%22%3A%22count%22%7D%5D&orderBy=%7B%22value%22%3A%22count%22%2C%22limit%22%3A10%2C%22order%22%3A%22desc%22%7D&timeframe=24h&conditions=%7B%7D&conditionCombination=%22and%22&alertTiming=%7B%22interval%22%3A300%2C%22window%22%3A900%2C%22timeBeforeFiring%22%3A600%2C%22timeBeforeResolved%22%3A600%7D&filters=%5B%7B%22key%22%3A%22%24metadata.error%22%2C%22type%22%3A%22string%22%2C%22operation%22%3A%22exists%22%7D%5D
 
@@ -236,6 +237,7 @@ If Cloudflare data is unavailable after retries, preserve existing non-empty pay
               agent_id: 'root-agent',
               enable_autopilot: true,
               await_final_message: true,
+              focus: false,
               message: `Open the corresponding Google Analytics pages with browser tools in dedicated background task tabs (not windows), and do not reuse or navigate the user's active tab. Reuse the same background task tab for follow-up navigation and retries.
 
 Important: errors are sourced from Google Analytics. Do not open Datadog or Cloudflare for this task.

@@ -36,12 +36,9 @@ Fast execution rules (strict):
 
 Required bootstrap (before browser attach):
 1) Open one terminal with p1_terminal action="open".
-2) Run these commands with 4 separate p1_terminal action="type" calls, in order:
-   - osascript -e 'tell application "Meridian" to quit' || true
-   - pkill -f '/Applications/Meridian.app/Contents/MacOS/Meridian' || true
-   - open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1
-   - sleep 1 && curl -sS http://127.0.0.1:59218/json/version
-3) If command #4 fails, run command #4 exactly one more time after 2 seconds.
+2) Run this single command with p1_terminal action="type":
+   - osascript -e 'tell application "Meridian" to quit' || true; pkill -f '/Applications/Meridian.app/Contents/MacOS/Meridian' || true; open -g -na "/Applications/Meridian.app" --args --remote-debugging-port=59218 --remote-debugging-address=127.0.0.1; sleep 1; curl -sS http://127.0.0.1:59218/json/version
+3) If that command errors, rerun it once after 2 seconds.
 
 CDP attach requirements:
 - Attach with p1_browser action="navigate" using:

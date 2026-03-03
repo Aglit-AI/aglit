@@ -725,7 +725,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
-        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId),
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -933,7 +933,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
-        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId),
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId, context?.timeoutMs),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -1101,7 +1101,17 @@ export class ChatTool extends ChatInvocationTool {
     };
   }
 
-  private getAwaitFinalMessageTimeoutMs(sessionId: string): number {
+  private getAwaitFinalMessageTimeoutMs(sessionId: string, contextTimeoutMs?: number): number {
+    if (typeof contextTimeoutMs === 'number' && Number.isFinite(contextTimeoutMs)) {
+      const normalized = Math.trunc(contextTimeoutMs);
+      // Keep a sane lower bound so very small node budgets do not immediately fail,
+      // and cap to existing per-session defaults.
+      if (normalized > 0) {
+        const maxDefault = sessionId.startsWith('task-') ? 12 * 60 * 1000 : 5 * 60 * 1000;
+        return Math.max(30_000, Math.min(normalized, maxDefault));
+      }
+    }
+
     // Scheduled task sessions are typically multi-step and need more time to finalize.
     if (sessionId.startsWith('task-')) {
       return 12 * 60 * 1000;

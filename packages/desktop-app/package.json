@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "4.1.30",
+  "version": "4.1.31",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -273,6 +273,7 @@
       "dist-electron/desktop-app/standalone/**",
       "dist-electron/types/**",
       "dist-electron/desktop-app/electron/bin/**",
+      "dist-electron/desktop-app/electron/**",
       "dist-electron/desktop-app/scripts/**",
       "node_modules/@xenova/transformers/node_modules/sharp/vendor/**",
       "node_modules/@anthropic-ai/claude-code/**",

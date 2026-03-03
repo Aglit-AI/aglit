@@ -31,15 +31,56 @@ function loadAsarModule() {
 }
 
 function assertNonEmpty(source, label) {
-  if (!source || source.length === 0) {
+  const length = getSourceLength(source);
+  if (length <= 0) {
     throw new Error(`${label} is empty - bundle may be corrupted`);
   }
+}
+
+function getSourceLength(source) {
+  if (typeof source === 'string') {
+    return Buffer.byteLength(source);
+  }
+  if (Buffer.isBuffer(source)) {
+    return source.length;
+  }
+  if (ArrayBuffer.isView(source)) {
+    return source.byteLength;
+  }
+  if (source instanceof ArrayBuffer) {
+    return source.byteLength;
+  }
+  if (Array.isArray(source)) {
+    return source.length;
+  }
+  return 0;
+}
+
+function sourceToUtf8(source, label) {
+  if (typeof source === 'string') {
+    return source;
+  }
+  if (Buffer.isBuffer(source)) {
+    return source.toString('utf8');
+  }
+  if (ArrayBuffer.isView(source)) {
+    return Buffer.from(source.buffer, source.byteOffset, source.byteLength).toString('utf8');
+  }
+  if (source instanceof ArrayBuffer) {
+    return Buffer.from(source).toString('utf8');
+  }
+  if (Array.isArray(source)) {
+    return Buffer.from(source).toString('utf8');
+  }
+  throw new Error(
+    `${label} has unsupported source type: ${Object.prototype.toString.call(source)}`
+  );
 }
 
 function parseSource(source, label) {
   try {
     // vm.Script parses without executing, so we can detect truncation quickly
-    new vm.Script(source.toString(), { filename: label });
+    new vm.Script(sourceToUtf8(source, label), { filename: label });
   } catch (error) {
     const reason = error && error.message ? error.message : 'unknown parse error';
     throw new Error(`${label} failed syntax check: ${reason}`);

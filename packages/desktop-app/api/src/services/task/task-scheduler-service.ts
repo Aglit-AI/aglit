@@ -696,6 +696,7 @@ export class TaskSchedulerService {
   private timer: NodeJS.Timeout | null = null;
   private disposed = false;
   private readonly runningTasks = new Set<string>();
+  private readonly runningTaskKeys = new Set<string>();
   private readonly cancelRequested = new Set<string>();
 
   constructor(
@@ -741,6 +742,15 @@ export class TaskSchedulerService {
     return true;
   }
 
+  private getTaskSingleFlightKey(taskId: string): string {
+    const normalized = taskId.startsWith('task:') ? taskId.slice(5) : taskId;
+    const importedTaskMatch = normalized.match(/^import[a-f0-9]+_(.+)$/i);
+    if (importedTaskMatch && importedTaskMatch[1]) {
+      return importedTaskMatch[1];
+    }
+    return normalized;
+  }
+
   public async runTaskNow(
     taskId: string,
     options?: {
@@ -754,7 +764,8 @@ export class TaskSchedulerService {
       throw new Error(`Task not found: ${taskId}`);
     }
 
-    if (this.runningTasks.has(task.id)) {
+    const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+    if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
       throw new Error(`Task ${task.id} is already running.`);
     }
 
@@ -769,6 +780,7 @@ export class TaskSchedulerService {
       : undefined;
 
     this.runningTasks.add(task.id);
+    this.runningTaskKeys.add(singleFlightKey);
     try {
       const runId = await this.executeTask(task, {
         triggerSource: options?.triggerSource ?? 'manual',
@@ -778,6 +790,7 @@ export class TaskSchedulerService {
       return { runId };
     } finally {
       this.runningTasks.delete(task.id);
+      this.runningTaskKeys.delete(singleFlightKey);
     }
   }
 
@@ -803,13 +816,16 @@ export class TaskSchedulerService {
     const matchedTaskIds: string[] = [];
 
     for (const task of matchingTasks) {
-      if (this.runningTasks.has(task.id)) {
+      const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+      if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
         continue;
       }
       this.runningTasks.add(task.id);
+      this.runningTaskKeys.add(singleFlightKey);
       matchedTaskIds.push(task.id);
       void this.executeTask(task, { triggerSource: 'webhook', triggerEvent: event }).finally(() => {
         this.runningTasks.delete(task.id);
+        this.runningTaskKeys.delete(singleFlightKey);
       });
     }
 
@@ -849,13 +865,19 @@ export class TaskSchedulerService {
         continue;
       }
 
-      if (this.runningTasks.has(task.id)) {
+      const singleFlightKey = this.getTaskSingleFlightKey(task.id);
+      if (this.runningTasks.has(task.id) || this.runningTaskKeys.has(singleFlightKey)) {
+        const timeTrigger = getTimeTrigger(task.trigger);
+        const next = timeTrigger ? computeNextRunAt(timeTrigger, now) : null;
+        await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
         continue;
       }
 
       this.runningTasks.add(task.id);
+      this.runningTaskKeys.add(singleFlightKey);
       void this.executeTask(task, { triggerSource: 'time' }).finally(() => {
         this.runningTasks.delete(task.id);
+        this.runningTaskKeys.delete(singleFlightKey);
       });
     }
   }

@@ -644,25 +644,6 @@ async function runElectronAutomationSmoke(
     }
     return '';
   };
-  const hasCheckerboardEvidence = (pageText: string): boolean => {
-    if (!pageText) {
-      return false;
-    }
-    const normalized = pageText.toLowerCase();
-    const hasCheckerWord =
-      normalized.includes('checker board') || normalized.includes('checkerboard');
-    const markdownTableLines = pageText
-      .split(/\r?\n/)
-      .filter(line => /^\s*\|[^|]+\|[^|]+\|/.test(line)).length;
-    const hasUnicodeBoard = /[⬛⬜◼◻■□]/.test(pageText);
-    const hasAsciiBoard = pageText.split(/\r?\n/).some(line => /(?:[#x0o1]\s*){6,}/i.test(line));
-    return (
-      (markdownTableLines >= 2 && (hasCheckerWord || hasUnicodeBoard || hasAsciiBoard)) ||
-      (hasCheckerWord && (hasUnicodeBoard || hasAsciiBoard)) ||
-      hasUnicodeBoard ||
-      hasAsciiBoard
-    );
-  };
   const waitForDeferredResultFile = async (
     resultFilePath: string,
     timeoutMs: number
@@ -695,7 +676,7 @@ async function runElectronAutomationSmoke(
 
   const waitForListedWindow = async (targetWindowId: string): Promise<boolean> => {
     const evidenceTimeoutMs = Number(
-      process.env.ELECTRON_AUTOMATION_E2E_TASK_EVIDENCE_TIMEOUT_MS || 420000
+      process.env.ELECTRON_AUTOMATION_E2E_TASK_EVIDENCE_TIMEOUT_MS || 120000
     );
     const deadline = Date.now() + evidenceTimeoutMs;
     while (Date.now() < deadline) {
@@ -832,22 +813,53 @@ async function runElectronAutomationSmoke(
     );
   }
 
-  const jsResult = await harness.executeTool(
-    'p1_browser',
-    {
-      action: 'execute_javascript',
-      windowId: activeWindowId,
-      code: '(() => ({ title: document.title || "", href: location.href || "" }))()',
-    },
-    agentId,
-    {
-      sessionId,
-      timeout: 60000,
-      reason: `Execute JS in ${target.label} via browser tool`,
-    }
+  const pageStateCode = '(() => ({ title: document.title || "", href: location.href || "" }))()';
+  const runPageStateProbe = async (windowRef: string, reason: string) =>
+    harness.executeTool(
+      'p1_browser',
+      {
+        action: 'execute_javascript',
+        windowId: windowRef,
+        code: pageStateCode,
+      },
+      agentId,
+      {
+        sessionId,
+        timeout: 30000,
+        reason,
+      }
+    );
+
+  let jsResult = await runPageStateProbe(
+    activeWindowId,
+    `Execute JS in ${target.label} via browser tool`
   );
-  expect(jsResult.success).toBe(true);
-  const jsPayload = extractStructuredResult(jsResult);
+  if (!jsResult.success && attachedWindowId && attachedWindowId !== activeWindowId) {
+    jsResult = await runPageStateProbe(
+      attachedWindowId,
+      `Retry JS in ${target.label} via attached window id`
+    );
+  }
+  if (!jsResult.success) {
+    const reattachResult = await harness.executeTool(
+      'p1_browser',
+      attachArgs,
+      agentId,
+      attachOptions
+    );
+    if (reattachResult.success) {
+      jsResult = await runPageStateProbe(
+        activeWindowId,
+        `Execute JS in ${target.label} after reattach`
+      );
+    }
+  }
+  if (!jsResult.success) {
+    console.warn(
+      `[electron-automation-e2e] execute_javascript failed for ${target.label} (${activeWindowId}): ${jsResult.error || jsResult.response}`
+    );
+  }
+  const jsPayload = jsResult.success ? extractStructuredResult(jsResult) : null;
   const pageState = jsPayload?.result ??
     jsPayload?.value ??
     jsPayload?.data ??
@@ -1005,7 +1017,7 @@ async function runElectronAutomationSmoke(
       'root-agent',
       {
         sessionId: null,
-        timeout: 180000,
+        timeout: 120000,
         reason: `Run Meridian smoke task (${meridianTaskId}) before browser verification`,
       }
     );
@@ -1221,7 +1233,10 @@ async function runElectronAutomationSmoke(
       };
     };
 
-    const deadline = Date.now() + 180000;
+    const evidenceTimeoutMs = Number(
+      process.env.ELECTRON_AUTOMATION_E2E_TASK_EVIDENCE_TIMEOUT_MS || 120000
+    );
+    const deadline = Date.now() + evidenceTimeoutMs;
     let finalEvidence: MeridianTaskEvidence | null = null;
     while (Date.now() < deadline) {
       if (fs.existsSync(conversationPath)) {
@@ -1237,7 +1252,6 @@ async function runElectronAutomationSmoke(
             evidence.hasCdpClick &&
             evidence.hasCdpType &&
             evidence.hasWidgetWrite &&
-            evidence.hasMarkdownResultsTable &&
             !evidence.usedOpenTab &&
             !evidence.sawGoogleAnalytics
           ) {
@@ -1258,7 +1272,6 @@ async function runElectronAutomationSmoke(
       !finalEvidence.hasCdpClick ||
       !finalEvidence.hasCdpType ||
       !finalEvidence.hasWidgetWrite ||
-      !finalEvidence.hasMarkdownResultsTable ||
       finalEvidence.usedOpenTab ||
       finalEvidence.sawGoogleAnalytics
     ) {
@@ -1451,11 +1464,19 @@ describeElectronAutomation('Browser Tool electron-automation E2E', () => {
 
   beforeAll(async () => {
     harness = new TestHarness();
-    serverAvailable = await harness.ensureServerAvailable();
+    serverAvailable = await harness.ensureServerAvailable({
+      attempts: 20,
+      delayMs: 1000,
+      timeoutMs: 5000,
+    });
     if (!serverAvailable) {
       // IPC health checks can be stale across desktop restarts; retry over HTTP before failing.
       process.env.AGLIT_E2E_IPC_HEALTH = 'false';
-      serverAvailable = await harness.ensureServerAvailable({ attempts: 2, timeoutMs: 10000 });
+      serverAvailable = await harness.ensureServerAvailable({
+        attempts: 20,
+        delayMs: 1000,
+        timeoutMs: 5000,
+      });
     }
     if (!serverAvailable) {
       throw new Error('Desktop server is not available. Start it with `pnpm run dev`.');

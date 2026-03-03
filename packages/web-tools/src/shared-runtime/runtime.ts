@@ -305,6 +305,10 @@ type ToolArguments = { x_aglit_ai_tool_reason: string } & Record<string, unknown
 // Default tool timeout
 const DEFAULT_IPC_TIMEOUT_MS = 60_000;
 const MAX_IPC_TIMEOUT_MS = 5 * 60_000;
+const DEFERRED_POLL_MIN_WAIT_MS = 15_000;
+const DEFERRED_POLL_MAX_WAIT_MS = 90_000;
+const DEFERRED_POLL_TIMEOUT_MS = 20_000;
+const DEFERRED_POLL_INTERVALS_MS = [1500, 2200, 3000, 4200, 5500];
 
 export type ToolRunRequest = {
   toolName: string;
@@ -314,6 +318,7 @@ export type ToolRunRequest = {
   sessionId?: string;
   timeoutMs?: number;
   hiddenFromConversation?: boolean;
+  skipDeferredPolling?: boolean;
 };
 
 export type WebToolChildError = {
@@ -835,6 +840,115 @@ const composeToolReason = (reason: string, parentReason?: string): string => {
 
 export const composeToolReasonForTest = composeToolReason;
 
+const isExecutingResult = (value: unknown): boolean => {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Record<string, unknown>;
+  if (record.isExecuting === true) return true;
+  const meta =
+    record._meta && typeof record._meta === 'object'
+      ? (record._meta as Record<string, unknown>)
+      : null;
+  return meta?.isExecuting === true;
+};
+
+const extractExecutionId = (value: unknown): string | undefined => {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  const direct = toNonEmptyString(record.executionId) || toNonEmptyString(record.toolExecutionId);
+  if (direct) return direct;
+  const meta =
+    record._meta && typeof record._meta === 'object'
+      ? (record._meta as Record<string, unknown>)
+      : null;
+  return toNonEmptyString(meta?.executionId) || toNonEmptyString(meta?.toolExecutionId);
+};
+
+const normalizeViewToolResult = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object') return null;
+  const record = value as Record<string, unknown>;
+  if (record.result && typeof record.result === 'object') {
+    return record.result as Record<string, unknown>;
+  }
+  return record;
+};
+
+const extractDeferredToolResultEnvelope = (
+  value: unknown
+): { jsonrpc: '2.0'; id: string; result: unknown } | null => {
+  const normalized = normalizeViewToolResult(value);
+  if (!normalized) return null;
+  const response = normalized.response;
+  if (response && typeof response === 'object') {
+    return {
+      jsonrpc: '2.0',
+      id: buildRequestId('tool-resolved'),
+      result: response,
+    };
+  }
+  const responsePayload = normalized.responsePayload;
+  if (responsePayload && typeof responsePayload === 'object') {
+    return {
+      jsonrpc: '2.0',
+      id: buildRequestId('tool-resolved'),
+      result: {
+        content: [{ type: 'text', text: JSON.stringify(responsePayload) }],
+        isError: normalized.isError === true,
+        _meta: responsePayload,
+      },
+    };
+  }
+  return null;
+};
+
+const waitForDeferredToolResult = async (params: {
+  toolName: string;
+  executionId: string;
+  agentId: string;
+  sessionId: string;
+  maxWaitMs: number;
+}): Promise<{ jsonrpc: '2.0'; id: string; result: unknown } | null> => {
+  const deadline = Date.now() + Math.max(1_000, params.maxWaitMs);
+  let attempt = 0;
+
+  while (Date.now() < deadline) {
+    const interval =
+      DEFERRED_POLL_INTERVALS_MS[
+        Math.min(attempt, Math.max(0, DEFERRED_POLL_INTERVALS_MS.length - 1))
+      ] ?? DEFERRED_POLL_INTERVALS_MS[DEFERRED_POLL_INTERVALS_MS.length - 1];
+    attempt += 1;
+    await sleep(interval);
+
+    let pollResponse: unknown;
+    try {
+      pollResponse = await runTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'view_tool_result',
+          tool_execution_id: params.executionId,
+        },
+        reason: `Poll deferred ${params.toolName} execution result`,
+        agentId: params.agentId,
+        sessionId: params.sessionId,
+        timeoutMs: DEFERRED_POLL_TIMEOUT_MS,
+        hiddenFromConversation: true,
+        skipDeferredPolling: true,
+      });
+    } catch {
+      continue;
+    }
+
+    const pollUnwrapped = unwrapToolResult(pollResponse as any);
+    const pollViewResult = normalizeViewToolResult(pollUnwrapped);
+    if (!pollViewResult) continue;
+    if (pollViewResult.isExecuting === true) continue;
+
+    const resolved = extractDeferredToolResultEnvelope(pollViewResult);
+    if (resolved) return resolved;
+  }
+
+  return null;
+};
+
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const agentId = request.agentId || resolveAgentId();
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
@@ -921,6 +1035,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
 
   const apiKey = resolveApiKey();
   const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS, MAX_IPC_TIMEOUT_MS);
+  const isViewToolResultCall =
+    request.toolName === 'p1_system' && toNonEmptyString(requestArgs.action) === 'view_tool_result';
 
   const body = {
     jsonrpc: '2.0',
@@ -950,7 +1066,7 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     console.error(`[runTool] Calling ${request.toolName} with timeout ${timeoutMs}ms`);
   }
   try {
-    const result = await callLocalSdkIpc(
+    let result = await callLocalSdkIpc(
       {
         method: 'POST',
         path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
@@ -959,6 +1075,29 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       },
       { timeoutMs }
     );
+
+    if (!request.skipDeferredPolling && !isViewToolResultCall) {
+      const unwrapped = unwrapToolResult({ data: result } as any);
+      const isExecuting = isExecutingResult(unwrapped);
+      const executionId = extractExecutionId(unwrapped);
+      if (isExecuting && executionId) {
+        const maxDeferredWaitMs = Math.max(
+          DEFERRED_POLL_MIN_WAIT_MS,
+          Math.min(timeoutMs, DEFERRED_POLL_MAX_WAIT_MS)
+        );
+        const resolvedResult = await waitForDeferredToolResult({
+          toolName: request.toolName,
+          executionId,
+          agentId,
+          sessionId,
+          maxWaitMs: maxDeferredWaitMs,
+        });
+        if (resolvedResult) {
+          result = resolvedResult;
+        }
+      }
+    }
+
     if (debug) {
       console.error(`[runTool] ${request.toolName} completed`);
     }

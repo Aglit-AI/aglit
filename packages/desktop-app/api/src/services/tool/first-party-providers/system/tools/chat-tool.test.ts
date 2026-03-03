@@ -847,6 +847,16 @@ describe('ChatTool', () => {
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
     });
+
+    it('should honor context timeout override for task sessions', () => {
+      const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 240_000);
+      expect(timeout).toBe(240_000);
+    });
+
+    it('should clamp too-small context timeout overrides', () => {
+      const timeout = (chatTool as any).getAwaitFinalMessageTimeoutMs('task-test-session', 5_000);
+      expect(timeout).toBe(30_000);
+    });
   });
 
   describe('action routing', () => {
