@@ -291,7 +291,9 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
 
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
-    req.url = '/';
+    const queryIndex = originalUrl.indexOf('?');
+    const querySuffix = queryIndex >= 0 ? originalUrl.slice(queryIndex) : '';
+    req.url = `/${querySuffix}`;
     (publicChatStaticRouter as any).handle(req, res, (err?: unknown) => {
       req.url = originalUrl;
       if (err) {
@@ -402,16 +404,19 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
     res.json({ status: 'ok', server: 'remote-chat', timestamp: new Date().toISOString() });
   });
 
-  app.get('/', (req: RemoteAccessRequest, res) => {
-    if (req.resolvedAgent?.agentId) {
-      return res.status(404).json({
-        error: 'Not Found',
-        message:
-          'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
-      });
+  app.get('/', (req: RemoteAccessRequest, res, next) => {
+    const rawReferenceId = req.query?.aglitReferenceId;
+    const referenceId =
+      typeof rawReferenceId === 'string'
+        ? rawReferenceId.trim()
+        : Array.isArray(rawReferenceId) && typeof rawReferenceId[0] === 'string'
+          ? rawReferenceId[0].trim()
+          : '';
+    if (req.resolvedAgent?.agentId || referenceId) {
+      return servePublicChatPage(req, res, next);
     }
 
-    res.json({
+    return res.json({
       success: true,
       server: 'remote-chat',
       endpoints: {

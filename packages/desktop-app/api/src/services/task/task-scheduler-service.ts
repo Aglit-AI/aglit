@@ -676,6 +676,20 @@ function getSessionIdFromToolResult(result: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function isAwaitFinalMessageTimedOut(result: unknown): boolean {
+  if (!isRecord(result)) {
+    return false;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  if (!meta) {
+    return false;
+  }
+  return (
+    meta['awaitFinalMessageTimedOut'] === true || meta['await_final_message_timed_out'] === true
+  );
+}
+
 @singleton()
 export class TaskSchedulerService {
   private readonly intervalMs: number;
@@ -863,7 +877,10 @@ export class TaskSchedulerService {
     }
 
     const existing = task.nextRunAt ? new Date(task.nextRunAt) : null;
-    if (existing && existing >= now) {
+    if (existing && Number.isFinite(existing.getTime())) {
+      // Preserve an already-scheduled run even when it's slightly overdue.
+      // Otherwise delayed scheduler ticks can skip the current run and jump
+      // straight to the next period.
       return existing;
     }
 
@@ -1075,6 +1092,11 @@ export class TaskSchedulerService {
       ...(typeof runtimeExecutionContext.hiddenFromConversation === 'boolean'
         ? { hiddenFromConversation: runtimeExecutionContext.hiddenFromConversation }
         : {}),
+      ...(typeof node.config.timeoutMs === 'number' &&
+      Number.isFinite(node.config.timeoutMs) &&
+      node.config.timeoutMs > 0
+        ? { timeoutMs: node.config.timeoutMs }
+        : {}),
     };
 
     let ensuredTaskSessionId =
@@ -1149,6 +1171,11 @@ export class TaskSchedulerService {
       sessionId: ensuredTaskSessionId,
     });
     const resultIsError = isToolError(result);
+    const awaitFinalMessageRequested =
+      isChatSendMessage &&
+      (toolArgs.await_final_message === true || toolArgs.awaitFinalMessage === true);
+    const awaitFinalMessageTimedOut =
+      awaitFinalMessageRequested && isAwaitFinalMessageTimedOut(result);
     let autopilotEnforcementError: string | null = null;
     let autopilotSessionId: string | null = null;
 
@@ -1197,7 +1224,16 @@ export class TaskSchedulerService {
       }
     }
 
-    const nodeFailed = resultIsError || Boolean(autopilotEnforcementError);
+    if (awaitFinalMessageTimedOut) {
+      this.appendLog(
+        context,
+        'error',
+        `Task chat session ${ensuredTaskSessionId} timed out waiting for a final response.`
+      );
+    }
+
+    const nodeFailed =
+      resultIsError || Boolean(autopilotEnforcementError) || awaitFinalMessageTimedOut;
 
     const finishedAt = new Date().toISOString();
     context.nodes[node.id] = {
@@ -1212,6 +1248,7 @@ export class TaskSchedulerService {
           ? {
               chatSessionId: autopilotSessionId,
               chatAutopilotEnforcementError: autopilotEnforcementError ?? undefined,
+              chatAwaitFinalMessageTimedOut: awaitFinalMessageTimedOut,
             }
           : {}),
       },
@@ -1222,6 +1259,14 @@ export class TaskSchedulerService {
 
     if (autopilotEnforcementError) {
       return { status: 'failed', error: new Error(autopilotEnforcementError), result };
+    }
+
+    if (awaitFinalMessageTimedOut) {
+      return {
+        status: 'failed',
+        error: new Error(`Timed out waiting for final message in session ${ensuredTaskSessionId}`),
+        result,
+      };
     }
 
     if (resultIsError && node.config.stopOnError) {

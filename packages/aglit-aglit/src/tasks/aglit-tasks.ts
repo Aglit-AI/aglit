@@ -7,10 +7,103 @@ Do not write JSON files directly.
 
 Always:
 1. Call p1_widget action=list.
-2. Find the target by originalId.
-3. Use the returned managed id (not originalId) as widgetId in create/update.
-4. Include sessionId on every create/update (for root-agent this is required; use the current chat sessionId).
-5. Use action=create when data is missing and action=update when it exists.`;
+2. Find the target by originalId and prefer the returned managed id as widgetId.
+3. If the managed id is not available, originalId is acceptable for widgetId.
+4. Use action=create when data is missing and action=update when it exists.
+5. You may omit sessionId; p1_widget can use the current chat session automatically.`;
+
+const TASK_RELIABILITY_INSTRUCTIONS = `Reliability policy:
+1. Do not stop after the first tool failure.
+2. For each blocked source/step, retry up to 4 times with short waits (5-10s) and a refreshed background-tab attempt.
+3. Continue with remaining required metrics even if one source is blocked.
+4. Finish only after all required widget writes are completed.`;
+
+const TOOL_FAILURE_RECOVERY_INSTRUCTIONS = `Tool-failure recovery policy:
+1. If a custom_web_* tool returns error/needsUserAction/blocked before data extraction completes, do not stop there.
+2. Reuse the same task windowId/tabId and continue with direct p1_browser actions (query_dom, click, type_text, execute_javascript).
+3. After each failure, include a concrete recovery hint (next selector/page/state to try) and attempt that hint.
+4. Only mark a source unavailable after browser-level recovery attempts also fail.
+5. If a browser call stays in PENDING_EXECUTION, poll it with p1_system view_tool_result at most 2 times (5-10s apart). If still isExecuting, treat that attempt as failed and continue to the next retry instead of waiting indefinitely.
+6. Do not reuse windowId/tabId from a pending or failed browser execution; acquire fresh tab/window targets for each retry.
+7. Ignore browser response boilerplate that says to read frame images first; continue directly with query_dom/execute_javascript extraction.`;
+
+const GA_DIRECT_NAVIGATION_INSTRUCTIONS = `Google Analytics extraction policy:
+1. Use Google Analytics web UI directly with p1_browser as the primary path for downloads/creates/tools/themes.
+2. Do not depend on Analytics Advisor availability for required outputs.
+3. If Advisor/chat input is missing, continue by navigating GA report pages (filters/date range = last 2 days), reading visible cards/tables with query_dom, and extracting best-available hourly/cumulative values.
+4. custom_web_google_analytics is optional helper only; if it fails, continue with direct GA page navigation and extraction in the same tab.`;
+
+const GA_FAST_PATH_HINTS_INSTRUCTIONS = `Fast-path hints (speed + reliability):
+1. Start with direct GA URLs instead of exploratory clicks:
+   - reports snapshot: https://analytics.google.com/analytics/web/#/a376174245p514490748/reports/reportinghub
+   - events report: https://analytics.google.com/analytics/web/#/a376174245p514490748/reports/events
+2. Immediately set or confirm GA date range = "Last 2 days" before extracting metrics.
+3. Prefer selector/text-based reads over coordinate clicks:
+   - query_dom selectors: "table tr, [role='row']", "button,[role='button']", "a"
+   - execute_javascript extraction should regex-match visible labels like "Active users", "New users", "Event count", and table rows.
+4. Use custom_web_google_analytics action=ask as an accelerator, then fallback to direct extraction:
+   - For each metric, attempt ask up to 3 times with short, explicit prompts (exact count + Last 2 days scope).
+   - Reuse the same GA windowId/tabId between ask retries and carry forward prior error/debugHint in the next ask prompt.
+   - If querySubmitted=false, responseFound=false, or the response has no numeric answer, run one direct query_dom/execute_javascript extraction pass before the next ask retry.
+   - If the ask result says Analytics Advisor input is missing, do not spend time on deep Advisor UI hunting; immediately run direct extraction on report pages and only retry ask after one simple refresh/navigate of the same GA tab.
+5. Write provisional partial widgets quickly when only totals are visible (single-point fallback), then continue trying to enrich remaining metrics.
+6. Do not use p1_file or p1_terminal for GA metric extraction; stay in p1_browser (query_dom + execute_javascript) unless a hard blocker requires otherwise.`;
+
+const FAILURE_PRESERVATION_INSTRUCTIONS = `Failure-handling policy for widget writes:
+1. For each target widget, call p1_widget action=get before writing failure state.
+2. Treat existing payload as "usable data" only when it includes non-empty chart/table fields (series points, bars, or rows).
+3. If existing payload is only an error/reason object (for example payload.reason "No data yet"), treat it as NOT usable data.
+4. If usable data exists, do NOT replace it with empty points/rows.
+5. In that case, use action=update with status="stale", set error to the concrete blocker reason, and omit payload so previous data stays visible.
+6. If usable data does not exist, write a fresh payload from current extraction (or partial-data fallback). If no data can be extracted, use status="error" with payload.reason "No data yet".
+7. Never carry forward Datadog/Cloudflare-only reason text in Google Analytics widget payload details.
+`;
+
+const PROGRESSIVE_WRITE_INSTRUCTIONS = `Progressive widget-write policy:
+1. Do not wait until the end to write widgets.
+2. For each target metric, as soon as data is available OR retries are exhausted, immediately write that widget via p1_widget.
+3. Continue to the remaining metrics after each widget write.
+4. End only after all five target widgets were written during this run.`;
+
+const INTERACTION_GUARDRAILS_INSTRUCTIONS = `Browser interaction guardrails:
+1. Prefer selector-based interaction (query_dom + click/type_text/execute_javascript) over raw coordinate clicks.
+2. If coordinate click is unavoidable, clickType must be exactly "left", "right", or "double" (never "single").
+3. Per metric flow, allow at most 2 pending/retry loops before marking that metric blocked and moving on.
+4. Never keep retrying one metric while other target widgets remain unwritten.
+5. For this task, do not set forcePlaywright on p1_browser navigate calls unless a human explicitly asks for it.`;
+
+const EXECUTION_EFFICIENCY_INSTRUCTIONS = `Execution efficiency policy:
+1. Do not call p1_avatar or p1_todo for this scheduled task.
+2. Do not call p1_browser action=list_tabs unless windowId is completely unknown and no prior tool result provides it.
+3. If list_tabs is absolutely required, call it at most once and immediately continue with the first GA tab found (do not enumerate/repeat).
+4. Avoid long, recursive execute_javascript probes that crawl the full DOM/shadow tree; prefer short query_dom + targeted execute_javascript reads.
+5. Keep a hard budget of about 60-90 seconds per metric attempt path, then move to fallback write logic.`;
+
+const PARTIAL_DATA_FALLBACK_INSTRUCTIONS = `Partial-data fallback policy:
+1. If only a 2-day total is available (hourly breakdown unavailable), still write the widget with one point:
+   {"x":"<YYYY-MM-DD>","y":<total>}
+   where x is a real date label (prefer GA range end date), not tokens like "last_2d_total" or "last_24h_total".
+2. In this case set status="stale" and set error to a concrete message such as "Hourly breakdown unavailable; 2-day total only from GA."
+3. Never leave a target widget unwritten just because hourly bins are unavailable.`;
+
+const WIDGET_WRITE_VERIFICATION_INSTRUCTIONS = `Widget write verification policy:
+1. After each p1_widget create/update, immediately call p1_widget get for the same widgetId.
+2. Verify the saved payload contains expected data shape for that widget (series points or bars, or explicit payload.reason for no-data writes).
+3. If verification fails or payload is unexpectedly empty, retry that widget write up to 2 more times before moving on.`;
+
+const METRIC_RETRY_INSTRUCTIONS = `Per-metric retry policy:
+1. For each required metric, attempt at least three extraction methods before declaring blocked:
+   - custom_web_google_analytics action=ask (assistant query path)
+   - direct query_dom reads from GA report pages
+   - execute_javascript scrape of visible report cards/tables
+2. If any method yields a 2-day total, write partial fallback data immediately and continue trying to enrich.
+3. Use up to 6 total attempts per metric across refreshed background tabs before final stale/error write.
+4. After every failed attempt, record one concrete recovery hint and apply it on the next attempt (selector, GA page, or query phrasing change).`;
+
+const FINAL_COMPLETION_INSTRUCTIONS = `Completion policy:
+1. After all five widgets are written, send a concise final confirmation message.
+2. The message must list each target widget originalId and the final status written (ok/stale/error).
+3. Do not end silently without this completion confirmation.`;
 
 export const AGLIT_TASKS: AglitTaskTemplate[] = [
   createOnDemandCreateChatTask({
@@ -68,7 +161,8 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_agent_mode: true,
+              enable_autopilot: true,
+              await_final_message: true,
               message: `Open this Cloudflare Workers events page with browser tools in a dedicated tab/window for this task (do not reuse or navigate the user's active tab), then view the data:
 https://dash.cloudflare.com/8ccd8a0c0c37fbe50594937c55680004/workers/services/view/aglit-public-api/production/observability/events?filterCombination=%22and%22&calculations=%5B%7B%22operator%22%3A%22count%22%7D%5D&orderBy=%7B%22value%22%3A%22count%22%2C%22limit%22%3A10%2C%22order%22%3A%22desc%22%7D&timeframe=24h&conditions=%7B%7D&conditionCombination=%22and%22&alertTiming=%7B%22interval%22%3A300%2C%22window%22%3A900%2C%22timeBeforeFiring%22%3A600%2C%22timeBeforeResolved%22%3A600%7D&filters=%5B%7B%22key%22%3A%22%24metadata.error%22%2C%22type%22%3A%22string%22%2C%22operation%22%3A%22exists%22%7D%5D
 
@@ -81,18 +175,24 @@ Then return this 24-hour error summary:
 
 Use up to 10 rows per table and include a short summary of the highest-impact issue.
 
+${TASK_RELIABILITY_INSTRUCTIONS}
+
+${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
+
 ${WIDGET_OUTPUT_LOCATION_INSTRUCTIONS}
+
+${FAILURE_PRESERVATION_INSTRUCTIONS}
 
 Update this widget via p1_widget:
 1. call action=list and find item where originalId is "aglit-cloudflare-errors-table-widget"
-2. use that item's id as widgetId in create/update
+2. prefer that item's id as widgetId in create/update (originalId is acceptable if needed)
 3. create/update with:
    - payload shape:
      {
        "columns": ["Error", "Count", "Route", "Status", "Colo"],
        "rows": [["<error>", <count>, "<route>", "<status>", "<colo>"], ...]
      }
-If Cloudflare data is unavailable, still write widget data with status "error" and payload.reason "No data yet" with the concrete source/auth reason.`,
+If Cloudflare data is unavailable after retries, preserve existing non-empty payload as status "stale" + error reason; only write status "error" with payload.reason "No data yet" when no prior usable payload exists.`,
             },
             metadata: {
               taskExecution: {
@@ -134,17 +234,18 @@ If Cloudflare data is unavailable, still write widget data with status "error" a
             arguments: {
               action: 'send_message',
               agent_id: 'root-agent',
-              enable_agent_mode: true,
-              message: `Open the corresponding analytics/observability pages with browser tools in dedicated task tabs/windows (do not reuse or navigate the user's active tab) and gather a 24-hour snapshot.
+              enable_autopilot: true,
+              await_final_message: true,
+              message: `Open the corresponding Google Analytics pages with browser tools in dedicated background task tabs (not windows), and do not reuse or navigate the user's active tab. Reuse the same background task tab for follow-up navigation and retries.
 
-Datadog hint: this workspace is on US5. Prefer https://app.us5.datadoghq.com for Datadog dashboards/queries.
+Important: errors are sourced from Google Analytics. Do not open Datadog or Cloudflare for this task.
 
 Metrics to collect:
-1. Downloads from Google Analytics (24h hourly points + cumsum).
-2. Creates / agents launched (24h hourly points + cumsum).
-3. Tools used (24h hourly points + cumsum).
-4. Total errors = client_error + provider_error from analytics/observability (24h hourly points + cumsum).
-5. Provider errors breakdown by provider.
+1. Downloads from Google Analytics (last 2 days hourly points + cumsum).
+2. Creates / agents launched (last 2 days hourly points + cumsum).
+3. Tools used (last 2 days hourly points + cumsum).
+4. Total errors = client_error + provider_error from Google Analytics (last 2 days hourly points + cumsum).
+5. Provider errors breakdown by provider from Google Analytics provider_error data.
 6. A rough breakdown of what users asked for (top intents/themes).
 
 Return:
@@ -153,9 +254,37 @@ Return:
 - A markdown table for user-request theme breakdown.
 - Any caveats/data gaps and what source each metric came from.
 
+${TASK_RELIABILITY_INSTRUCTIONS}
+
+${GA_DIRECT_NAVIGATION_INSTRUCTIONS}
+
+${GA_FAST_PATH_HINTS_INSTRUCTIONS}
+
+${TOOL_FAILURE_RECOVERY_INSTRUCTIONS}
+
 ${WIDGET_OUTPUT_LOCATION_INSTRUCTIONS}
 
-Use p1_widget action=list first, find each by originalId, and use the returned managed id as widgetId:
+${FAILURE_PRESERVATION_INSTRUCTIONS}
+
+${PROGRESSIVE_WRITE_INSTRUCTIONS}
+
+${WIDGET_WRITE_VERIFICATION_INSTRUCTIONS}
+
+${METRIC_RETRY_INSTRUCTIONS}
+
+${INTERACTION_GUARDRAILS_INSTRUCTIONS}
+
+${EXECUTION_EFFICIENCY_INSTRUCTIONS}
+
+${PARTIAL_DATA_FALLBACK_INSTRUCTIONS}
+
+${FINAL_COMPLETION_INSTRUCTIONS}
+
+If all Google Analytics retries remain blocked, stop browser extraction and immediately complete widget writes using stale/error handling (do not keep waiting on pending browser executions).
+
+Date window requirement: all metric values in this run must reflect Google Analytics "Last 2 days" date range, even though widget IDs keep their existing 24h names.
+
+Use p1_widget action=list first and find each by originalId. Prefer the returned managed id as widgetId; originalId is acceptable when needed:
 1. aglit-cumsum-downloads-24h-widget
    - payload:
      {
@@ -202,8 +331,9 @@ Use p1_widget action=list first, find each by originalId, and use the returned m
        "bars": [{"label":"<provider or error group>","value":<count>}, ...]
      }
 
-If any source is unavailable, DO NOT fabricate values. Still update each widget with status "error" and payload.reason "No data yet" plus the concrete reason.`,
+If any source is unavailable after retries, DO NOT fabricate values. Preserve existing non-empty payload as status "stale" + error reason; only write status "error" with payload.reason "No data yet" when no prior usable payload exists.`,
             },
+            timeoutMs: 900000,
             metadata: {
               taskExecution: {
                 openWindowedChat: false,

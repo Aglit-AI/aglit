@@ -11,6 +11,7 @@
 
 const fs = require('fs');
 const os = require('os');
+const net = require('net');
 const { spawn, spawnSync, execSync } = require('child_process');
 const path = require('path');
 const chokidar = require('chokidar');
@@ -107,6 +108,9 @@ const DEV_REMOTE_ACCESS_PORT = resolvePort(process.env.REMOTE_ACCESS_SERVER_PORT
 const DEV_REMOTE_CHAT_PORT = resolvePort(process.env.REMOTE_CHAT_PORT, '49229');
 const DEV_DESKTOP_UI_PORT = resolvePort(process.env.VITE_DESKTOP_APP_PORT, '5174');
 const DEV_WEB_UI_PORT = resolvePort(process.env.VITE_WEB_APP_PORT, '5173');
+const FORCE_KILL_DUPLICATE_LISTENERS =
+  String(process.env.AGLIT_FORCE_KILL_DUPLICATE_LISTENERS || '1') !== '0';
+const FORCE_KILL_PORTS = new Set([DEV_DESKTOP_UI_PORT].filter(port => Number.isFinite(port)));
 const PRODUCTION_RESERVED_PORTS = new Set([49117, 49118, 49119]);
 
 // Windows defaults for more reliable file watching + automation
@@ -462,6 +466,48 @@ function runCommandBackground(command, args, cwd = ROOT_DIR, label = '', options
   return childProcess;
 }
 
+function hasPortInUseError(output, port) {
+  if (!output) return false;
+  const normalizedPort = Number.parseInt(port, 10);
+  if (!Number.isFinite(normalizedPort) || normalizedPort <= 0) {
+    return /EADDRINUSE|port\s+\d+\s+is already in use/i.test(output);
+  }
+  const escapedPort = String(normalizedPort).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const portPattern = new RegExp(`port\\s+${escapedPort}\\s+is already in use`, 'i');
+  return /EADDRINUSE/i.test(output) || portPattern.test(output);
+}
+
+function isLocalPortListening(port, timeoutMs = 1200) {
+  return new Promise(resolve => {
+    const normalizedPort = Number.parseInt(port, 10);
+    if (!Number.isFinite(normalizedPort) || normalizedPort <= 0) {
+      resolve(false);
+      return;
+    }
+
+    const socket = net.connect({ host: '127.0.0.1', port: normalizedPort });
+    let settled = false;
+
+    const finish = result => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      resolve(result);
+    };
+
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
 function hasEsbuildSpawnPermissionError(output) {
   if (!output) return false;
   return /spawn EPERM/i.test(output) && /esbuild/i.test(output);
@@ -541,7 +587,19 @@ function startDesktopUiWatcher(watchers) {
     const watcher = runCommandBackground(command, args, ROOT_DIR, label, {
       failOnExit: true,
       extraEnv,
-      onExit: ({ recentOutput }) => {
+      onExit: async ({ recentOutput }) => {
+        if (hasPortInUseError(recentOutput, DEV_DESKTOP_UI_PORT)) {
+          const isPortActive = await isLocalPortListening(DEV_DESKTOP_UI_PORT);
+          if (isPortActive) {
+            log(
+              `[${label}] Port ${DEV_DESKTOP_UI_PORT} is already serving. Reusing existing desktop UI server.`,
+              colors.yellow,
+              'warn'
+            );
+            return true;
+          }
+        }
+
         if (!hasEsbuildSpawnPermissionError(recentOutput)) {
           return false;
         }
@@ -683,6 +741,14 @@ function cleanupDevPorts() {
   const shouldKillPid = (pid, port) => {
     const commandLine = getCommandLineForPid(pid);
     if (isKnownDevProcess(commandLine)) {
+      return true;
+    }
+    if (FORCE_KILL_DUPLICATE_LISTENERS && FORCE_KILL_PORTS.has(Number(port))) {
+      log(
+        `  ⚠️ Force-killing unrecognized PID ${pid} on port ${port} to avoid duplicate listener collisions`,
+        colors.yellow,
+        'warn'
+      );
       return true;
     }
     log(

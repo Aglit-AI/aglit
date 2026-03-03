@@ -91,6 +91,114 @@ const normalizeUpdatedAt = (value: unknown): string | null => {
   return new Date(parsed).toISOString();
 };
 
+const parsePayloadRecord = (payload: unknown): Record<string, unknown> | null => {
+  if (payload == null) {
+    return null;
+  }
+  if (typeof payload === 'string') {
+    const trimmed = payload.trim();
+    if (!trimmed) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(trimmed);
+      return toRecord(parsed);
+    } catch {
+      return null;
+    }
+  }
+  return toRecord(payload);
+};
+
+const normalizePayloadValue = (payload: unknown): unknown => {
+  if (typeof payload !== 'string') {
+    return payload;
+  }
+  const trimmed = payload.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) {
+    return payload;
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    return payload;
+  }
+};
+
+const payloadHasSeriesPoints = (payload: unknown): boolean => {
+  const payloadRecord = parsePayloadRecord(payload);
+  if (!payloadRecord) {
+    return false;
+  }
+
+  const series = Array.isArray(payloadRecord.series) ? payloadRecord.series : [];
+  for (const seriesEntry of series) {
+    const seriesRecord = toRecord(seriesEntry);
+    if (!seriesRecord) {
+      continue;
+    }
+    const points = Array.isArray(seriesRecord.points) ? seriesRecord.points : [];
+    if (points.length > 0) {
+      return true;
+    }
+  }
+
+  const bars = Array.isArray(payloadRecord.bars) ? payloadRecord.bars : [];
+  if (bars.length > 0) {
+    return true;
+  }
+
+  const rows = Array.isArray(payloadRecord.rows) ? payloadRecord.rows : [];
+  return rows.length > 0;
+};
+
+type FailurePayloadInfo = {
+  looksLikeFailure: boolean;
+  message?: string;
+};
+
+const inspectFailurePayload = (payload: unknown): FailurePayloadInfo => {
+  const payloadRecord = parsePayloadRecord(payload);
+  if (!payloadRecord) {
+    return { looksLikeFailure: false };
+  }
+
+  if (payloadHasSeriesPoints(payload)) {
+    return { looksLikeFailure: false };
+  }
+
+  const reason =
+    typeof payloadRecord.reason === 'string' && payloadRecord.reason.trim().length > 0
+      ? payloadRecord.reason.trim()
+      : '';
+  const details =
+    typeof payloadRecord.details === 'string' && payloadRecord.details.trim().length > 0
+      ? payloadRecord.details.trim()
+      : '';
+  const payloadError =
+    typeof payloadRecord.error === 'string' && payloadRecord.error.trim().length > 0
+      ? payloadRecord.error.trim()
+      : '';
+
+  const combined = [reason, details, payloadError].filter(Boolean).join(' | ');
+  if (!combined) {
+    return { looksLikeFailure: false };
+  }
+
+  const lowered = combined.toLowerCase();
+  const looksLikeFailure =
+    lowered.includes('no data') ||
+    lowered.includes('unavailable') ||
+    lowered.includes('failed') ||
+    lowered.includes('login') ||
+    lowered.includes('auth');
+
+  return {
+    looksLikeFailure,
+    message: combined,
+  };
+};
+
 const resolveRuntimeWidgetJsonPath = (
   storageManager: FileStorageManager,
   dataFilePath: string
@@ -324,7 +432,7 @@ const readWidgetDataDocument = async (
         ...(sessionId ? { sessionId } : {}),
         updatedAt,
         status,
-        ...(hasOwn(parsed, 'payload') ? { payload: parsed.payload } : {}),
+        ...(hasOwn(parsed, 'payload') ? { payload: normalizePayloadValue(parsed.payload) } : {}),
         ...(typeof parsed.error === 'string' && parsed.error.trim().length > 0
           ? { error: parsed.error.trim() }
           : {}),
@@ -472,13 +580,22 @@ export class WidgetTool extends BaseTool {
       })
     );
 
+    const widgetLines = widgets.map(
+      widget =>
+        `- id: ${widget.id} | originalId: ${widget.originalId} | primitive: ${widget.primitive} | hasData: ${widget.hasData ? 'yes' : 'no'}`
+    );
+    const summaryText =
+      widgets.length > 0
+        ? `Managed widgets (${widgets.length}):\n${widgetLines.join('\n')}`
+        : 'No managed widgets found.';
+
     return this.createSuccessResult(
       {
         success: true,
         action: 'list',
         widgets,
       },
-      `Found ${widgets.length} managed widgets.`
+      summaryText
     );
   }
 
@@ -669,15 +786,38 @@ export class WidgetTool extends BaseTool {
     }
 
     const hasPayloadArg = hasOwn(args, 'payload');
-    const nextPayload = hasPayloadArg ? args.payload : existing?.payload;
+    let nextPayload = hasPayloadArg ? args.payload : existing?.payload;
+    nextPayload = normalizePayloadValue(nextPayload);
 
     const hasErrorArg = hasOwn(args, 'error');
-    const nextError =
+    let nextError =
       hasErrorArg && typeof args.error === 'string' && args.error.trim().length > 0
         ? args.error.trim()
         : hasErrorArg
           ? undefined
           : existing?.error;
+
+    const preserveExistingPayloadOnFailure = args.preserveExistingPayloadOnFailure !== false;
+    const forceReplacePayloadOnFailure = args.forceReplacePayloadOnFailure === true;
+    const statusIndicatesFailure = status === 'error' || status === 'stale';
+    const existingHasUsablePayload = payloadHasSeriesPoints(existing?.payload);
+    const incomingFailurePayload = inspectFailurePayload(nextPayload);
+
+    // Keep the last usable payload when a write reports transient/no-data failure.
+    // This avoids wiping charts/tables after temporary source outages.
+    if (
+      statusIndicatesFailure &&
+      hasPayloadArg &&
+      preserveExistingPayloadOnFailure &&
+      !forceReplacePayloadOnFailure &&
+      existingHasUsablePayload &&
+      incomingFailurePayload.looksLikeFailure
+    ) {
+      nextPayload = existing?.payload;
+      if (!nextError && incomingFailurePayload.message) {
+        nextError = incomingFailurePayload.message;
+      }
+    }
 
     const hasMediaArg = hasOwn(args, 'media');
     let nextMedia = existing?.media;

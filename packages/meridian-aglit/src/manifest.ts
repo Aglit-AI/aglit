@@ -11,8 +11,10 @@ import {
 import { MERIDIAN_AGENTS } from './agents/index.js';
 
 export const MERIDIAN_AGLIT_PACKAGE: AglitRepoPackageManifest = {
-  slug: 'meridian-aglit',
+  slug: 'meridian-ai-aglit',
   displayName: 'Meridian',
+  companyId: 'meridian.ai',
+  companyName: 'Meridian AI',
   conventions: MERIDIAN_AGLIT_CONVENTIONS,
   resources: {
     agents: MERIDIAN_AGENTS,

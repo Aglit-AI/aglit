@@ -1997,6 +1997,17 @@ export function emitEventToSession(
   }
 
   const eventType = typeof event.type === 'string' ? event.type : '';
+  const toolEventData =
+    event && typeof event.data === 'object' && event.data !== null
+      ? (event.data as Record<string, unknown>)
+      : null;
+  const toolEventStatus =
+    typeof toolEventData?.status === 'string' ? toolEventData.status.trim().toLowerCase() : '';
+  const toolStillExecuting =
+    toolEventData?.isExecuting === true ||
+    toolEventStatus === 'running' ||
+    toolEventStatus === 'queued' ||
+    toolEventStatus === 'pending';
   if (eventType === 'tool_start' || eventType === 'tool_started') {
     updateActiveToolCount(sessionId, 1);
   } else if (
@@ -2005,7 +2016,11 @@ export function emitEventToSession(
     eventType === 'tool_error' ||
     eventType === 'tool_failed'
   ) {
-    updateActiveToolCount(sessionId, -1);
+    // Soft-timeout completions may still be running in background.
+    // Keep active tool count until we receive a real terminal completion.
+    if (!toolStillExecuting) {
+      updateActiveToolCount(sessionId, -1);
+    }
   } else if (eventType === 'session_stop') {
     activeToolCounts.delete(sessionId);
   }

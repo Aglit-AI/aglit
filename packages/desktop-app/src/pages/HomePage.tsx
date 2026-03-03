@@ -1,4 +1,5 @@
 import analyticsService from '@/analytics';
+import { typedApi } from '@/api/desktop-api';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
@@ -61,30 +62,40 @@ type ManagedSource = {
   sourceUrl?: string;
 };
 
-const matchesActiveAglitAccess = (
-  source: ManagedSource | null | undefined,
-  activeAccess: ActiveAglitAccess
-): boolean => {
-  if (!source) {
-    return false;
-  }
-
-  if (source.referenceId && source.referenceId === activeAccess.referenceId) {
-    return true;
-  }
-
-  const activeSlug = activeAccess.slug.trim().toLowerCase();
-  if (!activeSlug) {
-    return false;
-  }
-
-  if (typeof source.slug === 'string' && source.slug.trim().toLowerCase() === activeSlug) {
-    return true;
-  }
-
-  const packageSlug = parsePackageSlug(source.sourceUrl);
-  return packageSlug === activeSlug;
+type HomeTrackedReference = {
+  id: string;
+  slug: string;
+  displayName?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
 };
+
+type HomeReferencesResponse = {
+  success: boolean;
+  references?: HomeTrackedReference[];
+};
+
+const HOME_AGLIT_SCOPE_ALL_VALUE = '__all_resources__';
+const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'home:resource-scope';
+
+type HomeScopeKind = 'all' | 'team' | 'company' | 'organization';
+
+type HomeScopeOption = {
+  value: string;
+  label: string;
+  kind: HomeScopeKind;
+  scopeId?: string;
+};
+
+const normalizeScopeToken = (value: string | undefined | null): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 const parsePackageSlug = (value: unknown): string | null => {
   if (typeof value !== 'string') {
@@ -195,14 +206,6 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .trim()
     .replace(/^\[imported\]\s*/i, '')
     .trim();
-
-const getManagedTaskReferenceId = (task: unknown): string | null => {
-  const source = getManagedTaskSource(task);
-  if (!source?.referenceId) {
-    return null;
-  }
-  return source.referenceId;
-};
 
 const getManagedTaskSource = (task: unknown): ManagedSource | null => {
   if (!task || typeof task !== 'object') {
@@ -373,73 +376,22 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const { data: tasks = [] } = useTasks();
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
-  const scopedAgents = useMemo(() => {
-    const baseAgents = (() => {
-      if (!activeAglitAccess?.referenceId) {
-        return agents;
+  const [availableAglitReferences, setAvailableAglitReferences] = useState<HomeTrackedReference[]>(
+    []
+  );
+  const [selectedScopeValue, setSelectedScopeValue] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const stored = window.localStorage.getItem(HOME_RESOURCE_SCOPE_STORAGE_KEY);
+        if (typeof stored === 'string' && stored.trim().length > 0) {
+          return stored.trim();
+        }
+      } catch {
+        // Ignore storage read failures.
       }
-      const matched = agents.filter(agent =>
-        matchesActiveAglitAccess(resolveManagedSource(agent, activeAglitAccess), activeAglitAccess)
-      );
-      if (matched.length > 0) {
-        return matched;
-      }
-      // Fallback when local active referenceId is stale but slug still matches.
-      const slug = activeAglitAccess.slug.trim().toLowerCase();
-      if (!slug) {
-        const allManaged = agents.filter(agent =>
-          Boolean(resolveManagedSource(agent, activeAglitAccess))
-        );
-        return allManaged.length > 0 ? allManaged : agents;
-      }
-      const slugMatched = agents.filter(agent => {
-        const managed = resolveManagedSource(agent, activeAglitAccess);
-        return Boolean(managed?.slug && managed.slug.trim().toLowerCase() === slug);
-      });
-      if (slugMatched.length > 0) {
-        return slugMatched;
-      }
-      const allManaged = agents.filter(agent =>
-        Boolean(resolveManagedSource(agent, activeAglitAccess))
-      );
-      return allManaged.length > 0 ? allManaged : agents;
-    })();
-    const managedNonLegacyNames = new Set(
-      baseAgents
-        .filter(agent => {
-          const managed = resolveManagedSource(agent, activeAglitAccess);
-          return Boolean(managed) && !hasImportedPrefix(agent.name);
-        })
-        .map(agent => stripImportedPrefix(agent.name).toLowerCase())
-    );
-
-    return baseAgents.filter(agent => {
-      const importSourceUrl =
-        typeof (agent as any)?.importSource?.sourceUrl === 'string'
-          ? (agent as any).importSource.sourceUrl.trim()
-          : '';
-      const isLegacyPackageImported =
-        hasImportedPrefix(agent.name) && /^package:@aglit-ai\/[a-z0-9-_.]+$/i.test(importSourceUrl);
-      if (!isLegacyPackageImported) {
-        return true;
-      }
-      const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
-      // Keep legacy entries unless there is a non-legacy managed equivalent.
-      return !managedNonLegacyNames.has(normalizedName);
-    });
-  }, [activeAglitAccess, agents]);
-  const scopedTasks = useMemo(() => {
-    if (!activeAglitAccess?.referenceId) {
-      return tasks;
     }
-    const matched = tasks.filter(task =>
-      matchesActiveAglitAccess(getManagedTaskSource(task), activeAglitAccess)
-    );
-    if (matched.length > 0) {
-      return matched;
-    }
-    return tasks.filter(task => getManagedTaskReferenceId(task) === activeAglitAccess.referenceId);
-  }, [activeAglitAccess, tasks]);
+    return HOME_AGLIT_SCOPE_ALL_VALUE;
+  });
   const runTaskMutation = useRunTask();
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const openSettings = useSettingsStore(state => state.openSettings);
@@ -498,6 +450,303 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
     return Boolean((window as any).electronAPI?.avatarMode?.enable);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadAglitReferences = async () => {
+      try {
+        const response = await typedApi.call<HomeReferencesResponse>({
+          method: 'GET',
+          path: '/system/package-resources/references',
+        });
+        if (!response?.success || !Array.isArray(response.references)) {
+          if (!cancelled) {
+            setAvailableAglitReferences([]);
+          }
+          return;
+        }
+        const normalized = response.references
+          .map(reference => {
+            const id = typeof reference?.id === 'string' ? reference.id.trim() : '';
+            const slug = typeof reference?.slug === 'string' ? reference.slug.trim() : '';
+            const displayName =
+              typeof reference?.displayName === 'string' && reference.displayName.trim().length > 0
+                ? reference.displayName.trim()
+                : undefined;
+            const scopeType =
+              reference?.scopeType === 'company' ||
+              reference?.scopeType === 'organization' ||
+              reference?.scopeType === 'team'
+                ? reference.scopeType
+                : undefined;
+            const scopeId =
+              typeof reference?.scopeId === 'string' && reference.scopeId.trim().length > 0
+                ? reference.scopeId.trim()
+                : undefined;
+            const companyId =
+              (typeof reference?.companyId === 'string' && reference.companyId.trim()) ||
+              (scopeType === 'company' ? scopeId : undefined);
+            const companyName =
+              (typeof reference?.companyName === 'string' && reference.companyName.trim()) ||
+              displayName ||
+              undefined;
+
+            return {
+              ...reference,
+              id,
+              slug,
+              displayName,
+              scopeType,
+              scopeId,
+              companyId,
+              companyName,
+              organizationId:
+                typeof reference?.organizationId === 'string' &&
+                reference.organizationId.trim().length > 0
+                  ? reference.organizationId.trim()
+                  : undefined,
+              teamId:
+                typeof reference?.teamId === 'string' && reference.teamId.trim().length > 0
+                  ? reference.teamId.trim()
+                  : undefined,
+              organizationName:
+                typeof reference?.organizationName === 'string' &&
+                reference.organizationName.trim().length > 0
+                  ? reference.organizationName.trim()
+                  : undefined,
+              teamName:
+                typeof reference?.teamName === 'string' && reference.teamName.trim().length > 0
+                  ? reference.teamName.trim()
+                  : undefined,
+            };
+          })
+          .filter(
+            reference =>
+              reference.id.length > 0 && reference.slug.length > 0 && !!reference.companyId
+          )
+          .sort((left, right) =>
+            (left.displayName || left.slug || left.id).localeCompare(
+              right.displayName || right.slug || right.id
+            )
+          );
+        if (!cancelled) {
+          setAvailableAglitReferences(normalized);
+        }
+      } catch {
+        if (!cancelled) {
+          setAvailableAglitReferences([]);
+        }
+      }
+    };
+
+    void loadAglitReferences();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const companyScopedReferences = useMemo(
+    () =>
+      availableAglitReferences.filter(
+        reference =>
+          typeof reference.companyId === 'string' && reference.companyId.trim().length > 0
+      ),
+    [availableAglitReferences]
+  );
+
+  const teamScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byTeam = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedReferences) {
+      const teamId = reference.teamId?.trim();
+      if (!teamId || byTeam.has(teamId)) {
+        continue;
+      }
+      byTeam.set(teamId, {
+        value: `team:${teamId}`,
+        label: reference.teamName || teamId,
+        kind: 'team',
+        scopeId: teamId,
+      });
+    }
+    return Array.from(byTeam.values()).sort((left, right) => left.label.localeCompare(right.label));
+  }, [companyScopedReferences]);
+
+  const companyScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byCompany = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedReferences) {
+      const companyId = reference.companyId?.trim();
+      if (!companyId || byCompany.has(companyId)) {
+        continue;
+      }
+      byCompany.set(companyId, {
+        value: `company:${companyId}`,
+        label: reference.companyName || companyId,
+        kind: 'company',
+        scopeId: companyId,
+      });
+    }
+    return Array.from(byCompany.values()).sort((left, right) =>
+      left.label.localeCompare(right.label)
+    );
+  }, [companyScopedReferences]);
+
+  const organizationScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byOrg = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedReferences) {
+      const organizationId = reference.organizationId?.trim();
+      if (!organizationId || byOrg.has(organizationId)) {
+        continue;
+      }
+      byOrg.set(organizationId, {
+        value: `organization:${organizationId}`,
+        label: reference.organizationName || organizationId,
+        kind: 'organization',
+        scopeId: organizationId,
+      });
+    }
+    return Array.from(byOrg.values()).sort((left, right) => left.label.localeCompare(right.label));
+  }, [companyScopedReferences]);
+
+  const allScopeOptions = useMemo<HomeScopeOption[]>(
+    () => [
+      {
+        value: HOME_AGLIT_SCOPE_ALL_VALUE,
+        label: 'View All',
+        kind: 'all',
+      },
+      ...teamScopeOptions,
+      ...organizationScopeOptions,
+      ...companyScopeOptions,
+    ],
+    [teamScopeOptions, companyScopeOptions, organizationScopeOptions]
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HOME_RESOURCE_SCOPE_STORAGE_KEY, selectedScopeValue);
+    } catch {
+      // Ignore storage write failures.
+    }
+  }, [selectedScopeValue]);
+
+  useEffect(() => {
+    if (allScopeOptions.some(option => option.value === selectedScopeValue)) {
+      return;
+    }
+    setSelectedScopeValue(HOME_AGLIT_SCOPE_ALL_VALUE);
+  }, [allScopeOptions, selectedScopeValue]);
+
+  const selectedScope = useMemo<HomeScopeOption>(() => {
+    const found = allScopeOptions.find(option => option.value === selectedScopeValue);
+    if (found) {
+      return found;
+    }
+    return {
+      value: HOME_AGLIT_SCOPE_ALL_VALUE,
+      label: 'View All',
+      kind: 'all',
+    };
+  }, [allScopeOptions, selectedScopeValue]);
+
+  const homeWidgetScopeFilter = useMemo<
+    | {
+        kind: HomeScopeKind;
+        scopeId?: string;
+      }
+    | undefined
+  >(() => {
+    if (selectedScope.kind === 'all') {
+      return { kind: 'all' };
+    }
+    return {
+      kind: selectedScope.kind,
+      scopeId: selectedScope.scopeId,
+    };
+  }, [selectedScope]);
+
+  const scopeMatchesManagedSource = useCallback(
+    (source: ManagedSource | null | undefined): boolean => {
+      if (selectedScope.kind === 'all') {
+        return true;
+      }
+      if (!source) {
+        return false;
+      }
+
+      if (selectedScope.kind === 'team') {
+        return normalizeScopeToken(source.teamId) === normalizeScopeToken(selectedScope.scopeId);
+      }
+      if (selectedScope.kind === 'company') {
+        return normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedScope.scopeId);
+      }
+      if (selectedScope.kind === 'organization') {
+        return (
+          normalizeScopeToken(source.organizationId) === normalizeScopeToken(selectedScope.scopeId)
+        );
+      }
+      return false;
+    },
+    [selectedScope]
+  );
+
+  const scopedAgents = useMemo(() => {
+    const baseAgents = (() => {
+      if (selectedScope.kind === 'all') {
+        return agents;
+      }
+      const matched = agents.filter(agent => {
+        const managed = resolveManagedSource(agent);
+        return scopeMatchesManagedSource(managed);
+      });
+      if (matched.length > 0) {
+        return matched;
+      }
+      return [];
+    })();
+    const managedNonLegacyNames = new Set(
+      baseAgents
+        .filter(agent => {
+          const managed = resolveManagedSource(agent);
+          return Boolean(managed) && !hasImportedPrefix(agent.name);
+        })
+        .map(agent => stripImportedPrefix(agent.name).toLowerCase())
+    );
+
+    return baseAgents.filter(agent => {
+      const importSourceUrl =
+        typeof (agent as any)?.importSource?.sourceUrl === 'string'
+          ? (agent as any).importSource.sourceUrl.trim()
+          : '';
+      const isLegacyPackageImported =
+        hasImportedPrefix(agent.name) && /^package:@aglit-ai\/[a-z0-9-_.]+$/i.test(importSourceUrl);
+      if (!isLegacyPackageImported) {
+        return true;
+      }
+      const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
+      return !managedNonLegacyNames.has(normalizedName);
+    });
+  }, [agents, scopeMatchesManagedSource, selectedScope.kind]);
+
+  const scopedTasks = useMemo(() => {
+    if (selectedScope.kind === 'all') {
+      return tasks;
+    }
+    const matched = tasks.filter(task => scopeMatchesManagedSource(getManagedTaskSource(task)));
+    if (matched.length > 0) {
+      return matched;
+    }
+    return [];
+  }, [scopeMatchesManagedSource, selectedScope.kind, tasks]);
+
+  const handleAglitScopeChange = useCallback(
+    (value: string) => {
+      if (!allScopeOptions.some(option => option.value === value)) {
+        return;
+      }
+      setSelectedScopeValue(value);
+    },
+    [allScopeOptions]
+  );
 
   const applyRootAgentContext = useCallback(
     (
@@ -896,7 +1145,46 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         <div className="my-auto w-full">
-          <HomeAglitWidgetsRow />
+          {allScopeOptions.length > 1 ? (
+            <div className="mb-3 flex items-center justify-end">
+              <select
+                value={selectedScope.value}
+                onChange={event => handleAglitScopeChange(event.target.value)}
+                className="max-w-[14rem] rounded-md border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-100 outline-none transition hover:border-slate-600 focus:border-sky-400/70 sm:max-w-[18rem] sm:text-xs"
+              >
+                <option value={HOME_AGLIT_SCOPE_ALL_VALUE}>View All</option>
+                {teamScopeOptions.length > 0 ? (
+                  <optgroup label="Teams">
+                    {teamScopeOptions.map(option => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {organizationScopeOptions.length > 0 ? (
+                  <optgroup label="Organizations">
+                    {organizationScopeOptions.map(option => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+                {companyScopeOptions.length > 0 ? (
+                  <optgroup label="Companies">
+                    {companyScopeOptions.map(option => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null}
+              </select>
+            </div>
+          ) : null}
+
+          <HomeAglitWidgetsRow scopeFilter={homeWidgetScopeFilter} />
 
           {homeTasks.length > 0 && (
             <section className="mb-4 sm:mb-5">

@@ -24,6 +24,19 @@ async function run(): Promise<void> {
     generatedAt: new Date().toISOString(),
     slug: MERIDIAN_AGLIT_PACKAGE.slug,
     displayName: MERIDIAN_AGLIT_PACKAGE.displayName,
+    companyId: MERIDIAN_AGLIT_PACKAGE.companyId,
+    companyName: MERIDIAN_AGLIT_PACKAGE.companyName,
+    ...(MERIDIAN_AGLIT_PACKAGE.organizationId
+      ? { organizationId: MERIDIAN_AGLIT_PACKAGE.organizationId }
+      : {}),
+    ...(MERIDIAN_AGLIT_PACKAGE.organizationName
+      ? { organizationName: MERIDIAN_AGLIT_PACKAGE.organizationName }
+      : {}),
+    ...(MERIDIAN_AGLIT_PACKAGE.teamId ? { teamId: MERIDIAN_AGLIT_PACKAGE.teamId } : {}),
+    ...(MERIDIAN_AGLIT_PACKAGE.teamName ? { teamName: MERIDIAN_AGLIT_PACKAGE.teamName } : {}),
+    ...(MERIDIAN_AGLIT_PACKAGE.companyLogoUrl
+      ? { companyLogoUrl: MERIDIAN_AGLIT_PACKAGE.companyLogoUrl }
+      : {}),
     version: MERIDIAN_AGLIT_PACKAGE.version,
     counts: {
       agents: resources.agents.length,

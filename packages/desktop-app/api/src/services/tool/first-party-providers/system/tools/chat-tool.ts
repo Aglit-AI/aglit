@@ -148,6 +148,13 @@ export class ChatTool extends ChatInvocationTool {
     return ['System', 'Chat'];
   }
 
+  private isAutopilotEnabled(args: Record<string, unknown>): boolean {
+    return (
+      args.enable_agent_mode === true ||
+      (args as { enable_autopilot?: boolean }).enable_autopilot === true
+    );
+  }
+
   async execute(args: P1ChatInput, context?: ToolExecutionContext): Promise<CallToolResult> {
     const rawAction = (args as any).action as unknown;
     if (typeof rawAction === 'string' && rawAction.trim().toLowerCase() === 'create') {
@@ -567,13 +574,17 @@ export class ChatTool extends ChatInvocationTool {
         agentConfig.version ?? null
       );
 
-      if (args.enable_agent_mode === true && createdSessionId) {
+      if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>) && createdSessionId) {
         await this.enableAgentMode(createdSessionId, sessionPath);
         await this.persistSessionProjectPath(sessionPath);
       }
     }
 
-    if (args.enable_agent_mode === true && sessionId && !createdNewSession) {
+    if (
+      this.isAutopilotEnabled(args as unknown as Record<string, unknown>) &&
+      sessionId &&
+      !createdNewSession
+    ) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -678,7 +689,7 @@ export class ChatTool extends ChatInvocationTool {
       agentConfig.version ?? null
     );
 
-    if (args.enable_agent_mode === true) {
+    if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -714,7 +725,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
-        timeoutMs: 5 * 60 * 1000,
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -846,7 +857,7 @@ export class ChatTool extends ChatInvocationTool {
   ): Promise<CallToolResult> {
     const message = args.message.trim();
     const sessionPath = this.assertSessionExists(agentId, sessionId);
-    if (args.enable_agent_mode === true) {
+    if (this.isAutopilotEnabled(args as unknown as Record<string, unknown>)) {
       await this.enableAgentMode(sessionId, sessionPath);
       await this.persistSessionProjectPath(sessionPath);
     }
@@ -922,7 +933,7 @@ export class ChatTool extends ChatInvocationTool {
       const finalization = await this.awaitFinalizedMessage({
         sessionId,
         agentId,
-        timeoutMs: 5 * 60 * 1000,
+        timeoutMs: this.getAwaitFinalMessageTimeoutMs(sessionId),
         start: async () => {
           const success = await invokeSession({
             agentId,
@@ -1088,6 +1099,14 @@ export class ChatTool extends ChatInvocationTool {
       deepLinkUrl: result.deepLinkUrl ?? undefined,
       error: result.error,
     };
+  }
+
+  private getAwaitFinalMessageTimeoutMs(sessionId: string): number {
+    // Scheduled task sessions are typically multi-step and need more time to finalize.
+    if (sessionId.startsWith('task-')) {
+      return 12 * 60 * 1000;
+    }
+    return 5 * 60 * 1000;
   }
 
   private async awaitFinalizedMessage(options: {

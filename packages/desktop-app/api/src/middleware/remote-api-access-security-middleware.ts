@@ -6,6 +6,10 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { ApiKeyService } from '../services/auth/api-key-service.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import { RemoteSessionService } from '../services/remote/remote-session-service.js';
+import {
+  PUBLIC_CHAT_SESSION_COOKIE,
+  RemoteAccessService,
+} from '../services/remote/remote-access-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -59,6 +63,8 @@ const REMOTE_USER_EMAIL_HEADERS = [
 
 const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
+const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
+const DEMO_ALLOWED_HOSTS = new Set(['demo.aglit.ai', 'localhost', '127.0.0.1', '::1']);
 
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
@@ -177,6 +183,64 @@ function extractRemoteUserToken(req: SubdomainRequest): string | null {
     }
   }
   return null;
+}
+
+function extractOptionalQueryString(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry !== 'string') {
+        continue;
+      }
+      const trimmed = entry.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return null;
+}
+
+function isDemoHost(req: SubdomainRequest): boolean {
+  const forwardedHost = normalizeHeaderValue(req.headers?.['x-forwarded-host']);
+  const directHost = normalizeHeaderValue(req.headers?.host);
+  const host = forwardedHost || directHost;
+  if (!host) {
+    return false;
+  }
+  const hostname = host.split(':')[0]?.trim().toLowerCase() || '';
+  if (!hostname) {
+    return false;
+  }
+  return DEMO_ALLOWED_HOSTS.has(hostname) || hostname.endsWith('.localhost');
+}
+
+async function resolveDemoFallbackAgentId(req: RemoteAccessRequest): Promise<string | null> {
+  if (!isDemoHost(req)) {
+    return null;
+  }
+
+  const referenceId = extractOptionalQueryString(req.query?.aglitReferenceId);
+  if (referenceId) {
+    return DEMO_AGENT_ID;
+  }
+
+  const cookieSessionIdRaw = (req as any).cookies?.[PUBLIC_CHAT_SESSION_COOKIE];
+  const cookieSessionId = typeof cookieSessionIdRaw === 'string' ? cookieSessionIdRaw.trim() : '';
+  if (!cookieSessionId) {
+    return null;
+  }
+
+  try {
+    const remoteAccessService = container.resolve<RemoteAccessService>('RemoteAccessService');
+    const session = remoteAccessService.validatePublicChatSession(DEMO_AGENT_ID, cookieSessionId);
+    return session ? DEMO_AGENT_ID : null;
+  } catch {
+    return null;
+  }
 }
 
 async function verifyGoogleAccessToken(
@@ -378,15 +442,29 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
           try {
             agentId = await getResolvedAgentId(req);
           } catch (resolveError) {
-            console.error(
-              `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
-              resolveError
-            );
-            return res.status(400).json({
-              error: 'Bad Request',
-              message: 'Could not determine agent from subdomain',
-              code: 'SUBDOMAIN_RESOLUTION_FAILED',
-            });
+            if (mode === 'remote-chat') {
+              const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
+              if (demoFallbackAgentId) {
+                agentId = demoFallbackAgentId;
+                if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+                  (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
+                }
+                console.log(
+                  `✅ [RemoteAccessSec] [${requestId}] Using demo fallback agentId: ${demoFallbackAgentId}`
+                );
+              }
+            }
+            if (!agentId) {
+              console.error(
+                `❌ [RemoteAccessSec] [${requestId}] Failed to resolve agent from subdomain:`,
+                resolveError
+              );
+              return res.status(400).json({
+                error: 'Bad Request',
+                message: 'Could not determine agent from subdomain',
+                code: 'SUBDOMAIN_RESOLUTION_FAILED',
+              });
+            }
           }
         }
       }

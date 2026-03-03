@@ -6,22 +6,17 @@ function run(): void {
   const manifest = MERIDIAN_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 0, 'Expected no isolated agents in meridian-aglit.');
+  assert(resources.agents.length === 0, 'Expected no isolated agents in meridian-ai-aglit.');
   assert(resources.tasks.length === 2, 'Expected exactly 2 root-agent tasks.');
   assert(
     Array.isArray(resources.widgets) && resources.widgets.length === 1,
     'Expected exactly 1 widget.'
   );
 
-  const requiredAllowlist = ['custom_meridian_app', 'custom_web_meridian'];
-  for (const toolId of requiredAllowlist) {
-    assert(
-      MERIDIAN_CUSTOM_TOOL_ALLOWLIST.includes(
-        toolId as (typeof MERIDIAN_CUSTOM_TOOL_ALLOWLIST)[number]
-      ),
-      `${toolId} missing from custom tool allowlist.`
-    );
-  }
+  assert(
+    MERIDIAN_CUSTOM_TOOL_ALLOWLIST.length === 0,
+    'Expected no custom tools in Meridian allowlist; smoke task is CDP/system-tool based.'
+  );
 
   const expectedTaskIds = new Set([
     'meridian-smoke-test-on-demand',
@@ -42,19 +37,30 @@ function run(): void {
     assert(args?.agent_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);
 
     if (taskTemplate.id === 'meridian-smoke-test-on-demand') {
-      assert(/open meridian app/i.test(message), 'Smoke test should mention opening Meridian.');
       assert(
-        /send (a )?simple message/i.test(message),
-        'Smoke test should mention sending a message.'
+        /relaunch meridian|close existing meridian instances|remote-debugging-port/i.test(message),
+        'Smoke test should mention Meridian bootstrap/relaunch with CDP.'
+      );
+      assert(
+        /create a checker board/i.test(message),
+        'Smoke test should mention requesting "create a checker board".'
       );
       assert(
         /click .*cell.*type/i.test(message),
         'Smoke test should mention clicking a cell and typing.'
       );
+      assert(
+        /checker board output|grid\/table\/pattern/i.test(message),
+        'Smoke test should mention verifying checker board output.'
+      );
       assert(/markdown table/i.test(message), 'Smoke test should require markdown table output.');
       assert(
         /p1_widget/i.test(message),
         'Smoke test should include p1_widget update instructions.'
+      );
+      assert(
+        !/custom_meridian_app/i.test(message),
+        'Smoke test should be CDP-first and must not reference custom_meridian_app.'
       );
     }
 

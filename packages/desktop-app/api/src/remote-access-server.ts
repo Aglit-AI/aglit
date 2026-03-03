@@ -861,7 +861,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // /chats route for public chat pages (used by local tunnel provider and cloudflare)
   const servePublicChatPage = (req: any, res: any, next: NextFunction) => {
     const originalUrl = req.url;
-    req.url = '/';
+    const queryIndex = originalUrl.indexOf('?');
+    const querySuffix = queryIndex >= 0 ? originalUrl.slice(queryIndex) : '';
+    req.url = `/${querySuffix}`;
     (publicChatStaticRouter as any).handle(req, res, (err?: unknown) => {
       req.url = originalUrl;
       if (err) {
@@ -870,6 +872,15 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     });
   };
   app.get('/chats', servePublicChatPage);
+  app.get('/', (req: any, res: any, next: NextFunction) => {
+    const expectedReferenceId = extractExpectedAglitReferenceId(req);
+    const resolvedAgentId =
+      typeof req.resolvedAgent?.agentId === 'string' ? req.resolvedAgent.agentId.trim() : '';
+    if (expectedReferenceId || resolvedAgentId) {
+      return servePublicChatPage(req, res, next);
+    }
+    return res.redirect(302, '/public-agents');
+  });
 
   // NOTE: /remote-access/user/api/agents/:agentId and /agents/:agentId/chat-config
   // are now handled by remote-access-user-chat-router.ts
@@ -2695,24 +2706,6 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
       server: 'remote-access',
       timestamp: new Date().toISOString(),
     });
-  });
-
-  // Redirect root to public agents page
-  app.get('/', (req: any, res: any) => {
-    // Check if this is a subdomain request (for MCP/chat)
-    const subdomain = req.resolvedAgent?.agentId;
-
-    // If subdomain exists, this is for MCP/chat, let it fall through
-    if (subdomain) {
-      return res.status(404).json({
-        error: 'Not Found',
-        message:
-          'Root path not available for agent subdomains. Use /remote-access/public for published chats.',
-      });
-    }
-
-    // Otherwise redirect to public agents page
-    res.redirect(302, '/public-agents');
   });
 
   // Public pages - proxy to Vite dev server in dev mode, serve static in production

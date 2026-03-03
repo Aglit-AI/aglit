@@ -58,6 +58,14 @@ export class BrowserProvider {
     return null;
   }
 
+  private isElectronAutomationWindowId(windowId: unknown): boolean {
+    if (typeof windowId !== 'string') {
+      return false;
+    }
+    const normalized = windowId.trim().toLowerCase();
+    return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
+  }
+
   private isBrowserActionTool(toolName: string): boolean {
     return (
       toolName === 'p1_browser' ||
@@ -481,14 +489,26 @@ export class BrowserProvider {
           : context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) && (requestedAction ? requestedAction !== 'list' : true);
-      if (shouldEnsureSession) {
+      const shouldSkipEnsureForElectronAutomation =
+        this.isElectronAutomationWindowId(resolvedBrowserId) &&
+        (toolArgs.runtime === 'electron-automation' ||
+          toolArgs.runtime === 'aglit-self' ||
+          this.isElectronAutomationWindowId(toolArgs.windowId));
+      if (shouldEnsureSession && !shouldSkipEnsureForElectronAutomation) {
         const ensured = await this.browserService.ensureSessionForAgent({
           sessionId: resolvedSessionId,
           agentId: context.agentId,
           windowId: resolvedBrowserId,
           browserProfileId,
         });
-        if (ensured.windowId && ensured.windowId !== resolvedBrowserId) {
+        const shouldKeepPinnedElectronWindow =
+          this.isElectronAutomationWindowId(resolvedBrowserId) &&
+          !this.isElectronAutomationWindowId(ensured.windowId);
+        if (
+          ensured.windowId &&
+          ensured.windowId !== resolvedBrowserId &&
+          !shouldKeepPinnedElectronWindow
+        ) {
           resolvedBrowserId = ensured.windowId;
           toolArgs.windowId = resolvedBrowserId;
           if (conversationKey) {
@@ -612,8 +632,16 @@ export class BrowserProvider {
               : typeof argsWindowId === 'number'
                 ? String(argsWindowId)
                 : undefined);
-          if (resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0) {
-            this.defaultBrowserIds.set(conversationKey, resolvedResultBrowserId.trim());
+          const trimmedResolvedResultBrowserId =
+            resolvedResultBrowserId && resolvedResultBrowserId.trim().length > 0
+              ? resolvedResultBrowserId.trim()
+              : undefined;
+          const shouldPreservePinnedElectronWindow =
+            this.isElectronAutomationWindowId(resolvedBrowserId) &&
+            trimmedResolvedResultBrowserId &&
+            !this.isElectronAutomationWindowId(trimmedResolvedResultBrowserId);
+          if (trimmedResolvedResultBrowserId && !shouldPreservePinnedElectronWindow) {
+            this.defaultBrowserIds.set(conversationKey, trimmedResolvedResultBrowserId);
           }
         }
 

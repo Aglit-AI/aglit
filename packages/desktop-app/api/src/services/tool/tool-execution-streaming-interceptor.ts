@@ -143,6 +143,20 @@ export class ToolExecutionStreamingInterceptor {
     return looksLikeDownloadPath || looksLikeBinaryDownload || looksLikeDownloadQuery;
   }
 
+  private isElectronAutomationStreamingTarget(
+    appId: string | undefined,
+    windowId: string | undefined
+  ): boolean {
+    const normalizedAppId = typeof appId === 'string' ? appId.trim().toLowerCase() : '';
+    const normalizedWindowId = typeof windowId === 'string' ? windowId.trim().toLowerCase() : '';
+    return (
+      normalizedAppId.startsWith('electron-automation') ||
+      normalizedAppId.startsWith('aglit-self') ||
+      normalizedWindowId.startsWith('electron-automation:') ||
+      normalizedWindowId.startsWith('aglit-self:')
+    );
+  }
+
   private isUserInitiatedToolAction(source?: Record<string, unknown> | null): boolean {
     if (!source || typeof source !== 'object') {
       return false;
@@ -605,6 +619,10 @@ export class ToolExecutionStreamingInterceptor {
 
     // Get windowId from result _meta only - don't use context.windowId as fallback
     const windowId = (meta?.windowId as string) ?? (meta?.browserId as string);
+
+    if (this.isElectronAutomationStreamingTarget(appId, windowId)) {
+      return null;
+    }
 
     // If we have appId from metadata, use it
     if (appId && windowId) {

@@ -302,6 +302,26 @@ const isDebuggerUnavailableTypeError = (message: string): boolean => {
   return markers.some(marker => normalized.includes(marker));
 };
 
+const isRetryableTypeFailure = (message: string): boolean => {
+  const normalized = message.trim().toLowerCase();
+  if (!normalized) return true;
+  if (isDebuggerUnavailableTypeError(normalized)) return true;
+
+  const retryableMarkers = [
+    'browser type failed',
+    'type failed',
+    'failed to type',
+    'not editable',
+    'not focused',
+    'focus',
+    'input',
+    'textarea',
+    'keyboard',
+    'cdp',
+  ];
+  return retryableMarkers.some(marker => normalized.includes(marker));
+};
+
 const buildTargetUrl = (propertyId?: string): string => {
   if (!propertyId) return BASE_URL;
   return `${BASE_URL}#/p${encodeURIComponent(propertyId)}/reports/intelligenthome`;
@@ -530,6 +550,35 @@ const focusAdvisorInput = async (windowId: string, selector?: string): Promise<b
   const focusResult = await runBrowserScript(
     windowId,
     `(async () => {
+      const collectRoots = () => {
+        const roots = [document];
+        const queue = [document];
+        const seen = new Set();
+        while (queue.length > 0) {
+          const root = queue.shift();
+          if (!root || seen.has(root)) continue;
+          seen.add(root);
+          const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+          for (const node of nodes) {
+            const shadow = node && node.shadowRoot;
+            if (shadow && !seen.has(shadow)) {
+              roots.push(shadow);
+              queue.push(shadow);
+            }
+          }
+        }
+        return roots;
+      };
+      const queryVisibleDeep = selector => {
+        const roots = collectRoots();
+        for (const root of roots) {
+          try {
+            const el = root.querySelector(selector);
+            if (el && visible(el)) return el;
+          } catch {}
+        }
+        return null;
+      };
       const visible = el => {
         if (!(el instanceof HTMLElement)) return false;
         const s = getComputedStyle(el);
@@ -548,7 +597,7 @@ const focusAdvisorInput = async (windowId: string, selector?: string): Promise<b
 
       for (const sel of selectors) {
         try {
-          const el = document.querySelector(sel);
+          const el = queryVisibleDeep(sel);
           if (!el || !visible(el)) continue;
           if (el instanceof HTMLElement) {
             el.scrollIntoView({ block: 'center', inline: 'center' });
@@ -570,6 +619,65 @@ const readLatestAdvisorAssistantText = async (windowId: string): Promise<string>
     windowId,
     `(() => {
       const clean = s => String(s || '').replace(/\\s+/g, ' ').trim();
+      const collectRoots = () => {
+        const roots = [document];
+        const queue = [document];
+        const seen = new Set();
+        while (queue.length > 0) {
+          const root = queue.shift();
+          if (!root || seen.has(root)) continue;
+          seen.add(root);
+          const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+          for (const node of nodes) {
+            const shadow = node && node.shadowRoot;
+            if (shadow && !seen.has(shadow)) {
+              roots.push(shadow);
+              queue.push(shadow);
+            }
+          }
+        }
+        return roots;
+      };
+      const queryVisibleDeep = selector => {
+        const roots = collectRoots();
+        for (const root of roots) {
+          try {
+            const el = root.querySelector(selector);
+            if (el && visible(el)) return el;
+          } catch {}
+        }
+        return null;
+      };
+      const queryAllVisibleDeep = selector => {
+        const roots = collectRoots();
+        const matches = [];
+        for (const root of roots) {
+          try {
+            const nodes = Array.from(root.querySelectorAll(selector)).filter(visible);
+            if (nodes.length > 0) matches.push(...nodes);
+          } catch {}
+        }
+        return matches;
+      };
+      const collectDescendantRoots = rootNode => {
+        const roots = [rootNode];
+        const queue = [rootNode];
+        const seen = new Set();
+        while (queue.length > 0) {
+          const root = queue.shift();
+          if (!root || seen.has(root)) continue;
+          seen.add(root);
+          const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+          for (const node of nodes) {
+            const shadow = node && node.shadowRoot;
+            if (shadow && !seen.has(shadow)) {
+              roots.push(shadow);
+              queue.push(shadow);
+            }
+          }
+        }
+        return roots;
+      };
       const visible = el => {
         if (!(el instanceof HTMLElement)) return false;
         const s = getComputedStyle(el);
@@ -587,7 +695,7 @@ const readLatestAdvisorAssistantText = async (windowId: string): Promise<string>
       let panelRoot = null;
       for (const sel of panelSelectors) {
         try {
-          const el = document.querySelector(sel);
+          const el = queryVisibleDeep(sel);
           if (el && visible(el)) {
             panelRoot = el;
             break;
@@ -596,11 +704,18 @@ const readLatestAdvisorAssistantText = async (windowId: string): Promise<string>
       }
       if (!panelRoot) return { text: '' };
 
-      const nodes = Array.from(
-        panelRoot.querySelectorAll(
-          '[data-message-author-role], [data-author-role], [data-author], [class*="assistant" i], [class*="model" i], [class*="advisor" i], article, [role="article"]'
-        )
-      ).filter(visible);
+      const roots = collectDescendantRoots(panelRoot);
+      const nodes = [];
+      for (const root of roots) {
+        try {
+          const found = Array.from(
+            root.querySelectorAll(
+              '[data-message-author-role], [data-author-role], [data-author], [class*="assistant" i], [class*="model" i], [class*="advisor" i], article, [role="article"]'
+            )
+          ).filter(visible);
+          if (found.length > 0) nodes.push(...found);
+        } catch {}
+      }
 
       let latest = '';
       for (const node of nodes) {
@@ -646,6 +761,25 @@ const findAdvisorInput = async (
 }> => {
   const code = `(async () => {
     const delay = ms => new Promise(r => setTimeout(r, ms));
+    const collectRoots = () => {
+      const roots = [document];
+      const queue = [document];
+      const seen = new Set();
+      while (queue.length > 0) {
+        const root = queue.shift();
+        if (!root || seen.has(root)) continue;
+        seen.add(root);
+        const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+        for (const node of nodes) {
+          const shadow = node && node.shadowRoot;
+          if (shadow && !seen.has(shadow)) {
+            roots.push(shadow);
+            queue.push(shadow);
+          }
+        }
+      }
+      return roots;
+    };
     const visible = el => {
       if (!(el instanceof HTMLElement)) return false;
       const s = getComputedStyle(el);
@@ -659,12 +793,23 @@ const findAdvisorInput = async (
     };
 
     const findVisible = (selectors, root) => {
-      root = root || document;
+      if (root && root.querySelector) {
+        for (const sel of selectors) {
+          try {
+            const el = root.querySelector(sel);
+            if (el && visible(el)) return { el, selector: sel };
+          } catch {}
+        }
+        return null;
+      }
+      const roots = collectRoots();
       for (const sel of selectors) {
-        try {
-          const el = root.querySelector(sel);
-          if (el && visible(el)) return { el, selector: sel };
-        } catch {}
+        for (const currentRoot of roots) {
+          try {
+            const el = currentRoot.querySelector(sel);
+            if (el && visible(el)) return { el, selector: sel };
+          } catch {}
+        }
       }
       return null;
     };
@@ -677,6 +822,9 @@ const findAdvisorInput = async (
       'button[title*="advisor" i]',
       '[role="button"][title*="advisor" i]',
       '[data-testid*="advisor" i]',
+      'button[aria-label*="gemini" i]',
+      '[role="button"][aria-label*="gemini" i]',
+      'button[title*="gemini" i]',
     ];
 
     const inputSels = [
@@ -689,6 +837,10 @@ const findAdvisorInput = async (
       'input[placeholder*="message" i]',
       '[role="textbox"][aria-label*="Type message" i]',
       '[contenteditable="true"][aria-label*="Type message" i]',
+      '[contenteditable="true"][role="textbox"]',
+      '[contenteditable="true"][aria-label*="message" i]',
+      '[contenteditable="true"][data-placeholder*="message" i]',
+      '[role="textbox"]',
       'textarea[placeholder*="Ask" i]',
       'textarea',
     ];
@@ -712,6 +864,35 @@ const findAdvisorInput = async (
         btn.el.click();
         openMethod = 'clicked:' + btn.selector;
         for (let i = 0; i < 12; i++) {
+          await delay(250);
+          field = findVisible(inputSels);
+          if (field) break;
+        }
+      }
+    }
+
+    if (!field) {
+      const roots = collectRoots();
+      let heuristicButton = null;
+      for (const root of roots) {
+        const buttons = Array.from(root.querySelectorAll('button, [role="button"], material-button')).filter(visible);
+        const candidate = buttons.find(btn => {
+          const text = [
+            btn.getAttribute('aria-label') || '',
+            btn.getAttribute('title') || '',
+            btn.textContent || '',
+          ].join(' ').toLowerCase();
+          return /ask analytics|analytics advisor|advisor|gemini/.test(text);
+        });
+        if (candidate) {
+          heuristicButton = candidate;
+          break;
+        }
+      }
+      if (heuristicButton) {
+        heuristicButton.click();
+        openMethod = 'clicked:heuristic-advisor-button';
+        for (let i = 0; i < 32; i++) {
           await delay(250);
           field = findVisible(inputSels);
           if (field) break;
@@ -843,8 +1024,8 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     typeError = error instanceof Error ? error.message : String(error);
   }
 
-  // Only fall back to synthetic typing when debugger/CDP is unavailable.
-  if (!isDebuggerUnavailableTypeError(typeError)) {
+  // Fall back to synthetic typing for any retryable type_text failure.
+  if (!isRetryableTypeFailure(typeError)) {
     return {
       advisorOpened: true,
       querySubmitted: false,
@@ -861,6 +1042,25 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
     `(async () => {
       const delay = ms => new Promise(r => setTimeout(r, ms));
       const query = ${JSON.stringify(query)};
+      const collectRoots = () => {
+        const roots = [document];
+        const queue = [document];
+        const seen = new Set();
+        while (queue.length > 0) {
+          const root = queue.shift();
+          if (!root || seen.has(root)) continue;
+          seen.add(root);
+          const nodes = root.querySelectorAll ? root.querySelectorAll('*') : [];
+          for (const node of nodes) {
+            const shadow = node && node.shadowRoot;
+            if (shadow && !seen.has(shadow)) {
+              roots.push(shadow);
+              queue.push(shadow);
+            }
+          }
+        }
+        return roots;
+      };
       const visible = el => {
         if (!(el instanceof HTMLElement)) return false;
         const s = getComputedStyle(el);
@@ -882,18 +1082,29 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
         'textarea',
       ];
       let input = null;
+      const roots = collectRoots();
       for (const sel of inputSels) {
-        try {
-          const el = document.querySelector(sel);
-          if (el && visible(el)) { input = el; break; }
-        } catch {}
+        for (const root of roots) {
+          try {
+            const el = root.querySelector(sel);
+            if (el && visible(el)) {
+              input = el;
+              break;
+            }
+          } catch {}
+        }
+        if (input) break;
       }
       if (!input) return { ok: false, reason: 'Input not found after click' };
 
       // Focus and clear the input
       input.focus();
-      input.value = '';
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      if ('value' in input) {
+        input.value = '';
+      } else {
+        input.textContent = '';
+      }
+      input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
       await delay(100);
 
       // Use execCommand insertText — this triggers Angular's change detection
@@ -904,8 +1115,12 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
       const currentValue = (input.value || input.textContent || '').trim();
       if (!currentValue) {
         // execCommand didn't work, fall back to direct value set + Angular-specific events
-        input.value = query;
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if ('value' in input) {
+          input.value = query;
+        } else {
+          input.textContent = query;
+        }
+        input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
         input.dispatchEvent(new Event('change', { bubbles: true }));
         // Also try Angular's ngModelChange pattern
         const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
@@ -925,6 +1140,9 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
         'material-button[aria-label*="send" i]',
         'button[aria-label*="Send" i]',
         '[role="button"][aria-label*="Send" i]',
+        'button[title*="Send" i]',
+        '[role="button"][title*="Send" i]',
+        'button[data-testid*="send" i]',
       ];
       const panelRoot = input.closest('analytics-chat-panel, [role="dialog"], aside, section') || document.body;
       let sendCenter = null;
@@ -977,17 +1195,89 @@ const openAndSubmitQuery = async (windowId: string, query: string): Promise<AskR
 
   // Click the send button
   if (submitResult.sendCenter) {
-    await browserClick(
-      windowId,
-      submitResult.sendCenter.x,
-      submitResult.sendCenter.y,
-      'Click send button'
-    );
-    submitMethod = 'click-send';
+    try {
+      await browserClick(
+        windowId,
+        submitResult.sendCenter.x,
+        submitResult.sendCenter.y,
+        'Click send button'
+      );
+      submitMethod = 'click-send';
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        advisorOpened: true,
+        querySubmitted: false,
+        reason: `Failed to click Analytics Advisor send button: ${message}`,
+        openMethod: info.openMethod,
+        inputMethod: 'synthetic-fallback',
+        submitMethod: 'click-send',
+      };
+    }
   } else {
-    // No send button found — try Enter via type_text as last resort
-    await browserTypeText(windowId, '', { submit: true, clear: false }, 'Press Enter to submit');
-    submitMethod = 'enter-key';
+    // No send button found — submit via synthetic Enter first, then CDP Enter as backup.
+    let enterSubmitted = false;
+    try {
+      const enterResult = await runBrowserScript(
+        windowId,
+        `(() => {
+          const target =
+            document.activeElement instanceof HTMLElement
+              ? document.activeElement
+              : document.querySelector('textarea, input[type="text"], input:not([type])');
+          if (!(target instanceof HTMLElement)) return { ok: false, reason: 'No active text input' };
+          target.focus({ preventScroll: true });
+          const down = new KeyboardEvent('keydown', {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            composed: true,
+          });
+          const up = new KeyboardEvent('keyup', {
+            key: 'Enter',
+            code: 'Enter',
+            keyCode: 13,
+            which: 13,
+            bubbles: true,
+            composed: true,
+          });
+          target.dispatchEvent(down);
+          target.dispatchEvent(up);
+          return { ok: true };
+        })()`,
+        'Submit Analytics Advisor query with synthetic Enter key',
+        10_000
+      );
+      enterSubmitted = enterResult?.ok === true;
+    } catch {
+      enterSubmitted = false;
+    }
+
+    if (enterSubmitted) {
+      submitMethod = 'enter-key-js';
+    } else {
+      try {
+        await browserTypeText(
+          windowId,
+          '',
+          { submit: true, clear: false },
+          'Press Enter to submit'
+        );
+        submitMethod = 'enter-key';
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        return {
+          advisorOpened: true,
+          querySubmitted: false,
+          reason: `Failed to submit Analytics Advisor query: ${message}`,
+          openMethod: info.openMethod,
+          inputMethod: 'synthetic-fallback',
+          submitMethod: 'enter-key',
+        };
+      }
+    }
   }
 
   return {

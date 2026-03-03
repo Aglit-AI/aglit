@@ -40,6 +40,13 @@ interface PackageResourceManifest {
   slug: string;
   version?: string;
   displayName?: string;
+  companyId: string;
+  companyName: string;
+  organizationId?: string;
+  teamId?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -583,7 +590,25 @@ async function readVersionFromPackageJson(packageRoot: string): Promise<string |
   }
 }
 
-async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageResourceManifest> {
+function ensureManifestHasCompanyScope(
+  manifest: PackageResourceManifest,
+  sourceLabel: string
+): void {
+  const companyId = manifest.companyId.trim();
+  const companyName = manifest.companyName.trim();
+  if (!companyId || !companyName) {
+    throw new Error(
+      `Package manifest "${manifest.slug}" is missing required company metadata in ${sourceLabel}. ` +
+        'Add companyId and companyName to the package manifest.'
+    );
+  }
+}
+
+async function loadManifestFromDefaults(
+  defaultsRoot: string,
+  options?: { requireCompany?: boolean }
+): Promise<PackageResourceManifest> {
+  const requireCompany = options?.requireCompany ?? true;
   const readJson = async (relativePath: string, fallback: unknown) => {
     const absolutePath = path.join(defaultsRoot, relativePath);
     if (!(await pathExists(absolutePath))) {
@@ -598,6 +623,13 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
     typeof metadata.slug === 'string' && metadata.slug.trim().length > 0
       ? metadata.slug.trim()
       : DEFAULT_PACKAGE_SLUG;
+  const companyId = toOptionalTrimmedString(metadata.companyId) || '';
+  const companyName = toOptionalTrimmedString(metadata.companyName) || '';
+  const organizationId = toOptionalTrimmedString(metadata.organizationId);
+  const teamId = toOptionalTrimmedString(metadata.teamId);
+  const organizationName = toOptionalTrimmedString(metadata.organizationName);
+  const teamName = toOptionalTrimmedString(metadata.teamName);
+  const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -617,7 +649,7 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
   const skills = normalizeSkills(await readJson('skills/skills.json', []));
   const widgets = normalizeWidgets(await readJson('widgets/widgets.json', []));
 
-  return {
+  const manifest: PackageResourceManifest = {
     slug,
     version:
       typeof metadata.version === 'string' && metadata.version.trim().length > 0
@@ -627,6 +659,13 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       typeof metadata.displayName === 'string' && metadata.displayName.trim().length > 0
         ? metadata.displayName.trim()
         : undefined,
+    companyId,
+    companyName,
+    ...(organizationId ? { organizationId } : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(organizationName ? { organizationName } : {}),
+    ...(teamName ? { teamName } : {}),
+    ...(companyLogoUrl ? { companyLogoUrl } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -638,6 +677,10 @@ async function loadManifestFromDefaults(defaultsRoot: string): Promise<PackageRe
       desktopAppProfiles: Array.isArray(desktopAppProfiles) ? desktopAppProfiles : [],
     },
   };
+  if (requireCompany) {
+    ensureManifestHasCompanyScope(manifest, 'defaults metadata');
+  }
+  return manifest;
 }
 
 async function loadPackageManifest(
@@ -670,7 +713,9 @@ async function loadPackageManifest(
         rawManifest && typeof rawManifest.resources === 'object'
           ? (rawManifest.resources as Record<string, unknown>)
           : {};
-      const defaultsManifest = await loadManifestFromDefaults(defaultsRoot);
+      const defaultsManifest = await loadManifestFromDefaults(defaultsRoot, {
+        requireCompany: false,
+      });
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
 
@@ -684,6 +729,42 @@ async function loadPackageManifest(
           typeof rawManifest?.displayName === 'string' && rawManifest.displayName.trim().length > 0
             ? rawManifest.displayName.trim()
             : undefined,
+        companyId:
+          (typeof rawManifest?.companyId === 'string' && rawManifest.companyId.trim().length > 0
+            ? rawManifest.companyId.trim()
+            : defaultsManifest.companyId) || '',
+        companyName:
+          (typeof rawManifest?.companyName === 'string' && rawManifest.companyName.trim().length > 0
+            ? rawManifest.companyName.trim()
+            : defaultsManifest.companyName) || '',
+        ...(typeof rawManifest?.organizationId === 'string' &&
+        rawManifest.organizationId.trim().length > 0
+          ? { organizationId: rawManifest.organizationId.trim() }
+          : defaultsManifest.organizationId
+            ? { organizationId: defaultsManifest.organizationId }
+            : {}),
+        ...(typeof rawManifest?.teamId === 'string' && rawManifest.teamId.trim().length > 0
+          ? { teamId: rawManifest.teamId.trim() }
+          : defaultsManifest.teamId
+            ? { teamId: defaultsManifest.teamId }
+            : {}),
+        ...(typeof rawManifest?.organizationName === 'string' &&
+        rawManifest.organizationName.trim().length > 0
+          ? { organizationName: rawManifest.organizationName.trim() }
+          : defaultsManifest.organizationName
+            ? { organizationName: defaultsManifest.organizationName }
+            : {}),
+        ...(typeof rawManifest?.teamName === 'string' && rawManifest.teamName.trim().length > 0
+          ? { teamName: rawManifest.teamName.trim() }
+          : defaultsManifest.teamName
+            ? { teamName: defaultsManifest.teamName }
+            : {}),
+        ...(typeof rawManifest?.companyLogoUrl === 'string' &&
+        rawManifest.companyLogoUrl.trim().length > 0
+          ? { companyLogoUrl: rawManifest.companyLogoUrl.trim() }
+          : defaultsManifest.companyLogoUrl
+            ? { companyLogoUrl: defaultsManifest.companyLogoUrl }
+            : {}),
         resources: {
           agents: Array.isArray(resources.agents)
             ? (resources.agents as Array<Record<string, unknown>>)
@@ -709,6 +790,7 @@ async function loadPackageManifest(
             : [],
         },
       };
+      ensureManifestHasCompanyScope(manifest, 'manifest.js');
 
       return { manifest, source: 'manifest' };
     } catch (error) {
@@ -814,6 +896,13 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   const hash = createHash('sha256');
   hash.update(context.manifest.slug);
   hash.update(context.manifest.version || '');
+  hash.update(context.manifest.companyId);
+  hash.update(context.manifest.companyName);
+  hash.update(context.manifest.organizationId || '');
+  hash.update(context.manifest.teamId || '');
+  hash.update(context.manifest.organizationName || '');
+  hash.update(context.manifest.teamName || '');
+  hash.update(context.manifest.companyLogoUrl || '');
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
@@ -868,6 +957,16 @@ function toOptionalTrimmedString(value: unknown): string | undefined {
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function firstNonEmptyString(...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const normalized = toOptionalTrimmedString(value);
+    if (normalized) {
+      return normalized;
+    }
+  }
+  return undefined;
 }
 
 function isHttpUrl(value: string): boolean {
@@ -2146,8 +2245,93 @@ async function listReferences(
     )
   );
 
-  return records
-    .filter((record): record is PackageReferenceRecord => !!record)
+  const baseRecords = records.filter((record): record is PackageReferenceRecord => !!record);
+  const normalizedWithManifest = await Promise.all(
+    baseRecords.map(async record => {
+      if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
+        return record;
+      }
+      const context = await loadPackageContextFromReference(record);
+      if (!context) {
+        return record;
+      }
+
+      const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
+        ? 'team'
+        : context.manifest.organizationId
+          ? 'organization'
+          : 'company';
+      const defaultScopeId =
+        defaultScopeType === 'team'
+          ? context.manifest.teamId
+          : defaultScopeType === 'organization'
+            ? context.manifest.organizationId
+            : context.manifest.companyId;
+      const scopeType =
+        record.scopeType === 'company' ||
+        record.scopeType === 'organization' ||
+        record.scopeType === 'team'
+          ? record.scopeType
+          : defaultScopeType;
+
+      return {
+        ...record,
+        scopeType,
+        scopeId: firstNonEmptyString(record.scopeId, defaultScopeId),
+        companyId: context.manifest.companyId,
+        companyName: context.manifest.companyName,
+        organizationId: firstNonEmptyString(
+          context.manifest.organizationId,
+          record.organizationId,
+          scopeType === 'organization' ? record.scopeId : undefined
+        ),
+        teamId: firstNonEmptyString(
+          context.manifest.teamId,
+          record.teamId,
+          scopeType === 'team' ? record.scopeId : undefined
+        ),
+        organizationName: firstNonEmptyString(
+          context.manifest.organizationName,
+          record.organizationName
+        ),
+        teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
+        companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
+      };
+    })
+  );
+
+  return normalizedWithManifest
+    .map(record => {
+      const scopeType =
+        record.scopeType === 'team' ||
+        record.scopeType === 'organization' ||
+        record.scopeType === 'company'
+          ? record.scopeType
+          : undefined;
+      const scopeId = toOptionalTrimmedString(record.scopeId);
+      const inferredCompanyId = scopeType === 'company' ? scopeId : undefined;
+      const inferredOrganizationId = scopeType === 'organization' ? scopeId : undefined;
+      const inferredTeamId = scopeType === 'team' ? scopeId : undefined;
+      const companyId = firstNonEmptyString(record.companyId, inferredCompanyId);
+      const organizationId = firstNonEmptyString(record.organizationId, inferredOrganizationId);
+      const teamId = firstNonEmptyString(record.teamId, inferredTeamId);
+
+      return {
+        ...record,
+        scopeType,
+        scopeId,
+        companyId,
+        organizationId,
+        teamId,
+        companyName: firstNonEmptyString(
+          record.companyName,
+          companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
+        ),
+        organizationName: firstNonEmptyString(record.organizationName),
+        teamName: firstNonEmptyString(record.teamName),
+        companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
+      };
+    })
     .sort(
       (a, b) =>
         Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
@@ -2196,6 +2380,27 @@ async function buildReferenceRecordFromContext(
   const nowIso = new Date().toISOString();
   const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
   const fingerprint = await collectFingerprint(context);
+  const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
+    ? 'team'
+    : context.manifest.organizationId
+      ? 'organization'
+      : 'company';
+  const defaultScopeId =
+    defaultScopeType === 'team'
+      ? context.manifest.teamId
+      : defaultScopeType === 'organization'
+        ? context.manifest.organizationId
+        : context.manifest.companyId;
+  const existingScopeType =
+    existing?.scopeType === 'company' ||
+    existing?.scopeType === 'organization' ||
+    existing?.scopeType === 'team'
+      ? existing.scopeType
+      : undefined;
+  const existingScopeId = toOptionalTrimmedString(existing?.scopeId);
+  const existingCompanyId = toOptionalTrimmedString(existing?.companyId);
+  const existingOrganizationId = toOptionalTrimmedString(existing?.organizationId);
+  const existingTeamId = toOptionalTrimmedString(existing?.teamId);
 
   return {
     id: referenceId,
@@ -2218,6 +2423,18 @@ async function buildReferenceRecordFromContext(
     contentHash: fingerprint.contentHash,
     counts: buildCounts(context),
     lastError: undefined,
+    scopeType: existingScopeType ?? defaultScopeType,
+    scopeId: firstNonEmptyString(existingScopeId, defaultScopeId),
+    companyId: firstNonEmptyString(context.manifest.companyId, existingCompanyId),
+    organizationId: firstNonEmptyString(context.manifest.organizationId, existingOrganizationId),
+    teamId: firstNonEmptyString(context.manifest.teamId, existingTeamId),
+    companyName: firstNonEmptyString(context.manifest.companyName, existing?.companyName),
+    organizationName: firstNonEmptyString(
+      context.manifest.organizationName,
+      existing?.organizationName
+    ),
+    teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
+    companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
     changeHistory: existing?.changeHistory || [],
   };
 }
@@ -3048,30 +3265,69 @@ export function createPackageResourcesRouter(
         const inferredCompanyId = inferDefaultCompanyIdFromEmail(
           actor.includes('@') ? actor : null
         );
-        const effectiveCompanyId = companyId ?? existing?.companyId ?? inferredCompanyId;
+        const effectiveCompanyId = firstNonEmptyString(
+          companyId,
+          context.manifest.companyId,
+          existing?.companyId,
+          inferredCompanyId
+        );
+        const existingScopeType =
+          existing?.scopeType === 'company' ||
+          existing?.scopeType === 'organization' ||
+          existing?.scopeType === 'team'
+            ? existing.scopeType
+            : undefined;
         const effectiveScopeType =
-          scopeType ?? existing?.scopeType ?? (effectiveCompanyId ? 'company' : undefined);
-        const effectiveScopeId =
-          scopeId ??
-          existing?.scopeId ??
-          (effectiveScopeType === 'company' ? effectiveCompanyId : undefined);
-        const effectiveCompanyName =
-          companyName ??
-          existing?.companyName ??
-          (effectiveCompanyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined);
+          scopeType ?? existingScopeType ?? (effectiveCompanyId ? 'company' : undefined);
+        const effectiveScopeId = firstNonEmptyString(
+          scopeId,
+          existing?.scopeId,
+          effectiveScopeType === 'company' ? effectiveCompanyId : undefined
+        );
+        const effectiveCompanyName = firstNonEmptyString(
+          companyName,
+          context.manifest.companyName,
+          existing?.companyName,
+          effectiveCompanyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
+        );
 
         const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
         let scopedRecord: PackageReferenceRecord = {
           ...record,
           scopeType: effectiveScopeType,
           scopeId: effectiveScopeId,
-          companyId: effectiveCompanyId,
-          organizationId: organizationId ?? existing?.organizationId,
-          teamId: teamId ?? existing?.teamId,
+          companyId: firstNonEmptyString(effectiveCompanyId, record.companyId),
+          organizationId: firstNonEmptyString(
+            organizationId,
+            context.manifest.organizationId,
+            existing?.organizationId,
+            record.organizationId
+          ),
+          teamId: firstNonEmptyString(
+            teamId,
+            context.manifest.teamId,
+            existing?.teamId,
+            record.teamId
+          ),
           companyName: effectiveCompanyName,
-          organizationName: organizationName ?? existing?.organizationName,
-          teamName: teamName ?? existing?.teamName,
-          companyLogoUrl: companyLogoUrl ?? existing?.companyLogoUrl,
+          organizationName: firstNonEmptyString(
+            organizationName,
+            context.manifest.organizationName,
+            existing?.organizationName,
+            record.organizationName
+          ),
+          teamName: firstNonEmptyString(
+            teamName,
+            context.manifest.teamName,
+            existing?.teamName,
+            record.teamName
+          ),
+          companyLogoUrl: firstNonEmptyString(
+            companyLogoUrl,
+            context.manifest.companyLogoUrl,
+            existing?.companyLogoUrl,
+            record.companyLogoUrl
+          ),
         };
         scopedRecord = appendReferenceHistory(
           scopedRecord,
@@ -3205,13 +3461,13 @@ export function createPackageResourcesRouter(
             updatePreference,
             scopeType,
             scopeId,
-            companyId: companyId ?? record.companyId,
-            organizationId: organizationId ?? record.organizationId,
-            teamId: teamId ?? record.teamId,
-            companyName: companyName ?? record.companyName,
-            organizationName: organizationName ?? record.organizationName,
-            teamName: teamName ?? record.teamName,
-            companyLogoUrl: companyLogoUrl ?? record.companyLogoUrl,
+            companyId: firstNonEmptyString(companyId, record.companyId),
+            organizationId: firstNonEmptyString(organizationId, record.organizationId),
+            teamId: firstNonEmptyString(teamId, record.teamId),
+            companyName: firstNonEmptyString(companyName, record.companyName),
+            organizationName: firstNonEmptyString(organizationName, record.organizationName),
+            teamName: firstNonEmptyString(teamName, record.teamName),
+            companyLogoUrl: firstNonEmptyString(companyLogoUrl, record.companyLogoUrl),
           };
           scopedRecord = appendReferenceHistory(
             scopedRecord,
@@ -3255,17 +3511,35 @@ export function createPackageResourcesRouter(
         );
 
         const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
+        const existingScopeType =
+          existing?.scopeType === 'company' ||
+          existing?.scopeType === 'organization' ||
+          existing?.scopeType === 'team'
+            ? existing.scopeType
+            : undefined;
         let scopedRecord: PackageReferenceRecord = {
           ...record,
-          scopeType: scopeType ?? existing?.scopeType,
-          scopeId: scopeId ?? existing?.scopeId,
-          companyId: companyId ?? existing?.companyId,
-          organizationId: organizationId ?? existing?.organizationId,
-          teamId: teamId ?? existing?.teamId,
-          companyName: companyName ?? existing?.companyName,
-          organizationName: organizationName ?? existing?.organizationName,
-          teamName: teamName ?? existing?.teamName,
-          companyLogoUrl: companyLogoUrl ?? existing?.companyLogoUrl,
+          scopeType: scopeType ?? existingScopeType ?? record.scopeType,
+          scopeId: firstNonEmptyString(scopeId, existing?.scopeId, record.scopeId),
+          companyId: firstNonEmptyString(companyId, record.companyId, existing?.companyId),
+          organizationId: firstNonEmptyString(
+            organizationId,
+            record.organizationId,
+            existing?.organizationId
+          ),
+          teamId: firstNonEmptyString(teamId, record.teamId, existing?.teamId),
+          companyName: firstNonEmptyString(companyName, record.companyName, existing?.companyName),
+          organizationName: firstNonEmptyString(
+            organizationName,
+            record.organizationName,
+            existing?.organizationName
+          ),
+          teamName: firstNonEmptyString(teamName, record.teamName, existing?.teamName),
+          companyLogoUrl: firstNonEmptyString(
+            companyLogoUrl,
+            record.companyLogoUrl,
+            existing?.companyLogoUrl
+          ),
         };
         scopedRecord = appendReferenceHistory(
           scopedRecord,

@@ -25,6 +25,14 @@ const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set([
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const isBlankAttachUrl = (value: unknown): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized === 'about:blank';
+};
+
 export const isElectronAutomationWindowId = (windowId: unknown): boolean => {
   if (!hasNonEmptyString(windowId)) {
     return false;
@@ -158,6 +166,8 @@ export class NavigateTool extends BaseBrowserTool {
             : undefined;
     const tabId = this.getTabId(args);
     const contextSessionId = context?.sessionId;
+    const isTaskSession =
+      typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
     let sessionId = this.browserService.resolveSessionIdForAgent(
       agentId,
       contextSessionId,
@@ -184,7 +194,12 @@ export class NavigateTool extends BaseBrowserTool {
     const runtime = resolveNavigateRuntime(args, windowId);
     const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
     const hasNavigationUrl = hasNonEmptyString(args.url);
-    const attachOnlyElectronAutomation = runtime === 'electron-automation' && !hasNavigationUrl;
+    const attachOnlyElectronAutomation =
+      runtime === 'electron-automation' && (!hasNavigationUrl || isBlankAttachUrl(args.url));
+    const preferredElectronWindowId =
+      runtime === 'electron-automation'
+        ? windowId || `electron-automation:${electronAutomationAppId ?? 'default'}`
+        : undefined;
 
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
@@ -194,7 +209,14 @@ export class NavigateTool extends BaseBrowserTool {
       forkProfile: true,
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
       browserType: args.browserType, // Pass through for desktop automation
-      forcePlaywright: runtime === 'electron-automation' ? true : Boolean(args.forcePlaywright),
+      // For scheduled/autopilot task sessions, ignore caller-provided forcePlaywright to
+      // avoid bypassing extension/desktop routing and causing backend thrash.
+      forcePlaywright:
+        runtime === 'electron-automation'
+          ? true
+          : isTaskSession
+            ? false
+            : Boolean(args.forcePlaywright),
       electronAutomationAppId,
       selfAutomationAppId: hasNonEmptyString(args.selfAutomationAppId)
         ? args.selfAutomationAppId
@@ -231,7 +253,7 @@ export class NavigateTool extends BaseBrowserTool {
             return {
               success: true,
               sessionId: attachedSession.sessionId,
-              windowId: attachedSession.windowId,
+              windowId: preferredElectronWindowId || attachedSession.windowId,
               url,
               title,
               error: undefined,
@@ -270,9 +292,12 @@ export class NavigateTool extends BaseBrowserTool {
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
       const resolvedBrowserId =
-        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
-          ? navigationResult.windowId.trim()
-          : windowId;
+        runtime === 'electron-automation' && preferredElectronWindowId
+          ? preferredElectronWindowId
+          : typeof navigationResult.windowId === 'string' &&
+              navigationResult.windowId.trim().length > 0
+            ? navigationResult.windowId.trim()
+            : windowId;
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);
@@ -439,12 +464,9 @@ export class NavigateTool extends BaseBrowserTool {
       };
       const structuredResponseText = JSON.stringify(structuredResponse, null, 2);
 
-      // Get the browser's bundle ID for stream identification
+      // Get the browser's bundle ID for stream identification (headed browser only).
       const browserType = (args.browserType as SupportedBrowserType) || 'chrome';
-      const appId =
-        runtime === 'electron-automation'
-          ? `electron-automation:${electronAutomationAppId ?? 'default'}`
-          : getBrowserBundleId(browserType);
+      const appId = runtime === 'electron-automation' ? undefined : getBrowserBundleId(browserType);
 
       const result: CallToolResult = {
         content: [

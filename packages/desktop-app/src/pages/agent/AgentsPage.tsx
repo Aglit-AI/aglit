@@ -21,6 +21,7 @@ import {
   Bot,
   Brain,
   Copy,
+  KeyRound,
   MessageSquare,
   Plus,
   Settings,
@@ -93,6 +94,7 @@ import { AgentEvaluation } from './components/tabs/AgentEvaluationTab';
 import { DetailsTab } from './components/tabs/DetailsTab';
 import { MemoriesTab } from './components/tabs/MemoriesTab';
 import { PublishingTab } from './components/tabs/PublishingTab';
+import { SecurityTab } from './components/tabs/SecurityTab';
 import { AgentSkillOption, SkillsTab } from './components/tabs/SkillsTab';
 import { ToolsTab } from './components/tabs/ToolsTab';
 
@@ -596,11 +598,6 @@ interface DetailsTabContentProps {
   systemVisionProvider: Provider;
   systemAvatarEmotions: readonly string[];
   systemAvatarActions: readonly string[];
-  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
-  onSecuritySave: () => void;
-  onSecurityRevert: () => void;
-  securitySaveStatus: 'idle' | 'saving' | 'saved';
-  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 const DetailsTabContent = ({
@@ -615,11 +612,6 @@ const DetailsTabContent = ({
   systemVisionProvider,
   systemAvatarEmotions,
   systemAvatarActions,
-  onSecurityConfigChange,
-  onSecuritySave,
-  onSecurityRevert,
-  securitySaveStatus,
-  securityConfigOverride,
 }: DetailsTabContentProps) => (
   <DetailsTab
     item={item}
@@ -635,10 +627,32 @@ const DetailsTabContent = ({
     systemVisionProvider={systemVisionProvider}
     systemAvatarEmotions={systemAvatarEmotions}
     systemAvatarActions={systemAvatarActions}
+  />
+);
+
+interface SecurityTabContentProps {
+  item: Agent;
+  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
+  onSecuritySave: () => void;
+  onSecurityRevert: () => void;
+  securitySaveStatus: 'idle' | 'saving' | 'saved';
+  securityConfigOverride?: AgentSecurityConfig | null;
+}
+
+const SecurityTabContent = ({
+  item,
+  onSecurityConfigChange,
+  onSecuritySave,
+  onSecurityRevert,
+  securitySaveStatus,
+  securityConfigOverride,
+}: SecurityTabContentProps) => (
+  <SecurityTab
+    item={item}
     onSecurityConfigChange={onSecurityConfigChange}
-    onSecuritySave={onSecuritySave}
-    onSecurityRevert={onSecurityRevert}
-    securitySaveStatus={securitySaveStatus}
+    onSave={onSecuritySave}
+    onRevert={onSecurityRevert}
+    saveStatus={securitySaveStatus}
     securityConfigOverride={securityConfigOverride}
   />
 );
@@ -3966,17 +3980,11 @@ export function AgentsPage() {
           systemVisionProvider: systemDefaultVisionProvider,
           systemAvatarEmotions: SYSTEM_AVATAR_EMOTIONS,
           systemAvatarActions: SYSTEM_AVATAR_ACTIONS,
-          onSecurityConfigChange,
-          onSecuritySave: handleSecuritySave,
-          onSecurityRevert: handleSecurityRevert,
-          securitySaveStatus,
-          securityConfigOverride:
-            securityConfigDraft ?? normalizeSecurityConfig(agentConfig?.securityConfig) ?? null,
         },
       },
       {
         id: 'tools-and-skills',
-        label: 'Tools and Skills',
+        label: 'Tools & Skills',
         icon: <Wrench size={16} />,
         component: ToolsAndSkillsTabContent,
         additionalProps: {
@@ -4007,6 +4015,20 @@ export function AgentsPage() {
           skillsError: agentSkillsError,
           onToggleSkill: handleToggleLinkedSkill,
           onSaveSkills: handleSaveAgentSkills,
+        },
+      },
+      {
+        id: 'security',
+        label: 'Security',
+        icon: <KeyRound size={16} />,
+        component: SecurityTabContent,
+        additionalProps: {
+          onSecurityConfigChange,
+          onSecuritySave: handleSecuritySave,
+          onSecurityRevert: handleSecurityRevert,
+          securitySaveStatus,
+          securityConfigOverride:
+            securityConfigDraft ?? normalizeSecurityConfig(agentConfig?.securityConfig) ?? null,
         },
       },
       {

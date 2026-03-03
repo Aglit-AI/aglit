@@ -15,7 +15,6 @@ import {
 } from 'recharts';
 
 import { typedApi } from '../../api/desktop-api';
-import { useAglitAccessStore } from '../../stores/aglitAccessStore';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 
 type WidgetDataDocument = {
@@ -75,8 +74,16 @@ type HomeWidgetsResponse = {
   generatedAt?: string;
 };
 
+type HomeWidgetsScopeFilter = {
+  kind: 'all' | 'team' | 'company' | 'organization';
+  scopeId?: string;
+};
+
 type Point = { x: string; y: number };
 type MetricTile = { label: string; value: string | number; delta?: string; unit?: string };
+type LineChartLabelMode = 'axis' | 'tooltip';
+
+const syntheticWindowPointPattern = /^last_(\d+)([hd])_total$/i;
 
 const normalizeMarkdownContent = (payload: unknown): string | null => {
   if (typeof payload === 'string') {
@@ -103,6 +110,19 @@ const normalizeMarkdownContent = (payload: unknown): string | null => {
 };
 
 const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
@@ -120,6 +140,117 @@ const toNumber = (value: unknown): number | null => {
     }
   }
   return null;
+};
+
+const parsePointDateValue = (value: string): Date | null => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  if (/^\d{13}$/.test(trimmed)) {
+    const millis = Number(trimmed);
+    return Number.isFinite(millis) ? new Date(millis) : null;
+  }
+
+  if (/^\d{10}$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    return Number.isFinite(seconds) ? new Date(seconds * 1000) : null;
+  }
+
+  const parsedMillis = Date.parse(trimmed);
+  if (Number.isNaN(parsedMillis)) {
+    return null;
+  }
+  return new Date(parsedMillis);
+};
+
+const parseSyntheticWindowPoint = (
+  value: string,
+  referenceTimestamp?: string
+): { start: Date; end: Date } | null => {
+  const match = value.trim().match(syntheticWindowPointPattern);
+  if (!match) {
+    return null;
+  }
+
+  const span = Number(match[1]);
+  const unit = match[2]?.toLowerCase();
+  if (!Number.isFinite(span) || span <= 0 || (unit !== 'h' && unit !== 'd')) {
+    return null;
+  }
+
+  const referenceDate = parsePointDateValue(referenceTimestamp ?? '') ?? new Date();
+  const end = new Date(referenceDate);
+  const start = new Date(referenceDate);
+  if (unit === 'd') {
+    start.setDate(start.getDate() - Math.max(0, span - 1));
+  } else {
+    start.setHours(start.getHours() - span);
+  }
+
+  return { start, end };
+};
+
+const formatDateLabel = (
+  date: Date,
+  locale: string,
+  mode: LineChartLabelMode,
+  includeTime: boolean
+): string => {
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+  };
+  if (mode === 'tooltip') {
+    options.year = 'numeric';
+  }
+  if (includeTime) {
+    options.hour = 'numeric';
+    if (mode === 'tooltip') {
+      options.minute = '2-digit';
+    }
+  }
+  const formatter = new Intl.DateTimeFormat(locale || undefined, options);
+  return formatter.format(date);
+};
+
+const formatWindowLabel = (
+  start: Date,
+  end: Date,
+  locale: string,
+  mode: LineChartLabelMode,
+  includeTime: boolean
+): string => {
+  const startLabel = formatDateLabel(start, locale, mode, includeTime);
+  const endLabel = formatDateLabel(end, locale, mode, includeTime);
+  return startLabel === endLabel ? startLabel : `${startLabel} - ${endLabel}`;
+};
+
+const formatLineChartPointLabel = (
+  value: unknown,
+  locale: string,
+  mode: LineChartLabelMode,
+  referenceTimestamp?: string
+): string => {
+  const raw = typeof value === 'string' ? value.trim() : String(value ?? '').trim();
+  if (!raw) {
+    return '';
+  }
+
+  const syntheticWindow = parseSyntheticWindowPoint(raw, referenceTimestamp);
+  if (syntheticWindow) {
+    const includeTime = /h_total$/i.test(raw);
+    return formatWindowLabel(syntheticWindow.start, syntheticWindow.end, locale, mode, includeTime);
+  }
+
+  const parsedDate = parsePointDateValue(raw);
+  if (!parsedDate) {
+    return raw;
+  }
+
+  const includeTime = /t|:\d{2}/i.test(raw);
+  return formatDateLabel(parsedDate, locale, mode, includeTime);
 };
 
 const normalizePoints = (payload: unknown): Point[] => {
@@ -303,8 +434,60 @@ const hasLinkWidgetTag = (widget: HomeWidgetItem): boolean =>
     tag => typeof tag === 'string' && ['links', 'link_widget'].includes(tag.trim().toLowerCase())
   );
 
-function MiniLineChart({ points }: { points: Point[] }) {
-  const { t } = useTranslation();
+const widgetHasRenderablePayload = (widget: HomeWidgetItem, payload: unknown): boolean => {
+  if (widget.primitive === 'line_chart') {
+    return normalizePoints(payload).length > 0;
+  }
+  if (widget.primitive === 'bar_chart') {
+    return normalizeBars(payload).length > 0;
+  }
+  if (widget.primitive === 'metric_tiles') {
+    return selectMetricTiles(normalizeTiles(payload), widget).length > 0;
+  }
+  if (widget.primitive === 'csv_preview') {
+    return normalizeCsvPreview(payload) !== null;
+  }
+  return normalizeMarkdownContent(payload) !== null;
+};
+
+const normalizeScopeToken = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+const widgetMatchesScope = (
+  widget: HomeWidgetItem,
+  scopeFilter: HomeWidgetsScopeFilter | undefined
+): boolean => {
+  const kind = scopeFilter?.kind ?? 'all';
+  if (kind === 'all') {
+    return true;
+  }
+
+  const managedSource = asRecord(widget.managedSource);
+  if (!managedSource) {
+    return false;
+  }
+
+  if (kind === 'team') {
+    return normalizeScopeToken(managedSource.teamId) === normalizeScopeToken(scopeFilter?.scopeId);
+  }
+  if (kind === 'company') {
+    return (
+      normalizeScopeToken(managedSource.companyId) === normalizeScopeToken(scopeFilter?.scopeId)
+    );
+  }
+  return (
+    normalizeScopeToken(managedSource.organizationId) === normalizeScopeToken(scopeFilter?.scopeId)
+  );
+};
+
+function MiniLineChart({
+  points,
+  referenceTimestamp,
+}: {
+  points: Point[];
+  referenceTimestamp?: string;
+}) {
+  const { t, i18n } = useTranslation();
 
   if (points.length === 0) {
     return <div className="text-[11px] text-slate-500">{t('home.widgets.noChartData')}</div>;
@@ -317,6 +500,9 @@ function MiniLineChart({ points }: { points: Point[] }) {
           <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
           <XAxis
             dataKey="x"
+            tickFormatter={value =>
+              formatLineChartPointLabel(value, i18n.language, 'axis', referenceTimestamp)
+            }
             tick={{ fill: '#94a3b8', fontSize: 9 }}
             tickLine={false}
             axisLine={{ stroke: '#334155' }}
@@ -333,7 +519,16 @@ function MiniLineChart({ points }: { points: Point[] }) {
               String(value ?? ''),
               t('home.widgets.tooltip.valueLabel'),
             ]}
-            labelFormatter={label => t('home.widgets.tooltip.xLabel', { label: String(label) })}
+            labelFormatter={label =>
+              t('home.widgets.tooltip.xLabel', {
+                label: formatLineChartPointLabel(
+                  label,
+                  i18n.language,
+                  'tooltip',
+                  referenceTimestamp
+                ),
+              })
+            }
             contentStyle={{
               backgroundColor: 'rgba(2,6,23,0.95)',
               border: '1px solid #334155',
@@ -442,11 +637,6 @@ function CsvPreviewTable({
 function WidgetCardContent({ widget }: { widget: HomeWidgetItem }) {
   const { t } = useTranslation();
 
-  const statusError = widget.dataError || widget.data?.error;
-  if (statusError) {
-    return <div className="text-[11px] text-rose-300 line-clamp-4">{statusError}</div>;
-  }
-
   const payload = widget.data?.payload;
 
   if (widget.primitive === 'markdown_text') {
@@ -519,7 +709,7 @@ function WidgetCardContent({ widget }: { widget: HomeWidgetItem }) {
   }
 
   const points = normalizePoints(payload).slice(-24);
-  return <MiniLineChart points={points} />;
+  return <MiniLineChart points={points} referenceTimestamp={widget.data?.updatedAt} />;
 }
 
 function WidgetDetailDialog({
@@ -536,6 +726,7 @@ function WidgetDetailDialog({
   const { t, i18n } = useTranslation();
   const payload = widget.data?.payload;
   const statusError = widget.dataError || widget.data?.error;
+  const showData = !statusError || widgetHasRenderablePayload(widget, payload);
   const csvPageSize = 12;
 
   return (
@@ -570,7 +761,7 @@ function WidgetDetailDialog({
           </div>
         ) : null}
 
-        {!statusError && widget.primitive === 'line_chart' ? (
+        {showData && widget.primitive === 'line_chart' ? (
           <div className="h-[360px] rounded-lg border border-slate-800/90 bg-slate-950/80 p-2">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart
@@ -580,6 +771,9 @@ function WidgetDetailDialog({
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis
                   dataKey="x"
+                  tickFormatter={value =>
+                    formatLineChartPointLabel(value, i18n.language, 'axis', widget.data?.updatedAt)
+                  }
                   tick={{ fill: '#94a3b8', fontSize: 11 }}
                   tickLine={false}
                   axisLine={{ stroke: '#334155' }}
@@ -597,7 +791,14 @@ function WidgetDetailDialog({
                     t('home.widgets.tooltip.valueLabel'),
                   ]}
                   labelFormatter={label =>
-                    t('home.widgets.tooltip.xLabel', { label: String(label) })
+                    t('home.widgets.tooltip.xLabel', {
+                      label: formatLineChartPointLabel(
+                        label,
+                        i18n.language,
+                        'tooltip',
+                        widget.data?.updatedAt
+                      ),
+                    })
                   }
                   contentStyle={{
                     backgroundColor: 'rgba(2,6,23,0.95)',
@@ -620,7 +821,7 @@ function WidgetDetailDialog({
           </div>
         ) : null}
 
-        {!statusError && widget.primitive === 'bar_chart' ? (
+        {showData && widget.primitive === 'bar_chart' ? (
           <div className="h-[360px] rounded-lg border border-slate-800/90 bg-slate-950/80 p-2">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
@@ -663,7 +864,7 @@ function WidgetDetailDialog({
           </div>
         ) : null}
 
-        {!statusError && widget.primitive === 'metric_tiles' ? (
+        {showData && widget.primitive === 'metric_tiles' ? (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {selectMetricTiles(normalizeTiles(payload), widget).map(tile => (
               <div
@@ -683,7 +884,7 @@ function WidgetDetailDialog({
           </div>
         ) : null}
 
-        {!statusError && widget.primitive === 'csv_preview'
+        {showData && widget.primitive === 'csv_preview'
           ? (() => {
               const csv = normalizeCsvTable(payload);
               if (!csv) {
@@ -761,7 +962,7 @@ function WidgetDetailDialog({
             })()
           : null}
 
-        {!statusError && widget.primitive === 'markdown_text'
+        {showData && widget.primitive === 'markdown_text'
           ? (() => {
               const markdown = normalizeMarkdownContent(payload);
               if (!markdown) {
@@ -783,9 +984,8 @@ function WidgetDetailDialog({
   );
 }
 
-export function HomeAglitWidgetsRow() {
+export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgetsScopeFilter }) {
   const { t } = useTranslation();
-  const activeAccess = useAglitAccessStore(state => state.activeAccess);
 
   const [widgets, setWidgets] = useState<HomeWidgetItem[]>([]);
   const [isLoading, setIsLoading] = useState(false);
@@ -808,12 +1008,9 @@ export function HomeAglitWidgetsRow() {
         setError(null);
       }
       try {
-        const query = activeAccess?.referenceId
-          ? `?referenceId=${encodeURIComponent(activeAccess.referenceId)}`
-          : '';
         const response = await typedApi.call<HomeWidgetsResponse>({
           method: 'GET',
-          path: `/system/package-resources/home-widgets${query}`,
+          path: '/system/package-resources/home-widgets',
         });
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));
@@ -831,7 +1028,7 @@ export function HomeAglitWidgetsRow() {
         widgetRefreshInFlightRef.current = false;
       }
     },
-    [activeAccess?.referenceId, t]
+    [scopeFilter?.kind, t]
   );
 
   useEffect(() => {
@@ -903,9 +1100,10 @@ export function HomeAglitWidgetsRow() {
   const visibleWidgets = useMemo(() => {
     return widgets
       .filter(widget => !hiddenWidgetIds.includes(widget.id))
+      .filter(widget => widgetMatchesScope(widget, scopeFilter))
       .filter(widget => widget.enabled !== false)
       .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999));
-  }, [hiddenWidgetIds, widgets]);
+  }, [hiddenWidgetIds, scopeFilter, widgets]);
 
   const expandedWidget = useMemo(
     () => visibleWidgets.find(widget => widget.id === expandedWidgetId) ?? null,

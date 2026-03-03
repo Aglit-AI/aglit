@@ -137,7 +137,10 @@ function run(): void {
       assert(/error/i.test(message), 'Cloudflare task should mention error logs.');
     }
     if (taskTemplate.id === 'aglit-key-metrics-24h-on-demand') {
-      assert(/24-hour|24 hours/i.test(message), 'Metrics task should mention 24-hour scope.');
+      assert(
+        /24-hour|24 hours|last 2 days|2-day/i.test(message),
+        'Metrics task should mention 24-hour or 2-day scope.'
+      );
       assert(/google analytics/i.test(message), 'Metrics task should mention Google Analytics.');
       assert(/downloads/i.test(message), 'Metrics task should mention downloads.');
       assert(/agents launched/i.test(message), 'Metrics task should mention agents launched.');

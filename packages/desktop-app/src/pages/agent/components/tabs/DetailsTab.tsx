@@ -5,7 +5,6 @@ import React from 'react';
 import type {
   AgentAsset,
   AgentExamplePhrase,
-  AgentSecurityConfig,
   AvatarTraitItem,
   ImportSource,
   Provider,
@@ -23,7 +22,6 @@ import {
   getDefaultModelForProvider,
   getDefaultVisionModelForProvider,
 } from '../../../../utils/providerSettings';
-import { AgentSecurity } from '../shared/AgentSecurity';
 import { AgentVersions } from '../shared/AgentVersions';
 import { AvatarTraitsSection } from '../shared/AvatarTraitsSection';
 import { WakeWordUpsellDialog } from '../shared/WakeWordUpsellDialog';
@@ -267,11 +265,6 @@ interface DetailsTabProps {
   systemVisionProvider: Provider;
   systemAvatarEmotions: readonly string[];
   systemAvatarActions: readonly string[];
-  onSecurityConfigChange: (config: AgentSecurityConfig) => void;
-  onSecuritySave: () => void;
-  onSecurityRevert: () => void;
-  securitySaveStatus: 'idle' | 'saving' | 'saved';
-  securityConfigOverride?: AgentSecurityConfig | null;
 }
 
 export function DetailsTab({
@@ -287,11 +280,6 @@ export function DetailsTab({
   systemVisionProvider,
   systemAvatarEmotions,
   systemAvatarActions,
-  onSecurityConfigChange,
-  onSecuritySave,
-  onSecurityRevert,
-  securitySaveStatus,
-  securityConfigOverride,
 }: DetailsTabProps) {
   const isManagedAgent = readOnly === true;
   const isSystemAgent =
@@ -872,26 +860,6 @@ export function DetailsTab({
           </div>
         </div>
       </DetailSectionCard>
-
-      <div className="space-y-2">
-        <div>
-          <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-            {t('agents.detailsTab.securityProfiles.title')}
-          </h3>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            {t('agents.detailsTab.securityProfiles.description')}
-          </p>
-        </div>
-        <AgentSecurity
-          agent={item}
-          onSecurityConfigChange={onSecurityConfigChange}
-          onSave={onSecuritySave}
-          onRevert={onSecurityRevert}
-          saveStatus={securitySaveStatus}
-          securityConfigOverride={securityConfigOverride}
-          disabled={isSystemAgent}
-        />
-      </div>
 
       <DetailSectionCard
         title={t('agents.detailsTab.assets.title')}

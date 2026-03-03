@@ -22,6 +22,16 @@ async function run(): Promise<void> {
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),
     slug: PACKAGE_MANIFEST.slug,
+    displayName: PACKAGE_MANIFEST.displayName,
+    companyId: PACKAGE_MANIFEST.companyId,
+    companyName: PACKAGE_MANIFEST.companyName,
+    ...(PACKAGE_MANIFEST.organizationId ? { organizationId: PACKAGE_MANIFEST.organizationId } : {}),
+    ...(PACKAGE_MANIFEST.organizationName
+      ? { organizationName: PACKAGE_MANIFEST.organizationName }
+      : {}),
+    ...(PACKAGE_MANIFEST.teamId ? { teamId: PACKAGE_MANIFEST.teamId } : {}),
+    ...(PACKAGE_MANIFEST.teamName ? { teamName: PACKAGE_MANIFEST.teamName } : {}),
+    ...(PACKAGE_MANIFEST.companyLogoUrl ? { companyLogoUrl: PACKAGE_MANIFEST.companyLogoUrl } : {}),
     counts: {
       agents: resources.agents.length,
       browserProfiles: resources.browserProfiles.length,

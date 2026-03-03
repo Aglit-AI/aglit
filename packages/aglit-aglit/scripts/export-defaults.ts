@@ -37,6 +37,19 @@ async function run(): Promise<void> {
     generatedAt: new Date().toISOString(),
     slug: AGLIT_AGLIT_PACKAGE.slug,
     displayName: AGLIT_AGLIT_PACKAGE.displayName,
+    companyId: AGLIT_AGLIT_PACKAGE.companyId,
+    companyName: AGLIT_AGLIT_PACKAGE.companyName,
+    ...(AGLIT_AGLIT_PACKAGE.organizationId
+      ? { organizationId: AGLIT_AGLIT_PACKAGE.organizationId }
+      : {}),
+    ...(AGLIT_AGLIT_PACKAGE.organizationName
+      ? { organizationName: AGLIT_AGLIT_PACKAGE.organizationName }
+      : {}),
+    ...(AGLIT_AGLIT_PACKAGE.teamId ? { teamId: AGLIT_AGLIT_PACKAGE.teamId } : {}),
+    ...(AGLIT_AGLIT_PACKAGE.teamName ? { teamName: AGLIT_AGLIT_PACKAGE.teamName } : {}),
+    ...(AGLIT_AGLIT_PACKAGE.companyLogoUrl
+      ? { companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl }
+      : {}),
     version: AGLIT_AGLIT_PACKAGE.version,
     counts: {
       agents: resources.agents.length,

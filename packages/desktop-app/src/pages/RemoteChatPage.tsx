@@ -1458,10 +1458,20 @@ export function RemoteChatPage() {
     [isPublicChat]
   );
 
-  const remoteChatAuthPath = useMemo(
-    () => `${remoteChatApiBasePath}/chats/auth`,
-    [remoteChatApiBasePath]
-  );
+  const remoteChatAuthPath = useMemo(() => {
+    const basePath = `${remoteChatApiBasePath}/chats/auth`;
+    if (typeof window === 'undefined') {
+      return basePath;
+    }
+    const referenceId = new URLSearchParams(window.location.search).get('aglitReferenceId');
+    const normalizedReferenceId =
+      typeof referenceId === 'string' && referenceId.trim().length > 0 ? referenceId.trim() : '';
+    if (!normalizedReferenceId) {
+      return basePath;
+    }
+    const separator = basePath.includes('?') ? '&' : '?';
+    return `${basePath}${separator}aglitReferenceId=${encodeURIComponent(normalizedReferenceId)}`;
+  }, [remoteChatApiBasePath]);
 
   const [requestingNewCode, setRequestingNewCode] = useState(false);
   const twoFactorCodeInputId = useId();
@@ -3354,10 +3364,15 @@ export function RemoteChatPage() {
     pendingScenarioIdRef.current = normalizedScenario;
     const modeParam = params.get('mode');
     const surfaceParam = params.get('surface');
+    const aglitReferenceIdParam = params.get('aglitReferenceId');
+    const hasAglitReferenceId =
+      typeof aglitReferenceIdParam === 'string' && aglitReferenceIdParam.trim().length > 0;
     const normalizedSurface =
       typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home'
         ? 'home'
-        : 'chat';
+        : hasAglitReferenceId
+          ? 'home'
+          : 'chat';
     setSurfaceMode(normalizedSurface);
     // Track if an explicit mode param was provided - if so, respect it over config default
     // Use shared normalizeChatModeParam to handle 'speak' -> 'voice' and 'chat' -> 'text'

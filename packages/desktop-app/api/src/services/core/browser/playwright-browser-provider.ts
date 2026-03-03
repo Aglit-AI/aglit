@@ -2718,6 +2718,337 @@ export class PlaywrightBrowserProvider {
     }
   }
 
+  private isProcessAlive(pid: number | undefined): boolean {
+    if (typeof pid !== 'number' || !Number.isFinite(pid) || pid <= 0) {
+      return false;
+    }
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private areElectronAutomationConfigsEquivalent(
+    left: ElectronAutomationConfig | null | undefined,
+    right: ElectronAutomationConfig | null | undefined
+  ): boolean {
+    if (!left || !right) {
+      return false;
+    }
+    const normalizedLeftHost =
+      typeof left.host === 'string' && left.host.trim().length > 0 ? left.host.trim() : '127.0.0.1';
+    const normalizedRightHost =
+      typeof right.host === 'string' && right.host.trim().length > 0
+        ? right.host.trim()
+        : '127.0.0.1';
+    const normalizedLeftToken = typeof left.token === 'string' ? left.token.trim() : '';
+    const normalizedRightToken = typeof right.token === 'string' ? right.token.trim() : '';
+    return (
+      left.port === right.port &&
+      normalizedLeftHost === normalizedRightHost &&
+      normalizedLeftToken === normalizedRightToken &&
+      (left.pid ?? null) === (right.pid ?? null)
+    );
+  }
+
+  private parseElectronAutomationUpdatedAtMs(
+    config: ElectronAutomationConfig | null | undefined
+  ): number {
+    if (!config?.updatedAt) {
+      return 0;
+    }
+    const parsed = Date.parse(config.updatedAt);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+
+  private scoreElectronAutomationConfig(
+    config: ElectronAutomationConfig,
+    nowMs: number
+  ): { score: number; updatedAtMs: number } {
+    const updatedAtMs = this.parseElectronAutomationUpdatedAtMs(config);
+    let score = 0;
+    if (typeof config.pid === 'number' && config.pid > 0) {
+      score += 10;
+      if (this.isProcessAlive(config.pid)) {
+        score += 80;
+      }
+    }
+    if (updatedAtMs > 0) {
+      score += 10;
+      if (nowMs - updatedAtMs <= 120_000) {
+        score += 20;
+      }
+    }
+    if (typeof config.token === 'string' && config.token.trim().length > 0) {
+      score += 5;
+    }
+    return { score, updatedAtMs };
+  }
+
+  private selectPreferredElectronAutomationConfig(
+    current: ElectronAutomationConfig,
+    candidates: Array<ElectronAutomationConfig | null | undefined>
+  ): ElectronAutomationConfig | null {
+    const nowMs = Date.now();
+    const unique: ElectronAutomationConfig[] = [];
+    for (const candidate of candidates) {
+      if (!candidate) {
+        continue;
+      }
+      const equivalentExisting = unique.some(existing =>
+        this.areElectronAutomationConfigsEquivalent(existing, candidate)
+      );
+      if (!equivalentExisting) {
+        unique.push(candidate);
+      }
+    }
+    if (unique.length === 0) {
+      return null;
+    }
+
+    unique.sort((left, right) => {
+      const leftScored = this.scoreElectronAutomationConfig(left, nowMs);
+      const rightScored = this.scoreElectronAutomationConfig(right, nowMs);
+      if (rightScored.score !== leftScored.score) {
+        return rightScored.score - leftScored.score;
+      }
+      return rightScored.updatedAtMs - leftScored.updatedAtMs;
+    });
+
+    const best = unique[0];
+    if (!best) {
+      return null;
+    }
+    if (this.areElectronAutomationConfigsEquivalent(best, current)) {
+      return null;
+    }
+    return best;
+  }
+
+  private parseRemoteDebuggingPortFromCommand(command: string): number | undefined {
+    if (typeof command !== 'string' || command.length === 0) {
+      return undefined;
+    }
+
+    const inlineMatch = command.match(/--remote-debugging-port=(\d{2,5})/i);
+    if (inlineMatch?.[1]) {
+      const parsed = Number(inlineMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0 && parsed <= 65535) {
+        return parsed;
+      }
+    }
+
+    const splitMatch = command.match(/--remote-debugging-port\s+(\d{2,5})/i);
+    if (splitMatch?.[1]) {
+      const parsed = Number(splitMatch[1]);
+      if (Number.isFinite(parsed) && parsed > 0 && parsed <= 65535) {
+        return parsed;
+      }
+    }
+
+    return undefined;
+  }
+
+  private extractExecutableFromCommand(command: string): string {
+    if (typeof command !== 'string') {
+      return '';
+    }
+    const trimmed = command.trim();
+    if (!trimmed) {
+      return '';
+    }
+
+    if (trimmed.startsWith('"')) {
+      const closingQuoteIndex = trimmed.indexOf('"', 1);
+      if (closingQuoteIndex > 1) {
+        return trimmed.slice(1, closingQuoteIndex).trim();
+      }
+      return '';
+    }
+
+    const firstSpace = trimmed.indexOf(' ');
+    if (firstSpace <= 0) {
+      return trimmed;
+    }
+    return trimmed.slice(0, firstSpace).trim();
+  }
+
+  private isLikelyElectronAutomationCommand(command: string, appId: string): boolean {
+    const executable = this.extractExecutableFromCommand(command).toLowerCase();
+    if (!executable) {
+      return false;
+    }
+
+    // Require a real Electron app executable path as argv[0], not prompt text
+    // embedded in unrelated process command lines.
+    if (!executable.includes('.app/contents/')) {
+      return false;
+    }
+    if (!executable.includes('/macos/')) {
+      return false;
+    }
+
+    const normalizedAppId = PathManager.normalizeElectronAutomationAppId(appId).toLowerCase();
+    if (normalizedAppId && normalizedAppId !== 'default') {
+      const appMarker = `${normalizedAppId}.app`;
+      if (!executable.includes(normalizedAppId) && !executable.includes(appMarker)) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  private async readProcessCommand(pid: number): Promise<string | null> {
+    if (!Number.isFinite(pid) || pid <= 0) {
+      return null;
+    }
+    try {
+      const { stdout } = await execFileAsync('ps', ['-p', String(pid), '-o', 'command=']);
+      const command = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .find(Boolean);
+      return command || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async isConfigPidValidForElectronAutomation(
+    config: ElectronAutomationConfig
+  ): Promise<boolean> {
+    if (typeof config.pid !== 'number' || !Number.isFinite(config.pid) || config.pid <= 0) {
+      return false;
+    }
+    const command = await this.readProcessCommand(config.pid);
+    if (!command) {
+      return false;
+    }
+    return this.isLikelyElectronAutomationCommand(command, config.appId ?? 'default');
+  }
+
+  private readRemoteDebuggingHostFromCommand(command: string): string | undefined {
+    if (typeof command !== 'string' || command.length === 0) {
+      return undefined;
+    }
+    const inlineMatch = command.match(/--remote-debugging-address=([^\s]+)/i);
+    if (inlineMatch?.[1]) {
+      return inlineMatch[1].trim();
+    }
+    const splitMatch = command.match(/--remote-debugging-address\s+([^\s]+)/i);
+    if (splitMatch?.[1]) {
+      return splitMatch[1].trim();
+    }
+    return undefined;
+  }
+
+  private persistElectronAutomationConfig(config: ElectronAutomationConfig): void {
+    try {
+      const appId = PathManager.normalizeElectronAutomationAppId(config.appId);
+      const configPath = PathManager.getElectronAutomationConfigPath(appId);
+      const payload = {
+        port: config.port,
+        host: config.host,
+        updatedAt: new Date().toISOString(),
+        ...(typeof config.pid === 'number' && config.pid > 0 ? { pid: config.pid } : {}),
+        ...(typeof config.token === 'string' && config.token.trim().length > 0
+          ? { token: config.token.trim() }
+          : {}),
+        appId,
+      };
+      fs.writeFileSync(configPath, JSON.stringify(payload, null, 2), 'utf-8');
+    } catch (error) {
+      console.warn(
+        '⚠️ [BrowserService] Failed to persist recovered electron-automation config:',
+        error
+      );
+    }
+  }
+
+  private async discoverElectronAutomationConfig(
+    appId: string
+  ): Promise<ElectronAutomationConfig | null> {
+    const normalizedAppId = PathManager.normalizeElectronAutomationAppId(appId);
+    const targetHint = normalizedAppId.toLowerCase();
+    try {
+      const { stdout } = await execFileAsync('ps', ['-ax', '-o', 'pid=,command=']);
+      const lines = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      const candidates: Array<{
+        pid: number;
+        port: number;
+        host: string;
+        command: string;
+        score: number;
+      }> = [];
+      for (const line of lines) {
+        const firstSpace = line.indexOf(' ');
+        if (firstSpace <= 0) {
+          continue;
+        }
+        const pidRaw = line.slice(0, firstSpace).trim();
+        const command = line.slice(firstSpace + 1).trim();
+        const pid = Number(pidRaw);
+        if (!Number.isFinite(pid) || pid <= 0) {
+          continue;
+        }
+        if (!this.isLikelyElectronAutomationCommand(command, normalizedAppId)) {
+          continue;
+        }
+        const port = this.parseRemoteDebuggingPortFromCommand(command);
+        if (!port) {
+          continue;
+        }
+
+        const host = this.readRemoteDebuggingHostFromCommand(command) || '127.0.0.1';
+        const normalizedCommand = command.toLowerCase();
+        let score = 0;
+        if (normalizedCommand.includes(targetHint)) {
+          score += 100;
+        }
+        if (normalizedCommand.includes('/applications/') && normalizedCommand.includes('.app/')) {
+          score += 10;
+        }
+        if (normalizedCommand.includes('meridian')) {
+          score += 25;
+        }
+
+        candidates.push({ pid, port, host, command, score });
+      }
+
+      if (candidates.length === 0) {
+        return null;
+      }
+
+      candidates.sort((a, b) => b.score - a.score || b.pid - a.pid);
+      const best = candidates[0];
+      if (!best) {
+        return null;
+      }
+
+      const discovered: ElectronAutomationConfig = {
+        port: best.port,
+        host: best.host,
+        pid: best.pid,
+        appId: normalizedAppId,
+      };
+      this.persistElectronAutomationConfig(discovered);
+      console.log(
+        `🔄 [BrowserService] Recovered electron-automation config for "${normalizedAppId}" from running process (pid=${best.pid}, port=${best.port})`
+      );
+      return discovered;
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to discover electron-automation process:', error);
+      return null;
+    }
+  }
+
   private async attachToElectronAutomationRuntime(params: {
     agentId: string;
     sessionId: string;
@@ -2728,7 +3059,28 @@ export class PlaywrightBrowserProvider {
     sessionPath: string;
     appId: string;
   }): Promise<BrowserSession> {
-    const config = this.readElectronAutomationConfig(params.appId);
+    let config = this.readElectronAutomationConfig(params.appId);
+    const configPidAlive = this.isProcessAlive(config?.pid);
+    let configPidValid = false;
+    if (config && config.pid && configPidAlive) {
+      configPidValid = await this.isConfigPidValidForElectronAutomation(config);
+      if (!configPidValid) {
+        console.warn(
+          `⚠️ [BrowserService] Ignoring stale electron-automation config for "${params.appId}" because PID ${config.pid} does not match a valid Electron app process.`
+        );
+      }
+    }
+    if (!config || (config.pid && (!configPidAlive || !configPidValid))) {
+      const discovered = await this.discoverElectronAutomationConfig(params.appId);
+      if (discovered) {
+        config = discovered;
+      } else if (!config) {
+        const refreshed = this.readElectronAutomationConfig(params.appId);
+        if (refreshed) {
+          config = refreshed;
+        }
+      }
+    }
     if (!config) {
       throw new Error(
         `Electron automation runtime is not configured for app "${params.appId}". Launch the desktop app with automation enabled to attach.`
@@ -2738,21 +3090,83 @@ export class PlaywrightBrowserProvider {
     const playwrightModule = await this.getPlaywrightModuleSafe();
     const chromiumLauncher = playwrightModule.chromium;
 
-    const waitTimeout = Math.max(params.timeoutMs, 45000);
-    const wsEndpoint = await this.waitForChromeReady(
-      config.port,
-      waitTimeout,
-      config.host,
-      config.token
-    );
+    const attachDeadlineMs = Date.now() + Math.max(params.timeoutMs, 45000);
+    let wsEndpoint: string | null = null;
+    let lastAttachError: unknown = null;
+    while (Date.now() < attachDeadlineMs) {
+      const remainingMs = Math.max(1, attachDeadlineMs - Date.now());
+      const attemptTimeoutMs = Math.max(3000, Math.min(12000, remainingMs));
+      try {
+        wsEndpoint = await this.waitForChromeReady(
+          config.port,
+          attemptTimeoutMs,
+          config.host,
+          config.token
+        );
+        break;
+      } catch (error) {
+        lastAttachError = error;
+        if (typeof config.token === 'string' && config.token.trim().length > 0) {
+          const tokenFallbackTimeoutMs = Math.max(1500, Math.min(4000, remainingMs));
+          try {
+            wsEndpoint = await this.waitForChromeReady(
+              config.port,
+              tokenFallbackTimeoutMs,
+              config.host,
+              undefined
+            );
+            config = { ...config, token: undefined };
+            console.log(
+              `🔓 [BrowserService] Electron automation attach succeeded without token for "${params.appId}" (${config.host}:${config.port})`
+            );
+            break;
+          } catch (tokenFallbackError) {
+            lastAttachError = tokenFallbackError;
+          }
+        }
+        const refreshed = this.readElectronAutomationConfig(params.appId);
+        const discovered = await this.discoverElectronAutomationConfig(params.appId);
+        const nextConfig = this.selectPreferredElectronAutomationConfig(config, [
+          refreshed,
+          discovered,
+        ]);
+        if (nextConfig) {
+          config = nextConfig;
+          console.log(
+            `🔁 [BrowserService] Retrying electron automation attach with refreshed config for "${params.appId}" (${config.host}:${config.port})`
+          );
+          continue;
+        }
+        if (Date.now() < attachDeadlineMs) {
+          await this.delay(400);
+        }
+      }
+    }
+    if (!wsEndpoint) {
+      throw (
+        lastAttachError ??
+        new Error(
+          `Timed out attaching to electron automation runtime for "${params.appId}" before endpoint became ready.`
+        )
+      );
+    }
     const browser = await chromiumLauncher.connectOverCDP(wsEndpoint);
 
-    let context = browser.contexts()[0];
+    const existingContexts = browser.contexts();
+    let context = existingContexts[0];
     if (!context) {
       context = await browser.newContext();
     }
 
-    let page = context.pages()[0];
+    const preferred = this.selectPreferredElectronAutomationPage(
+      existingContexts.length > 0 ? existingContexts : [context],
+      params.appId
+    );
+    if (preferred) {
+      context = preferred.context;
+    }
+
+    let page = preferred?.page ?? context.pages()[0];
     if (!page) {
       page = await context.newPage();
     }
@@ -7879,6 +8293,63 @@ Remember: This data persists until the browser session is closed. Use it to unde
     return lines.join('\n');
   }
 
+  private scoreElectronAutomationPage(page: Page, appIdHint?: string): number {
+    const url = (safePageUrl(page) || '').trim().toLowerCase();
+    if (!url) {
+      return -60;
+    }
+    if (isDevtoolsLikeUrl(url)) {
+      return -200;
+    }
+    if (url.startsWith('chrome-error://')) {
+      return -180;
+    }
+    if (url === 'about:blank') {
+      return -80;
+    }
+
+    let score = 0;
+    if (url.startsWith('file://')) {
+      score += 40;
+    } else if (url.startsWith('https://')) {
+      score += 25;
+    } else if (url.startsWith('http://')) {
+      score += 20;
+      if (url.includes('localhost') || url.includes('127.0.0.1')) {
+        score += 5;
+      }
+    }
+
+    const normalizedHint = typeof appIdHint === 'string' ? appIdHint.trim().toLowerCase() : '';
+    if (normalizedHint) {
+      if (url.includes(normalizedHint)) {
+        score += 70;
+      }
+      if (url.includes(`${normalizedHint}.app`)) {
+        score += 50;
+      }
+    }
+
+    return score;
+  }
+
+  private selectPreferredElectronAutomationPage(
+    contexts: BrowserContext[],
+    appIdHint?: string
+  ): { context: BrowserContext; page: Page } | null {
+    let best: { context: BrowserContext; page: Page; score: number } | null = null;
+    for (const context of contexts) {
+      const pages = context.pages();
+      for (const page of pages) {
+        const score = this.scoreElectronAutomationPage(page, appIdHint);
+        if (!best || score > best.score) {
+          best = { context, page, score };
+        }
+      }
+    }
+    return best ? { context: best.context, page: best.page } : null;
+  }
+
   /**
    * Get all pages/tabs in a browser session
    */
@@ -7888,6 +8359,19 @@ Remember: This data persists until the browser session is closed. Use it to unde
   private async syncToTrulyActivePage(session: BrowserSession): Promise<void> {
     try {
       const allPages = session.context.pages();
+
+      if (this.isElectronAutomationRuntime(session.runtime)) {
+        const preferred = this.selectPreferredElectronAutomationPage(
+          [session.context],
+          session.electronAutomationAppId
+        );
+        if (preferred && preferred.page !== session.page) {
+          const targetUrl = safePageUrl(preferred.page) ?? 'unknown';
+          console.log(`🔄 [BrowserService] Syncing electron-automation page to: ${targetUrl}`);
+          session.page = preferred.page;
+        }
+        return;
+      }
 
       for (const page of allPages) {
         const pageUrl = safePageUrl(page);

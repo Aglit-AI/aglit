@@ -38,6 +38,13 @@ export interface AglitRepoResources {
 export interface AglitRepoPackageManifest {
   slug: string;
   displayName: string;
+  companyId: string;
+  companyName: string;
+  organizationId?: string;
+  organizationName?: string;
+  teamId?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
   conventions: AglitRepoConventions;
   resources: AglitRepoResources;
 }

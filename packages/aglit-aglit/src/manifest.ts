@@ -13,6 +13,8 @@ import { AGLIT_WIDGETS } from './widgets/index.js';
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-aglit',
   displayName: 'Aglit',
+  companyId: 'aglit.ai',
+  companyName: 'Aglit AI',
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
     agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT],

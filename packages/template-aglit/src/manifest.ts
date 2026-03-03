@@ -8,6 +8,8 @@ import type { AglitRepoPackageManifest } from './types.js';
 export const PACKAGE_MANIFEST: AglitRepoPackageManifest = {
   slug: 'template-aglit',
   displayName: 'Template Aglit Package',
+  companyId: 'example.com',
+  companyName: 'Example Company',
   conventions: CONVENTIONS,
   resources: {
     agents: SPECIAL_RISK_AGENTS,

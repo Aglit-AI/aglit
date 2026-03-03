@@ -166,6 +166,29 @@ async function run(): Promise<void> {
   }
 
   const importedTasks: string[] = [];
+  const importedTaskTemplateIds = new Set(resources.tasks.map(taskTemplate => taskTemplate.id));
+
+  for (const [taskKey, taskValue] of Object.entries(tasksJson)) {
+    if (!taskKey.startsWith('task:')) continue;
+    const existingTask = taskValue as JsonRecord;
+    const existingId =
+      typeof existingTask.id === 'string' ? existingTask.id : taskKey.slice('task:'.length);
+    if (!/^import[0-9a-f]+_/.test(existingId)) continue;
+
+    const matchedTemplateId = [...importedTaskTemplateIds].find(templateId =>
+      existingId.endsWith(`_${templateId}`)
+    );
+    if (!matchedTemplateId) continue;
+
+    if (existingTask.status === 'active') {
+      tasksJson[taskKey] = {
+        ...existingTask,
+        status: 'inactive',
+        updatedAt: now,
+      };
+    }
+  }
+
   for (const taskTemplate of resources.tasks) {
     const taskId = `${importPrefix}${taskTemplate.id}`;
     const taskRecord = deepClone(taskTemplate.task) as JsonRecord;
@@ -186,6 +209,11 @@ async function run(): Promise<void> {
     const task = {
       ...taskRecord,
       id: taskId,
+      importSource: {
+        taskId: taskTemplate.id,
+        importedAt: now,
+        sourceUrl,
+      },
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,

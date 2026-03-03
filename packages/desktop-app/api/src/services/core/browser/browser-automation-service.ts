@@ -23,6 +23,7 @@ import {
   BrowserConsoleLogSnapshot,
   BrowserNavigationResult,
   BrowserSecurityOptions,
+  BrowserSession,
   BrowserSessionPathDetails,
   BrowserToolMetadata,
   ConsoleLogEntry,
@@ -378,6 +379,14 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     return this.findDesktopSession(sessionId, agentId, windowId) !== null;
   }
 
+  private isElectronAutomationWindowTarget(windowId?: string): boolean {
+    if (typeof windowId !== 'string') {
+      return false;
+    }
+    const normalized = windowId.trim().toLowerCase();
+    return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
+  }
+
   private isExtensionAutomationSession(
     sessionId: string,
     agentId?: string,
@@ -406,6 +415,10 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private async shouldUseChromeExtension(windowId: string): Promise<boolean> {
     if (!this.chromeExtensionService) {
+      return false;
+    }
+
+    if (this.isElectronAutomationWindowTarget(windowId)) {
       return false;
     }
 
@@ -1140,8 +1153,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
     const openInBackground = options.openInBackground === true;
+    const trackedSessionTabId = this.getExtensionSession(sessionId)?.tabId;
+    const targetTabId =
+      typeof options.tabId === 'number'
+        ? options.tabId
+        : typeof trackedSessionTabId === 'number'
+          ? trackedSessionTabId
+          : undefined;
     const shouldOpenInNewTab =
-      options.openInNewTab === true && (options.tabId === undefined || options.tabId === null);
+      (options.openInNewTab === true || (openInBackground && targetTabId === undefined)) &&
+      targetTabId === undefined;
 
     if (shouldOpenInNewTab) {
       let previouslyActiveTabId: number | undefined;
@@ -1229,7 +1250,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       const navigation = await this.chromeExtensionService.navigateTab(
         url,
         this.withExtensionAvailability({
-          tabId: options.tabId,
+          tabId: targetTabId,
           timeoutMs,
         })
       );
@@ -1247,7 +1268,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       }
       payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
-      tabId = navigation.tabId ?? options.tabId;
+      tabId = navigation.tabId ?? targetTabId;
     }
 
     if (isFileUrl && typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
@@ -1700,6 +1721,29 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     );
   }
 
+  async getOrCreateSession(
+    sessionId: string,
+    options: BrowserSecurityOptions = {},
+    agentId: string,
+    windowId?: string
+  ): Promise<BrowserSession> {
+    const normalizedWindowId =
+      typeof windowId === 'string' && windowId.trim().length > 0 ? windowId.trim() : undefined;
+    const requestedRuntime = options.runtime;
+    const prefersElectronAutomation =
+      requestedRuntime === 'electron-automation' ||
+      requestedRuntime === 'aglit-self' ||
+      this.isElectronAutomationWindowTarget(normalizedWindowId);
+
+    if (prefersElectronAutomation) {
+      // Ensure stale desktop/extension aliases never hijack an electron-automation attach session.
+      this.untrackDesktopSession(sessionId);
+      this.untrackExtensionSession(sessionId);
+    }
+
+    return super.getOrCreateSession(sessionId, options, agentId, windowId);
+  }
+
   async ensureSessionForAgent(options: {
     sessionId?: string;
     agentId: string;
@@ -1715,6 +1759,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const windowId = typeof options.windowId === 'string' ? options.windowId.trim() : '';
+    if (this.isElectronAutomationWindowTarget(windowId)) {
+      this.untrackExtensionSession(sessionId);
+      return { sessionId, windowId, runtime: 'playwright' };
+    }
+
     const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
     try {
       const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
@@ -1752,6 +1801,9 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     windowId?: string
   ): string | undefined {
     const sessionId = super.resolveSessionIdForAgent(agentId, requestedSessionId, windowId);
+    if (this.isElectronAutomationWindowTarget(windowId)) {
+      return sessionId;
+    }
     if (sessionId || !windowId) {
       return sessionId;
     }
@@ -2058,6 +2110,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     options?: { tabId?: number }
   ): Promise<BrowserProviderJavaScriptResult> {
     const trimmedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
+    const electronAutomationTarget = this.isElectronAutomationWindowTarget(trimmedWindowId);
     const extensionResult = await this.tryExecuteViaChromeExtension(
       trimmedWindowId,
       code,
@@ -2066,18 +2119,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (extensionResult) {
       console.log('✅ [BrowserAutomationService] JavaScript executed via Chrome extension');
       return extensionResult;
-    }
-
-    if (process.platform === 'darwin') {
-      try {
-        console.log('🍎 [BrowserAutomationService] Falling back to AppleScript');
-        return await this.desktopProvider.executeJavaScript(windowId, code);
-      } catch {
-        // Fall through to Playwright if AppleScript fails.
-        console.warn(
-          '⚠️ [BrowserAutomationService] AppleScript failed; falling back to Playwright'
-        );
-      }
     }
 
     if (trimmedWindowId) {
@@ -2132,6 +2173,25 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             error: message,
           };
         }
+      }
+
+      if (electronAutomationTarget) {
+        return {
+          success: false,
+          error:
+            `No active electron-automation browser session found for windowId "${trimmedWindowId}". ` +
+            'Attach first with p1_browser navigate runtime="electron-automation".',
+        };
+      }
+    }
+
+    if (process.platform === 'darwin') {
+      try {
+        console.log('🍎 [BrowserAutomationService] Falling back to AppleScript');
+        return await this.desktopProvider.executeJavaScript(windowId, code);
+      } catch {
+        // Fall through to generic fallback below.
+        console.warn('⚠️ [BrowserAutomationService] AppleScript fallback failed');
       }
     }
 

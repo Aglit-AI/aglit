@@ -176,8 +176,15 @@ const isRemoteChatEnv = (): boolean => {
     return false;
   }
   const search = window.location?.search ?? '';
-  const surfaceParam = new URLSearchParams(search).get('surface');
+  const params = new URLSearchParams(search);
+  const surfaceParam = params.get('surface');
+  const aglitReferenceIdParam = params.get('aglitReferenceId');
+  const hasAglitReferenceId =
+    typeof aglitReferenceIdParam === 'string' && aglitReferenceIdParam.trim().length > 0;
   if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
+    return false;
+  }
+  if (hasAglitReferenceId) {
     return false;
   }
   const chatMode = (window as any).__CHAT_MODE__;

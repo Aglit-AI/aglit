@@ -1,7 +1,7 @@
 import type { AglitRepoConventions } from '@aglit-ai/template-aglit';
 
 export const MERIDIAN_AGLIT_CONVENTIONS: AglitRepoConventions = {
-  packageSlug: 'meridian-aglit',
+  packageSlug: 'meridian-ai-aglit',
   packageDisplayName: 'Meridian Internal Package',
   requiredFolders: ['tasks', 'widgets', 'tools', 'conventions'],
   namingRules: [

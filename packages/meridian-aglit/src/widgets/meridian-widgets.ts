@@ -3,8 +3,8 @@ import type { AglitWidgetDefinition } from '@aglit-ai/types';
 export const MERIDIAN_WIDGETS: AglitWidgetDefinition[] = [
   {
     id: 'meridian-feature-tests-widget',
-    name: 'Meridian Feature Tests',
-    description: 'Latest Meridian smoke-test results in table form.',
+    name: 'Latest QA Report',
+    description: 'Most recent Meridian QA smoke-test report with deep links and screenshots.',
     primitive: 'csv_preview',
     dataFilePath: 'runtime://widgets/meridian-feature-tests.json',
     updateTaskId: 'meridian-smoke-test-on-demand',

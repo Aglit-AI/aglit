@@ -28,6 +28,7 @@ import { useTypedTranslation } from '../../i18n';
 import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
 
 type UpdatePreference = 'manual' | 'latest';
 
@@ -163,6 +164,18 @@ type DetailsTabProps = {
   refreshMessage: string | null;
   copySourcePointer: (pointer: string) => Promise<void>;
   downloadZipSource: (referenceId: string) => void;
+  onCreateDemo: (referenceId: string) => Promise<void>;
+  onGenerateApiKey: (
+    referenceId: string,
+    apiKeyName: string
+  ) => Promise<{
+    id: string;
+    name: string;
+    key: string;
+    createdAt: string;
+    lastUsed?: string;
+  }>;
+  apiKeysBusyReferenceId: string | null;
 };
 
 type ResourcesTabProps = {
@@ -442,6 +455,9 @@ function DetailsTab({
   refreshMessage,
   copySourcePointer,
   downloadZipSource,
+  onCreateDemo,
+  onGenerateApiKey,
+  apiKeysBusyReferenceId,
 }: DetailsTabProps) {
   const { t } = useTypedTranslation();
   const reference = item.reference;
@@ -465,6 +481,7 @@ function DetailsTab({
     : reference.sourceType === 'package'
       ? 'Copy Package ID'
       : 'Copy Code Path';
+  const creatingDemo = apiKeysBusyReferenceId === reference.id;
 
   return (
     <div className="py-4">
@@ -525,6 +542,35 @@ function DetailsTab({
             {refreshMessage}
           </div>
         ) : null}
+      </div>
+
+      <div className="mt-4 rounded-xl border border-slate-700/70 bg-slate-900/60 p-4">
+        <div className="text-xs font-semibold uppercase tracking-wide text-slate-300">Security</div>
+        <p className="mt-1 text-xs text-slate-400">
+          Generate scoped API keys for this aglit and create a shareable demo link.
+        </p>
+
+        <div className="mt-3">
+          <button
+            type="button"
+            onClick={() => {
+              void onCreateDemo(reference.id);
+            }}
+            disabled={creatingDemo}
+            className="inline-flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-70"
+          >
+            {creatingDemo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe size={12} />}
+            Create Demo Link
+          </button>
+        </div>
+
+        <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
+          <ApiKeyGenerator
+            variant="inline"
+            onGenerateApiKey={apiKeyName => onGenerateApiKey(reference.id, apiKeyName)}
+            className="w-full"
+          />
+        </div>
       </div>
     </div>
   );
@@ -805,7 +851,7 @@ export function AglitsPage() {
         const configuredRemoteAccessRuntimeOrigin =
           (import.meta as any).env?.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN || '';
         const configuredRemoteAccessPort = String(
-          (import.meta as any).env?.VITE_REMOTE_ACCESS_SERVER_PORT || '49118'
+          (import.meta as any).env?.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'
         );
         const isLocalhostOrigin =
           runtimeUrl?.hostname === 'localhost' ||
@@ -821,8 +867,8 @@ export function AglitsPage() {
               : runtimeOrigin && !runtimeOrigin.startsWith('file://')
                 ? runtimeOrigin
                 : 'https://app.aglit.ai';
-        const demoUrl = `${demoOrigin.replace(/\/$/, '')}/chats?surface=home&agentId=${encodeURIComponent('root-agent')}&aglitReferenceId=${encodeURIComponent(referenceId)}`;
-        const clipboardPayload = `${demoUrl}\nAPI Key: ${response.apiKey.key}`;
+        const demoUrl = `${demoOrigin.replace(/\/$/, '')}/?aglitReferenceId=${encodeURIComponent(referenceId)}`;
+        const clipboardPayload = demoUrl;
         if (navigator?.clipboard?.writeText) {
           await navigator.clipboard.writeText(clipboardPayload);
         }
@@ -837,6 +883,50 @@ export function AglitsPage() {
       }
     },
     [t, toast]
+  );
+
+  const generateReferenceApiKey = useCallback(
+    async (
+      referenceId: string,
+      apiKeyName: string
+    ): Promise<{
+      id: string;
+      name: string;
+      key: string;
+      createdAt: string;
+      lastUsed?: string;
+    }> => {
+      const response = await typedApi.call<{
+        success: boolean;
+        error?: string;
+        apiKey?: {
+          id: string;
+          name: string;
+          key: string;
+          createdAt: string;
+          lastUsed?: string;
+        };
+      }>({
+        method: 'POST',
+        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
+        body: {
+          name: apiKeyName,
+        },
+      });
+
+      if (!response?.success || !response.apiKey?.key) {
+        throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
+      }
+
+      return {
+        id: response.apiKey.id,
+        name: response.apiKey.name,
+        key: response.apiKey.key,
+        createdAt: response.apiKey.createdAt,
+        lastUsed: response.apiKey.lastUsed,
+      };
+    },
+    [t]
   );
 
   const importPackage = useCallback(
@@ -1084,6 +1174,9 @@ export function AglitsPage() {
           refreshMessage,
           copySourcePointer,
           downloadZipSource,
+          onCreateDemo: createDemo,
+          onGenerateApiKey: generateReferenceApiKey,
+          apiKeysBusyReferenceId,
         },
       },
       {
@@ -1117,9 +1210,12 @@ export function AglitsPage() {
     ];
   }, [
     copySourcePointer,
+    createDemo,
     downloadZipSource,
+    generateReferenceApiKey,
     historyLoadingReferenceId,
     highlightedResourceId,
+    apiKeysBusyReferenceId,
     openResource,
     refreshMessage,
     resourceLoadingReferenceId,

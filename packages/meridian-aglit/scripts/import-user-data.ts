@@ -73,7 +73,7 @@ async function run(): Promise<void> {
   const desktopProfilesJson = await readJson<Record<string, JsonRecord>>(desktopProfilesPath, {});
 
   const resources = MERIDIAN_AGLIT_PACKAGE.resources;
-  const sourceUrl = 'package:@aglit-ai/meridian-aglit';
+  const sourceUrl = 'package:@aglit-ai/meridian-ai-aglit';
   const originalAgentIds = new Set(resources.agents.map(agent => agent.id));
 
   const prefixedProfileId = (id: string | undefined): string | undefined =>

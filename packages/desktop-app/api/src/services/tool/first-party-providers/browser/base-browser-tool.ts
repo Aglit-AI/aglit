@@ -65,6 +65,14 @@ export interface BrowserToolRunResult {
   afterCapture?: () => Promise<void> | void;
 }
 
+const isElectronAutomationWindowId = (windowId?: string): boolean => {
+  if (typeof windowId !== 'string') {
+    return false;
+  }
+  const normalized = windowId.trim().toLowerCase();
+  return normalized.startsWith('electron-automation:') || normalized.startsWith('aglit-self:');
+};
+
 /**
  * Base tool for browser operations. Ensures consistent capture/trace behavior
  * and augments tool results with capture metadata.
@@ -156,8 +164,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         return sessionWithoutWindowConstraint;
       }
       console.warn(
-        `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${windowId}); falling back to latest active session.`
+        `⚠️ [BaseBrowserTool] Preferred session "${preferredSessionId}" not found for agent ${agentId} (${windowId}); refusing cross-session fallback.`
       );
+      return undefined;
     }
 
     return this.browserService.getSessionForAgent(agentId, undefined, windowId);
@@ -229,9 +238,18 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
     }
 
-    // Fallback: try any active session for the agent (windowId-agnostic) if preferred not found
+    // Fallback: only try any active session for truly untargeted calls.
+    // If the caller provided a session/window/tab context, avoid cross-session drift.
     if (!session) {
-      session = this.browserService.getSessionForAgent(agentId);
+      const hasExplicitSessionContext = Boolean(context?.sessionId);
+      const hasExplicitWindowArg =
+        typeof args?.windowId === 'string' || typeof args?.windowId === 'number';
+      const hasExplicitTabArg = this.getTabId(args) !== undefined;
+      const allowUntargetedFallback =
+        !hasExplicitSessionContext && !hasExplicitWindowArg && !hasExplicitTabArg;
+      if (allowUntargetedFallback) {
+        session = this.browserService.getSessionForAgent(agentId);
+      }
     }
 
     if (required && !session) {
@@ -716,6 +734,11 @@ export abstract class BaseBrowserTool extends BaseTool {
         console.log(`[BaseBrowserTool] Cannot start stream - missing windowId`);
         return;
       }
+      if (isElectronAutomationWindowId(windowId)) {
+        // Logical CDP targets (electron-automation:*) are not OS window IDs and cannot
+        // produce desktop app streams directly.
+        return;
+      }
 
       if (this.browserService.isExtensionSession(sessionId, agentId)) {
         return;
@@ -834,6 +857,9 @@ export abstract class BaseBrowserTool extends BaseTool {
         console.warn(
           '[BaseBrowserTool] Skipping stream annotation due to missing windowId in result._meta'
         );
+        return result;
+      }
+      if (isElectronAutomationWindowId(windowId)) {
         return result;
       }
 
