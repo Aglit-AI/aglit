@@ -8,8 +8,6 @@ account_id = "8ccd8a0c0c37fbe50594937c55680004"
 routes = [
   # User management routes
   { pattern = "app.aglit.ai/api/users/*", zone_name = "aglit.ai" },
-  # User remote-access management (KV registration)
-  { pattern = "app.aglit.ai/api/me/*", zone_name = "aglit.ai" },
   # Subdomain management routes
   { pattern = "app.aglit.ai/api/subdomains*", zone_name = "aglit.ai" },
   # Subscription management routes

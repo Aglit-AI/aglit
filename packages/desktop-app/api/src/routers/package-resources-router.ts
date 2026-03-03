@@ -1263,33 +1263,20 @@ async function readWidgetDataDocument(
 
 function resolvePublicApiBaseUrl(): string {
   const configured = toOptionalTrimmedString(process.env.AGLIT_PUBLIC_API_BASE_URL);
-  const baseUrl = configured || DEFAULT_PUBLIC_API_BASE_URL;
+  const remoteManagementUrl = toOptionalTrimmedString(process.env.AGLIT_REMOTE_MANAGEMENT_URL);
+  const baseUrl = configured || remoteManagementUrl || DEFAULT_PUBLIC_API_BASE_URL;
   return baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
 }
 
 function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
   const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  const candidates = [`${normalizedBase}/me/aglits`];
-  try {
-    const parsed = new URL(normalizedBase);
-    const trimmedPath = parsed.pathname.replace(/\/+$/g, '');
-    const endsWithUsers = trimmedPath === '/users' || trimmedPath.endsWith('/users');
-    const hasApiSuffix = trimmedPath === '/api' || trimmedPath.endsWith('/api');
-    if (hasApiSuffix && !endsWithUsers) {
-      candidates.push(`${normalizedBase}/users/me/aglits`);
-    }
-    if (!hasApiSuffix) {
-      parsed.pathname = `${trimmedPath || ''}/api`;
-      const withApiBase = parsed.toString().replace(/\/$/, '');
-      if (!(withApiBase.endsWith('/users') || withApiBase.endsWith('/users/'))) {
-        candidates.push(`${withApiBase}/users/me/aglits`);
-      }
-      candidates.push(`${withApiBase}/me/aglits`);
-    }
-  } catch {
-    // Ignore invalid configured base URL; let the request fail on the primary candidate.
+  if (normalizedBase.endsWith('/users')) {
+    return [`${normalizedBase}/me/aglits`];
   }
-  return Array.from(new Set(candidates));
+  if (normalizedBase.endsWith('/api')) {
+    return [`${normalizedBase}/users/me/aglits`];
+  }
+  return [`${normalizedBase}/api/users/me/aglits`];
 }
 
 function normalizeSourceReferenceForComparison(value: string): string {
@@ -1388,10 +1375,42 @@ function requiresEffectiveReferenceAuthorization(reference: PackageReferenceReco
   if (reference.scopeType || reference.scopeId) {
     return true;
   }
-  if (reference.companyId || reference.organizationId || reference.teamId) {
-    return true;
-  }
   return false;
+}
+
+function deriveReferenceScopeFilters(reference: PackageReferenceRecord): {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+} {
+  const explicitCompanyId = toOptionalTrimmedString(reference.companyId);
+  const explicitOrganizationId = toOptionalTrimmedString(reference.organizationId);
+  const explicitTeamId = toOptionalTrimmedString(reference.teamId);
+
+  if (explicitCompanyId || explicitOrganizationId || explicitTeamId) {
+    return {
+      companyId: explicitCompanyId || undefined,
+      organizationId: explicitOrganizationId || undefined,
+      teamId: explicitTeamId || undefined,
+    };
+  }
+
+  const scopeId = toOptionalTrimmedString(reference.scopeId);
+  if (!scopeId) {
+    return {};
+  }
+
+  if (reference.scopeType === 'company') {
+    return { companyId: scopeId };
+  }
+  if (reference.scopeType === 'organization') {
+    return { organizationId: scopeId };
+  }
+  if (reference.scopeType === 'team') {
+    return { teamId: scopeId };
+  }
+
+  return {};
 }
 
 async function fetchEffectiveReferencesForReferenceAuthorization(
@@ -1406,17 +1425,18 @@ async function fetchEffectiveReferencesForReferenceAuthorization(
   const endpointCandidates = buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl());
   let effectiveReferences: ScopedReferencePayload[] | null = null;
   let lastFailureMessage: string | null = null;
+  const { companyId, organizationId, teamId } = deriveReferenceScopeFilters(reference);
 
   for (const endpointCandidate of endpointCandidates) {
     const endpoint = new URL(endpointCandidate);
-    if (reference.companyId) {
-      endpoint.searchParams.set('companyId', reference.companyId);
+    if (companyId) {
+      endpoint.searchParams.set('companyId', companyId);
     }
-    if (reference.organizationId) {
-      endpoint.searchParams.set('organizationId', reference.organizationId);
+    if (organizationId) {
+      endpoint.searchParams.set('organizationId', organizationId);
     }
-    if (reference.teamId) {
-      endpoint.searchParams.set('teamId', reference.teamId);
+    if (teamId) {
+      endpoint.searchParams.set('teamId', teamId);
     }
 
     const response = await fetch(endpoint.toString(), {
@@ -1605,18 +1625,19 @@ async function fetchServerReferenceAuditHistory(
   }
 
   const endpointCandidates = buildReferenceHistoryEndpointCandidates(reference.id);
+  const { companyId, organizationId, teamId } = deriveReferenceScopeFilters(reference);
   for (let index = 0; index < endpointCandidates.length; index += 1) {
     const endpoint = new URL(endpointCandidates[index]);
     endpoint.searchParams.set('scopeType', reference.scopeType);
     endpoint.searchParams.set('scopeId', reference.scopeId);
-    if (reference.companyId) {
-      endpoint.searchParams.set('companyId', reference.companyId);
+    if (companyId) {
+      endpoint.searchParams.set('companyId', companyId);
     }
-    if (reference.organizationId) {
-      endpoint.searchParams.set('organizationId', reference.organizationId);
+    if (organizationId) {
+      endpoint.searchParams.set('organizationId', organizationId);
     }
-    if (reference.teamId) {
-      endpoint.searchParams.set('teamId', reference.teamId);
+    if (teamId) {
+      endpoint.searchParams.set('teamId', teamId);
     }
 
     const response = await fetch(endpoint.toString(), {
