@@ -3092,6 +3092,38 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               resolvedAgent?.shortDescription?.trim() ||
               resolvedAgent?.description?.split('\n')[0]?.trim() ||
               '';
+            const resolvedRecord = asRecord(resolvedAgent as unknown);
+            const managedSourceRaw = asRecord(resolvedRecord?.managedSource);
+            const importSource = asRecord(resolvedRecord?.importSource);
+            const managedSource = managedSourceRaw
+              ? {
+                  ...(pickNonEmptyString(managedSourceRaw.referenceId)
+                    ? { referenceId: pickNonEmptyString(managedSourceRaw.referenceId) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.companyId)
+                    ? { companyId: pickNonEmptyString(managedSourceRaw.companyId) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.organizationId)
+                    ? { organizationId: pickNonEmptyString(managedSourceRaw.organizationId) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.teamId)
+                    ? { teamId: pickNonEmptyString(managedSourceRaw.teamId) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.companyName)
+                    ? { companyName: pickNonEmptyString(managedSourceRaw.companyName) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.organizationName)
+                    ? { organizationName: pickNonEmptyString(managedSourceRaw.organizationName) }
+                    : {}),
+                  ...(pickNonEmptyString(managedSourceRaw.teamName)
+                    ? { teamName: pickNonEmptyString(managedSourceRaw.teamName) }
+                    : {}),
+                }
+              : null;
+            const managedSourceUrl = pickNonEmptyString(
+              resolvedRecord?.managedSourceUrl,
+              importSource?.sourceUrl
+            );
 
             const scenarios = (resolvedAgent as { scenarios?: unknown } | null)?.scenarios;
 
@@ -3105,6 +3137,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
               remotePublicChatUrl: mapping?.publicChatUrl ?? null,
               remotePublicChatDomain: mapping?.domain ?? null,
+              ...(managedSource ? { managedSource } : {}),
+              ...(managedSourceUrl ? { managedSourceUrl } : {}),
               scenarios: Array.isArray(scenarios) ? scenarios : [],
             };
           })
@@ -3240,6 +3274,60 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           res.status(500).json({
             success: false,
             error: 'Failed to load computer metrics',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.get(
+    '/system/package-resources/references',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'GET /system/package-resources/references',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const searchParams = new URLSearchParams();
+          for (const [key, value] of Object.entries(req.query ?? {})) {
+            if (typeof value === 'string' && value.trim().length > 0) {
+              searchParams.set(key, value.trim());
+            }
+          }
+
+          const queryString = searchParams.toString();
+          const targetPath = `/system/package-resources/references${
+            queryString ? `?${queryString}` : ''
+          }`;
+          const targetUrl = `${getMainServerUrl()}${targetPath}`;
+
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to proxy package references:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to load package references',
           });
         }
       }

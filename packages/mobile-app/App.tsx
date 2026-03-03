@@ -549,6 +549,8 @@ const ACTIVE_REMOTE_DEVICE_STORAGE_KEY = 'aglit_active_remote_device_id';
 const SIGNING_KEYS_STORAGE_KEY = 'aglit_signing_keys';
 const ENCRYPTION_KEYS_STORAGE_KEY = 'aglit_encryption_keys';
 const CLIENT_INSTANCE_STORAGE_KEY = 'aglit_client_instance_id';
+const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'aglit_home_resource_scope';
+const HOME_RESOURCE_SCOPE_ALL_VALUE = '__all_resources__';
 
 // Native module for storing encryption keys for background notification decryption.
 // iOS uses shared keychain; Android uses encrypted shared preferences.
@@ -604,11 +606,57 @@ type RemoteSessionRecord = {
   serverPublicKey?: string;
 };
 
+type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
+
+type HomeScopeOption = {
+  value: string;
+  label: string;
+  kind: HomeScopeKind;
+  scopeId?: string;
+};
+
+type ManagedScopeSource = {
+  referenceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+};
+
 // Strip <x_aglit_ai_pasted> tags from text (used in chat input for pill rendering)
 const stripPastedTags = (text: string): string => {
   if (!text) return text;
   return text.replace(/<x_aglit_ai_pasted>/g, '').replace(/<\/x_aglit_ai_pasted>/g, '');
 };
+
+const toTrimmedString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const toManagedScopeSource = (value: unknown): ManagedScopeSource | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  return {
+    referenceId: toTrimmedString(record.referenceId),
+    companyId: toTrimmedString(record.companyId),
+    organizationId: toTrimmedString(record.organizationId),
+    teamId: toTrimmedString(record.teamId),
+    companyName: toTrimmedString(record.companyName),
+    organizationName: toTrimmedString(record.organizationName),
+    teamName: toTrimmedString(record.teamName),
+  };
+};
+
+const normalizeScopeToken = (value: string | undefined | null): string =>
+  typeof value === 'string' ? value.trim().toLowerCase() : '';
 
 const formatMetricPercent = (value: number | null | undefined): string =>
   typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '--';
@@ -1044,6 +1092,25 @@ type MobileHomeWidgetsResponse = {
   success?: boolean;
   widgets?: MobileHomeWidgetItem[];
   generatedAt?: string;
+};
+
+type HomeTrackedReference = {
+  id: string;
+  slug: string;
+  displayName?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+};
+
+type MobileHomeReferencesResponse = {
+  success?: boolean;
+  references?: HomeTrackedReference[];
 };
 
 type ConversationSummary = components['schemas']['RemoteConversationSummary'] & {
@@ -1873,8 +1940,9 @@ export default function App(): React.JSX.Element {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-
-  const displayedAgents = useMemo<AgentSummary[]>(() => agents, [agents]);
+  const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>([]);
+  const [selectedHomeScopeValue, setSelectedHomeScopeValue] = useState(HOME_RESOURCE_SCOPE_ALL_VALUE);
+  const hasLoadedHomeScopePreferenceRef = useRef(false);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
   const [chatsLoading, setChatsLoading] = useState(false);
@@ -8160,6 +8228,107 @@ true;
     }
   }, [executeTaskTool, hasSession, resetRemoteAccessCredentials]);
 
+  const loadHomeReferences = useCallback(async () => {
+    if (!hasSession) {
+      setAvailableHomeReferences([]);
+      return;
+    }
+
+    try {
+      const referencesUrl = appendRemoteAccessDeviceId(
+        `${REMOTE_ACCESS_API_URL}/system/package-resources/references`,
+        activeRemoteDeviceIdRef.current
+      );
+      const response = await fetchWithRetry(
+        referencesUrl,
+        () => ({
+          method: 'GET',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders({}),
+          },
+          credentials: 'include',
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+          onAccountDeleted: handleAccountDeleted,
+        }
+      );
+
+      if (!response.ok) {
+        setAvailableHomeReferences([]);
+        return;
+      }
+
+      const rawData = await response.json();
+      const data = decryptResponseData<MobileHomeReferencesResponse>(rawData);
+      const normalized = (Array.isArray(data?.references) ? data.references : [])
+        .map(reference => {
+          const id = toTrimmedString(reference?.id) || '';
+          const slug = toTrimmedString(reference?.slug) || '';
+          const scopeType =
+            reference?.scopeType === 'company' ||
+            reference?.scopeType === 'organization' ||
+            reference?.scopeType === 'team'
+              ? reference.scopeType
+              : undefined;
+          const scopeId = toTrimmedString(reference?.scopeId);
+          const companyId = toTrimmedString(reference?.companyId) || (scopeType === 'company' ? scopeId : undefined);
+          const organizationId =
+            toTrimmedString(reference?.organizationId) ||
+            (scopeType === 'organization' ? scopeId : undefined);
+          const teamId = toTrimmedString(reference?.teamId) || (scopeType === 'team' ? scopeId : undefined);
+          const displayName = toTrimmedString(reference?.displayName);
+          const companyName = toTrimmedString(reference?.companyName) || displayName;
+          const organizationName = toTrimmedString(reference?.organizationName);
+          const teamName = toTrimmedString(reference?.teamName);
+          return {
+            ...reference,
+            id,
+            slug,
+            scopeType,
+            scopeId,
+            companyId,
+            organizationId,
+            teamId,
+            displayName,
+            companyName,
+            organizationName,
+            teamName,
+          };
+        })
+        .filter(reference => reference.id.length > 0 && reference.slug.length > 0 && !!reference.companyId)
+        .sort((left, right) =>
+          (left.displayName || left.slug || left.id).localeCompare(
+            right.displayName || right.slug || right.id
+          )
+        );
+      setAvailableHomeReferences(normalized);
+    } catch (error) {
+      console.warn('Failed to load home references', error);
+      const reason = getRemoteSessionErrorReason(error);
+      const needsKeyReset =
+        (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+        isEncryptionKeyMismatchError(error);
+      if (needsKeyReset) {
+        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+      }
+      setAvailableHomeReferences([]);
+    }
+  }, [
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    decryptResponseData,
+    handleAccountDeleted,
+    hasSession,
+    refreshAccessTokenSafely,
+    resetRemoteAccessCredentials,
+  ]);
+
   const loadHomeWidgets = useCallback(
     async (options?: { silent?: boolean }) => {
       if (!hasSession) {
@@ -8284,6 +8453,39 @@ true;
       appStateSubscription.remove();
     };
   }, [hasSession, loadHomeWidgets]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadStoredScope = async () => {
+      try {
+        const stored = await SecureStore.getItemAsync(HOME_RESOURCE_SCOPE_STORAGE_KEY);
+        if (!cancelled && typeof stored === 'string' && stored.trim().length > 0) {
+          setSelectedHomeScopeValue(stored.trim());
+        }
+      } catch {
+        // Ignore preference read failures.
+      } finally {
+        if (!cancelled) {
+          hasLoadedHomeScopePreferenceRef.current = true;
+        }
+      }
+    };
+    void loadStoredScope();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasLoadedHomeScopePreferenceRef.current) {
+      return;
+    }
+    void SecureStore.setItemAsync(HOME_RESOURCE_SCOPE_STORAGE_KEY, selectedHomeScopeValue).catch(
+      () => {
+        // Ignore preference write failures.
+      }
+    );
+  }, [selectedHomeScopeValue]);
 
   const clearSessionData = useCallback(async () => {
     if (!hasSession) {
@@ -8567,6 +8769,7 @@ true;
       } finally {
         setRunningTaskId(current => (current === task.id ? null : current));
         void loadTasks();
+        void loadHomeReferences();
         void loadHomeWidgets();
       }
     },
@@ -8575,6 +8778,7 @@ true;
       extractTaskRunId,
       extractTaskRunSessionId,
       isRestoringSession,
+      loadHomeReferences,
       loadHomeWidgets,
       loadTasks,
       logAppEvent,
@@ -8638,9 +8842,11 @@ true;
             void loadAgents();
             void loadChats(CHAT_FETCH_LIMIT, { reset: true });
             void loadTasks();
+            void loadHomeReferences();
             void loadHomeWidgets();
           } else {
             setTasks([]);
+            setAvailableHomeReferences([]);
             setHomeWidgets([]);
           }
         }
@@ -8670,6 +8876,7 @@ true;
       applyRemoteSessionForDevice,
       loadAgents,
       loadChats,
+      loadHomeReferences,
       loadHomeWidgets,
       loadTasks,
       logAppEvent,
@@ -9188,6 +9395,170 @@ true;
     };
   }, [connectToActiveSessionsStream, hasSession, showNavDrawer]);
 
+  const companyScopedHomeReferences = useMemo(
+    () =>
+      availableHomeReferences.filter(
+        reference => typeof reference.companyId === 'string' && reference.companyId.trim().length > 0
+      ),
+    [availableHomeReferences]
+  );
+
+  const teamHomeScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byTeam = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedHomeReferences) {
+      const teamId = toTrimmedString(reference.teamId);
+      if (!teamId || byTeam.has(teamId)) {
+        continue;
+      }
+      byTeam.set(teamId, {
+        value: `team:${teamId}`,
+        label: toTrimmedString(reference.teamName) || teamId,
+        kind: 'team',
+        scopeId: teamId,
+      });
+    }
+    return Array.from(byTeam.values()).sort((left, right) => left.label.localeCompare(right.label));
+  }, [companyScopedHomeReferences]);
+
+  const organizationHomeScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byOrganization = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedHomeReferences) {
+      const organizationId = toTrimmedString(reference.organizationId);
+      if (!organizationId || byOrganization.has(organizationId)) {
+        continue;
+      }
+      byOrganization.set(organizationId, {
+        value: `organization:${organizationId}`,
+        label: toTrimmedString(reference.organizationName) || organizationId,
+        kind: 'organization',
+        scopeId: organizationId,
+      });
+    }
+    return Array.from(byOrganization.values()).sort((left, right) =>
+      left.label.localeCompare(right.label)
+    );
+  }, [companyScopedHomeReferences]);
+
+  const companyHomeScopeOptions = useMemo<HomeScopeOption[]>(() => {
+    const byCompany = new Map<string, HomeScopeOption>();
+    for (const reference of companyScopedHomeReferences) {
+      const companyId = toTrimmedString(reference.companyId);
+      if (!companyId || byCompany.has(companyId)) {
+        continue;
+      }
+      byCompany.set(companyId, {
+        value: `company:${companyId}`,
+        label: toTrimmedString(reference.companyName) || companyId,
+        kind: 'company',
+        scopeId: companyId,
+      });
+    }
+    return Array.from(byCompany.values()).sort((left, right) => left.label.localeCompare(right.label));
+  }, [companyScopedHomeReferences]);
+
+  const homeScopeOptions = useMemo<HomeScopeOption[]>(
+    () => [
+      {
+        value: HOME_RESOURCE_SCOPE_ALL_VALUE,
+        label: 'View All',
+        kind: 'all',
+      },
+      ...teamHomeScopeOptions,
+      ...organizationHomeScopeOptions,
+      ...companyHomeScopeOptions,
+    ],
+    [companyHomeScopeOptions, organizationHomeScopeOptions, teamHomeScopeOptions]
+  );
+
+  useEffect(() => {
+    if (homeScopeOptions.some(option => option.value === selectedHomeScopeValue)) {
+      return;
+    }
+    setSelectedHomeScopeValue(HOME_RESOURCE_SCOPE_ALL_VALUE);
+  }, [homeScopeOptions, selectedHomeScopeValue]);
+
+  const selectedHomeScope = useMemo<HomeScopeOption>(() => {
+    const found = homeScopeOptions.find(option => option.value === selectedHomeScopeValue);
+    if (found) {
+      return found;
+    }
+    return {
+      value: HOME_RESOURCE_SCOPE_ALL_VALUE,
+      label: 'View All',
+      kind: 'all',
+    };
+  }, [homeScopeOptions, selectedHomeScopeValue]);
+
+  const scopeMatchesManagedSource = useCallback(
+    (source: ManagedScopeSource | null | undefined): boolean => {
+      if (selectedHomeScope.kind === 'all') {
+        return true;
+      }
+      if (!source) {
+        return false;
+      }
+      if (selectedHomeScope.kind === 'team') {
+        return normalizeScopeToken(source.teamId) === normalizeScopeToken(selectedHomeScope.scopeId);
+      }
+      if (selectedHomeScope.kind === 'organization') {
+        return (
+          normalizeScopeToken(source.organizationId) === normalizeScopeToken(selectedHomeScope.scopeId)
+        );
+      }
+      return normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedHomeScope.scopeId);
+    },
+    [selectedHomeScope]
+  );
+
+  const displayedAgents = useMemo<AgentSummary[]>(() => {
+    if (selectedHomeScope.kind === 'all') {
+      return agents;
+    }
+    return agents.filter(agent => {
+      const record = agent as unknown as Record<string, unknown>;
+      return scopeMatchesManagedSource(toManagedScopeSource(record.managedSource));
+    });
+  }, [agents, scopeMatchesManagedSource, selectedHomeScope.kind]);
+
+  const scopedTasks = useMemo<TaskSummary[]>(() => {
+    if (selectedHomeScope.kind === 'all') {
+      return tasks;
+    }
+    return tasks.filter(task => {
+      const record = task as unknown as Record<string, unknown>;
+      return scopeMatchesManagedSource(toManagedScopeSource(record.managedSource));
+    });
+  }, [scopeMatchesManagedSource, selectedHomeScope.kind, tasks]);
+
+  const scopedHomeWidgets = useMemo<MobileHomeWidgetItem[]>(() => {
+    if (selectedHomeScope.kind === 'all') {
+      return homeWidgets;
+    }
+    return homeWidgets.filter(widget => scopeMatchesManagedSource(toManagedScopeSource(widget.managedSource)));
+  }, [homeWidgets, scopeMatchesManagedSource, selectedHomeScope.kind]);
+
+  const homeTasks = useMemo(() => {
+    const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
+    return [...scopedTasks].sort((a, b) => {
+      const aRank = statusRank[a.status ?? ''] ?? 99;
+      const bRank = statusRank[b.status ?? ''] ?? 99;
+      if (aRank !== bRank) {
+        return aRank - bRank;
+      }
+      return (a.name ?? '').localeCompare(b.name ?? '');
+    });
+  }, [scopedTasks]);
+
+  const handleHomeScopeChange = useCallback(
+    (value: string) => {
+      if (!homeScopeOptions.some(option => option.value === value)) {
+        return;
+      }
+      setSelectedHomeScopeValue(value);
+    },
+    [homeScopeOptions]
+  );
+
   const agentPages = useMemo(() => {
     if (displayedAgents.length === 0) {
       return [] as AgentSummary[][];
@@ -9309,27 +9680,38 @@ true;
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
       void loadTasks();
+      void loadHomeReferences();
       void loadHomeWidgets();
     } else {
       setAgents([]);
       setChats([]);
       setTasks([]);
+      setAvailableHomeReferences([]);
       setHomeWidgets([]);
       setAgentsPage(0);
       setTotalChatCount(0);
       setChatFetchLimit(CHAT_FETCH_LIMIT);
       setChatPage(0);
     }
-  }, [hasSession, loadAgents, loadChats, loadHomeWidgets, loadTasks]);
+  }, [hasSession, loadAgents, loadChats, loadHomeReferences, loadHomeWidgets, loadTasks]);
 
   useEffect(() => {
     if (hasSession && activeRemoteDeviceIdRef.current) {
       void loadAgents();
       void loadChats(CHAT_FETCH_LIMIT, { reset: true });
       void loadTasks();
+      void loadHomeReferences();
       void loadHomeWidgets();
     }
-  }, [activeRemoteDeviceId, hasSession, loadAgents, loadChats, loadHomeWidgets, loadTasks]);
+  }, [
+    activeRemoteDeviceId,
+    hasSession,
+    loadAgents,
+    loadChats,
+    loadHomeReferences,
+    loadHomeWidgets,
+    loadTasks,
+  ]);
 
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
@@ -9559,8 +9941,17 @@ true;
     void loadAgents();
     void loadChats(CHAT_FETCH_LIMIT, { reset: true });
     void loadTasks();
+    void loadHomeReferences();
     void loadHomeWidgets();
-  }, [loadAgents, loadChats, loadHomeWidgets, loadTasks, logAppEvent, twoFactorChallenge]);
+  }, [
+    loadAgents,
+    loadChats,
+    loadHomeReferences,
+    loadHomeWidgets,
+    loadTasks,
+    logAppEvent,
+    twoFactorChallenge,
+  ]);
 
   useEffect(() => {
     if (!hasSession) {
@@ -10375,6 +10766,9 @@ true;
           loadTasks().catch(err => {
             console.warn('[handlePullToRefresh] loadTasks failed:', err);
           }),
+          loadHomeReferences().catch(err => {
+            console.warn('[handlePullToRefresh] loadHomeReferences failed:', err);
+          }),
           loadHomeWidgets().catch(err => {
             console.warn('[handlePullToRefresh] loadHomeWidgets failed:', err);
           }),
@@ -10393,6 +10787,7 @@ true;
     isRestoringSession,
     loadAgents,
     loadChats,
+    loadHomeReferences,
     loadHomeWidgets,
     loadTasks,
     logAppEvent,
@@ -10477,18 +10872,6 @@ true;
       (item): item is BuildShortcut => Boolean(item)
     );
   }, [buildShortcuts]);
-
-  const homeTasks = useMemo(() => {
-    const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
-    return [...tasks].sort((a, b) => {
-      const aRank = statusRank[a.status ?? ''] ?? 99;
-      const bRank = statusRank[b.status ?? ''] ?? 99;
-      if (aRank !== bRank) {
-        return aRank - bRank;
-      }
-      return (a.name ?? '').localeCompare(b.name ?? '');
-    });
-  }, [tasks]);
 
   const unlinkedRemoteDevices = useMemo(
     () => remoteDevices.filter(device => !remoteSessionByDevice[device.deviceId]),
@@ -12155,8 +12538,53 @@ true;
 
           {hasSession ? (
             <>
+              {homeScopeOptions.length > 1 ? (
+                <View
+                  style={[styles.section, styles.homeResourceScopeSection, { maxWidth: sectionMaxWidth }]}
+                >
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.homeResourceScopeScroller}
+                    style={styles.homeResourceScopeScrollView}
+                    accessibilityRole="scrollbar"
+                    accessibilityLabel="Resource filters"
+                  >
+                    <View style={styles.homeResourceScopeRow}>
+                      {homeScopeOptions.map(option => {
+                        const isSelected = option.value === selectedHomeScope.value;
+                        return (
+                          <TouchableOpacity
+                            key={option.value}
+                            style={[
+                              styles.homeResourceScopeChip,
+                              isSelected && styles.homeResourceScopeChipActive,
+                            ]}
+                            onPress={() => handleHomeScopeChange(option.value)}
+                            accessibilityRole="button"
+                            accessibilityLabel={option.label}
+                            accessibilityState={{ selected: isSelected }}
+                            activeOpacity={0.85}
+                          >
+                            <Text
+                              style={[
+                                styles.homeResourceScopeChipLabel,
+                                isSelected && styles.homeResourceScopeChipLabelActive,
+                              ]}
+                              numberOfLines={1}
+                            >
+                              {option.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </ScrollView>
+                </View>
+              ) : null}
+
               <MobileHomeWidgetsSection
-                widgets={homeWidgets}
+                widgets={scopedHomeWidgets}
                 isLoading={homeWidgetsLoading}
                 maxWidth={sectionMaxWidth}
                 cardWidth={widgetCardWidth}
@@ -13235,6 +13663,41 @@ const styles = StyleSheet.create({
     maxWidth: 400,
     marginBottom: 14,
     gap: 12,
+  },
+  homeResourceScopeSection: {
+    marginBottom: 8,
+    gap: 0,
+  },
+  homeResourceScopeScrollView: {
+    marginHorizontal: -4,
+  },
+  homeResourceScopeScroller: {
+    paddingHorizontal: 4,
+  },
+  homeResourceScopeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  homeResourceScopeChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.6)',
+    backgroundColor: 'rgba(15,23,42,0.65)',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+  },
+  homeResourceScopeChipActive: {
+    borderColor: 'rgba(56,189,248,0.7)',
+    backgroundColor: 'rgba(2,132,199,0.24)',
+  },
+  homeResourceScopeChipLabel: {
+    color: '#cbd5e1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  homeResourceScopeChipLabelActive: {
+    color: '#e0f2fe',
   },
   homeTasksSection: {
     marginTop: -4,

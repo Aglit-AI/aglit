@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Svg, { Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path, Rect, Text as SvgText } from 'react-native-svg';
 
 import { BarChart3, Link2, X } from 'lucide-react-native';
 
@@ -69,6 +69,19 @@ const SUPPORTED_MOBILE_PRIMITIVES = new Set<MobileHomeWidgetItem['primitive']>([
 const metricLabelTagPrefix = 'metric_label:';
 
 const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && (trimmed.startsWith('{') || trimmed.startsWith('['))) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return null;
   }
@@ -275,24 +288,106 @@ const hasLinkWidgetTag = (widget: MobileHomeWidgetItem): boolean =>
     tag => typeof tag === 'string' && ['links', 'link_widget'].includes(tag.trim().toLowerCase())
   );
 
-function MiniLineChart({ points, height = 88 }: { points: Point[]; height?: number }) {
+const widgetHasRenderablePayload = (widget: MobileHomeWidgetItem, payload: unknown): boolean => {
+  if (widget.primitive === 'line_chart') {
+    return normalizePoints(payload).length > 0;
+  }
+  if (widget.primitive === 'bar_chart') {
+    return normalizeBars(payload).length > 0;
+  }
+  if (widget.primitive === 'metric_tiles') {
+    return selectMetricTiles(normalizeTiles(payload), widget).length > 0;
+  }
+  if (widget.primitive === 'csv_preview') {
+    return normalizeCsvPreview(payload) !== null;
+  }
+  return normalizeMarkdownContent(payload) !== null;
+};
+
+const formatAxisNumber = (value: number): string => {
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000) {
+    return `${(value / 1_000_000).toFixed(1)}M`;
+  }
+  if (abs >= 1_000) {
+    return `${(value / 1_000).toFixed(1)}k`;
+  }
+  if (Number.isInteger(value)) {
+    return String(value);
+  }
+  return value.toFixed(1);
+};
+
+const trimAxisLabel = (value: string, maxLength = 8): string => {
+  const normalized = value.trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(1, maxLength - 1))}…`;
+};
+
+const formatXAxisLabel = (value: string): string => {
+  const trimmed = value.trim();
+  const syntheticWindow = trimmed.match(/^last_(\d+)([hd])_total$/i);
+  if (syntheticWindow) {
+    return `${syntheticWindow[1]}${syntheticWindow[2].toLowerCase()}`;
+  }
+
+  const parsed = Date.parse(trimmed);
+  if (!Number.isNaN(parsed)) {
+    const date = new Date(parsed);
+    return `${date.getMonth() + 1}/${date.getDate()}`;
+  }
+
+  return trimAxisLabel(trimmed);
+};
+
+const uniqueSorted = (values: number[]): number[] => Array.from(new Set(values)).sort((a, b) => a - b);
+
+function MiniLineChart({
+  points,
+  emptyLabel,
+  height = 88,
+}: {
+  points: Point[];
+  emptyLabel: string;
+  height?: number;
+}) {
   if (points.length === 0) {
-    return <Text style={styles.emptyText}>No chart data yet.</Text>;
+    return <Text style={styles.emptyText}>{emptyLabel}</Text>;
   }
 
   const width = 220;
+  const paddingLeft = 30;
+  const paddingRight = 8;
+  const paddingTop = 6;
+  const paddingBottom = 18;
+  const plotWidth = Math.max(40, width - paddingLeft - paddingRight);
+  const plotHeight = Math.max(20, height - paddingTop - paddingBottom);
   const values = points.map(point => point.y);
   const minY = Math.min(...values);
   const maxY = Math.max(...values);
-  const yRange = maxY - minY || 1;
+  const yRange = maxY - minY || Math.max(1, Math.abs(maxY));
+
+  const toX = (index: number): number =>
+    points.length === 1 ? paddingLeft + plotWidth / 2 : paddingLeft + (index / (points.length - 1)) * plotWidth;
+
+  const toY = (value: number): number =>
+    paddingTop + ((maxY - value) / (yRange || 1)) * plotHeight;
 
   const path = points
     .map((point, index) => {
-      const x = points.length === 1 ? 0 : (index / (points.length - 1)) * width;
-      const y = height - ((point.y - minY) / yRange) * (height - 10) - 5;
+      const x = toX(index);
+      const y = toY(point.y);
       return `${index === 0 ? 'M' : 'L'}${x.toFixed(2)} ${y.toFixed(2)}`;
     })
     .join(' ');
+
+  const yTickValues = [maxY, (maxY + minY) / 2, minY];
+  const xTickIndices = uniqueSorted([0, Math.floor((points.length - 1) / 2), points.length - 1]).filter(
+    index => index >= 0 && index < points.length
+  );
+  const xAxisY = paddingTop + plotHeight;
 
   return (
     <View style={styles.chartFrame}>
@@ -302,7 +397,68 @@ function MiniLineChart({ points, height = 88 }: { points: Point[]; height?: numb
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
       >
+        {yTickValues.map((tickValue, index) => {
+          const y = toY(tickValue);
+          return (
+            <Path
+              key={`line-grid-${index}`}
+              d={`M ${paddingLeft} ${y.toFixed(2)} L ${width - paddingRight} ${y.toFixed(2)}`}
+              stroke="rgba(30,41,59,0.9)"
+              strokeWidth={1}
+            />
+          );
+        })}
+
+        <Path
+          d={`M ${paddingLeft} ${paddingTop} L ${paddingLeft} ${xAxisY}`}
+          stroke="rgba(51,65,85,0.95)"
+          strokeWidth={1}
+        />
+        <Path
+          d={`M ${paddingLeft} ${xAxisY} L ${width - paddingRight} ${xAxisY}`}
+          stroke="rgba(51,65,85,0.95)"
+          strokeWidth={1}
+        />
+
         <Path d={path} fill="none" stroke="#38bdf8" strokeWidth={2.4} />
+        {points.map((point, index) => {
+          const x = toX(index);
+          const y = toY(point.y);
+          return <Circle key={`${point.x}-${index}`} cx={x} cy={y} r={2.8} fill="#38bdf8" />;
+        })}
+
+        {yTickValues.map((tickValue, index) => {
+          const y = toY(tickValue);
+          return (
+            <SvgText
+              key={`line-y-label-${index}`}
+              x={paddingLeft - 3}
+              y={y + 3}
+              fill="#94a3b8"
+              fontSize={8}
+              textAnchor="end"
+            >
+              {formatAxisNumber(tickValue)}
+            </SvgText>
+          );
+        })}
+
+        {xTickIndices.map(index => {
+          const point = points[index];
+          const x = toX(index);
+          return (
+            <SvgText
+              key={`line-x-label-${index}`}
+              x={x}
+              y={height - 3}
+              fill="#94a3b8"
+              fontSize={8}
+              textAnchor="middle"
+            >
+              {formatXAxisLabel(point.x)}
+            </SvgText>
+          );
+        })}
       </Svg>
     </View>
   );
@@ -310,18 +466,33 @@ function MiniLineChart({ points, height = 88 }: { points: Point[]; height?: numb
 
 function MiniBarChart({
   bars,
+  emptyLabel,
   height = 88,
 }: {
   bars: Array<{ label: string; value: number }>;
+  emptyLabel: string;
   height?: number;
 }) {
   if (bars.length === 0) {
-    return <Text style={styles.emptyText}>No chart data yet.</Text>;
+    return <Text style={styles.emptyText}>{emptyLabel}</Text>;
   }
   const sampled = bars.slice(-10);
   const maxValue = Math.max(...sampled.map(entry => entry.value), 1);
   const width = 220;
-  const barWidth = width / Math.max(1, sampled.length);
+  const paddingLeft = 30;
+  const paddingRight = 8;
+  const paddingTop = 6;
+  const paddingBottom = 18;
+  const plotWidth = Math.max(40, width - paddingLeft - paddingRight);
+  const plotHeight = Math.max(20, height - paddingTop - paddingBottom);
+  const gap = sampled.length > 1 ? 2 : 0;
+  const barWidth = Math.max(2, (plotWidth - gap * Math.max(0, sampled.length - 1)) / Math.max(1, sampled.length));
+  const xAxisY = paddingTop + plotHeight;
+  const yTickValues = [maxValue, maxValue / 2, 0];
+  const xTickIndices = uniqueSorted([0, Math.floor((sampled.length - 1) / 2), sampled.length - 1]).filter(
+    index => index >= 0 && index < sampled.length
+  );
+
   return (
     <View style={styles.chartFrame}>
       <Svg
@@ -330,22 +501,77 @@ function MiniBarChart({
         viewBox={`0 0 ${width} ${height}`}
         preserveAspectRatio="none"
       >
+        {yTickValues.map((tickValue, index) => {
+          const y = paddingTop + ((maxValue - tickValue) / Math.max(1, maxValue)) * plotHeight;
+          return (
+            <Path
+              key={`bar-grid-${index}`}
+              d={`M ${paddingLeft} ${y.toFixed(2)} L ${width - paddingRight} ${y.toFixed(2)}`}
+              stroke="rgba(30,41,59,0.9)"
+              strokeWidth={1}
+            />
+          );
+        })}
+
+        <Path
+          d={`M ${paddingLeft} ${paddingTop} L ${paddingLeft} ${xAxisY}`}
+          stroke="rgba(51,65,85,0.95)"
+          strokeWidth={1}
+        />
+        <Path
+          d={`M ${paddingLeft} ${xAxisY} L ${width - paddingRight} ${xAxisY}`}
+          stroke="rgba(51,65,85,0.95)"
+          strokeWidth={1}
+        />
+
         {sampled.map((bar, index) => {
-          const normalized = Math.max(0.08, bar.value / maxValue);
-          const barHeight = normalized * (height - 10);
-          const x = index * barWidth + 2;
-          const y = height - barHeight - 4;
-          const drawWidth = Math.max(2, barWidth - 4);
+          const normalized = Math.max(0, bar.value / Math.max(1, maxValue));
+          const barHeight = Math.max(1.5, normalized * plotHeight);
+          const x = paddingLeft + index * (barWidth + gap);
+          const y = xAxisY - barHeight;
           return (
             <Rect
               key={`${bar.label}-${index}`}
               x={x}
               y={y}
-              width={drawWidth}
+              width={barWidth}
               height={barHeight}
               rx={2}
               fill="rgba(34,211,238,0.88)"
             />
+          );
+        })}
+
+        {yTickValues.map((tickValue, index) => {
+          const y = paddingTop + ((maxValue - tickValue) / Math.max(1, maxValue)) * plotHeight;
+          return (
+            <SvgText
+              key={`bar-y-label-${index}`}
+              x={paddingLeft - 3}
+              y={y + 3}
+              fill="#94a3b8"
+              fontSize={8}
+              textAnchor="end"
+            >
+              {formatAxisNumber(tickValue)}
+            </SvgText>
+          );
+        })}
+
+        {xTickIndices.map(index => {
+          const x = paddingLeft + index * (barWidth + gap) + barWidth / 2;
+          const label = trimAxisLabel(sampled[index]?.label ?? '', 8);
+          return (
+            <SvgText
+              key={`bar-x-label-${index}`}
+              x={x}
+              y={height - 3}
+              fill="#94a3b8"
+              fontSize={8}
+              textAnchor="middle"
+            >
+              {label}
+            </SvgText>
           );
         })}
       </Svg>
@@ -363,11 +589,14 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
   const { t } = useTranslation();
   const statusError = widget.dataError || widget.data?.error;
   const payload = widget.data?.payload;
+  const showData = !statusError || widgetHasRenderablePayload(widget, payload);
+  const renderPreview = !expanded || showData;
+  const noChartDataLabel = t('home.widgets.noChartData');
   const tiles =
     widget.primitive === 'metric_tiles' ? selectMetricTiles(normalizeTiles(payload), widget) : [];
   const csv =
     widget.primitive === 'csv_preview'
-      ? normalizeCsvPreview(payload, expanded ? 10 : 3, expanded ? 6 : 3)
+      ? normalizeCsvPreview(payload, expanded ? 48 : 3, expanded ? 10 : 3)
       : null;
   const bars =
     widget.primitive === 'bar_chart' ? normalizeBars(payload).slice(expanded ? -24 : -12) : [];
@@ -377,87 +606,109 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
 
   return (
     <>
-      {statusError ? (
-        <Text
-          style={[styles.cardError, expanded && styles.cardErrorExpanded]}
-          numberOfLines={expanded ? 8 : 3}
-        >
-          {statusError}
-        </Text>
-      ) : widget.primitive === 'markdown_text' ? (
-        markdown ? (
-          <View style={[styles.markdownCard, expanded && styles.markdownCardExpanded]}>
-            <MobileMarkdownRenderer
-              content={markdown}
-              compact={!expanded}
-              maxBlocks={expanded ? 32 : 6}
-            />
-          </View>
-        ) : (
-          <Text style={styles.emptyText}>{t('home.widgets.noMarkdownContent')}</Text>
-        )
-      ) : widget.primitive === 'line_chart' ? (
-        <MiniLineChart points={points} height={expanded ? 180 : 88} />
-      ) : widget.primitive === 'bar_chart' ? (
-        <MiniBarChart bars={bars} height={expanded ? 180 : 88} />
-      ) : widget.primitive === 'metric_tiles' ? (
-        tiles.length > 0 ? (
-          <View style={styles.metricGrid}>
-            {tiles.slice(0, expanded ? 8 : 4).map(tile => (
-              <View
-                key={`${widget.id}:${tile.label}`}
-                style={[styles.metricTile, expanded && styles.metricTileExpanded]}
-              >
-                <Text
-                  style={[styles.metricLabel, expanded && styles.metricLabelExpanded]}
-                  numberOfLines={1}
-                >
-                  {tile.label}
-                </Text>
-                <Text
-                  style={[styles.metricValue, expanded && styles.metricValueExpanded]}
-                  numberOfLines={1}
-                >
-                  {tile.value}
-                  {tile.unit ? ` ${tile.unit}` : ''}
-                  {tile.delta ? ` ${tile.delta}` : ''}
-                </Text>
-              </View>
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.emptyText}>No metric data yet.</Text>
-        )
-      ) : csv ? (
-        <View style={styles.csvTable}>
-          <View style={styles.csvHeadRow}>
-            {csv.columns.map(column => (
-              <Text
-                key={`${widget.id}:${column}`}
-                style={[styles.csvHeadCell, expanded && styles.csvHeadCellExpanded]}
-                numberOfLines={1}
-              >
-                {column}
-              </Text>
-            ))}
-          </View>
-          {csv.rows.map((row, rowIndex) => (
-            <View key={`${widget.id}:row:${rowIndex}`} style={styles.csvBodyRow}>
-              {row.map((cell, cellIndex) => (
-                <Text
-                  key={`${widget.id}:cell:${rowIndex}:${cellIndex}`}
-                  style={[styles.csvBodyCell, expanded && styles.csvBodyCellExpanded]}
-                  numberOfLines={1}
-                >
-                  {String(cell)}
-                </Text>
-              ))}
-            </View>
-          ))}
+      {expanded && statusError ? (
+        <View style={styles.errorBanner}>
+          <Text
+            style={[styles.cardError, expanded && styles.cardErrorExpanded]}
+            numberOfLines={expanded ? 8 : 3}
+          >
+            {statusError}
+          </Text>
         </View>
-      ) : (
-        <Text style={styles.emptyText}>{t('home.widgets.noTablePreview')}</Text>
-      )}
+      ) : null}
+
+      {renderPreview
+        ? widget.primitive === 'markdown_text'
+          ? markdown ? (
+              <View style={[styles.markdownCard, expanded && styles.markdownCardExpanded]}>
+                <MobileMarkdownRenderer
+                  content={markdown}
+                  compact={!expanded}
+                  maxBlocks={expanded ? 32 : 6}
+                />
+              </View>
+            ) : (
+              <Text style={styles.emptyText}>{t('home.widgets.noMarkdownContent')}</Text>
+            )
+          : widget.primitive === 'line_chart'
+            ? (
+                <MiniLineChart
+                  points={points}
+                  emptyLabel={noChartDataLabel}
+                  height={expanded ? 320 : 88}
+                />
+              )
+            : widget.primitive === 'bar_chart'
+              ? (
+                  <MiniBarChart
+                    bars={bars}
+                    emptyLabel={noChartDataLabel}
+                    height={expanded ? 320 : 88}
+                  />
+                )
+              : widget.primitive === 'metric_tiles'
+                ? tiles.length > 0
+                  ? (
+                      <View style={styles.metricGrid}>
+                        {tiles.slice(0, expanded ? 8 : 4).map(tile => (
+                          <View
+                            key={`${widget.id}:${tile.label}`}
+                            style={[styles.metricTile, expanded && styles.metricTileExpanded]}
+                          >
+                            <Text
+                              style={[styles.metricLabel, expanded && styles.metricLabelExpanded]}
+                              numberOfLines={1}
+                            >
+                              {tile.label}
+                            </Text>
+                            <Text
+                              style={[styles.metricValue, expanded && styles.metricValueExpanded]}
+                              numberOfLines={1}
+                            >
+                              {tile.value}
+                              {tile.unit ? ` ${tile.unit}` : ''}
+                              {tile.delta ? ` ${tile.delta}` : ''}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    )
+                  : (
+                      <Text style={styles.emptyText}>{t('home.widgets.noMetricData')}</Text>
+                    )
+                : csv
+                  ? (
+                      <View style={styles.csvTable}>
+                        <View style={styles.csvHeadRow}>
+                          {csv.columns.map(column => (
+                            <Text
+                              key={`${widget.id}:${column}`}
+                              style={[styles.csvHeadCell, expanded && styles.csvHeadCellExpanded]}
+                              numberOfLines={1}
+                            >
+                              {column}
+                            </Text>
+                          ))}
+                        </View>
+                        {csv.rows.map((row, rowIndex) => (
+                          <View key={`${widget.id}:row:${rowIndex}`} style={styles.csvBodyRow}>
+                            {row.map((cell, cellIndex) => (
+                              <Text
+                                key={`${widget.id}:cell:${rowIndex}:${cellIndex}`}
+                                style={[styles.csvBodyCell, expanded && styles.csvBodyCellExpanded]}
+                                numberOfLines={1}
+                              >
+                                {String(cell)}
+                              </Text>
+                            ))}
+                          </View>
+                        ))}
+                      </View>
+                    )
+                  : (
+                      <Text style={styles.emptyText}>{t('home.widgets.noTablePreview')}</Text>
+                    )
+        : null}
 
       {hasLinkWidgetTag(widget) && Array.isArray(widget.media) && widget.media.length > 0 ? (
         <View style={styles.linkRow}>
@@ -478,7 +729,7 @@ function WidgetCardContent({ widget, onOpenLink, expanded = false }: WidgetCardC
                 style={[styles.linkChipText, expanded && styles.linkChipTextExpanded]}
                 numberOfLines={1}
               >
-                {media.label || 'Media'}
+                {media.label || t('home.widgets.mediaFallback')}
               </Text>
             </TouchableOpacity>
           ))}
@@ -495,7 +746,7 @@ export function MobileHomeWidgetsSection({
   cardWidth,
   onOpenLink,
 }: MobileHomeWidgetsSectionProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [expandedWidgetId, setExpandedWidgetId] = useState<string | null>(null);
 
   const supportedWidgets = useMemo(() => {
@@ -514,12 +765,7 @@ export function MobileHomeWidgetsSection({
     setExpandedWidgetId(null);
   }, []);
 
-  const widgetSubtitle = useMemo(() => {
-    if (supportedWidgets.length === 1) {
-      return '1 package-managed snapshot from recent runs.';
-    }
-    return `${supportedWidgets.length} package-managed snapshots from recent runs.`;
-  }, [supportedWidgets.length]);
+  const widgetSubtitle = t('home.widgets.subtitle');
 
   if (isLoading && supportedWidgets.length === 0) {
     return null;
@@ -534,7 +780,7 @@ export function MobileHomeWidgetsSection({
       <View style={styles.sectionHeader}>
         <BarChart3 size={16} color="#38bdf8" strokeWidth={2.2} />
         <View>
-          <Text style={styles.sectionTitle}>Widgets</Text>
+          <Text style={styles.sectionTitle}>{t('home.widgets.title')}</Text>
           <Text style={styles.sectionSubtitle}>{widgetSubtitle}</Text>
         </View>
       </View>
@@ -564,7 +810,7 @@ export function MobileHomeWidgetsSection({
                     {widget.name}
                   </Text>
                   {widget.description ? (
-                    <Text style={styles.cardDescription} numberOfLines={2}>
+                    <Text style={styles.cardDescription} numberOfLines={1}>
                       {widget.description}
                     </Text>
                   ) : null}
@@ -596,8 +842,17 @@ export function MobileHomeWidgetsSection({
                 <View style={styles.modalTitleBlock}>
                   <Text style={styles.modalTitle}>{expandedWidget.name}</Text>
                   {expandedWidget.description ? (
-                    <Text style={styles.modalDescription}>{expandedWidget.description}</Text>
+                    <Text style={styles.modalDescription} numberOfLines={1}>
+                      {expandedWidget.description}
+                    </Text>
                   ) : null}
+                  <Text style={styles.modalMeta}>
+                    {expandedWidget.data?.updatedAt
+                      ? t('home.widgets.detail.updatedAt', {
+                          value: new Date(expandedWidget.data.updatedAt).toLocaleString(i18n.language),
+                        })
+                      : t('home.widgets.detail.noDataYet')}
+                  </Text>
                 </View>
                 <TouchableOpacity
                   style={styles.modalCloseButton}
@@ -696,6 +951,14 @@ const styles = StyleSheet.create({
   cardErrorExpanded: {
     fontSize: 12,
     lineHeight: 18,
+  },
+  errorBanner: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(244,63,94,0.3)',
+    backgroundColor: 'rgba(244,63,94,0.1)',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
   },
   emptyText: {
     color: '#64748b',
@@ -841,9 +1104,9 @@ const styles = StyleSheet.create({
     width: '100%',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(56,189,248,0.26)',
-    backgroundColor: 'rgba(3,13,27,0.98)',
-    padding: 12,
+    borderColor: 'rgba(71,85,105,0.7)',
+    backgroundColor: 'rgba(2,6,23,0.98)',
+    padding: 14,
     gap: 10,
   },
   modalHeader: {
@@ -866,13 +1129,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     lineHeight: 18,
   },
+  modalMeta: {
+    color: '#64748b',
+    fontSize: 11,
+  },
   modalCloseButton: {
-    borderRadius: 999,
+    borderRadius: 8,
     borderWidth: 1,
     borderColor: 'rgba(71,85,105,0.9)',
     backgroundColor: 'rgba(15,23,42,0.9)',
-    paddingVertical: 6,
-    paddingHorizontal: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 5,
   },
   modalBody: {
     flex: 1,
