@@ -45,6 +45,7 @@ import { ContainersPage } from './pages/containers/ContainersPage';
 import { DevicesPage } from './pages/devices/DevicesPage';
 import { DevicesPrintersPage } from './pages/devices/DevicesPrintersPage';
 import { DevicesSmartHomePage } from './pages/devices/DevicesSmartHomePage';
+import { DevicesTvPage } from './pages/devices/DevicesTvPage';
 import { SecuritySessionsPage } from './pages/security/SecuritySessionsPage';
 import { SkillsPage } from './pages/skills/SkillsPage';
 import { TasksPage } from './pages/task/TasksPage';
@@ -211,6 +212,14 @@ export default function App() {
         return '/skills';
       case 'security-sessions':
         return '/security/sessions';
+      case 'devices':
+        return '/security/devices';
+      case 'devices-tv':
+        return '/security/devices/tv';
+      case 'devices-printers':
+        return '/security/devices/printers';
+      case 'devices-smart-home':
+        return '/security/devices/smart-home';
       case 'widgets':
         return '/widgets';
       case 'apps':
@@ -2137,6 +2146,15 @@ export default function App() {
                         }`}
                       >
                         <DevicesPage />
+                      </div>
+                    )}
+                    {currentView === 'devices-tv' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
+                        <DevicesTvPage />
                       </div>
                     )}
                     {currentView === 'devices-printers' && (

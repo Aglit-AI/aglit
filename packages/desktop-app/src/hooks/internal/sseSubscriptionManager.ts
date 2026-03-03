@@ -97,6 +97,7 @@ class SSESubscriptionManager {
   private readonly MIN_RETRY_DELAY_MS: number;
   private readonly MAX_RETRY_DELAY_MS = 30000;
   private recentHistoryRefreshTimer: number | null = null;
+  private recentHistoryFollowUpTimer: number | null = null;
   private readonly RECENT_ENDED_TTL_MS = 5 * 60 * 1000;
   private recentlyEndedSessions: Map<string, number> = new Map();
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
@@ -1002,7 +1003,8 @@ class SSESubscriptionManager {
       }
       // Keep recent-chat metadata (including toolExecutionCount) in sync while the
       // session is still open. Without this, counts can lag until session end or chat open.
-      this.requestRecentHistoryRefresh();
+      this.requestRecentHistoryRefresh(true);
+      this.scheduleRecentHistoryFollowUpRefresh(true);
       if (!hasSessionSubscription) {
         sessionEventsManager.injectEvent(sessionId, normalizedEvent);
       }
@@ -1365,6 +1367,10 @@ class SSESubscriptionManager {
       clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
+    if (this.recentHistoryFollowUpTimer !== null) {
+      clearTimeout(this.recentHistoryFollowUpTimer);
+      this.recentHistoryFollowUpTimer = null;
+    }
     this.retryAttempt = 0;
   }
 
@@ -1428,7 +1434,7 @@ class SSESubscriptionManager {
   /**
    * Trigger a refresh of the recent conversations cache so recents pick up changes quickly.
    */
-  private requestRecentHistoryRefresh(): void {
+  private requestRecentHistoryRefresh(forceBackendRefresh: boolean = false): void {
     if (typeof window === 'undefined') {
       return;
     }
@@ -1445,11 +1451,33 @@ class SSESubscriptionManager {
     this.recentHistoryRefreshTimer = schedule(() => {
       this.recentHistoryRefreshTimer = null;
       try {
-        void useSessionHistoryStore.getState().loadRecentConversations();
+        const historyStore = useSessionHistoryStore.getState();
+        if (forceBackendRefresh) {
+          void historyStore.refreshHistory();
+        } else {
+          void historyStore.loadRecentConversations();
+        }
       } catch (error) {
         debugWarn('⚠️ [SSEManager] Failed to refresh recent conversations:', error);
       }
     }); // Debounced + idle to avoid UI stalls during frequent events
+  }
+
+  /**
+   * Schedule one trailing refresh after tool events to catch late filesystem flushes.
+   * Tool completion can be emitted slightly before conversation.jsonl append settles.
+   */
+  private scheduleRecentHistoryFollowUpRefresh(forceBackendRefresh: boolean = false): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (this.recentHistoryFollowUpTimer !== null) {
+      return;
+    }
+    this.recentHistoryFollowUpTimer = window.setTimeout(() => {
+      this.recentHistoryFollowUpTimer = null;
+      this.requestRecentHistoryRefresh(forceBackendRefresh);
+    }, 2000);
   }
 }
 

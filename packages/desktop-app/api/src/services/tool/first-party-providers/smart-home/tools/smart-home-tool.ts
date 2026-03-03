@@ -10,6 +10,7 @@ import { SystemSettingsService } from '../../../../system-settings-service';
 import { HomeAssistantService } from '../../../../core/home-assistant-service';
 import { SmartHomeCredentialStore } from '../../../../core/smart-home-credential-store';
 import { PathManager } from '../../../../../utils/path-manager';
+import { getVenvPythonPath } from '../../../../../utils/python-env';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 
 type SmartHomeSettings = {
@@ -452,12 +453,7 @@ export class SmartHomeTool {
     const { baseUrl } = await this.ensureConfig();
     await this.ensureHomeAssistantRunning(baseUrl);
 
-    const venvPython = path.join(
-      PathManager.getPythonVenvsPath(),
-      'home-assistant',
-      'bin',
-      'python3'
-    );
+    const venvPython = getVenvPythonPath('home-assistant');
 
     if (!fs.existsSync(venvPython)) {
       return buildErrorResponse('Home Assistant Python environment not found.', {
@@ -865,10 +861,7 @@ except Exception as exc:
   }
 
   private findHomeAssistantComponentsDir(): string | null {
-    const venvDir = path.join(
-      PathManager.getPythonVenvsPath(),
-      'home-assistant'
-    );
+    const venvDir = path.join(PathManager.getPythonVenvsPath(), 'home-assistant');
     const libDir = path.join(venvDir, 'lib');
     if (!fs.existsSync(libDir)) {
       return null;

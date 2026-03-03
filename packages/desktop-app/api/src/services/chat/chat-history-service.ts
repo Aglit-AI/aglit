@@ -265,12 +265,14 @@ export class ChatHistoryService {
     {
       conversation: SessionConversation;
       mtime: number; // File modification time for cache invalidation
+      version: number; // Cache schema/version for invalidating stale in-memory entries
       includesMessages: boolean;
       includesToolExecutions: boolean;
       includesFullToolData: boolean;
     }
   > = new Map();
   private static readonly CONVERSATION_CACHE_MAX_SIZE = 100;
+  private static readonly CONVERSATION_CACHE_VERSION = 2;
 
   constructor(
     @inject('StorageManager') private storageManager: FileStorageManager,
@@ -728,7 +730,11 @@ export class ChatHistoryService {
     // Check conversation cache first (based on file mtime)
     const currentMtime = this.getSessionLastModified(sessionPath);
     const cached = this.conversationCache.get(sessionId);
-    if (cached && cached.mtime === currentMtime) {
+    if (
+      cached &&
+      cached.version === ChatHistoryService.CONVERSATION_CACHE_VERSION &&
+      cached.mtime === currentMtime
+    ) {
       const canServeMessages = !options.includeMessages || cached.includesMessages;
       const canServeToolExecutions =
         !options.includeToolExecutions || cached.includesToolExecutions;
@@ -784,8 +790,8 @@ export class ChatHistoryService {
       const hiddenUntilUserMessage =
         extractedInfo.hiddenUntilUserMessage === true || awaitingUserMessage;
       const sessionContext = {
-        totalToolCalls: 0,
-        hasError: false,
+        totalToolCalls: logScan.totalToolCalls,
+        hasError: logScan.hasToolError,
         providerSettings,
         ...(agentVersion ? { agentVersion } : {}),
         ...(profiles ? { profiles } : {}),
@@ -1264,6 +1270,7 @@ ${toolsList}
       this.conversationCache.set(sessionId, {
         conversation,
         mtime: currentMtime,
+        version: ChatHistoryService.CONVERSATION_CACHE_VERSION,
         includesMessages: options.includeMessages,
         includesToolExecutions: options.includeToolExecutions,
         includesFullToolData: options.includeToolExecutions && options.includeFullToolData,
@@ -2010,6 +2017,8 @@ ${toolsList}
     firstUserMessage: string | null;
     hasUserMessage: boolean;
     hasHiddenPrewarmGreeting: boolean;
+    totalToolCalls: number;
+    hasToolError: boolean;
     lastMessageActivityMs: number | null;
     recentPreviewLatestMessage: string | null;
     recentPreviewLatestKind: string | null;
@@ -2021,6 +2030,8 @@ ${toolsList}
         firstUserMessage: null,
         hasUserMessage: false,
         hasHiddenPrewarmGreeting: false,
+        totalToolCalls: 0,
+        hasToolError: false,
         lastMessageActivityMs: null,
         recentPreviewLatestMessage: null,
         recentPreviewLatestKind: null,
@@ -2033,6 +2044,9 @@ ${toolsList}
       let firstUserMessage: string | null = null;
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
+      const visibleToolsById = new Map<string, { timestampMs: number; isError: boolean }>();
+      let visibleToolLineCountWithoutId = 0;
+      let hasToolErrorWithoutId = false;
       let lastMessageActivityMs: number | null = null;
       let latestAssistantResponse: LightweightPreviewCandidate | null = null;
       let latestAssistantThought: LightweightPreviewCandidate | null = null;
@@ -2130,6 +2144,26 @@ ${toolsList}
               if (entryHidden) {
                 continue;
               }
+              const toolUseId = typeof entry.tool_use_id === 'string' ? entry.tool_use_id : '';
+              const normalizedToolUseId = toolUseId.trim();
+              const toolTimestampMs = Number.isFinite(timestampMs)
+                ? timestampMs
+                : Number.MIN_SAFE_INTEGER;
+              const isToolError = entry.is_error === true;
+              if (normalizedToolUseId.length > 0) {
+                const existing = visibleToolsById.get(normalizedToolUseId);
+                if (!existing || toolTimestampMs >= existing.timestampMs) {
+                  visibleToolsById.set(normalizedToolUseId, {
+                    timestampMs: toolTimestampMs,
+                    isError: isToolError,
+                  });
+                }
+              } else {
+                visibleToolLineCountWithoutId += 1;
+                if (isToolError) {
+                  hasToolErrorWithoutId = true;
+                }
+              }
 
               const respondToUserText =
                 entry.tool_name === 'p1_system' && action === 'respond_to_user'
@@ -2175,11 +2209,17 @@ ${toolsList}
           }
         }
       }
+      const hasToolError =
+        hasToolErrorWithoutId ||
+        Array.from(visibleToolsById.values()).some(record => record.isError);
+      const totalToolCalls = visibleToolsById.size + visibleToolLineCountWithoutId;
       const latestPreviewCandidate = latestAssistantResponse ?? latestAssistantThought;
       return {
         firstUserMessage,
         hasUserMessage,
         hasHiddenPrewarmGreeting,
+        totalToolCalls,
+        hasToolError,
         lastMessageActivityMs,
         recentPreviewLatestMessage: latestPreviewCandidate?.text ?? null,
         recentPreviewLatestKind: latestPreviewCandidate?.kind ?? null,
@@ -2194,6 +2234,8 @@ ${toolsList}
       firstUserMessage: null,
       hasUserMessage: false,
       hasHiddenPrewarmGreeting: false,
+      totalToolCalls: 0,
+      hasToolError: false,
       lastMessageActivityMs: null,
       recentPreviewLatestMessage: null,
       recentPreviewLatestKind: null,

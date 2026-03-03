@@ -398,11 +398,35 @@ export class PathManager {
    * In development, venvs are in the package root.
    */
   static getPythonVenvsPath(): string {
+    const explicitDest = (process.env.AGLIT_VENV_DEST_PATH || '').trim();
+    if (explicitDest.length > 0) {
+      return path.resolve(this.expandTilde(explicitDest));
+    }
+
     // Use userData in dev to avoid cross-OS sync collisions on python-venvs.
     const basePath = this.getUserDataPath();
+    const runtimeChannel = this.resolveRuntimeChannel();
+    const runtimeChannelPath = path.join(
+      basePath,
+      'python-venvs',
+      runtimeChannel,
+      process.platform
+    );
+    if (fs.existsSync(runtimeChannelPath)) {
+      return runtimeChannelPath;
+    }
+
     const platformPath = path.join(basePath, 'python-venvs', process.platform);
     if (fs.existsSync(platformPath)) {
       return platformPath;
+    }
+
+    const knownChannels = Array.from(new Set([runtimeChannel, 'dev', 'prod', 'canary']));
+    for (const channel of knownChannels) {
+      const candidate = path.join(basePath, 'python-venvs', channel, process.platform);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
     }
 
     const legacyPath = path.join(basePath, 'python-venvs');
@@ -417,7 +441,37 @@ export class PathManager {
       return legacyPath;
     }
 
-    return platformPath;
+    return runtimeChannelPath;
+  }
+
+  private static resolveRuntimeChannel(): string {
+    const explicit = (process.env.AGLIT_RUNTIME_CHANNEL || '').trim().toLowerCase();
+    if (explicit) {
+      if (explicit === 'development') return 'dev';
+      if (explicit === 'production' || explicit === 'stable' || explicit === 'latest')
+        return 'prod';
+      if (explicit === 'beta' || explicit === 'alpha' || explicit === 'preview') return 'canary';
+      return explicit.replace(/[^a-z0-9_-]/g, '');
+    }
+
+    if (this.isDevMode()) {
+      return 'dev';
+    }
+
+    const updateChannel = (process.env.AGLIT_UPDATE_CHANNEL || '').trim().toLowerCase();
+    if (
+      updateChannel &&
+      !['latest', 'stable', 'prod', 'production', 'default'].includes(updateChannel)
+    ) {
+      return 'canary';
+    }
+
+    const userDataPath = (process.env.AGLIT_USER_DATA_PATH || '').toLowerCase();
+    if (userDataPath.includes('canary')) {
+      return 'canary';
+    }
+
+    return 'prod';
   }
 
   private static isLegacyVenvPathUsable(legacyPath: string): boolean {

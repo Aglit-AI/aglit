@@ -23,7 +23,6 @@ import {
   Earth,
   Home,
   LayoutGrid,
-  Printer,
   Puzzle,
   Settings,
   Shield,
@@ -408,6 +407,7 @@ export const Sidebar = memo(function Sidebar({
     'browser',
     'container',
     'devices',
+    'devices-tv',
     'devices-smart-home',
     'devices-printers',
   ];
@@ -446,21 +446,9 @@ export const Sidebar = memo(function Sidebar({
     },
     {
       view: 'devices',
-      label: t('common.sidebar.devices.items.tvs.label'),
+      label: 'Devices',
       Icon: Tv,
-      title: t('common.sidebar.devices.items.tvs.description'),
-    },
-    {
-      view: 'devices-smart-home',
-      label: t('common.sidebar.devices.items.smartHome.label'),
-      Icon: Home,
-      title: t('common.sidebar.devices.items.smartHome.description'),
-    },
-    {
-      view: 'devices-printers',
-      label: t('common.sidebar.devices.items.printers.label'),
-      Icon: Printer,
-      title: t('common.sidebar.devices.items.printers.description'),
+      title: 'TVs, printers, and smart home devices',
     },
     {
       view: 'browser',

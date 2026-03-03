@@ -23,6 +23,7 @@ export class HomeAssistantService {
   private status: HomeAssistantStatus = 'stopped';
   private startPromise: Promise<void> | null = null;
   private usingHelper = false;
+  private devBootstrapPromise: Promise<void> | null = null;
 
   async ensureRunning(baseUrl?: string): Promise<void> {
     if (!this.shouldManageLocalHomeAssistant(baseUrl)) {
@@ -206,9 +207,28 @@ export class HomeAssistantService {
     const venvDir = this.getVenvDir();
 
     if (!fs.existsSync(venvPython)) {
+      const maxWaitMs = 30_000;
+      const start = Date.now();
+      while (Date.now() - start < maxWaitMs) {
+        await new Promise(resolve => setTimeout(resolve, 500));
+        if (fs.existsSync(venvPython)) {
+          break;
+        }
+      }
+    }
+
+    if (!fs.existsSync(venvPython)) {
+      this.maybeBootstrapDevVenv(venvDir, venvPython);
+    }
+
+    if (!fs.existsSync(venvPython)) {
+      const devBootstrapActive = PathManager.isDevMode() && this.devBootstrapPromise !== null;
       throw new Error(
         `Home Assistant Python environment not found at ${venvDir}. ` +
-          `The venv should be pre-built and bundled with the app.`
+          `The venv should be pre-built and bundled with the app.` +
+          (devBootstrapActive
+            ? ` Dev bootstrap is currently running in the background; retry in a moment.`
+            : '')
       );
     }
 
@@ -226,6 +246,184 @@ export class HomeAssistantService {
 
     // Apply runtime patches for specific integrations
     this.applyGoveeLocalPortFallback();
+  }
+
+  private maybeBootstrapDevVenv(venvDir: string, venvPython: string): void {
+    if (!PathManager.isDevMode()) {
+      return;
+    }
+    if (process.env.AGLIT_HOME_ASSISTANT_DEV_BOOTSTRAP === '0') {
+      return;
+    }
+    if (fs.existsSync(venvPython)) {
+      return;
+    }
+    if (this.devBootstrapPromise) {
+      return;
+    }
+
+    const pythonCommand = this.resolveBootstrapPythonCommand();
+    if (!pythonCommand) {
+      return;
+    }
+
+    this.devBootstrapPromise = this.bootstrapDevVenv(venvDir, venvPython, pythonCommand).finally(
+      () => {
+        this.devBootstrapPromise = null;
+      }
+    );
+  }
+
+  private async bootstrapDevVenv(
+    venvDir: string,
+    venvPython: string,
+    pythonCommand: { command: string; prefixArgs: string[] }
+  ): Promise<void> {
+    console.warn(
+      `[HomeAssistant] Missing venv at ${venvDir}; bootstrapping local dev environment (homeassistant)...`
+    );
+
+    fs.mkdirSync(path.dirname(venvDir), { recursive: true });
+
+    const createVenv = await this.runCommandAsync(
+      pythonCommand.command,
+      [...pythonCommand.prefixArgs, '-m', 'venv', venvDir],
+      10 * 60 * 1000
+    );
+    if (createVenv.status !== 0) {
+      throw new Error(
+        createVenv.stderr?.trim() ||
+          createVenv.error?.message ||
+          'Failed to create Home Assistant virtual environment.'
+      );
+    }
+
+    const pipInstall = await this.runCommandAsync(
+      venvPython,
+      ['-m', 'pip', 'install', 'homeassistant'],
+      20 * 60 * 1000
+    );
+    if (pipInstall.status !== 0) {
+      try {
+        fs.rmSync(venvDir, { recursive: true, force: true });
+      } catch {
+        // Ignore cleanup failures.
+      }
+      throw new Error(
+        pipInstall.stderr?.trim() ||
+          pipInstall.error?.message ||
+          'Failed to install homeassistant into Home Assistant virtual environment.'
+      );
+    }
+
+    console.warn('[HomeAssistant] Dev Home Assistant venv bootstrap completed successfully.');
+  }
+
+  private resolveBootstrapPythonCommand(): { command: string; prefixArgs: string[] } | null {
+    const bundledHome = PathManager.getBundledPythonHomePath();
+    if (bundledHome) {
+      const bundledPython =
+        process.platform === 'win32'
+          ? path.join(bundledHome, 'python.exe')
+          : path.join(bundledHome, 'bin', 'python3.11');
+      if (fs.existsSync(bundledPython)) {
+        return { command: bundledPython, prefixArgs: [] };
+      }
+    }
+
+    const candidates =
+      process.platform === 'win32'
+        ? [
+            { command: 'py', prefixArgs: ['-3.11'] },
+            { command: 'py', prefixArgs: ['-3'] },
+            { command: 'python', prefixArgs: [] },
+          ]
+        : [
+            { command: 'python3.11', prefixArgs: [] },
+            { command: 'python3', prefixArgs: [] },
+            { command: 'python', prefixArgs: [] },
+          ];
+
+    for (const candidate of candidates) {
+      const check = spawnSync(candidate.command, [...candidate.prefixArgs, '--version'], {
+        stdio: 'ignore',
+        timeout: 5000,
+      });
+      if (check.status === 0) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  private async runCommandAsync(
+    command: string,
+    args: string[],
+    timeoutMs: number
+  ): Promise<{ status: number; stdout: string; stderr: string; error?: Error }> {
+    return await new Promise(resolve => {
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const child = spawn(
+        command,
+        args,
+        withWindowsHideSpawn({
+          env: getPythonEnv(),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      );
+
+      const settle = (result: {
+        status: number;
+        stdout: string;
+        stderr: string;
+        error?: Error;
+      }) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          // Ignore kill errors.
+        }
+        setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // Ignore kill errors.
+          }
+        }, 2000);
+        settle({
+          status: -1,
+          stdout,
+          stderr,
+          error: new Error(`Command timed out after ${timeoutMs}ms: ${command}`),
+        });
+      }, timeoutMs);
+
+      child.stdout?.on('data', chunk => {
+        stdout += chunk.toString();
+      });
+      child.stderr?.on('data', chunk => {
+        stderr += chunk.toString();
+      });
+      child.on('error', error => {
+        clearTimeout(timer);
+        settle({ status: -1, stdout, stderr, error });
+      });
+      child.on('close', code => {
+        clearTimeout(timer);
+        settle({ status: code ?? -1, stdout, stderr });
+      });
+    });
   }
 
   private async ensureConfig(): Promise<void> {
@@ -489,11 +687,15 @@ export class HomeAssistantService {
   }
 
   private getVenvPython(): string {
-    return path.join(this.getVenvDir(), 'bin', 'python3');
+    const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+    const pythonBin = process.platform === 'win32' ? 'python.exe' : 'python3';
+    return path.join(this.getVenvDir(), binDir, pythonBin);
   }
 
   private getHassExecutable(): string {
-    return path.join(this.getVenvDir(), 'bin', 'hass');
+    const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
+    const hassBin = process.platform === 'win32' ? 'hass.exe' : 'hass';
+    return path.join(this.getVenvDir(), binDir, hassBin);
   }
 
   private getHomeAssistantHelper(): string | null {

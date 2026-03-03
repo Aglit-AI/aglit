@@ -1,575 +1,456 @@
-import { type TypedTFunction, useTypedTranslation } from '@/i18n';
-
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AppWindow, Monitor, PlayCircle } from 'lucide-react';
+import { Home, Monitor, Printer, RefreshCw } from 'lucide-react';
 
 import { DetailSectionCard } from '../../components/DetailSectionCard';
-import { Dialog } from '../../components/Dialog';
-import { ListCard } from '../../components/ListCard';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { BaseListItem, TabConfig } from '../../components/layouts';
 import { executeTool } from '../../hooks/useToolsAPI';
 import { usePageStore } from '../../stores/pageStore';
-import { type TvDevice, useTvStore } from '../../stores/tvStore';
+import type { PrinterDevice } from '../../stores/printerStore';
+import { usePrinterStore } from '../../stores/printerStore';
+import type { TvDevice } from '../../stores/tvStore';
+import { useTvStore } from '../../stores/tvStore';
 
-type TvApp = {
-  id: string;
+type SmartHomeEntitySummary = {
+  entity_id: string;
+  state: string;
+};
+
+type SmartHomeDeviceSummary = {
+  device_id: string;
   name: string;
+  manufacturer?: string;
+  model?: string;
+  entities: SmartHomeEntitySummary[];
 };
 
-type DevicesListItem = BaseListItem & {
-  tvDevice: TvDevice;
+type UnifiedDeviceType = 'tv' | 'printer' | 'smart_home';
+
+type UnifiedDevicesListItem = BaseListItem & {
+  deviceType: UnifiedDeviceType;
+  tvDevice?: TvDevice;
+  printerDevice?: PrinterDevice;
+  smartHomeDevice?: SmartHomeDeviceSummary;
 };
 
-const CRUNCHYROLL_ANDROID_PACKAGE = 'com.crunchyroll.crunchyroid';
-const CRUNCHYROLL_ROKU_APP_ID = '2595';
-const CRUNCHYROLL_TOOL_ID = 'custom_web_crunchyroll';
-
-const formatDeviceName = (device: TvDevice): string => {
+const formatTvName = (device: TvDevice): string => {
   return device.name || device.model || device.product || device.device || device.id;
 };
 
-const formatDeviceSubtitle = (device: TvDevice, t: TypedTFunction): string => {
-  const platform =
-    device.platform === 'roku'
-      ? t('devicesPage.tv.platform.roku')
-      : t('devicesPage.tv.platform.androidTv');
+const formatTvDescription = (device: TvDevice): string => {
+  const platform = device.platform === 'roku' ? 'Roku TV' : 'Android TV';
   const connection = device.ip ? `${device.ip}${device.port ? `:${device.port}` : ''}` : device.id;
   return `${platform} · ${connection}`;
 };
 
-const needsPairing = (device: TvDevice): boolean => {
-  return device.platform === 'androidtv' && device.status !== 'device' && !device.remotePaired;
+const formatPrinterName = (printer: PrinterDevice): string => {
+  return printer.name || printer.id || 'Unknown printer';
 };
 
-const getDeviceApps = (device: TvDevice): TvApp[] => {
-  if (Array.isArray(device.appsDetailed) && device.appsDetailed.length > 0) {
-    return device.appsDetailed;
-  }
-  if (Array.isArray(device.appsInstalled)) {
-    return device.appsInstalled.map(id => ({ id, name: id }));
-  }
-  return [];
+const formatPrinterDescription = (printer: PrinterDevice): string => {
+  const status = printer.status || (printer.online === false ? 'Offline' : 'Unknown status');
+  const location = printer.location ? ` · ${printer.location}` : '';
+  return `Printer · ${status}${location}`;
 };
 
-const resolveCrunchyrollTool = (app: TvApp, device: TvDevice): string | null => {
-  if (device.platform === 'androidtv' && app.id === CRUNCHYROLL_ANDROID_PACKAGE) {
-    return CRUNCHYROLL_TOOL_ID;
+const formatSmartHomeDescription = (device: SmartHomeDeviceSummary): string => {
+  const summary = [device.manufacturer, device.model].filter(Boolean).join(' · ');
+  if (summary) {
+    return `Smart Home · ${summary}`;
   }
-  if (device.platform === 'roku' && app.id === CRUNCHYROLL_ROKU_APP_ID) {
-    return CRUNCHYROLL_TOOL_ID;
-  }
-  return null;
+  return `Smart Home · ${device.entities.length} entities`;
 };
 
-const DeviceDetailsPanel = ({ item }: { item: DevicesListItem }) => {
-  const { t } = useTypedTranslation();
-  const device = item.tvDevice;
-  const platformLabel =
-    device.platform === 'roku'
-      ? t('devicesPage.tv.platform.roku')
-      : device.platform === 'androidtv'
-        ? t('devicesPage.tv.platform.androidTv')
-        : (device.platform ?? t('common.status.unknown'));
+const formatDeviceTypeLabel = (item: UnifiedDevicesListItem): string => {
+  switch (item.deviceType) {
+    case 'tv':
+      return 'TV';
+    case 'printer':
+      return 'Printer';
+    case 'smart_home':
+      return 'Smart Home';
+    default:
+      return 'Device';
+  }
+};
+
+const formatDetailSubtitle = (item: UnifiedDevicesListItem): string => {
+  switch (item.deviceType) {
+    case 'tv':
+      return item.tvDevice ? formatTvDescription(item.tvDevice) : 'TV device';
+    case 'printer':
+      return item.printerDevice ? formatPrinterDescription(item.printerDevice) : 'Printer device';
+    case 'smart_home':
+      return item.smartHomeDevice ? formatSmartHomeDescription(item.smartHomeDevice) : 'Smart home';
+    default:
+      return 'Device';
+  }
+};
+
+const DeviceDetailsPanel = ({ item }: { item: UnifiedDevicesListItem }) => {
+  const setCurrentView = usePageStore(state => state.setCurrentView);
 
   return (
     <div className="space-y-6 py-6">
-      <DetailSectionCard
-        title={t('devicesPage.tv.setupChecklist.title')}
-        description={t('devicesPage.tv.setupChecklist.description')}
-      >
-        {device.platform === 'roku' ? (
-          <ul className="space-y-1 text-sm text-slate-300">
-            <li>{t('devicesPage.tv.setupChecklist.roku.step1')}</li>
-            <li>{t('devicesPage.tv.setupChecklist.roku.step2')}</li>
-            <li>{t('devicesPage.tv.setupChecklist.roku.step3')}</li>
-          </ul>
-        ) : (
-          <ul className="space-y-1 text-sm text-slate-300">
-            <li>{t('devicesPage.tv.setupChecklist.android.step1')}</li>
-            <li>{t('devicesPage.tv.setupChecklist.android.step2')}</li>
-            <li>{t('devicesPage.tv.setupChecklist.android.step3')}</li>
-          </ul>
-        )}
-      </DetailSectionCard>
-
-      <DetailSectionCard
-        title={t('devicesPage.tv.deviceStatus.title')}
-        description={t('devicesPage.tv.deviceStatus.description')}
-      >
+      <DetailSectionCard title="Device Summary" description="Core details for the selected device.">
         <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-              {t('devicesPage.tv.labels.name')}
-            </p>
-            <p className="mt-1 text-slate-100">{formatDeviceName(device)}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Type</p>
+            <p className="mt-1 text-slate-100">{formatDeviceTypeLabel(item)}</p>
           </div>
           <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-              {t('devicesPage.tv.labels.status')}
-            </p>
-            <p className="mt-1 text-slate-100">{device.status}</p>
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Name</p>
+            <p className="mt-1 text-slate-100">{item.name}</p>
           </div>
-          <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-              {t('devicesPage.tv.labels.platform')}
-            </p>
-            <p className="mt-1 text-slate-100">{platformLabel}</p>
+          <div className="sm:col-span-2">
+            <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Connection</p>
+            <p className="mt-1 text-slate-100">{formatDetailSubtitle(item)}</p>
           </div>
-          {device.platform === 'androidtv' && (
-            <div>
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                {t('devicesPage.tv.labels.adb')}
-              </p>
-              <p className="mt-1 text-slate-100">
-                {device.adbEnabled ? t('common.status.enabled') : t('common.status.disabled')}
-              </p>
-            </div>
-          )}
-          {device.mac && (
-            <div className="sm:col-span-2">
-              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">
-                {t('devicesPage.tv.labels.mac')}
-              </p>
-              <p className="mt-1 text-slate-100">{device.mac}</p>
-            </div>
-          )}
         </div>
       </DetailSectionCard>
-    </div>
-  );
-};
 
-const DeviceAppsPanel = ({ item }: { item: DevicesListItem }) => {
-  const { t } = useTypedTranslation();
-  const device = item.tvDevice;
-  const apps = useMemo(() => getDeviceApps(device), [device]);
-  const setCurrentView = usePageStore(state => state.setCurrentView);
-  const setToolPageToolId = usePageStore(state => state.setToolPageToolId);
-
-  const handleOpenApp = useCallback(
-    async (appId: string) => {
-      await executeTool({
-        toolName: 'p1_device',
-        args: {
-          device: 'tv',
-          action: 'launch_app',
-          args: {
-            deviceId: device.id,
-            packageName: appId,
-          },
-        },
-        x_aglit_ai_tool_reason: 'UI: Launch TV app',
-      });
-    },
-    [device.id]
-  );
-
-  return (
-    <div className="space-y-6 py-6">
-      <DetailSectionCard
-        title={t('devicesPage.tv.installedApps.title')}
-        description={t('devicesPage.tv.installedApps.description')}
-      >
-        {apps.length === 0 ? (
-          <div className="text-sm text-slate-400">{t('devicesPage.tv.installedApps.empty')}</div>
-        ) : (
-          <div className="grid gap-3">
-            {apps.map(app => {
-              const toolId = resolveCrunchyrollTool(app, device);
-              return (
-                <div
-                  key={app.id}
-                  className="flex flex-col gap-2 rounded-2xl border border-slate-800/60 bg-slate-950/50 px-4 py-3 text-sm text-slate-200 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <p className="font-medium text-slate-100">{app.name}</p>
-                    <p className="text-xs text-slate-500">{app.id}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleOpenApp(app.id)}
-                      className="inline-flex items-center gap-2 rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
-                    >
-                      <PlayCircle className="h-3.5 w-3.5" />
-                      {t('devicesPage.tv.installedApps.open')}
-                    </button>
-                    {toolId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setToolPageToolId(toolId);
-                          setCurrentView('tools-custom');
-                        }}
-                        className="inline-flex items-center gap-2 rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
-                      >
-                        <AppWindow className="h-3.5 w-3.5" />
-                        {t('devicesPage.tv.installedApps.tools')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
+      {item.deviceType === 'tv' && item.tvDevice && (
+        <DetailSectionCard title="TV Status" description="Platform and pairing state.">
+          <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Platform</p>
+              <p className="mt-1 text-slate-100">{item.tvDevice.platform || 'Unknown'}</p>
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Status</p>
+              <p className="mt-1 text-slate-100">{item.tvDevice.status}</p>
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Remote Paired</p>
+              <p className="mt-1 text-slate-100">{item.tvDevice.remotePaired ? 'Yes' : 'No'}</p>
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">ADB Enabled</p>
+              <p className="mt-1 text-slate-100">{item.tvDevice.adbEnabled ? 'Yes' : 'No'}</p>
+            </div>
           </div>
-        )}
-      </DetailSectionCard>
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => setCurrentView('devices-tv')}
+              className="inline-flex items-center rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
+            >
+              Open TV Controls
+            </button>
+          </div>
+        </DetailSectionCard>
+      )}
+
+      {item.deviceType === 'printer' && item.printerDevice && (
+        <DetailSectionCard title="Printer Status" description="Queue and connectivity details.">
+          <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2">
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Status</p>
+              <p className="mt-1 text-slate-100">
+                {item.printerDevice.status ||
+                  (item.printerDevice.online === false ? 'Offline' : 'Unknown')}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Default</p>
+              <p className="mt-1 text-slate-100">{item.printerDevice.isDefault ? 'Yes' : 'No'}</p>
+            </div>
+            {item.printerDevice.driver && (
+              <div>
+                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Driver</p>
+                <p className="mt-1 text-slate-100">{item.printerDevice.driver}</p>
+              </div>
+            )}
+            {item.printerDevice.uri && (
+              <div className="sm:col-span-2">
+                <p className="text-xs uppercase tracking-[0.2em] text-slate-500">URI</p>
+                <p className="mt-1 break-all text-slate-100">{item.printerDevice.uri}</p>
+              </div>
+            )}
+          </div>
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => setCurrentView('devices-printers')}
+              className="inline-flex items-center rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
+            >
+              Open Printer Controls
+            </button>
+          </div>
+        </DetailSectionCard>
+      )}
+
+      {item.deviceType === 'smart_home' && item.smartHomeDevice && (
+        <DetailSectionCard
+          title="Smart Home Entities"
+          description="Entity IDs reported by Home Assistant."
+        >
+          {item.smartHomeDevice.entities.length === 0 ? (
+            <div className="text-sm text-slate-400">No entities reported.</div>
+          ) : (
+            <div className="grid gap-2">
+              {item.smartHomeDevice.entities.slice(0, 40).map(entity => (
+                <div
+                  key={entity.entity_id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/70 bg-slate-950/60 px-3 py-2 text-sm"
+                >
+                  <span className="text-slate-100">{entity.entity_id}</span>
+                  <span className="text-xs text-slate-400">{entity.state}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="mt-4">
+            <button
+              type="button"
+              onClick={() => setCurrentView('devices-smart-home')}
+              className="inline-flex items-center rounded-full border border-slate-700/60 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
+            >
+              Open Smart Home Controls
+            </button>
+          </div>
+        </DetailSectionCard>
+      )}
     </div>
   );
 };
 
 export function DevicesPage() {
-  const { t } = useTypedTranslation();
-  const devices = useTvStore(state => state.devices);
-  const loading = useTvStore(state => state.loading);
-  const error = useTvStore(state => state.error);
+  const tvDevices = useTvStore(state => state.devices);
+  const tvLoading = useTvStore(state => state.loading);
+  const tvError = useTvStore(state => state.error);
   const loadTvs = useTvStore(state => state.loadTvs);
-  const lastFetchedAt = useTvStore(state => state.lastFetchedAt);
+
+  const printers = usePrinterStore(state => state.printers);
+  const printerLoading = usePrinterStore(state => state.loading);
+  const printerError = usePrinterStore(state => state.error);
+  const loadPrinters = usePrinterStore(state => state.loadPrinters);
+
+  const [smartHomeDevices, setSmartHomeDevices] = useState<SmartHomeDeviceSummary[]>([]);
+  const [smartHomeLoading, setSmartHomeLoading] = useState(false);
+  const [smartHomeError, setSmartHomeError] = useState<string | null>(null);
+  const [smartHomeInstalling, setSmartHomeInstalling] = useState(false);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [pairingDevice, setPairingDevice] = useState<DevicesListItem | null>(null);
-  const [isPairDialogOpen, setIsPairDialogOpen] = useState(false);
-  const [pairingIp, setPairingIp] = useState('');
-  const [pairingPort, setPairingPort] = useState('');
-  const [connectPort, setConnectPort] = useState('5555');
-  const [pairingCode, setPairingCode] = useState('');
-  const [pairingStatus, setPairingStatus] = useState<string | null>(null);
-  const [pairingBusy, setPairingBusy] = useState(false);
-  const [checkingBusy, setCheckingBusy] = useState(false);
 
-  const loadDevices = useCallback(async () => {
-    await loadTvs({ includePackages: true, includeMdns: true, mdnsTimeoutMs: 800 });
-  }, [loadTvs]);
+  const loadSmartHomeDevices = useCallback(async () => {
+    setSmartHomeLoading(true);
+    if (!smartHomeInstalling) {
+      setSmartHomeError(null);
+    }
+
+    try {
+      const collected: SmartHomeDeviceSummary[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+
+      while (pages < 5) {
+        const result = await executeTool({
+          toolName: 'p1_device',
+          args: {
+            device: 'smart_home',
+            action: 'list_devices',
+            args: {
+              limit: 100,
+              cursor,
+            },
+          },
+          x_aglit_ai_tool_reason: 'UI: List smart home devices for unified devices page',
+        });
+
+        if (!result.success || !result.data) {
+          throw new Error(result.error || 'Unable to load smart home devices.');
+        }
+
+        const payload = result.data as {
+          devices?: SmartHomeDeviceSummary[];
+          nextCursor?: string;
+        };
+
+        if (Array.isArray(payload.devices)) {
+          collected.push(...payload.devices);
+        }
+
+        cursor = payload.nextCursor;
+        pages += 1;
+
+        if (!cursor) {
+          break;
+        }
+      }
+
+      setSmartHomeDevices(collected);
+      setSmartHomeInstalling(false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const installInProgress =
+        message.toLowerCase().includes('dev bootstrap is currently running') ||
+        message.toLowerCase().includes('bootstrapping local dev environment');
+      if (installInProgress) {
+        setSmartHomeInstalling(true);
+        setSmartHomeError(null);
+      } else {
+        setSmartHomeInstalling(false);
+        setSmartHomeError(message);
+      }
+    } finally {
+      setSmartHomeLoading(false);
+    }
+  }, [smartHomeInstalling]);
+
+  const refreshAllDevices = useCallback(async () => {
+    await Promise.all([
+      loadTvs({ includePackages: false, includeMdns: true, mdnsTimeoutMs: 600 }),
+      loadPrinters({ includeOffline: true }),
+      loadSmartHomeDevices(),
+    ]);
+  }, [loadPrinters, loadSmartHomeDevices, loadTvs]);
 
   useEffect(() => {
-    const isFresh = lastFetchedAt ? Date.now() - lastFetchedAt < 30_000 : false;
-    if (!isFresh) {
-      void loadDevices();
-    }
-  }, [lastFetchedAt, loadDevices]);
+    void refreshAllDevices();
+  }, [refreshAllDevices]);
 
-  const deviceItems = useMemo(() => {
+  useEffect(() => {
+    if (!smartHomeInstalling) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void loadSmartHomeDevices();
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [loadSmartHomeDevices, smartHomeInstalling]);
+
+  const allItems = useMemo<UnifiedDevicesListItem[]>(() => {
     const now = new Date().toISOString();
-    return devices.map(device => ({
-      id: device.id,
-      name: formatDeviceName(device),
-      description: formatDeviceSubtitle(device, t),
-      icon: <Monitor className="h-4 w-4" />,
+
+    const tvItems: UnifiedDevicesListItem[] = tvDevices.map(tvDevice => ({
+      id: `tv:${tvDevice.id}`,
+      name: formatTvName(tvDevice),
+      description: formatTvDescription(tvDevice),
       createdAt: now,
-      tvDevice: device,
+      icon: <Monitor className="h-4 w-4" />,
+      deviceType: 'tv',
+      tvDevice,
     }));
-  }, [devices, t]);
+
+    const printerItems: UnifiedDevicesListItem[] = printers.map(printerDevice => ({
+      id: `printer:${printerDevice.id}`,
+      name: formatPrinterName(printerDevice),
+      description: formatPrinterDescription(printerDevice),
+      createdAt: now,
+      icon: <Printer className="h-4 w-4" />,
+      deviceType: 'printer',
+      printerDevice,
+    }));
+
+    const smartHomeItems: UnifiedDevicesListItem[] = smartHomeDevices.map(device => ({
+      id: `smart-home:${device.device_id}`,
+      name: device.name || device.device_id,
+      description: formatSmartHomeDescription(device),
+      createdAt: now,
+      icon: <Home className="h-4 w-4" />,
+      deviceType: 'smart_home',
+      smartHomeDevice: device,
+    }));
+
+    return [...tvItems, ...printerItems, ...smartHomeItems].sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+  }, [printers, smartHomeDevices, tvDevices]);
 
   const filteredItems = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return deviceItems;
-    return deviceItems.filter(item =>
-      [item.name, item.description, item.tvDevice.id]
+    if (!query) {
+      return allItems;
+    }
+
+    return allItems.filter(item => {
+      const searchable = [
+        item.name,
+        item.description,
+        item.tvDevice?.id,
+        item.tvDevice?.ip,
+        item.printerDevice?.id,
+        item.printerDevice?.uri,
+        item.smartHomeDevice?.device_id,
+        item.smartHomeDevice?.entities.map(entity => entity.entity_id).join(' '),
+      ]
         .filter(Boolean)
         .join(' ')
-        .toLowerCase()
-        .includes(query)
-    );
-  }, [deviceItems, searchQuery]);
+        .toLowerCase();
+
+      return searchable.includes(query);
+    });
+  }, [allItems, searchQuery]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      return;
+    }
+    const stillExists = allItems.some(item => item.id === selectedId);
+    if (!stillExists) {
+      setSelectedId(null);
+    }
+  }, [allItems, selectedId]);
 
   const selectedItem = useMemo(
-    () => deviceItems.find(item => item.id === selectedId) ?? null,
-    [deviceItems, selectedId]
+    () => allItems.find(item => item.id === selectedId) ?? null,
+    [allItems, selectedId]
   );
 
-  const detailTabs = useMemo<TabConfig[]>(() => {
-    if (!selectedItem) return [];
-    return [
+  const tabs = useMemo<TabConfig[]>(
+    () => [
       {
         id: 'details',
-        label: t('devicesPage.tv.tabs.details'),
+        label: 'Details',
         component: DeviceDetailsPanel,
       },
-      {
-        id: 'apps',
-        label: t('devicesPage.tv.tabs.apps'),
-        component: DeviceAppsPanel,
-      },
-    ];
-  }, [selectedItem, t]);
-
-  const openPairDialog = useCallback((item: DevicesListItem) => {
-    const device = item.tvDevice;
-    setPairingDevice(item);
-    setSelectedId(item.id);
-    setPairingIp(device.ip ?? '');
-    setPairingPort(
-      device.pairingPort ? String(device.pairingPort) : device.port ? String(device.port) : ''
-    );
-    setConnectPort('5555');
-    setPairingCode('');
-    setPairingStatus(null);
-    setIsPairDialogOpen(true);
-  }, []);
-
-  const closePairDialog = useCallback(() => {
-    setIsPairDialogOpen(false);
-    setPairingDevice(null);
-    setPairingStatus(null);
-  }, []);
-
-  const handlePairDevice = useCallback(async () => {
-    if (!pairingIp || !pairingPort || !pairingCode) {
-      setPairingStatus(t('devicesPage.tv.pair.status.enterIpPairPortCode'));
-      return;
-    }
-
-    const isRemotePairing =
-      pairingDevice?.tvDevice.remoteAvailable || pairingDevice?.tvDevice.status === 'mdns';
-    setPairingBusy(true);
-    setPairingStatus(null);
-    try {
-      await executeTool({
-        toolName: 'p1_device',
-        args: {
-          device: 'tv',
-          action: 'pair',
-          args: {
-            ip: pairingIp,
-            port: Number(pairingPort),
-            pairingPort: Number(pairingPort),
-            pairingCode,
-            pairingProtocol: isRemotePairing ? 'androidtv-remote' : 'adb',
-          },
-        },
-        x_aglit_ai_tool_reason: 'UI: Pair Android TV device',
-      });
-      setPairingStatus(
-        isRemotePairing
-          ? t('devicesPage.tv.pair.status.remoteSent')
-          : t('devicesPage.tv.pair.status.requestSent')
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setPairingStatus(message);
-    } finally {
-      setPairingBusy(false);
-    }
-  }, [pairingCode, pairingDevice, pairingIp, pairingPort, t]);
-
-  const handleCheckPairing = useCallback(async () => {
-    if (!pairingIp || !connectPort) {
-      setPairingStatus(t('devicesPage.tv.pair.status.enterIpConnectPort'));
-      return;
-    }
-
-    const isRemotePairing =
-      pairingDevice?.tvDevice.remoteAvailable || pairingDevice?.tvDevice.status === 'mdns';
-    setCheckingBusy(true);
-    setPairingStatus(null);
-    try {
-      if (!isRemotePairing) {
-        await executeTool({
-          toolName: 'p1_device',
-          args: {
-            device: 'tv',
-            action: 'connect',
-            args: {
-              ip: pairingIp,
-              port: Number(connectPort),
-            },
-          },
-          x_aglit_ai_tool_reason: 'UI: Connect Android TV device',
-        });
-      }
-      const refreshed = await loadTvs({
-        includePackages: true,
-        includeMdns: true,
-        mdnsTimeoutMs: 800,
-      });
-      const matched = refreshed.find(device => device.ip === pairingIp);
-      if (matched && (matched.status === 'device' || matched.remotePaired)) {
-        setPairingStatus(
-          matched.remotePaired
-            ? t('devicesPage.tv.pair.status.remoteComplete')
-            : t('devicesPage.tv.pair.status.pairingComplete')
-        );
-      } else {
-        setPairingStatus(t('devicesPage.tv.pair.status.notConnectedYet'));
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setPairingStatus(message);
-    } finally {
-      setCheckingBusy(false);
-    }
-  }, [connectPort, loadTvs, pairingDevice, pairingIp, t]);
-
-  const renderDeviceItem = useCallback(
-    (item: DevicesListItem, _isSelected: boolean, onClick: () => void) => {
-      const device = item.tvDevice;
-      const requiresPairing = needsPairing(device);
-      const actionLabel = requiresPairing
-        ? t('devicesPage.tv.list.actionPair')
-        : t('common.action.configure');
-      const badges = requiresPairing ? [t('devicesPage.tv.list.badgeNeedsPairing')] : undefined;
-      return (
-        <ListCard
-          key={item.id}
-          id={item.id}
-          title={item.name}
-          description={item.description}
-          icon={item.icon}
-          badges={badges}
-          actionLabel={actionLabel}
-          onClick={() => {
-            if (requiresPairing) {
-              openPairDialog(item);
-              return;
-            }
-            onClick();
-          }}
-        />
-      );
-    },
-    [openPairDialog, t]
+    ],
+    []
   );
 
+  const isLoading = tvLoading || printerLoading || smartHomeLoading || smartHomeInstalling;
+  const combinedError = [tvError, printerError, smartHomeError].filter(Boolean).join(' | ') || null;
+
   return (
-    <div className="flex h-full flex-col">
-      <SearchListLayout selectedId={selectedId} onBack={() => setSelectedId(null)}>
-        <SearchList<DevicesListItem>
-          items={filteredItems}
-          selectedId={selectedId ?? undefined}
-          onSelect={setSelectedId}
-          loading={loading}
-          error={error}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          searchPlaceholder={t('devicesPage.tv.list.searchPlaceholder')}
-          pageTitle={t('devicesPage.tv.list.pageTitle')}
-          pageDescription={t('devicesPage.tv.list.pageDescription')}
-          emptyStateTitle={t('devicesPage.tv.list.emptyStateTitle')}
-          emptyStateDescription={t('devicesPage.tv.list.emptyStateDescription')}
-          noResultsTitle={t('devicesPage.tv.list.noResultsTitle')}
-          noResultsDescription={t('devicesPage.tv.list.noResultsDescription')}
-          renderItem={renderDeviceItem}
-        />
-
-        <DetailView<DevicesListItem>
-          item={selectedItem}
-          tabs={detailTabs}
-          actions={[]}
-          title={selectedItem?.name}
-          subtitle={selectedItem ? formatDeviceSubtitle(selectedItem.tvDevice, t) : undefined}
-          emptyStateTitle={t('devicesPage.tv.detail.emptyStateTitle')}
-          emptyStateDescription={t('devicesPage.tv.detail.emptyStateDescription')}
-          onBack={() => setSelectedId(null)}
-        />
-      </SearchListLayout>
-
-      <Dialog
-        isOpen={isPairDialogOpen}
-        onClose={closePairDialog}
-        title={
-          pairingDevice
-            ? t('devicesPage.tv.pair.dialogTitleWithName', {
-                name: formatDeviceName(pairingDevice.tvDevice),
-              })
-            : t('devicesPage.tv.pair.dialogTitleDefault')
+    <SearchListLayout selectedId={selectedId} onBack={() => setSelectedId(null)} className="h-full">
+      <SearchList<UnifiedDevicesListItem>
+        items={filteredItems}
+        selectedId={selectedId}
+        onSelect={setSelectedId}
+        loading={isLoading}
+        error={combinedError}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Search TVs, printers, and smart home devices"
+        pageTitle="Devices"
+        pageDescription="Unified inventory across TVs, printers, and smart home integrations."
+        emptyStateTitle="No devices found"
+        emptyStateDescription="No TVs, printers, or smart home devices are currently available."
+        noResultsTitle="No matching devices"
+        noResultsDescription="Try a broader search term."
+        headerPrimaryActions={
+          <button
+            type="button"
+            onClick={() => void refreshAllDevices()}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-700/60 bg-slate-900/70 px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-slate-500/80 hover:text-white"
+          >
+            <RefreshCw size={16} /> Refresh
+          </button>
         }
-        maxWidth="sm"
-      >
-        <div className="space-y-4">
-          <div className="rounded-xl border border-slate-800/70 bg-slate-950/70 p-4 text-xs text-slate-400">
-            {t('devicesPage.tv.pair.instructions')}
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              {t('devicesPage.tv.pair.ipAddress')}
-            </label>
-            <input
-              type="text"
-              value={pairingIp}
-              onChange={e => setPairingIp(e.target.value)}
-              placeholder={t('devicesPage.tv.pair.ipPlaceholder')}
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              {t('devicesPage.tv.pair.pairingPort')}
-            </label>
-            <input
-              type="text"
-              value={pairingPort}
-              onChange={e => setPairingPort(e.target.value)}
-              placeholder={t('devicesPage.tv.pair.pairingPortPlaceholder')}
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              {t('devicesPage.tv.pair.pairingCode')}
-            </label>
-            <input
-              type="text"
-              value={pairingCode}
-              onChange={e => setPairingCode(e.target.value)}
-              placeholder={t('devicesPage.tv.pair.pairingCodePlaceholder')}
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium uppercase tracking-wide text-slate-400 mb-1">
-              {t('devicesPage.tv.pair.connectPort')}
-            </label>
-            <input
-              type="text"
-              value={connectPort}
-              onChange={e => setConnectPort(e.target.value)}
-              placeholder={t('devicesPage.tv.pair.connectPortPlaceholder')}
-              className="w-full rounded-xl border border-slate-700/60 bg-slate-950/80 px-3 py-2 text-sm text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none"
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              {t('devicesPage.tv.pair.connectPortHint')}
-            </p>
-          </div>
-
-          {pairingStatus && (
-            <div className="rounded-xl border border-slate-800/70 bg-slate-950/70 px-3 py-2 text-xs text-slate-300">
-              {pairingStatus}
-            </div>
-          )}
-
-          <div className="flex items-center justify-end gap-3 pt-2">
-            <button
-              type="button"
-              onClick={closePairDialog}
-              className="rounded-xl border border-slate-700/60 px-4 py-2 text-sm font-medium text-slate-200 hover:bg-slate-800/80 transition-colors duration-200"
-            >
-              {t('common.action.close')}
-            </button>
-            <button
-              type="button"
-              onClick={handlePairDevice}
-              disabled={pairingBusy || !pairingIp || !pairingPort || !pairingCode}
-              className="rounded-xl border border-sky-400/40 bg-sky-500/20 px-4 py-2 text-sm font-medium text-sky-100 transition-colors duration-200 hover:border-sky-400/60 hover:bg-sky-500/30 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {pairingBusy ? t('devicesPage.tv.pair.pairingBusy') : t('devicesPage.tv.pair.pair')}
-            </button>
-            <button
-              type="button"
-              onClick={handleCheckPairing}
-              disabled={checkingBusy || !pairingIp || !connectPort}
-              className="rounded-xl border border-slate-700/60 px-4 py-2 text-sm font-medium text-slate-200 transition-colors duration-200 hover:bg-slate-800/80 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {checkingBusy ? t('common.status.checking') : t('devicesPage.tv.pair.checkPairing')}
-            </button>
-          </div>
-        </div>
-      </Dialog>
-    </div>
+      />
+      <DetailView<UnifiedDevicesListItem>
+        item={selectedItem}
+        tabs={tabs}
+        actions={[]}
+        title={selectedItem?.name ?? 'Device'}
+        subtitle={selectedItem ? formatDetailSubtitle(selectedItem) : undefined}
+        emptyStateTitle="Select a device"
+        emptyStateDescription="Choose a device from the list to view details."
+        onBack={() => setSelectedId(null)}
+      />
+    </SearchListLayout>
   );
 }

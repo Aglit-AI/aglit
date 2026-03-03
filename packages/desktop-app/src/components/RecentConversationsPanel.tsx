@@ -15,6 +15,7 @@ import {
   FlaskConical,
   GitBranch,
   Globe,
+  ListTodo,
   MessageCircle,
   Plug,
   Search,
@@ -95,7 +96,7 @@ interface PendingApprovalRow {
 }
 */
 
-type ConversationChannel = 'remote-mcp' | 'public-chat' | 'local';
+type ConversationChannel = 'remote-mcp' | 'public-chat' | 'task' | 'local';
 
 const normalizeMetadataValue = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -125,6 +126,13 @@ const resolveConversationChannel = (
     normalizeMetadataValue(activeEntry?.provider);
   const mode = normalizeMetadataValue(contextRecord?.mode);
   const sourceValue = normalizeMetadataValue(contextRecord?.source);
+  const channelLabel = normalizeMetadataValue(
+    sessionContext?.channel ?? (contextRecord?.channel as string | undefined)
+  );
+
+  if (channelLabel === 'task' || mode === 'task_builder' || sourceValue === 'task_builder') {
+    return 'task';
+  }
 
   if (provider === 'remote-mcp' || mode === 'remote-mcp') {
     return 'remote-mcp';
@@ -132,9 +140,6 @@ const resolveConversationChannel = (
 
   const visibility = normalizeMetadataValue(contextRecord?.visibility);
   const audience = normalizeMetadataValue(contextRecord?.audience);
-  const channelLabel = normalizeMetadataValue(
-    sessionContext?.channel ?? (contextRecord?.channel as string | undefined)
-  );
   const explicitPublicFlag =
     contextRecord?.public === true ||
     contextRecord?.publicChat === true ||
@@ -261,6 +266,8 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
       return <Plug size={12} className={className} />;
     case 'public-chat':
       return <Globe size={12} className={className} />;
+    case 'task':
+      return <ListTodo size={12} className={className} />;
     default:
       return <MessageCircle size={12} className={className} />;
   }

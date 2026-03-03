@@ -10,6 +10,7 @@ export type View =
   | 'tools-mcp'
   | 'skills'
   | 'devices'
+  | 'devices-tv'
   | 'devices-smart-home'
   | 'devices-printers'
   | 'security-sessions'
