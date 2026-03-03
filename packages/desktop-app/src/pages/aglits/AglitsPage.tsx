@@ -362,6 +362,81 @@ function ResourcesTab({
   );
 }
 
+function HistoryTab({ history, loading, error }: HistoryTabProps) {
+  if (loading) {
+    return (
+      <div className="py-8 text-sm text-slate-300">
+        <div className="inline-flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          Loading history...
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return <div className="py-8 text-sm text-rose-300">Failed to load history: {error}</div>;
+  }
+
+  if (history.length === 0) {
+    return (
+      <div className="py-8 text-sm text-slate-400">
+        No history entries yet for this aglit reference.
+      </div>
+    );
+  }
+
+  const sortedEntries = [...history].sort((a, b) => {
+    const left = Number.isFinite(Date.parse(a.timestamp)) ? Date.parse(a.timestamp) : 0;
+    const right = Number.isFinite(Date.parse(b.timestamp)) ? Date.parse(b.timestamp) : 0;
+    return right - left;
+  });
+
+  return (
+    <div className="py-4 space-y-3">
+      {sortedEntries.map(entry => {
+        const sourceLabel =
+          entry.source === 'git'
+            ? 'Git Log'
+            : entry.source === 'server_audit'
+              ? 'Server Audit'
+              : 'Local History';
+        return (
+          <article
+            key={entry.id}
+            className="rounded-xl border border-slate-700/70 bg-slate-900/40 p-3"
+          >
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
+              <span className="rounded border border-slate-600/70 px-1.5 py-0.5 uppercase tracking-wide">
+                {sourceLabel}
+              </span>
+              <span>{new Date(entry.timestamp).toLocaleString()}</span>
+              <span className="rounded border border-slate-700/80 bg-slate-950 px-1.5 py-0.5">
+                {entry.action}
+              </span>
+              {entry.commitShortHash ? (
+                <span className="font-mono text-slate-300">{entry.commitShortHash}</span>
+              ) : null}
+            </div>
+
+            <div className="mt-2 text-sm font-medium text-slate-100">{entry.summary}</div>
+
+            <div className="mt-2 text-xs text-slate-300">
+              <div>
+                Actor: {entry.actorEmail || entry.actor || 'unknown'}
+                {entry.actorUserId ? ` (${entry.actorUserId})` : ''}
+              </div>
+              {entry.changedFields?.length ? (
+                <div className="mt-1 text-slate-400">Fields: {entry.changedFields.join(', ')}</div>
+              ) : null}
+            </div>
+          </article>
+        );
+      })}
+    </div>
+  );
+}
+
 function DetailsTab({
   item,
   refreshMessage,
@@ -570,6 +645,13 @@ export function AglitsPage() {
     Record<string, string | null>
   >({});
   const [resourceLoadingReferenceId, setResourceLoadingReferenceId] = useState<string | null>(null);
+  const [historyByReference, setHistoryByReference] = useState<
+    Record<string, ReferenceHistoryEntry[]>
+  >({});
+  const [historyLoadErrorByReference, setHistoryLoadErrorByReference] = useState<
+    Record<string, string | null>
+  >({});
+  const [historyLoadingReferenceId, setHistoryLoadingReferenceId] = useState<string | null>(null);
 
   const [apiKeysBusyReferenceId, setApiKeysBusyReferenceId] = useState<string | null>(null);
 
@@ -639,6 +721,42 @@ export function AglitsPage() {
     },
     [t]
   );
+
+  const loadReferenceHistory = useCallback(async (referenceId: string) => {
+    setHistoryLoadingReferenceId(referenceId);
+    setHistoryLoadErrorByReference(prev => ({
+      ...prev,
+      [referenceId]: null,
+    }));
+
+    try {
+      const response = await typedApi.call<ReferenceHistoryResponse>({
+        method: 'GET',
+        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`,
+      });
+
+      if (!response?.success) {
+        throw new Error('Failed to load reference history.');
+      }
+
+      const historyEntries = Array.isArray(response.history) ? response.history : [];
+      setHistoryByReference(prev => ({
+        ...prev,
+        [referenceId]: historyEntries,
+      }));
+    } catch (loadHistoryError) {
+      const message =
+        loadHistoryError instanceof Error
+          ? loadHistoryError.message
+          : 'Failed to load reference history.';
+      setHistoryLoadErrorByReference(prev => ({
+        ...prev,
+        [referenceId]: message,
+      }));
+    } finally {
+      setHistoryLoadingReferenceId(null);
+    }
+  }, []);
 
   const createDemo = useCallback(
     async (referenceId: string) => {
@@ -903,6 +1021,22 @@ export function AglitsPage() {
     return resourceLoadErrorByReference[referenceId] || null;
   }, [resourceLoadErrorByReference, selectedItem?.reference?.id]);
 
+  const selectedHistory = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return [];
+    }
+    return historyByReference[referenceId] || [];
+  }, [historyByReference, selectedItem?.reference?.id]);
+
+  const selectedHistoryError = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return null;
+    }
+    return historyLoadErrorByReference[referenceId] || null;
+  }, [historyLoadErrorByReference, selectedItem?.reference?.id]);
+
   const copySourcePointer = useCallback(
     async (pointer: string) => {
       const trimmed = pointer.trim();
@@ -962,14 +1096,30 @@ export function AglitsPage() {
           onOpen: openResource,
         },
       },
+      {
+        id: 'history',
+        label: 'History',
+        icon: <HistoryIcon className="h-4 w-4" />,
+        component: HistoryTab,
+        additionalProps: {
+          history: selectedHistory,
+          loading:
+            !!selectedItem?.reference?.id &&
+            historyLoadingReferenceId === selectedItem.reference.id,
+          error: selectedHistoryError,
+        },
+      },
     ];
   }, [
     copySourcePointer,
     downloadZipSource,
+    historyLoadingReferenceId,
     highlightedResourceId,
     openResource,
     refreshMessage,
     resourceLoadingReferenceId,
+    selectedHistory,
+    selectedHistoryError,
     selectedItem?.reference?.id,
     selectedResourceError,
     selectedResources,
@@ -1026,6 +1176,23 @@ export function AglitsPage() {
     loadReferenceResources,
     resourceLoadingReferenceId,
     resourcesByReference,
+    selectedItem?.reference?.id,
+  ]);
+
+  useEffect(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId || activeTabId !== 'history') {
+      return;
+    }
+
+    if (!historyByReference[referenceId] && historyLoadingReferenceId !== referenceId) {
+      void loadReferenceHistory(referenceId);
+    }
+  }, [
+    activeTabId,
+    historyByReference,
+    historyLoadingReferenceId,
+    loadReferenceHistory,
     selectedItem?.reference?.id,
   ]);
 
