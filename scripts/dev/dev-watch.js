@@ -186,9 +186,18 @@ const colors = {
   cyan: '\x1b[36m',
 };
 
+function sanitizeConsoleText(value) {
+  if (process.platform !== 'win32') {
+    return value;
+  }
+  // Strip non-ASCII symbols (emoji/mojibake) for predictable Windows console output.
+  return value.replace(/[^\x09\x0A\x0D\x20-\x7E]/g, '');
+}
+
 function log(message, color = colors.reset, level = 'info') {
-  console.log(`${color}${message}${colors.reset}`);
-  appendDevLog(`[${level}] ${message}`);
+  const sanitized = sanitizeConsoleText(message);
+  console.log(`${color}${sanitized}${colors.reset}`);
+  appendDevLog(`[${level}] ${sanitized}`);
 }
 
 function runCommand(command, args, cwd = ROOT_DIR, label = '') {
@@ -221,7 +230,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
 
       const lines = output.split(/\r?\n/);
       lines.forEach(line => {
-        const trimmed = line.trimEnd();
+        const trimmed = sanitizeConsoleText(line.trimEnd());
         if (trimmed.length > 0 && !verbosePatterns.some(pattern => trimmed.includes(pattern))) {
           console.log(`${colors.cyan}[${label}]${colors.reset} ${trimmed}`);
         }
@@ -234,7 +243,7 @@ function runCommand(command, args, cwd = ROOT_DIR, label = '') {
       appendDevLog(`[${label}] ${output.trimEnd()}`);
       const lines = output.split(/\r?\n/);
       lines.forEach(line => {
-        const trimmed = line.trimEnd();
+        const trimmed = sanitizeConsoleText(line.trimEnd());
         if (trimmed.length > 0) {
           console.error(`${colors.red}[${label}]${colors.reset} ${trimmed}`);
         }
@@ -281,7 +290,7 @@ function watchChromeExtensionChanges() {
   );
   const hostTarget = path.join(extensionDir, 'chrome-native-host.js');
   if (!fs.existsSync(extensionDir)) {
-    log('⚠️ Chrome extension directory not found; skipping watch', colors.yellow);
+    log('[WARN] Chrome extension directory not found; skipping watch', colors.yellow);
     return null;
   }
 
@@ -299,12 +308,12 @@ function watchChromeExtensionChanges() {
         }
         const payload = await res.json().catch(() => null);
         log(
-          `🧩 Extension bundle refreshed (updated=${payload?.updated === true ? 'yes' : 'no'})`,
+          `[OK] Extension bundle refreshed (updated=${payload?.updated === true ? 'yes' : 'no'})`,
           colors.green
         );
       })
       .catch((error) => {
-        log(`⚠️ Failed to refresh extension bundle: ${error.message}`, colors.yellow, 'warn');
+        log(`[WARN] Failed to refresh extension bundle: ${error.message}`, colors.yellow, 'warn');
       })
       .finally(() => {
         inFlight = false;
@@ -327,11 +336,11 @@ function watchChromeExtensionChanges() {
       const target = fs.existsSync(hostTarget) ? fs.readFileSync(hostTarget, 'utf8') : null;
       if (source !== target) {
         fs.writeFileSync(hostTarget, source, 'utf8');
-        log('🔁 Synced chrome-native-host.js into extension bundle', colors.green);
+        log('[OK] Synced chrome-native-host.js into extension bundle', colors.green);
         scheduleEnsure();
       }
     } catch (error) {
-      log(`⚠️ Failed to sync chrome-native-host.js: ${error.message}`, colors.yellow, 'warn');
+      log(`[WARN] Failed to sync chrome-native-host.js: ${error.message}`, colors.yellow, 'warn');
     }
   };
 
@@ -344,14 +353,14 @@ function watchChromeExtensionChanges() {
   watcher.on('change', scheduleEnsure);
   watcher.on('unlink', scheduleEnsure);
 
-  log('👀 Watching chrome-extension for changes', colors.cyan);
+  log('[WATCH] Watching chrome-extension for changes', colors.cyan);
   syncNativeHost();
 
   if (fs.existsSync(hostSource)) {
     const hostWatcher = chokidar.watch(hostSource, { ignoreInitial: true });
     hostWatcher.on('change', syncNativeHost);
     hostWatcher.on('add', syncNativeHost);
-    log('👀 Watching chrome-native-host.js for changes', colors.cyan);
+    log('[WATCH] Watching chrome-native-host.js for changes', colors.cyan);
   }
   return watcher;
 }
@@ -605,7 +614,7 @@ function ensureApiEmitReadiness() {
  * Kill any processes using dev ports to ensure clean startup
  */
 function cleanupDevPorts() {
-  log('🧹 Cleaning up dev ports...', colors.yellow);
+  log('Cleaning up dev ports...', colors.yellow);
   const isWin = process.platform === 'win32';
   let killedAny = false;
   const normalizedRoot = ROOT_DIR.replace(/\\/g, '/').toLowerCase();
@@ -677,7 +686,7 @@ function cleanupDevPorts() {
       return true;
     }
     log(
-      `  ⚠️ Skipping PID ${pid} on port ${port} (not recognized as a dev process)`,
+      `  [WARN] Skipping PID ${pid} on port ${port} (not recognized as a dev process)`,
       colors.yellow,
       'warn'
     );
@@ -731,7 +740,7 @@ function cleanupDevPorts() {
           }
         }
         if (killedOnPort > 0) {
-          log(`  ✓ Killed dev processes on port ${port}`, colors.green);
+          log(`  [OK] Killed dev processes on port ${port}`, colors.green);
           killedAny = true;
         }
       } else {
@@ -744,7 +753,7 @@ function cleanupDevPorts() {
 
         if (pids.length > 0) {
           execSync(`kill ${pids.join(' ')}`, { stdio: 'ignore' });
-          log(`  ✓ Killed dev processes on port ${port}`, colors.green);
+          log(`  [OK] Killed dev processes on port ${port}`, colors.green);
           killedAny = true;
         }
       }
@@ -769,14 +778,14 @@ function cleanupDevPorts() {
         // Ignore if no isolated dev process is running.
       }
     }
-    log('  ✓ Killed stale Electron dev processes', colors.green);
+    log('  [OK] Killed stale Electron dev processes', colors.green);
     killedAny = true;
   } catch {
     // No processes found
   }
 
   if (!killedAny) {
-    log('  ✓ No stale processes found', colors.green);
+    log('  [OK] No stale processes found', colors.green);
   }
 
   // Brief delay to let ports release
@@ -784,7 +793,7 @@ function cleanupDevPorts() {
 }
 
 async function main() {
-  log('🚀 Starting Development Watch with Dependency Management', colors.bright);
+  log('Starting Development Watch with Dependency Management', colors.bright);
 
   try {
     // Clean up any stale dev processes first
@@ -795,7 +804,7 @@ async function main() {
     await runCommand('node', ['scripts/sync/sync-task-interface.js'], ROOT_DIR, 'TASK-INTERFACE-SYNC');
 
     // Build packages (reduced verbosity)
-    log('📦 Building packages...', colors.yellow);
+    log('Building packages...', colors.yellow);
     await runCommand('pnpm', ['--filter', '@aglit-ai/types', 'run', 'build'], ROOT_DIR, 'TYPES-BUILD');
     await runCommand('pnpm', ['--filter', '@aglit-ai/crypto', 'run', 'build'], ROOT_DIR, 'CRYPTO-BUILD');
     await runCommand(
@@ -805,7 +814,7 @@ async function main() {
       'PUBLISHED-AGENTS-BUILD'
     );
 
-    log('🔧 Verifying native dependencies...', colors.yellow);
+    log('Verifying native dependencies...', colors.yellow);
     await runCommand(
       'pnpm',
       ['--filter', '@aglit-ai/desktop-app', 'run', 'rebuild'],
@@ -814,7 +823,7 @@ async function main() {
     );
 
     // Start watchers with dependency order
-    log('🎯 Starting development watchers...', colors.yellow);
+    log('Starting development watchers...', colors.yellow);
     const watchers = [];
 
     watchers.push(runCommandBackground('node', ['scripts/sync/sync-agent-interface.js', '--watch'], ROOT_DIR, 'AGENT-INTERFACE-WATCH'));
@@ -913,15 +922,15 @@ async function main() {
 
     const extensionWatcher = watchChromeExtensionChanges();
 
-    log('✅ Development environment ready!', colors.bright);
-    log('💡 Press Ctrl+C to stop all watchers', colors.dim);
+    log('Development environment ready.', colors.bright);
+    log('Press Ctrl+C to stop all watchers', colors.dim);
 
     // Check if ~/.local/bin is in PATH
     const pathEnv = process.env.PATH || '';
     const localBinPath = path.join(require('os').homedir(), '.local', 'bin');
     if (!pathEnv.split(path.delimiter).some(p => path.resolve(p) === localBinPath)) {
       log('', colors.reset);
-      log('⚠️  ~/.local/bin is not in your PATH', colors.yellow);
+      log('[WARN] ~/.local/bin is not in your PATH', colors.yellow);
       log(`   Add this to your ~/.zshrc: export PATH="$HOME/.local/bin:$PATH"`, colors.dim);
       log(`   Or run: export PATH="$HOME/.local/bin:$PATH" in your current shell`, colors.dim);
     }
@@ -932,7 +941,7 @@ async function main() {
       if (isShuttingDown) return;
       isShuttingDown = true;
 
-      log('🛑 Shutting down...', colors.yellow);
+      log('Shutting down...', colors.yellow);
       watchers.forEach((watcher, index) => {
         try {
           watcher.kill('SIGTERM');
@@ -949,7 +958,7 @@ async function main() {
       }
 
       setTimeout(() => {
-        log('👋 Development watch stopped', colors.green);
+        log('Development watch stopped', colors.green);
         process.exit(0);
       }, 1000);
     });
@@ -958,7 +967,7 @@ async function main() {
     await new Promise(() => {});
 
   } catch (error) {
-    log(`❌ Failed to start development watch: ${error.message}`, colors.red);
+    log(`Failed to start development watch: ${error.message}`, colors.red);
     process.exit(1);
   }
 }

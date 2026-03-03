@@ -52,10 +52,19 @@ export const SYSTEM_DEPENDENCY_DEFINITIONS: SystemDependencyDefinition[] = [
     required: true,
   },
   {
+    id: 'playwright',
+    name: 'Playwright Chromium',
+    description: 'Browser automation runtime for managed browser profiles',
+    checkCommand:
+      "node -e \"const fs=require('fs');const {chromium}=require('playwright');const executable=chromium.executablePath();process.exit(executable&&fs.existsSync(executable)?0:1)\"",
+    installerScript: 'install-playwright-browsers.js',
+    required: true,
+  },
+  {
     id: 'podman',
     name: 'Podman',
-    description: 'Required virtualization runtime for managed macOS workspaces',
-    checkCommand: 'podman --version',
+    description: 'Required virtualization runtime for managed containerized workspaces',
+    checkCommand: 'podman info --format json',
     installerScript: 'install-podman.js',
     required: true,
     fallbackPaths: buildExecutableCandidates(
@@ -131,6 +140,25 @@ else
     fi
   else
     warn "Podman installer unavailable; install manually from Settings → Dependencies."
+  fi
+fi`;
+    case 'playwright':
+      return `section "Ensuring Playwright Chromium"
+verify_playwright() {
+  node -e "const fs=require('fs');const {chromium}=require('playwright');const executable=chromium.executablePath();process.exit(executable&&fs.existsSync(executable)?0:1)" >/dev/null 2>&1
+}
+
+if verify_playwright; then
+  success "Playwright Chromium already installed"
+else
+  if run_node_installer "Playwright Chromium" "$PLAYWRIGHT_INSTALLER"; then
+    if verify_playwright; then
+      success "Playwright Chromium installed"
+    else
+      warn "Playwright installer ran but Chromium is still unavailable. Install manually from Settings → Dependencies."
+    fi
+  else
+    warn "Playwright installer unavailable; install manually from Settings → Dependencies."
   fi
 fi`;
     case 'cloudflared':
@@ -230,6 +258,7 @@ export function buildDependencyBootstrapScript(options: {
   nodeExecutable: string | null;
   bundledNodeExecutable: string | null;
   pythonInstaller: string | null;
+  playwrightInstaller: string | null;
   whisperInstaller: string | null;
   piperInstaller: string | null;
   podmanInstaller: string | null;
@@ -240,6 +269,7 @@ export function buildDependencyBootstrapScript(options: {
   const nodeExecEscaped = options.nodeExecutable?.replace(/"/g, '\\"') ?? '';
   const bundledNodeEscaped = options.bundledNodeExecutable?.replace(/"/g, '\\"') ?? '';
   const pythonInstallerEscaped = options.pythonInstaller?.replace(/"/g, '\\"') ?? '';
+  const playwrightInstallerEscaped = options.playwrightInstaller?.replace(/"/g, '\\"') ?? '';
   const whisperInstallerEscaped = options.whisperInstaller?.replace(/"/g, '\\"') ?? '';
   const piperInstallerEscaped = options.piperInstaller?.replace(/"/g, '\\"') ?? '';
   const podmanInstallerEscaped = options.podmanInstaller?.replace(/"/g, '\\"') ?? '';
@@ -260,6 +290,7 @@ PREFERRED_NODE_BIN="${nodeExecEscaped}"
 NODE_BIN="$PREFERRED_NODE_BIN"
 BUNDLED_NODE_BIN="${bundledNodeEscaped}"
 PYTHON_INSTALLER="${pythonInstallerEscaped}"
+PLAYWRIGHT_INSTALLER="${playwrightInstallerEscaped}"
 WHISPER_INSTALLER="${whisperInstallerEscaped}"
 PIPER_INSTALLER="${piperInstallerEscaped}"
 PODMAN_INSTALLER="${podmanInstallerEscaped}"

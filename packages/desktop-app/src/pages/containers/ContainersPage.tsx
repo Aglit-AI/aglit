@@ -251,6 +251,147 @@ const parseDeferredToolExecutionId = (result: { error?: string; raw?: unknown })
   return match?.[1] ?? null;
 };
 
+const toRecord = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+
+const toString = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
+
+const toSessionShape = (
+  value: unknown
+): { sessionId?: string; windowId?: string; streamId?: string; agentId?: string } | undefined => {
+  const record = toRecord(value);
+  if (!record) {
+    return undefined;
+  }
+
+  const sessionId = toString(record.sessionId);
+  const windowId = toString(record.windowId);
+  const streamId = toString(record.streamId);
+  const agentId = toString(record.agentId);
+
+  if (!sessionId && !windowId && !streamId && !agentId) {
+    return undefined;
+  }
+
+  return {
+    ...(sessionId ? { sessionId } : {}),
+    ...(windowId ? { windowId } : {}),
+    ...(streamId ? { streamId } : {}),
+    ...(agentId ? { agentId } : {}),
+  };
+};
+
+const normalizeLaunchProfileResponse = (value: unknown): LaunchProfileResponse | null => {
+  const record = toRecord(value);
+  if (!record) {
+    return null;
+  }
+
+  const session = toSessionShape(record.session);
+  const stream = toSessionShape(record.stream);
+  const hasLaunchHandles =
+    Boolean(session?.windowId || stream?.windowId || session?.sessionId || stream?.sessionId) ||
+    Boolean(session?.streamId || stream?.streamId);
+  const success = typeof record.success === 'boolean' ? record.success : hasLaunchHandles;
+  if (!success || !hasLaunchHandles) {
+    return null;
+  }
+
+  return {
+    success: true,
+    message: toString(record.message),
+    session,
+    stream,
+  };
+};
+
+const parseLaunchProfileResponseFromText = (text: string): LaunchProfileResponse | null => {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const parseCandidate = (candidate: string): LaunchProfileResponse | null => {
+    try {
+      const parsed = JSON.parse(candidate) as unknown;
+      return normalizeLaunchProfileResponse(parsed);
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = parseCandidate(trimmed);
+  if (direct) {
+    return direct;
+  }
+
+  const firstBraceIndex = trimmed.indexOf('{');
+  const lastBraceIndex = trimmed.lastIndexOf('}');
+  if (firstBraceIndex >= 0 && lastBraceIndex > firstBraceIndex) {
+    const embedded = parseCandidate(trimmed.slice(firstBraceIndex, lastBraceIndex + 1));
+    if (embedded) {
+      return embedded;
+    }
+  }
+
+  return null;
+};
+
+const parseLaunchResponseFromResponseContent = (
+  response: unknown
+): LaunchProfileResponse | null => {
+  const responseRecord = toRecord(response);
+  const content = Array.isArray(responseRecord?.content) ? responseRecord.content : [];
+  for (const entry of content) {
+    const entryRecord = toRecord(entry);
+    const text = toString(entryRecord?.text);
+    if (!text) {
+      continue;
+    }
+    const parsedResponse = parseLaunchProfileResponseFromText(text);
+    if (parsedResponse) {
+      return parsedResponse;
+    }
+  }
+  return null;
+};
+
+const extractDeferredLaunchProfileResponse = (result: {
+  data?: unknown;
+  raw?: unknown;
+}): LaunchProfileResponse | null => {
+  const dataRecord = toRecord(result.data);
+  const rawRecord = toRecord(result.raw);
+  const rawMeta = toRecord(rawRecord?._meta);
+  const rawResult = toRecord(rawMeta?.result);
+
+  const candidates: unknown[] = [
+    dataRecord?.responsePayload,
+    rawResult?.responsePayload,
+    dataRecord,
+    rawResult,
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = normalizeLaunchProfileResponse(candidate);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  const parsedFromContent =
+    parseLaunchResponseFromResponseContent(dataRecord?.response) ||
+    parseLaunchResponseFromResponseContent(rawResult?.response);
+  if (parsedFromContent) {
+    return parsedFromContent;
+  }
+
+  return null;
+};
+
 const getResourceTimestamp = (resource: TerminalProfileResource): number => {
   if (typeof resource.registeredAt === 'number' && Number.isFinite(resource.registeredAt)) {
     return resource.registeredAt;
@@ -1237,40 +1378,67 @@ export function ContainersPage() {
                 message: t('profiles.status.launchFailed'),
               };
             } else {
-              const resourcesAfterLaunch = await listTerminalProfileResources(
-                profileId,
-                toolSessionId
+              const deferredToolResult = await p1_systemTools.system(
+                {
+                  action: 'view_tool_result',
+                  toolExecutionId: deferredExecutionId,
+                  sessionId: toolSessionId,
+                },
+                'Resolving deferred terminal launch result',
+                {
+                  sessionId: toolSessionId,
+                  hiddenFromConversation: true,
+                  userInitiated: true,
+                  source: 'user',
+                }
               );
-              const launchedResource = pickLatestLaunchedResource(
-                resourcesAfterLaunch,
-                existingResourceIds
-              );
-              const windowId =
-                typeof launchedResource?.resourceId === 'string' ? launchedResource.resourceId : '';
-              const sessionId =
-                typeof launchedResource?.sessionId === 'string' ? launchedResource.sessionId : '';
+              const resolvedLaunchResponse = deferredToolResult.success
+                ? extractDeferredLaunchProfileResponse({
+                    data: deferredToolResult.data,
+                    raw: deferredToolResult.raw,
+                  })
+                : null;
 
-              if (!windowId) {
-                response = {
-                  success: false,
-                  message: t('profiles.status.launchFailed'),
-                };
+              if (resolvedLaunchResponse?.session?.windowId) {
+                response = resolvedLaunchResponse;
               } else {
-                response = {
-                  success: true,
-                  message: 'Terminal session launched successfully.',
-                  session: {
-                    sessionId: sessionId || windowId,
-                    windowId,
-                    streamId: windowId,
-                    agentId: 'terminal-profile',
-                  },
-                  stream: {
-                    sessionId: sessionId || windowId,
-                    streamId: windowId,
-                    windowId,
-                  },
-                };
+                const resourcesAfterLaunch = await listTerminalProfileResources(
+                  profileId,
+                  toolSessionId
+                );
+                const launchedResource = pickLatestLaunchedResource(
+                  resourcesAfterLaunch,
+                  existingResourceIds
+                );
+                const windowId =
+                  typeof launchedResource?.resourceId === 'string'
+                    ? launchedResource.resourceId
+                    : '';
+                const sessionId =
+                  typeof launchedResource?.sessionId === 'string' ? launchedResource.sessionId : '';
+
+                if (!windowId) {
+                  response = {
+                    success: false,
+                    message: t('profiles.status.launchFailed'),
+                  };
+                } else {
+                  response = {
+                    success: true,
+                    message: 'Terminal session launched successfully.',
+                    session: {
+                      sessionId: sessionId || windowId,
+                      windowId,
+                      streamId: windowId,
+                      agentId: 'terminal-profile',
+                    },
+                    stream: {
+                      sessionId: sessionId || windowId,
+                      streamId: windowId,
+                      windowId,
+                    },
+                  };
+                }
               }
             }
           }

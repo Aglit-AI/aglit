@@ -1,6 +1,7 @@
 import { exec, type ExecOptions } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { promisify } from 'util';
@@ -53,15 +54,20 @@ const hostShellQuote = (value: string): string => {
  * Check if a port is available on the host
  */
 const isPortAvailable = async (port: number): Promise<boolean> => {
-  try {
-    // Use lsof to check if port is in use
-    await execAsyncHidden(`lsof -i :${port}`);
-    // If lsof succeeds, port is in use
-    return false;
-  } catch (error) {
-    // If lsof fails (exit code 1), port is available
-    return true;
-  }
+  return await new Promise<boolean>(resolve => {
+    const probe = net.createServer();
+    probe.unref();
+
+    probe.once('error', () => {
+      resolve(false);
+    });
+
+    probe.once('listening', () => {
+      probe.close(() => resolve(true));
+    });
+
+    probe.listen(port, '127.0.0.1');
+  });
 };
 const buildVolumeFlag = (
   hostPath: string,
@@ -1180,6 +1186,10 @@ export class PodmanContainerBackend implements ContainerBackend {
   ): Promise<AgentContainerRecord> {
     const containerId = `agent-${this.sanitizeForName(agentId)}-${randomUUID().slice(0, 8)}`;
 
+    // Backend availability does not guarantee the custom base image exists.
+    // Ensure it lazily here so first launch works even when Podman was already running.
+    await this.ensureCustomImage();
+
     await this.removeExistingContainer(containerId);
 
     const shared = resolveSharedCliPaths();
@@ -1212,6 +1222,17 @@ export class PodmanContainerBackend implements ContainerBackend {
         `⚠️ [PodmanBackend] Failed to ensure agent sessions root ${agentSessionsRoot}:`,
         error
       );
+    }
+
+    if (anthropicDir) {
+      try {
+        fs.mkdirSync(anthropicDir, { recursive: true });
+      } catch (error) {
+        console.warn(
+          `⚠️ [PodmanBackend] Failed to ensure Anthropic config directory ${anthropicDir}:`,
+          error
+        );
+      }
     }
 
     if (mountWorkspace) {
@@ -1259,8 +1280,6 @@ export class PodmanContainerBackend implements ContainerBackend {
       '-e',
       hostShellQuote(`AGLIT_API_URL=${resolvedApiUrl}`),
       '-v',
-      buildVolumeFlag(anthropicDir, CONTAINER_ANTHROPIC_DIR),
-      '-v',
       buildVolumeFlag(agentSessionsRoot, containerSessionRoot),
       ...(mountWorkspace
         ? ['-v', buildVolumeFlag(workspaceRoot, containerWorkspaceRoot, 'ro')]
@@ -1284,6 +1303,14 @@ export class PodmanContainerBackend implements ContainerBackend {
         `${CONTAINER_LABEL_SECURITY_SIGNATURE}=${this.encodeLabelValue(securitySignature)}`
       ),
     ];
+
+    if (anthropicDir && fs.existsSync(anthropicDir)) {
+      podmanCommand.push('-v', buildVolumeFlag(anthropicDir, CONTAINER_ANTHROPIC_DIR));
+    } else {
+      console.warn(
+        `⚠️ [PodmanBackend] Skipping Anthropic config mount because host path is missing: ${anthropicDir}`
+      );
+    }
 
     const cliMounts: Array<{ hostPath: string; containerPath: string; label: string }> = [
       { hostPath: claudeCliDir, containerPath: '/usr/local/claude-cli', label: 'Claude CLI' },
@@ -1405,16 +1432,6 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
     }
 
-    // Add port mappings for available ports only
-    for (const port of availablePorts) {
-      const protocolSuffix = port.protocol === 'udp' ? '/udp' : '';
-      podmanCommand.push(
-        '-p',
-        hostShellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`)
-      );
-    }
-
-    // Log port allocation results
     if (expandedPorts.length > 0) {
       console.log(
         `ℹ️ [PodmanBackend] Port allocation: ${availablePorts.length}/${expandedPorts.length} ports available`
@@ -1430,48 +1447,127 @@ export class PodmanContainerBackend implements ContainerBackend {
       }
     }
 
-    // Add port environment variables for container
-    if (availablePorts.length > 0) {
-      // AGLIT_ALLOCATED_PORTS: comma-separated list of host:container pairs
-      const allocatedPortsStr = availablePorts
-        .map(p => `${p.hostPort}:${p.containerPort}`)
-        .join(',');
-      podmanCommand.push('-e', hostShellQuote(`AGLIT_ALLOCATED_PORTS=${allocatedPortsStr}`));
+    const rangeMapping = portMappings.find(m => m.hostPortRange !== undefined);
+    const vendorMount =
+      codexVendorDir && fs.existsSync(codexVendorDir)
+        ? buildVolumeFlag(codexVendorDir, '/usr/local/vendor', 'ro')
+        : null;
 
-      // AGLIT_PORT_RANGE_START and AGLIT_PORT_RANGE_END: if using ranges
-      const rangeMapping = portMappings.find(m => m.hostPortRange !== undefined);
-      if (rangeMapping?.hostPortRange) {
-        podmanCommand.push(
+    const appendPortFlags = (
+      command: string[],
+      ports: ExpandedPort[],
+      includeRangeEnv: boolean
+    ): void => {
+      for (const port of ports) {
+        const protocolSuffix = port.protocol === 'udp' ? '/udp' : '';
+        command.push(
+          '-p',
+          hostShellQuote(`${port.hostPort}:${port.containerPort}${protocolSuffix}`)
+        );
+      }
+
+      if (ports.length === 0) {
+        return;
+      }
+
+      const allocatedPortsStr = ports.map(p => `${p.hostPort}:${p.containerPort}`).join(',');
+      command.push('-e', hostShellQuote(`AGLIT_ALLOCATED_PORTS=${allocatedPortsStr}`));
+
+      if (includeRangeEnv && rangeMapping?.hostPortRange) {
+        command.push(
           '-e',
           hostShellQuote(`AGLIT_PORT_RANGE_START=${rangeMapping.hostPortRange.start}`)
         );
-        podmanCommand.push(
+        command.push(
           '-e',
           hostShellQuote(`AGLIT_PORT_RANGE_END=${rangeMapping.hostPortRange.end}`)
         );
       }
-    }
+    };
 
-    if (codexVendorDir && fs.existsSync(codexVendorDir)) {
-      const vendorMount = buildVolumeFlag(codexVendorDir, '/usr/local/vendor', 'ro');
-      podmanCommand.push('-v', vendorMount);
-    }
+    const buildPodmanRunCommand = (ports: ExpandedPort[], includeRangeEnv: boolean): string[] => {
+      const command = [...podmanCommand];
+      appendPortFlags(command, ports, includeRangeEnv);
 
-    podmanCommand.push(this.customImage);
+      if (vendorMount) {
+        command.push('-v', vendorMount);
+      }
 
-    const runPodman = async () => {
-      await execAsyncHidden(podmanCommand.join(' '));
+      command.push(this.customImage);
+      return command;
+    };
+
+    const remapHostPorts = async (ports: ExpandedPort[]): Promise<ExpandedPort[] | null> => {
+      const takenHostPorts = new Set<number>();
+      const remapped: ExpandedPort[] = [];
+
+      for (const port of ports) {
+        let assignedHostPort: number | null = null;
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const candidate = 20000 + Math.floor(Math.random() * 40000);
+          if (takenHostPorts.has(candidate)) {
+            continue;
+          }
+          if (!(await isPortAvailable(candidate))) {
+            continue;
+          }
+
+          assignedHostPort = candidate;
+          takenHostPorts.add(candidate);
+          break;
+        }
+
+        if (!assignedHostPort) {
+          return null;
+        }
+
+        remapped.push({
+          hostPort: assignedHostPort,
+          containerPort: port.containerPort,
+          protocol: port.protocol,
+        });
+      }
+
+      return remapped;
     };
 
     let attempts = 0;
     const maxAttempts = 3;
+    let selectedPorts = [...availablePorts];
+    let includeRangeEnv = true;
     while (true) {
       try {
-        await runPodman();
+        const runCommand = buildPodmanRunCommand(selectedPorts, includeRangeEnv);
+        await execAsyncHidden(runCommand.join(' '));
         break;
       } catch (error) {
         attempts += 1;
         const message = error instanceof Error ? error.message : String(error);
+        const isPortBindFailure = /address already in use|failed to bind port|pasta failed/i.test(
+          message
+        );
+
+        if (isPortBindFailure && selectedPorts.length > 0 && attempts < maxAttempts) {
+          const remappedPorts = await remapHostPorts(selectedPorts);
+          if (remappedPorts && remappedPorts.length === selectedPorts.length) {
+            selectedPorts = remappedPorts;
+            includeRangeEnv = false;
+            const preview = remappedPorts
+              .slice(0, 5)
+              .map(port => `${port.hostPort}:${port.containerPort}`)
+              .join(', ');
+            const remaining =
+              remappedPorts.length > 5 ? ` and ${remappedPorts.length - 5} more` : '';
+            console.warn(
+              `⚠️ [PodmanBackend] Podman bind conflict detected; retrying with remapped host ports (${preview}${remaining})`
+            );
+            continue;
+          }
+          console.warn(
+            '⚠️ [PodmanBackend] Podman bind conflict detected but failed to allocate remapped host ports'
+          );
+        }
+
         if (!/quota|disk/i.test(message) || attempts >= maxAttempts) {
           throw new Error(`Failed to create Podman container: ${message}`);
         }
@@ -1568,8 +1664,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       `chmod -R 700 ${shellQuote(sandboxRoot)}`,
       `ln -sfn ${shellQuote(sessionHome)} ${shellQuote(projectSymlink)}`,
       `chown -h ${shellQuote(username)}:${shellQuote(username)} ${shellQuote(projectSymlink)} || true`,
-      `if command -v setfacl >/dev/null 2>&1; then setfacl -m u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)}; fi`,
-      `if command -v setfacl >/dev/null 2>&1; then setfacl -R -m u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)}; fi`,
+      `if command -v setfacl >/dev/null 2>&1; then setfacl -m u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${shellQuote(username)}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sessionHome)} && setfacl -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sessionHome)}; fi || true`,
+      `if command -v setfacl >/dev/null 2>&1; then setfacl -R -m u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${shellQuote(username)}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CLAUDE_USER}:rwx ${shellQuote(sandboxRoot)} && setfacl -R -m d:u:${CONTAINER_CODEX_USER}:rwx ${shellQuote(sandboxRoot)}; fi || true`,
     ].join(' && ');
 
     try {
@@ -1643,7 +1739,7 @@ export class PodmanContainerBackend implements ContainerBackend {
     const restricted = this.isRestricted(securityOptions);
     const execWithUser = (userSpec: string, script: string) =>
       execAsyncHidden(
-        `podman exec --user ${userSpec} ${containerId} /bin/sh -c ${hostShellQuote(script)}`
+        `podman exec --user ${userSpec} ${containerId} /bin/sh -c ${JSON.stringify(script)}`
       );
     const sandboxPath = user.sandboxBinDir.replace(/'/g, "'\\''");
     const restrictionKey = `${containerId}:${user.username}`;
@@ -1678,7 +1774,8 @@ export class PodmanContainerBackend implements ContainerBackend {
       `path=$(command -v "$cmd" 2>/dev/null); ` +
       `if [ -z "$path" ]; then continue; fi; ` +
       `ln -sf "$path" '${sandboxPath}'/"$cmd"; ` +
-      `done && chmod -R 755 '${sandboxPath}'`;
+      `done; ` +
+      `chmod -R 755 '${sandboxPath}' >/dev/null 2>&1 || true`;
 
     try {
       await execWithUser(
@@ -1885,8 +1982,8 @@ export class PodmanContainerBackend implements ContainerBackend {
 
   async openTerminalWindow(
     session: ContainerSession,
-    profileName: string,
-    sessionId: string,
+    _profileName: string,
+    _sessionId: string,
     securityOptions?: ContainerSecurityOptions,
     autoRunCommand?: string
   ): Promise<void> {
@@ -1921,7 +2018,7 @@ export class PodmanContainerBackend implements ContainerBackend {
         .replace(claudeCliPath, `/usr/local/claude-cli/${claudeCliBasename}`)
         .replace(codexCliPath, `/usr/local/codex-cli/${codexCliBasename}`);
 
-      console.log(`🔄 [PodmanBackend] Translated command for container:`);
+      console.log(`[PodmanBackend] Translated command for container:`);
       console.log(`   Host: ${autoRunCommand}`);
       console.log(`   Container: ${shellCommand}`);
     }
@@ -1933,17 +2030,11 @@ export class PodmanContainerBackend implements ContainerBackend {
     const innerCommand = innerParts.join(' && ');
     const attachCommand = `podman exec -it --user ${session.user.userSpec} ${session.containerId} /bin/sh -lc ${JSON.stringify(innerCommand)}`;
 
-    const banner = [
-      `echo "🌐 Terminal Profile: ${profileName} (Container)"`,
-      `echo "⚡ Session: ${sessionId}"`,
-      `echo "🫙 Container: ${session.containerId}"`,
-    ].join(' && ');
-
-    const hostCommand = `${banner} && ${attachCommand}`;
+    const hostCommand = attachCommand;
 
     await this.desktopService.openTerminalWindow({ initialCommand: hostCommand });
 
-    console.log(`🫙 [PodmanBackend] Opened terminal window for container: ${session.containerId}`);
+    console.log(`[PodmanBackend] Opened terminal window for container: ${session.containerId}`);
   }
 
   async destroySession(

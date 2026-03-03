@@ -343,7 +343,11 @@ class PodmanInstaller {
 
     if (!plan) {
       const fallbacks = [
-        { manager: 'apt', binary: 'apt-get', command: 'apt-get update && apt-get install -y podman' },
+        {
+          manager: 'apt',
+          binary: 'apt-get',
+          command: 'apt-get update && apt-get install -y podman',
+        },
         { manager: 'dnf', binary: 'dnf', command: 'dnf install -y podman' },
         { manager: 'pacman', binary: 'pacman', command: 'pacman -Sy --noconfirm podman' },
         { manager: 'zypper', binary: 'zypper', command: 'zypper install -y podman' },
@@ -437,9 +441,16 @@ class PodmanInstaller {
       );
 
       const initCommands = [
+        // Newer Podman versions accept NAME as positional argument.
+        'podman machine init podman-machine-default --now',
+        'podman machine init --now podman-machine-default',
+        // Older Podman versions used --name.
         'podman machine init --name podman-machine-default --now',
-        'yes | podman machine init --name podman-machine-default --now',
-        'yes | podman machine init --now',
+        // Generic fallbacks.
+        'podman machine init --now',
+        'podman machine init podman-machine-default',
+        'podman machine init --name podman-machine-default',
+        'podman machine init',
       ];
 
       let initialized = false;
@@ -474,6 +485,14 @@ class PodmanInstaller {
     }
 
     if (!target) {
+      if (this.platform === 'win32' && machines.length === 0) {
+        this.warn('Unable to detect Podman machine after initialization.');
+        this.warn('If Podman reports "already exists on hypervisor", repair with:');
+        this.warn('  1) wsl -l -v');
+        this.warn('  2) wsl --unregister podman-machine-default');
+        this.warn('  3) podman machine init podman-machine-default --now');
+        return false;
+      }
       this.warn('Unable to detect Podman machine after initialization.');
       return false;
     }

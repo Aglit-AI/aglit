@@ -71,6 +71,10 @@ const filesToCopy = [
     target: path.join(runtimeScriptsDir, 'install-ffmpeg.js'),
   },
   {
+    source: path.join(projectRoot, 'scripts', 'install', 'install-playwright-browsers.js'),
+    target: path.join(runtimeScriptsDir, 'install-playwright-browsers.js'),
+  },
+  {
     source: path.join(packageDir, 'scripts', 'setup-vision-assets.js'),
     target: path.join(runtimeScriptsDir, 'setup-vision-assets.js'),
   },

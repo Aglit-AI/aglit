@@ -21,7 +21,7 @@ export function createTerminalSessionsRouter(
   // Create a new terminal session
   const createSessionHandler = async (req: Request, res: Response) => {
     try {
-      const { name, command, args, cwd, oneShot } = req.body;
+      const { name, command, args, cwd, oneShot, agentId } = req.body;
 
       if (!command) {
         return res.status(400).json({ error: 'Command is required' });
@@ -55,6 +55,7 @@ export function createTerminalSessionsRouter(
 
       // Set up terminal options
       const options: TerminalSecurityOptions = {
+        windowId: sessionId,
         workingDirectory: cwd || process.cwd(),
         allowedCommands: ['*'], // Allow all commands for enhance functionality
         allowedReadDirectories: cwd ? [cwd] : [process.cwd()],
@@ -69,28 +70,33 @@ export function createTerminalSessionsRouter(
         },
       };
 
+      const resolvedAgentId =
+        typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : 'enhance-agent';
+
       // Create terminal session
       const session = await deps.terminalService.getOrCreateSession(
         sessionId,
         options,
-        'enhance-agent'
+        resolvedAgentId
       );
 
       // Execute the command in the session
       const executionResult = await deps.terminalService.executeCommandInSession(
-        sessionId,
+        session.windowId,
         fullCommand,
-        options
+        options,
+        sessionId
       );
 
       res.status(201).json({
         success: true,
         sessionId: session.sessionId,
+        windowId: session.windowId,
         name: name || 'Terminal Enhancement Session',
         command: fullCommand,
         workingDirectory: session.workingDirectory,
         execution: executionResult,
-        stats: deps.terminalService.getSessionStats(sessionId),
+        stats: deps.terminalService.getSessionStats(session.windowId),
       });
     } catch (error) {
       console.error('Create terminal session error:', error);

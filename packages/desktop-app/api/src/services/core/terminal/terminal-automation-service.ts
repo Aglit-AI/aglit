@@ -239,6 +239,7 @@ export class TerminalService {
   private rawStreamBuffers = new Map<string, string>();
   private rawStreamSubscribers = new Map<string, Set<(chunk: string) => void>>();
   private nodePtyPrewarmStarted = false;
+  private resolvedPodmanExecutable: string | null = null;
   private osaTerminalProvider: DesktopAutomationTerminalProvider | null = null;
   private osaProviderInitialized = false;
   private static readonly DEFAULT_EXEC_TIMEOUT_MS = 60000;
@@ -3299,18 +3300,92 @@ This README is generated once per session and provides guidance for analyzing te
       script,
     ];
 
-    const pty = ptyModule.spawn('podman', podmanArgs, {
+    const podmanExecutable = this.resolvePodmanExecutable();
+    const extraPathEntries: string[] = [];
+    if (process.platform === 'win32' && path.isAbsolute(podmanExecutable)) {
+      extraPathEntries.push(path.dirname(podmanExecutable));
+    }
+    const basePath = process.env.Path ?? process.env.PATH ?? '';
+    const resolvedPath = buildPathEnv(extraPathEntries, basePath);
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...process.env,
+      AGLIT_TERMINAL_ID: session.windowId,
+      PATH: resolvedPath,
+    };
+    if (process.platform === 'win32') {
+      spawnEnv.Path = resolvedPath;
+    }
+
+    const pty = ptyModule.spawn(podmanExecutable, podmanArgs, {
       name: 'xterm-256color',
       cols: 120,
       rows: 32,
       cwd: process.cwd(),
-      env: {
-        ...process.env,
-        AGLIT_TERMINAL_ID: session.windowId,
-      },
+      env: spawnEnv,
     });
 
     return this.attachPtyToSession(session, pty);
+  }
+
+  private resolvePodmanExecutable(): string {
+    if (process.platform !== 'win32') {
+      return 'podman';
+    }
+
+    if (this.resolvedPodmanExecutable) {
+      return this.resolvedPodmanExecutable;
+    }
+
+    const explicitCandidates = [process.env.AGLIT_PODMAN_PATH, process.env.PODMAN_PATH];
+    const programFilesBases = [
+      process.env.ProgramFiles,
+      process.env.ProgramW6432,
+      'C:\\Program Files',
+    ];
+    const pathEntries = (process.env.Path ?? process.env.PATH ?? '')
+      .split(path.delimiter)
+      .map(entry => entry.trim())
+      .filter(Boolean);
+
+    const candidates = new Set<string>();
+
+    for (const candidate of explicitCandidates) {
+      if (!candidate || !candidate.trim()) continue;
+      const trimmed = candidate.trim().replace(/^"+|"+$/g, '');
+      if (trimmed.toLowerCase().endsWith('.exe')) {
+        candidates.add(trimmed);
+      } else {
+        candidates.add(path.join(trimmed, 'podman.exe'));
+      }
+    }
+
+    for (const base of programFilesBases) {
+      if (!base || !base.trim()) continue;
+      const normalizedBase = base.trim();
+      candidates.add(path.join(normalizedBase, 'RedHat', 'Podman', 'podman.exe'));
+      candidates.add(path.join(normalizedBase, 'Podman', 'podman.exe'));
+    }
+
+    for (const entry of pathEntries) {
+      candidates.add(path.join(entry, 'podman.exe'));
+    }
+
+    for (const candidate of candidates) {
+      try {
+        if (existsSync(candidate)) {
+          this.resolvedPodmanExecutable = candidate;
+          return candidate;
+        }
+      } catch {
+        // Ignore invalid candidate path entries and continue probing.
+      }
+    }
+
+    this.resolvedPodmanExecutable = 'podman.exe';
+    console.warn(
+      '⚠️ [TerminalService] Falling back to podman.exe from PATH; explicit Podman executable was not resolved.'
+    );
+    return this.resolvedPodmanExecutable;
   }
 
   private attachPtyToSession(session: TerminalSession, pty: PtyProcess): PtyProcess {

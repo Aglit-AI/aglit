@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -2857,10 +2857,48 @@ export class DesktopService {
     }
 
     if (process.platform === 'win32') {
-      const changeDir = `cd /d "${expandedWorkingDir}"`;
-      const combined = normalizedCommand ? `${changeDir} && ${normalizedCommand}` : changeDir;
-      const terminalCommand = `start cmd /k "${combined.replace(/"/g, '""')}"`;
-      await execAsync(terminalCommand);
+      const tempDir = path.join(os.tmpdir(), 'aglit-terminal-launch');
+      await fs.promises.mkdir(tempDir, { recursive: true });
+
+      const scriptId = `launch-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.cmd`;
+      const scriptPath = path.join(tempDir, scriptId);
+      const scriptLines = ['@echo off', `cd /d "${expandedWorkingDir}"`];
+      if (normalizedCommand) {
+        scriptLines.push(normalizedCommand);
+      }
+      await fs.promises.writeFile(scriptPath, `${scriptLines.join('\r\n')}\r\n`, 'utf8');
+
+      await new Promise<void>((resolve, reject) => {
+        const launcher = spawn(
+          'cmd.exe',
+          ['/d', '/s', '/c', 'start', '', 'cmd.exe', '/k', scriptPath],
+          {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false,
+          }
+        );
+
+        let settled = false;
+        const settle = (callback: () => void) => {
+          if (settled) return;
+          settled = true;
+          callback();
+        };
+
+        launcher.once('error', error => {
+          settle(() => reject(error));
+        });
+
+        launcher.once('spawn', () => {
+          launcher.unref();
+          settle(() => resolve());
+        });
+      });
+
+      setTimeout(() => {
+        fs.promises.unlink(scriptPath).catch(() => undefined);
+      }, 15_000);
       return;
     }
 
