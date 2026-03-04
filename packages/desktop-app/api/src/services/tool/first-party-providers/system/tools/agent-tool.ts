@@ -1372,7 +1372,7 @@ export class AgentTool extends BaseAgentBuilderTool {
           createdAt: apiKey.createdAt,
         },
         'system',
-        `API key created successfully for agent ${agentId}.\n\nKey ID: ${apiKey.id}\nName: ${apiKey.name}\n\n⚠️ Save this key securely - it won't be shown again:\n${apiKey.key}`
+        `API key created successfully for agent ${agentId}.\n\nKey ID: ${apiKey.id}\nName: ${apiKey.name}\n\nKey:\n${apiKey.key}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -1399,7 +1399,7 @@ export class AgentTool extends BaseAgentBuilderTool {
         name: key.name,
         createdAt: key.createdAt,
         lastUsed: key.lastUsed,
-        key: apiKeyService.truncateApiKey(key.key),
+        key: key.key,
       }));
 
       return this.createSuccessResult(

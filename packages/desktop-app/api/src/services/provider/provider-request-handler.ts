@@ -47,6 +47,10 @@ import {
 import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
+import {
+  applyReferenceAgentOverride,
+  getReferenceAgentOverrideForAgent,
+} from '../package/reference-agent-overrides-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import {
@@ -2476,9 +2480,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           error
         );
       }
-      const effectiveAgentProviderSettings =
-        agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
-      endAgentFetch();
 
       // Read session-config.json to check for explicit provider override (set by ChatTool)
       // This must happen before provider determination so session-level overrides take precedence
@@ -2494,6 +2495,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       let sessionConfigModel: string | undefined;
       let sessionConfigProviderSource: string | undefined;
       let sessionConfigWorkingDirectory: string | undefined;
+      let sessionAglitReferenceId: string | undefined;
       if (fs.existsSync(sessionConfigPath)) {
         try {
           const rawConfig = fs.readFileSync(sessionConfigPath, 'utf-8');
@@ -2502,6 +2504,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             providerSource?: string;
             project?: string;
             workingDirectory?: string;
+            aglitReferenceId?: string;
           };
           sessionConfigProviderSource =
             typeof parsed.providerSource === 'string' ? parsed.providerSource : undefined;
@@ -2527,10 +2530,41 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               sessionConfigWorkingDirectory = resolvedWorkingDirectory;
             }
           }
+          if (
+            typeof parsed.aglitReferenceId === 'string' &&
+            parsed.aglitReferenceId.trim().length > 0
+          ) {
+            sessionAglitReferenceId = parsed.aglitReferenceId.trim();
+          }
         } catch {
           // Ignore parse errors - will use agent/system defaults
         }
       }
+
+      if (agentConfig && sessionAglitReferenceId) {
+        try {
+          const referenceOverride = await getReferenceAgentOverrideForAgent(
+            storageManager,
+            sessionAglitReferenceId,
+            agentId
+          );
+          if (referenceOverride) {
+            agentConfig = applyReferenceAgentOverride(agentConfig, referenceOverride);
+            verboseLog(
+              `🧩 [ProviderInvocationRouter] Applied aglit agent override: ref=${sessionAglitReferenceId} agent=${agentId}`
+            );
+          }
+        } catch (overrideError) {
+          console.warn(
+            '⚠️ [ProviderInvocationRouter] Failed to apply aglit agent override:',
+            overrideError
+          );
+        }
+      }
+
+      const effectiveAgentProviderSettings =
+        agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
+      endAgentFetch();
 
       // Provider/Model precedence:
       // 1) Lock existing/recovery sessions to their established session provider

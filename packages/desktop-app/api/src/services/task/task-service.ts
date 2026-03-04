@@ -68,6 +68,23 @@ function normalizePathForOriginKey(value: string): string {
   return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
 }
 
+function normalizeOriginToken(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function parsePackageSlugFromSourceUrl(value: string): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const match = /^package:@aglit-ai\/([a-z0-9._-]+)$/i.exec(trimmed);
+  if (!match?.[1]) {
+    return null;
+  }
+  return normalizeOriginToken(match[1]);
+}
+
 function parseIsoTime(value: string | undefined): number {
   if (!value) {
     return 0;
@@ -116,6 +133,29 @@ function withDefaultTaskExecutionMetadata(sequence: CreateTaskRequest['sequence'
       },
     },
   };
+}
+
+function hasManagedSource(task: Task): boolean {
+  const taskRecord = asRecord(task);
+  if (!taskRecord) {
+    return false;
+  }
+  return !!asRecord(taskRecord.managedSource);
+}
+
+function isLegacyPackageImportedTask(task: Task): boolean {
+  const taskRecord = asRecord(task);
+  if (!taskRecord || hasManagedSource(task)) {
+    return false;
+  }
+
+  const importSource = asRecord(taskRecord.importSource);
+  const importSourceUrl = toTrimmedString(importSource?.sourceUrl);
+  const importTaskId = toTrimmedString(importSource?.taskId);
+  if (!importSourceUrl || !importTaskId) {
+    return false;
+  }
+  return parsePackageSlugFromSourceUrl(importSourceUrl) !== null;
 }
 
 @singleton()
@@ -196,17 +236,22 @@ export class TaskService {
     const managedSlug = toTrimmedString(managedSource?.slug);
     const managedOriginalId = toTrimmedString(managedSource?.originalId);
     const managedSourcePath = toTrimmedString(managedSource?.sourcePath);
-    if (managedSourcePath && managedOriginalId) {
-      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${managedOriginalId}`;
-    }
     if (managedSlug && managedOriginalId) {
-      return `managed:${managedSlug}:${managedOriginalId}`;
+      return `managed:${normalizeOriginToken(managedSlug)}:${normalizeOriginToken(managedOriginalId)}`;
+    }
+    if (managedSourcePath && managedOriginalId) {
+      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${normalizeOriginToken(managedOriginalId)}`;
     }
 
     const importSource = asRecord(taskRecord.importSource);
     const importSourceUrl = toTrimmedString(importSource?.sourceUrl);
     const importTaskId = toTrimmedString(importSource?.taskId);
     if (importSourceUrl && importTaskId) {
+      const packageSlug = parsePackageSlugFromSourceUrl(importSourceUrl);
+      if (packageSlug) {
+        // Legacy package imports should collapse into the managed pointer origin key.
+        return `managed:${packageSlug}:${normalizeOriginToken(importTaskId)}`;
+      }
       return `import:${importSourceUrl}:${importTaskId}`;
     }
 
@@ -238,6 +283,13 @@ export class TaskService {
         continue;
       }
 
+      const existingManaged = hasManagedSource(existing);
+      const nextManaged = hasManagedSource(task);
+      if (existingManaged !== nextManaged) {
+        byOrigin.set(originKey, existingManaged ? existing : task);
+        continue;
+      }
+
       const existingUpdatedAt = parseIsoTime(existing.updatedAt);
       const nextUpdatedAt = parseIsoTime(task.updatedAt);
       if (nextUpdatedAt > existingUpdatedAt) {
@@ -258,6 +310,56 @@ export class TaskService {
     return [...passthrough, ...Array.from(byOrigin.values())];
   }
 
+  private async pruneLegacyImportedTaskCopies(
+    localTasks: Task[],
+    managedTasks: Task[]
+  ): Promise<Task[]> {
+    if (localTasks.length === 0 || managedTasks.length === 0) {
+      return localTasks;
+    }
+
+    const managedIds = new Set(managedTasks.map(task => task.id));
+    const managedOrigins = new Set(
+      managedTasks
+        .map(task => this.deriveTaskOriginKey(task))
+        .filter((origin): origin is string => typeof origin === 'string' && origin.length > 0)
+    );
+
+    const keptLocalTasks: Task[] = [];
+    for (const task of localTasks) {
+      const isLocalShadowOfManagedId = !hasManagedSource(task) && managedIds.has(task.id);
+      const localOrigin = this.deriveTaskOriginKey(task);
+      const isLegacyPackageShadow =
+        isLegacyPackageImportedTask(task) && !!localOrigin && managedOrigins.has(localOrigin);
+
+      if (isLocalShadowOfManagedId || isLegacyPackageShadow) {
+        await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(task.id));
+        continue;
+      }
+
+      keptLocalTasks.push(task);
+    }
+
+    return keptLocalTasks;
+  }
+
+  private async pruneOrphanManagedTaskRuntimeState(validTaskIds: Set<string>): Promise<void> {
+    const runtimeKeys = await this.storageManager.list(
+      MANAGED_TASK_RUNTIME_DATABASE,
+      MANAGED_TASK_RUNTIME_KEY_PREFIX
+    );
+
+    for (const key of runtimeKeys) {
+      const taskId = key.startsWith(MANAGED_TASK_RUNTIME_KEY_PREFIX)
+        ? key.slice(MANAGED_TASK_RUNTIME_KEY_PREFIX.length)
+        : '';
+      if (!taskId || validTaskIds.has(taskId)) {
+        continue;
+      }
+      await this.storageManager.delete(MANAGED_TASK_RUNTIME_DATABASE, key);
+    }
+  }
+
   async listTasks(): Promise<Task[]> {
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks: Task[] = [];
@@ -270,8 +372,10 @@ export class TaskService {
     }
 
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
+    const managedTasks = snapshot.tasks.map(entry => entry.task);
+    const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(tasks, managedTasks);
     const byId = new Map<string, Task>();
-    tasks.forEach(task => byId.set(task.id, task));
+    retainedLocalTasks.forEach(task => byId.set(task.id, task));
     for (const entry of snapshot.tasks) {
       // Pointer-managed resources are the source-of-truth; prefer them over legacy copied locals.
       const runtimeState = await this.getManagedTaskRuntimeState(entry.task.id);
@@ -279,6 +383,7 @@ export class TaskService {
     }
 
     const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
+    await this.pruneOrphanManagedTaskRuntimeState(new Set(deduped.map(task => task.id)));
     return this.sortTasks(deduped);
   }
 

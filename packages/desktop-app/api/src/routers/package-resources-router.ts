@@ -11,6 +11,11 @@ import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/t
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-pointer-service';
+import {
+  deleteReferenceAgentOverride,
+  listReferenceAgentOverrides,
+  upsertReferenceAgentOverride,
+} from '../services/package/reference-agent-overrides-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
@@ -51,12 +56,18 @@ interface PackageResourceManifest {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
+    agentOverrides?: PackageManifestAgentOverride[];
     skills: Array<Record<string, unknown>>;
     widgets: AglitWidgetDefinition[];
     browserProfiles: Array<Record<string, unknown>>;
     containerProfiles: Array<Record<string, unknown>>;
     desktopAppProfiles: Array<Record<string, unknown>>;
   };
+}
+
+interface PackageManifestAgentOverride {
+  agentId: string;
+  systemPromptAppend: string;
 }
 
 interface LoadedPackageContext {
@@ -604,6 +615,93 @@ function ensureManifestHasCompanyScope(
   }
 }
 
+function normalizeManifestAgentOverrides(value: unknown): PackageManifestAgentOverride[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const normalized = value
+    .map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        return null;
+      }
+      const record = entry as Record<string, unknown>;
+      const agentId =
+        typeof record.agentId === 'string' && record.agentId.trim().length > 0
+          ? record.agentId.trim()
+          : '';
+      const systemPromptAppend =
+        typeof record.systemPromptAppend === 'string' && record.systemPromptAppend.trim().length > 0
+          ? record.systemPromptAppend.trim()
+          : '';
+      if (!agentId || !systemPromptAppend) {
+        return null;
+      }
+      return {
+        agentId,
+        systemPromptAppend,
+      } satisfies PackageManifestAgentOverride;
+    })
+    .filter((entry): entry is PackageManifestAgentOverride => entry !== null);
+
+  const deduped = new Map<string, PackageManifestAgentOverride>();
+  for (const entry of normalized) {
+    deduped.set(entry.agentId, entry);
+  }
+  return Array.from(deduped.values());
+}
+
+async function syncReferenceAgentOverridesFromManifest(
+  storageManager: FileStorageManager,
+  referenceId: string,
+  manifest: PackageResourceManifest
+): Promise<void> {
+  const normalizedReferenceId = referenceId.trim();
+  if (!normalizedReferenceId) {
+    return;
+  }
+
+  const desiredOverrides = normalizeManifestAgentOverrides(manifest.resources.agentOverrides);
+  if (desiredOverrides.length === 0) {
+    return;
+  }
+
+  const packageActor = `package:${manifest.slug}`;
+  const existingOverrides = await listReferenceAgentOverrides(
+    storageManager,
+    normalizedReferenceId
+  );
+  const existingByAgentId = new Map(existingOverrides.map(entry => [entry.agentId, entry]));
+
+  for (const desired of desiredOverrides) {
+    const existing = existingByAgentId.get(desired.agentId);
+    if (!existing) {
+      await upsertReferenceAgentOverride(storageManager, {
+        referenceId: normalizedReferenceId,
+        agentId: desired.agentId,
+        systemPromptAppend: desired.systemPromptAppend,
+        updatedBy: packageActor,
+      });
+      continue;
+    }
+
+    const existingOwner = (existing.updatedBy || '').trim();
+    const existingPrompt = existing.systemPromptAppend.trim();
+    if (existingOwner !== packageActor) {
+      continue;
+    }
+    if (existingPrompt === desired.systemPromptAppend) {
+      continue;
+    }
+
+    await upsertReferenceAgentOverride(storageManager, {
+      referenceId: normalizedReferenceId,
+      agentId: desired.agentId,
+      systemPromptAppend: desired.systemPromptAppend,
+      updatedBy: packageActor,
+    });
+  }
+}
+
 async function loadManifestFromDefaults(
   defaultsRoot: string,
   options?: { requireCompany?: boolean }
@@ -630,6 +728,10 @@ async function loadManifestFromDefaults(
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
   const teamName = toOptionalTrimmedString(metadata.teamName);
   const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
+  const metadataResources = toRecord(metadata.resources) || {};
+  const agentOverrides = normalizeManifestAgentOverrides(
+    metadataResources.agentOverrides ?? metadata.agentOverrides
+  );
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -670,6 +772,7 @@ async function loadManifestFromDefaults(
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
+      ...(agentOverrides.length > 0 ? { agentOverrides } : {}),
       skills,
       widgets,
       browserProfiles: Array.isArray(browserProfiles) ? browserProfiles : [],
@@ -687,14 +790,6 @@ async function loadPackageManifest(
   packageRoot: string,
   defaultsRoot: string
 ): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
-  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
-  if (await pathExists(defaultsMetadataPath)) {
-    return {
-      manifest: await loadManifestFromDefaults(defaultsRoot),
-      source: 'defaults',
-    };
-  }
-
   const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
   if (await pathExists(manifestPath)) {
     try {
@@ -718,6 +813,12 @@ async function loadPackageManifest(
       });
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
+      const fallbackAgentOverrides = normalizeManifestAgentOverrides(
+        defaultsManifest.resources.agentOverrides
+      );
+      const manifestAgentOverrides = normalizeManifestAgentOverrides(
+        resources.agentOverrides ?? rawManifest?.agentOverrides
+      );
 
       const manifest: PackageResourceManifest = {
         slug,
@@ -773,6 +874,15 @@ async function loadPackageManifest(
           customTools: Array.isArray(resources.customTools)
             ? (resources.customTools as Array<Record<string, unknown>>)
             : [],
+          ...((manifestAgentOverrides.length > 0 ? manifestAgentOverrides : fallbackAgentOverrides)
+            .length > 0
+            ? {
+                agentOverrides:
+                  manifestAgentOverrides.length > 0
+                    ? manifestAgentOverrides
+                    : fallbackAgentOverrides,
+              }
+            : {}),
           skills: Array.isArray(resources.skills)
             ? normalizeSkills(resources.skills)
             : fallbackSkills,
@@ -799,6 +909,14 @@ async function loadPackageManifest(
         error
       );
     }
+  }
+
+  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
+  if (await pathExists(defaultsMetadataPath)) {
+    return {
+      manifest: await loadManifestFromDefaults(defaultsRoot),
+      source: 'defaults',
+    };
   }
 
   return {
@@ -903,6 +1021,11 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(context.manifest.organizationName || '');
   hash.update(context.manifest.teamName || '');
   hash.update(context.manifest.companyLogoUrl || '');
+  hash.update(String((context.manifest.resources.agentOverrides || []).length));
+  for (const override of context.manifest.resources.agentOverrides || []) {
+    hash.update(override.agentId);
+    hash.update(override.systemPromptAppend);
+  }
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
@@ -2229,7 +2352,14 @@ function buildReferenceApiKeyScopeId(referenceId: string): string {
 
 function sanitizeApiKeysForList(
   keys: Array<{ id: string; name: string; createdAt: string; lastUsed?: string; key?: string }>
-): Array<{ id: string; name: string; createdAt: string; lastUsed?: string; keyPreview: string }> {
+): Array<{
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsed?: string;
+  keyPreview: string;
+  key?: string;
+}> {
   return keys.map(entry => {
     const rawKey = typeof entry.key === 'string' ? entry.key : '';
     const keyPreview =
@@ -2240,6 +2370,7 @@ function sanitizeApiKeysForList(
       createdAt: entry.createdAt,
       lastUsed: entry.lastUsed,
       keyPreview,
+      key: rawKey || undefined,
     };
   });
 }
@@ -2673,6 +2804,11 @@ async function refreshReference(
       `${REFERENCE_KEY_PREFIX}${record.id}`,
       updatedRecord
     );
+    await syncReferenceAgentOverridesFromManifest(
+      storageManager,
+      updatedRecord.id,
+      context.manifest
+    );
 
     return {
       referenceId: updatedRecord.id,
@@ -2707,6 +2843,13 @@ async function refreshReference(
       `${REFERENCE_KEY_PREFIX}${record.id}`,
       updatedRecord
     );
+    if (applyUpdates) {
+      await syncReferenceAgentOverridesFromManifest(
+        storageManager,
+        updatedRecord.id,
+        context.manifest
+      );
+    }
   }
 
   return {
@@ -3493,6 +3636,11 @@ export function createPackageResourcesRouter(
           context.packageRoot,
           actor
         );
+        await syncReferenceAgentOverridesFromManifest(
+          storageManager,
+          scopedRecord.id,
+          context.manifest
+        );
 
         res.json({
           success: true,
@@ -3719,6 +3867,11 @@ export function createPackageResourcesRouter(
           scopedRecord,
           context.packageRoot,
           actor
+        );
+        await syncReferenceAgentOverridesFromManifest(
+          storageManager,
+          scopedRecord.id,
+          context.manifest
         );
 
         res.status(existing ? 200 : 201).json({
@@ -4638,6 +4791,177 @@ export function createPackageResourcesRouter(
           removed: true,
           referenceId,
           keyId,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/agent-overrides',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        const overrides = await listReferenceAgentOverrides(storageManager, referenceId);
+        res.json({
+          success: true,
+          referenceId,
+          overrides,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/agent-overrides/:agentId',
+      method: 'PUT',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const agentId = (req.params.agentId || '').trim();
+        if (!referenceId || !agentId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId and agentId are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const systemPromptAppend =
+          typeof requestBody.systemPromptAppend === 'string'
+            ? requestBody.systemPromptAppend.trim()
+            : '';
+
+        if (!systemPromptAppend) {
+          const removed = await deleteReferenceAgentOverride(storageManager, referenceId, agentId);
+          res.json({
+            success: true,
+            referenceId,
+            agentId,
+            removed: removed.removed,
+            overrides: removed.overrides,
+          });
+          return;
+        }
+
+        const actor = await getActorIdentity(storageManager);
+        const overrides = await upsertReferenceAgentOverride(storageManager, {
+          referenceId,
+          agentId,
+          systemPromptAppend,
+          updatedBy: actor,
+        });
+
+        res.json({
+          success: true,
+          referenceId,
+          agentId,
+          overrides,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/agent-overrides/:agentId',
+      method: 'DELETE',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        const agentId = (req.params.agentId || '').trim();
+        if (!referenceId || !agentId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId and agentId are required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        const removed = await deleteReferenceAgentOverride(storageManager, referenceId, agentId);
+        res.json({
+          success: true,
+          referenceId,
+          agentId,
+          removed: removed.removed,
+          overrides: removed.overrides,
         });
       },
     },

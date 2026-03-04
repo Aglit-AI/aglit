@@ -152,12 +152,19 @@ function truncateText(text: string, maxLength: number): string {
 }
 
 /**
- * Get first non-empty line from terminal text for preview.
+ * Get latest meaningful line from terminal text for preview.
  */
-function getFirstLine(text: string): string {
+function getLatestPreviewLine(text: string): string {
   if (!text) return '';
-  const lines = text.split('\n').filter(line => line.trim().length > 0);
-  return lines[0] ?? '';
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const candidate = lines[i] ?? '';
+    if (!hasVisibleTerminalText(candidate)) {
+      continue;
+    }
+    return candidate.trim();
+  }
+  return '';
 }
 
 function hasVisibleTerminalText(value: string): boolean {
@@ -244,6 +251,13 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     status,
   } = event;
   const { t } = useTypedTranslation();
+  const logTerminalPreviewDebug = useCallback(
+    (message: string, payload?: Record<string, unknown>) => {
+      if (variant !== 'preview') return;
+      console.info(`[TerminalLivePreviewDebug:${streamId}] ${message}`, payload ?? {});
+    },
+    [streamId, variant]
+  );
 
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -556,6 +570,29 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [terminalContent]
   );
 
+  useEffect(() => {
+    logTerminalPreviewDebug('render-source', {
+      shouldStreamLiveTerminal,
+      liveContentLength: terminalStream.content?.length ?? 0,
+      loadedFrameContentLength: loadedFrameContent.length,
+      selectedContentLength: terminalContent.length,
+      hasTerminalPreviewContent,
+      currentFramePath: currentFrame?.path ?? null,
+      currentFrameTimestamp: currentFrame?.timestamp ?? null,
+      status,
+    });
+  }, [
+    shouldStreamLiveTerminal,
+    terminalStream.content,
+    loadedFrameContent,
+    terminalContent,
+    hasTerminalPreviewContent,
+    currentFrame?.path,
+    currentFrame?.timestamp,
+    status,
+    logTerminalPreviewDebug,
+  ]);
+
   // Handle terminal input
   useEffect(() => {
     if (isPreview) {
@@ -814,7 +851,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
             interactive={isInteractive}
             onInput={handleInput}
             streamId={streamId}
-            autoScroll={isRunning || isInteractive}
+            autoScroll={isPreview || isRunning || isInteractive}
             disableScroll={isPreview}
           />
         )}
@@ -876,7 +913,7 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
               // For thumbnails, use cached content if available, otherwise show path-based indicator
               const cachedContent = frame.path ? terminalContentCache.get(frame.path) : undefined;
               const previewText = cachedContent
-                ? truncateText(getFirstLine(cachedContent), 40)
+                ? truncateText(getLatestPreviewLine(cachedContent), 40)
                 : frame.path
                   ? t('liveStream.terminalWindow.frameLabel', { index: idx + 1 })
                   : t('liveStream.terminalWindow.emptyLabel');

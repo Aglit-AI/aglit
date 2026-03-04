@@ -16,6 +16,7 @@ import {
   Loader2,
   Monitor,
   Terminal,
+  Trash2,
   Wrench,
 } from 'lucide-react';
 
@@ -30,6 +31,10 @@ import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
+import {
+  type ReferenceAgentOverrideSummary,
+  ReferenceAgentOverridesSection,
+} from './components/ReferenceAgentOverridesSection';
 
 type UpdatePreference = 'manual' | 'latest';
 
@@ -144,6 +149,7 @@ type ReferenceApiKeySummary = {
   createdAt: string;
   lastUsed?: string;
   keyPreview: string;
+  key?: string;
 };
 
 type AglitsListItem = BaseListItem & {
@@ -173,7 +179,7 @@ type DetailsTabProps = {
   refreshMessage: string | null;
   copySourcePointer: (pointer: string) => Promise<void>;
   downloadZipSource: (referenceId: string) => void;
-  onCreateDemo: (referenceId: string) => Promise<void>;
+  onCreateDemo: (referenceId: string, demoFor?: string) => Promise<void>;
   onGenerateApiKey: (
     referenceId: string,
     apiKeyName: string
@@ -184,11 +190,23 @@ type DetailsTabProps = {
     createdAt: string;
     lastUsed?: string;
   }>;
+  onDeleteDemoLink: (referenceId: string, apiKeyId: string) => Promise<void>;
   apiKeysBusyReferenceId: string | null;
-  demoUrl?: string | null;
+  buildDemoLinkForApiKey: (referenceId: string, apiKey: string) => string;
   apiKeys: ReferenceApiKeySummary[];
   apiKeysLoading: boolean;
   apiKeysError?: string | null;
+  agentOverrides: ReferenceAgentOverrideSummary[];
+  agentOverridesLoading: boolean;
+  agentOverridesError?: string | null;
+  agentOverrideBusy: boolean;
+  availableAgentIds: string[];
+  onSaveAgentOverride: (
+    referenceId: string,
+    agentId: string,
+    systemPromptAppend: string
+  ) => Promise<void>;
+  onDeleteAgentOverride: (referenceId: string, agentId: string) => Promise<void>;
 };
 
 type ResourcesTabProps = {
@@ -470,13 +488,24 @@ function DetailsTab({
   downloadZipSource,
   onCreateDemo,
   onGenerateApiKey,
+  onDeleteDemoLink,
   apiKeysBusyReferenceId,
-  demoUrl,
+  buildDemoLinkForApiKey,
   apiKeys,
   apiKeysLoading,
   apiKeysError,
+  agentOverrides,
+  agentOverridesLoading,
+  agentOverridesError,
+  agentOverrideBusy,
+  availableAgentIds,
+  onSaveAgentOverride,
+  onDeleteAgentOverride,
 }: DetailsTabProps) {
   const { t } = useTypedTranslation();
+  const [demoFor, setDemoFor] = useState('');
+  const [copiedDemoLinkId, setCopiedDemoLinkId] = useState<string | null>(null);
+  const [deletingDemoLinkId, setDeletingDemoLinkId] = useState<string | null>(null);
   const reference = item.reference;
   if (!reference) {
     return null;
@@ -499,6 +528,31 @@ function DetailsTab({
       ? 'Copy Package ID'
       : 'Copy Code Path';
   const creatingDemo = apiKeysBusyReferenceId === reference.id;
+  const activeDemoLinks = apiKeys.reduce<
+    Array<{
+      id: string;
+      name: string;
+      createdAt: string;
+      lastUsed?: string;
+      url: string;
+      displayUrl: string;
+    }>
+  >((acc, entry) => {
+    const apiKey = typeof entry.key === 'string' ? entry.key.trim() : '';
+    if (!apiKey) {
+      return acc;
+    }
+    const url = buildDemoLinkForApiKey(reference.id, apiKey);
+    acc.push({
+      id: entry.id,
+      name: entry.name,
+      createdAt: entry.createdAt,
+      lastUsed: entry.lastUsed,
+      url,
+      displayUrl: redactApiKeyFromDemoUrl(url),
+    });
+    return acc;
+  }, []);
 
   return (
     <div className="py-4">
@@ -567,14 +621,21 @@ function DetailsTab({
           Generate scoped API keys for this aglit and create a shareable demo link.
         </p>
 
-        <div className="mt-3">
+        <div className="mt-3 flex flex-col gap-2">
+          <input
+            type="text"
+            value={demoFor}
+            onChange={event => setDemoFor(event.target.value)}
+            placeholder="Who is this demo for? (optional)"
+            className="w-full max-w-md rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-sky-500/60 focus:outline-none"
+          />
           <button
             type="button"
             onClick={() => {
-              void onCreateDemo(reference.id);
+              void onCreateDemo(reference.id, demoFor.trim());
             }}
             disabled={creatingDemo}
-            className="inline-flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-70"
+            className="inline-flex w-fit items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/20 px-3 py-1.5 text-xs font-medium text-sky-100 transition-colors hover:bg-sky-500/30 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {creatingDemo ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Globe size={12} />}
             Create Demo Link
@@ -590,53 +651,88 @@ function DetailsTab({
         </div>
 
         <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
-          <div className="text-[11px] uppercase tracking-wide text-slate-400">Demo URL</div>
-          {demoUrl ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 break-all rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200">
-                {demoUrl}
-              </code>
-              <button
-                type="button"
-                onClick={() => {
-                  void navigator.clipboard.writeText(demoUrl);
-                }}
-                className="inline-flex items-center gap-1 rounded border border-slate-600/70 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-slate-500"
-              >
-                <Copy size={12} />
-                Copy
-              </button>
-            </div>
-          ) : (
-            <div className="mt-2 text-xs text-slate-500">Create a demo link to generate a URL.</div>
-          )}
-        </div>
-
-        <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
-          <div className="text-[11px] uppercase tracking-wide text-slate-400">Active API Keys</div>
+          <div className="text-[11px] uppercase tracking-wide text-slate-400">
+            Active Demo Links
+          </div>
           {apiKeysLoading ? (
             <div className="mt-2 inline-flex items-center gap-2 text-xs text-slate-300">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Loading API keys...
+              Loading demo links...
             </div>
           ) : apiKeysError ? (
             <div className="mt-2 text-xs text-rose-300">
-              Failed to load API keys: {apiKeysError}
+              Failed to load demo links: {apiKeysError}
             </div>
-          ) : apiKeys.length === 0 ? (
-            <div className="mt-2 text-xs text-slate-500">No API keys yet.</div>
+          ) : activeDemoLinks.length === 0 ? (
+            <div className="mt-2 text-xs text-slate-500">
+              No demo links yet. Create a demo link to generate one.
+            </div>
           ) : (
             <div className="mt-2 space-y-2">
-              {apiKeys.map(key => (
+              {activeDemoLinks.map(link => (
                 <div
-                  key={key.id}
+                  key={link.id}
                   className="rounded border border-slate-700 bg-slate-900/70 px-2 py-2 text-xs"
                 >
-                  <div className="font-medium text-slate-100">{key.name}</div>
-                  <div className="mt-1 font-mono text-[11px] text-slate-300">{key.keyPreview}</div>
+                  <div className="font-medium text-slate-100">{link.name}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    <code className="min-w-0 flex-1 break-all rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200">
+                      {link.displayUrl}
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(link.url).then(() => {
+                          setCopiedDemoLinkId(link.id);
+                          setTimeout(
+                            () =>
+                              setCopiedDemoLinkId(current =>
+                                current === link.id ? null : current
+                              ),
+                            2000
+                          );
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 rounded border border-slate-600/70 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-slate-500"
+                    >
+                      <Copy size={12} />
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void (async () => {
+                          setDeletingDemoLinkId(link.id);
+                          try {
+                            await onDeleteDemoLink(reference.id, link.id);
+                          } finally {
+                            setDeletingDemoLinkId(current =>
+                              current === link.id ? null : current
+                            );
+                          }
+                        })();
+                      }}
+                      disabled={deletingDemoLinkId === link.id}
+                      className="inline-flex items-center gap-1 rounded border border-rose-600/60 bg-rose-900/25 px-2 py-1 text-[11px] text-rose-200 hover:border-rose-500/70 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {deletingDemoLinkId === link.id ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Trash2 size={12} />
+                      )}
+                      Delete
+                    </button>
+                  </div>
+                  {copiedDemoLinkId === link.id ? (
+                    <div className="mt-1 text-[11px] text-emerald-300">
+                      {t('common.publish.copied')}
+                    </div>
+                  ) : null}
                   <div className="mt-1 text-[11px] text-slate-500">
-                    Created {new Date(key.createdAt).toLocaleString()}
-                    {key.lastUsed ? ` • Last used ${new Date(key.lastUsed).toLocaleString()}` : ''}
+                    Created {new Date(link.createdAt).toLocaleString()}
+                    {link.lastUsed
+                      ? ` • Last used ${new Date(link.lastUsed).toLocaleString()}`
+                      : ''}
                   </div>
                 </div>
               ))}
@@ -644,6 +740,17 @@ function DetailsTab({
           )}
         </div>
       </div>
+
+      <ReferenceAgentOverridesSection
+        referenceId={reference.id}
+        overrides={agentOverrides}
+        loading={agentOverridesLoading}
+        error={agentOverridesError}
+        busy={agentOverrideBusy}
+        availableAgentIds={availableAgentIds}
+        onSave={onSaveAgentOverride}
+        onDelete={onDeleteAgentOverride}
+      />
     </div>
   );
 }
@@ -764,6 +871,42 @@ const buildDemoAccountHash = (seed: string): string => {
   return `u${primaryPart}${secondaryPart}`.slice(0, 1 + DEMO_ACCOUNT_HASH_LENGTH);
 };
 
+const maskQuerySecret = (value: string): string => {
+  if (!value.trim()) {
+    return '[redacted]';
+  }
+  return '[redacted]';
+};
+
+const redactApiKeyFromDemoUrl = (value: string): string => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    const sensitiveParamNames = ['apiKey', 'api_key'] as const;
+    for (const paramName of sensitiveParamNames) {
+      const existing = parsed.searchParams.get(paramName);
+      if (existing && existing.trim().length > 0) {
+        parsed.searchParams.set(paramName, maskQuerySecret(existing.trim()));
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed
+      .replace(
+        /([?&]apiKey=)([^&]+)/i,
+        (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
+      )
+      .replace(
+        /([?&]api_key=)([^&]+)/i,
+        (_match, prefix, secret) => `${prefix}${maskQuerySecret(String(secret))}`
+      );
+  }
+};
+
 export function AglitsPage() {
   const { t } = useTypedTranslation();
   const { user } = useAuth();
@@ -804,7 +947,6 @@ export function AglitsPage() {
   const [historyLoadingReferenceId, setHistoryLoadingReferenceId] = useState<string | null>(null);
 
   const [apiKeysBusyReferenceId, setApiKeysBusyReferenceId] = useState<string | null>(null);
-  const [demoUrlByReference, setDemoUrlByReference] = useState<Record<string, string | null>>({});
   const [apiKeysByReference, setApiKeysByReference] = useState<
     Record<string, ReferenceApiKeySummary[]>
   >({});
@@ -812,6 +954,18 @@ export function AglitsPage() {
     Record<string, string | null>
   >({});
   const [apiKeysLoadingReferenceId, setApiKeysLoadingReferenceId] = useState<string | null>(null);
+  const [agentOverridesByReference, setAgentOverridesByReference] = useState<
+    Record<string, ReferenceAgentOverrideSummary[]>
+  >({});
+  const [agentOverridesLoadErrorByReference, setAgentOverridesLoadErrorByReference] = useState<
+    Record<string, string | null>
+  >({});
+  const [agentOverridesLoadingReferenceId, setAgentOverridesLoadingReferenceId] = useState<
+    string | null
+  >(null);
+  const [agentOverrideBusyReferenceKey, setAgentOverrideBusyReferenceKey] = useState<string | null>(
+    null
+  );
 
   const demoAccountHash = useMemo(() => {
     const accountSeed =
@@ -821,6 +975,68 @@ export function AglitsPage() {
       '';
     return buildDemoAccountHash(accountSeed);
   }, [user?.email, user?.id, user?.userId]);
+
+  const demoOrigin = useMemo(() => {
+    const runtimeOrigin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://app.aglit.ai';
+    let runtimeUrl: URL | null = null;
+    try {
+      runtimeUrl = new URL(runtimeOrigin);
+    } catch {
+      runtimeUrl = null;
+    }
+
+    const isProductionBuild = Boolean(
+      typeof import.meta !== 'undefined' && (import.meta as any).env?.PROD
+    );
+    const configuredRemoteAccessRuntimeOrigin =
+      (import.meta as any).env?.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN || '';
+    const configuredRemoteAccessPort = String(
+      (import.meta as any).env?.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'
+    );
+    const isLocalhostOrigin =
+      runtimeUrl?.hostname === 'localhost' ||
+      runtimeUrl?.hostname === '127.0.0.1' ||
+      runtimeUrl?.hostname === '::1';
+
+    if (isProductionBuild) {
+      return demoAccountHash ? `https://${demoAccountHash}.demo.aglit.ai` : 'https://demo.aglit.ai';
+    }
+
+    if (
+      typeof configuredRemoteAccessRuntimeOrigin === 'string' &&
+      configuredRemoteAccessRuntimeOrigin.trim().length > 0
+    ) {
+      return configuredRemoteAccessRuntimeOrigin.trim();
+    }
+
+    if (isLocalhostOrigin && runtimeUrl) {
+      return `${runtimeUrl.protocol}//${runtimeUrl.hostname}:${configuredRemoteAccessPort}`;
+    }
+
+    if (runtimeOrigin && !runtimeOrigin.startsWith('file://')) {
+      return runtimeOrigin;
+    }
+
+    return 'https://app.aglit.ai';
+  }, [demoAccountHash]);
+
+  const buildDemoUrlForReference = useCallback(
+    (referenceId: string, options?: { apiKey?: string; demoFor?: string }) => {
+      const params = new URLSearchParams();
+      params.set('aglitReferenceId', referenceId);
+      if (options?.apiKey?.trim()) {
+        params.set('apiKey', options.apiKey.trim());
+      }
+      if (options?.demoFor?.trim()) {
+        params.set('for', options.demoFor.trim());
+      }
+      return `${demoOrigin.replace(/\/$/, '')}/remote-access/public?${params.toString()}`;
+    },
+    [demoOrigin]
+  );
 
   const loadReferences = useCallback(async () => {
     setIsLoading(true);
@@ -962,10 +1178,50 @@ export function AglitsPage() {
     }
   }, []);
 
+  const loadReferenceAgentOverrides = useCallback(async (referenceId: string) => {
+    setAgentOverridesLoadingReferenceId(referenceId);
+    setAgentOverridesLoadErrorByReference(prev => ({
+      ...prev,
+      [referenceId]: null,
+    }));
+
+    try {
+      const response = await typedApi.call<{
+        success: boolean;
+        error?: string;
+        overrides?: ReferenceAgentOverrideSummary[];
+      }>({
+        method: 'GET',
+        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/agent-overrides`,
+      });
+
+      if (!response?.success) {
+        throw new Error(response?.error || 'Failed to load agent overrides');
+      }
+
+      setAgentOverridesByReference(prev => ({
+        ...prev,
+        [referenceId]: Array.isArray(response.overrides) ? response.overrides : [],
+      }));
+    } catch (loadOverridesError) {
+      const message =
+        loadOverridesError instanceof Error
+          ? loadOverridesError.message
+          : 'Failed to load agent overrides';
+      setAgentOverridesLoadErrorByReference(prev => ({
+        ...prev,
+        [referenceId]: message,
+      }));
+    } finally {
+      setAgentOverridesLoadingReferenceId(current => (current === referenceId ? null : current));
+    }
+  }, []);
+
   const createDemo = useCallback(
-    async (referenceId: string) => {
+    async (referenceId: string, demoFor?: string) => {
       setApiKeysBusyReferenceId(referenceId);
       try {
+        const normalizedDemoFor = (demoFor || '').trim();
         const response = await typedApi.call<{
           success: boolean;
           error?: string;
@@ -980,7 +1236,7 @@ export function AglitsPage() {
           method: 'POST',
           path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
           body: {
-            name: `Demo Key ${new Date().toISOString().replace(/[:.]/g, '-')}`,
+            name: `Demo Key${normalizedDemoFor ? ` for ${normalizedDemoFor}` : ''} ${new Date().toISOString().replace(/[:.]/g, '-')}`,
           },
         });
 
@@ -988,51 +1244,18 @@ export function AglitsPage() {
           throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
         }
 
-        const runtimeOrigin =
-          typeof window !== 'undefined' && window.location?.origin
-            ? window.location.origin
-            : 'https://app.aglit.ai';
-        let runtimeUrl: URL | null = null;
-        try {
-          runtimeUrl = new URL(runtimeOrigin);
-        } catch {
-          runtimeUrl = null;
-        }
-        const isProductionBuild = Boolean(
-          typeof import.meta !== 'undefined' && (import.meta as any).env?.PROD
-        );
-        const configuredRemoteAccessRuntimeOrigin =
-          (import.meta as any).env?.VITE_REMOTE_ACCESS_RUNTIME_ORIGIN || '';
-        const configuredRemoteAccessPort = String(
-          (import.meta as any).env?.VITE_REMOTE_ACCESS_SERVER_PORT || '49218'
-        );
-        const isLocalhostOrigin =
-          runtimeUrl?.hostname === 'localhost' ||
-          runtimeUrl?.hostname === '127.0.0.1' ||
-          runtimeUrl?.hostname === '::1';
-        const demoOrigin = isProductionBuild
-          ? demoAccountHash
-            ? `https://${demoAccountHash}.demo.aglit.ai`
-            : 'https://demo.aglit.ai'
-          : typeof configuredRemoteAccessRuntimeOrigin === 'string' &&
-              configuredRemoteAccessRuntimeOrigin.trim().length > 0
-            ? configuredRemoteAccessRuntimeOrigin.trim()
-            : isLocalhostOrigin && runtimeUrl
-              ? `${runtimeUrl.protocol}//${runtimeUrl.hostname}:${configuredRemoteAccessPort}`
-              : runtimeOrigin && !runtimeOrigin.startsWith('file://')
-                ? runtimeOrigin
-                : 'https://app.aglit.ai';
-        const demoUrl = `${demoOrigin.replace(/\/$/, '')}/remote-access/public?aglitReferenceId=${encodeURIComponent(referenceId)}`;
+        const demoUrl = buildDemoUrlForReference(referenceId, {
+          apiKey: response.apiKey.key,
+          demoFor: normalizedDemoFor || undefined,
+        });
         const clipboardPayload = demoUrl;
         if (navigator?.clipboard?.writeText) {
           await navigator.clipboard.writeText(clipboardPayload);
         }
-        setDemoUrlByReference(prev => ({
-          ...prev,
-          [referenceId]: demoUrl,
-        }));
         await loadReferenceApiKeys(referenceId);
-        setRefreshMessage(t('aglitsPage.messages.demoCreated', { url: demoUrl }));
+        setRefreshMessage(
+          t('aglitsPage.messages.demoCreated', { url: redactApiKeyFromDemoUrl(demoUrl) })
+        );
         toast.success(t('aglitsPage.toasts.demoCreated'));
       } catch (error) {
         const message =
@@ -1042,7 +1265,39 @@ export function AglitsPage() {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [demoAccountHash, loadReferenceApiKeys, t, toast]
+    [buildDemoUrlForReference, loadReferenceApiKeys, t, toast]
+  );
+
+  const deleteDemoLink = useCallback(
+    async (referenceId: string, apiKeyId: string) => {
+      const normalizedReferenceId = referenceId.trim();
+      const normalizedApiKeyId = apiKeyId.trim();
+      if (!normalizedReferenceId || !normalizedApiKeyId) {
+        return;
+      }
+
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          error?: string;
+        }>({
+          method: 'DELETE',
+          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/api-keys/${encodeURIComponent(normalizedApiKeyId)}`,
+        });
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to delete demo link');
+        }
+
+        await loadReferenceApiKeys(normalizedReferenceId);
+        toast.success('Demo link deleted.');
+      } catch (deleteError) {
+        const message =
+          deleteError instanceof Error ? deleteError.message : 'Failed to delete demo link';
+        toast.error(message);
+      }
+    },
+    [loadReferenceApiKeys, toast]
   );
 
   const generateReferenceApiKey = useCallback(
@@ -1089,6 +1344,102 @@ export function AglitsPage() {
       };
     },
     [loadReferenceApiKeys, t]
+  );
+
+  const saveReferenceAgentOverride = useCallback(
+    async (referenceId: string, agentId: string, systemPromptAppend: string) => {
+      const normalizedReferenceId = referenceId.trim();
+      const normalizedAgentId = agentId.trim();
+      const normalizedPrompt = systemPromptAppend.trim();
+      if (!normalizedReferenceId || !normalizedAgentId || !normalizedPrompt) {
+        return;
+      }
+
+      const busyKey = `${normalizedReferenceId}:${normalizedAgentId}`;
+      setAgentOverrideBusyReferenceKey(busyKey);
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          error?: string;
+          overrides?: ReferenceAgentOverrideSummary[];
+        }>({
+          method: 'PUT',
+          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/agent-overrides/${encodeURIComponent(normalizedAgentId)}`,
+          body: {
+            systemPromptAppend: normalizedPrompt,
+          },
+        });
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to save agent override');
+        }
+
+        setAgentOverridesByReference(prev => ({
+          ...prev,
+          [normalizedReferenceId]: Array.isArray(response.overrides) ? response.overrides : [],
+        }));
+        setAgentOverridesLoadErrorByReference(prev => ({
+          ...prev,
+          [normalizedReferenceId]: null,
+        }));
+        toast.success('Agent override saved.');
+      } catch (saveOverrideError) {
+        const message =
+          saveOverrideError instanceof Error
+            ? saveOverrideError.message
+            : 'Failed to save agent override';
+        toast.error(message);
+      } finally {
+        setAgentOverrideBusyReferenceKey(current => (current === busyKey ? null : current));
+      }
+    },
+    [toast]
+  );
+
+  const deleteReferenceAgentOverride = useCallback(
+    async (referenceId: string, agentId: string) => {
+      const normalizedReferenceId = referenceId.trim();
+      const normalizedAgentId = agentId.trim();
+      if (!normalizedReferenceId || !normalizedAgentId) {
+        return;
+      }
+
+      const busyKey = `${normalizedReferenceId}:${normalizedAgentId}`;
+      setAgentOverrideBusyReferenceKey(busyKey);
+      try {
+        const response = await typedApi.call<{
+          success: boolean;
+          error?: string;
+          overrides?: ReferenceAgentOverrideSummary[];
+        }>({
+          method: 'DELETE',
+          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/agent-overrides/${encodeURIComponent(normalizedAgentId)}`,
+        });
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to delete agent override');
+        }
+
+        setAgentOverridesByReference(prev => ({
+          ...prev,
+          [normalizedReferenceId]: Array.isArray(response.overrides) ? response.overrides : [],
+        }));
+        setAgentOverridesLoadErrorByReference(prev => ({
+          ...prev,
+          [normalizedReferenceId]: null,
+        }));
+        toast.success('Agent override removed.');
+      } catch (deleteOverrideError) {
+        const message =
+          deleteOverrideError instanceof Error
+            ? deleteOverrideError.message
+            : 'Failed to delete agent override';
+        toast.error(message);
+      } finally {
+        setAgentOverrideBusyReferenceKey(current => (current === busyKey ? null : current));
+      }
+    },
+    [toast]
   );
 
   const importPackage = useCallback(
@@ -1294,14 +1645,6 @@ export function AglitsPage() {
     return historyLoadErrorByReference[referenceId] || null;
   }, [historyLoadErrorByReference, selectedItem?.reference?.id]);
 
-  const selectedDemoUrl = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
-      return null;
-    }
-    return demoUrlByReference[referenceId] || null;
-  }, [demoUrlByReference, selectedItem?.reference?.id]);
-
   const selectedApiKeys = useMemo(() => {
     const referenceId = selectedItem?.reference?.id;
     if (!referenceId) {
@@ -1310,6 +1653,14 @@ export function AglitsPage() {
     return apiKeysByReference[referenceId] || [];
   }, [apiKeysByReference, selectedItem?.reference?.id]);
 
+  const selectedAgentOverrides = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return [];
+    }
+    return agentOverridesByReference[referenceId] || [];
+  }, [agentOverridesByReference, selectedItem?.reference?.id]);
+
   const selectedApiKeysError = useMemo(() => {
     const referenceId = selectedItem?.reference?.id;
     if (!referenceId) {
@@ -1317,6 +1668,35 @@ export function AglitsPage() {
     }
     return apiKeysLoadErrorByReference[referenceId] || null;
   }, [apiKeysLoadErrorByReference, selectedItem?.reference?.id]);
+
+  const selectedAgentOverridesError = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return null;
+    }
+    return agentOverridesLoadErrorByReference[referenceId] || null;
+  }, [agentOverridesLoadErrorByReference, selectedItem?.reference?.id]);
+
+  const selectedOverrideAgentIds = useMemo(() => {
+    const ids = new Set<string>(['root-agent']);
+    for (const resource of selectedResources.agents) {
+      if (resource.id?.trim()) {
+        ids.add(resource.id.trim());
+      }
+      if (resource.originalId?.trim()) {
+        ids.add(resource.originalId.trim());
+      }
+    }
+    return Array.from(ids).sort((left, right) => left.localeCompare(right));
+  }, [selectedResources.agents]);
+
+  const selectedOverrideBusy = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId || !agentOverrideBusyReferenceKey) {
+      return false;
+    }
+    return agentOverrideBusyReferenceKey.startsWith(`${referenceId}:`);
+  }, [agentOverrideBusyReferenceKey, selectedItem?.reference?.id]);
 
   const copySourcePointer = useCallback(
     async (pointer: string) => {
@@ -1362,13 +1742,24 @@ export function AglitsPage() {
           downloadZipSource,
           onCreateDemo: createDemo,
           onGenerateApiKey: generateReferenceApiKey,
+          onDeleteDemoLink: deleteDemoLink,
           apiKeysBusyReferenceId,
-          demoUrl: selectedDemoUrl,
+          buildDemoLinkForApiKey: (referenceId: string, apiKey: string) =>
+            buildDemoUrlForReference(referenceId, { apiKey }),
           apiKeys: selectedApiKeys,
           apiKeysLoading:
             !!selectedItem?.reference?.id &&
             apiKeysLoadingReferenceId === selectedItem.reference.id,
           apiKeysError: selectedApiKeysError,
+          agentOverrides: selectedAgentOverrides,
+          agentOverridesLoading:
+            !!selectedItem?.reference?.id &&
+            agentOverridesLoadingReferenceId === selectedItem.reference.id,
+          agentOverridesError: selectedAgentOverridesError,
+          agentOverrideBusy: selectedOverrideBusy,
+          availableAgentIds: selectedOverrideAgentIds,
+          onSaveAgentOverride: saveReferenceAgentOverride,
+          onDeleteAgentOverride: deleteReferenceAgentOverride,
         },
       },
       {
@@ -1403,10 +1794,15 @@ export function AglitsPage() {
   }, [
     copySourcePointer,
     createDemo,
+    deleteDemoLink,
+    deleteReferenceAgentOverride,
+    buildDemoUrlForReference,
     downloadZipSource,
     generateReferenceApiKey,
+    saveReferenceAgentOverride,
     historyLoadingReferenceId,
     highlightedResourceId,
+    agentOverridesLoadingReferenceId,
     apiKeysBusyReferenceId,
     apiKeysLoadingReferenceId,
     openResource,
@@ -1414,7 +1810,10 @@ export function AglitsPage() {
     resourceLoadingReferenceId,
     selectedApiKeys,
     selectedApiKeysError,
-    selectedDemoUrl,
+    selectedAgentOverrides,
+    selectedAgentOverridesError,
+    selectedOverrideAgentIds,
+    selectedOverrideBusy,
     selectedHistory,
     selectedHistoryError,
     selectedItem?.reference?.id,
@@ -1512,6 +1911,28 @@ export function AglitsPage() {
     apiKeysLoadErrorByReference,
     apiKeysLoadingReferenceId,
     loadReferenceApiKeys,
+    selectedItem?.reference?.id,
+  ]);
+
+  useEffect(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId || activeTabId !== 'details') {
+      return;
+    }
+
+    if (
+      !agentOverridesByReference[referenceId] &&
+      !agentOverridesLoadErrorByReference[referenceId] &&
+      agentOverridesLoadingReferenceId !== referenceId
+    ) {
+      void loadReferenceAgentOverrides(referenceId);
+    }
+  }, [
+    activeTabId,
+    agentOverridesByReference,
+    agentOverridesLoadErrorByReference,
+    agentOverridesLoadingReferenceId,
+    loadReferenceAgentOverrides,
     selectedItem?.reference?.id,
   ]);
 

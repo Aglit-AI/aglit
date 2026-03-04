@@ -76,7 +76,7 @@ type HomeWidgetsResponse = {
 };
 
 type HomeWidgetsScopeFilter = {
-  kind: 'all' | 'team' | 'company' | 'organization';
+  kind: 'all' | 'reference' | 'team' | 'company' | 'organization';
   scopeId?: string;
 };
 
@@ -470,6 +470,11 @@ const widgetMatchesScope = (
 
   if (kind === 'team') {
     return normalizeScopeToken(managedSource.teamId) === normalizeScopeToken(scopeFilter?.scopeId);
+  }
+  if (kind === 'reference') {
+    return (
+      normalizeScopeToken(managedSource.referenceId) === normalizeScopeToken(scopeFilter?.scopeId)
+    );
   }
   if (kind === 'company') {
     return (

@@ -85,7 +85,7 @@ type HomeReferencesResponse = {
 const HOME_AGLIT_SCOPE_ALL_VALUE = '__all_resources__';
 const HOME_RESOURCE_SCOPE_STORAGE_KEY = 'home:resource-scope';
 
-type HomeScopeKind = 'all' | 'team' | 'company' | 'organization';
+type HomeScopeKind = 'all' | 'reference' | 'team' | 'company' | 'organization';
 
 type HomeScopeOption = {
   value: string;
@@ -376,6 +376,28 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const { data: tasks = [] } = useTasks();
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
+  const forcedReferenceId = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+
+    const chatMode = (window as any).__CHAT_MODE__;
+    const isRemoteSurface =
+      chatMode === 'public' ||
+      chatMode === 'user' ||
+      window.location.pathname.includes('/remote-access');
+    if (!isRemoteSurface) {
+      return null;
+    }
+
+    const queryValue = new URLSearchParams(window.location.search).get('aglitReferenceId');
+    if (typeof queryValue === 'string' && queryValue.trim().length > 0) {
+      return queryValue.trim();
+    }
+
+    const activeReferenceId = activeAglitAccess?.referenceId?.trim();
+    return activeReferenceId && activeReferenceId.length > 0 ? activeReferenceId : null;
+  }, [activeAglitAccess?.referenceId]);
   const [availableAglitReferences, setAvailableAglitReferences] = useState<HomeTrackedReference[]>(
     []
   );
@@ -607,36 +629,79 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return Array.from(byOrg.values()).sort((left, right) => left.label.localeCompare(right.label));
   }, [companyScopedReferences]);
 
+  const forcedReferenceScopeOption = useMemo<HomeScopeOption | null>(() => {
+    if (!forcedReferenceId) {
+      return null;
+    }
+
+    const label =
+      activeAglitAccess?.displayName?.trim() ||
+      activeAglitAccess?.companyName?.trim() ||
+      activeAglitAccess?.slug?.trim() ||
+      forcedReferenceId;
+
+    return {
+      value: `reference:${forcedReferenceId}`,
+      label,
+      kind: 'reference',
+      scopeId: forcedReferenceId,
+    };
+  }, [
+    activeAglitAccess?.companyName,
+    activeAglitAccess?.displayName,
+    activeAglitAccess?.slug,
+    forcedReferenceId,
+  ]);
+
   const allScopeOptions = useMemo<HomeScopeOption[]>(
-    () => [
-      {
-        value: HOME_AGLIT_SCOPE_ALL_VALUE,
-        label: 'View All',
-        kind: 'all',
-      },
-      ...teamScopeOptions,
-      ...organizationScopeOptions,
-      ...companyScopeOptions,
-    ],
-    [teamScopeOptions, companyScopeOptions, organizationScopeOptions]
+    () =>
+      forcedReferenceScopeOption
+        ? [forcedReferenceScopeOption]
+        : [
+            {
+              value: HOME_AGLIT_SCOPE_ALL_VALUE,
+              label: 'View All',
+              kind: 'all',
+            },
+            ...teamScopeOptions,
+            ...organizationScopeOptions,
+            ...companyScopeOptions,
+          ],
+    [companyScopeOptions, forcedReferenceScopeOption, organizationScopeOptions, teamScopeOptions]
   );
 
   useEffect(() => {
+    if (forcedReferenceScopeOption) {
+      return;
+    }
     try {
       window.localStorage.setItem(HOME_RESOURCE_SCOPE_STORAGE_KEY, selectedScopeValue);
     } catch {
       // Ignore storage write failures.
     }
-  }, [selectedScopeValue]);
+  }, [forcedReferenceScopeOption, selectedScopeValue]);
+
+  useEffect(() => {
+    if (!forcedReferenceScopeOption) {
+      return;
+    }
+    if (selectedScopeValue === forcedReferenceScopeOption.value) {
+      return;
+    }
+    setSelectedScopeValue(forcedReferenceScopeOption.value);
+  }, [forcedReferenceScopeOption, selectedScopeValue]);
 
   useEffect(() => {
     if (allScopeOptions.some(option => option.value === selectedScopeValue)) {
       return;
     }
-    setSelectedScopeValue(HOME_AGLIT_SCOPE_ALL_VALUE);
-  }, [allScopeOptions, selectedScopeValue]);
+    setSelectedScopeValue(forcedReferenceScopeOption?.value ?? HOME_AGLIT_SCOPE_ALL_VALUE);
+  }, [allScopeOptions, forcedReferenceScopeOption?.value, selectedScopeValue]);
 
   const selectedScope = useMemo<HomeScopeOption>(() => {
+    if (forcedReferenceScopeOption) {
+      return forcedReferenceScopeOption;
+    }
     const found = allScopeOptions.find(option => option.value === selectedScopeValue);
     if (found) {
       return found;
@@ -646,7 +711,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       label: 'View All',
       kind: 'all',
     };
-  }, [allScopeOptions, selectedScopeValue]);
+  }, [allScopeOptions, forcedReferenceScopeOption, selectedScopeValue]);
 
   const homeWidgetScopeFilter = useMemo<
     | {
@@ -676,6 +741,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       if (selectedScope.kind === 'team') {
         return normalizeScopeToken(source.teamId) === normalizeScopeToken(selectedScope.scopeId);
       }
+      if (selectedScope.kind === 'reference') {
+        return (
+          normalizeScopeToken(source.referenceId) === normalizeScopeToken(selectedScope.scopeId)
+        );
+      }
       if (selectedScope.kind === 'company') {
         return normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedScope.scopeId);
       }
@@ -695,7 +765,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         return agents;
       }
       const matched = agents.filter(agent => {
-        const managed = resolveManagedSource(agent);
+        const managed = resolveManagedSource(agent, activeAglitAccess);
         return scopeMatchesManagedSource(managed);
       });
       if (matched.length > 0) {
@@ -725,7 +795,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       const normalizedName = stripImportedPrefix(agent.name).toLowerCase();
       return !managedNonLegacyNames.has(normalizedName);
     });
-  }, [agents, scopeMatchesManagedSource, selectedScope.kind]);
+  }, [activeAglitAccess, agents, scopeMatchesManagedSource, selectedScope.kind]);
 
   const scopedTasks = useMemo(() => {
     if (selectedScope.kind === 'all') {
@@ -1145,7 +1215,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       {/* Content Container - centered vertically */}
       <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         <div className="my-auto w-full">
-          {allScopeOptions.length > 1 ? (
+          {allScopeOptions.length > 1 && !forcedReferenceScopeOption ? (
             <div className="mb-3 flex items-center justify-end">
               <select
                 value={selectedScope.value}

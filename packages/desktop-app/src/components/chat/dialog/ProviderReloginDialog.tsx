@@ -41,7 +41,7 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
     onAuthenticated?.();
   }, [onAuthenticated, refreshProviders]);
 
-  const { status, error, launch, reset } = useProviderAuthFlow({
+  const { status, error, waitingHint, launch, reset } = useProviderAuthFlow({
     enabled: isOpen,
     onAuthenticated: handleAuthenticated,
   });
@@ -92,12 +92,13 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
   );
 
   const statusLabel = useMemo(() => {
+    if (error) return t('chat.providerRelogin.status.signInFailed');
     if (status === 'authenticated') return t('chat.providerRelogin.status.connected');
     if (status === 'launching') return t('chat.providerRelogin.status.launchingSignIn');
     if (status === 'waiting') return t('chat.providerRelogin.status.waitingOAuth');
     if (status === 'error') return t('chat.providerRelogin.status.signInFailed');
     return t('chat.providerRelogin.status.readyToAuthenticate');
-  }, [status, t]);
+  }, [error, status, t]);
 
   const instructions = useMemo(() => {
     if (mode === 'relogin') {
@@ -160,6 +161,11 @@ export const ProviderReloginDialog = memo(function ProviderReloginDialog({
         {error && (
           <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
             {error}
+          </div>
+        )}
+        {!error && waitingHint && (
+          <div className="rounded-lg border border-slate-600/60 bg-slate-900/70 px-3 py-2 text-xs text-slate-200">
+            {waitingHint}
           </div>
         )}
 

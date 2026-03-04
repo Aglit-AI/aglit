@@ -597,14 +597,6 @@ async function loadPackageManifest(
   packageRoot: string,
   defaultsRoot: string
 ): Promise<{ manifest: PackageResourceManifest; source: SourceMode }> {
-  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
-  if (await pathExists(defaultsMetadataPath)) {
-    return {
-      manifest: await loadManifestFromDefaults(defaultsRoot),
-      source: 'defaults',
-    };
-  }
-
   const manifestPath = path.join(packageRoot, 'dist', 'src', 'manifest.js');
   if (await pathExists(manifestPath)) {
     try {
@@ -665,6 +657,14 @@ async function loadPackageManifest(
         error
       );
     }
+  }
+
+  const defaultsMetadataPath = path.join(defaultsRoot, 'metadata.json');
+  if (await pathExists(defaultsMetadataPath)) {
+    return {
+      manifest: await loadManifestFromDefaults(defaultsRoot),
+      source: 'defaults',
+    };
   }
 
   return {

@@ -781,6 +781,8 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         // Validate API key if required
         const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
         const requireApiKey = chatConfig?.requireApiKey !== false;
+        const expectedReferenceId = extractExpectedAglitReferenceId(req, req.body);
+        let validatedAglitAccess: AglitReferenceAccess | undefined;
 
         if (requireApiKey) {
           const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
@@ -791,7 +793,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             });
           }
 
-          const validation = await validatePublicChatApiKey(agentId, apiKey);
+          const validation = await validatePublicChatApiKey(agentId, apiKey, expectedReferenceId);
           if (!validation.isValid) {
             const host = req.get('Host') ?? undefined;
             if (cookieSessionId) {
@@ -803,6 +805,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
               error: 'Invalid API key',
             });
           }
+          validatedAglitAccess = validation.aglitAccess;
         }
 
         const sessionIdFromBody =
@@ -816,6 +819,15 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
         const targetPath = `/agents/${encodeURIComponent(agentId)}/sessions/init`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
+        const scopedReferenceId = validatedAglitAccess?.referenceId ?? expectedReferenceId;
+        const baseBody =
+          req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? (req.body as Record<string, unknown>)
+            : {};
+        const proxiedBody = {
+          ...baseBody,
+          ...(scopedReferenceId ? { aglitReferenceId: scopedReferenceId } : {}),
+        };
 
         console.log(`🔄 [PublicChat] Proxying session init to: ${targetUrl}`);
 
@@ -825,7 +837,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
             'Content-Type': 'application/json',
             'X-Aglit-Remote-Chat': '1',
           },
-          body: JSON.stringify(req.body ?? {}),
+          body: JSON.stringify(proxiedBody),
         });
 
         const contentType = response.headers.get('content-type') ?? '';

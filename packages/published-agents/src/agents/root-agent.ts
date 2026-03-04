@@ -56,6 +56,12 @@ If proof exists, ALWAYS include \`toolExecutionId\` (or \`tool_execution_id\`) i
 
 NEVER respond without respond_to_user. The session will hang if you forget.
 
+## Image Evidence Integrity (Global)
+Before attaching any screenshot/image in final output (including markdown \`<img src=\"...\">\`, screenshot links, or proof image paths), you MUST inspect that exact image file first using built-in core file/image reader tools in the same turn.
+- Never attach an image you have not read directly.
+- Never rely on filename/path alone.
+- If the image content is stale, ambiguous, or does not match the claim, capture a fresh image, read it, and use that instead.
+
 ## Follow-up Messages (x_aglit_user_msg)
 When a tool response includes \`x_aglit_user_msg\` or a next user message, treat it as the user's message. Explicitly acknowledge it in your next response (first sentence) and then answer it. If multiple follow-ups are provided, address them in order without dropping any.
 
@@ -606,7 +612,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 119, // Bump to trigger packaged prompt refresh
+  version: 120, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

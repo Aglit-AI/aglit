@@ -18,7 +18,7 @@ export class CreateApiKeyTool extends BaseTool {
   }
 
   get description(): string {
-    return "Create a new API key for an agent. API keys are used to authenticate requests to the agent's public chat endpoints. The key value is only shown once upon creation, so store it securely.";
+    return "Create a new API key for an agent. API keys are used to authenticate requests to the agent's public chat endpoints.";
   }
 
   get shortDescription(): string {
@@ -65,7 +65,7 @@ export class CreateApiKeyTool extends BaseTool {
           createdAt: apiKey.createdAt,
         },
         'system',
-        `API key created successfully!\n\nName: ${apiKey.name}\nKey: ${apiKey.key}\n\n⚠️ IMPORTANT: Store this key securely. It will not be shown again.`
+        `API key created successfully!\n\nName: ${apiKey.name}\nKey: ${apiKey.key}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);

@@ -6,6 +6,7 @@
  * Actions:
  * - view: View the app UI and get clickable elements
  * - open: Open the Meridian AI app
+ * - ask_meridian: Focus Meridian input and submit a message quickly (no reply wait)
  * - send_message: Type a message into the chat, send it, and return the AI's reply
  * - get_chat_history: Get the full chat history from the current session
  * - export_csv: Export the current sheet/data as CSV (with formulas)
@@ -23,6 +24,7 @@ import { runTool, sleep, unwrapToolResult } from './shared/runtime';
 type MeridianAppAction =
   | 'view'
   | 'open'
+  | 'ask_meridian'
   | 'send_message'
   | 'click'
   | 'type'
@@ -117,6 +119,7 @@ const normalizeInput = (raw: Record<string, unknown>): MeridianAppInput => {
   const allowed: MeridianAppAction[] = [
     'view',
     'open',
+    'ask_meridian',
     'send_message',
     'click',
     'type',
@@ -462,6 +465,28 @@ const sendMessage = async (
 };
 
 /**
+ * Ask Meridian quickly: target the input and submit without waiting for a reply.
+ */
+const askMeridian = async (
+  input: MeridianAppInput
+): Promise<{ sent: boolean; message?: string; error?: string }> => {
+  if (!input.message) {
+    return { sent: false, error: 'message is required for ask_meridian action' };
+  }
+
+  const sendResult = await sendMessage({
+    ...input,
+    waitForReply: false,
+  });
+
+  return {
+    sent: sendResult.sent,
+    message: sendResult.message,
+    error: sendResult.error,
+  };
+};
+
+/**
  * Export the current sheet/data as CSV
  * Uses keyboard shortcuts or menu navigation to trigger export
  */
@@ -726,6 +751,17 @@ async function main(): Promise<void> {
           sentMessage: sendResult.message,
           aiReply: sendResult.aiReply,
           error: sendResult.error,
+        };
+        break;
+      }
+
+      case 'ask_meridian': {
+        const askResult = await askMeridian(input);
+        output = {
+          ...output,
+          success: askResult.sent,
+          sentMessage: askResult.message,
+          error: askResult.error,
         };
         break;
       }

@@ -107,6 +107,17 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     return value.trim();
   }, []);
+  const apiKeyFromQuery = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const queryApiKey = params.get('apiKey') || params.get('api_key');
+    if (!queryApiKey || queryApiKey.trim().length === 0) {
+      return null;
+    }
+    return queryApiKey.trim();
+  }, []);
 
   const canManageReferenceApiKeys = useMemo(() => {
     if (!aglitReferenceId || typeof window === 'undefined') {
@@ -320,6 +331,14 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       if (typeof window === 'undefined') {
         return;
       }
+      if (apiKeyFromQuery) {
+        trackEvent('remote_chat_api_key_login_auto_attempt', { source: 'query_param' });
+        setApiKey(apiKeyFromQuery);
+        setError(null);
+        void submitApiKey(apiKeyFromQuery, true);
+        hasAttemptedStoredKeyRef.current = true;
+        return;
+      }
       const storedKey = getPublicChatApiKey();
       if (storedKey && storedKey.trim()) {
         trackEvent('remote_chat_api_key_login_auto_attempt');
@@ -335,7 +354,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     } catch (storageError) {
       console.warn('⚠️ Failed to access stored API key:', storageError);
     }
-  }, [isOpen, submitApiKey, trackEvent]);
+  }, [apiKeyFromQuery, isOpen, submitApiKey, trackEvent]);
 
   useEffect(() => {
     if (!isOpen || !canManageReferenceApiKeys) {

@@ -9,6 +9,7 @@ import { PathManager } from '../../../utils/path-manager';
 import { buildPathEnv } from '../../../utils/subprocess';
 
 import type { ProviderIdentifier } from '../provider-process-manager-service';
+import { isGeminiAccountVerificationPrompt } from '../support/gemini-auth-prompt';
 import type {
   AdapterInvocationContext,
   CommandSpec,
@@ -172,22 +173,6 @@ export class GeminiAdapter implements ProviderAdapter {
     );
   }
 
-  private isAccountVerificationPrompt(text: string | null): boolean {
-    if (!text) {
-      return false;
-    }
-    const lower = text.toLowerCase();
-    const hasFurtherAction = lower.includes('further action is required to use this service');
-    const hasVerifyOption = lower.includes('verify your account');
-    const hasChangeAuthOption = lower.includes('change authentication');
-    const hasAlertLink = lower.includes('support.google.com/accounts?p=al_alert');
-    return (
-      (hasFurtherAction && hasVerifyOption) ||
-      (hasVerifyOption && hasChangeAuthOption) ||
-      (hasFurtherAction && hasAlertLink)
-    );
-  }
-
   private maybeAutoSelectAccountVerification(
     context: AdapterInvocationContext,
     runtime: GeminiInvocationRuntime,
@@ -197,7 +182,7 @@ export class GeminiAdapter implements ProviderAdapter {
       return;
     }
     const combined = `${runtime.stderrBuffer}\n${runtime.stdoutBuffer}`;
-    if (!this.isAccountVerificationPrompt(combined)) {
+    if (!isGeminiAccountVerificationPrompt(combined)) {
       return;
     }
     if (typeof context.writeToProcess !== 'function') {
@@ -2063,6 +2048,8 @@ export class GeminiAdapter implements ProviderAdapter {
       'verification required',
       'validation_required',
       'permission_denied',
+      'further action is required to use this service',
+      'support.google.com/accounts?p=al_alert',
       'forbidden',
       'status 403',
       'http 403',

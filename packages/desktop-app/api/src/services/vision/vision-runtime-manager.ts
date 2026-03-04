@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as os from 'os';
 import * as path from 'path';
 
 import { PathManager } from '../../utils/path-manager';
@@ -17,7 +16,8 @@ let runtimeReady = false;
 
 function getVenvPythonPath(): string {
   const binDir = process.platform === 'win32' ? 'Scripts' : 'bin';
-  return path.join(PathManager.getPythonVenvsPath(), 'vision', binDir, 'python');
+  const pythonExecutable = process.platform === 'win32' ? 'python.exe' : 'python';
+  return path.join(PathManager.getPythonVenvsPath(), 'vision', binDir, pythonExecutable);
 }
 
 function isUsableModel(modelPath: string): boolean {
@@ -141,13 +141,18 @@ function hasImageLabels(): boolean {
   return false;
 }
 
+function requiresImageAssetsForReadiness(): boolean {
+  return String(process.env.AGLIT_VISION_REQUIRE_IMAGE_ASSETS || '').trim() === '1';
+}
+
 export function isVisionRuntimeReady(): boolean {
   if (runtimeReady) {
     return true;
   }
   const pythonExists = fs.existsSync(getVenvPythonPath());
+  const coreReady = pythonExists && hasModel();
   const imageReady = !needsImageAssets() || (hasImageModel() && hasImageLabels());
-  runtimeReady = pythonExists && hasModel() && imageReady;
+  runtimeReady = coreReady && (!requiresImageAssetsForReadiness() || imageReady);
   return runtimeReady;
 }
 
@@ -156,10 +161,37 @@ function resolveInstallerPath(): string | null {
     return cachedScriptPath;
   }
 
-  const candidate = PathManager.getRuntimeScriptPath('setup-vision-assets.js');
-  if (candidate) {
-    cachedScriptPath = candidate;
-    return candidate;
+  const scriptName = 'setup-vision-assets.js';
+  const candidates = new Set<string>();
+
+  const runtimeScript = PathManager.getRuntimeScriptPath(scriptName);
+  if (runtimeScript) {
+    candidates.add(runtimeScript);
+  }
+
+  for (const runtimeCandidate of PathManager.getRuntimeScriptCandidates(scriptName)) {
+    candidates.add(runtimeCandidate);
+  }
+
+  try {
+    const appInstallPath = PathManager.getAppInstallationPath();
+    candidates.add(path.join(appInstallPath, 'scripts', scriptName));
+  } catch {
+    // Ignore app path lookup failures and continue probing other candidates.
+  }
+
+  const workspaceRoot = PathManager.findWorkspaceRoot();
+  if (workspaceRoot) {
+    candidates.add(path.join(workspaceRoot, 'packages', 'desktop-app', 'scripts', scriptName));
+  }
+
+  candidates.add(path.resolve(process.cwd(), 'packages', 'desktop-app', 'scripts', scriptName));
+
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      cachedScriptPath = candidate;
+      return candidate;
+    }
   }
 
   return null;

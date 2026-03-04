@@ -27,6 +27,7 @@ import { buildTrackedExternalUrl, trackEvent, trackLinkClick } from '../utils/an
 import {
   type DesktopPlatform,
   findReleaseAsset,
+  getDesktopReleaseTarget,
   getDesktopReleaseTargetFor,
 } from '../utils/desktopRelease';
 
@@ -45,6 +46,8 @@ const HERO_PROOF_POINT_KEYS = [
   'webApp.marketing.heroProofPoints.noCreditCardRequired',
   'webApp.marketing.heroProofPoints.localFirstControl',
 ] as const;
+const HERO_DESKTOP_PLATFORMS = ['mac', 'win'] as const;
+type HeroDesktopPlatform = (typeof HERO_DESKTOP_PLATFORMS)[number];
 
 const BACKGROUND_SPARKLES = [
   { left: '8%', top: '12%', size: 2.2, opacity: 0.78, delay: '0s', duration: '6.2s' },
@@ -592,6 +595,11 @@ function MarketingHomePage() {
   );
 
   const activeSlide = SHOWCASE_SLIDES[activeSlideIndex];
+  const detectedDesktopPlatform = getDesktopReleaseTarget().platform;
+  const primaryDesktopPlatform: HeroDesktopPlatform =
+    detectedDesktopPlatform === 'win' ? 'win' : 'mac';
+  const orderedDesktopPlatforms: HeroDesktopPlatform[] =
+    primaryDesktopPlatform === 'win' ? ['win', 'mac'] : ['mac', 'win'];
 
   return (
     <div className="home-page safe-area-container relative flex min-h-screen flex-col overflow-x-hidden bg-slate-950 text-white">
@@ -683,24 +691,31 @@ function MarketingHomePage() {
           ) : (
             <div className="flex flex-col items-center gap-4">
               <div className="flex flex-wrap items-center justify-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => handleDownloadFor('mac')}
-                  data-analytics-skip="true"
-                  className="shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]"
-                >
-                  <Apple className="h-4 w-4" />
-                  {t('webApp.marketing.hero.downloadMac')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDownloadFor('win')}
-                  data-analytics-skip="true"
-                  className="inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white"
-                >
-                  <Windows className="h-4 w-4" />
-                  {t('webApp.marketing.hero.downloadWindows')}
-                </button>
+                {orderedDesktopPlatforms.map(platform => {
+                  const isPrimary = platform === primaryDesktopPlatform;
+                  const Icon = platform === 'mac' ? Apple : Windows;
+                  const label =
+                    platform === 'mac'
+                      ? t('webApp.marketing.hero.downloadMac')
+                      : t('webApp.marketing.hero.downloadWindows');
+
+                  return (
+                    <button
+                      key={platform}
+                      type="button"
+                      onClick={() => handleDownloadFor(platform)}
+                      data-analytics-skip="true"
+                      className={
+                        isPrimary
+                          ? 'shine-button animate-glow-pulse inline-flex h-12 items-center gap-2 rounded-xl border border-cyan-200/80 bg-gradient-to-r from-blue-600 via-blue-500 to-cyan-400 px-7 text-sm font-semibold text-white shadow-[0_0_40px_rgba(6,182,212,0.4)] transition-all hover:-translate-y-0.5 hover:shadow-[0_0_60px_rgba(6,182,212,0.6)]'
+                          : 'inline-flex h-12 items-center gap-2 rounded-xl border border-slate-600/70 bg-slate-800/60 px-7 text-sm font-semibold text-slate-200 backdrop-blur-sm transition-all hover:-translate-y-0.5 hover:border-slate-400/70 hover:bg-slate-700/70 hover:text-white'
+                      }
+                    >
+                      <Icon className="h-4 w-4" />
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Proof points */}

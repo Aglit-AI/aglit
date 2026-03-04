@@ -29,6 +29,7 @@ export interface InitSessionParams {
   provider?: string;
   model?: string;
   context?: string | null;
+  aglitReferenceId?: string | null;
   userInitiated?: boolean;
 }
 
@@ -65,7 +66,7 @@ export async function initializeAgentSession(
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
-  const { agentId, provider, model, context, userInitiated } = params;
+  const { agentId, provider, model, context, aglitReferenceId, userInitiated } = params;
   const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
     deps;
 
@@ -77,6 +78,15 @@ export async function initializeAgentSession(
       }
       const trimmed = context.trim();
       sessionContext = trimmed.length > 0 ? trimmed : null;
+    }
+
+    let normalizedAglitReferenceId: string | null = null;
+    if (aglitReferenceId !== undefined && aglitReferenceId !== null) {
+      if (typeof aglitReferenceId !== 'string') {
+        return { status: 400, body: { error: 'aglitReferenceId must be a string' } };
+      }
+      const trimmedReferenceId = aglitReferenceId.trim();
+      normalizedAglitReferenceId = trimmedReferenceId.length > 0 ? trimmedReferenceId : null;
     }
 
     const agentFetchStart = performance.now();
@@ -134,17 +144,19 @@ export async function initializeAgentSession(
     }
 
     let warmRecord: any = null;
-    try {
-      warmRecord = await warmSessionManager.reserveWarmSession(
-        agentId,
-        normalizedProvider,
-        normalizedModel,
-        providerSource,
-        agentVersion,
-        sessionContext
-      );
-    } catch {
-      // Warm session reservation failed, will fall back to cold start.
+    if (!normalizedAglitReferenceId) {
+      try {
+        warmRecord = await warmSessionManager.reserveWarmSession(
+          agentId,
+          normalizedProvider,
+          normalizedModel,
+          providerSource,
+          agentVersion,
+          sessionContext
+        );
+      } catch {
+        // Warm session reservation failed, will fall back to cold start.
+      }
     }
 
     if (warmRecord) {
@@ -196,6 +208,7 @@ export async function initializeAgentSession(
       createdAt: now,
       updatedAt: now,
       context: sessionContext,
+      ...(normalizedAglitReferenceId ? { aglitReferenceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
       toolIds: toolIdsSnapshot,
     };

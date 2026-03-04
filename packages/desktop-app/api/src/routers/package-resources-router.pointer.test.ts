@@ -63,6 +63,9 @@ const { createPackageResourcesRouter, runPackageReferencesAutoRefresh } =
 const { BaseRouter } = require('../utils/base-router') as {
   BaseRouter: typeof import('../utils/base-router').BaseRouter;
 };
+const { TaskService } = require('../services/task/task-service') as {
+  TaskService: typeof import('../services/task/task-service').TaskService;
+};
 
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
@@ -83,7 +86,13 @@ const createFixturePackage = (options?: {
   fs.writeFileSync(
     path.join(defaultsRoot, 'metadata.json'),
     JSON.stringify(
-      { slug: 'fixture-aglit', version: '1.0.0', displayName: 'Fixture Aglit' },
+      {
+        slug: 'fixture-aglit',
+        version: '1.0.0',
+        displayName: 'Fixture Aglit',
+        companyId: 'aglit.ai',
+        companyName: 'Aglit AI',
+      },
       null,
       2
     ),
@@ -458,6 +467,83 @@ describe('package-resources router pointer mode', () => {
     // Pointer mode should not copy imported resources into local tasks/agents databases.
     expect(storage.getDatabaseKeys('tasks')).toEqual([]);
     expect(storage.getDatabaseKeys('agents')).toEqual([]);
+  });
+
+  it('prefers managed pointer tasks over legacy local package-import copies and prunes orphan runtime state', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage({ plainTasks: true });
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+
+    const importPrefix = importResponse.body?.reference?.importPrefix as string;
+    expect(typeof importPrefix).toBe('string');
+    expect(importPrefix.startsWith('import')).toBe(true);
+
+    const originalTaskId = 'daily-summary';
+    const managedTaskId = `${importPrefix}${originalTaskId}`;
+    const legacyTaskId = 'importlegacy_daily-summary';
+    const nowIso = new Date().toISOString();
+
+    await storage.put('tasks', `task:${legacyTaskId}`, {
+      id: legacyTaskId,
+      name: 'Daily Summary',
+      status: 'active',
+      categories: ['legacy'],
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'legacy-node',
+          type: 'call-tool',
+          config: {
+            toolId: 'tool-a',
+            arguments: {},
+          },
+        },
+      },
+      importSource: {
+        taskId: originalTaskId,
+        importedAt: nowIso,
+        sourceUrl: 'package:@aglit-ai/fixture-aglit',
+      },
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    await storage.put('managed-task-runtime', `runtime:${managedTaskId}`, {
+      updatedAt: nowIso,
+      lastRunAt: nowIso,
+    });
+    await storage.put('managed-task-runtime', 'runtime:orphan-task-id', {
+      updatedAt: nowIso,
+    });
+
+    const taskService = new TaskService(storage as any);
+    const tasks = await taskService.listTasks();
+
+    expect(tasks.some((task: any) => task.id === managedTaskId)).toBe(true);
+    expect(tasks.some((task: any) => task.id === legacyTaskId)).toBe(false);
+    expect(tasks.filter((task: any) => task.name === 'Daily Summary')).toHaveLength(1);
+    expect(storage.getDatabaseKeys('tasks')).not.toContain(`task:${legacyTaskId}`);
+    expect(storage.getDatabaseKeys('managed-task-runtime')).toContain(`runtime:${managedTaskId}`);
+    expect(storage.getDatabaseKeys('managed-task-runtime')).not.toContain('runtime:orphan-task-id');
   });
 
   it('serves a reference icon from a relative package path after validating image bytes', async () => {
@@ -907,7 +993,7 @@ describe('package-resources router pointer mode', () => {
       packagePath,
       updatePreference: 'latest',
       companyId: 'aglit.ai',
-      companyName: 'Aglit',
+      companyName: 'Aglit AI',
       companyLogoUrl: 'https://example.com/logo.png',
     });
     expect(importResponse.status).toBe(200);
@@ -948,7 +1034,7 @@ describe('package-resources router pointer mode', () => {
     expect(resolveResponse.body.reference).toEqual(
       expect.objectContaining({
         id: referenceId,
-        companyName: 'Aglit',
+        companyName: 'Aglit AI',
         companyLogoUrl: 'https://example.com/logo.png',
       })
     );

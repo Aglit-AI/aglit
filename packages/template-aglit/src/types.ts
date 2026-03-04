@@ -25,10 +25,16 @@ export interface AglitRepoConventions {
   taskRules: string[];
 }
 
+export interface AglitAgentOverride {
+  agentId: string;
+  systemPromptAppend: string;
+}
+
 export interface AglitRepoResources {
   agents: AgentConfig[];
   tasks: AglitTaskTemplate[];
   customTools: CustomToolRecordDef[];
+  agentOverrides?: AglitAgentOverride[];
   widgets?: AglitWidgetDefinition[];
   browserProfiles: BrowserProfile[];
   containerProfiles: TerminalProfile[];

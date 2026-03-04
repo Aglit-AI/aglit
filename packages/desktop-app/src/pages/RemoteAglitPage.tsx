@@ -6,8 +6,16 @@ import { ChatApiEndpoint, REMOTE_ACCESS_PREFIXES, requestChatApi } from '@aglit-
 import { Loader2 } from 'lucide-react';
 
 import { ApiKeyLoginDialog } from '../components/ApiKeyLoginDialog';
-import { getPublicChatSessionOwnerToken, getRemoteUserAuthHeaders } from '../config/api';
+import {
+  getPublicChatAuthSessionId,
+  getPublicChatSessionOwnerToken,
+  getRemoteUserAuthHeaders,
+} from '../config/api';
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
+import {
+  decryptBody as decryptSymmetricBody,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../utils/symmetricCrypto';
 import { HomePage } from './HomePage';
 
 interface AglitAccessPayload {
@@ -31,6 +39,46 @@ interface RecentChatSummary {
   lastActivityLabel: string | null;
   canOpen: boolean;
 }
+
+type LogoBadgeProps = {
+  label: string;
+  className?: string;
+};
+
+const LogoBadge = ({ label, className = '' }: LogoBadgeProps) => {
+  return (
+    <span
+      className={`inline-flex items-center gap-2.5 rounded-full border border-blue-400/30 bg-gradient-to-r from-blue-500/18 via-slate-900/18 to-blue-500/18 px-3.5 py-1.5 backdrop-blur-lg ${className}`}
+    >
+      <img src="/logo-icon.png" alt={label} className="h-4 w-4 brightness-0 invert" />
+      <span className="text-[0.55rem] font-semibold uppercase tracking-[0.36em] text-blue-100/90">
+        {label}
+      </span>
+    </span>
+  );
+};
+
+const WindowsIcon = ({ className = '' }: { className?: string }) => {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <rect x="2" y="3" width="9" height="8" />
+      <rect x="13" y="3" width="9" height="8" />
+      <rect x="2" y="13" width="9" height="8" />
+      <rect x="13" y="13" width="9" height="8" />
+    </svg>
+  );
+};
+
+const AppleIcon = ({ className = '' }: { className?: string }) => {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className}>
+      <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+    </svg>
+  );
+};
+
+const MAC_DOWNLOAD_URL = 'https://github.com/Aglit-AI/desktop-app-release-mac/releases';
+const WINDOWS_DOWNLOAD_URL = 'https://github.com/Aglit-AI/desktop-app-release-win/releases';
 
 const formatRecentChatTimestamp = (value: unknown): string | null => {
   if (!value) {
@@ -239,10 +287,31 @@ export function RemoteAglitPage() {
         throw new Error(`Failed to fetch recent chats (${response.status})`);
       }
 
-      const payload = (await response.json().catch(() => null)) as {
+      const rawPayload = (await response.json().catch(() => null)) as Record<
+        string,
+        unknown
+      > | null;
+
+      let payload = rawPayload as {
         conversations?: Array<Record<string, unknown>>;
         chats?: Array<Record<string, unknown>>;
       } | null;
+
+      if (rawPayload && isPublicChatMode && isSymmetricEncryptedPayload(rawPayload)) {
+        const authSessionId = getPublicChatAuthSessionId();
+        if (!authSessionId) {
+          throw new Error('Missing public auth session for encrypted recent chats response');
+        }
+        payload = (await decryptSymmetricBody(authSessionId, rawPayload).catch(error => {
+          throw new Error(
+            `Failed to decrypt recent chats payload: ${error instanceof Error ? error.message : String(error)}`
+          );
+        })) as {
+          conversations?: Array<Record<string, unknown>>;
+          chats?: Array<Record<string, unknown>>;
+        } | null;
+      }
+
       const rawConversations = Array.isArray(payload?.conversations)
         ? payload.conversations
         : Array.isArray(payload?.chats)
@@ -333,54 +402,125 @@ export function RemoteAglitPage() {
           </div>
         </div>
       ) : isAuthenticated ? (
-        <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-y-auto overflow-x-hidden">
-          <section className="border-b border-slate-800/70 bg-slate-950/95">
-            <div className="mx-auto w-full max-w-6xl px-4 py-4 sm:px-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
-                  Recent Chats
-                </h2>
-                {isRecentChatsLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
-                ) : null}
+        <main className="flex flex-1 min-h-0 flex-col overflow-hidden">
+          <section className="relative z-10 border-b border-sky-400/20 bg-sky-500/10">
+            <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-3 px-4 py-3 text-sky-100 sm:px-6">
+              <LogoBadge label={t('webApp.brandName')} />
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={MAC_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                >
+                  <AppleIcon className="h-4 w-4" />
+                  {t('webApp.appPortal.downloadMac')}
+                </a>
+                <a
+                  href={WINDOWS_DOWNLOAD_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 min-w-[140px] items-center justify-center gap-2 rounded-full border border-sky-300/40 bg-sky-400/20 px-3 py-1.5 text-xs font-semibold text-sky-100 transition hover:border-sky-200/60 hover:bg-sky-400/30"
+                >
+                  <WindowsIcon className="h-4 w-4" />
+                  {t('webApp.appPortal.downloadWindows')}
+                </a>
               </div>
-              {recentChats.length > 0 ? (
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {recentChats.map(chat =>
-                    chat.canOpen ? (
-                      <a
-                        key={chat.id}
-                        href={buildRemoteChatUrl(chat.id)}
-                        className="rounded-lg border border-slate-800 bg-slate-900/65 px-3 py-2 transition hover:border-slate-700 hover:bg-slate-900"
-                      >
-                        <p className="line-clamp-1 text-sm font-medium text-slate-100">
-                          {chat.title}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-400">
-                          {chat.lastActivityLabel ?? 'No recent activity'}
-                        </p>
-                      </a>
-                    ) : (
-                      <div
-                        key={chat.id}
-                        className="rounded-lg border border-slate-800/70 bg-slate-900/40 px-3 py-2 opacity-80"
-                      >
-                        <p className="line-clamp-1 text-sm font-medium text-slate-200">
-                          {chat.title}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {chat.lastActivityLabel ?? 'No recent activity'}
-                        </p>
-                      </div>
-                    )
-                  )}
-                </div>
-              ) : (
-                <p className="mt-3 text-xs text-slate-500">No recent chats yet.</p>
-              )}
             </div>
           </section>
-          <HomePage />
+
+          <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+            <aside className="w-full border-b border-slate-800/70 bg-slate-950/95 lg:w-80 lg:flex-shrink-0 lg:border-b-0 lg:border-r">
+              <div className="h-full overflow-y-auto px-4 py-4 sm:px-5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
+                    Recent Chats
+                  </h2>
+                  {isRecentChatsLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-slate-500" />
+                  ) : null}
+                </div>
+                {recentChats.length > 0 ? (
+                  <div className="mt-3 space-y-2">
+                    {recentChats.map(chat =>
+                      chat.canOpen ? (
+                        <a
+                          key={chat.id}
+                          href={buildRemoteChatUrl(chat.id)}
+                          className="block rounded-lg border border-slate-800 bg-slate-900/65 px-3 py-2 transition hover:border-slate-700 hover:bg-slate-900"
+                        >
+                          <p className="line-clamp-1 text-sm font-medium text-slate-100">
+                            {chat.title}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-400">
+                            {chat.lastActivityLabel ?? 'No recent activity'}
+                          </p>
+                        </a>
+                      ) : (
+                        <div
+                          key={chat.id}
+                          className="rounded-lg border border-slate-800/70 bg-slate-900/40 px-3 py-2 opacity-80"
+                        >
+                          <p className="line-clamp-1 text-sm font-medium text-slate-200">
+                            {chat.title}
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {chat.lastActivityLabel ?? 'No recent activity'}
+                          </p>
+                        </div>
+                      )
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-slate-500">No recent chats yet.</p>
+                )}
+              </div>
+            </aside>
+
+            <section className="flex min-h-0 flex-1 overflow-hidden">
+              <HomePage />
+            </section>
+          </div>
+
+          <footer className="border-t border-blue-400/10 bg-slate-950/85 py-3 backdrop-blur-md">
+            <div className="mx-auto flex w-full max-w-[1400px] flex-wrap items-center justify-between gap-2 px-4 text-xs text-blue-200/70 sm:px-6">
+              <div>{t('webApp.footer.copyright', { year: new Date().getFullYear() })}</div>
+              <div className="flex flex-wrap items-center gap-3">
+                <a
+                  href="https://aglit.ai/security"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-300/70 transition-colors hover:text-cyan-300 hover:underline"
+                >
+                  Security
+                </a>
+                <a
+                  href="https://aglit.ai/blog"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-300/70 transition-colors hover:text-cyan-300 hover:underline"
+                >
+                  Blog
+                </a>
+                <a
+                  href="https://aglit.ai/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-300/70 transition-colors hover:text-cyan-300 hover:underline"
+                >
+                  {t('webApp.footer.privacy')}
+                </a>
+                <a
+                  href="https://aglit.ai/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-blue-300/70 transition-colors hover:text-cyan-300 hover:underline"
+                >
+                  {t('webApp.footer.terms')}
+                </a>
+              </div>
+            </div>
+          </footer>
         </main>
       ) : null}
     </div>

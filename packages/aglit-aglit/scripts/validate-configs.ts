@@ -81,38 +81,11 @@ function run(): void {
 
   for (const taskTemplate of resources.tasks) {
     assert(expectedRootTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
-    const isHourlyDataTask =
-      taskTemplate.id === 'aglit-cloudflare-error-log-breakdown-on-demand' ||
-      taskTemplate.id === 'aglit-key-metrics-24h-on-demand';
-
-    if (isHourlyDataTask) {
-      assert(taskTemplate.runMode === 'scheduled', `Task ${taskTemplate.id} must be scheduled.`);
-      assert(
-        Array.isArray(taskTemplate.task.trigger) && taskTemplate.task.trigger.length === 1,
-        `Task ${taskTemplate.id} should have exactly one hourly trigger.`
-      );
-      const trigger = taskTemplate.task.trigger[0] as Record<string, unknown>;
-      assert(trigger.type === 'time', `Task ${taskTemplate.id} trigger must be time-based.`);
-      assert(trigger.frequency === 'hourly', `Task ${taskTemplate.id} trigger must be hourly.`);
-      assert(
-        typeof trigger.startDate === 'string' && trigger.startDate.length > 0,
-        `Task ${taskTemplate.id} must define startDate.`
-      );
-      assert(
-        typeof trigger.timeOfDay === 'string' && trigger.timeOfDay.length > 0,
-        `Task ${taskTemplate.id} must define timeOfDay.`
-      );
-      assert(
-        typeof trigger.timezone === 'string' && trigger.timezone.length > 0,
-        `Task ${taskTemplate.id} must define timezone.`
-      );
-    } else {
-      assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
-      assert(
-        taskTemplate.task.trigger.length === 0,
-        `Task ${taskTemplate.id} should have empty trigger for on-demand.`
-      );
-    }
+    assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
+    assert(
+      taskTemplate.task.trigger.length === 0,
+      `Task ${taskTemplate.id} should have empty trigger for on-demand.`
+    );
     const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
     const message = String(args?.message || '');
     assert(args?.agent_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);

@@ -91,10 +91,30 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
   const initializeSessionHandler = createTypedHandler<'/agents/{agentId}/sessions/init', 'post'>(
     async (req, res) => {
       const { agentId } = req.params;
-      const { provider, model, context, userInitiated, focus } = req.body ?? {};
+      const requestBody = (req.body ?? {}) as Record<string, unknown>;
+      const provider = typeof requestBody.provider === 'string' ? requestBody.provider : undefined;
+      const model = typeof requestBody.model === 'string' ? requestBody.model : undefined;
+      const context =
+        typeof requestBody.context === 'string' || requestBody.context === null
+          ? (requestBody.context as string | null)
+          : undefined;
+      const userInitiated =
+        typeof requestBody.userInitiated === 'boolean' ? requestBody.userInitiated : undefined;
+      const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
+      const bodyAglitReferenceId =
+        typeof requestBody.aglitReferenceId === 'string' &&
+        requestBody.aglitReferenceId.trim().length > 0
+          ? requestBody.aglitReferenceId.trim()
+          : undefined;
+      const queryAglitReferenceId =
+        typeof req.query?.aglitReferenceId === 'string' &&
+        req.query.aglitReferenceId.trim().length > 0
+          ? req.query.aglitReferenceId.trim()
+          : undefined;
+      const aglitReferenceId = bodyAglitReferenceId ?? queryAglitReferenceId;
       const focusRequested = parseSessionFocusFlag(focus);
       const result = await initializeAgentSession(
-        { agentId, provider, model, context, userInitiated },
+        { agentId, provider, model, context, aglitReferenceId, userInitiated },
         {
           agentManagementService,
           systemSettingsService,

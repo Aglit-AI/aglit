@@ -106,6 +106,12 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     },
     [shouldLogPreview]
   );
+  const logTerminalPreviewDebug = useCallback(
+    (message: string, payload?: Record<string, unknown>) => {
+      console.info(`[ToolTerminalPreviewDebug:${streamId ?? 'unknown'}] ${message}`, payload ?? {});
+    },
+    [streamId]
+  );
 
   const resolvedSessionIdFromResolver = useMemo(() => {
     if (!streamId || !resolveStreamById) {
@@ -351,6 +357,27 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   }, [displayFrameSrc]);
 
   useEffect(() => {
+    if (!displayTerminalFramePath && !terminalContent) {
+      return;
+    }
+    logTerminalPreviewDebug('display-source', {
+      displayTerminalFramePath,
+      terminalUrl,
+      hasTerminalContent: terminalContent !== null,
+      terminalContentLength: terminalContent?.length ?? 0,
+      terminalLoading,
+      hasVisualFrame: Boolean(displayFrameSrc),
+    });
+  }, [
+    displayTerminalFramePath,
+    terminalUrl,
+    terminalContent,
+    terminalLoading,
+    displayFrameSrc,
+    logTerminalPreviewDebug,
+  ]);
+
+  useEffect(() => {
     if (!displayTerminalFramePath) {
       // Stream may be temporarily unavailable; keep last content to avoid flicker.
       setTerminalLoading(false);
@@ -384,6 +411,11 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           }
           return normalized;
         });
+        logTerminalPreviewDebug('fetch-success', {
+          path: displayTerminalFramePath,
+          contentLength: content.length,
+          hasVisibleText: hasVisibleTerminalText(content),
+        });
         setTerminalLoading(false);
       })
       .catch(err => {
@@ -391,6 +423,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
           return;
         }
         console.warn('[ToolLiveStreamPreview] Failed to load terminal content:', err);
+        logTerminalPreviewDebug('fetch-error', {
+          path: displayTerminalFramePath,
+          error: err instanceof Error ? err.message : String(err),
+        });
         // Keep the last successfully loaded terminal content to prevent the preview from going blank.
         setTerminalLoading(false);
       });
@@ -398,7 +434,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
     return () => {
       controller.abort();
     };
-  }, [displayTerminalFramePath, terminalUrl]);
+  }, [displayTerminalFramePath, terminalUrl, logTerminalPreviewDebug]);
 
   const hasTerminalContent = Boolean(displayTerminalFramePath) || terminalContent !== null;
 
@@ -494,7 +530,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                   variant="compact"
                   title={streamLabel || t('liveStream.preview.terminalTitle')}
                   showHeader={!hideHeader}
-                  autoScroll={false}
+                  autoScroll={true}
                 />
                 {terminalLoading ? (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-slate-950/30 backdrop-blur-[1px]">

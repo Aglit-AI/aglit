@@ -15,7 +15,7 @@ export const AGLIT_AGLIT_CONVENTIONS: AglitRepoConventions = {
     'High-risk agents must run with strict domain allowlists plus containerized terminal profile restrictions.',
   ],
   taskRules: [
-    'Root-agent data refresh tasks may run on a recurring hourly schedule when they populate managed widgets.',
+    'Root-agent data refresh tasks should default to on-demand unless explicitly requested otherwise.',
     'Root-agent non-data tasks should remain on-demand (trigger: []).',
     'Root-agent tasks should only cover low-risk internal workflows.',
     'Task instructions should include concrete completion criteria and output format.',

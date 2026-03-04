@@ -10,6 +10,7 @@ import { ThirdPartyMcpToolsProviderService } from '../services/tool/third-party-
 import { ProviderDescriptor, normalizeProviderId } from '../services/tool/tool-provider-types';
 import { ToolsProviderService } from '../services/tool/tools-provider-service';
 import { stripAnsi } from '../services/provider/support/ansi-service';
+import { isGeminiAccountVerificationPrompt } from '../services/provider/support/gemini-auth-prompt';
 import { PathManager } from '../utils/path-manager';
 import { buildPathEnv, withWindowsHideSpawn } from '../utils/subprocess';
 import { RouteRegistry } from '../utils/route-registry';
@@ -197,6 +198,10 @@ const attachSetupAuthDebugLogger = ({
   mode: string | null;
 }): (() => void) => {
   let chunkCount = 0;
+  let geminiVerificationPromptBuffer = '';
+  let geminiVerificationEnterSent = false;
+  const isGeminiProvider = providerId === 'google' || providerId === 'gemini';
+  const lineBreak = process.platform === 'win32' ? '\r\n' : '\r';
 
   const unsubscribe = terminalService.addRawStreamSubscriber(
     windowId,
@@ -218,6 +223,32 @@ const attachSetupAuthDebugLogger = ({
         rawChunk: escapeTerminalChunkForLog(chunk),
       };
       console.info('[Setup][AuthDebug] Raw terminal chunk', payload);
+
+      if (!isGeminiProvider || geminiVerificationEnterSent) {
+        return;
+      }
+      geminiVerificationPromptBuffer = `${geminiVerificationPromptBuffer}\n${plainText}`.slice(
+        -8000
+      );
+      if (!isGeminiAccountVerificationPrompt(geminiVerificationPromptBuffer)) {
+        return;
+      }
+
+      geminiVerificationEnterSent = true;
+      try {
+        terminalService.writeToTerminal(windowId, lineBreak);
+        console.info('[Setup] Auto-confirmed Gemini account verification prompt in setup login', {
+          providerId,
+          mode: mode ?? 'login',
+          windowId,
+          streamId,
+        });
+      } catch (error) {
+        console.warn(
+          '[WARN] [Setup] Failed to auto-confirm Gemini account verification prompt:',
+          error
+        );
+      }
     },
     { replayBacklog: true }
   );
@@ -413,6 +444,7 @@ interface ProviderOAuthCanaryResult {
   message?: string;
   errorType?: ProviderOAuthCanaryErrorType;
   detail?: string;
+  verificationUrl?: string;
   exitCode?: number | null;
   signal?: NodeJS.Signals | null;
 }
@@ -487,6 +519,9 @@ const classifyGeminiOauthCanaryFailure = (
   if (
     lower.includes('login required') ||
     lower.includes('code assist login required') ||
+    lower.includes('verify your account to continue') ||
+    lower.includes('validationrequirederror') ||
+    lower.includes('support.google.com/accounts?p=al_alert') ||
     lower.includes('validation_required') ||
     lower.includes('permission_denied') ||
     lower.includes('status 403') ||
@@ -496,7 +531,7 @@ const classifyGeminiOauthCanaryFailure = (
     return {
       errorType: 'auth_required',
       message:
-        'Signed in, but Gemini still reports an authentication/permission error. Try switching accounts and signing in again.',
+        'Signed in, but this Google account still needs verification. Complete Google account verification (support.google.com/accounts?p=al_alert), then retry.',
     };
   }
 
@@ -520,6 +555,26 @@ const classifyGeminiOauthCanaryFailure = (
     errorType: 'provider_error',
     message: 'Signed in, but Gemini failed a quick canary prompt.',
   };
+};
+
+const extractGeminiValidationLink = (detail: string): string | null => {
+  if (!detail) {
+    return null;
+  }
+
+  const quotedMatch = detail.match(
+    /validationLink:\s*['"](https:\/\/accounts\.google\.com\/signin\/continue[^'"\s]*)['"]/i
+  );
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1];
+  }
+
+  const inlineMatch = detail.match(/https:\/\/accounts\.google\.com\/signin\/continue[^\s'"]*/i);
+  if (inlineMatch?.[0]) {
+    return inlineMatch[0];
+  }
+
+  return null;
 };
 
 const runGeminiOauthCanary = async (
@@ -1700,6 +1755,7 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
       const stderr = invocation.stderr.trim();
       const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
       const hasJsonResponseEvent = /"type"\s*:\s*"(content|message|result)"/.test(stdout);
+      const verificationUrl = extractGeminiValidationLink(combined);
 
       if (!invocation.timedOut && invocation.exitCode === 0 && hasJsonResponseEvent) {
         console.info('[Setup] Gemini OAuth canary succeeded', {
@@ -1728,8 +1784,12 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
           ok: false,
           provider: 'gemini',
           errorType: classification.errorType,
-          message: classification.message,
+          message:
+            classification.errorType === 'auth_required' && verificationUrl
+              ? `${classification.message} Complete verification here: ${verificationUrl}`
+              : classification.message,
           detail: combined,
+          verificationUrl,
           exitCode: invocation.exitCode,
           signal: invocation.signal,
         },

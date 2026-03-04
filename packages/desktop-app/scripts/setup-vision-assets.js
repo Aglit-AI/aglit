@@ -550,6 +550,10 @@ function isUsableAsset(assetPath, minBytes = 128) {
   }
 }
 
+function requiresImageAssetsForReadiness() {
+  return String(process.env.AGLIT_VISION_REQUIRE_IMAGE_ASSETS || '').trim() === '1';
+}
+
 function downloadFileWithRedirect(url, destination, prefix, depth = 0) {
   return new Promise(resolve => {
     const request = https.get(url, response => {
@@ -689,7 +693,17 @@ async function ensureVisionRuntime(options = {}) {
     }
     const modelResult = await downloadModelIfNeeded(prefix);
     const imageAssetsResult = await downloadImageAssetsIfNeeded(prefix);
-    return modelResult !== false && imageAssetsResult !== false;
+    if (imageAssetsResult === false) {
+      if (requiresImageAssetsForReadiness()) {
+        warn(
+          'Image analysis assets are required (AGLIT_VISION_REQUIRE_IMAGE_ASSETS=1) but unavailable.',
+          prefix
+        );
+        return false;
+      }
+      warn('Image analysis assets unavailable; continuing with OCR/detector runtime only.', prefix);
+    }
+    return modelResult !== false;
   } catch (error) {
     warn(
       `Vision setup encountered an error: ${error instanceof Error ? error.message : error}`,

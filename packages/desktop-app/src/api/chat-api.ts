@@ -135,6 +135,7 @@ export interface InitSessionParams {
   model?: string;
   forkSessionId?: string;
   context?: string;
+  aglitReferenceId?: string;
   userInitiated?: boolean;
   focus?: boolean;
 }
@@ -728,7 +729,16 @@ export class ChatAPI {
    * The server handles routing to the appropriate agent handler.
    */
   async initSession(params: InitSessionParams): Promise<InitSessionResponse> {
-    const { agentId, provider, model, forkSessionId, context, userInitiated, focus } = params;
+    const {
+      agentId,
+      provider,
+      model,
+      forkSessionId,
+      context,
+      aglitReferenceId,
+      userInitiated,
+      focus,
+    } = params;
 
     // Validate agent ID
     if (!agentId || agentId.trim().length === 0) {
@@ -750,6 +760,30 @@ export class ChatAPI {
     if (model) body.model = model;
     if (forkSessionId) body.forkSessionId = forkSessionId;
     if (context) body.context = context;
+    const fallbackReferenceId = (() => {
+      if (this.context !== 'public-remote') {
+        return null;
+      }
+      try {
+        if (typeof window === 'undefined' || !window.location?.href) {
+          return null;
+        }
+        const parsed = new URL(window.location.href);
+        const candidate = parsed.searchParams.get('aglitReferenceId');
+        if (!candidate) {
+          return null;
+        }
+        const trimmed = candidate.trim();
+        return trimmed.length > 0 ? trimmed : null;
+      } catch {
+        return null;
+      }
+    })();
+    const normalizedAglitReferenceId =
+      typeof aglitReferenceId === 'string' && aglitReferenceId.trim().length > 0
+        ? aglitReferenceId.trim()
+        : fallbackReferenceId;
+    if (normalizedAglitReferenceId) body.aglitReferenceId = normalizedAglitReferenceId;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
     if (typeof focus === 'boolean') body.focus = focus;
 

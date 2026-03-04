@@ -1,19 +1,20 @@
 import type { AglitTaskTemplate } from '@aglit-ai/template-aglit';
 import { createOnDemandCreateChatTask } from '@aglit-ai/template-aglit';
+import { MERIDIAN_LUCAS_AGENT_ID } from '../agents/index.js';
 
 export const MERIDIAN_TASKS: AglitTaskTemplate[] = [
   createOnDemandCreateChatTask({
     id: 'meridian-smoke-test-on-demand',
     name: 'Meridian Smoke Test',
     description: 'Open Meridian, attach CDP debugger, run 3 smoke checks, return markdown report.',
-    agentId: 'root-agent',
+    agentId: MERIDIAN_LUCAS_AGENT_ID,
     categories: ['meridian', 'smoke-test', 'on-demand'],
     autoApproveTools: true,
     message: `Open Meridian and run this smoke test.
 
 Meridian app location on macOS: /Applications/Meridian.app
 
-Use only: p1_terminal, p1_browser, p1_todo, p1_file, p1_system.
+Use only: p1_terminal, p1_browser, p1_todo, p1_system.
 
 QA role and goal:
 - Act as a strict QA tester validating production behavior.
@@ -42,12 +43,19 @@ Steps:
    - Never use absolute local filesystem paths in markdown output (for example /Users/... or C:\\...).
    - Prefer the sessionAssetUri returned by p1_browser view/type/click tool results when filling screenshot src.
    - For each row, use the explicit post-check p1_browser view screenshot for that check (the view-*.png capture), not a reused fallback frame from another step.
+   - For checkerboard/stock checks, prefer a post-generation view frame where the generated output is visible (not only a "Generating..." intermediate state).
+   - Build rows strictly in check order (1, 2, 3) and map each row to that check's own completion screenshot (no cross-check screenshot reuse).
+   - Complete/mark each check before starting the next check so screenshot evidence order stays deterministic.
+   - Before attaching any screenshot to a markdown row, inspect that exact image file first and verify it matches the claimed result for that row.
+   - If the image does not clearly match the row claim, capture a fresh view and use that new image instead.
    - If a frame still looks stale/ambiguous, capture a fresh view and use that fresh frame for the row.
+   - Never use fallback-*.png for final markdown evidence when a newer view-*.png exists for that same check.
    - If a screenshot is unavailable, write exactly: unavailable
 
 Interaction policy (strict):
 - For the 3 checks, only use p1_browser actions: view, click, type_text.
-- Do not use query_dom, execute_javascript, scroll, open_tab, switch_tab, or list_tabs.
+- Do not use query_dom, execute_javascript, open_tab, switch_tab, or list_tabs.
+- Never call p1_file image_to_text/OCR for this task. Read the p1_browser view images directly.
 - Use click with x/y coordinates only (no selector clicks).
 - Every x/y click must include screenshotWidth and screenshotHeight from the exact view image used for those coordinates.
 - Use type_text without selector into the currently focused element.
@@ -58,6 +66,11 @@ Interaction policy (strict):
 - For "diag-1", use type_text with submit_command=false.
 - For each prompt, focus input and use type_text with submit_command=true (Enter submit) for the exact prompt text.
 - Do not click send/attachment icons to submit prompts.
+- Meridian Agent chat input is in the right panel near the bottom ("Ask me anything about your spreadsheet...").
+- For prompt focus clicks, target the right panel input region only (on 1366x768 this is roughly x>=950, y>=640). Do not use center-sheet coordinates for chat focus.
+- After a prompt-focus click, capture a new view and confirm focus is in the chat input area (not a grid cell/formula bar) before typing.
+- If generated output is not visible yet, use targeted p1_browser scroll in the relevant panel, then capture a fresh view and use that refreshed frame as evidence.
+- Check 2 guardrail: after Enter submit, wait briefly (2-5s) and capture a new view; require the checkerboard pattern to be visibly created before passing Check 2.
 - Check 1 guardrail: if "diag-1" appears in the agent input instead of the grid, retry once by re-clicking a grid cell and retyping.
 - Check 3 guardrail: after Enter submit, wait briefly (2-5s) and capture a new view; require visible evidence the stock-data request was submitted/started before passing.
 - During any wait longer than 2 seconds, capture at least one fresh p1_browser view so the livestream/evidence does not appear frozen on an old frame.
@@ -77,7 +90,7 @@ Finalization policy (required):
     name: 'Meridian Implement Feature',
     description:
       'Initialize Meridian coding context, wait for the user feature request, then implement via p1_code.',
-    agentId: 'root-agent',
+    agentId: MERIDIAN_LUCAS_AGENT_ID,
     categories: ['meridian', 'implementation', 'coding', 'on-demand'],
     message: `Flow:
 1. Call p1_system with action="wait_for_message" and wait for the user's feature request.

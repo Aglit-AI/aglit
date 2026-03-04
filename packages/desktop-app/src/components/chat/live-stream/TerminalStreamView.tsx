@@ -60,6 +60,103 @@ const TERMINAL_THEME = {
   brightWhite: '#ffffff',
 } as const;
 
+// eslint-disable-next-line no-control-regex
+const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
+// eslint-disable-next-line no-control-regex
+const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
+// eslint-disable-next-line no-control-regex
+const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
+
+function hasVisibleTerminalText(value: string): boolean {
+  if (!value) return false;
+  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
+  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
+  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
+  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
+  return withoutControls.trim().length > 0;
+}
+
+function trimTrailingInvisibleLines(value: string): string {
+  if (!value) return value;
+  const lines = value.split('\n');
+  let end = lines.length;
+  while (end > 0 && !hasVisibleTerminalText(lines[end - 1] ?? '')) {
+    end -= 1;
+  }
+  if (end <= 0) return '';
+  return lines.slice(0, end).join('\n');
+}
+
+type ScrollAnchorReason = 'empty-buffer' | 'no-visible-lines' | 'anchored';
+
+interface ScrollAnchorInfo {
+  reason: ScrollAnchorReason;
+  bufferLength: number;
+  rows: number;
+  maxScroll: number;
+  lastContentLine: number | null;
+  targetTop: number;
+}
+
+function findLastNonEmptyBufferLine(terminal: Terminal): number | null {
+  const buffer = terminal.buffer.active;
+  const bufferLength = buffer?.length ?? 0;
+  for (let lineIndex = bufferLength - 1; lineIndex >= 0; lineIndex -= 1) {
+    const line = buffer.getLine(lineIndex);
+    if (!line) continue;
+    const text = line.translateToString(true);
+    if (text.trim().length > 0) {
+      return lineIndex;
+    }
+  }
+  return null;
+}
+
+function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
+  const buffer = terminal.buffer.active;
+  const bufferLength = buffer?.length ?? 0;
+  const rows = terminal.rows;
+  const maxScroll = Math.max(bufferLength - rows, 0);
+  if (bufferLength <= 0) {
+    terminal.scrollToBottom();
+    return {
+      reason: 'empty-buffer',
+      bufferLength,
+      rows,
+      maxScroll,
+      lastContentLine: null,
+      targetTop: maxScroll,
+    };
+  }
+
+  const lastContentLine = findLastNonEmptyBufferLine(terminal);
+  if (lastContentLine === null) {
+    terminal.scrollToBottom();
+    return {
+      reason: 'no-visible-lines',
+      bufferLength,
+      rows,
+      maxScroll,
+      lastContentLine: null,
+      targetTop: maxScroll,
+    };
+  }
+
+  // Keep a little space below the latest output so the final line isn't flush to the edge.
+  const targetTop = Math.max(0, Math.min(lastContentLine - rows + 2, maxScroll));
+  terminal.scrollToLine(targetTop);
+  return {
+    reason: 'anchored',
+    bufferLength,
+    rows,
+    maxScroll,
+    lastContentLine,
+    targetTop,
+  };
+}
+
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
   chunk: _chunk = null,
@@ -95,8 +192,19 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const hasScrolledToBottomOnceRef = useRef<boolean>(false);
   const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
-  const memoizedContent = useMemo(() => content, [content]);
+  const normalizedContent = useMemo(
+    () => (isCompact ? trimTrailingInvisibleLines(content) : content),
+    [content, isCompact]
+  );
+  const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
   const resolvedStreamId = streamId ?? 'terminal';
+  const logPreviewDebug = useCallback(
+    (message: string, payload?: Record<string, unknown>) => {
+      if (!isCompact) return;
+      console.info(`[TerminalPreviewDebug:${resolvedStreamId}] ${message}`, payload ?? {});
+    },
+    [isCompact, resolvedStreamId]
+  );
 
   const syncHostSizeFromParent = useCallback((temporary = false) => {
     const host = containerRef.current;
@@ -134,8 +242,22 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     lastChunkRevisionRef.current = 0;
     hasScrolledToBottomOnceRef.current = false;
     // Reset autoscroll state when stream changes to ensure new streams scroll to bottom
-    autoScrollRef.current = autoScroll;
-  }, [resolvedStreamId, autoScroll]);
+    autoScrollRef.current = isCompact ? true : autoScroll;
+    logPreviewDebug('stream-reset', {
+      autoScrollProp: autoScroll,
+      forcedAutoScroll: isCompact ? true : autoScroll,
+    });
+  }, [resolvedStreamId, autoScroll, isCompact]);
+
+  useEffect(() => {
+    logPreviewDebug('content-normalized', {
+      rawLength: content.length,
+      normalizedLength: memoizedContent.length,
+      trimmedChars: Math.max(0, content.length - memoizedContent.length),
+      interactive,
+      disableScroll,
+    });
+  }, [content.length, memoizedContent.length, interactive, disableScroll, logPreviewDebug]);
 
   useEffect(() => {
     if (!terminal) {
@@ -147,67 +269,43 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       return;
     }
 
-    // Wrap terminal.write() calls in try-catch to handle "cursor position could not be set" errors
-    // This can happen when xterm tries to write before the terminal is fully initialized/sized
-    try {
-      // To prevent intermittent timeout errors, we process data synchronously.
-      if (memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent)) {
-        terminal.reset(); // Full reset
-        terminal.write(memoizedContent);
-      } else {
-        const diff = memoizedContent.slice(oldContent.length);
-        if (diff.length > 0) {
-          terminal.write(diff);
-        }
-      }
-
-      previousContentRef.current = memoizedContent;
-    } catch (error) {
-      // Handle xterm write errors (e.g., "cursor position could not be set")
-      // This is usually a race condition - retry after a short delay
-      console.warn('[TerminalStreamView] Failed to write to terminal, will retry:', error);
-
-      setTimeout(() => {
-        try {
-          // Retry with full reset to ensure clean state
-          terminal.reset();
-          terminal.write(memoizedContent);
-          previousContentRef.current = memoizedContent;
-        } catch (retryError) {
-          // If retry fails, just log and give up to avoid infinite loops
-          console.error(
-            '[TerminalStreamView] Failed to write to terminal after retry:',
-            retryError
-          );
-        }
-      }, 100);
-
-      // Early return - don't update previousContentRef or fit if write failed
-      return;
-    }
-
     // Ensure view snaps to bottom after tool output when auto-scroll is enabled
     // OR on the first content load (even if autoScroll is false, scroll to bottom once)
-    const shouldScroll = autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
+    const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
 
-    // After content update, fit the terminal and then scroll to bottom
-    // Using setTimeout to ensure the write has been processed before fitting
-    setTimeout(() => {
+    const applyLayoutAndScroll = () => {
       const revertSize = syncHostSizeFromParent(true);
       try {
         fitAddonRef.current?.fit();
 
-        // Scroll after fit to ensure we're at the actual bottom
+        // Scroll after fit so the latest non-empty output remains visible in previews.
         if (shouldScroll) {
           try {
-            terminal.scrollToBottom();
+            const anchor = scrollToLatestMeaningfulLine(terminal);
             hasScrolledToBottomOnceRef.current = true;
+            logPreviewDebug('anchor-after-write', {
+              shouldScroll,
+              autoScrollRef: autoScrollRef.current,
+              oldContentLength: oldContent.length,
+              newContentLength: memoizedContent.length,
+              anchor,
+            });
           } catch (scrollError) {
             console.warn(
               '[TerminalStreamView] scrollToBottom failed after content update:',
               scrollError
             );
+            logPreviewDebug('anchor-error', {
+              error: scrollError instanceof Error ? scrollError.message : String(scrollError),
+            });
           }
+        } else {
+          logPreviewDebug('anchor-skipped', {
+            shouldScroll,
+            autoScrollRef: autoScrollRef.current,
+            oldContentLength: oldContent.length,
+            newContentLength: memoizedContent.length,
+          });
         }
       } catch (fitError) {
         console.warn('[TerminalStreamView] fit() failed after content update', {
@@ -217,8 +315,42 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       } finally {
         revertSize?.();
       }
-    }, 0);
-  }, [memoizedContent, resolvedStreamId, terminal, syncHostSizeFromParent]);
+    };
+
+    // Wrap terminal.write() calls in try-catch to handle racey xterm state during init/resize.
+    try {
+      const shouldReset =
+        memoizedContent.length < oldContent.length || !memoizedContent.startsWith(oldContent);
+      const nextChunk = shouldReset ? memoizedContent : memoizedContent.slice(oldContent.length);
+
+      if (shouldReset) {
+        terminal.reset();
+      }
+      previousContentRef.current = memoizedContent;
+
+      // Wait until xterm has processed the write before fitting/scanning buffer lines.
+      if (nextChunk.length > 0) {
+        terminal.write(nextChunk, applyLayoutAndScroll);
+      } else {
+        applyLayoutAndScroll();
+      }
+    } catch (error) {
+      console.warn('[TerminalStreamView] Failed to write to terminal, will retry:', error);
+
+      setTimeout(() => {
+        try {
+          terminal.reset();
+          previousContentRef.current = memoizedContent;
+          terminal.write(memoizedContent, applyLayoutAndScroll);
+        } catch (retryError) {
+          console.error(
+            '[TerminalStreamView] Failed to write to terminal after retry:',
+            retryError
+          );
+        }
+      }, 100);
+    }
+  }, [isCompact, memoizedContent, resolvedStreamId, terminal, syncHostSizeFromParent]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -412,6 +544,16 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     }
 
     scrollDisposableRef.current = terminal.onScroll(position => {
+      if (isCompact) {
+        // Preview/compact streams should always keep following the latest content.
+        autoScrollRef.current = true;
+        logPreviewDebug('onScroll-compact-force-autoscroll', {
+          position,
+          bufferLength: terminal.buffer.active?.length ?? 0,
+          rows: terminal.rows,
+        });
+        return;
+      }
       try {
         const buffer = terminal.buffer.active;
         const bufferLength = buffer?.length ?? 0;
@@ -498,8 +640,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   }, [interactive, onInput]);
 
   useEffect(() => {
-    autoScrollRef.current = autoScroll;
-  }, [autoScroll]);
+    autoScrollRef.current = isCompact ? true : autoScroll;
+  }, [autoScroll, isCompact]);
 
   useEffect(() => {
     if (terminalRef.current) {
@@ -538,7 +680,8 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       rafHandleRef.current = window.requestAnimationFrame(flushQueue);
     } else if (processedAny && autoScroll) {
       // Only scroll if we actually processed something and autoScroll is enabled
-      terminal.scrollToBottom();
+      const anchor = scrollToLatestMeaningfulLine(terminal);
+      logPreviewDebug('flush-queue-anchor', { anchor });
     }
   };
 

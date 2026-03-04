@@ -74,16 +74,18 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
   const [showProviderCli, setShowProviderCli] = useState(false);
+  const handleProviderAuthenticated = useCallback(() => {
+    void refresh();
+  }, [refresh]);
   const {
     status: authStatus,
     error: authError,
+    waitingHint: authWaitingHint,
     launch: launchAuth,
     reset: resetAuth,
   } = useProviderAuthFlow({
     enabled: isOpen,
-    onAuthenticated: () => {
-      void refresh();
-    },
+    onAuthenticated: handleProviderAuthenticated,
   });
 
   // Custom endpoint mode state
@@ -310,17 +312,18 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
 
   const authStatusLabel = useMemo(() => {
     if (authStatus === 'launching') return 'Launching sign-in...';
+    if (authError) return 'Sign-in failed';
     if (authStatus === 'waiting') return 'Waiting for OAuth completion...';
     if (authStatus === 'error') return 'Sign-in failed';
     if (selectedProviderAuthenticated) return 'Connected';
     return 'Sign-in required';
-  }, [authStatus, selectedProviderAuthenticated]);
+  }, [authError, authStatus, selectedProviderAuthenticated]);
 
   const authStatusTone = useMemo<'connected' | 'pending' | 'error'>(() => {
-    if (authStatus === 'error') return 'error';
+    if (authStatus === 'error' || authError) return 'error';
     if (authStatus === 'launching' || authStatus === 'waiting') return 'pending';
     return selectedProviderAuthenticated ? 'connected' : 'pending';
-  }, [authStatus, selectedProviderAuthenticated]);
+  }, [authError, authStatus, selectedProviderAuthenticated]);
 
   const providerAuthAction = useMemo(() => {
     if (selectedProviderAuthenticated) {
@@ -349,6 +352,11 @@ export function ProviderSetupDialog({ isOpen, onClose }: ProviderSetupDialogProp
       {authError && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
           {authError}
+        </div>
+      )}
+      {!authError && authWaitingHint && (
+        <div className="rounded-md border border-slate-600/60 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-200">
+          {authWaitingHint}
         </div>
       )}
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">
@@ -553,16 +561,18 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
   const [showDocs, setShowDocs] = useState(false);
   const { addToast } = useToastStore();
   const [showVisionCli, setShowVisionCli] = useState(false);
+  const handleVisionAuthenticated = useCallback(() => {
+    void refresh();
+  }, [refresh]);
   const {
     status: visionAuthStatus,
     error: visionAuthError,
+    waitingHint: visionAuthWaitingHint,
     launch: launchVisionAuth,
     reset: resetVisionAuth,
   } = useProviderAuthFlow({
     enabled: isOpen,
-    onAuthenticated: () => {
-      void refresh();
-    },
+    onAuthenticated: handleVisionAuthenticated,
   });
 
   // Custom endpoint mode state
@@ -795,17 +805,18 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
 
   const visionAuthStatusLabel = useMemo(() => {
     if (visionAuthStatus === 'launching') return 'Launching sign-in...';
+    if (visionAuthError) return 'Sign-in failed';
     if (visionAuthStatus === 'waiting') return 'Waiting for OAuth completion...';
     if (visionAuthStatus === 'error') return 'Sign-in failed';
     if (selectedVisionAuthenticated) return 'Connected';
     return 'Sign-in required';
-  }, [selectedVisionAuthenticated, visionAuthStatus]);
+  }, [selectedVisionAuthenticated, visionAuthError, visionAuthStatus]);
 
   const visionAuthStatusTone = useMemo<'connected' | 'pending' | 'error'>(() => {
-    if (visionAuthStatus === 'error') return 'error';
+    if (visionAuthStatus === 'error' || visionAuthError) return 'error';
     if (visionAuthStatus === 'launching' || visionAuthStatus === 'waiting') return 'pending';
     return selectedVisionAuthenticated ? 'connected' : 'pending';
-  }, [selectedVisionAuthenticated, visionAuthStatus]);
+  }, [selectedVisionAuthenticated, visionAuthError, visionAuthStatus]);
 
   const visionAuthAction = useMemo(() => {
     if (selectedVisionAuthenticated) {
@@ -834,6 +845,11 @@ export function VisionProviderSetupDialog({ isOpen, onClose }: ProviderSetupDial
       {visionAuthError && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-100/90">
           {visionAuthError}
+        </div>
+      )}
+      {!visionAuthError && visionAuthWaitingHint && (
+        <div className="rounded-md border border-slate-600/60 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-200">
+          {visionAuthWaitingHint}
         </div>
       )}
       <div className="mt-auto flex flex-wrap items-center justify-end gap-2">

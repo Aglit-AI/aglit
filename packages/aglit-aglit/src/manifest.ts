@@ -9,6 +9,7 @@ import {
 import { AGLIT_TASKS } from './tasks/index.js';
 import { AGLIT_CUSTOM_TOOLS } from './tools/index.js';
 import { AGLIT_WIDGETS } from './widgets/index.js';
+import { AGLIT_AGENT_OVERRIDES } from './agent-overrides.js';
 
 export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'aglit-aglit',
@@ -20,6 +21,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
     agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,
+    agentOverrides: AGLIT_AGENT_OVERRIDES,
     widgets: AGLIT_WIDGETS,
     browserProfiles: AGLIT_BROWSER_PROFILES,
     containerProfiles: AGLIT_CONTAINER_PROFILES,
