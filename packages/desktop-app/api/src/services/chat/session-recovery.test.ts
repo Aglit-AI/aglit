@@ -16,11 +16,14 @@ import 'reflect-metadata';
 import {
   clearFinalizedFlag,
   clearUserCancelledFlag,
+  getAndIncrementErrorRetryAttempts,
   getAndIncrementRestartAttempts,
   isSessionActive,
+  markSessionAsClarificationRequested,
   markSessionAsFinalized,
   markSessionAsUserCancelled,
   registerProviderInvocation,
+  shouldRetryOnError,
   shouldRestartForFinalization,
   unregisterProviderInvocation,
   wasSessionFinalized,
@@ -107,6 +110,33 @@ describe('Session Recovery Mechanism', () => {
     it('should not restart if session was user-cancelled', () => {
       markSessionAsUserCancelled(testSessionId);
       expect(wasSessionUserCancelled(testSessionId)).toBe(true);
+    });
+
+    it('should allow only one retry after an error exit', () => {
+      const errorSessionId = `${testSessionId}-error-once`;
+      expect(shouldRetryOnError(errorSessionId)).toBe(true);
+      getAndIncrementErrorRetryAttempts(errorSessionId); // attempt 1
+      expect(shouldRetryOnError(errorSessionId)).toBe(false);
+    });
+
+    it('should reset error retry counter when session finalizes successfully', () => {
+      const errorSessionId = `${testSessionId}-error-reset-finalized`;
+      getAndIncrementErrorRetryAttempts(errorSessionId); // consume single retry
+      expect(shouldRetryOnError(errorSessionId)).toBe(false);
+
+      markSessionAsFinalized(errorSessionId);
+      expect(shouldRetryOnError(errorSessionId)).toBe(true);
+
+      clearFinalizedFlag(errorSessionId);
+    });
+
+    it('should reset error retry counter when clarification is requested', () => {
+      const errorSessionId = `${testSessionId}-error-reset-clarification`;
+      getAndIncrementErrorRetryAttempts(errorSessionId); // consume single retry
+      expect(shouldRetryOnError(errorSessionId)).toBe(false);
+
+      markSessionAsClarificationRequested(errorSessionId);
+      expect(shouldRetryOnError(errorSessionId)).toBe(true);
     });
   });
 

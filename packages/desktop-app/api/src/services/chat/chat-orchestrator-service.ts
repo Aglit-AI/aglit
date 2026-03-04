@@ -201,6 +201,7 @@ interface ChatOrchestratorHMRState {
   finalizedSessions: Set<string>;
   clarificationSessions: Set<string>;
   sessionRestartAttempts: Map<string, number>;
+  sessionErrorRetryAttempts: Map<string, number>;
   pauseTimeouts: Map<string, NodeJS.Timeout>;
   activeToolCounts: Map<string, number>;
   finalizationGuardTriggered: Map<string, number>;
@@ -219,6 +220,7 @@ if (!globalAny[HMR_STATE_KEY]) {
     finalizedSessions: new Set<string>(),
     clarificationSessions: new Set<string>(),
     sessionRestartAttempts: new Map<string, number>(),
+    sessionErrorRetryAttempts: new Map<string, number>(),
     pauseTimeouts: new Map<string, NodeJS.Timeout>(),
     activeToolCounts: new Map<string, number>(),
     finalizationGuardTriggered: new Map<string, number>(),
@@ -242,10 +244,14 @@ const clarificationSessions = hmrState.clarificationSessions;
 // Track how many times we've restarted a session to steer it to finalize
 // Max 3 attempts before giving up
 const sessionRestartAttempts = hmrState.sessionRestartAttempts;
+// Track how many times we've retried a session after an abnormal provider exit.
+// Allow one automatic retry on error before surfacing failure.
+const sessionErrorRetryAttempts = hmrState.sessionErrorRetryAttempts;
 const pauseTimeouts = hmrState.pauseTimeouts;
 const activeToolCounts = hmrState.activeToolCounts;
 const finalizationGuardTriggered = hmrState.finalizationGuardTriggered;
 const MAX_FINALIZE_RESTART_ATTEMPTS = 3;
+const MAX_ERROR_RETRY_ATTEMPTS = 1;
 const PAUSED_SESSION_TTL_MS = 4 * 60 * 60 * 1000; // 4 hours
 
 // Maximum entries to keep in userCancelledSessions to prevent memory leaks
@@ -265,11 +271,35 @@ type SessionEventSubscriber = (event: Record<string, unknown>) => void;
 const IDLE_SESSION_MAX_AGE_MS = 4 * 60 * 60 * 1000; // 4 hours
 const IDLE_SESSION_SWEEP_INTERVAL_MS = 10 * 60 * 1000; // every 10 minutes
 
+const parsePositiveIntOrFallback = (
+  rawValue: string | undefined,
+  fallbackValue: number
+): number => {
+  const parsed = Number.parseInt(rawValue ?? '', 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    return fallbackValue;
+  }
+  return parsed;
+};
+
 // Finalization guard: if a session goes idle without respond_to_user/request_clarification,
 // terminate the invocation so the finalization restart logic can recover it.
-const FINALIZATION_GUARD_IDLE_MS = 60 * 1000; // 60 seconds
+const FINALIZATION_GUARD_IDLE_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_FINALIZATION_GUARD_IDLE_MS,
+  5 * 60 * 1000
+); // default 5 minutes
 const FINALIZATION_GUARD_SWEEP_INTERVAL_MS = 2 * 1000; // every 2 seconds
 const FINALIZATION_GUARD_COOLDOWN_MS = 15 * 1000; // avoid repeated kills
+// Codex-specific fast-recovery watchdog: Codex occasionally stalls after thread start or tool usage
+// without exiting. Restart sooner than the general 5-minute guard so users do not need to restart dev.
+const CODEX_STALL_GUARD_IDLE_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_CODEX_STALL_GUARD_IDLE_MS,
+  90 * 1000
+); // default 90s
+const CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS = parsePositiveIntOrFallback(
+  process.env.AGLIT_CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS,
+  3 * 60 * 1000
+); // default 3 minutes
 const PREWARM_READY_TIMEOUT_MS = Math.max(
   5_000,
   Number.parseInt(process.env.AGLIT_PREWARM_READY_TIMEOUT_MS ?? '30000', 10) || 30_000
@@ -398,15 +428,36 @@ const sweepFinalizationGuard = (): void => {
       continue;
     }
     const activeTools = activeToolCounts.get(sessionId) ?? 0;
+    const lastActive = entry.lastActivity ?? entry.startTime;
+    const idleMs = now - lastActive;
+    const lastTriggered = finalizationGuardTriggered.get(sessionId) ?? 0;
+    if (now - lastTriggered < FINALIZATION_GUARD_COOLDOWN_MS) {
+      continue;
+    }
+
+    const normalizedProvider = String(entry.provider ?? '')
+      .trim()
+      .toLowerCase();
+    const isCodexInvocation = normalizedProvider.includes('codex');
+    if (isCodexInvocation) {
+      const codexIdleThresholdMs =
+        activeTools > 0 ? CODEX_STALL_GUARD_WITH_ACTIVE_TOOL_IDLE_MS : CODEX_STALL_GUARD_IDLE_MS;
+      if (idleMs >= codexIdleThresholdMs) {
+        finalizationGuardTriggered.set(sessionId, now);
+        terminateInvocationForFinalization(
+          streamId,
+          activeTools > 0
+            ? `codex-stalled-with-active-tool idle=${idleMs}ms threshold=${codexIdleThresholdMs}ms activeTools=${activeTools}`
+            : `codex-stalled idle=${idleMs}ms threshold=${codexIdleThresholdMs}ms`
+        );
+        continue;
+      }
+    }
+
     if (activeTools > 0) {
       continue;
     }
-    const lastActive = entry.lastActivity ?? entry.startTime;
-    if (now - lastActive < FINALIZATION_GUARD_IDLE_MS) {
-      continue;
-    }
-    const lastTriggered = finalizationGuardTriggered.get(sessionId) ?? 0;
-    if (now - lastTriggered < FINALIZATION_GUARD_COOLDOWN_MS) {
+    if (idleMs < FINALIZATION_GUARD_IDLE_MS) {
       continue;
     }
     finalizationGuardTriggered.set(sessionId, now);
@@ -2174,6 +2225,7 @@ export function markSessionAsFinalized(sessionId: string): void {
   finalizedSessions.add(sessionId);
   // Clean up restart attempts since finalization was successful
   sessionRestartAttempts.delete(sessionId);
+  sessionErrorRetryAttempts.delete(sessionId);
   finalizationGuardTriggered.delete(sessionId);
   activeToolCounts.delete(sessionId);
 }
@@ -2211,6 +2263,7 @@ export function markSessionAsClarificationRequested(sessionId: string): void {
     }
   }
   clarificationSessions.add(sessionId);
+  sessionErrorRetryAttempts.delete(sessionId);
   finalizationGuardTriggered.delete(sessionId);
   activeToolCounts.delete(sessionId);
 }
@@ -2713,11 +2766,30 @@ export function getAndIncrementRestartAttempts(sessionId: string): number {
 }
 
 /**
+ * Get and increment the abnormal-exit retry attempt count for a session.
+ * Returns the current attempt number (1-indexed).
+ */
+export function getAndIncrementErrorRetryAttempts(sessionId: string): number {
+  const current = sessionErrorRetryAttempts.get(sessionId) || 0;
+  const next = current + 1;
+  sessionErrorRetryAttempts.set(sessionId, next);
+  return next;
+}
+
+/**
  * Check if we should attempt to restart a session that exited without finalizing.
  */
 export function shouldRestartForFinalization(sessionId: string): boolean {
   const attempts = sessionRestartAttempts.get(sessionId) || 0;
   return attempts < MAX_FINALIZE_RESTART_ATTEMPTS;
+}
+
+/**
+ * Check if we should retry after an abnormal provider exit.
+ */
+export function shouldRetryOnError(sessionId: string): boolean {
+  const attempts = sessionErrorRetryAttempts.get(sessionId) || 0;
+  return attempts < MAX_ERROR_RETRY_ATTEMPTS;
 }
 
 async function resolvePendingTodoSummary(
@@ -3507,15 +3579,29 @@ export class ChatOrchestratorService {
         signal === 'SIGTERM' &&
         guardTriggeredAt > 0 &&
         Date.now() - guardTriggeredAt < FINALIZATION_GUARD_COOLDOWN_MS + 5000;
+      const userCancelled = wasSessionUserCancelled(sessionId);
+      const isUserInitiatedStop = code === 143 || userCancelled;
+      const isUnexpectedSigtermTermination =
+        signal === 'SIGTERM' && !isGuardTermination && !userCancelled;
+      const isErrorExitForRetry =
+        code != null &&
+        code !== 0 &&
+        !isUserInitiatedStop &&
+        !isUnexpectedSigtermTermination &&
+        signal == null;
 
       // Check if session exited cleanly (code 0) but without a safe handoff to the user
-      // (missing respond_to_user OR unresolved todos).
+      // (missing respond_to_user OR unresolved todos), or if it was terminated by an
+      // unexpected SIGTERM mid-run (non-user cancel).
       // If so, restart to steer the agent to respond properly (max 3 attempts).
-      const shouldRestart =
-        (code === 0 || isGuardTermination) &&
+      const shouldRestartForFinalizationFlow =
+        (code === 0 || isGuardTermination || isUnexpectedSigtermTermination) &&
         !hasSafeHandoff &&
-        !wasSessionUserCancelled(sessionId) &&
+        !userCancelled &&
         shouldRestartForFinalization(sessionId);
+      const shouldRetryErrorOnce =
+        isErrorExitForRetry && !hasSafeHandoff && !userCancelled && shouldRetryOnError(sessionId);
+      const shouldRestart = shouldRestartForFinalizationFlow || shouldRetryErrorOnce;
 
       // Helper to unregister the session from activeProviderInvocations
       // For recovery: called BEFORE invokeSession so /chats/stream accepts the new invocation
@@ -3529,7 +3615,20 @@ export class ChatOrchestratorService {
       };
 
       if (shouldRestart) {
-        const attemptNumber = getAndIncrementRestartAttempts(sessionId);
+        const isErrorRetry = shouldRetryErrorOnce;
+        const attemptNumber = isErrorRetry
+          ? getAndIncrementErrorRetryAttempts(sessionId)
+          : getAndIncrementRestartAttempts(sessionId);
+        const maxAttempts = isErrorRetry ? MAX_ERROR_RETRY_ATTEMPTS : MAX_FINALIZE_RESTART_ATTEMPTS;
+        if (isErrorRetry) {
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} exited with error; retrying for recovery (attempt ${attemptNumber}/${maxAttempts})`
+          );
+        } else if (isUnexpectedSigtermTermination) {
+          console.warn(
+            `⚠️ [ChatOrchestratorService] Session ${sessionId} received unexpected SIGTERM; restarting for recovery (attempt ${attemptNumber}/${MAX_FINALIZE_RESTART_ATTEMPTS})`
+          );
+        }
         if (hasUnresolvedTodos) {
           clearFinalizedFlag(sessionId);
         }
@@ -3544,8 +3643,10 @@ export class ChatOrchestratorService {
         // Restart with a continuation prompt that includes conversation history
         // This is critical for Gemini which doesn't have a --resume flag like Claude
         const continuationMessage =
-          `CRITICAL: The previous run ended before a proper handoff to the user. ` +
-          `This is attempt ${attemptNumber} of ${MAX_FINALIZE_RESTART_ATTEMPTS} to complete properly. ` +
+          (isErrorRetry
+            ? `CRITICAL: The previous run exited with an error before a proper handoff to the user. `
+            : `CRITICAL: The previous run ended before a proper handoff to the user. `) +
+          `This is attempt ${attemptNumber} of ${maxAttempts} to complete properly. ` +
           (hasUnresolvedTodos
             ? `There are unresolved todos that must be resolved before you finalize. `
             : '') +
@@ -3636,6 +3737,7 @@ export class ChatOrchestratorService {
         // IMPORTANT: do NOT clear the finalized flag here; the provider may emit multiple exits
         // (e.g., expected SIGTERM after respond_to_user) and we must not restart finalization steering.
         console.log(`✅ [ChatOrchestratorService] Session ${sessionId} properly finalized`);
+        sessionErrorRetryAttempts.delete(sessionId);
         // Emit session_stop BEFORE unregistering so global broadcast works
         emitEventToSession(sessionId, {
           type: 'session_stop',
@@ -3651,6 +3753,7 @@ export class ChatOrchestratorService {
           console.log(
             `✅ [ChatOrchestratorService] Session ${sessionId} already handed off; ignoring exit (code=${code}, signal=${signal})`
           );
+          sessionErrorRetryAttempts.delete(sessionId);
           // Emit session_stop BEFORE unregistering so global broadcast works
           emitEventToSession(sessionId, {
             type: 'session_stop',

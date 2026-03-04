@@ -7154,6 +7154,7 @@ export function useChatDialogController({
         const toolActionNormalized =
           typeof toolAction === 'string' ? toolAction.trim().toLowerCase() : '';
         const isSystemTool = toolName === SYSTEM_TOOL_NAME;
+        const isTodoTool = toolName === 'p1_todo';
         const normalizedSystemAction =
           toolActionNormalized ||
           (toolMeta &&
@@ -7171,6 +7172,14 @@ export function useChatDialogController({
         const isRequestClarification =
           isSystemTool && normalizedSystemAction === 'request_clarification';
         const isRespondToUser = isSystemTool && normalizedSystemAction === 'respond_to_user';
+        const isTodoMutationAction =
+          isTodoTool &&
+          (toolActionNormalized === 'add' ||
+            toolActionNormalized === 'mark_done' ||
+            toolActionNormalized === 'complete');
+        if (normalizedEventType === 'tool_complete' && isTodoMutationAction) {
+          void refreshQueuedMessages(trackedSessionId, { force: true });
+        }
         if (isWaitForMessage || isRequestClarification) {
           awaitingUserMessageRef.current[trackedSessionId] = false;
           updateLocalSessionContext(trackedSessionId, {
@@ -9567,12 +9576,21 @@ export function useChatDialogController({
         sessionDebugLog(`🛑 [abortStreaming] Stopping session: ${targetSessionId}`);
       }
       const agentIdentifier = resolvedAgent?.id ?? agentId ?? null;
-      await executeTool({
-        toolName: 'p1_system',
-        args: { action: 'stop_session', sessionId: targetSessionId },
-        agentId: agentIdentifier ?? 'root-agent',
-        x_aglit_ai_tool_reason: 'UI: Stop session',
-      });
+      try {
+        // Preferred stop path: hard-stop API emits session_stop and terminates invocation.
+        await chatAPI.stopChat(targetSessionId);
+      } catch (stopApiError) {
+        console.warn(
+          '⚠️ [abortStreaming] stopChat API failed, falling back to p1_system stop_session:',
+          stopApiError
+        );
+        await executeTool({
+          toolName: 'p1_system',
+          args: { action: 'stop_session', sessionId: targetSessionId },
+          agentId: agentIdentifier ?? 'root-agent',
+          x_aglit_ai_tool_reason: 'UI: Stop session fallback',
+        });
+      }
       if (ENABLE_SESSION_DEBUG_LOGS) {
         sessionDebugLog(`✅ [abortStreaming] Stop request sent for session: ${targetSessionId}`);
       }
