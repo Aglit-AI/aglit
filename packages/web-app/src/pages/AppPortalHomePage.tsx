@@ -2837,7 +2837,7 @@ export function AppPortalHomePage() {
                               {renderScenarioSplitButton(
                                 agent,
                                 'text',
-                                t('common.nav.chat'),
+                                t('toolRequest.chat'),
                                 <MessageSquare className="h-4 w-4" />,
                                 'inline-flex w-full items-center justify-center gap-2 border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-3 py-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]',
                                 'inline-flex items-center justify-center border border-blue-400/40 border-l-0 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2 text-xs font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:-translate-y-[1px] hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)]'

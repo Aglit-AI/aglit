@@ -339,7 +339,7 @@ const AgentCard = memo(function AgentCard({
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)] sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
         >
           <MessageSquare size={13} />
-          {t('common.nav.chat')}
+          {t('toolRequest.chat')}
         </button>
         <button
           type="button"

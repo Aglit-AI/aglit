@@ -1940,8 +1940,12 @@ export default function App(): React.JSX.Element {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
-  const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>([]);
-  const [selectedHomeScopeValue, setSelectedHomeScopeValue] = useState(HOME_RESOURCE_SCOPE_ALL_VALUE);
+  const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>(
+    []
+  );
+  const [selectedHomeScopeValue, setSelectedHomeScopeValue] = useState(
+    HOME_RESOURCE_SCOPE_ALL_VALUE
+  );
   const hasLoadedHomeScopePreferenceRef = useRef(false);
 
   const [chats, setChats] = useState<ConversationSummary[]>([]);
@@ -8277,11 +8281,14 @@ true;
               ? reference.scopeType
               : undefined;
           const scopeId = toTrimmedString(reference?.scopeId);
-          const companyId = toTrimmedString(reference?.companyId) || (scopeType === 'company' ? scopeId : undefined);
+          const companyId =
+            toTrimmedString(reference?.companyId) ||
+            (scopeType === 'company' ? scopeId : undefined);
           const organizationId =
             toTrimmedString(reference?.organizationId) ||
             (scopeType === 'organization' ? scopeId : undefined);
-          const teamId = toTrimmedString(reference?.teamId) || (scopeType === 'team' ? scopeId : undefined);
+          const teamId =
+            toTrimmedString(reference?.teamId) || (scopeType === 'team' ? scopeId : undefined);
           const displayName = toTrimmedString(reference?.displayName);
           const companyName = toTrimmedString(reference?.companyName) || displayName;
           const organizationName = toTrimmedString(reference?.organizationName);
@@ -8301,7 +8308,9 @@ true;
             teamName,
           };
         })
-        .filter(reference => reference.id.length > 0 && reference.slug.length > 0 && !!reference.companyId)
+        .filter(
+          reference => reference.id.length > 0 && reference.slug.length > 0 && !!reference.companyId
+        )
         .sort((left, right) =>
           (left.displayName || left.slug || left.id).localeCompare(
             right.displayName || right.slug || right.id
@@ -9398,7 +9407,8 @@ true;
   const companyScopedHomeReferences = useMemo(
     () =>
       availableHomeReferences.filter(
-        reference => typeof reference.companyId === 'string' && reference.companyId.trim().length > 0
+        reference =>
+          typeof reference.companyId === 'string' && reference.companyId.trim().length > 0
       ),
     [availableHomeReferences]
   );
@@ -9453,7 +9463,9 @@ true;
         scopeId: companyId,
       });
     }
-    return Array.from(byCompany.values()).sort((left, right) => left.label.localeCompare(right.label));
+    return Array.from(byCompany.values()).sort((left, right) =>
+      left.label.localeCompare(right.label)
+    );
   }, [companyScopedHomeReferences]);
 
   const homeScopeOptions = useMemo<HomeScopeOption[]>(
@@ -9498,14 +9510,19 @@ true;
         return false;
       }
       if (selectedHomeScope.kind === 'team') {
-        return normalizeScopeToken(source.teamId) === normalizeScopeToken(selectedHomeScope.scopeId);
+        return (
+          normalizeScopeToken(source.teamId) === normalizeScopeToken(selectedHomeScope.scopeId)
+        );
       }
       if (selectedHomeScope.kind === 'organization') {
         return (
-          normalizeScopeToken(source.organizationId) === normalizeScopeToken(selectedHomeScope.scopeId)
+          normalizeScopeToken(source.organizationId) ===
+          normalizeScopeToken(selectedHomeScope.scopeId)
         );
       }
-      return normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedHomeScope.scopeId);
+      return (
+        normalizeScopeToken(source.companyId) === normalizeScopeToken(selectedHomeScope.scopeId)
+      );
     },
     [selectedHomeScope]
   );
@@ -9534,7 +9551,9 @@ true;
     if (selectedHomeScope.kind === 'all') {
       return homeWidgets;
     }
-    return homeWidgets.filter(widget => scopeMatchesManagedSource(toManagedScopeSource(widget.managedSource)));
+    return homeWidgets.filter(widget =>
+      scopeMatchesManagedSource(toManagedScopeSource(widget.managedSource))
+    );
   }, [homeWidgets, scopeMatchesManagedSource, selectedHomeScope.kind]);
 
   const homeTasks = useMemo(() => {
@@ -12410,10 +12429,8 @@ true;
 
         <ScrollView
           ref={mainScrollViewRef}
-          contentContainerStyle={[
-            styles.content,
-            hasPersistentComputerFooter ? styles.contentWithComputerFooter : null,
-          ]}
+          style={styles.mainScrollView}
+          contentContainerStyle={styles.content}
           refreshControl={
             hasSession ? (
               <RefreshControl
@@ -12540,7 +12557,11 @@ true;
             <>
               {homeScopeOptions.length > 1 ? (
                 <View
-                  style={[styles.section, styles.homeResourceScopeSection, { maxWidth: sectionMaxWidth }]}
+                  style={[
+                    styles.section,
+                    styles.homeResourceScopeSection,
+                    { maxWidth: sectionMaxWidth },
+                  ]}
                 >
                   <ScrollView
                     horizontal
@@ -12794,7 +12815,7 @@ true;
                                             />
                                           </View>
                                           <Text style={styles.agentLaunchButtonLabel}>
-                                            {t('common.nav.chat')}
+                                            {t('toolRequest.chat')}
                                           </Text>
                                         </LinearGradient>
                                       </TouchableOpacity>
@@ -12917,7 +12938,7 @@ true;
         </ScrollView>
 
         {hasPersistentComputerFooter ? (
-          <View pointerEvents="box-none" style={styles.homeSelectedComputerFooterContainer}>
+          <View style={styles.homeSelectedComputerFooterContainer}>
             <View style={[styles.homeSelectedComputerRow, { maxWidth: sectionMaxWidth }]}>
               {currentComputerName ? (
                 <View style={styles.homeSelectedComputerMeta}>
@@ -13056,8 +13077,8 @@ const styles = StyleSheet.create({
     paddingBottom: Platform.OS === 'android' ? 24 : 48,
     gap: 16,
   },
-  contentWithComputerFooter: {
-    paddingBottom: Platform.OS === 'android' ? 120 : 136,
+  mainScrollView: {
+    flex: 1,
   },
   sessionAlert: {
     flexDirection: 'row',
@@ -13873,14 +13894,10 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   homeSelectedComputerFooterContainer: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
     alignItems: 'center',
     paddingHorizontal: 24,
-    paddingBottom: Platform.OS === 'android' ? 12 : 18,
-    zIndex: 20,
+    paddingTop: 8,
+    paddingBottom: Platform.OS === 'android' ? 8 : 12,
   },
   homeSelectedComputerRow: {
     width: '100%',
@@ -14370,15 +14387,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
     paddingVertical: 12,
     paddingHorizontal: 18,
     borderRadius: 14,
     width: '100%',
-    position: 'relative',
   },
   agentLaunchIconSlot: {
-    position: 'absolute',
-    left: 18,
+    width: 16,
+    height: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
