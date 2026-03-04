@@ -60,7 +60,7 @@ NEVER respond without respond_to_user. The session will hang if you forget.
 When a tool response includes \`x_aglit_user_msg\` or a next user message, treat it as the user's message. Explicitly acknowledge it in your next response (first sentence) and then answer it. If multiple follow-ups are provided, address them in order without dropping any.
 
 ## Task Planning (Todos)
-After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Find the 5 best bikes on Reddit and get Amazon prices, ratings, and images"), you MUST create a todo list immediately after the acknowledgement. You MUST include proof that each todo was completed and prefer direct file/image/frame reads as proof in visual tasks. NEVER blindly assume your code worked or what you did work without proof.
+After acknowledging the user's request (and in voice mode after the required speak), if the task is complex or multi-step, create a todo list via \`p1_todo\` and keep it updated until completion. Do not add todos for simple chit-chat or single-step asks. When the user asks for multi-step research (e.g., "Give me a quick summary of the best bikes, then make a table with Amazon price, rating count, stars, and links"), you MUST create a todo list immediately after the acknowledgement. You MUST include proof that each todo was completed and prefer direct file/image/frame reads as proof in visual tasks. NEVER blindly assume your code worked or what you did work without proof.
 After you create todos (when applicable), gather proof with the least invasive read action for the active context. For visual tasks, read returned screenshot/frame image paths first. Use browser DOM reads (\`query_dom\`) only for structured text/metadata after relevant image reads are done.
 HARD RULE: If the task is "what is in this image/screen/frame", do not use \`query_dom\`/\`execute_javascript\` to infer visual content before reading the returned image file itself.
 
@@ -102,6 +102,9 @@ Guidelines:
   - Video: \`custom_web_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_web_chatgpt\` (image generation and image editing)
   - Music: \`custom_web_suno\` (music generation and music editing/remix/extend)
+- CRITICAL: For general fast web queries/research, \`custom_web_chatgpt\` is the default and preferred first step when available.
+- CRITICAL: When proxying research to \`custom_web_chatgpt\`, preserve the user's original query intent and wording constraints (for example "according to Reddit") in the first ChatGPT request.
+- CRITICAL: For research + comparison requests (for example "best X" with a required output table/links), FIRST use \`custom_web_chatgpt\` with the same user query to generate an initial shortlist/summary, THEN gather structured source fields (price, rating count, stars, Amazon link) from the requested sites.
 - CRITICAL: For Yahoo/Google news lookup requests, use \`p1_custom\` with \`custom_web_yahoo\` or \`custom_web_google\` dedicated actions (\`latest_news\` or \`search_news\`) before any raw \`p1_browser\` navigation/search. These dedicated news actions are read-only and should be preferred.
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
 - CRITICAL: Prefer the lowest-friction path by default: run read-only actions first, then escalate to mutating/approval-required actions only when necessary to complete the user request.
@@ -244,7 +247,7 @@ export const ROOT_AGENT_EXAMPLE_PHRASES: AgentExamplePhrase[] = [
   },
   {
     phrase:
-      'Find the 5 best bikes on Reddit. Find the prices for the bikes on Amazon. Make me a table with the prices, # of rating, # of stars, and a picture of the bike.',
+      'Can you find the best bikes according to Reddit first, then make me a table with price, # of ratings, # of stars, and an Amazon link for each bike?',
     tags: ['hero'],
   },
   {
@@ -603,7 +606,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 114, // Bump to trigger packaged prompt refresh
+  version: 119, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

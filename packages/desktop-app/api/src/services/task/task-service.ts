@@ -48,6 +48,34 @@ function ensureTaskId(id: string): TaskId {
   return id as TaskId;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+}
+
+function toTrimmedString(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function normalizePathForOriginKey(value: string): string {
+  const normalized = value.trim().replace(/\\/g, '/');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+function parseIsoTime(value: string | undefined): number {
+  if (!value) {
+    return 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
   if (!value || typeof value !== 'object') {
     return { ...DEFAULT_TASK_EXECUTION_METADATA };
@@ -158,6 +186,78 @@ export class TaskService {
     );
   }
 
+  private deriveTaskOriginKey(task: Task): string | null {
+    const taskRecord = asRecord(task);
+    if (!taskRecord) {
+      return null;
+    }
+
+    const managedSource = asRecord(taskRecord.managedSource);
+    const managedSlug = toTrimmedString(managedSource?.slug);
+    const managedOriginalId = toTrimmedString(managedSource?.originalId);
+    const managedSourcePath = toTrimmedString(managedSource?.sourcePath);
+    if (managedSourcePath && managedOriginalId) {
+      return `managed-path:${normalizePathForOriginKey(managedSourcePath)}:${managedOriginalId}`;
+    }
+    if (managedSlug && managedOriginalId) {
+      return `managed:${managedSlug}:${managedOriginalId}`;
+    }
+
+    const importSource = asRecord(taskRecord.importSource);
+    const importSourceUrl = toTrimmedString(importSource?.sourceUrl);
+    const importTaskId = toTrimmedString(importSource?.taskId);
+    if (importSourceUrl && importTaskId) {
+      return `import:${importSourceUrl}:${importTaskId}`;
+    }
+
+    const taskId = toTrimmedString(taskRecord.id);
+    if (taskId) {
+      const legacyImportMatch = /^import[0-9a-f]+_(.+)$/i.exec(taskId);
+      if (legacyImportMatch?.[1]) {
+        return `legacy-import:${legacyImportMatch[1]}`;
+      }
+    }
+
+    return null;
+  }
+
+  private dedupeImportedTasks(tasks: Task[]): Task[] {
+    const byOrigin = new Map<string, Task>();
+    const passthrough: Task[] = [];
+
+    for (const task of tasks) {
+      const originKey = this.deriveTaskOriginKey(task);
+      if (!originKey) {
+        passthrough.push(task);
+        continue;
+      }
+
+      const existing = byOrigin.get(originKey);
+      if (!existing) {
+        byOrigin.set(originKey, task);
+        continue;
+      }
+
+      const existingUpdatedAt = parseIsoTime(existing.updatedAt);
+      const nextUpdatedAt = parseIsoTime(task.updatedAt);
+      if (nextUpdatedAt > existingUpdatedAt) {
+        byOrigin.set(originKey, task);
+        continue;
+      }
+      if (nextUpdatedAt < existingUpdatedAt) {
+        continue;
+      }
+
+      const existingCreatedAt = parseIsoTime(existing.createdAt);
+      const nextCreatedAt = parseIsoTime(task.createdAt);
+      if (nextCreatedAt > existingCreatedAt) {
+        byOrigin.set(originKey, task);
+      }
+    }
+
+    return [...passthrough, ...Array.from(byOrigin.values())];
+  }
+
   async listTasks(): Promise<Task[]> {
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks: Task[] = [];
@@ -178,7 +278,8 @@ export class TaskService {
       byId.set(entry.task.id, this.applyManagedTaskRuntimeState(entry.task, runtimeState));
     }
 
-    return this.sortTasks(Array.from(byId.values()));
+    const deduped = this.dedupeImportedTasks(Array.from(byId.values()));
+    return this.sortTasks(deduped);
   }
 
   async getTask(taskId: string): Promise<Task | null> {
