@@ -36,7 +36,9 @@ import {
 } from 'lucide-react';
 
 import { useLiveStreamStore } from '../../../stores/liveStreamStore';
+import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { Dialog } from '../../Dialog';
+import { SecureImage } from '../../shared/SecureMedia';
 import {
   FormattedToolRequestAndResponse,
   hasFormattedView,
@@ -99,6 +101,96 @@ const getStatusLabel = (
   }
 };
 
+const asRecord = (value: unknown): Record<string, unknown> | undefined => {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+};
+
+const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const extractFramePathFromRecord = (
+  record: Record<string, unknown> | undefined
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+
+  const latestFrame = asRecord(record.latestFrame);
+  const afterFrame = asRecord(record.afterFrame);
+  const frame = asRecord(record.frame);
+  const screenshot = asRecord(record.screenshot);
+
+  return pickFirstNonEmptyString(
+    afterFrame?.path,
+    afterFrame?.sessionAssetUri,
+    latestFrame?.path,
+    latestFrame?.sessionAssetUri,
+    frame?.path,
+    frame?.sessionAssetUri,
+    screenshot?.screenshotPath,
+    screenshot?.sessionAssetUri,
+    record.framePath,
+    record.latestFramePath,
+    record.latestFrameHostPath,
+    record.latestFrameLocalPath,
+    record.screenshotPath,
+    record.sessionAssetUri,
+    record.path
+  );
+};
+
+const extractFramePathFromExecution = (
+  execution: ToolExecutionRecord | null
+): string | undefined => {
+  if (!execution) {
+    return undefined;
+  }
+  const executionRecord = execution as ToolExecutionRecord & {
+    _meta?: Record<string, unknown>;
+    fullToolData?: Record<string, unknown>;
+  };
+  const result = asRecord(execution.result);
+  const fullToolData = asRecord(executionRecord.fullToolData);
+  const response = asRecord(fullToolData?.response);
+
+  return (
+    extractFramePathFromRecord(executionRecord._meta) ??
+    extractFramePathFromRecord(asRecord(execution.metadata)) ??
+    extractFramePathFromRecord(asRecord(response?._meta)) ??
+    extractFramePathFromRecord(asRecord(response?.metadata)) ??
+    extractFramePathFromRecord(asRecord(result?._meta)) ??
+    extractFramePathFromRecord(asRecord(result?.metadata)) ??
+    extractFramePathFromRecord(response) ??
+    extractFramePathFromRecord(result)
+  );
+};
+
+const resolveProofFrameSrc = (
+  proof: SessionTodoProof | undefined,
+  execution: ToolExecutionRecord | null
+): string | undefined => {
+  const framePath = pickFirstNonEmptyString(
+    proof?.framePath,
+    extractFramePathFromExecution(execution)
+  );
+  if (!framePath) {
+    return undefined;
+  }
+  return resolveSessionAssetSrc([framePath]) ?? framePath;
+};
+
 // Memoized TodoItem component for better performance
 interface TodoItemProps {
   item: SessionTodoItem;
@@ -125,6 +217,10 @@ const TodoItemCard = memo(function TodoItemCard({
 }: TodoItemProps) {
   const { t } = useTypedTranslation();
   const hasFormattedProof = proofExecution ? hasFormattedView(proofExecution) : false;
+  const proofFrameSrc = useMemo(
+    () => resolveProofFrameSrc(item.proof, proofExecution),
+    [item.proof, proofExecution]
+  );
   const streamId = proofStream?.streamId ?? null;
   const proofActionRaw =
     proofExecution &&
@@ -254,7 +350,16 @@ const TodoItemCard = memo(function TodoItemCard({
                 <div className="mb-1.5 text-[10px] uppercase tracking-wide text-slate-400/90">
                   {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
                 </div>
-                {hasFormattedProof ? (
+                {proofFrameSrc ? (
+                  <div className="rounded-md border border-slate-700/60 bg-slate-900/50 overflow-hidden">
+                    <SecureImage
+                      src={proofFrameSrc}
+                      alt={`${proofLabel} screenshot proof`}
+                      className="block w-full max-h-44 object-contain"
+                      loading="lazy"
+                    />
+                  </div>
+                ) : hasFormattedProof ? (
                   <FormattedToolRequestAndResponse
                     execution={proofExecution}
                     showResponse={false}
@@ -298,9 +403,20 @@ const TodoItemCard = memo(function TodoItemCard({
               }}
               className="flex items-center justify-center w-full md:flex-1 md:min-w-[240px] border-t md:border-t-0 md:border-l border-slate-700/40 bg-slate-800/30 cursor-pointer hover:bg-slate-700/30 p-3"
             >
-              <span className="text-[11px] text-slate-400">
-                {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
-              </span>
+              {proofFrameSrc ? (
+                <div className="w-full rounded-md border border-slate-700/60 bg-slate-900/50 overflow-hidden">
+                  <SecureImage
+                    src={proofFrameSrc}
+                    alt={`${proofLabel} screenshot proof`}
+                    className="block w-full max-h-44 object-contain"
+                    loading="lazy"
+                  />
+                </div>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  {proofAction ? `${proofLabel} • ${proofAction}` : proofLabel}
+                </span>
+              )}
             </div>
           ))}
       </div>

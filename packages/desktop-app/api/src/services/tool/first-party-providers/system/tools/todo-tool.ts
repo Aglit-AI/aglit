@@ -27,6 +27,94 @@ const TRANSIENT_TOOL_STATE_REASON_PATTERN =
 const CONCRETE_IMPOSSIBLE_REASON_PATTERN =
   /\b(not possible|impossible|no longer needed|user cancelled|permission denied|access denied|missing credential|missing permission|service removed|unsupported|not available)\b/i;
 
+const asRecord = (value: unknown): Record<string, unknown> | undefined => {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+};
+
+const pickFirstNonEmptyString = (...values: unknown[]): string | undefined => {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length > 0) {
+      return trimmed;
+    }
+  }
+  return undefined;
+};
+
+const extractFramePathFromRecord = (
+  record: Record<string, unknown> | undefined
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+
+  const latestFrame = asRecord(record.latestFrame);
+  const afterFrame = asRecord(record.afterFrame);
+  const beforeFrame = asRecord(record.beforeFrame);
+  const frame = asRecord(record.frame);
+  const screenshot = asRecord(record.screenshot);
+  const screenshotMeta = asRecord(screenshot?.metadata);
+
+  return pickFirstNonEmptyString(
+    afterFrame?.path,
+    afterFrame?.sessionAssetUri,
+    afterFrame?.localPath,
+    afterFrame?.hostPath,
+    latestFrame?.path,
+    latestFrame?.sessionAssetUri,
+    latestFrame?.localPath,
+    latestFrame?.hostPath,
+    beforeFrame?.path,
+    beforeFrame?.sessionAssetUri,
+    frame?.path,
+    frame?.sessionAssetUri,
+    screenshot?.screenshotPath,
+    screenshot?.sessionAssetUri,
+    screenshotMeta?.screenshotPath,
+    screenshotMeta?.sessionAssetUri,
+    record.framePath,
+    record.latestFramePath,
+    record.latestFrameHostPath,
+    record.latestFrameLocalPath,
+    record.screenshotPath,
+    record.latestScreenshot,
+    record.capturePath,
+    record.thumbnailPath,
+    record.sessionAssetUri,
+    record.localPath,
+    record.hostPath,
+    record.path
+  );
+};
+
+const resolveProofFramePath = (execution: Record<string, unknown>): string | undefined => {
+  const executionMeta = asRecord(execution._meta);
+  const executionMetadata = asRecord(execution.metadata);
+  const result = asRecord(execution.result);
+  const resultMeta = asRecord(result?._meta);
+  const resultMetadata = asRecord(result?.metadata);
+  const fullToolData = asRecord(execution.fullToolData);
+  const response = asRecord(fullToolData?.response);
+  const responseMeta = asRecord(response?._meta);
+  const responseMetadata = asRecord(response?.metadata);
+
+  return (
+    extractFramePathFromRecord(executionMeta) ??
+    extractFramePathFromRecord(responseMeta) ??
+    extractFramePathFromRecord(resultMeta) ??
+    extractFramePathFromRecord(responseMetadata) ??
+    extractFramePathFromRecord(resultMetadata) ??
+    extractFramePathFromRecord(executionMetadata) ??
+    extractFramePathFromRecord(response) ??
+    extractFramePathFromRecord(result)
+  );
+};
+
 // Exhaustive check helper
 function assertNever(x: never): never {
   throw new Error(`Unexpected action: ${x}`);
@@ -133,6 +221,8 @@ export class TodoTool extends BaseTool {
         completed: allItems.filter(i => i.status === 'completed').length,
         cancelled: allItems.filter(i => i.status === 'cancelled').length,
       };
+
+      await this.emitTodosUpdated(agentId, sessionId);
 
       return this.createSuccessResult(
         {
@@ -250,6 +340,8 @@ export class TodoTool extends BaseTool {
           other: 'cancelled',
         }[typedCancelledType];
 
+        await this.emitTodosUpdated(agentId, sessionId);
+
         return this.createSuccessResult(
           {
             todoId: updatedItem.id,
@@ -287,6 +379,8 @@ export class TodoTool extends BaseTool {
             windowId: 'system',
           });
         }
+
+        await this.emitTodosUpdated(agentId, sessionId);
 
         return this.createSuccessResult(
           {
@@ -330,7 +424,12 @@ export class TodoTool extends BaseTool {
         return this.createErrorResult(`Failed to update todo '${todoId}'`);
       }
 
+      await this.emitTodosUpdated(agentId, sessionId);
+
       const proofSummary = `Tool: ${proof.proof.displayName || proof.proof.toolName} (${proof.proof.id})`;
+      const proofFrameSummary = proof.proof.framePath
+        ? `\nScreenshot: ${proof.proof.framePath}`
+        : '';
 
       return this.createSuccessResult(
         {
@@ -341,10 +440,11 @@ export class TodoTool extends BaseTool {
             id: proof.proof.id,
             toolName: proof.proof.toolName,
             displayName: proof.proof.displayName,
+            framePath: proof.proof.framePath,
           },
         },
         'system',
-        `Marked todo as completed: "${updatedItem.content}"\nProof: ${proofSummary}`
+        `Marked todo as completed: "${updatedItem.content}"\nProof: ${proofSummary}${proofFrameSummary}`
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -360,6 +460,32 @@ export class TodoTool extends BaseTool {
       TRANSIENT_TOOL_STATE_REASON_PATTERN.test(normalized) &&
       !CONCRETE_IMPOSSIBLE_REASON_PATTERN.test(normalized)
     );
+  }
+
+  private async emitTodosUpdated(agentId: string, sessionId: string): Promise<void> {
+    try {
+      const items = await this.todoService.list(agentId, sessionId);
+      const summary = await this.todoService.getSummary(agentId, sessionId);
+      const chatOrchestratorModule =
+        (await import('../../../../chat/chat-orchestrator-service')) as unknown as {
+          emitEventToSession?: (targetSessionId: string, event: Record<string, unknown>) => boolean;
+        };
+      const emitEventToSession = chatOrchestratorModule.emitEventToSession;
+      if (typeof emitEventToSession !== 'function') {
+        return;
+      }
+      emitEventToSession(sessionId, {
+        type: 'todos_updated',
+        data: {
+          items,
+          todos: items,
+          pendingCount: summary.pending,
+          summary,
+        },
+      });
+    } catch (error) {
+      console.warn('⚠️ [TodoTool] Failed to emit todos_updated event:', error);
+    }
   }
 
   private async viewTodos(
@@ -415,6 +541,9 @@ export class TodoTool extends BaseTool {
                   } else {
                     const proofSummary = `Tool: ${item.proof.displayName || item.proof.toolName} (${item.proof.id})`;
                     line += `\n   Proof: ${proofSummary}`;
+                    if (item.proof.framePath) {
+                      line += `\n   Screenshot: ${item.proof.framePath}`;
+                    }
                   }
                 } else if (
                   item.status === 'cancelled' &&
@@ -506,6 +635,7 @@ export class TodoTool extends BaseTool {
         execution.timestamp instanceof Date
           ? execution.timestamp.getTime()
           : new Date(execution.timestamp).getTime();
+      const framePath = resolveProofFramePath(execution as Record<string, unknown>);
 
       const streamId =
         meta?.latestFrame?.streamId ||
@@ -526,6 +656,7 @@ export class TodoTool extends BaseTool {
           timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
           description: (metadata.description as string | undefined) || undefined,
           success: execution.isError === true ? false : true,
+          framePath,
           streamId,
         },
       };
@@ -571,6 +702,7 @@ export class TodoTool extends BaseTool {
         displayName: item.proof.displayName,
         description: item.proof.description,
         timestamp: item.proof.timestamp,
+        framePath: item.proof.framePath,
       };
     }
 
