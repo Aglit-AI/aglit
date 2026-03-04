@@ -1468,6 +1468,15 @@ function isReferenceAuthorizedForEffectiveReference(
 }
 
 function requiresEffectiveReferenceAuthorization(reference: PackageReferenceRecord): boolean {
+  // Local/package pointers should remain usable offline and in local dev.
+  // Only server-origin references must be re-authorized against effective scopes.
+  if (
+    reference.origin !== 'server' &&
+    (reference.sourceType === 'local_path' || reference.sourceType === 'package')
+  ) {
+    return false;
+  }
+
   if (reference.origin === 'server') {
     return true;
   }
@@ -2235,6 +2244,38 @@ function sanitizeApiKeysForList(
   });
 }
 
+function normalizePathForComparison(value: string): string {
+  const resolved = path.resolve(value.trim());
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function parseReferenceRecency(record: PackageReferenceRecord): number {
+  return Date.parse(record.lastCheckedAt || record.lastSyncedAt || '') || 0;
+}
+
+function buildReferenceScopeKey(record: PackageReferenceRecord): string {
+  return [
+    record.scopeType || '',
+    record.scopeId || '',
+    record.companyId || '',
+    record.organizationId || '',
+    record.teamId || '',
+  ].join('|');
+}
+
+function buildLocalReferenceDedupKey(record: PackageReferenceRecord): string | null {
+  if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
+    return null;
+  }
+
+  const packageRoot = firstNonEmptyString(record.packageRoot, record.sourcePath);
+  if (!packageRoot || isHttpUrl(packageRoot)) {
+    return null;
+  }
+
+  return `${buildReferenceScopeKey(record)}:${normalizePathForComparison(packageRoot)}`;
+}
+
 async function listReferences(
   storageManager: FileStorageManager
 ): Promise<PackageReferenceRecord[]> {
@@ -2300,43 +2341,134 @@ async function listReferences(
     })
   );
 
-  return normalizedWithManifest
-    .map(record => {
-      const scopeType =
-        record.scopeType === 'team' ||
-        record.scopeType === 'organization' ||
-        record.scopeType === 'company'
-          ? record.scopeType
-          : undefined;
-      const scopeId = toOptionalTrimmedString(record.scopeId);
-      const inferredCompanyId = scopeType === 'company' ? scopeId : undefined;
-      const inferredOrganizationId = scopeType === 'organization' ? scopeId : undefined;
-      const inferredTeamId = scopeType === 'team' ? scopeId : undefined;
-      const companyId = firstNonEmptyString(record.companyId, inferredCompanyId);
-      const organizationId = firstNonEmptyString(record.organizationId, inferredOrganizationId);
-      const teamId = firstNonEmptyString(record.teamId, inferredTeamId);
+  const normalized = normalizedWithManifest.map(record => {
+    const scopeType =
+      record.scopeType === 'team' ||
+      record.scopeType === 'organization' ||
+      record.scopeType === 'company'
+        ? record.scopeType
+        : undefined;
+    const scopeId = toOptionalTrimmedString(record.scopeId);
+    const inferredCompanyId = scopeType === 'company' ? scopeId : undefined;
+    const inferredOrganizationId = scopeType === 'organization' ? scopeId : undefined;
+    const inferredTeamId = scopeType === 'team' ? scopeId : undefined;
+    const companyId = firstNonEmptyString(record.companyId, inferredCompanyId);
+    const organizationId = firstNonEmptyString(record.organizationId, inferredOrganizationId);
+    const teamId = firstNonEmptyString(record.teamId, inferredTeamId);
 
-      return {
+    return {
+      ...record,
+      scopeType,
+      scopeId,
+      companyId,
+      organizationId,
+      teamId,
+      companyName: firstNonEmptyString(
+        record.companyName,
+        companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
+      ),
+      organizationName: firstNonEmptyString(record.organizationName),
+      teamName: firstNonEmptyString(record.teamName),
+      companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
+    };
+  });
+
+  const dedupedLocals = new Map<string, PackageReferenceRecord>();
+  const passthrough: PackageReferenceRecord[] = [];
+  for (const record of normalized) {
+    const dedupKey = buildLocalReferenceDedupKey(record);
+    if (!dedupKey) {
+      passthrough.push(record);
+      continue;
+    }
+
+    const existing = dedupedLocals.get(dedupKey);
+    if (!existing || parseReferenceRecency(record) > parseReferenceRecency(existing)) {
+      dedupedLocals.set(dedupKey, record);
+    }
+  }
+
+  return [...passthrough, ...Array.from(dedupedLocals.values())].sort(
+    (a, b) => parseReferenceRecency(b) - parseReferenceRecency(a)
+  );
+}
+
+async function findLatestLocalReferenceByPackageRoot(
+  storageManager: FileStorageManager,
+  packageRoot: string
+): Promise<PackageReferenceRecord | null> {
+  const targetRoot = normalizePathForComparison(packageRoot);
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+
+  let latest: PackageReferenceRecord | null = null;
+  for (const key of keys) {
+    const record = await storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key);
+    if (!record) {
+      continue;
+    }
+    if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
+      continue;
+    }
+
+    const candidateRoot = firstNonEmptyString(record.packageRoot, record.sourcePath);
+    if (!candidateRoot || isHttpUrl(candidateRoot)) {
+      continue;
+    }
+    if (normalizePathForComparison(candidateRoot) !== targetRoot) {
+      continue;
+    }
+
+    if (!latest || parseReferenceRecency(record) > parseReferenceRecency(latest)) {
+      latest = record;
+    }
+  }
+
+  return latest;
+}
+
+async function disableDuplicateLocalReferencesForPackageRoot(
+  storageManager: FileStorageManager,
+  keepRecord: PackageReferenceRecord,
+  packageRoot: string,
+  actor: string
+): Promise<number> {
+  const keepDedupKey = `${buildReferenceScopeKey(keepRecord)}:${normalizePathForComparison(packageRoot)}`;
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+  let disabledCount = 0;
+
+  for (const key of keys) {
+    const record = await storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key);
+    if (!record || record.id === keepRecord.id) {
+      continue;
+    }
+    if (record.enabled === false) {
+      continue;
+    }
+
+    const dedupKey = buildLocalReferenceDedupKey(record);
+    if (!dedupKey || dedupKey !== keepDedupKey) {
+      continue;
+    }
+
+    const updated = appendReferenceHistory(
+      {
         ...record,
-        scopeType,
-        scopeId,
-        companyId,
-        organizationId,
-        teamId,
-        companyName: firstNonEmptyString(
-          record.companyName,
-          companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
-        ),
-        organizationName: firstNonEmptyString(record.organizationName),
-        teamName: firstNonEmptyString(record.teamName),
-        companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
-      };
-    })
-    .sort(
-      (a, b) =>
-        Date.parse(b.lastCheckedAt || b.lastSyncedAt) -
-        Date.parse(a.lastCheckedAt || a.lastSyncedAt)
+        enabled: false,
+        lastCheckedAt: new Date().toISOString(),
+      },
+      createHistoryEntry({
+        actor,
+        action: 'reference_auto_disabled_duplicate',
+        summary: `Disabled duplicate local package pointer in favor of ${keepRecord.id}.`,
+        changedFields: ['enabled'],
+      })
     );
+
+    await storageManager.put(PACKAGE_TRACKING_DATABASE, key, updated);
+    disabledCount += 1;
+  }
+
+  return disabledCount;
 }
 
 async function getAutoRefreshState(
@@ -2378,7 +2510,9 @@ async function buildReferenceRecordFromContext(
   existing: PackageReferenceRecord | null
 ): Promise<PackageReferenceRecord> {
   const nowIso = new Date().toISOString();
-  const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
+  const referenceId =
+    toOptionalTrimmedString(existing?.id) ||
+    createReferenceId(context.manifest.slug, context.packageRoot);
   const fingerprint = await collectFingerprint(context);
   const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
     ? 'team'
@@ -3258,10 +3392,18 @@ export function createPackageResourcesRouter(
         }
 
         const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
-        const existing = await storageManager.get<PackageReferenceRecord>(
+        const existingById = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           `${REFERENCE_KEY_PREFIX}${referenceId}`
         );
+        const existingByPackageRoot = await findLatestLocalReferenceByPackageRoot(
+          storageManager,
+          context.packageRoot
+        );
+        const existing =
+          existingById && existingByPackageRoot && existingById.id === existingByPackageRoot.id
+            ? existingById
+            : existingByPackageRoot || existingById;
         const inferredCompanyId = inferDefaultCompanyIdFromEmail(
           actor.includes('@') ? actor : null
         );
@@ -3345,6 +3487,12 @@ export function createPackageResourcesRouter(
           `${REFERENCE_KEY_PREFIX}${record.id}`,
           scopedRecord
         );
+        const disabledDuplicates = await disableDuplicateLocalReferencesForPackageRoot(
+          storageManager,
+          scopedRecord,
+          context.packageRoot,
+          actor
+        );
 
         res.json({
           success: true,
@@ -3359,6 +3507,7 @@ export function createPackageResourcesRouter(
           importPrefix: scopedRecord.importPrefix,
           version: scopedRecord.version,
           counts: scopedRecord.counts,
+          disabledDuplicates,
           changed: !existing || existing.contentHash !== scopedRecord.contentHash,
         });
       },
@@ -3505,10 +3654,18 @@ export function createPackageResourcesRouter(
         }
 
         const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
-        const existing = await storageManager.get<PackageReferenceRecord>(
+        const existingById = await storageManager.get<PackageReferenceRecord>(
           PACKAGE_TRACKING_DATABASE,
           `${REFERENCE_KEY_PREFIX}${referenceId}`
         );
+        const existingByPackageRoot = await findLatestLocalReferenceByPackageRoot(
+          storageManager,
+          context.packageRoot
+        );
+        const existing =
+          existingById && existingByPackageRoot && existingById.id === existingByPackageRoot.id
+            ? existingById
+            : existingByPackageRoot || existingById;
 
         const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
         const existingScopeType =
@@ -3557,10 +3714,17 @@ export function createPackageResourcesRouter(
           `${REFERENCE_KEY_PREFIX}${record.id}`,
           scopedRecord
         );
+        const disabledDuplicates = await disableDuplicateLocalReferencesForPackageRoot(
+          storageManager,
+          scopedRecord,
+          context.packageRoot,
+          actor
+        );
 
         res.status(existing ? 200 : 201).json({
           success: true,
           reference: scopedRecord,
+          disabledDuplicates,
         });
       },
     },

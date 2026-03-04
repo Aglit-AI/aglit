@@ -31,8 +31,7 @@ function prefixName(name: string | undefined): string {
 }
 
 function generateImportPrefix(seed: string): string {
-  const nonce = `${seed}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
-  const hash = createHash('sha256').update(nonce).digest('hex').slice(0, 10);
+  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 10);
   return `import${hash}_`;
 }
 
@@ -113,6 +112,10 @@ async function run(): Promise<void> {
       };
     }
 
+    agentsJson.list = agentsJson.list.filter(existing => {
+      const record = existing as JsonRecord;
+      return record.id !== newId;
+    });
     agentsJson.list.push(clone);
     importedAgents.push(newId);
   }
@@ -179,13 +182,9 @@ async function run(): Promise<void> {
       existingId.endsWith(`_${templateId}`)
     );
     if (!matchedTemplateId) continue;
-
-    if (existingTask.status === 'active') {
-      tasksJson[taskKey] = {
-        ...existingTask,
-        status: 'inactive',
-        updatedAt: now,
-      };
+    const canonicalTaskId = `${importPrefix}${matchedTemplateId}`;
+    if (existingId !== canonicalTaskId) {
+      delete tasksJson[taskKey];
     }
   }
 

@@ -422,6 +422,42 @@ paths:
                     $ref: '#/components/schemas/AgentChatConfig'
 
   # ---------------------------------------------------------------------------
+  # Package Resources (public aglit home widgets)
+  # ---------------------------------------------------------------------------
+  /system/package-resources/home-widgets:
+    get:
+      operationId: listHomeWidgetsPublic
+      summary: List package-managed home widgets (scoped by API key/reference)
+      tags: [Agents]
+      parameters:
+        - name: referenceId
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: includeData
+          in: query
+          required: false
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Home widgets payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  widgets:
+                    type: array
+                    items:
+                      type: object
+                required:
+                  - success
+
+  # ---------------------------------------------------------------------------
   # Tool Execution (public-specific - no agentId in path)
   # ---------------------------------------------------------------------------
   /tools/execute:

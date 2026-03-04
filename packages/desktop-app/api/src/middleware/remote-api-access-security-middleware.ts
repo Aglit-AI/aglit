@@ -4,12 +4,14 @@ import { EncryptionKeyAlgorithm, RemoteClientSession } from '@aglit-ai/types';
 import { container } from 'tsyringe';
 import { AgentManagementService } from '../services/agent/agent-management-service.js';
 import { ApiKeyService } from '../services/auth/api-key-service.js';
+import { FileStorageManager } from '../services/core/file-storage-manager.js';
 import { SystemSettingsService } from '../services/system-settings-service.js';
 import { RemoteSessionService } from '../services/remote/remote-session-service.js';
 import {
   PUBLIC_CHAT_SESSION_COOKIE,
   RemoteAccessService,
 } from '../services/remote/remote-access-service.js';
+import { validateAgentOrAglitApiKey } from '../services/package/aglit-reference-api-key-service.js';
 import { getResolvedAgentId, SubdomainRequest } from './subdomain-resolver-middleware.js';
 
 /**
@@ -64,7 +66,9 @@ const REMOTE_USER_EMAIL_HEADERS = [
 const REMOTE_USER_TOKEN_HEADERS = ['x-aglit-user-token', 'x-aglit-authorization', 'authorization'];
 const REMOTE_USER_TOKEN_COOKIES = ['aglit_access_token'];
 const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() || 'root-agent';
-const DEMO_ALLOWED_HOSTS = new Set(['demo.aglit.ai', 'localhost', '127.0.0.1', '::1']);
+const DEMO_DOMAIN_ROOT =
+  (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
+const DEMO_ALLOWED_HOSTS = new Set([DEMO_DOMAIN_ROOT, 'localhost', '127.0.0.1', '::1']);
 
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
@@ -205,17 +209,37 @@ function extractOptionalQueryString(value: unknown): string | null {
 }
 
 function isDemoHost(req: SubdomainRequest): boolean {
-  const forwardedHost = normalizeHeaderValue(req.headers?.['x-forwarded-host']);
-  const directHost = normalizeHeaderValue(req.headers?.host);
-  const host = forwardedHost || directHost;
-  if (!host) {
-    return false;
+  const hostCandidates = [
+    normalizeHeaderValue(req.headers?.['x-aglit-original-host']),
+    normalizeHeaderValue(req.headers?.['x-forwarded-host']),
+    normalizeHeaderValue(req.headers?.host),
+  ];
+
+  for (const hostCandidate of hostCandidates) {
+    if (!hostCandidate) {
+      continue;
+    }
+
+    const tokens = hostCandidate
+      .split(',')
+      .map(token => token.trim())
+      .filter(Boolean);
+
+    for (const token of tokens) {
+      const hostname = token.split(':')[0]?.trim().toLowerCase() || '';
+      if (!hostname) {
+        continue;
+      }
+      if (hostname === DEMO_DOMAIN_ROOT || hostname.endsWith(`.${DEMO_DOMAIN_ROOT}`)) {
+        return true;
+      }
+      if (DEMO_ALLOWED_HOSTS.has(hostname) || hostname.endsWith('.localhost')) {
+        return true;
+      }
+    }
   }
-  const hostname = host.split(':')[0]?.trim().toLowerCase() || '';
-  if (!hostname) {
-    return false;
-  }
-  return DEMO_ALLOWED_HOSTS.has(hostname) || hostname.endsWith('.localhost');
+
+  return false;
 }
 
 async function resolveDemoFallbackAgentId(req: RemoteAccessRequest): Promise<string | null> {
@@ -374,6 +398,19 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
       // For user-chat (Anywhere Access), accept agentId from query param (set by Cloudflare worker)
       // For MCP and public-chat, require subdomain resolution
       let agentId: string | null = null;
+      let usedDemoAgentFallback = false;
+
+      const requestedReferenceId = extractOptionalQueryString(req.query?.aglitReferenceId);
+      const queryAgentIdRaw = req.query?.agentId;
+      const explicitQueryAgentId =
+        typeof queryAgentIdRaw === 'string' && queryAgentIdRaw.trim().length > 0
+          ? queryAgentIdRaw.trim()
+          : null;
+      const explicitParamAgentId =
+        typeof req.params?.agentId === 'string' && req.params.agentId.trim().length > 0
+          ? req.params.agentId.trim()
+          : null;
+      const hasExplicitAgentHint = Boolean(explicitQueryAgentId || explicitParamAgentId);
 
       if (mode === 'user-chat') {
         // User chat: First try query param or route param (for Anywhere Access via Cloudflare worker)
@@ -446,6 +483,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
               if (demoFallbackAgentId) {
                 agentId = demoFallbackAgentId;
+                usedDemoAgentFallback = true;
                 if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
                   (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
                 }
@@ -466,6 +504,25 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               });
             }
           }
+        }
+      }
+
+      // For aglitReferenceId demo links, prefer demo fallback routing on demo hosts/localhost
+      // unless an explicit agentId was provided. This avoids accidental routing to an
+      // unpublished/non-public agent when local subdomain resolution picks a stale mapping.
+      if (mode === 'remote-chat' && requestedReferenceId && !hasExplicitAgentHint) {
+        const demoFallbackAgentId = await resolveDemoFallbackAgentId(req);
+        if (demoFallbackAgentId) {
+          if (!agentId || agentId !== demoFallbackAgentId) {
+            agentId = demoFallbackAgentId;
+          }
+          usedDemoAgentFallback = true;
+          if ((req.query as Record<string, unknown> | undefined) && !req.query?.agentId) {
+            (req.query as Record<string, unknown>).agentId = demoFallbackAgentId;
+          }
+          console.log(
+            `✅ [RemoteAccessSec] [${requestId}] Using demo aglitReference fallback agentId: ${demoFallbackAgentId}`
+          );
         }
       }
 
@@ -505,6 +562,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         }
       } else if (requiredType === 'public-chat' || requiredType === 'user-chat') {
         const hasPublicChat = agent?.remotePublicChatEnabled === true;
+        const allowDemoPublicChatBypass = requiredType === 'public-chat' && usedDemoAgentFallback;
         let hasUserChat = false;
 
         // For user-chat, check the system-level enableAnywhereAccess setting
@@ -539,7 +597,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         let code = 'REMOTE_CHAT_DISABLED';
 
         if (requiredType === 'public-chat') {
-          isAuthorized = hasPublicChat;
+          isAuthorized = hasPublicChat || allowDemoPublicChatBypass;
           message = 'Remote public chat access is not enabled for this agent';
           code = 'REMOTE_PUBLIC_CHAT_DISABLED';
         } else if (requiredType === 'user-chat') {
@@ -552,7 +610,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
 
         if (!isAuthorized) {
           console.warn(
-            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
+            `🚫 [RemoteAccessSec] [${requestId}] Remote chat not enabled (public=${hasPublicChat}, demoFallback=${allowDemoPublicChatBypass}, userAnywhereAccess=${hasUserChat}, requiredType=${requiredType})`
           );
           return res.status(403).json({
             error: 'Forbidden',
@@ -761,6 +819,26 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
         typeof authHeader === 'string' && authHeader.toLowerCase().startsWith(BEARER_PREFIX);
       const hasAllowedBearerToken = hasBearerToken && allowBearerToken;
 
+      const validateApiKeyForRequest = async (
+        resolvedAgentId: string,
+        providedApiKey: string
+      ): Promise<boolean> => {
+        const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+        if (mode !== 'remote-chat') {
+          return apiKeyService.validateApiKey(resolvedAgentId, providedApiKey);
+        }
+
+        const storageManager = container.resolve<FileStorageManager>('StorageManager');
+        const validation = await validateAgentOrAglitApiKey({
+          agentId: resolvedAgentId,
+          apiKey: providedApiKey,
+          apiKeyService,
+          storageManager,
+          expectedReferenceId: requestedReferenceId ?? undefined,
+        });
+        return validation.valid;
+      };
+
       if (requireApiKey) {
         if (!apiKey) {
           if (hasAllowedBearerToken) {
@@ -800,8 +878,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
             });
           }
 
-          const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-          const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+          const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
           if (!isValid) {
             console.warn(
@@ -836,8 +913,7 @@ export function createRemoteAccessSecurityMiddleware(mode: RemoteAccessSecurityM
               `⚠️ [RemoteAccessSec] [${requestId}] API key provided without agent context`
             );
           } else {
-            const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
-            const isValid = await apiKeyService.validateApiKey(agentId, apiKey);
+            const isValid = await validateApiKeyForRequest(agentId, apiKey);
 
             if (!isValid) {
               console.warn(

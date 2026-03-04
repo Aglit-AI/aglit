@@ -801,6 +801,90 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('dedupes managed resources when two local references point at the same package root', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const nowIso = new Date().toISOString();
+
+    await storage.put('package-resources', 'reference:aglref_new', {
+      id: 'aglref_new',
+      slug: 'meridian-ai-aglit',
+      sourceType: 'local_path',
+      sourcePath: packagePath,
+      packageRoot: packagePath,
+      defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
+      importPrefix: 'import_new_',
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'hash-new',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+    await storage.put('package-resources', 'reference:aglref_old', {
+      id: 'aglref_old',
+      slug: 'meridian-aglit',
+      sourceType: 'local_path',
+      sourcePath: packagePath,
+      packageRoot: packagePath,
+      defaultsRoot: path.join(packagePath, 'dist', 'defaults'),
+      importPrefix: 'import_old_',
+      version: '1.0.0',
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: new Date(Date.now() - 5_000).toISOString(),
+      lastSyncedAt: new Date(Date.now() - 5_000).toISOString(),
+      contentHash: 'hash-old',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 1,
+      },
+    });
+
+    const response = await request(app).get('/system/package-resources/managed-index');
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(Array.isArray(response.body.managed?.tasks)).toBe(true);
+    expect(response.body.managed.tasks).toHaveLength(1);
+    expect(response.body.managed.tasks[0]).toEqual(
+      expect.objectContaining({
+        id: expect.stringMatching(/^import_new_/),
+        source: expect.objectContaining({
+          referenceId: 'aglref_new',
+        }),
+      })
+    );
+  });
+
   it('creates and resolves per-reference API keys using ApiKeyService', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
@@ -1383,7 +1467,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('does not require managed-reference auth for local refs with company metadata only', async () => {
+  it('does not require managed-reference auth for local path refs with scope metadata', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
@@ -1400,21 +1484,34 @@ describe('package-resources router pointer mode', () => {
       )
     );
 
-    await storage.put('packages', 'references', [
-      {
-        id: 'aglref_local_company_only',
-        slug: 'aglit-local',
-        displayName: 'Aglit Local',
-        sourceType: 'zip_url',
-        sourcePath: 'https://example.com/aglit-local.zip',
-        sourceReference: 'https://example.com/aglit-local.zip',
-        origin: 'local',
-        importPrefix: 'importlocal_',
-        enabled: true,
-        lastModifiedAt: new Date().toISOString(),
-        companyId: 'aglit.ai',
+    const nowIso = new Date().toISOString();
+    await storage.put('package-resources', 'reference:aglref_local_company_only', {
+      id: 'aglref_local_company_only',
+      slug: 'aglit-local',
+      displayName: 'Aglit Local',
+      sourceType: 'local_path',
+      sourcePath: '/tmp/does-not-exist',
+      sourceReference: '/tmp/does-not-exist',
+      packageRoot: '/tmp/does-not-exist',
+      defaultsRoot: '/tmp/does-not-exist/dist/defaults',
+      origin: 'local',
+      importPrefix: 'importlocal_',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'local-hash',
+      counts: {
+        agents: 0,
+        tasks: 0,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 0,
       },
-    ]);
+      companyId: 'aglit.ai',
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+    });
 
     const originalFetch = global.fetch;
     const fetchMock = jest.fn();
@@ -1426,7 +1523,7 @@ describe('package-resources router pointer mode', () => {
       );
       expect(response.status).toBe(200);
       expect(response.body?.success).toBe(true);
-      expect(response.body?.warning).toContain('remote zip');
+      expect(response.body?.warning).toContain('not available locally');
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       (global as any).fetch = originalFetch;

@@ -133,12 +133,15 @@ const sanitizeAgentForRemote = (agent: any, fallbackId: string) => {
   };
 };
 
-const MAIN_SERVER_PORT = parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
-const MAIN_SERVER_URL = `http://127.0.0.1:${MAIN_SERVER_PORT}`;
+// Resolve main server URL at request-time because SERVER_PORT can be assigned
+// dynamically during dev bootstrap after this module is imported.
+const getMainServerPort = (): number =>
+  parseInt(process.env.SERVER_PORT || process.env.PORT || '49117', 10);
+const getMainServerUrl = (): string => `http://127.0.0.1:${getMainServerPort()}`;
 
 async function fetchAgentFromMainServer(agentId: string): Promise<any | null> {
   try {
-    const url = `${MAIN_SERVER_URL}/api/agents/${encodeURIComponent(agentId)}`;
+    const url = `${getMainServerUrl()}/api/agents/${encodeURIComponent(agentId)}`;
     const response = await fetch(url);
     if (!response.ok) {
       console.warn(
@@ -451,7 +454,7 @@ export function createRemoteChatServer(_config: RemoteChatServerConfig = {}): Ap
       const queryString = req.originalUrl.includes('?')
         ? req.originalUrl.substring(req.originalUrl.indexOf('?'))
         : '';
-      const targetUrl = `${MAIN_SERVER_URL}${targetPath}${queryString}`;
+      const targetUrl = `${getMainServerUrl()}${targetPath}${queryString}`;
 
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',

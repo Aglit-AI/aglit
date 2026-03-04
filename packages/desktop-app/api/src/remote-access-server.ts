@@ -371,6 +371,49 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   };
+  const DEMO_DOMAIN_ROOT =
+    (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() ||
+    'demo.aglit.ai';
+  const isDemoFallbackHost = (req: any): boolean => {
+    const candidates = [
+      req?.headers?.['x-aglit-original-host'],
+      req?.headers?.['x-forwarded-host'],
+      req?.headers?.host,
+    ];
+    for (const candidate of candidates) {
+      const raw =
+        typeof candidate === 'string'
+          ? candidate
+          : Array.isArray(candidate) && typeof candidate[0] === 'string'
+            ? candidate[0]
+            : null;
+      if (!raw) {
+        continue;
+      }
+      const tokens = raw
+        .split(',')
+        .map((entry: string) => entry.trim())
+        .filter(Boolean);
+      for (const token of tokens) {
+        const hostname = token.split(':')[0]?.trim().toLowerCase() || '';
+        if (!hostname) {
+          continue;
+        }
+        if (hostname === DEMO_DOMAIN_ROOT || hostname.endsWith(`.${DEMO_DOMAIN_ROOT}`)) {
+          return true;
+        }
+        if (
+          hostname === 'localhost' ||
+          hostname === '127.0.0.1' ||
+          hostname === '::1' ||
+          hostname.endsWith('.localhost')
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
 
   const getRemoteUserEmail = (req: any): string | null => {
     const headers = req.headers || {};
@@ -482,6 +525,11 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const agentId = req.resolvedAgent?.agentId;
 
     if (!agentId) {
+      const expectedReferenceId = extractExpectedAglitReferenceId(req);
+      if (expectedReferenceId && isDemoFallbackHost(req)) {
+        // Let remoteChatSecurity resolve demo fallback via aglitReferenceId.
+        return next();
+      }
       return res.status(400).json({
         error: 'Bad Request',
         message: 'Agent ID could not be determined from subdomain',

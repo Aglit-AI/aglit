@@ -1,0 +1,247 @@
+/// <reference types="jest" />
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+
+const mockGetResolvedAgentId = jest.fn() as jest.Mock;
+const mockAgentManagementService = {
+  getAgent: jest.fn() as jest.Mock,
+};
+const mockApiKeyService = {
+  validateApiKey: jest.fn() as jest.Mock,
+};
+const mockValidateAgentOrAglitApiKey = jest.fn() as jest.Mock;
+const mockStorageManager = {};
+const mockRemoteAccessService = {
+  validatePublicChatSession: jest.fn(() => null) as unknown as jest.Mock,
+};
+
+jest.mock('./subdomain-resolver-middleware.js', () => ({
+  getResolvedAgentId: mockGetResolvedAgentId,
+}));
+
+jest.mock('../services/agent/agent-management-service.js', () => ({
+  AgentManagementService: class AgentManagementService {},
+}));
+
+jest.mock('../services/auth/api-key-service.js', () => ({
+  ApiKeyService: class ApiKeyService {},
+}));
+
+jest.mock('../services/package/aglit-reference-api-key-service.js', () => ({
+  validateAgentOrAglitApiKey: (...args: unknown[]) => mockValidateAgentOrAglitApiKey(...args),
+}));
+
+jest.mock('../services/system-settings-service.js', () => ({
+  SystemSettingsService: class SystemSettingsService {},
+}));
+
+jest.mock('../services/remote/remote-session-service.js', () => ({
+  RemoteSessionService: class RemoteSessionService {},
+}));
+
+jest.mock('../services/remote/remote-access-service.js', () => ({
+  RemoteAccessService: class RemoteAccessService {},
+  PUBLIC_CHAT_SESSION_COOKIE: 'aglit_public_chat_session',
+}));
+
+jest.mock('tsyringe', () => ({
+  container: {
+    resolve: jest.fn((token: any) => {
+      if (token?.name === 'AgentManagementService' || token === 'AgentManagementService') {
+        return mockAgentManagementService;
+      }
+      if (token?.name === 'RemoteAccessService' || token === 'RemoteAccessService') {
+        return mockRemoteAccessService;
+      }
+      if (token?.name === 'ApiKeyService' || token === 'ApiKeyService') {
+        return mockApiKeyService;
+      }
+      if (token?.name === 'StorageManager' || token === 'StorageManager') {
+        return mockStorageManager;
+      }
+      return {};
+    }),
+  },
+  injectable: () => (target: any) => target,
+  singleton: () => (target: any) => target,
+  inject: () => () => {},
+  delay: (factory: any) => factory,
+}));
+
+import { createRemoteAccessSecurityMiddleware } from './remote-api-access-security-middleware';
+
+const invoke = async (reqOverrides: Record<string, unknown>) => {
+  const middleware = createRemoteAccessSecurityMiddleware('remote-chat');
+  const req: any = {
+    method: 'GET',
+    path: '/',
+    originalUrl: '/',
+    headers: {},
+    query: {},
+    params: {},
+    cookies: {},
+    body: {},
+    ip: '127.0.0.1',
+    ...reqOverrides,
+  };
+
+  const res: any = {
+    statusCode: 200,
+    status: jest.fn((code: number) => {
+      res.statusCode = code;
+      return res;
+    }),
+    json: jest.fn((payload: any) => {
+      res.body = payload;
+      return res;
+    }),
+  };
+
+  const next = jest.fn();
+  await middleware(req, res, next);
+  return { req, res, next };
+};
+
+describe('remote-api-access-security-middleware demo fallback', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
+    (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({ valid: true, source: 'agent' });
+    (mockAgentManagementService.getAgent as any).mockResolvedValue({
+      id: 'root-agent',
+      remotePublicChatEnabled: false,
+    });
+  });
+
+  it('allows demo fallback requests with aglitReferenceId even when agent is not published', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+
+    const { req, res, next } = await invoke({
+      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      headers: { host: 'u123456789ab.demo.aglit.ai' },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('allows demo fallback when original host is demo but forwarded host is backend target', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+
+    const { req, res, next } = await invoke({
+      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      headers: {
+        host: 'localhost:49218',
+        'x-forwarded-host': 'localhost:49218',
+        'x-aglit-original-host': 'u123456789ab.demo.aglit.ai',
+      },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(res.status).not.toHaveBeenCalledWith(400);
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('prefers demo fallback for aglitReferenceId on localhost when subdomain resolves non-public agent', async () => {
+    (mockGetResolvedAgentId as any).mockResolvedValue('some-non-public-agent');
+
+    const { req, res, next } = await invoke({
+      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      headers: {
+        host: 'localhost:49218',
+      },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(res.status).not.toHaveBeenCalledWith(403);
+  });
+
+  it('still blocks unpublished agent when agentId is explicitly provided', async () => {
+    const { res, next } = await invoke({
+      originalUrl: '/?agentId=root-agent&aglitReferenceId=aglref_demo_123',
+      headers: { host: 'demo.aglit.ai' },
+      query: {
+        agentId: 'root-agent',
+        aglitReferenceId: 'aglref_demo_123',
+      },
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.body?.code).toBe('REMOTE_PUBLIC_CHAT_DISABLED');
+  });
+
+  it('does not allow demo fallback on non-demo hosts', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+
+    const { res, next } = await invoke({
+      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      headers: { host: 'example.com' },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.body?.code).toBe('SUBDOMAIN_RESOLUTION_FAILED');
+  });
+
+  it('validates reference-scoped api keys on demo fallback routes', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({
+      valid: true,
+      source: 'aglit_reference',
+    });
+
+    const { req, res, next } = await invoke({
+      method: 'POST',
+      path: '/chats/auth',
+      originalUrl: '/chats/auth?aglitReferenceId=aglref_demo_123',
+      headers: {
+        host: 'u123456789ab.demo.aglit.ai',
+        'x-api-key': 'sk_demo_reference_key',
+      },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+      body: { apiKey: 'sk_demo_reference_key' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
+    expect(mockValidateAgentOrAglitApiKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'root-agent',
+        apiKey: 'sk_demo_reference_key',
+        expectedReferenceId: 'aglref_demo_123',
+      })
+    );
+    expect(res.status).not.toHaveBeenCalledWith(401);
+  });
+
+  it('rejects invalid reference-scoped api keys on demo fallback routes', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({
+      valid: false,
+      source: null,
+    });
+
+    const { res, next } = await invoke({
+      method: 'POST',
+      path: '/chats/auth',
+      originalUrl: '/chats/auth?aglitReferenceId=aglref_demo_123',
+      headers: {
+        host: 'u123456789ab.demo.aglit.ai',
+        'x-api-key': 'sk_invalid_reference_key',
+      },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+      body: { apiKey: 'sk_invalid_reference_key' },
+    });
+
+    expect(next).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(res.body?.code).toBe('INVALID_API_KEY');
+  });
+});

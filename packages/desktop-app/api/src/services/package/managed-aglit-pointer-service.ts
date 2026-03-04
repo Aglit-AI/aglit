@@ -195,6 +195,54 @@ function toStringArray(value: unknown): string[] {
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 }
 
+function normalizePathForComparison(value: string): string {
+  const resolved = path.resolve(value.trim());
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function normalizeSourceReferenceForComparison(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+function buildReferenceScopeKey(reference: PackageReferenceRecord): string {
+  return [
+    reference.scopeType || '',
+    reference.scopeId || '',
+    reference.companyId || '',
+    reference.organizationId || '',
+    reference.teamId || '',
+  ].join('|');
+}
+
+function buildManagedReferenceDedupKey(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext
+): string | null {
+  const scopeKey = buildReferenceScopeKey(reference);
+
+  if (reference.sourceType === 'local_path' || reference.sourceType === 'package') {
+    return `local:${scopeKey}:${normalizePathForComparison(context.packageRoot)}`;
+  }
+
+  const sourceReference = (reference.sourceReference || reference.sourcePath || '').trim();
+  if (!sourceReference) {
+    return null;
+  }
+
+  return `source:${scopeKey}:${reference.sourceType}:${normalizeSourceReferenceForComparison(sourceReference)}`;
+}
+
 function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values.filter(Boolean)));
 }
@@ -1038,6 +1086,8 @@ export async function getManagedResourcesSnapshot(
   const skills: ManagedSkillResource[] = [];
   const widgets: ManagedWidgetResource[] = [];
   const conflicts: ManagedResourceConflict[] = [];
+  const effectiveReferences: PackageReferenceRecord[] = [];
+  const seenReferenceOrigins = new Map<string, { referenceId: string; importPrefix: string }>();
 
   const seenAgentIds = new Map<string, string>();
   const seenTaskIds = new Map<string, string>();
@@ -1059,6 +1109,23 @@ export async function getManagedResourcesSnapshot(
     if (!context) {
       continue;
     }
+
+    const referenceDedupKey = buildManagedReferenceDedupKey(reference, context);
+    if (referenceDedupKey) {
+      const existing = seenReferenceOrigins.get(referenceDedupKey);
+      if (existing && existing.importPrefix !== reference.importPrefix) {
+        // Slug/import-prefix drift can create duplicate references for the same local package root.
+        // Keep the newest reference (already first due listPackageReferences sorting).
+        continue;
+      }
+      if (!existing) {
+        seenReferenceOrigins.set(referenceDedupKey, {
+          referenceId: reference.id,
+          importPrefix: reference.importPrefix,
+        });
+      }
+    }
+    effectiveReferences.push(reference);
 
     const managedCustomToolOriginalIds = new Set<string>();
     const referenceCustomTools: ManagedCustomToolResource[] = [];
@@ -1173,7 +1240,7 @@ export async function getManagedResourcesSnapshot(
 
   const snapshot: ManagedResourcesSnapshot = {
     generatedAt: new Date().toISOString(),
-    references,
+    references: effectiveReferences,
     agents,
     tasks,
     customTools,

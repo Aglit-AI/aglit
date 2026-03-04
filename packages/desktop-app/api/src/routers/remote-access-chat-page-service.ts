@@ -317,19 +317,57 @@ const loadRemoteChatIndexHtml = async (
   fallbackErrorMessage: string
 ): Promise<string> => {
   const distIndexPath = resolveDesktopIndexHtmlPath();
+  const viteOrigin = `http://localhost:${VITE_DEV_PORT}`;
+  const absolutizeViteDevPaths = (markup: string): string => {
+    const prefixPatterns = [
+      '/@vite/',
+      '/@vite-plugin-checker-runtime',
+      '/@id/',
+      '/@fs/',
+      '/@react-refresh',
+      '/src/',
+      '/node_modules/',
+    ];
+    let output = markup;
+    for (const prefix of prefixPatterns) {
+      const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const attrPattern = new RegExp(`([\"'])${escapedPrefix}`, 'g');
+      output = output.replace(attrPattern, `$1${viteOrigin}${prefix}`);
+      const urlPattern = new RegExp(`url\\((['\"]?)${escapedPrefix}`, 'g');
+      output = output.replace(urlPattern, `url($1${viteOrigin}${prefix}`);
+    }
+    output = output.replace(
+      /((?:src|href)=["'])(?:\.\/)?(favicon\.png|logo-icon\.png)(["'])/gi,
+      (_match, prefix: string, filename: string, suffix: string) =>
+        `${prefix}${viteOrigin}/${filename}${suffix}`
+    );
+    return output;
+  };
 
   if (process.env.NODE_ENV !== 'production') {
     try {
-      const response = await fetch(`http://localhost:${VITE_DEV_PORT}/`);
+      const response = await fetch(`${viteOrigin}/`);
       if (response.ok) {
-        console.log(
-          `🧭 [${contextLabel}] Using Vite dev HTML from http://localhost:${VITE_DEV_PORT}/`
+        const viteHtml = await response.text();
+        const referencesUnproxiedViteModules =
+          viteHtml.includes('/@vite/client') ||
+          viteHtml.includes('/@react-refresh') ||
+          /\/src\/main\.[jt]sx?(?:[?"][^"']*)?/.test(viteHtml);
+
+        if (!referencesUnproxiedViteModules) {
+          console.log(`🧭 [${contextLabel}] Using Vite dev HTML from ${viteOrigin}/`);
+          return viteHtml;
+        }
+
+        console.warn(
+          `⚠️ [${contextLabel}] Vite dev HTML contains module paths (/src, /@vite, /@react-refresh); rewriting to absolute Vite origin for remote chat dev mode.`
         );
-        return await response.text();
+        return absolutizeViteDevPaths(viteHtml);
+      } else {
+        console.warn(
+          `⚠️ [${contextLabel}] Failed to fetch Vite dev HTML: ${response.status} ${response.statusText}`
+        );
       }
-      console.warn(
-        `⚠️ [${contextLabel}] Failed to fetch Vite dev HTML: ${response.status} ${response.statusText}`
-      );
     } catch (error) {
       console.warn(`⚠️ [${contextLabel}] Failed to reach Vite dev server:`, error);
     }
@@ -419,6 +457,153 @@ export async function renderChatPage({
       window.__REMOTE_CHAT_LOGO_PATH__ = '/logo.png';
       window.__AGLIT_ACCESS__ = ${serializedAglitAccess};
       (function() {
+        if (window.__CHAT_MODE__ !== 'public') {
+          return;
+        }
+
+        const publicApiBasePath = ${serializedApiBasePath};
+        const referenceId = (function() {
+          try {
+            const params = new URLSearchParams(window.location.search);
+            const value = params.get('aglitReferenceId');
+            return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
+          } catch {
+            return null;
+          }
+        })();
+        const blockedHeaderNames = new Set([
+          'authorization',
+          'x-aglit-authorization',
+          'x-aglit-user-email',
+        ]);
+
+        const normalizePath = function(pathname) {
+          let normalized = pathname;
+          while (normalized.length > 1 && normalized.endsWith('/')) {
+            normalized = normalized.slice(0, -1);
+          }
+          return normalized;
+        };
+
+        const isPublicApiUrl = function(inputUrl) {
+          try {
+            const target = new URL(inputUrl, window.location.origin);
+            if (target.origin !== window.location.origin) {
+              return false;
+            }
+            const normalized = normalizePath(target.pathname);
+            return (
+              normalized === publicApiBasePath ||
+              normalized.startsWith(publicApiBasePath + '/')
+            );
+          } catch {
+            return false;
+          }
+        };
+
+        const withReferenceId = function(inputUrl) {
+          if (!referenceId) {
+            return inputUrl;
+          }
+          try {
+            const target = new URL(inputUrl, window.location.origin);
+            if (target.origin !== window.location.origin) {
+              return inputUrl;
+            }
+
+            const normalized = normalizePath(target.pathname);
+            if (
+              normalized !== publicApiBasePath &&
+              !normalized.startsWith(publicApiBasePath + '/')
+            ) {
+              return inputUrl;
+            }
+
+            if (!target.searchParams.has('aglitReferenceId')) {
+              target.searchParams.set('aglitReferenceId', referenceId);
+            }
+
+            if (
+              typeof inputUrl === 'string' &&
+              (inputUrl.startsWith('http://') || inputUrl.startsWith('https://'))
+            ) {
+              return target.toString();
+            }
+            return target.pathname + target.search + target.hash;
+          } catch {
+            return inputUrl;
+          }
+        };
+
+        const sanitizeHeaders = function(rawHeaders) {
+          const headers = new Headers(rawHeaders || {});
+          for (const name of blockedHeaderNames) {
+            headers.delete(name);
+          }
+          return headers;
+        };
+
+        const originalFetch = window.fetch;
+        if (typeof originalFetch === 'function') {
+          window.fetch = function(input, init) {
+            const targetUrl =
+              typeof input === 'string'
+                ? input
+                : input && typeof input.url === 'string'
+                  ? input.url
+                  : '';
+            const targetWithReference = withReferenceId(targetUrl);
+
+            if (!isPublicApiUrl(targetWithReference)) {
+              if (targetWithReference !== targetUrl && typeof input === 'string') {
+                return originalFetch.call(this, targetWithReference, init);
+              }
+              return originalFetch.call(this, input, init);
+            }
+
+            if (input instanceof Request) {
+              const requestWithReference = new Request(targetWithReference, input);
+              const nextRequest = new Request(requestWithReference, {
+                headers: sanitizeHeaders(init?.headers ?? requestWithReference.headers),
+              });
+              const nextInit = init ? { ...init } : undefined;
+              if (nextInit && Object.prototype.hasOwnProperty.call(nextInit, 'headers')) {
+                delete nextInit.headers;
+              }
+              return originalFetch.call(this, nextRequest, nextInit);
+            }
+
+            const nextInit = init ? { ...init } : {};
+            nextInit.headers = sanitizeHeaders(nextInit.headers);
+            return originalFetch.call(this, targetWithReference, nextInit);
+          };
+        }
+
+        if (typeof XMLHttpRequest !== 'undefined') {
+          const proto = XMLHttpRequest.prototype;
+          const originalOpen = proto.open;
+          const originalSetRequestHeader = proto.setRequestHeader;
+
+          proto.open = function(method, url, async, username, password) {
+            const targetUrl = typeof url === 'string' ? withReferenceId(url) : url;
+            this.__aglitPublicApiTarget__ =
+              typeof targetUrl === 'string' ? isPublicApiUrl(targetUrl) : false;
+            return originalOpen.call(this, method, targetUrl, async, username, password);
+          };
+
+          proto.setRequestHeader = function(header, value) {
+            if (
+              this.__aglitPublicApiTarget__ === true &&
+              typeof header === 'string' &&
+              blockedHeaderNames.has(header.toLowerCase())
+            ) {
+              return;
+            }
+            return originalSetRequestHeader.call(this, header, value);
+          };
+        }
+      })();
+      (function() {
         try {
           const origin =
             typeof window !== 'undefined' &&
@@ -435,6 +620,28 @@ export async function renderChatPage({
           window.__API_BASE_URL__ = ${serializedApiBasePath};
         }
       })();
+      (function() {
+        const hideSplash = function() {
+          try {
+            const splash = document.getElementById('initial-startup-screen');
+            if (!splash) {
+              return;
+            }
+            splash.classList.add('startup-hidden');
+            window.setTimeout(function() {
+              splash.remove();
+            }, 350);
+          } catch {
+            // best effort
+          }
+        };
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', hideSplash, { once: true });
+          window.setTimeout(hideSplash, 1200);
+        } else {
+          hideSplash();
+        }
+      })();
       window.__AGENT_CONFIG__ = ${serializedAgentPayload};
       window.__PUBLIC_CHAT_CONFIG__ = ${serializedChatConfig};
     </script>
@@ -447,6 +654,11 @@ export async function renderChatPage({
     let output = markup.replace(
       /((?:src|href)=["'])(?:\.\/|\/)?assets\/([^"'<>]*)/gi,
       (_match, prefix: string, rest: string) => `${prefix}${absoluteAssets}/${rest}`
+    );
+
+    output = output.replace(
+      /((?:src|href)=["'])(?:\.\/)?(favicon\.png|logo-icon\.png)(["'])/gi,
+      (_match, prefix: string, filename: string, suffix: string) => `${prefix}/${filename}${suffix}`
     );
 
     const urlAssetPattern = /url\((['"]?)(?:\.\/|\/)?assets\/([^)'"]+)(['"]?)\)/gi;
@@ -640,6 +852,28 @@ export async function render2FAPage({
           }
         } catch {
           window.__API_BASE_URL__ = ${serializedApiBasePath};
+        }
+      })();
+      (function() {
+        const hideSplash = function() {
+          try {
+            const splash = document.getElementById('initial-startup-screen');
+            if (!splash) {
+              return;
+            }
+            splash.classList.add('startup-hidden');
+            window.setTimeout(function() {
+              splash.remove();
+            }, 350);
+          } catch {
+            // best effort
+          }
+        };
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', hideSplash, { once: true });
+          window.setTimeout(hideSplash, 1200);
+        } else {
+          hideSplash();
         }
       })();
     </script>

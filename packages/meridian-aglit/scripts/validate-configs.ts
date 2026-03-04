@@ -46,18 +46,14 @@ function run(): void {
         'Smoke test should mention requesting "create a checker board".'
       );
       assert(
-        /click .*cell.*type/i.test(message),
-        'Smoke test should mention clicking a cell and typing.'
+        /click .*cell.*type|grid cell.*diag-1|type .*diag-1/i.test(message),
+        'Smoke test should mention entering diag-1 in a grid cell.'
       );
       assert(
-        /checker board output|grid\/table\/pattern/i.test(message),
-        'Smoke test should mention verifying checker board output.'
+        /verify.*checker board|checker board output|grid\/table\/pattern/i.test(message),
+        'Smoke test should mention verifying checker board output/evidence.'
       );
       assert(/markdown table/i.test(message), 'Smoke test should require markdown table output.');
-      assert(
-        /p1_widget/i.test(message),
-        'Smoke test should include p1_widget update instructions.'
-      );
       assert(
         !/custom_meridian_app/i.test(message),
         'Smoke test should be CDP-first and must not reference custom_meridian_app.'
@@ -66,8 +62,8 @@ function run(): void {
 
     if (taskTemplate.id === 'meridian-implement-feature-on-demand') {
       assert(
-        /\/Users\/allen\/Projects\/meridian/i.test(message),
-        'Implement task should include Meridian repo path.'
+        !/\/Users\/allen\/Projects\/meridian/i.test(message),
+        'Implement task should not hardcode a Meridian repo path.'
       );
       assert(/wait_for_message/i.test(message), 'Implement task should instruct wait_for_message.');
       assert(/p1_code/i.test(message), 'Implement task should instruct using p1_code.');

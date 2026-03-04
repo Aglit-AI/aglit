@@ -31,8 +31,7 @@ function prefixName(name: string | undefined): string {
 }
 
 function generateImportPrefix(seed: string): string {
-  const nonce = `${seed}:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`;
-  const hash = createHash('sha256').update(nonce).digest('hex').slice(0, 10);
+  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 10);
   return `import${hash}_`;
 }
 
@@ -113,6 +112,10 @@ async function run(): Promise<void> {
       };
     }
 
+    agentsJson.list = agentsJson.list.filter(existing => {
+      const record = existing as JsonRecord;
+      return record.id !== newId;
+    });
     agentsJson.list.push(clone);
     importedAgents.push(newId);
   }
@@ -166,6 +169,25 @@ async function run(): Promise<void> {
   }
 
   const importedTasks: string[] = [];
+  const importedTaskTemplateIds = new Set(resources.tasks.map(taskTemplate => taskTemplate.id));
+
+  for (const [taskKey, taskValue] of Object.entries(tasksJson)) {
+    if (!taskKey.startsWith('task:')) continue;
+    const existingTask = taskValue as JsonRecord;
+    const existingId =
+      typeof existingTask.id === 'string' ? existingTask.id : taskKey.slice('task:'.length);
+    if (!/^import[0-9a-f]+_/i.test(existingId)) continue;
+
+    const matchedTemplateId = [...importedTaskTemplateIds].find(templateId =>
+      existingId.endsWith(`_${templateId}`)
+    );
+    if (!matchedTemplateId) continue;
+    const canonicalTaskId = `${importPrefix}${matchedTemplateId}`;
+    if (existingId !== canonicalTaskId) {
+      delete tasksJson[taskKey];
+    }
+  }
+
   for (const taskTemplate of resources.tasks) {
     const taskId = `${importPrefix}${taskTemplate.id}`;
     const taskRecord = deepClone(taskTemplate.task) as JsonRecord;
@@ -186,6 +208,11 @@ async function run(): Promise<void> {
     const task = {
       ...taskRecord,
       id: taskId,
+      importSource: {
+        taskId: taskTemplate.id,
+        importedAt: now,
+        sourceUrl,
+      },
       createdAt: now,
       updatedAt: now,
       lastRunAt: undefined,
