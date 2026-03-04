@@ -1202,28 +1202,29 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   const taskName = task.name?.trim() || t('home.tasks.untitledTask');
                   const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
                   return (
-                    <div
+                    <button
                       key={task.id}
-                      className="flex w-[14.5rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 sm:w-[15.5rem] sm:px-2.5"
+                      type="button"
+                      onClick={() => void handleLaunchTask(task.id, taskName)}
+                      disabled={runTaskMutation.isPending}
+                      className="flex w-[14.5rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 text-left transition hover:border-sky-300/45 hover:bg-slate-900/80 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[15.5rem] sm:px-2.5"
+                      aria-label={t('home.tasks.launchTask', { name: taskName })}
+                      title={
+                        isRunning
+                          ? t('home.tasks.launching')
+                          : t('home.tasks.launchTask', { name: taskName })
+                      }
                     >
                       <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
                         {taskName}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleLaunchTask(task.id, taskName)}
-                        disabled={runTaskMutation.isPending}
-                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 transition hover:border-sky-300/60 hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60 sm:h-6 sm:w-6"
-                        aria-label={t('home.tasks.launchTask', { name: taskName })}
-                        title={
-                          isRunning
-                            ? t('home.tasks.launching')
-                            : t('home.tasks.launchTask', { name: taskName })
-                        }
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-md border border-sky-400/40 bg-sky-500/10 text-sky-300 sm:h-6 sm:w-6"
                       >
                         <PlayCircle size={12} />
-                      </button>
-                    </div>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
