@@ -41,7 +41,10 @@ import {
   type SystemDeepLinkBuildResult,
 } from '../../../../utils/system-deep-link-registry';
 import { PathManager } from '../../../../utils/path-manager';
-import { ensureSyntheticPtyProofImage } from '../terminal/terminal-proof-image-service';
+import {
+  ensureSyntheticNonImageProofImage,
+  ensureSyntheticPtyProofImage,
+} from '../terminal/terminal-proof-image-service';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
 import {
@@ -2021,6 +2024,39 @@ export class SystemToolsProvider {
                 return null;
               }
 
+              const decodeSegment = (value: string): string => {
+                try {
+                  return decodeURIComponent(value);
+                } catch {
+                  return value;
+                }
+              };
+
+              const parseSessionAssetsSegment = (
+                candidatePath: string
+              ): { agentId: string; sessionId: string; restOfPath: string } | null => {
+                const normalizedPath = candidatePath.replace(/\\/g, '/');
+                const match = normalizedPath.match(
+                  /(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/
+                );
+                if (!match) {
+                  return null;
+                }
+                const [, rawAgentId, rawSessionId, rawRestOfPath] = match;
+                const restSegments = rawRestOfPath
+                  .split('/')
+                  .filter(segment => segment.length > 0)
+                  .map(segment => decodeSegment(segment));
+                if (restSegments.length === 0) {
+                  return null;
+                }
+                return {
+                  agentId: decodeSegment(rawAgentId),
+                  sessionId: decodeSegment(rawSessionId),
+                  restOfPath: restSegments.join('/'),
+                };
+              };
+
               // Try session asset URI format first (handles aglit-ai:// and aglit-ai-dev://)
               if (isAnySessionAssetUri(rawPath)) {
                 const withoutScheme = stripAnySessionAssetScheme(rawPath);
@@ -2029,28 +2065,64 @@ export class SystemToolsProvider {
                     /^agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
                   );
                   if (uriMatch) {
-                    const [, agentId, sessionId, restOfPath] = uriMatch;
-                    return { agentId, sessionId, restOfPath };
+                    const [, rawAgentId, rawSessionId, rawRestOfPath] = uriMatch;
+                    const restSegments = rawRestOfPath
+                      .split('/')
+                      .filter(segment => segment.length > 0)
+                      .map(segment => decodeSegment(segment));
+                    if (restSegments.length === 0) {
+                      return null;
+                    }
+                    return {
+                      agentId: decodeSegment(rawAgentId),
+                      sessionId: decodeSegment(rawSessionId),
+                      restOfPath: restSegments.join('/'),
+                    };
                   }
                 }
               }
 
-              // /session-assets/{agentId}/{sessionId}/{...rest}
-              const sessionAssetMatch = rawPath.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
-              if (sessionAssetMatch) {
-                const [, agentId, sessionId, restOfPath] = sessionAssetMatch;
-                return { agentId, sessionId, restOfPath };
+              // Support relative and proxied variants, e.g.
+              // /session-assets/{agentId}/{sessionId}/{...}
+              // /remote-access/user/api/session-assets/{agentId}/{sessionId}/{...}
+              // https://<host>/remote-access/user/session-assets/{agentId}/{sessionId}/{...}
+              const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
+              const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+              const directSessionAssetPath = parseSessionAssetsSegment(withoutQuery);
+              if (directSessionAssetPath) {
+                return directSessionAssetPath;
+              }
+
+              try {
+                const parsedUrl = new URL(rawPath);
+                const parsedSessionAssetPath = parseSessionAssetsSegment(parsedUrl.pathname);
+                if (parsedSessionAssetPath) {
+                  return parsedSessionAssetPath;
+                }
+              } catch {
+                // Not a URL - continue.
               }
 
               // Absolute local path fallback:
               // .../agents/{agentId}/sessions/{sessionId}/{...rest}
-              const normalizedPath = rawPath.replace(/\\/g, '/');
+              const normalizedPath = withoutQuery.replace(/\\/g, '/');
               const absoluteMatch = normalizedPath.match(
                 /\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/
               );
               if (absoluteMatch) {
-                const [, agentId, sessionId, restOfPath] = absoluteMatch;
-                return { agentId, sessionId, restOfPath };
+                const [, rawAgentId, rawSessionId, rawRestOfPath] = absoluteMatch;
+                const restSegments = rawRestOfPath
+                  .split('/')
+                  .filter(segment => segment.length > 0)
+                  .map(segment => decodeSegment(segment));
+                if (restSegments.length === 0) {
+                  return null;
+                }
+                return {
+                  agentId: decodeSegment(rawAgentId),
+                  sessionId: decodeSegment(rawSessionId),
+                  restOfPath: restSegments.join('/'),
+                };
               }
 
               return null;
@@ -2061,6 +2133,26 @@ export class SystemToolsProvider {
                 return null;
               }
               return value as Record<string, unknown>;
+            };
+
+            const resolvePathForExtensionCheck = (rawPath: string): string => {
+              if (isAnySessionAssetUri(rawPath)) {
+                const withoutScheme = stripAnySessionAssetScheme(rawPath);
+                return withoutScheme ? `/${withoutScheme}` : rawPath;
+              }
+              const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
+              const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+              try {
+                return new URL(rawPath).pathname;
+              } catch {
+                return withoutQuery;
+              }
+            };
+
+            const isImageProofPath = (rawPath: string): boolean => {
+              const normalized = resolvePathForExtensionCheck(rawPath).replace(/\\/g, '/');
+              const ext = path.extname(normalized).toLowerCase();
+              return ['.png', '.jpg', '.jpeg', '.gif', '.webp'].includes(ext);
             };
 
             const getLatestFramePathForStream = async (
@@ -2267,7 +2359,7 @@ export class SystemToolsProvider {
             }
 
             if (!selectedFramePath) {
-              const preferredStreamTypes = ['browser', 'desktop', 'app', 'terminal'] as const;
+              const preferredStreamTypes = ['browser', 'desktop', 'app', 'image', 'video'] as const;
               for (const streamType of preferredStreamTypes) {
                 selectedFramePath = await getLatestFramePathForStreamType(streamType);
                 if (selectedFramePath) {
@@ -2287,6 +2379,37 @@ export class SystemToolsProvider {
               if (typeof frame?.path === 'string' && frame.path.trim().length > 0) {
                 selectedFramePath = frame.path;
                 console.log('[SystemTools] Resolved proof frame from latest stream fallback');
+              }
+            }
+
+            let nonImageProofSourcePath: string | undefined;
+            if (selectedFramePath && !isImageProofPath(selectedFramePath)) {
+              console.log(
+                `[SystemTools] Ignoring non-image proof path for notification: ${selectedFramePath}`
+              );
+              nonImageProofSourcePath = selectedFramePath;
+              selectedFramePath = undefined;
+            }
+
+            if (!selectedFramePath && nonImageProofSourcePath) {
+              const sessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                targetAgentId,
+                'sessions',
+                sessionId
+              );
+              const syntheticNonImageProofPath = await ensureSyntheticNonImageProofImage({
+                sessionPath,
+                agentId: targetAgentId,
+                sessionId,
+                sourcePath: nonImageProofSourcePath,
+              });
+              if (syntheticNonImageProofPath) {
+                selectedFramePath = syntheticNonImageProofPath;
+                console.log(
+                  `[SystemTools] Resolved proof frame from non-image fallback: ${syntheticNonImageProofPath}`
+                );
               }
             }
 
@@ -2332,7 +2455,12 @@ export class SystemToolsProvider {
                   // Build mobile URL only when tunnel is active.
                   const remoteInfo = await this.remoteAccessService.getUserRemoteAccessInfo();
                   if (remoteInfo.enabled && remoteInfo.tunnelUrl) {
-                    const sessionAssetsPath = `/session-assets/${agentId}/${sessionId}/${restOfPath}`;
+                    const encodedRestPath = restOfPath
+                      .split('/')
+                      .filter(segment => segment.length > 0)
+                      .map(segment => encodeURIComponent(segment))
+                      .join('/');
+                    const sessionAssetsPath = `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedRestPath}`;
                     proofImageUrl = `${remoteInfo.tunnelUrl}${sessionAssetsPath}`;
                     console.log(`[SystemTools] Found proof image URL: ${proofImageUrl}`);
                   } else {

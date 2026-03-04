@@ -1,9 +1,17 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as fsPromises from 'fs/promises';
 import * as path from 'path';
 
 const TOOL_USE_PREVIEW_SCAN_LIMIT = 40;
 const TERMINAL_PROOF_RELATIVE_PATH = path.join('proofs', 'pty-proof.png');
+const TERMINAL_PREVIEW_MAX_LINES = 10;
+const TERMINAL_PREVIEW_MAX_LINE_LENGTH = 110;
+const NON_IMAGE_PREVIEW_MAX_LINES = 10;
+const NON_IMAGE_PREVIEW_MAX_LINE_LENGTH = 110;
+const NON_IMAGE_TEXT_PREVIEW_MAX_BYTES = 256 * 1024;
+const ANSI_ESCAPE_SEQUENCE_REGEX = /\u001B\[[0-?]*[ -/]*[@-~]/g;
+const ANSI_SINGLE_CHAR_ESCAPE_REGEX = /\u001B[@-_]/g;
 
 const asRecord = (value: unknown): Record<string, unknown> | null => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -30,6 +38,318 @@ const isTerminalToolName = (toolName: string | undefined): boolean => {
     return false;
   }
   return toolName === 'p1_terminal' || toolName.startsWith('p1_terminal_');
+};
+
+const decodeSegment = (value: string): string => {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+};
+
+const parseSessionAssetPath = (
+  rawPath: string
+): { agentId: string; sessionId: string; restSegments: string[] } | null => {
+  if (!rawPath || typeof rawPath !== 'string') {
+    return null;
+  }
+
+  const parseFromPathname = (
+    pathname: string
+  ): { agentId: string; sessionId: string; restSegments: string[] } | null => {
+    const normalized = pathname.replace(/\\/g, '/');
+    const match = normalized.match(/(?:^|\/)session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
+    if (!match) {
+      return null;
+    }
+    const [, rawAgentId, rawSessionId, rawRest] = match;
+    const restSegments = rawRest
+      .split('/')
+      .filter(segment => segment.length > 0)
+      .map(segment => decodeSegment(segment));
+    if (restSegments.length === 0) {
+      return null;
+    }
+    return {
+      agentId: decodeSegment(rawAgentId),
+      sessionId: decodeSegment(rawSessionId),
+      restSegments,
+    };
+  };
+
+  if (rawPath.startsWith('aglit-ai://') || rawPath.startsWith('aglit-ai-dev://')) {
+    const withoutScheme = rawPath.replace(/^aglit-ai(?:-dev)?:\/\//, '');
+    const uriMatch = withoutScheme.match(/^session\/agents\/([^/]+)\/sessions\/([^/]+)\/(.+)$/);
+    if (!uriMatch) {
+      return null;
+    }
+    const [, rawAgentId, rawSessionId, rawRest] = uriMatch;
+    const restSegments = rawRest
+      .split('/')
+      .filter(segment => segment.length > 0)
+      .map(segment => decodeSegment(segment));
+    if (restSegments.length === 0) {
+      return null;
+    }
+    return {
+      agentId: decodeSegment(rawAgentId),
+      sessionId: decodeSegment(rawSessionId),
+      restSegments,
+    };
+  }
+
+  const withoutFragment = rawPath.split('#', 1)[0] ?? rawPath;
+  const withoutQuery = withoutFragment.split('?', 1)[0] ?? withoutFragment;
+  const direct = parseFromPathname(withoutQuery);
+  if (direct) {
+    return direct;
+  }
+
+  try {
+    const parsed = new URL(rawPath);
+    return parseFromPathname(parsed.pathname);
+  } catch {
+    return null;
+  }
+};
+
+const sanitizeTerminalLine = (value: string): string =>
+  value
+    .replace(ANSI_ESCAPE_SEQUENCE_REGEX, '')
+    .replace(ANSI_SINGLE_CHAR_ESCAPE_REGEX, '')
+    .replace(/\r/g, '')
+    .replace(/[^\x09\x20-\x7E]/g, '');
+
+const normalizePreviewLine = (value: string): string => {
+  const sanitized = sanitizeTerminalLine(value).replace(/\s+/g, ' ').trim();
+  if (!sanitized) {
+    return '';
+  }
+  if (sanitized.length <= TERMINAL_PREVIEW_MAX_LINE_LENGTH) {
+    return sanitized;
+  }
+  return `${sanitized.slice(0, TERMINAL_PREVIEW_MAX_LINE_LENGTH - 3)}...`;
+};
+
+const normalizeNonImagePreviewLine = (value: string): string => {
+  const sanitized = sanitizeTerminalLine(value).replace(/\s+/g, ' ').trim();
+  if (!sanitized) {
+    return '';
+  }
+  if (sanitized.length <= NON_IMAGE_PREVIEW_MAX_LINE_LENGTH) {
+    return sanitized;
+  }
+  return `${sanitized.slice(0, NON_IMAGE_PREVIEW_MAX_LINE_LENGTH - 3)}...`;
+};
+
+const resolveSessionAssetPathToLocalPath = (
+  rawPath: string,
+  sessionPath: string,
+  agentId: string,
+  sessionId: string
+): string | null => {
+  if (!rawPath || typeof rawPath !== 'string') {
+    return null;
+  }
+
+  if (path.isAbsolute(rawPath) && fs.existsSync(rawPath)) {
+    return rawPath;
+  }
+
+  const parsed = parseSessionAssetPath(rawPath);
+  if (!parsed) {
+    return null;
+  }
+  if (parsed.agentId !== agentId || parsed.sessionId !== sessionId) {
+    return null;
+  }
+
+  const resolved = path.join(sessionPath, ...parsed.restSegments);
+  return fs.existsSync(resolved) ? resolved : null;
+};
+
+const resolveAnsiPathToLocalPath = (
+  rawPath: string,
+  sessionPath: string,
+  agentId: string,
+  sessionId: string
+): string | null => {
+  if (!rawPath.toLowerCase().includes('.ansi')) {
+    return null;
+  }
+
+  const resolved = resolveSessionAssetPathToLocalPath(rawPath, sessionPath, agentId, sessionId);
+  if (!resolved) {
+    return null;
+  }
+  if (!resolved.toLowerCase().endsWith('.ansi')) {
+    return null;
+  }
+  return resolved;
+};
+
+const readRecentToolUseEntries = async (sessionPath: string): Promise<string[]> => {
+  const toolUsePath = path.join(sessionPath, 'tool-use');
+  let entries: string[];
+  try {
+    entries = await fsPromises.readdir(toolUsePath);
+  } catch {
+    return [];
+  }
+
+  return entries
+    .filter(entry => entry.endsWith('.json'))
+    .sort()
+    .reverse()
+    .slice(0, TOOL_USE_PREVIEW_SCAN_LIMIT)
+    .map(entry => path.join(toolUsePath, entry));
+};
+
+const findLatestAnsiPathFromToolUse = async (
+  sessionPath: string,
+  agentId: string,
+  sessionId: string
+): Promise<string | undefined> => {
+  const toolUseFiles = await readRecentToolUseEntries(sessionPath);
+  for (const filePath of toolUseFiles) {
+    try {
+      const raw = await fsPromises.readFile(filePath, 'utf-8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const response = asRecord(parsed.response);
+      const responseMeta = asRecord(response?._meta);
+      const afterFrame = asRecord(responseMeta?.afterFrame);
+      const latestFrame = asRecord(responseMeta?.latestFrame);
+      const candidates = [
+        afterFrame?.path,
+        latestFrame?.path,
+        responseMeta?.latestFramePath,
+      ].filter(
+        (candidate): candidate is string =>
+          typeof candidate === 'string' && candidate.trim().length > 0
+      );
+      for (const candidate of candidates) {
+        const localPath = resolveAnsiPathToLocalPath(candidate, sessionPath, agentId, sessionId);
+        if (localPath) {
+          return localPath;
+        }
+      }
+    } catch {
+      // Ignore malformed tool-use records.
+    }
+  }
+
+  return undefined;
+};
+
+const findLatestAnsiPathFromTerminalAssets = async (
+  sessionPath: string
+): Promise<string | undefined> => {
+  const terminalAssetsPath = path.join(sessionPath, 'terminal-assets');
+  let entries: string[];
+  try {
+    entries = await fsPromises.readdir(terminalAssetsPath);
+  } catch {
+    return undefined;
+  }
+
+  const candidates = await Promise.all(
+    entries
+      .filter(name => name.toLowerCase().endsWith('.ansi'))
+      .map(async name => {
+        const fullPath = path.join(terminalAssetsPath, name);
+        try {
+          const stats = await fsPromises.stat(fullPath);
+          return stats.isFile() ? { fullPath, mtimeMs: stats.mtimeMs } : null;
+        } catch {
+          return null;
+        }
+      })
+  );
+
+  const sorted = candidates
+    .filter((entry): entry is { fullPath: string; mtimeMs: number } => entry !== null)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+  return sorted[0]?.fullPath;
+};
+
+const getTerminalPreviewLines = async (
+  sessionPath: string,
+  agentId: string,
+  sessionId: string
+): Promise<string[]> => {
+  const ansiPath =
+    (await findLatestAnsiPathFromToolUse(sessionPath, agentId, sessionId)) ||
+    (await findLatestAnsiPathFromTerminalAssets(sessionPath));
+
+  if (!ansiPath) {
+    return [];
+  }
+
+  try {
+    const raw = await fsPromises.readFile(ansiPath, 'utf-8');
+    const lines = raw
+      .split(/\r?\n/)
+      .map(line => normalizePreviewLine(line))
+      .filter(line => line.length > 0);
+    if (lines.length === 0) {
+      return [];
+    }
+    return lines.slice(-TERMINAL_PREVIEW_MAX_LINES);
+  } catch (error) {
+    console.warn('[PTYProofImage] Failed to read ANSI transcript for preview:', error);
+    return [];
+  }
+};
+
+const NON_IMAGE_TEXT_EXTENSIONS = new Set([
+  '.ansi',
+  '.txt',
+  '.log',
+  '.md',
+  '.json',
+  '.yaml',
+  '.yml',
+  '.csv',
+  '.tsv',
+  '.xml',
+  '.html',
+  '.js',
+  '.ts',
+  '.py',
+  '.sh',
+]);
+
+const getNonImagePreviewLines = async (localPath: string): Promise<string[]> => {
+  const ext = path.extname(localPath).toLowerCase();
+  if (!NON_IMAGE_TEXT_EXTENSIONS.has(ext)) {
+    return [];
+  }
+
+  let stats: fs.Stats;
+  try {
+    stats = await fsPromises.stat(localPath);
+  } catch {
+    return [];
+  }
+  if (!stats.isFile() || stats.size <= 0 || stats.size > NON_IMAGE_TEXT_PREVIEW_MAX_BYTES) {
+    return [];
+  }
+
+  try {
+    const raw = await fsPromises.readFile(localPath, 'utf-8');
+    const lines = raw
+      .split(/\r?\n/)
+      .map(line => normalizeNonImagePreviewLine(line))
+      .filter(line => line.length > 0);
+    if (lines.length === 0) {
+      return [];
+    }
+    return lines.slice(0, NON_IMAGE_PREVIEW_MAX_LINES);
+  } catch {
+    return [];
+  }
 };
 
 export const hasTerminalToolActivity = async (sessionPath: string): Promise<boolean> => {
@@ -78,17 +398,26 @@ const escapeHtml = (value: string): string =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-const buildPtyProofSvg = (agentId: string, sessionId: string): string => {
+const buildPtyProofSvg = (agentId: string, sessionId: string, previewLines: string[]): string => {
   const shortSession = sessionId.length > 18 ? `${sessionId.slice(0, 18)}...` : sessionId;
-  const lines = [
-    '$ p1_terminal run',
-    '> Executed command(s) in PTY session',
-    '> Captured proof fallback image',
-    `agent=${agentId}`,
-    `session=${shortSession}`,
-  ];
+  const lines =
+    previewLines.length > 0
+      ? [
+          '$ terminal transcript snapshot',
+          `agent=${agentId}`,
+          `session=${shortSession}`,
+          '',
+          ...previewLines,
+        ]
+      : [
+          '$ p1_terminal run',
+          '> Executed command(s) in PTY session',
+          '> Captured proof fallback image',
+          `agent=${agentId}`,
+          `session=${shortSession}`,
+        ];
   const text = lines.map((line, index) => {
-    const y = 52 + index * 36;
+    const y = 92 + index * 30;
     return `<text x="32" y="${y}" fill="#DDE6FF" font-size="22" font-family="Menlo, Monaco, monospace">${escapeHtml(
       line
     )}</text>`;
@@ -108,6 +437,53 @@ const buildPtyProofSvg = (agentId: string, sessionId: string): string => {
     '<circle cx="112" cy="52" r="8" fill="#06D6A0"/>',
     ...text,
     '<text x="32" y="688" fill="#8AA0D6" font-size="18" font-family="Menlo, Monaco, monospace">Synthetic PTY proof image</text>',
+    '</svg>',
+  ].join('');
+};
+
+const buildNonImageProofSvg = (
+  agentId: string,
+  sessionId: string,
+  sourceLabel: string,
+  sourceExt: string,
+  sourceSizeBytes: number,
+  previewLines: string[]
+): string => {
+  const shortSession = sessionId.length > 18 ? `${sessionId.slice(0, 18)}...` : sessionId;
+  const lines = [
+    '$ non-image proof snapshot',
+    `agent=${agentId}`,
+    `session=${shortSession}`,
+    `source=${sourceLabel}`,
+    `type=${sourceExt || 'unknown'} size=${sourceSizeBytes} bytes`,
+    '',
+    ...(previewLines.length > 0
+      ? previewLines
+      : ['(No text preview available for this file type)']),
+  ];
+
+  const text = lines.map((line, index) => {
+    const y = 92 + index * 30;
+    return `<text x="32" y="${y}" fill="#DDE6FF" font-size="22" font-family="Menlo, Monaco, monospace">${escapeHtml(
+      line
+    )}</text>`;
+  });
+
+  return [
+    '<svg width="1280" height="720" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg">',
+    '<defs>',
+    '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">',
+    '<stop offset="0%" stop-color="#0B1220"/>',
+    '<stop offset="100%" stop-color="#121B33"/>',
+    '</linearGradient>',
+    '</defs>',
+    '<rect width="1280" height="720" fill="url(#bg)"/>',
+    '<rect x="24" y="24" width="1232" height="672" rx="16" fill="#0A0F1D" stroke="#33415C"/>',
+    '<circle cx="56" cy="52" r="8" fill="#FF6B6B"/>',
+    '<circle cx="84" cy="52" r="8" fill="#FFD166"/>',
+    '<circle cx="112" cy="52" r="8" fill="#06D6A0"/>',
+    ...text,
+    '<text x="32" y="688" fill="#8AA0D6" font-size="18" font-family="Menlo, Monaco, monospace">Synthetic non-image proof image</text>',
     '</svg>',
   ].join('');
 };
@@ -140,7 +516,8 @@ export const ensureSyntheticPtyProofImage = async ({
 
   try {
     await fsPromises.mkdir(path.dirname(outputPath), { recursive: true });
-    const svg = buildPtyProofSvg(agentId, sessionId);
+    const previewLines = await getTerminalPreviewLines(sessionPath, agentId, sessionId);
+    const svg = buildPtyProofSvg(agentId, sessionId, previewLines);
     const sharp = require('sharp') as typeof import('sharp');
     const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     await fsPromises.writeFile(outputPath, png);
@@ -151,6 +528,78 @@ export const ensureSyntheticPtyProofImage = async ({
     }
   } catch (error) {
     console.warn('[PTYProofImage] Failed to create synthetic PTY proof image:', error);
+  }
+
+  return undefined;
+};
+
+export const ensureSyntheticNonImageProofImage = async ({
+  sessionPath,
+  agentId,
+  sessionId,
+  sourcePath,
+}: {
+  sessionPath: string;
+  agentId: string;
+  sessionId: string;
+  sourcePath: string;
+}): Promise<string | undefined> => {
+  const localSourcePath = resolveSessionAssetPathToLocalPath(
+    sourcePath,
+    sessionPath,
+    agentId,
+    sessionId
+  );
+  if (!localSourcePath) {
+    return undefined;
+  }
+
+  let stats: fs.Stats;
+  try {
+    stats = await fsPromises.stat(localSourcePath);
+  } catch {
+    return undefined;
+  }
+  if (!stats.isFile() || stats.size <= 0) {
+    return undefined;
+  }
+
+  const hash = crypto
+    .createHash('sha1')
+    .update(`${localSourcePath}:${stats.size}:${stats.mtimeMs}`)
+    .digest('hex')
+    .slice(0, 12);
+  const fileName = `non-image-proof-${hash}.png`;
+  const outputPath = path.join(sessionPath, 'proofs', fileName);
+
+  try {
+    const existing = await fsPromises.stat(outputPath);
+    if (existing.isFile() && existing.size > 0) {
+      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+    }
+  } catch {
+    // Not generated yet.
+  }
+
+  try {
+    await fsPromises.mkdir(path.dirname(outputPath), { recursive: true });
+    const previewLines = await getNonImagePreviewLines(localSourcePath);
+    const svg = buildNonImageProofSvg(
+      agentId,
+      sessionId,
+      path.basename(localSourcePath),
+      path.extname(localSourcePath).toLowerCase(),
+      stats.size,
+      previewLines
+    );
+    const sharp = require('sharp') as typeof import('sharp');
+    const png = await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
+    await fsPromises.writeFile(outputPath, png);
+    if (fs.existsSync(outputPath)) {
+      return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/proofs/${encodeURIComponent(fileName)}`;
+    }
+  } catch (error) {
+    console.warn('[PTYProofImage] Failed to create synthetic non-image proof image:', error);
   }
 
   return undefined;
