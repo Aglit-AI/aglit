@@ -55,6 +55,7 @@ type GeminiInvocationRuntime = {
   capacityRetryDetectedAt: number | null;
   capacityRetryLastSeenAt: number | null;
   capacityRetryCount: number;
+  verificationEnterSentAt: number | null;
 };
 
 export class GeminiAdapter implements ProviderAdapter {
@@ -135,6 +136,7 @@ export class GeminiAdapter implements ProviderAdapter {
         capacityRetryDetectedAt: null,
         capacityRetryLastSeenAt: null,
         capacityRetryCount: 0,
+        verificationEnterSentAt: null,
       };
       context.runtimeState[key] = runtime;
     }
@@ -168,6 +170,55 @@ export class GeminiAdapter implements ProviderAdapter {
       retryIndicators.some(indicator => lower.includes(indicator)) &&
       rateLimitIndicators.some(indicator => lower.includes(indicator))
     );
+  }
+
+  private isAccountVerificationPrompt(text: string | null): boolean {
+    if (!text) {
+      return false;
+    }
+    const lower = text.toLowerCase();
+    const hasFurtherAction = lower.includes('further action is required to use this service');
+    const hasVerifyOption = lower.includes('verify your account');
+    const hasChangeAuthOption = lower.includes('change authentication');
+    const hasAlertLink = lower.includes('support.google.com/accounts?p=al_alert');
+    return (
+      (hasFurtherAction && hasVerifyOption) ||
+      (hasVerifyOption && hasChangeAuthOption) ||
+      (hasFurtherAction && hasAlertLink)
+    );
+  }
+
+  private maybeAutoSelectAccountVerification(
+    context: AdapterInvocationContext,
+    runtime: GeminiInvocationRuntime,
+    source: 'stdout' | 'stderr'
+  ): void {
+    if (runtime.verificationEnterSentAt !== null) {
+      return;
+    }
+    const combined = `${runtime.stderrBuffer}\n${runtime.stdoutBuffer}`;
+    if (!this.isAccountVerificationPrompt(combined)) {
+      return;
+    }
+    if (typeof context.writeToProcess !== 'function') {
+      console.warn(
+        `[GeminiAdapter] Detected account verification prompt in ${source}, but provider stdin is not writable.`
+      );
+      return;
+    }
+
+    try {
+      context.writeToProcess('\n');
+      runtime.verificationEnterSentAt = Date.now();
+      console.log(
+        `[GeminiAdapter] Detected account verification prompt in ${source}; sent Enter to launch verification flow.`
+      );
+    } catch (error) {
+      console.warn(
+        `[GeminiAdapter] Failed to send Enter for account verification prompt (${source}):`,
+        error
+      );
+    }
   }
 
   private trackCapacityRetry(
@@ -1729,6 +1780,7 @@ export class GeminiAdapter implements ProviderAdapter {
   handleStdoutChunk(payload: StdoutChunkPayload, context: AdapterInvocationContext): void {
     const runtime = this.getRuntime(context);
     runtime.stdoutBuffer = this.appendToBuffer(runtime.stdoutBuffer, payload.raw);
+    this.maybeAutoSelectAccountVerification(context, runtime, 'stdout');
   }
 
   handleStderrChunk(payload: StderrChunkPayload, context: AdapterInvocationContext): void {
@@ -1745,6 +1797,7 @@ export class GeminiAdapter implements ProviderAdapter {
     if (this.isCapacityRetryMessage(candidateText)) {
       this.trackCapacityRetry(context, candidateText, runtime);
     }
+    this.maybeAutoSelectAccountVerification(context, runtime, 'stderr');
   }
 
   handleInvocationEvent(event: any, context: AdapterInvocationContext): StreamEventResult | null {
@@ -2157,10 +2210,25 @@ export class GeminiAdapter implements ProviderAdapter {
     return null;
   }
 
-  private truncateForDisplay(value: string, maxLength: number = 800): string {
+  private truncateForDisplay(value: string, maxLength: number = 2000): string {
     if (value.length <= maxLength) {
       return value;
     }
-    return `…${value.slice(value.length - maxLength)}`;
+
+    // Preserve both ends so leading error messages and trailing stack frames survive truncation.
+    const omitted = value.length - maxLength;
+    const marker = `\n… [truncated ${omitted} chars] …\n`;
+    const available = maxLength - marker.length;
+
+    if (available <= 80) {
+      return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
+    }
+
+    const headLength = Math.max(40, Math.floor(available * 0.65));
+    const tailLength = Math.max(20, available - headLength);
+
+    return `${value.slice(0, headLength).trimEnd()}${marker}${value
+      .slice(value.length - tailLength)
+      .trimStart()}`;
   }
 }

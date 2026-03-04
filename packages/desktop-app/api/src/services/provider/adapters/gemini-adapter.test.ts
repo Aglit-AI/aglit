@@ -139,3 +139,60 @@ describe('GeminiAdapter auth selection safeguards', () => {
     fs.rmSync(hostConfigDir, { recursive: true, force: true });
   });
 });
+
+describe('GeminiAdapter account verification recovery', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  const createInvocationContext = (writeToProcess?: jest.Mock) =>
+    ({
+      agentId: 'root-agent',
+      sessionId: 'session-verify',
+      sessionPath: '/tmp/session-verify',
+      toolUseDir: '/tmp/session-verify/tool-use',
+      conversationLogPath: '/tmp/session-verify/conversation.log',
+      safeWrite: jest.fn(),
+      logAssistantMessage: jest.fn(),
+      appendAssistantOutput: jest.fn(),
+      getAssistantOutput: () => '',
+      requestAbortDueToToolError: jest.fn(),
+      writeToProcess,
+      verboseLog: jest.fn(),
+      runtimeState: {},
+    }) as any;
+
+  it('sends Enter when Gemini outputs the account verification menu', () => {
+    const adapter = new GeminiAdapter() as any;
+    const writeToProcess = jest.fn();
+    const context = createInvocationContext(writeToProcess);
+
+    adapter.handleStdoutChunk(
+      {
+        raw: `Further action is required to use this service.\n● 1. Verify your account\n  2. Change authentication\nLearn more: https://support.google.com/accounts?p=al_alert\n`,
+        stripped:
+          'Further action is required to use this service. Verify your account Change authentication',
+      },
+      context
+    );
+
+    expect(writeToProcess).toHaveBeenCalledTimes(1);
+    expect(writeToProcess).toHaveBeenCalledWith('\n');
+  });
+
+  it('only sends Enter once per invocation even if prompt repeats', () => {
+    const adapter = new GeminiAdapter() as any;
+    const writeToProcess = jest.fn();
+    const context = createInvocationContext(writeToProcess);
+    const verificationChunk = {
+      raw: `Further action is required to use this service.\n● 1. Verify your account\n  2. Change authentication\n`,
+      stripped: 'Further action is required to use this service. Verify your account',
+    };
+
+    adapter.handleStderrChunk(verificationChunk, context);
+    adapter.handleStdoutChunk(verificationChunk, context);
+
+    expect(writeToProcess).toHaveBeenCalledTimes(1);
+    expect(writeToProcess).toHaveBeenCalledWith('\n');
+  });
+});

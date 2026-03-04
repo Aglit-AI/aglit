@@ -71,6 +71,10 @@ export interface AdapterInvocationContext {
   appendAssistantOutput: (chunk: string) => void;
   getAssistantOutput: () => string;
   requestAbortDueToToolError: (toolName?: string) => void;
+  /**
+   * Optional direct stdin write hook for interactive provider recovery flows.
+   */
+  writeToProcess?: (chunk: string) => void;
   verboseLog: (...args: Parameters<typeof console.log>) => void;
   runtimeState: Record<string, unknown>;
   /**

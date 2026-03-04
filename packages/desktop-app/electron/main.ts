@@ -417,9 +417,13 @@ const ORPHAN_PROCESS_PATTERNS = [
   'node_modules/.bin/gemini',
   '@google/gemini-cli/dist/index.js',
   'node_modules/.bin/codex',
+  '@openai/codex/bin/codex.js',
   'screen-capture-helper',
   'chrome-native-host.js',
 ];
+const ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const ORPHAN_PROCESS_LIST_COMMAND =
+  '/bin/ps -ax -o pid=,ppid=,stat=,command= | /usr/bin/cut -c 1-240';
 
 const normalizeProcessCommand = (command: string): string =>
   (command || '').toLowerCase().replace(/\\/g, '/');
@@ -519,13 +523,27 @@ const killOrphanChildProcesses = async (
   }
 
   try {
-    const { stdout } = await execAsync('/bin/ps -ax -o pid=,ppid=,stat=,command=');
+    const { stdout } = await execAsync(ORPHAN_PROCESS_LIST_COMMAND, {
+      maxBuffer: ORPHAN_PROCESS_LIST_MAX_BUFFER_BYTES,
+    });
     const lines = (stdout || '')
       .split(/\r?\n/)
       .map(line => line.trim())
       .filter(Boolean);
 
-    let killedCount = 0;
+    type PosixProcessEntry = {
+      pid: number;
+      ppid: number;
+      stat: string;
+      command: string;
+      normalizedCommand: string;
+      isPatternMatch: boolean;
+      isAglitProcess: boolean;
+      isStopped: boolean;
+      isParentOrphaned: boolean;
+    };
+    const parsedEntries: PosixProcessEntry[] = [];
+
     for (const line of lines) {
       // Parse: PID PPID STAT COMMAND
       const match = line.match(/^(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/);
@@ -536,24 +554,57 @@ const killOrphanChildProcesses = async (
       const ppid = parseInt(ppidStr, 10);
       if (!Number.isFinite(pid) || pid <= 0 || pid === process.pid) continue;
 
-      const normalizedCommand = command.toLowerCase();
-      const isStopped = stat.includes('T');
-      const isParentOrphaned = Number.isFinite(ppid) && ppid === 1;
-      const isPatternMatch = ORPHAN_PROCESS_PATTERNS.some(pattern =>
-        normalizedCommand.includes(pattern)
-      );
-      const isAglitProcess = isLikelyAglitProcessCommand(command);
+      const normalizedCommand = normalizeProcessCommand(command);
+      parsedEntries.push({
+        pid,
+        ppid,
+        stat,
+        command,
+        normalizedCommand,
+        isStopped: stat.includes('T'),
+        isParentOrphaned: Number.isFinite(ppid) && ppid === 1,
+        isPatternMatch: ORPHAN_PROCESS_PATTERNS.some(pattern =>
+          normalizedCommand.includes(pattern)
+        ),
+        isAglitProcess: isLikelyAglitProcessCommand(command),
+      });
+    }
+
+    // On startup, first identify parent/root stale candidates (usually orphaned codex/gemini).
+    // Then also terminate matched children in the same pass so stale process chains are removed
+    // without requiring another restart cycle.
+    const startupRootCandidates = new Set<number>();
+    if (phase === 'startup') {
+      for (const entry of parsedEntries) {
+        if (
+          entry.isPatternMatch &&
+          entry.isAglitProcess &&
+          (entry.isStopped || entry.isParentOrphaned)
+        ) {
+          startupRootCandidates.add(entry.pid);
+        }
+      }
+    }
+
+    let killedCount = 0;
+    for (const entry of parsedEntries) {
+      const hasStartupTargetParent = phase === 'startup' && startupRootCandidates.has(entry.ppid);
       const shouldKill =
-        isPatternMatch && isAglitProcess && (phase === 'shutdown' || isStopped || isParentOrphaned);
+        entry.isPatternMatch &&
+        entry.isAglitProcess &&
+        (phase === 'shutdown' ||
+          entry.isStopped ||
+          entry.isParentOrphaned ||
+          hasStartupTargetParent);
 
       if (shouldKill) {
         try {
-          process.kill(pid, 'SIGTERM');
+          process.kill(entry.pid, 'SIGTERM');
           killedCount++;
           // Give SIGTERM a moment, then SIGKILL
           setTimeout(() => {
             try {
-              process.kill(pid, 'SIGKILL');
+              process.kill(entry.pid, 'SIGKILL');
             } catch {
               // Process may have already exited
             }
@@ -2977,28 +3028,145 @@ const activeProviderInvocationStreams = new Map<
   }
 >();
 
-type SetupPermissionKind = 'screen-recording' | 'accessibility';
-type SetupScreenRecordingStatus = 'not-determined' | 'granted' | 'denied' | 'restricted';
-type SetupAccessibilityStatus = 'granted' | 'denied' | 'unknown';
+type SetupPermissionKind =
+  | 'screen-recording'
+  | 'accessibility'
+  | 'camera'
+  | 'microphone'
+  | 'apple-events'
+  | 'local-network'
+  | 'bluetooth'
+  | 'files-and-folders'
+  | 'network-volumes'
+  | 'removable-volumes';
+
+type SetupPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+
+const SETUP_PERMISSION_KINDS: readonly SetupPermissionKind[] = [
+  'screen-recording',
+  'accessibility',
+  'camera',
+  'microphone',
+  'apple-events',
+  'local-network',
+  'bluetooth',
+  'files-and-folders',
+  'network-volumes',
+  'removable-volumes',
+];
+
+const SETUP_PERMISSION_PRIVACY_ANCHORS: Partial<Record<SetupPermissionKind, string>> = {
+  'screen-recording': 'Privacy_ScreenCapture',
+  accessibility: 'Privacy_Accessibility',
+  camera: 'Privacy_Camera',
+  microphone: 'Privacy_Microphone',
+  'apple-events': 'Privacy_Automation',
+  'local-network': 'Privacy_LocalNetwork',
+  bluetooth: 'Privacy_Bluetooth',
+  'files-and-folders': 'Privacy_FilesAndFolders',
+  'network-volumes': 'Privacy_NetworkVolumes',
+  'removable-volumes': 'Privacy_RemovableVolumes',
+};
+
+const normalizeSetupPermissionStatus = (
+  value: unknown,
+  fallback: SetupPermissionStatus = 'unknown'
+): SetupPermissionStatus => {
+  if (
+    value === 'not-determined' ||
+    value === 'granted' ||
+    value === 'denied' ||
+    value === 'restricted' ||
+    value === 'unknown'
+  ) {
+    return value;
+  }
+  return fallback;
+};
+
+const getMediaPermissionStatus = (mediaType: 'camera' | 'microphone'): SetupPermissionStatus => {
+  try {
+    if (typeof systemPreferences?.getMediaAccessStatus !== 'function') {
+      return 'unknown';
+    }
+    return normalizeSetupPermissionStatus(systemPreferences.getMediaAccessStatus(mediaType));
+  } catch (error) {
+    console.warn(`⚠️ [Permissions] Failed to get ${mediaType} permission status:`, error);
+    return 'unknown';
+  }
+};
+
+const openSetupPermissionSettings = async (permission: SetupPermissionKind): Promise<boolean> => {
+  if (permission === 'screen-recording') {
+    const { shell } = require('electron');
+    return PermissionManager.openScreenRecordingSettings(shell);
+  }
+  if (permission === 'accessibility') {
+    const { shell } = require('electron');
+    return PermissionManager.openAccessibilitySettings(shell);
+  }
+
+  const anchor = SETUP_PERMISSION_PRIVACY_ANCHORS[permission];
+  if (!anchor) {
+    return false;
+  }
+
+  try {
+    const { shell } = require('electron');
+    await shell.openExternal(`x-apple.systempreferences:com.apple.preference.security?${anchor}`);
+    return true;
+  } catch (error) {
+    console.warn(`⚠️ [Permissions] Failed to open settings for ${permission}:`, error);
+    return false;
+  }
+};
 
 const getMacOSSetupPermissionStatus = async (): Promise<{
   supported: boolean;
-  screenRecording: SetupScreenRecordingStatus;
-  accessibility: SetupAccessibilityStatus;
+  screenRecording: SetupPermissionStatus;
+  accessibility: SetupPermissionStatus;
+  camera: SetupPermissionStatus;
+  microphone: SetupPermissionStatus;
+  appleEvents: SetupPermissionStatus;
+  localNetwork: SetupPermissionStatus;
+  bluetooth: SetupPermissionStatus;
+  filesAndFolders: SetupPermissionStatus;
+  networkVolumes: SetupPermissionStatus;
+  removableVolumes: SetupPermissionStatus;
 }> => {
   const supported = process.platform === 'darwin' && Boolean(systemPreferences);
   if (!supported) {
     return {
       supported: false,
-      screenRecording: 'not-determined',
+      screenRecording: 'unknown',
       accessibility: 'unknown',
+      camera: 'unknown',
+      microphone: 'unknown',
+      appleEvents: 'unknown',
+      localNetwork: 'unknown',
+      bluetooth: 'unknown',
+      filesAndFolders: 'unknown',
+      networkVolumes: 'unknown',
+      removableVolumes: 'unknown',
     };
   }
 
   return {
     supported: true,
-    screenRecording: PermissionManager.getScreenRecordingStatus(systemPreferences),
-    accessibility: await PermissionManager.checkAccessibilityStatus(),
+    screenRecording: normalizeSetupPermissionStatus(
+      PermissionManager.getScreenRecordingStatus(systemPreferences)
+    ),
+    accessibility: normalizeSetupPermissionStatus(
+      await PermissionManager.checkAccessibilityStatus()
+    ),
+    camera: getMediaPermissionStatus('camera'),
+    microphone: getMediaPermissionStatus('microphone'),
+    appleEvents: 'not-determined',
+    localNetwork: 'not-determined',
+    bluetooth: 'not-determined',
+    filesAndFolders: 'not-determined',
+    networkVolumes: 'not-determined',
+    removableVolumes: 'not-determined',
   };
 };
 
@@ -3009,7 +3177,7 @@ const requestMacOSSetupPermission = async (
   permission: SetupPermissionKind;
   granted: boolean;
   openedSettings: boolean;
-  status: SetupScreenRecordingStatus | SetupAccessibilityStatus;
+  status: SetupPermissionStatus;
   error?: string;
 }> => {
   const supported = process.platform === 'darwin' && Boolean(systemPreferences);
@@ -3019,7 +3187,7 @@ const requestMacOSSetupPermission = async (
       permission,
       granted: false,
       openedSettings: false,
-      status: permission === 'screen-recording' ? 'not-determined' : 'unknown',
+      status: 'unknown',
       error: 'macOS permissions are only available in the desktop app on macOS.',
     };
   }
@@ -3053,32 +3221,92 @@ const requestMacOSSetupPermission = async (
         permission,
         granted: nextStatus === 'granted',
         openedSettings,
-        status: nextStatus,
+        status: normalizeSetupPermissionStatus(nextStatus),
         ...(requestResult.error ? { error: requestResult.error } : {}),
       };
     }
 
-    const initialStatus = await PermissionManager.checkAccessibilityStatus();
-    if (initialStatus === 'granted') {
+    if (permission === 'accessibility') {
+      const initialStatus = normalizeSetupPermissionStatus(
+        await PermissionManager.checkAccessibilityStatus()
+      );
+      if (initialStatus === 'granted') {
+        return {
+          supported: true,
+          permission,
+          granted: true,
+          openedSettings: false,
+          status: initialStatus,
+        };
+      }
+
+      const openedSettings = await openSetupPermissionSettings(permission);
+      const nextStatus = normalizeSetupPermissionStatus(
+        await PermissionManager.checkAccessibilityStatus()
+      );
+
       return {
         supported: true,
         permission,
-        granted: true,
-        openedSettings: false,
-        status: initialStatus,
+        granted: nextStatus === 'granted',
+        openedSettings,
+        status: nextStatus,
       };
     }
 
-    const { shell } = require('electron');
-    const openedSettings = await PermissionManager.openAccessibilitySettings(shell);
-    const nextStatus = await PermissionManager.checkAccessibilityStatus();
+    if (permission === 'camera' || permission === 'microphone') {
+      const mediaType = permission;
+      const initialStatus = getMediaPermissionStatus(mediaType);
+      if (initialStatus === 'granted') {
+        return {
+          supported: true,
+          permission,
+          granted: true,
+          openedSettings: false,
+          status: initialStatus,
+        };
+      }
+
+      let requestError: string | undefined;
+      if (typeof systemPreferences?.askForMediaAccess === 'function') {
+        try {
+          await systemPreferences.askForMediaAccess(mediaType);
+        } catch (error) {
+          requestError = error instanceof Error ? error.message : String(error);
+        }
+      }
+
+      let nextStatus = getMediaPermissionStatus(mediaType);
+      let openedSettings = false;
+      if (nextStatus !== 'granted') {
+        openedSettings = await openSetupPermissionSettings(permission);
+        nextStatus = getMediaPermissionStatus(mediaType);
+      }
+
+      return {
+        supported: true,
+        permission,
+        granted: nextStatus === 'granted',
+        openedSettings,
+        status: nextStatus,
+        ...(requestError ? { error: requestError } : {}),
+      };
+    }
+
+    const openedSettings = await openSetupPermissionSettings(permission);
 
     return {
       supported: true,
       permission,
-      granted: nextStatus === 'granted',
+      granted: false,
       openedSettings,
-      status: nextStatus,
+      status: 'not-determined',
+      ...(!openedSettings
+        ? {
+            error:
+              'Unable to open this permission pane automatically. Open System Settings > Privacy & Security manually.',
+          }
+        : {}),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -3087,7 +3315,7 @@ const requestMacOSSetupPermission = async (
       permission,
       granted: false,
       openedSettings: false,
-      status: permission === 'screen-recording' ? 'not-determined' : 'unknown',
+      status: 'unknown',
       error: message,
     };
   }
@@ -3167,6 +3395,14 @@ const registerAppLevelIpcHandlers = () => {
         supported: false,
         screenRecording: 'not-determined' as const,
         accessibility: 'unknown' as const,
+        camera: 'unknown' as const,
+        microphone: 'unknown' as const,
+        appleEvents: 'unknown' as const,
+        localNetwork: 'unknown' as const,
+        bluetooth: 'unknown' as const,
+        filesAndFolders: 'unknown' as const,
+        networkVolumes: 'unknown' as const,
+        removableVolumes: 'unknown' as const,
       };
     }
   });
@@ -3176,7 +3412,7 @@ const registerAppLevelIpcHandlers = () => {
     'app:macos-permissions-request',
     async (_event: IpcMainInvokeEvent, args?: { permission?: SetupPermissionKind }) => {
       const permission = args?.permission;
-      if (permission !== 'screen-recording' && permission !== 'accessibility') {
+      if (!permission || !SETUP_PERMISSION_KINDS.includes(permission)) {
         return {
           supported: process.platform === 'darwin' && Boolean(systemPreferences),
           permission: permission ?? 'screen-recording',
@@ -3617,6 +3853,50 @@ function registerSessionAssetProtocol(storageManager: StorageManager): void {
   }
 }
 
+const shouldResetMacPermissionsOnDevStart = (): boolean => process.platform === 'darwin' && isDev;
+
+const resetMacPermissionsOnDevStart = async (): Promise<void> => {
+  if (!shouldResetMacPermissionsOnDevStart()) {
+    return;
+  }
+
+  const bundleIds = new Set(
+    [
+      getElectronAppId(),
+      app.getBundleID?.(),
+      'ai.aglit.desktop',
+      'ai.aglit.desktop.dev',
+      'com.github.Electron',
+    ]
+      .map(value => (typeof value === 'string' ? value.trim() : ''))
+      .filter(Boolean)
+  );
+
+  if (bundleIds.size === 0) {
+    return;
+  }
+
+  console.log(
+    `🔁 [DevPermissions] Resetting macOS TCC permissions for ${bundleIds.size} bundle id(s)...`
+  );
+
+  const tccutilBinary = fs.existsSync('/usr/bin/tccutil') ? '/usr/bin/tccutil' : 'tccutil';
+  for (const bundleId of bundleIds) {
+    const result = spawnSync(tccutilBinary, ['reset', 'All', bundleId], {
+      stdio: 'pipe',
+      encoding: 'utf8',
+    });
+    if (result.status === 0) {
+      console.log(`✅ [DevPermissions] Reset permissions for ${bundleId}`);
+      continue;
+    }
+    const errorText = result.stderr?.trim() || result.stdout?.trim();
+    console.warn(
+      `⚠️ [DevPermissions] Failed to reset permissions for ${bundleId}: ${errorText || `exit ${result.status}`}`
+    );
+  }
+};
+
 async function initializeServices() {
   // Initialize services
   const serviceTimings: Record<string, number> = {};
@@ -3775,21 +4055,7 @@ async function initializeServices() {
       const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
       container.registerInstance('HomeAssistantService', homeAssistantService);
       container.registerInstance(HomeAssistantService, homeAssistantService);
-
-      try {
-        const settings = await systemSettingsService.getSettings();
-        console.log('🔧 [HomeAssistant] Starting Home Assistant in background...');
-        void homeAssistantService
-          .ensureRunning(settings?.smartHomeSettings?.baseUrl)
-          .then(() => {
-            console.log('✅ Home Assistant service initialized');
-          })
-          .catch((error: any) => {
-            console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
-          });
-      } catch (error) {
-        console.warn('⚠️ [HomeAssistant] Failed to start Home Assistant:', error);
-      }
+      console.log('ℹ️ [HomeAssistant] Startup is lazy (will launch on first smart-home use)');
 
       // Initialize and register BrowserProvider (depends on BrowserService and BrowserProfileService)
       const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
@@ -6818,6 +7084,8 @@ if (shouldStartElectronApp) {
   app.whenReady().then(async () => {
     appendStartupProfile('electron_whenReady_enter', { isPackaged: app.isPackaged });
     try {
+      await resetMacPermissionsOnDevStart();
+
       // Configure Cloudflare Analytics header fix for Electron (must be before window loads)
       const { session } = require('electron');
       const shouldDebugAnalyticsRequests = process.env.AGLIT_ANALYTICS_DEBUG === '1';

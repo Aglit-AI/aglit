@@ -266,6 +266,23 @@ export class ProviderProcessManagerService {
     }
 
     let pendingTerminationTimeout: NodeJS.Timeout | null = null;
+    let groupTerminationAttempted = false;
+    const tryKillProcessGroup = (signal: NodeJS.Signals, reason: string): void => {
+      if (!child.pid || process.platform === 'win32') {
+        return;
+      }
+      groupTerminationAttempted = true;
+      try {
+        process.kill(-child.pid, signal);
+      } catch (error: any) {
+        if (error?.code !== 'ESRCH') {
+          console.warn(
+            `⚠️ [ProviderProcessManagerService] Failed to ${reason} for process group ${child.pid}:`,
+            error
+          );
+        }
+      }
+    };
 
     if (child.stderr) {
       child.stderr.setEncoding('utf8');
@@ -275,11 +292,11 @@ export class ProviderProcessManagerService {
 
       child.stderr.on('data', (chunk: string | Buffer) => {
         const payload = chunk.toString();
-        const preview = payload.length > 200 ? `${payload.slice(0, 200)}…` : payload;
-        console.error(`[ProviderProcessManagerService][child.stderr:${provider}] ${preview}`);
+        // Log full stderr payload so stack traces are preserved in dev/prod logs.
+        console.error(`[ProviderProcessManagerService][child.stderr:${provider}] ${payload}`);
         verboseLog(
           `[ProviderProcessManagerService][child.stderr:${provider}] Received ${payload.length} bytes:`,
-          preview.replace(/\n/g, '\\n')
+          payload.replace(/\n/g, '\\n')
         );
         stderrEmitter.emit('data', payload);
 
@@ -341,6 +358,10 @@ export class ProviderProcessManagerService {
         clearTimeout(pendingTerminationTimeout);
         pendingTerminationTimeout = null;
       }
+      if (!groupTerminationAttempted) {
+        // Best-effort cleanup for detached descendants (codex vendor/MCP subprocesses).
+        tryKillProcessGroup('SIGKILL', 'cleanup detached descendants');
+      }
       console.log(
         `🛑 [ProviderProcessManagerService] Child process closed for provider=${provider}, pid=${pid}, code=${code}, signal=${signal}`
       );
@@ -357,14 +378,9 @@ export class ProviderProcessManagerService {
     const kill = async (signal?: NodeJS.Signals) => {
       try {
         if (child.pid && process.platform !== 'win32') {
-          try {
-            process.kill(-child.pid, signal);
-          } catch (groupError) {
-            console.warn(
-              `⚠️ [ProviderProcessManagerService] Failed to kill process group ${child.pid}:`,
-              groupError
-            );
-            child.kill(signal);
+          tryKillProcessGroup(signal ?? 'SIGTERM', 'kill process group');
+          if ((signal ?? 'SIGTERM') !== 'SIGKILL') {
+            setTimeout(() => tryKillProcessGroup('SIGKILL', 'force kill process group'), 400);
           }
         } else {
           child.kill(signal);

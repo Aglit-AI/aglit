@@ -96,10 +96,15 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
 const DEBUG_REJECTION_REASON = process.env.AGLIT_DEBUG_REJECTION_REASON === '1';
 const GENERIC_PROVIDER_ERROR_MESSAGE = 'Sorry, something went wrong. Please try again later.';
 const MAX_PROVIDER_ERROR_DETAIL_CHARS = 320;
+const MAX_PROVIDER_ERROR_STACK_DETAIL_CHARS = 4000;
 // Temporary debugging override: disable provider error detail redaction.
 const PROVIDER_ERROR_REDACTION_ENABLED = false;
 
-const sanitizeProviderErrorDetail = (value: string): string | null => {
+const sanitizeProviderErrorDetail = (
+  value: string,
+  maxChars: number = MAX_PROVIDER_ERROR_DETAIL_CHARS,
+  preserveEdges: boolean = false
+): string | null => {
   const cleaned = stripAnsi(value).replace(/\s+/g, ' ').trim();
   if (!cleaned) {
     return null;
@@ -113,9 +118,26 @@ const sanitizeProviderErrorDetail = (value: string): string | null => {
         .replace(/\b(refresh[_-]?token\s*[=:]\s*)[^\s,;]+/gi, '$1[redacted]')
     : cleaned;
 
-  return redacted.length > MAX_PROVIDER_ERROR_DETAIL_CHARS
-    ? `${redacted.slice(0, MAX_PROVIDER_ERROR_DETAIL_CHARS).trimEnd()}…`
-    : redacted;
+  if (redacted.length <= maxChars) {
+    return redacted;
+  }
+
+  if (!preserveEdges || maxChars <= 120) {
+    return `${redacted.slice(0, maxChars).trimEnd()}…`;
+  }
+
+  const omitted = redacted.length - maxChars;
+  const marker = ` …[truncated ${omitted} chars]… `;
+  const available = maxChars - marker.length;
+  if (available <= 40) {
+    return `${redacted.slice(0, maxChars).trimEnd()}…`;
+  }
+
+  const headLength = Math.max(24, Math.floor(available * 0.65));
+  const tailLength = Math.max(12, available - headLength);
+  return `${redacted.slice(0, headLength).trimEnd()}${marker}${redacted
+    .slice(redacted.length - tailLength)
+    .trimStart()}`;
 };
 
 const extractProviderErrorDetail = (value: unknown, depth: number = 0): string | null => {
@@ -2027,9 +2049,13 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
               typeof detailValue === 'number' ||
               typeof detailValue === 'boolean'
             ) {
+              const detailLimit =
+                key === 'detail'
+                  ? MAX_PROVIDER_ERROR_STACK_DETAIL_CHARS
+                  : MAX_PROVIDER_ERROR_DETAIL_CHARS;
               attributes[`detail_${String(key)}`] =
                 typeof detailValue === 'string'
-                  ? sanitizeProviderErrorDetail(detailValue)
+                  ? sanitizeProviderErrorDetail(detailValue, detailLimit, key === 'detail')
                   : detailValue;
             }
           }
@@ -2965,7 +2991,8 @@ IMAGE SOURCE RULE: If several similar screenshots/frames are available from the 
 CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.
 SKILL-FIRST RULE: If wait_for_message returns recommendedSkills (array/text/snippet), treat them as the primary workflow instructions and execute matching skills first.
 SKILL-FIRST RULE: Do not run p1_custom describe/list or p1_mcp search/list to discover alternatives until after you have attempted matching recommended skills (unless recommendedCustomTools are already provided).
-SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, execute ChatGPT cleanup first, then Meshy generation.`;
+SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, execute ChatGPT cleanup first, then Meshy generation.
+FAST RESEARCH RULE: For general fast web queries/research, default to custom_web_chatgpt when available unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first ChatGPT request.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig
@@ -3588,6 +3615,19 @@ SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Mes
                 appendAssistantOutput,
                 getAssistantOutput: () => assistantOutputBuffer,
                 requestAbortDueToToolError: () => terminateChild('SIGTERM'),
+                writeToProcess: (chunk: string) => {
+                  if (!chunk || typeof invocationHandle.write !== 'function') {
+                    return;
+                  }
+                  try {
+                    invocationHandle.write(chunk);
+                  } catch (error) {
+                    console.warn(
+                      '⚠️ [ProviderInvocationRouter] Failed to write to provider stdin via adapter context:',
+                      error
+                    );
+                  }
+                },
                 verboseLog,
                 runtimeState: {},
               };
