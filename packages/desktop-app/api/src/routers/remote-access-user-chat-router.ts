@@ -1432,12 +1432,19 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
   const broadcastActiveSessions = (reason: ActiveSessionsChangeReason = 'session-refresh') => {
     const sessions = getActiveProviderInvocations();
+    const staleSubscribers: Array<
+      (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => void
+    > = [];
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
         subscriber(sessions, reason);
       } catch (error) {
         console.warn('⚠️ [UserChat] Failed to deliver active sessions update:', error);
+        staleSubscribers.push(subscriber);
       }
+    }
+    for (const staleSubscriber of staleSubscribers) {
+      activeSessionsStreamSubscribers.delete(staleSubscriber);
     }
   };
 
@@ -2518,12 +2525,31 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
       });
     }
 
-    const subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
+    let cleanedUp = false;
+    let subscriber:
+      | ((sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => void)
+      | null = null;
+    let globalEventSubscriber: GlobalSessionEventSubscriber | null = null;
+    const cleanup = () => {
+      if (cleanedUp) {
+        return;
+      }
+      cleanedUp = true;
+      if (subscriber) {
+        activeSessionsStreamSubscribers.delete(subscriber);
+      }
+      if (globalEventSubscriber) {
+        unsubscribeFromGlobalSessionEvents(globalEventSubscriber);
+      }
+    };
+
+    subscriber = (sessions: ActiveSessionSnapshot[], reason: ActiveSessionsChangeReason) => {
       const sessionsPayload = serializeEvent({
         type: 'sessions',
         sessions: formatSessions(sessions),
       });
       if (!safeWrite(`data: ${JSON.stringify(sessionsPayload)}\n\n`)) {
+        cleanup();
         return;
       }
 
@@ -2532,7 +2558,9 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
           type: 'history_refresh',
           reason,
         });
-        safeWrite(`data: ${JSON.stringify(refreshPayload)}\n\n`);
+        if (!safeWrite(`data: ${JSON.stringify(refreshPayload)}\n\n`)) {
+          cleanup();
+        }
       }
     };
 
@@ -2540,7 +2568,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
 
     // Subscribe to global session events (tool approvals, session stops, etc.)
     // This makes the active sessions stream the SSOT for all session events
-    const globalEventSubscriber: GlobalSessionEventSubscriber = (
+    globalEventSubscriber = (
       sessionId: string,
       agentId: string | undefined,
       event: Record<string, unknown>
@@ -2555,22 +2583,22 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         agentId,
         event,
       });
-      safeWrite(`data: ${JSON.stringify(eventPayload)}\n\n`);
+      if (!safeWrite(`data: ${JSON.stringify(eventPayload)}\n\n`)) {
+        cleanup();
+      }
     };
     subscribeToGlobalSessionEvents(globalEventSubscriber);
 
     const keepAlive = setInterval(() => {
       if (!safeWrite(': keep-alive\n\n')) {
         clearInterval(keepAlive);
-        activeSessionsStreamSubscribers.delete(subscriber);
-        unsubscribeFromGlobalSessionEvents(globalEventSubscriber);
+        cleanup();
       }
     }, 30000);
 
     req.on('close', () => {
       clearInterval(keepAlive);
-      activeSessionsStreamSubscribers.delete(subscriber);
-      unsubscribeFromGlobalSessionEvents(globalEventSubscriber);
+      cleanup();
       console.log('🔌 [UserChat] Active sessions stream disconnected');
     });
   };

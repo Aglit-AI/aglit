@@ -34,6 +34,7 @@ import {
   redactDatadogTag,
   redactDatadogText,
 } from '../core/datadog-redaction';
+import { infoLog, initializeInfoLogging } from '../core/info-logging';
 
 // Import Cloudflare Workers types
 import type { KVNamespace } from '@cloudflare/workers-types';
@@ -110,12 +111,17 @@ interface Env extends DatadogMetricsEnv, DatadogLogsEnv {
   FCM_PRIVATE_KEY?: string;
   FCM_TOKEN_URI?: string;
   ALLOWED_TUNNEL_HOST_SUFFIXES?: string;
+  DEBUG?: string;
 }
 
 // Create Hono app with type safety
 type WorkerContext = Context<{ Bindings: Env; Variables: Variables }>;
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
+app.use('*', async (c, next) => {
+  initializeInfoLogging(c.env as Env);
+  await next();
+});
 
 const SAFE_HTTP_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const SECURITY_HEADERS: Record<string, string> = {
@@ -971,7 +977,7 @@ const forwardRemoteSessionHeaders = async (
           replacementToken
         );
         if (replacementMappedDeviceId === requestedDeviceId) {
-          console.log('[UserManagement] Reusing cached session token for explicit device request', {
+          infoLog('[UserManagement] Reusing cached session token for explicit device request', {
             endpoint: options.endpoint,
             requestedDeviceId,
             mappedDeviceId,
@@ -980,7 +986,7 @@ const forwardRemoteSessionHeaders = async (
           remoteSession = replacementToken;
           source = 'device-cache';
         } else {
-          console.log('[UserManagement] Dropping cross-device remote session token', {
+          infoLog('[UserManagement] Dropping cross-device remote session token', {
             endpoint: options.endpoint,
             requestedDeviceId,
             mappedDeviceId,
@@ -993,7 +999,7 @@ const forwardRemoteSessionHeaders = async (
       } else {
         // Never remap an explicit device request to another device via stale session cookie.
         // A mismatched session token must be ignored so the target device handles auth/2FA directly.
-        console.log('[UserManagement] Dropping cross-device remote session token', {
+        infoLog('[UserManagement] Dropping cross-device remote session token', {
           endpoint: options.endpoint,
           requestedDeviceId,
           mappedDeviceId,
@@ -1561,7 +1567,7 @@ const proxyDesktopWithRetries = async (
     }
 
     const { url, init } = requestFactory(normalizedTunnel.origin);
-    console.log(
+    infoLog(
       `🔁 [Proxy] Attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
     );
 
@@ -1665,7 +1671,7 @@ const proxyDesktopWithRetries = async (
       }
       const latestUrl = pinnedDevice.tunnelUrl;
       if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
       }
       tunnelData = {
         userId: latestTunnelData.userId,
@@ -1682,7 +1688,7 @@ const proxyDesktopWithRetries = async (
       }
       const latestUrl = enabledDevices[0]?.tunnelUrl;
       if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
       }
       tunnelData = latestTunnelData;
     }
@@ -1735,7 +1741,7 @@ const proxyDesktopWithRetriesRaw = async (
     }
 
     const { url, init } = requestFactory(normalizedTunnel.origin);
-    console.log(
+    infoLog(
       `🔁 [Proxy] Raw attempt ${attempt}/${MAX_TUNNEL_PROXY_ATTEMPTS} for user ${userId} to ${url}`
     );
 
@@ -1788,7 +1794,7 @@ const proxyDesktopWithRetriesRaw = async (
       }
       const latestUrl = pinnedDevice.tunnelUrl;
       if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
       }
       tunnelData = {
         userId: latestTunnelData.userId,
@@ -1805,7 +1811,7 @@ const proxyDesktopWithRetriesRaw = async (
       }
       const latestUrl = enabledDevices[0]?.tunnelUrl;
       if (latestUrl && latestUrl !== effectiveTunnelUrl) {
-        console.log(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
+        infoLog(`🔄 [Proxy] Detected updated tunnel mapping for user ${userId}: ${latestUrl}`);
       }
       tunnelData = latestTunnelData;
     }
@@ -1878,13 +1884,13 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
       .filter(Boolean)
       .map(part => part.split('=')[0]?.trim())
       .filter(Boolean) ?? [];
-  console.log('🍪 [Auth] Cookie header received:', {
+  infoLog('🍪 [Auth] Cookie header received:', {
     hasCookieHeader: Boolean(cookieHeader),
     cookieNames: cookieNames.slice(0, 20),
   });
-  console.log('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
+  infoLog('🍪 [Auth] Looking for cookie name:', authService.getSessionCookieName());
   const sessionId = authService.extractSessionFromCookie(cookieHeader);
-  console.log(
+  infoLog(
     '🍪 [Auth] Extracted session ID:',
     sessionId ? `${sessionId.substring(0, 8)}...` : 'none'
   );
@@ -1960,7 +1966,7 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
   let resolvedUserId = `google_${googleUserInfo.id}`;
   let resolvedPublicUserId = resolvedUserId; // Fallback to internal ID if user not found
 
-  console.log('🔍 [BearerAuth] Google token validated:', {
+  infoLog('🔍 [BearerAuth] Google token validated:', {
     googleUserId: googleUserInfo.id,
     fallbackId: resolvedUserId,
     email: googleUserInfo.email,
@@ -1971,13 +1977,13 @@ const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
     if (existing) {
       resolvedUserId = existing.id;
       resolvedPublicUserId = existing.userId || existing.id; // Use public UUID if available
-      console.log('✅ [BearerAuth] Found existing user:', {
+      infoLog('✅ [BearerAuth] Found existing user:', {
         email: googleUserInfo.email,
         storedId: existing.id,
         storedPublicId: existing.userId,
       });
     } else {
-      console.log('ℹ️ [BearerAuth] No existing user found, using fallback ID');
+      infoLog('ℹ️ [BearerAuth] No existing user found, using fallback ID');
     }
   } catch (error) {
     console.warn('⚠️ [BearerAuth] User lookup failed, using fallback ID:', {
@@ -2055,7 +2061,7 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
           if (existing) {
             resolvedUserId = existing.id;
             resolvedPublicUserId = existing.userId || existing.id;
-            console.log('✅ [Auth] Found existing user by email:', {
+            infoLog('✅ [Auth] Found existing user by email:', {
               email: googleUserInfo.email,
               internalId: resolvedUserId,
               publicUserId: resolvedPublicUserId,
@@ -2410,7 +2416,7 @@ app.post('/create-with-oauth', async c => {
     if (requestBody.provider === 'apple') {
       // ==================== Apple Sign In Flow ====================
       provider = 'apple';
-      console.log('🍎 [Hono] Processing Apple Sign In request');
+      infoLog('🍎 [Hono] Processing Apple Sign In request');
 
       const {
         identityToken,
@@ -2465,7 +2471,7 @@ app.post('/create-with-oauth', async c => {
           // iOS native auth uses Bundle ID, web auth uses Services ID
           const tokenExchangeClientId = appleUserInfo.matchedClientId || c.env.APPLE_CLIENT_ID;
           appleSignInClientId = tokenExchangeClientId;
-          console.log('🍎 [Hono] Using client ID for token exchange:', tokenExchangeClientId);
+          infoLog('🍎 [Hono] Using client ID for token exchange:', tokenExchangeClientId);
 
           // Generate client secret (Apple requires JWT as client_secret)
           const clientSecret = await authService.generateAppleClientSecret(
@@ -2490,7 +2496,7 @@ app.post('/create-with-oauth', async c => {
             accessToken = tokenResult.accessToken;
             refreshToken = tokenResult.refreshToken;
             expiresIn = tokenResult.expiresIn;
-            console.log('✅ [Hono] Apple authorization code exchanged for tokens');
+            infoLog('✅ [Hono] Apple authorization code exchanged for tokens');
           }
         } catch (appleTokenError) {
           console.warn('⚠️ [Hono] Failed to exchange Apple authorization code:', appleTokenError);
@@ -2498,7 +2504,7 @@ app.post('/create-with-oauth', async c => {
         }
       }
 
-      console.log('✅ [Hono] Apple Sign In verified', {
+      infoLog('✅ [Hono] Apple Sign In verified', {
         email: userEmail,
         hasRefreshToken: !!refreshToken,
       });
@@ -2552,7 +2558,7 @@ app.post('/create-with-oauth', async c => {
       }
 
       // Debug: Check environment variables
-      console.log('🔍 [Debug] Environment check:', {
+      infoLog('🔍 [Debug] Environment check:', {
         hasClientId: !!c.env.GOOGLE_CLIENT_ID,
         hasClientSecret: !!c.env.GOOGLE_CLIENT_SECRET,
         clientIdLength: c.env.GOOGLE_CLIENT_ID?.length,
@@ -2586,7 +2592,7 @@ app.post('/create-with-oauth', async c => {
       refreshToken = tokenResult.refreshToken;
       expiresIn = tokenResult.expiresIn;
 
-      console.log('✅ [Hono] Using secure OAuth flow with authorization code', {
+      infoLog('✅ [Hono] Using secure OAuth flow with authorization code', {
         hasAccessToken: !!tokenResult.accessToken,
         hasRefreshToken: !!tokenResult.refreshToken,
         expiresIn: expiresIn,
@@ -2610,7 +2616,7 @@ app.post('/create-with-oauth', async c => {
 
     if (!user) {
       // Create new user
-      console.log(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
+      infoLog(`🔍 [Hono] Creating new user with externalId=${userId}, provider=${provider}`);
       const createResult = await userService.createUser(
         {
           email: userEmail,
@@ -2622,13 +2628,13 @@ app.post('/create-with-oauth', async c => {
         userId
       );
       user = createResult.user;
-      console.log(`✅ [Hono] Created new user via ${provider} OAuth:`, {
+      infoLog(`✅ [Hono] Created new user via ${provider} OAuth:`, {
         email: user.email,
         id: user.id,
         userId: user.userId,
       });
     } else {
-      console.log(`✅ [Hono] Authenticating existing user via ${provider} OAuth:`, {
+      infoLog(`✅ [Hono] Authenticating existing user via ${provider} OAuth:`, {
         email: user.email,
         id: user.id,
         userId: user.userId,
@@ -2858,10 +2864,7 @@ app.post('/create-with-oauth', async c => {
         .updateUser(user.id, userUpdatePayload)
         .then(() => {
           if (userAlreadyExists) {
-            console.log(
-              `✅ [Hono] Updated existing user profile from ${provider} OAuth:`,
-              user.email
-            );
+            infoLog(`✅ [Hono] Updated existing user profile from ${provider} OAuth:`, user.email);
           }
         })
         .catch(error => {
@@ -2908,8 +2911,8 @@ app.post('/create-with-oauth', async c => {
     const sessionCookie = `${authService.getSessionCookieName()}=${session.sessionId}; ${hostSessionOptions}`;
     const csrfCookie = `${authService.getCsrfCookieName()}=${encodeURIComponent(session.csrfToken)}; ${hostCsrfOptions}`;
 
-    console.log('🍪 [OAuth] Setting session cookie:', sessionCookie);
-    console.log('🍪 [OAuth] Setting CSRF cookie:', csrfCookie);
+    infoLog('🍪 [OAuth] Setting session cookie:', sessionCookie);
+    infoLog('🍪 [OAuth] Setting CSRF cookie:', csrfCookie);
 
     c.header('Set-Cookie', sessionCookie);
     c.header('Set-Cookie', csrfCookie, { append: true });
@@ -3003,7 +3006,7 @@ app.post('/refresh-token', async c => {
 
     // Default to google for backwards compatibility
     const authProvider = provider || 'google';
-    console.log('🔄 [Hono] Token refresh request received', { provider: authProvider });
+    infoLog('🔄 [Hono] Token refresh request received', { provider: authProvider });
 
     const authService = c.get('authService');
     const userService = c.get('userService');
@@ -3063,7 +3066,7 @@ app.post('/refresh-token', async c => {
       }
 
       if (resolvedAppleClientId) {
-        console.log('🍎 [Hono] Using stored Apple client ID for refresh', {
+        infoLog('🍎 [Hono] Using stored Apple client ID for refresh', {
           userEmail,
           appleClientIdForRefresh: resolvedAppleClientId,
         });
@@ -3122,7 +3125,7 @@ app.post('/refresh-token', async c => {
           await userService.updateUser(appleUser.id, {
             appleSignInClientId: successfulAppleClientId,
           });
-          console.log('✅ [Hono] Updated stored Apple client ID after successful refresh', {
+          infoLog('✅ [Hono] Updated stored Apple client ID after successful refresh', {
             userEmail: appleUser.email,
             appleSignInClientId: successfulAppleClientId,
           });
@@ -3162,7 +3165,7 @@ app.post('/refresh-token', async c => {
       );
     }
 
-    console.log('✅ [Hono] Token refresh successful', { provider: authProvider });
+    infoLog('✅ [Hono] Token refresh successful', { provider: authProvider });
 
     // Also return user info (with userId) if we can look it up
     // This helps migrate existing sessions to have the public userId
@@ -3314,7 +3317,7 @@ app.post('/telemetry', async c => {
         kind,
         tags: log.tags ?? [],
       };
-      console.log(`[Telemetry][${kind}] ${log.message}`, summary);
+      infoLog(`[Telemetry][${kind}] ${log.message}`, summary);
     }
 
     return c.json({
@@ -3506,7 +3509,7 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
 
     // Debug logging for authorization
-    console.log('📤 [AgentArchive PUT] Authorization check', {
+    infoLog('📤 [AgentArchive PUT] Authorization check', {
       routeUserId,
       routeAgentId,
       authenticatedUser: authenticatedUser
@@ -3583,7 +3586,7 @@ app.put('/:userId/agents/:agentId', requireAuth, async c => {
     // Validate custom tools in the archive (tool IDs and names must follow Go-like naming rules)
     const toolValidationErrors = validateArchiveCustomTools(archiveBuffer);
     if (toolValidationErrors) {
-      console.log('❌ [AgentArchive] Custom tool validation failed:', {
+      infoLog('❌ [AgentArchive] Custom tool validation failed:', {
         agentId,
         errors: toolValidationErrors,
       });
@@ -3921,7 +3924,7 @@ app.put('/:userId/agents/:agentId/info', requireAuth, async c => {
       }
     );
 
-    console.log(
+    infoLog(
       `✅ [AgentInfo] Stored agent info for ${resolvedUser.publicUserId}/${publicAgentId}: ${sanitizedInfo.name}`
     );
 
@@ -4203,7 +4206,7 @@ app.delete('/:userId/agents/:agentId/info', requireAuth, async c => {
 const registerRemoteAccess = async (c: any) => {
   const authenticatedUser = c.get('authenticatedUser');
 
-  console.log('🔑 [RemoteAccess] registerRemoteAccess called:', {
+  infoLog('🔑 [RemoteAccess] registerRemoteAccess called:', {
     hasAuthUser: !!authenticatedUser,
     authUserId: authenticatedUser?.id,
     authUserEmail: authenticatedUser?.email,
@@ -4279,12 +4282,12 @@ const registerRemoteAccess = async (c: any) => {
 
   if (existingIndex >= 0) {
     record.devices[existingIndex] = newDevice;
-    console.log(
+    infoLog(
       `📱 [UserManagement] Updated legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
     );
   } else {
     record.devices.push(newDevice);
-    console.log(
+    infoLog(
       `📱 [UserManagement] Registered legacy device ${legacyDeviceId} for user ${authenticatedUser.id}`
     );
   }
@@ -4336,7 +4339,7 @@ const deregisterRemoteAccess = async (c: any) => {
 
   await c.env.USER_TUNNELS.delete(authenticatedUser.id);
 
-  console.log(`✅ [UserManagement] Deregistered tunnel for user ${authenticatedUser.id}`);
+  infoLog(`✅ [UserManagement] Deregistered tunnel for user ${authenticatedUser.id}`);
 
   return c.json({
     success: true,
@@ -4382,7 +4385,7 @@ app.get('/me/remote-access', requireAuth, async c => {
     cacheTtlBypass: true,
   } as any);
 
-  console.log('[RemoteAccess] GET /me/remote-access:', {
+  infoLog('[RemoteAccess] GET /me/remote-access:', {
     userId: authenticatedUser.id,
     email: authenticatedUser.email,
     hasTunnelData: !!tunnelDataStr,
@@ -4536,12 +4539,12 @@ app.post('/me/devices', requireAuth, async c => {
 
     if (existingIndex >= 0) {
       record.devices[existingIndex] = newDevice;
-      console.log(
+      infoLog(
         `📱 [UserManagement] Updated device ${deviceId} for user ${authenticatedUser.id}: ${deviceName}`
       );
     } else {
       record.devices.push(newDevice);
-      console.log(
+      infoLog(
         `📱 [UserManagement] Registered new device ${deviceId} for user ${authenticatedUser.id}: ${deviceName}`
       );
     }
@@ -4641,7 +4644,7 @@ app.delete('/me/devices/:deviceId', requireAuth, async c => {
 
     await c.env.USER_TUNNELS.put(authenticatedUser.id, JSON.stringify(record));
 
-    console.log(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
+    infoLog(`📱 [UserManagement] Removed device ${deviceId} for user ${authenticatedUser.id}`);
 
     return c.json({
       success: true,
@@ -4809,7 +4812,7 @@ app.get('/me/agents', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -4823,7 +4826,7 @@ app.get('/me/agents', requireAuth, async c => {
     }
 
     // OAuth token already validated by requireAuth middleware
-    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel record
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
@@ -5000,7 +5003,7 @@ app.get('/me/chats', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -5015,7 +5018,7 @@ app.get('/me/chats', requireAuth, async c => {
 
     // OAuth token already validated by requireAuth middleware
     // Email from Google is trusted - no need to look up user in KV
-    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel URL
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
@@ -5188,7 +5191,7 @@ app.get('/me/chats/search', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Chat search: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Chat search: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data`);
@@ -5367,7 +5370,7 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
     const oauthEmail = authenticatedUser?.email;
     const sessionId = c.req.param('sessionId');
 
-    console.log(
+    infoLog(
       `🔍 [Proxy] Authenticated user: userId=${userId}, email=${oauthEmail}, sessionId=${sessionId}`
     );
 
@@ -5378,7 +5381,7 @@ app.get('/me/chats/:sessionId', requireAuth, async c => {
 
     // OAuth token already validated by requireAuth middleware
     // Email from Google is trusted - no need to look up user in KV
-    console.log(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
+    infoLog(`✅ [Security] Using OAuth-validated email: ${oauthEmail}`);
 
     // Look up user's tunnel URL
     const tunnelRecord = await loadUserTunnelRecord(c, userId);
@@ -5555,7 +5558,7 @@ app.get('/me/provider-settings', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Provider settings GET: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Provider settings GET: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -5662,7 +5665,7 @@ app.put('/me/provider-settings', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Provider settings PUT: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Provider settings PUT: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -5772,7 +5775,7 @@ app.get('/me/provider-models', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Provider models GET: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Provider models GET: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -5879,7 +5882,7 @@ app.get('/me/computer-metrics', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const oauthEmail = authenticatedUser?.email;
 
-    console.log(`🔍 [Proxy] Computer metrics GET: userId=${userId}, email=${oauthEmail}`);
+    infoLog(`🔍 [Proxy] Computer metrics GET: userId=${userId}, email=${oauthEmail}`);
 
     if (!userId || !oauthEmail) {
       console.error(`❌ [Security] Missing auth data: userId=${userId}, oauthEmail=${oauthEmail}`);
@@ -5987,7 +5990,7 @@ app.get('/me/computer-metrics', requireAuth, async c => {
 app.post('/me/push/diagnostic', async c => {
   try {
     const diagnostic = await c.req.json();
-    console.log(`🔔 [Push Diagnostic]`, JSON.stringify(diagnostic));
+    infoLog(`🔔 [Push Diagnostic]`, JSON.stringify(diagnostic));
     return c.json({ success: true, received: true });
   } catch (error) {
     console.error('❌ [Push Diagnostic] Error:', error);
@@ -6006,7 +6009,7 @@ app.post('/me/push/devices', requireAuth, async c => {
     const userId = authenticatedUser?.id;
     const userEmail = authenticatedUser?.email;
 
-    console.log(`🔔 [Push] Device registration for user: userId=${userId}, email=${userEmail}`);
+    infoLog(`🔔 [Push] Device registration for user: userId=${userId}, email=${userEmail}`);
 
     if (!userId || !userEmail) {
       console.error(`❌ [Push] Missing auth data: userId=${userId}, email=${userEmail}`);
@@ -6109,7 +6112,7 @@ app.post('/me/push/devices', requireAuth, async c => {
       await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(deviceIds));
     }
 
-    console.log(
+    infoLog(
       `✅ [Push] Device ${isUpdate ? 'updated' : 'registered'}: ${deviceId} for user ${userId}`
     );
     return c.json({ success: true, deviceId });
@@ -6185,7 +6188,7 @@ app.delete('/me/push/devices/:deviceId', requireAuth, async c => {
       await c.env.PUSH_DEVICES.put(userDevicesKey, JSON.stringify(updatedIds));
     }
 
-    console.log(`✅ [Push] Device unregistered: ${deviceId} for user ${userId}`);
+    infoLog(`✅ [Push] Device unregistered: ${deviceId} for user ${userId}`);
     return c.json({ success: true });
   } catch (error) {
     console.error('❌ [Push] Device unregistration error:', error);
@@ -6281,7 +6284,7 @@ app.post('/me/push/send', requireAuth, async c => {
     const existingDevices = await c.env.PUSH_DEVICES.get(userDevicesKey);
 
     if (!existingDevices) {
-      console.log(`🔔 [Push] No devices registered for user ${userId}`);
+      infoLog(`🔔 [Push] No devices registered for user ${userId}`);
       return c.json({ success: true, sent: 0, results: [] });
     }
 
@@ -6329,7 +6332,7 @@ app.post('/me/push/send', requireAuth, async c => {
         // Build APNs payload using strongly-typed helper
         const apnsPayload = buildAPNsPayload(payloadForDevice);
 
-        console.log(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
+        infoLog(`🔔 [Push] Sending to device ${deviceId.substring(0, 20)}...`);
         const result = await sendAPNsNotification(c.env, cleanToken, apnsPayload);
 
         if (result.success) {
@@ -6344,7 +6347,7 @@ app.post('/me/push/send', requireAuth, async c => {
 
           // If token is no longer valid (410 Gone), mark device as expired
           if (result.statusCode === 410) {
-            console.log(`🔔 [Push] Device token expired, marking as expired: ${deviceId}`);
+            infoLog(`🔔 [Push] Device token expired, marking as expired: ${deviceId}`);
             device.status = 'expired';
             await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           }
@@ -6358,7 +6361,7 @@ app.post('/me/push/send', requireAuth, async c => {
           continue;
         }
 
-        console.log(`🔔 [Push] Sending FCM to device ${deviceId.substring(0, 20)}...`);
+        infoLog(`🔔 [Push] Sending FCM to device ${deviceId.substring(0, 20)}...`);
         const result = await sendFcmNotification(c.env, device.pushToken, payloadForDevice);
 
         if (result.success) {
@@ -6371,7 +6374,7 @@ app.post('/me/push/send', requireAuth, async c => {
           results.push({ deviceId, success: false, error: result.error });
 
           if (result.statusCode === 404) {
-            console.log(`🔔 [Push] FCM token expired, marking as expired: ${deviceId}`);
+            infoLog(`🔔 [Push] FCM token expired, marking as expired: ${deviceId}`);
             device.status = 'expired';
             await c.env.PUSH_DEVICES.put(deviceKey, JSON.stringify(device));
           }
@@ -6379,9 +6382,7 @@ app.post('/me/push/send', requireAuth, async c => {
       }
     }
 
-    console.log(
-      `✅ [Push] Sent ${successCount}/${deviceIds.length} notifications for user ${userId}`
-    );
+    infoLog(`✅ [Push] Sent ${successCount}/${deviceIds.length} notifications for user ${userId}`);
     return c.json({ success: true, sent: successCount, results });
   } catch (error) {
     console.error('❌ [Push] Send notification error:', error);

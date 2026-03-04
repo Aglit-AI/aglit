@@ -27,6 +27,13 @@ const resolveWindowDebugFlag = (key: string): string | undefined => {
         ? '0'
         : undefined;
   }
+  if (key === 'VITE_TOOL_APPROVAL_DEBUG_LOGS') {
+    return flags.toolApprovalDebugLogs === true
+      ? '1'
+      : flags.toolApprovalDebugLogs === false
+        ? '0'
+        : undefined;
+  }
   return undefined;
 };
 
@@ -58,6 +65,8 @@ export const ENABLE_PROVIDER_AUTH_DEBUG_LOGS =
   resolveEnvFlag('VITE_PROVIDER_AUTH_DEBUG_LOGS') === '1';
 export const ENABLE_QUEUE_BUTTON_DEBUG_LOGS =
   resolveEnvFlag('VITE_QUEUE_BUTTON_DEBUG_LOGS') === '1';
+export const ENABLE_TOOL_APPROVAL_DEBUG_LOGS =
+  resolveEnvFlag('VITE_TOOL_APPROVAL_DEBUG_LOGS') === '1';
 
 export const sessionDebugLog = (...args: unknown[]): void => {
   if (!ENABLE_SESSION_DEBUG_LOGS) {

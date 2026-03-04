@@ -63,6 +63,7 @@ import { getAssetPath } from '../../../utils/assets';
 import {
   ENABLE_QUEUE_BUTTON_DEBUG_LOGS,
   ENABLE_SESSION_DEBUG_LOGS,
+  ENABLE_TOOL_APPROVAL_DEBUG_LOGS,
   ENABLE_VOICE_SERVER_LOOP,
   sessionDebugLog,
 } from '../../../utils/debugFlags';
@@ -1362,7 +1363,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       Boolean(effectivePendingApproval) ||
       Boolean(visiblePendingApproval) ||
       Boolean(suppressedPendingApprovalId);
-    if (!hasApprovalState) {
+    if (!ENABLE_TOOL_APPROVAL_DEBUG_LOGS || !hasApprovalState) {
       return;
     }
     console.warn(

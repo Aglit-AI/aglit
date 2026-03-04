@@ -10,6 +10,7 @@ import {
 } from '@aglit-ai/types';
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
+import { infoLog, initializeInfoLogging } from '../core/info-logging';
 
 type HonoRequestContext = Context;
 
@@ -131,6 +132,7 @@ interface RemoteChatEnv {
   USER_TUNNELS: KVNamespace;
   USER_SESSIONS: KVNamespace;
   ENVIRONMENT: string;
+  DEBUG?: string;
   REMOTE_CHAT_ANALYTICS?: AnalyticsEngineDataset;
   GOOGLE_CLIENT_ID: string;
   GOOGLE_CLIENT_SECRET: string;
@@ -802,6 +804,10 @@ const guessMimeType = (assetPath: string): string => {
 };
 
 const app = new Hono<{ Bindings: RemoteChatEnv; Variables: Variables }>();
+app.use('*', async (c, next) => {
+  initializeInfoLogging(getRemoteEnv(c));
+  await next();
+});
 
 /**
  * Production session sync origins (always allowed).
@@ -998,10 +1004,10 @@ const logTemplateSource = (message: string, details?: Record<string, unknown>): 
   }
   loggedTemplateSource = true;
   if (details) {
-    console.log('[RemoteChatProxy]', message, details);
+    infoLog('[RemoteChatProxy]', message, details);
     return;
   }
-  console.log('[RemoteChatProxy]', message);
+  infoLog('[RemoteChatProxy]', message);
 };
 
 const getStaticAssetManifest = (env: RemoteChatEnv): Record<string, string> | null => {
@@ -1052,7 +1058,7 @@ const loadStaticChatTemplate = async (
         // Rewrite Vite dev paths to absolute URLs so they work when served from a different origin
         html = rewriteViteDevUrls(html, viteServerUrl);
         logTemplateSource('Using Vite dev HTML', { viteServerUrl });
-        console.log('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
+        infoLog('[RemoteChatProxy] Loaded template from Vite dev server:', viteServerUrl);
         return html;
       }
       console.warn(
@@ -1179,10 +1185,7 @@ const fetchStaticAsset = async (
         });
       }
       // Fall through to static assets if Vite doesn't have the file
-      console.log(
-        '[RemoteChatProxy] Asset not found in Vite, falling back to static:',
-        normalizedKey
-      );
+      infoLog('[RemoteChatProxy] Asset not found in Vite, falling back to static:', normalizedKey);
     } catch (error) {
       console.warn(
         '[RemoteChatProxy] Failed to fetch asset from Vite dev server:',
@@ -1800,7 +1803,7 @@ const resolveAuthenticatedUser = async (
     if (sessionId) {
       const session = await authService.validateSession(sessionId);
       if (session?.email) {
-        console.log('[RemoteChatProxy] WebSocket auth via remoteSession + session cookie');
+        infoLog('[RemoteChatProxy] WebSocket auth via remoteSession + session cookie');
         return {
           email: session.email,
           id: session.userId || `session_${sessionId.substring(0, 8)}`,
@@ -1814,7 +1817,7 @@ const resolveAuthenticatedUser = async (
     if (tokenFromQuery) {
       const mappedUser = await mapTokenToUser(tokenFromQuery);
       if (mappedUser) {
-        console.log('[RemoteChatProxy] WebSocket auth via remoteSession + token query param');
+        infoLog('[RemoteChatProxy] WebSocket auth via remoteSession + token query param');
         return {
           email: mappedUser.email,
           id: mappedUser.id,
@@ -1930,13 +1933,13 @@ const resolveAuthenticatedUser = async (
       const needsIntrospection = !accessToken;
 
       if (needsIntrospection) {
-        console.log('[RemoteChatProxy] Token missing; introspecting session cookies', {
+        infoLog('[RemoteChatProxy] Token missing; introspecting session cookies', {
           sessionPrefix: sessionId.substring(0, 8),
           hasCookieAccessToken: Boolean(cookieAccessToken),
           hasCookieRefreshToken: Boolean(cookieRefreshToken),
         });
       } else {
-        console.log('[RemoteChatProxy] Session token lookup', {
+        infoLog('[RemoteChatProxy] Session token lookup', {
           sessionPrefix: sessionId.substring(0, 8),
           hasRecord: Boolean(tokenRecord),
           hasStoredAccessToken: Boolean(tokenRecord?.accessToken),
@@ -1977,7 +1980,7 @@ const resolveAuthenticatedUser = async (
               expiresInSeconds: refreshed.expiresIn ?? null,
             });
 
-            console.log(
+            infoLog(
               '[RemoteChatProxy] Refreshed token via session store',
               sessionId.substring(0, 8)
             );
@@ -2032,7 +2035,7 @@ const setAgentContextCookie = (
   const secureFlag = isDev ? '' : ' Secure;';
   const cookieValue = `${AGENT_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=300`;
   headers.append('Set-Cookie', cookieValue);
-  console.log('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
+  infoLog('[RemoteChatProxy] Setting agent context cookie', { agentId, isDev });
 };
 
 const setDeviceContextCookie = (
@@ -2047,7 +2050,7 @@ const setDeviceContextCookie = (
   const secureFlag = isDev ? '' : ' Secure;';
   const cookieValue = `${DEVICE_ID_COOKIE}=${encoded}; Path=/remote-access; HttpOnly;${secureFlag} SameSite=Strict; Max-Age=86400`;
   headers.append('Set-Cookie', cookieValue);
-  console.log('[RemoteChatProxy] Setting device context cookie', { deviceId, isDev });
+  infoLog('[RemoteChatProxy] Setting device context cookie', { deviceId, isDev });
 };
 
 const clearDeviceContextCookie = (headers: Headers, isDev: boolean = false) => {
@@ -2141,18 +2144,18 @@ const getTunnelRegistration = async (
   userId: string
 ): Promise<TunnelRegistration | null> => {
   const env = getRemoteEnv(c);
-  console.log('[RemoteChatProxy] getTunnelRegistration lookup:', { userId });
+  infoLog('[RemoteChatProxy] getTunnelRegistration lookup:', { userId });
   const record = await env.USER_TUNNELS.get(userId, {
     type: 'text',
     cacheTtlBypass: true,
   } as any);
   if (!record) {
-    console.log('[RemoteChatProxy] getTunnelRegistration: no record found for userId:', userId);
+    infoLog('[RemoteChatProxy] getTunnelRegistration: no record found for userId:', userId);
     return null;
   }
   try {
     const parsed = JSON.parse(record) as TunnelRegistration;
-    console.log('[RemoteChatProxy] getTunnelRegistration: found record:', {
+    infoLog('[RemoteChatProxy] getTunnelRegistration: found record:', {
       userId,
       enabled: parsed.enabled,
       hasTunnelUrl: Boolean(parsed.tunnelUrl),
@@ -2217,7 +2220,7 @@ const resolveAgentBaseUrl = async (
     deviceId = requestedDeviceId.trim() || undefined;
   }
 
-  console.log('[RemoteChatProxy] resolveAgentBaseUrl called:', {
+  infoLog('[RemoteChatProxy] resolveAgentBaseUrl called:', {
     userId: user.id,
     agentId,
     originalAgentId,
@@ -2228,7 +2231,7 @@ const resolveAgentBaseUrl = async (
 
   const tunnelInfo = await getTunnelRegistration(c, user.id);
 
-  console.log('[RemoteChatProxy] resolveAgentBaseUrl tunnel check:', {
+  infoLog('[RemoteChatProxy] resolveAgentBaseUrl tunnel check:', {
     userId: user.id,
     hasTunnelInfo: !!tunnelInfo,
     enabled: tunnelInfo?.enabled ?? null,
@@ -2279,7 +2282,7 @@ const resolveAgentBaseUrl = async (
     }
     targetTunnelUrl = device.tunnelUrl;
     targetDeviceName = device.deviceName;
-    console.log('[RemoteChatProxy] Multi-device routing to:', {
+    infoLog('[RemoteChatProxy] Multi-device routing to:', {
       deviceId,
       deviceName: targetDeviceName,
       tunnelUrl: targetTunnelUrl,
@@ -2863,7 +2866,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       return earlyAssetResponse;
     }
   }
-  console.log('[RemoteChatProxy] Derived agent ID', {
+  infoLog('[RemoteChatProxy] Derived agent ID', {
     agentIdFromQuery,
     hasAgentCookie: Boolean(agentIdFromCookie),
     ignoredAgentCookieForRouting: shouldIgnoreAgentCookieForRouting,
@@ -2872,12 +2875,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
   const rawAuthHeader = c.req.header('Authorization') ?? c.req.header('authorization');
   // Never log auth headers (even partially) to avoid credential leakage in worker logs.
-  console.log('[RemoteChatProxy] Auth header present', {
+  infoLog('[RemoteChatProxy] Auth header present', {
     hasAuthHeader: Boolean(rawAuthHeader),
     path: url.pathname,
   });
   if (isRemoteUserPath) {
-    console.log('[RemoteChatProxy] Debug request (remote-access/user)', {
+    infoLog('[RemoteChatProxy] Debug request (remote-access/user)', {
       path: url.pathname,
       method: c.req.raw.method,
       hasAuthHeader: Boolean(rawAuthHeader),
@@ -2958,7 +2961,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         rawExternalId
       );
       user = createResult.user;
-      console.log(`✅ [RemoteChatProxy] Auto-created user for ${authenticatedUser.email}`);
+      infoLog(`✅ [RemoteChatProxy] Auto-created user for ${authenticatedUser.email}`);
     } catch (createError) {
       console.error('[RemoteChatProxy] Failed to auto-create user:', createError);
       return respondWithError(
@@ -3013,7 +3016,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       if (cachedMappedDeviceId && cachedMappedDeviceId === requestedDeviceId) {
         remoteSessionHeaderOverride = cachedDeviceSessionToken;
         shouldStripCrossDeviceRemoteSession = false;
-        console.log('[RemoteChatProxy] Reusing cached remote session for explicit device request', {
+        infoLog('[RemoteChatProxy] Reusing cached remote session for explicit device request', {
           path: url.pathname,
           requestedDeviceId,
           requestedDeviceSource,
@@ -3031,15 +3034,12 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
   }
   if (shouldStripCrossDeviceRemoteSession) {
-    console.log(
-      '[RemoteChatProxy] Ignoring cross-device remote session for explicit device request',
-      {
-        path: url.pathname,
-        requestedDeviceId,
-        requestedDeviceSource,
-        remoteSessionMappedDeviceId,
-      }
-    );
+    infoLog('[RemoteChatProxy] Ignoring cross-device remote session for explicit device request', {
+      path: url.pathname,
+      requestedDeviceId,
+      requestedDeviceSource,
+      remoteSessionMappedDeviceId,
+    });
   }
 
   const normalizeAuthProxyResponse = async (
@@ -3309,7 +3309,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     );
   }
 
-  console.log('[RemoteChatProxy] Resolving agent base URL:', {
+  infoLog('[RemoteChatProxy] Resolving agent base URL:', {
     authenticatedUserEmail: authenticatedUser.email,
     authenticatedUserId: authenticatedUser.id,
     lookedUpUserId: user.id,
@@ -3427,13 +3427,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       );
     }
 
-    console.log('[RemoteChatProxy] ========== WebSocket Upgrade Debug ==========');
-    console.log('[RemoteChatProxy] Incoming WebSocket upgrade request');
-    console.log('[RemoteChatProxy]   Original URL:', urlForLog(url.toString()));
-    console.log('[RemoteChatProxy]   forwardedPath:', forwardedPath);
-    console.log('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
-    console.log('[RemoteChatProxy]   agentId:', agentId);
-    console.log('[RemoteChatProxy]   authenticatedUser:', {
+    infoLog('[RemoteChatProxy] ========== WebSocket Upgrade Debug ==========');
+    infoLog('[RemoteChatProxy] Incoming WebSocket upgrade request');
+    infoLog('[RemoteChatProxy]   Original URL:', urlForLog(url.toString()));
+    infoLog('[RemoteChatProxy]   forwardedPath:', forwardedPath);
+    infoLog('[RemoteChatProxy]   agentBaseUrl (tunnel):', currentAgentBaseUrl);
+    infoLog('[RemoteChatProxy]   agentId:', agentId);
+    infoLog('[RemoteChatProxy]   authenticatedUser:', {
       email: authenticatedUser.email,
       id: authenticatedUser.id,
       source: authenticatedUser.source,
@@ -3450,7 +3450,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
     }
     const targetUrl = target.toString();
 
-    console.log('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
+    infoLog('[RemoteChatProxy]   Target URL for fetch:', urlForLog(targetUrl));
 
     // Build headers for WebSocket proxy, adding remote session from query or cookie
     const wsHeaders = new Headers(c.req.raw.headers);
@@ -3495,7 +3495,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       wsHeaders.set('x-aglit-user-id', authenticatedUser.id);
     }
 
-    console.log(
+    infoLog(
       '[RemoteChatProxy]   hasRemoteSession:',
       !!wsRemoteSessionToken,
       remoteSessionHeaderOverride
@@ -3506,8 +3506,8 @@ const handleChatRequest = async (c: HonoRequestContext) => {
             ? '(query)'
             : '(none)'
     );
-    console.log('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
-    console.log('[RemoteChatProxy] =============================================');
+    infoLog('[RemoteChatProxy]   Headers being sent:', headersForLog(wsHeaders));
+    infoLog('[RemoteChatProxy] =============================================');
 
     // Check if we're in local development mode (targeting localhost)
     const isLocalDev =
@@ -3518,7 +3518,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       // 1. workerd's fetch() rejects Upgrade headers (undici throws "invalid upgrade header")
       // 2. CloudFlare's special fetch+WebSocket handling only works with cloudflared tunnels
       // Solution: Create a WebSocketPair and use native WebSocket to connect to upstream
-      console.log('[RemoteChatProxy] 🔧 Using WebSocketPair for local dev WebSocket proxy');
+      infoLog('[RemoteChatProxy] 🔧 Using WebSocketPair for local dev WebSocket proxy');
 
       // Native WebSocket doesn't support custom headers, so pass auth via query params
       const wsTarget = new URL(targetUrl.replace(/^http/, 'ws'));
@@ -3531,7 +3531,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         wsTarget.searchParams.set('userEmail', authenticatedUser.email);
       }
       const wsTargetUrl = wsTarget.toString();
-      console.log('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));
+      infoLog('[RemoteChatProxy] Local dev WebSocket target:', urlForLog(wsTargetUrl));
 
       try {
         // Create a WebSocket pair - one side for client, one for server relay
@@ -3597,7 +3597,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         };
 
         upstream.addEventListener('open', () => {
-          console.log('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
+          infoLog('[RemoteChatProxy] ✅ Local dev WebSocket connected to upstream');
         });
 
         upstream.addEventListener('message', event => {
@@ -3615,7 +3615,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         });
 
         upstream.addEventListener('close', event => {
-          console.log('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
+          infoLog('[RemoteChatProxy] Upstream WebSocket closed:', event.code, event.reason);
           try {
             server.close(event.code, event.reason);
           } catch {
@@ -3647,7 +3647,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         });
 
         server.addEventListener('close', event => {
-          console.log('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);
+          infoLog('[RemoteChatProxy] Client WebSocket closed:', event.code, event.reason);
           try {
             if (upstream.readyState === WebSocket.OPEN) {
               upstream.close(event.code, event.reason);
@@ -3679,7 +3679,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
     // Production path: use fetch-based WebSocket proxy through cloudflared tunnels
     try {
-      console.log('[RemoteChatProxy] Attempting WebSocket proxy to:', urlForLog(targetUrl));
+      infoLog('[RemoteChatProxy] Attempting WebSocket proxy to:', urlForLog(targetUrl));
 
       // For Cloudflare Workers WebSocket proxying through cloudflared tunnels,
       // we forward the upgrade request and return the response directly.
@@ -3689,7 +3689,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         headers: wsHeaders,
       });
 
-      console.log('[RemoteChatProxy] WebSocket upstream response:', {
+      infoLog('[RemoteChatProxy] WebSocket upstream response:', {
         status: upstreamResponse.status,
         statusText: upstreamResponse.statusText,
         hasWebSocket: !!upstreamResponse.webSocket,
@@ -3697,7 +3697,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
 
       // Check if we got a WebSocket upgrade response
       if (upstreamResponse.webSocket) {
-        console.log('[RemoteChatProxy] ✅ WebSocket upgrade successful, returning connection');
+        infoLog('[RemoteChatProxy] ✅ WebSocket upgrade successful, returning connection');
         // Return the response directly - Cloudflare handles the WebSocket proxying
         return new Response(null, {
           status: 101,
@@ -3788,13 +3788,13 @@ const handleChatRequest = async (c: HonoRequestContext) => {
       target.searchParams.set('agentId', agentIdForDesktop);
     }
     const targetUrl = target.toString();
-    console.log('[RemoteChatProxy] Forwarding to agent URL', {
+    infoLog('[RemoteChatProxy] Forwarding to agent URL', {
       targetUrl: urlForLog(targetUrl),
       forwardedPath,
       originalPath: url.pathname,
       queryKeys: Array.from(target.searchParams.keys()),
     });
-    console.log('[RemoteChatProxy] Proxying request', {
+    infoLog('[RemoteChatProxy] Proxying request', {
       targetUrl: urlForLog(targetUrl),
       agentBaseUrl: currentAgentBaseUrl,
       userEmail: authenticatedUser.email,
@@ -4074,7 +4074,7 @@ const handleChatRequest = async (c: HonoRequestContext) => {
         clearRemoteSessionCookies(mutableHeaders, c.req.url);
       }
 
-      console.log('[RemoteChatProxy] Upstream response', {
+      infoLog('[RemoteChatProxy] Upstream response', {
         status: response.status,
         statusText: response.statusText,
         contentType: mutableHeaders.get('content-type') ?? null,

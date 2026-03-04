@@ -594,6 +594,15 @@ class SSESubscriptionManager {
     const controller = this.abortController;
 
     const connectToStream = async () => {
+      let authFailureDispatched = false;
+      const emitAuthFailure = (reason?: string) => {
+        if (authFailureDispatched) {
+          return;
+        }
+        authFailureDispatched = true;
+        this.handleAuthFailure(reason);
+      };
+
       try {
         // Use ChatAPI for consistent URL generation across all contexts
         let url = chatAPI.getActiveSessionsStreamUrl();
@@ -623,7 +632,7 @@ class SSESubscriptionManager {
         });
 
         if (!response.ok) {
-          if (response.status === 401) {
+          if (response.status === 401 || response.status === 403) {
             let reason: string | undefined;
             try {
               const body = await response.json();
@@ -633,7 +642,7 @@ class SSESubscriptionManager {
             } catch {
               /* ignore parse errors */
             }
-            this.handleAuthFailure(reason);
+            emitAuthFailure(reason);
           }
           throw new Error(`Failed to connect to active sessions stream: ${response.status}`);
         }
@@ -686,7 +695,7 @@ class SSESubscriptionManager {
                   event = await decryptPayload(event as EncryptedPayloadEnvelope);
                 } catch (decryptError) {
                   debugWarn('⚠️ [SSEManager] Decryption failed, triggering re-auth:', decryptError);
-                  this.handleAuthFailure('no_encryption_key');
+                  emitAuthFailure('no_encryption_key');
                   return;
                 }
               }
@@ -709,7 +718,6 @@ class SSESubscriptionManager {
           debugLog('🔌 [SSEManager] Connection aborted');
         } else {
           console.error('❌ [SSEManager] Stream error:', error);
-          this.handleAuthFailure();
         }
         this.isConnecting = false;
         this.scheduleReconnect();

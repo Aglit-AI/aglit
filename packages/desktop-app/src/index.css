@@ -415,11 +415,16 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
-  background-color: #ffffff;
-  color: #171717; /* Dark text for light mode */
+  background-color: #020617; /* Dark by default to avoid white flash during startup/reload */
+  color: #fafafa;
   font-feature-settings:
     'liga' 1,
     'kern' 1;
+}
+
+.light body {
+  background-color: #ffffff;
+  color: #171717;
 }
 
 .dark body {

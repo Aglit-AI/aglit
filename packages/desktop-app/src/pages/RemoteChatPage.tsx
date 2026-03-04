@@ -2102,11 +2102,34 @@ export function RemoteChatPage() {
         if (requiresTwoFactorAuth) {
           const hasChallengePayload = Boolean(payload?.challenge);
           const isReconnectableReason = Boolean(reason && RECONNECTABLE_AUTH_REASONS.has(reason));
+          const shouldKeepTwoFactorVisible = requiresTwoFactorRef.current;
 
           // Do not switch to the 2FA waiting screen on reconnectable auth errors when
           // the backend did not provide a challenge payload. These are commonly transient
           // desktop/tunnel hiccups and should stay on reconnect/retry flow.
           if (!hasChallengePayload && isReconnectableReason) {
+            if (shouldKeepTwoFactorVisible) {
+              setError(null);
+              setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+              setRequiresTwoFactor(true);
+              setIsAuthenticated(false);
+              setShowLoginDialog(false);
+              setTwoFactorError('Connection interrupted. Retrying...');
+
+              const didScheduleRetry = scheduleValidationRetry({
+                reason: `reconnectable-auth-${reason}-sticky-two-factor`,
+                responseStatus: response.status,
+              });
+              if (!didScheduleRetry && typeof window !== 'undefined') {
+                validationRetryAttemptRef.current = 0;
+                retryTimerRef.current = window.setTimeout(() => {
+                  retryTimerRef.current = null;
+                  void runSessionValidation({ silent: true });
+                }, 1500);
+              }
+              return;
+            }
+
             setRequiresTwoFactor(false);
             setTwoFactorChallenge(null);
             setTwoFactorError(null);
@@ -2135,6 +2158,27 @@ export function RemoteChatPage() {
               reason,
               forceReset: options?.forceChallengeReset === true,
             });
+
+            if (shouldKeepTwoFactorVisible) {
+              setError(null);
+              setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+              setRequiresTwoFactor(true);
+              setIsAuthenticated(false);
+              setShowLoginDialog(false);
+              setTwoFactorError('Unable to refresh verification challenge. Retrying...');
+
+              const didScheduleRetry = scheduleValidationRetry({
+                reason: `missing-2fa-challenge-${reason ?? 'unknown'}-sticky-two-factor`,
+                responseStatus: response.status,
+              });
+              if (!didScheduleRetry) {
+                setTwoFactorError(
+                  'Unable to start device verification. Request a new code and try again.'
+                );
+              }
+              return;
+            }
+
             setRequiresTwoFactor(false);
             setTwoFactorChallenge(null);
             setTwoFactorError(null);
@@ -2475,19 +2519,11 @@ export function RemoteChatPage() {
         return;
       }
 
-      // For other reasons or after repair attempt, clear everything and show 2FA
-      // Don't call forceChallengeReset here - the 2FA form will request a challenge when needed
-      clearRemoteSessionToken();
-      setRemoteSessionId(null);
-      void clearEncryptionKey().catch(err => {
-        console.warn('[RemoteChatPage] Failed to clear encryption key:', err);
-      });
-      encryptionRepairAttemptedRef.current = false;
-      setRequiresTwoFactor(true);
-      setIsAuthenticated(false);
-      setShowLoginDialog(false);
-      setTwoFactorError('Session expired. Approve the device to continue.');
-      setTwoFactorChallenge(null);
+      // Unknown/auth-adjacent reasons are frequently transient stream or tunnel hiccups.
+      // Validate first and let runSessionValidation decide whether 2FA is actually needed.
+      setError(null);
+      setConnectionNotice(DESKTOP_RECONNECT_NOTICE);
+      void runSessionValidation({ silent: true });
     };
 
     window.addEventListener('remoteSessionAuthRequired', handleAuthRequired);

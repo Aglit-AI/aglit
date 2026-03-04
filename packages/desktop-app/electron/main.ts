@@ -6494,7 +6494,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
     width: 1400,
     height: 900,
     // Use dark background to match app theme
-    backgroundColor: process.platform === 'win32' ? '#0f172a' : '#f1f5f9',
+    backgroundColor: '#0f172a',
     title: windowTitle,
     // On Windows, use hidden title bar with native overlay controls for a modern look.
     // On macOS, use hiddenInset with traffic light positioning.

@@ -303,12 +303,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     verboseLog(
       `📡 [ActiveSessionsStream] Broadcasting to ${activeSessionsStreamSubscribers.size} subscribers`
     );
+    const staleSubscribers: Array<(sessions: any[], reason: ActiveSessionsChangeReason) => void> =
+      [];
     for (const subscriber of activeSessionsStreamSubscribers) {
       try {
         subscriber(sessions, reason);
       } catch (error) {
         console.warn('⚠️ [ActiveSessionsStream] Failed to send to subscriber:', error);
+        staleSubscribers.push(subscriber);
       }
+    }
+    for (const staleSubscriber of staleSubscribers) {
+      activeSessionsStreamSubscribers.delete(staleSubscriber);
     }
   };
 
@@ -357,38 +363,67 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       }
       safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: initialSessions })}\n\n`);
 
+      let cleanedUp = false;
+      let subscriber: ((sessions: any[], changeReason: ActiveSessionsChangeReason) => void) | null =
+        null;
+      let globalSub: GlobalSessionEventSubscriber | null = null;
+      const cleanup = () => {
+        if (cleanedUp) {
+          return;
+        }
+        cleanedUp = true;
+        if (subscriber) {
+          activeSessionsStreamSubscribers.delete(subscriber);
+        }
+        if (globalSub) {
+          unsubscribeFromGlobalSessionEvents(globalSub);
+        }
+      };
+
       // Create subscriber for updates (also filtered)
-      const subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
+      subscriber = (sessions: any[], changeReason: ActiveSessionsChangeReason) => {
         if (res.writableEnded) {
+          cleanup();
           return;
         }
         const filteredSessions = filterAgentId
           ? sessions.filter(s => s.agentId === filterAgentId)
           : sessions;
-        safeWrite(`data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`);
+        if (
+          !safeWrite(
+            `data: ${JSON.stringify({ type: 'sessions', sessions: filteredSessions })}\n\n`
+          )
+        ) {
+          cleanup();
+          return;
+        }
         if (changeReason !== 'session-refresh') {
-          safeWrite(
-            `data: ${JSON.stringify({
-              type: 'history_refresh',
-              reason: changeReason,
-            })}\n\n`
-          );
+          if (
+            !safeWrite(
+              `data: ${JSON.stringify({
+                type: 'history_refresh',
+                reason: changeReason,
+              })}\n\n`
+            )
+          ) {
+            cleanup();
+          }
         }
       };
 
       activeSessionsStreamSubscribers.add(subscriber);
       // Global session events (tool approvals, stops, etc.) - makes active stream the SSOT
-      const globalSub: GlobalSessionEventSubscriber = (sid, aid, evt) => {
+      globalSub = (sid, aid, evt) => {
         if (filterAgentId && aid !== filterAgentId) return;
-        safeWrite(
-          `data: ${JSON.stringify({ type: 'session_event', sessionId: sid, agentId: aid, event: evt })}\n\n`
-        );
+        if (
+          !safeWrite(
+            `data: ${JSON.stringify({ type: 'session_event', sessionId: sid, agentId: aid, event: evt })}\n\n`
+          )
+        ) {
+          cleanup();
+        }
       };
       subscribeToGlobalSessionEvents(globalSub);
-      const cleanup = () => {
-        activeSessionsStreamSubscribers.delete(subscriber);
-        unsubscribeFromGlobalSessionEvents(globalSub);
-      };
       // Keep-alive (30s) to prevent Cloudflare 100s timeout
       const keepAlive = setInterval(() => {
         if (res.writableEnded) {

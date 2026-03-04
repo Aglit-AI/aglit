@@ -8,6 +8,7 @@
 import { SubdomainRegistration } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import { CloudflareKVStorage } from '../core/cloudflare-kv-storage';
+import { shouldLogInfo } from '../core/info-logging';
 
 // Import Cloudflare Workers types
 import type { AnalyticsEngineDataset, KVNamespace } from '@cloudflare/workers-types';
@@ -24,6 +25,14 @@ type Variables = {
   storage: CloudflareKVStorage;
 };
 
+const ALWAYS_LOG_EVENT_TYPES = new Set([
+  'ERROR',
+  'REQUEST_BLOCKED',
+  'SUBDOMAIN_NOT_FOUND',
+  'SUBDOMAIN_NOT_ACTIVE',
+  'NO_TUNNEL_URL',
+]);
+
 // Logging utility function
 function logEvent(c: any, eventType: string, data: any) {
   const timestamp = new Date().toISOString();
@@ -33,8 +42,11 @@ function logEvent(c: any, eventType: string, data: any) {
     ...data,
   };
 
-  // Log to console for wrangler tail
-  console.log(`[SubdomainProxy:${eventType}]`, JSON.stringify(logData));
+  const shouldEmitConsoleLog = ALWAYS_LOG_EVENT_TYPES.has(eventType) || shouldLogInfo(c.env as Env);
+  if (shouldEmitConsoleLog) {
+    // Log to console for wrangler tail
+    console.log(`[SubdomainProxy:${eventType}]`, JSON.stringify(logData));
+  }
 
   // Log to Analytics Engine if available
   if (c.env.SUBDOMAIN_ANALYTICS) {

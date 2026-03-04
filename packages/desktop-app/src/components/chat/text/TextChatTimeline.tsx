@@ -24,6 +24,7 @@ import { useTypedTranslation } from '../../../i18n';
 import { useAgentStore } from '../../../stores/agentStore';
 import { useSessionConversationStore } from '../../../stores/sessionConversationStore';
 import { useSessionStreamingStore } from '../../../stores/sessionStreamingStore';
+import { ENABLE_TOOL_APPROVAL_DEBUG_LOGS } from '../../../utils/debugFlags';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import AssistantReasoningDialog from '../AssistantReasoningDialog';
 import { ToolDetailDialog } from '../ToolDetailDialog';
@@ -1681,7 +1682,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       Boolean(pendingToolApprovalOverride) ||
       Boolean(pendingToolApproval) ||
       shouldShowPendingApprovalBanner;
-    if (!hasApprovalDebugState) {
+    if (!ENABLE_TOOL_APPROVAL_DEBUG_LOGS || !hasApprovalDebugState) {
       return;
     }
     console.warn(

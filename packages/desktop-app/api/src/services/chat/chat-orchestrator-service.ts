@@ -515,13 +515,20 @@ const broadcastSessionEventToSessionSubscribers = (
   }
 
   let emitted = false;
+  const staleSubscribers: SessionEventSubscriber[] = [];
   for (const subscriber of subscribers) {
     try {
       subscriber(event);
       emitted = true;
     } catch {
-      // Ignore per-subscriber errors; cleanup occurs on disconnect.
+      staleSubscribers.push(subscriber);
     }
+  }
+  for (const staleSubscriber of staleSubscribers) {
+    subscribers.delete(staleSubscriber);
+  }
+  if (subscribers.size === 0) {
+    sessionEventSubscribers.delete(sessionId);
   }
   return emitted;
 };
@@ -589,12 +596,17 @@ function broadcastSessionEventGlobally(
     return;
   }
 
+  const staleSubscribers: GlobalSessionEventSubscriber[] = [];
   for (const subscriber of globalSessionEventSubscribers) {
     try {
       subscriber(sessionId, agentId, event);
     } catch (error) {
       console.error('[GlobalSessionEvent] Subscriber error:', error);
+      staleSubscribers.push(subscriber);
     }
+  }
+  for (const staleSubscriber of staleSubscribers) {
+    globalSessionEventSubscribers.delete(staleSubscriber);
   }
 }
 
@@ -785,12 +797,17 @@ export function notifyActiveSessionsChanged(
   if (activeSessionsChangeListeners.size === 0) {
     return;
   }
+  const staleListeners: Array<(reason: ActiveSessionsChangeReason) => void> = [];
   for (const listener of activeSessionsChangeListeners) {
     try {
       listener(reason);
     } catch (error) {
       console.warn('⚠️ [ChatOrchestratorService] Active sessions callback failed:', error);
+      staleListeners.push(listener);
     }
+  }
+  for (const staleListener of staleListeners) {
+    activeSessionsChangeListeners.delete(staleListener);
   }
 }
 

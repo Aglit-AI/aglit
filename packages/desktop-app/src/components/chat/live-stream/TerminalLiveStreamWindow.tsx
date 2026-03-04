@@ -2,14 +2,13 @@ import { useTypedTranslation } from '@/i18n';
 
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { Keyboard, Terminal } from 'lucide-react';
+import type { TerminalFrame, ToolAnnotation } from '@aglit-ai/types';
+import { Terminal } from 'lucide-react';
 
-import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
 import { LiveStreamWindowFooter, PREVIEW_FOOTER_HEIGHT } from './LiveStreamWindowFooter';
 import { LiveStreamWindowHeader } from './LiveStreamWindowHeader';
+import { TerminalKeyboardPanel } from './TerminalKeyboardPanel';
 import { TerminalStreamView } from './TerminalStreamView';
 import type { LiveStreamInteractionMode, TerminalStreamWindowProps } from './live-stream-props';
 import {
@@ -21,164 +20,20 @@ import {
   PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
 import {
-  TERMINAL_FUNCTION_KEYS,
-  isMacClient,
-  terminalFunctionKeySequence,
-  terminalModifierKeyRows,
-  toTerminalControlChar,
-} from './terminal-stream-keyboard-utils';
+  formatFooterText,
+  formatTimestamp,
+  getLatestAnnotation,
+  getLatestPreviewLine,
+  getTerminalFrames,
+  hasVisibleTerminalText,
+  loadTerminalContent,
+  terminalContentCache,
+  truncateText,
+} from './terminalLiveStreamUtils';
 import { useTerminalStream } from './useTerminalStream';
 
-// eslint-disable-next-line no-control-regex
-const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
-const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
-const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
-
-/**
- * Props for TerminalLiveStreamWindow.
- */
 export type TerminalLiveStreamWindowProps = TerminalStreamWindowProps;
 
-/**
- * Extract all terminal frames from the frames array.
- */
-function getTerminalFrames(frames: LiveStream['frames']): TerminalFrame[] {
-  if (!Array.isArray(frames) || frames.length === 0) {
-    return [];
-  }
-  return frames.filter((frame): frame is TerminalFrame => frame.type === 'terminal');
-}
-
-/**
- * Get the latest annotation for footer display.
- */
-function getLatestAnnotation(annotations: ToolAnnotation[] | undefined): ToolAnnotation | null {
-  if (!Array.isArray(annotations) || annotations.length === 0) {
-    return null;
-  }
-  return annotations[annotations.length - 1];
-}
-
-/**
- * Format footer text from annotation.
- * Includes tool display name when available: "Tool Name: reason"
- */
-function formatFooterText(annotation: ToolAnnotation | null): string | null {
-  if (!annotation) {
-    return null;
-  }
-
-  const reason = annotation.toolReason || annotation.action || null;
-  if (!reason) {
-    return null;
-  }
-
-  // Include tool display name as prefix if available
-  const displayName = (annotation as any).displayName;
-  if (displayName && typeof displayName === 'string' && displayName.trim()) {
-    return `${displayName.trim()}: ${reason}`;
-  }
-
-  return reason;
-}
-
-/**
- * Format timestamp for display.
- */
-function formatTimestamp(ts: number): string {
-  const date = new Date(ts);
-  const hours = String(date.getHours()).padStart(2, '0');
-  const minutes = String(date.getMinutes()).padStart(2, '0');
-  const seconds = String(date.getSeconds()).padStart(2, '0');
-  return `${hours}:${minutes}:${seconds}`;
-}
-
-/**
- * Truncate text to show first N characters with ellipsis.
- */
-function truncateText(text: string, maxLength: number): string {
-  if (!text || text.length <= maxLength) return text;
-  return text.slice(0, maxLength) + '…';
-}
-
-/**
- * Get latest meaningful line from terminal text for preview.
- */
-function getLatestPreviewLine(text: string): string {
-  if (!text) return '';
-  const lines = text.split('\n');
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
-    const candidate = lines[i] ?? '';
-    if (!hasVisibleTerminalText(candidate)) {
-      continue;
-    }
-    return candidate.trim();
-  }
-  return '';
-}
-
-function hasVisibleTerminalText(value: string): boolean {
-  if (!value) return false;
-  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
-  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
-  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
-  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
-  return withoutControls.trim().length > 0;
-}
-
-/**
- * Cache for loaded terminal frame content
- */
-const terminalContentCache = new Map<string, string>();
-
-/**
- * Load terminal content from asset path
- */
-async function loadTerminalContent(path: string): Promise<string> {
-  // Check cache first
-  const cached = terminalContentCache.get(path);
-  if (cached !== undefined) {
-    return cached;
-  }
-
-  try {
-    const url = resolveSessionAssetSrc([path]);
-    if (!url) {
-      console.warn('[TerminalLiveStreamWindow] Could not resolve asset URL for frame', { path });
-      return '';
-    }
-
-    // Use secure fetch with signed headers for remote session requests
-    const content = await fetchTextWithSignedHeaders(url);
-    // Cache the content
-    terminalContentCache.set(path, content);
-    return content;
-  } catch (error) {
-    console.warn(`[TerminalLiveStreamWindow] Error loading terminal content from ${path}:`, error);
-    return '';
-  }
-}
-
-/**
- * TerminalLiveStreamWindow - Renders a terminal stream with xterm.js.
- *
- * Uses:
- * - event.frames (TerminalFrame[]) for terminal content snapshots
- * - event.annotations for footer text (tool reasons)
- * - event.appName/windowName for title
- *
- * Supports two variants:
- * - 'preview': Compact view for dock display (fixed height, smaller controls)
- * - 'full': Expanded view with frame timeline for scrubbing through history
- *
- * Supports two interaction modes (full variant only):
- * - 'replay': View-only mode showing terminal history with frame navigation
- * - 'interact': Interactive mode allowing terminal input
- */
 export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   event,
   variant = 'full',
@@ -241,9 +96,6 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Interaction is only enabled in 'interact' mode and full variant
   const isInteractive = mode === 'interact' && !isPreview;
-  const [showTypePanel, setShowTypePanel] = useState(false);
-  const [typeInput, setTypeInput] = useState('');
-  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
 
   // Frame timeline state
   const [showAllFrames, setShowAllFrames] = useState(false);
@@ -572,150 +424,8 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
     [isInteractive, terminalStream, onInput, isPreview, streamId, mode]
   );
 
-  const handleTerminalPanelKey = useCallback(
-    (key: string) => {
-      const normalized = key.toLowerCase();
-      if (['control', 'command', 'option', 'alt', 'shift', 'fn'].includes(normalized)) {
-        setPendingModifier(normalized);
-        return;
-      }
-
-      const functionSequence = terminalFunctionKeySequence(normalized);
-      if (functionSequence) {
-        handleInput(functionSequence);
-        setPendingModifier(null);
-        return;
-      }
-
-      if (normalized === 'escape') {
-        handleInput('\u001b');
-        setPendingModifier(null);
-      }
-    },
-    [handleInput]
-  );
-
-  const handleTypeSubmit = useCallback(() => {
-    const value = typeInput;
-    if (!value) return;
-    let next = value;
-    if (pendingModifier === 'control') {
-      next = value.length === 1 ? toTerminalControlChar(value) : value;
-    } else if (pendingModifier === 'option' || pendingModifier === 'alt') {
-      next = `\u001b${value}`;
-    } else if (pendingModifier === 'shift') {
-      next = value.toUpperCase();
-    }
-    handleInput(next);
-    setTypeInput('');
-    setPendingModifier(null);
-  }, [handleInput, pendingModifier, typeInput]);
-
-  const panelKeys = useMemo(() => {
-    const platform: 'mac' | 'windows' = isMacClient() ? 'mac' : 'windows';
-    return terminalModifierKeyRows(platform);
-  }, []);
-  const modifierPanelKeys = useMemo(
-    () => panelKeys.filter(item => item.key !== 'escape'),
-    [panelKeys]
-  );
-  const pendingModifierLabel = useMemo(() => {
-    if (!pendingModifier) return null;
-    return panelKeys.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
-  }, [panelKeys, pendingModifier]);
-  const sendPreviewLabel = useMemo(() => {
-    if (!pendingModifierLabel) return t('common.action.send');
-    return t('liveStream.terminalWindow.sendWithModifier', {
-      modifier: pendingModifierLabel,
-      text: typeInput || '...',
-    });
-  }, [pendingModifierLabel, t, typeInput]);
   const headerRightContent =
-    !isPreview && isInteractive ? (
-      <div className="relative">
-        <button
-          onClick={() => setShowTypePanel(value => !value)}
-          className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-          title={t('liveStream.terminalWindow.terminalKeysTitle')}
-        >
-          <Keyboard className="h-4 w-4" />
-        </button>
-        {showTypePanel ? (
-          <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
-            <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
-              <button
-                onClick={() => handleTerminalPanelKey('escape')}
-                className="rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
-              >
-                Esc
-              </button>
-              {TERMINAL_FUNCTION_KEYS.map(fnKey => (
-                <button
-                  key={fnKey}
-                  onClick={() => handleTerminalPanelKey(fnKey)}
-                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
-                >
-                  {fnKey}
-                </button>
-              ))}
-            </div>
-            <div className="flex gap-2">
-              {pendingModifierLabel ? (
-                <span className="inline-flex items-center rounded border border-sky-500/60 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100">
-                  {pendingModifierLabel}+
-                </span>
-              ) : null}
-              <input
-                value={typeInput}
-                onChange={e => setTypeInput(e.target.value)}
-                onKeyDown={e => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleTypeSubmit();
-                  }
-                }}
-                placeholder={
-                  pendingModifierLabel
-                    ? t('liveStream.terminalWindow.typeWithModifierPlaceholder', {
-                        modifier: pendingModifierLabel,
-                      })
-                    : t('liveStream.terminalWindow.typeInputPlaceholder')
-                }
-                className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
-              />
-              <button
-                onClick={handleTypeSubmit}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
-              >
-                {sendPreviewLabel}
-              </button>
-            </div>
-            <div className="mt-2 grid grid-cols-6 gap-1">
-              {modifierPanelKeys.map(item => (
-                <button
-                  key={item.key}
-                  onClick={() => handleTerminalPanelKey(item.key)}
-                  className={`rounded border px-2 py-1 text-[11px] ${
-                    pendingModifier === item.key
-                      ? 'border-sky-500 bg-sky-600/20 text-sky-100'
-                      : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
-                  }`}
-                  title={item.key}
-                >
-                  {item.label}
-                </button>
-              ))}
-              <button
-                onClick={() => handleInput(toTerminalControlChar('c'))}
-                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
-              >
-                {t('liveStream.terminalWindow.ctrlC')}
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    ) : undefined;
+    !isPreview && isInteractive ? <TerminalKeyboardPanel onSendInput={handleInput} /> : undefined;
 
   // Handle frame strip scroll
   const handleFrameStripScroll = useCallback(() => {

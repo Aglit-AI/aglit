@@ -3,6 +3,7 @@ import type { DatadogLogsEnv } from '../../core/datadog-logs';
 import { sendDatadogLogs } from '../../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../../core/datadog-metrics';
 import { sendDatadogMetrics } from '../../core/datadog-metrics';
+import { shouldLogInfo } from '../../core/info-logging';
 
 export interface RequestObservabilityOptions {
   source: string;
@@ -174,7 +175,9 @@ export const createRequestObservabilityMiddleware = (
         void logPromise;
       }
 
-      console.log(`${logPrefix} ${c.req.method} ${route} ${status} ${durationMs}ms`);
+      if (shouldLogInfo((c.env ?? {}) as { ENVIRONMENT?: string; DEBUG?: string })) {
+        console.log(`${logPrefix} ${c.req.method} ${route} ${status} ${durationMs}ms`);
+      }
     }
 
     // Re-throw if we caught an error
