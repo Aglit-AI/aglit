@@ -20,9 +20,15 @@ import {
   PREVIEW_HEIGHT_SIDE_COMPACT,
   PREVIEW_MAX_WIDTH_COMPACT,
 } from './live-stream-props';
+import {
+  TERMINAL_FUNCTION_KEYS,
+  isMacClient,
+  terminalFunctionKeySequence,
+  terminalModifierKeyRows,
+  toTerminalControlChar,
+} from './terminal-stream-keyboard-utils';
 import { useTerminalStream } from './useTerminalStream';
 
-const TERMINAL_FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 // eslint-disable-next-line no-control-regex
 const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
 // eslint-disable-next-line no-control-regex
@@ -31,58 +37,6 @@ const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
-
-const terminalModifierKeyRows = (platform: 'mac' | 'windows') => {
-  if (platform === 'mac') {
-    return [
-      { key: 'escape', label: 'Esc' },
-      { key: 'command', label: 'Cmd' },
-      { key: 'option', label: 'Opt' },
-      { key: 'control', label: 'Ctrl' },
-      { key: 'shift', label: 'Shift' },
-      { key: 'fn', label: 'fn' },
-    ];
-  }
-  return [
-    { key: 'escape', label: 'Esc' },
-    { key: 'command', label: 'Win' },
-    { key: 'alt', label: 'Alt' },
-    { key: 'control', label: 'Ctrl' },
-    { key: 'shift', label: 'Shift' },
-    { key: 'fn', label: 'fn' },
-  ];
-};
-
-const isMacClient = (): boolean => {
-  if (typeof navigator === 'undefined') return false;
-  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
-};
-
-const toTerminalControlChar = (value: string): string => {
-  const upper = value.toUpperCase();
-  if (!/^[A-Z]$/.test(upper)) return value;
-  const code = upper.charCodeAt(0) - 64;
-  return String.fromCharCode(code);
-};
-
-const terminalFunctionKeySequence = (key: string): string | null => {
-  const normalized = key.toUpperCase();
-  const map: Record<string, string> = {
-    F1: '\u001bOP',
-    F2: '\u001bOQ',
-    F3: '\u001bOR',
-    F4: '\u001bOS',
-    F5: '\u001b[15~',
-    F6: '\u001b[17~',
-    F7: '\u001b[18~',
-    F8: '\u001b[19~',
-    F9: '\u001b[20~',
-    F10: '\u001b[21~',
-    F11: '\u001b[23~',
-    F12: '\u001b[24~',
-  };
-  return map[normalized] ?? null;
-};
 
 /**
  * Props for TerminalLiveStreamWindow.
