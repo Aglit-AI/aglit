@@ -43,9 +43,18 @@ export class ListBrowsersTool extends BaseBrowserTool {
   ): Promise<BrowserToolRunResult> {
     try {
       const agentId = this.resolveAgentId(args, context);
+      const currentSessionId =
+        (typeof args?.sessionId === 'string' && args.sessionId.trim().length > 0
+          ? args.sessionId.trim()
+          : undefined) ?? context?.sessionId;
 
       // Get all browser sessions for this agent
       const browsers = await this.browserService.listBrowsersForAgent(agentId);
+      const sameSessionBrowsers = currentSessionId
+        ? browsers.filter(browser => browser.sessionId === currentSessionId)
+        : browsers;
+      const hasCrossSessionBrowsers =
+        Boolean(currentSessionId) && sameSessionBrowsers.length !== browsers.length;
 
       if (browsers.length === 0) {
         const result: CallToolResult = {
@@ -91,9 +100,38 @@ No browser sessions are currently open. Use \`p1_browser\` with \`action: "navig
    ${browserType}
    📄 **Title**: ${truncatedTitle}
    🔗 **URL**: ${truncatedUrl}
-   🆔 **Session**: ${browser.sessionId}`;
+   🆔 **Session**: ${browser.sessionId}${
+     currentSessionId && browser.sessionId === currentSessionId ? ' (current)' : ''
+   }`;
         })
         .join('\n\n');
+
+      const nextStepsLines: string[] = ['**Next Steps**:'];
+      if (sameSessionBrowsers.length > 0) {
+        nextStepsLines.push(
+          '- Use a `windowId` from this list that matches your current session when continuing actions.'
+        );
+        nextStepsLines.push(
+          `- Example: \`p1_browser\` with \`action: "navigate"\` and \`windowId: "${sameSessionBrowsers[0].windowId}"\``
+        );
+      } else if (currentSessionId) {
+        nextStepsLines.push('- No browser session is attached for the current chat session yet.');
+        nextStepsLines.push(
+          '- Start a fresh session with `p1_browser` `action: "navigate"` (include runtime/windowId as needed) before running view/click/type actions.'
+        );
+      } else {
+        nextStepsLines.push(
+          '- Use any browser tool with the `windowId` parameter to target a specific browser.'
+        );
+        nextStepsLines.push(
+          `- Example: \`p1_browser\` with \`action: "navigate"\` and \`windowId: "${browsers[0].windowId}"\``
+        );
+      }
+      if (hasCrossSessionBrowsers) {
+        nextStepsLines.push(
+          '- ⚠️ Some entries belong to other chat sessions. Do not reuse cross-session `windowId` values for strict task runs.'
+        );
+      }
 
       const result: CallToolResult = {
         content: [
@@ -106,9 +144,7 @@ Agent: ${agentId}
 
 ${browsersList}
 
-**Next Steps**:
-- Use any browser tool with the \`windowId\` parameter to target a specific browser
-- Example: \`p1_browser\` with \`action: "navigate"\` and \`windowId: "${browsers[0].windowId}"\``,
+${nextStepsLines.join('\n')}`,
           },
         ],
         isError: false,

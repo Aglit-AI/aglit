@@ -8,7 +8,7 @@ import type {
   VisualFrame,
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import { exec, execFile } from 'child_process';
+import { exec, execFile, spawn } from 'child_process';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
@@ -27,6 +27,7 @@ import { deriveBrowserStreamId } from '../../provider/support/tool-event-service
 import { FileStorageManager } from '../file-storage-manager';
 import { SessionManager } from '../session-manager';
 import { WindowManagementService } from '../window';
+import { CdpBrowserAutomationService } from './cdp-browser-automation-service';
 import type {
   BrowserProviderPageInfo,
   BrowserProviderScreenshotOptions,
@@ -2968,17 +2969,114 @@ export class PlaywrightBrowserProvider {
     }
   }
 
+  private clearElectronAutomationConfig(appId: string, reason: string): void {
+    try {
+      const normalizedAppId = PathManager.normalizeElectronAutomationAppId(appId);
+      const configPath = PathManager.getElectronAutomationConfigPath(normalizedAppId);
+      if (!fs.existsSync(configPath)) {
+        return;
+      }
+      fs.unlinkSync(configPath);
+      console.warn(
+        `🧹 [BrowserService] Cleared stale electron-automation config for "${normalizedAppId}": ${reason}`
+      );
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to clear stale electron-automation config:', error);
+    }
+  }
+
+  private async isElectronAutomationEndpointReachable(
+    config: ElectronAutomationConfig
+  ): Promise<boolean> {
+    const host =
+      typeof config.host === 'string' && config.host.trim().length > 0
+        ? config.host.trim()
+        : '127.0.0.1';
+    const versionUrl = new URL(`http://${host}:${config.port}/json/version`);
+    const token = typeof config.token === 'string' ? config.token.trim() : '';
+    if (token.length > 0) {
+      versionUrl.searchParams.set('token', token);
+    }
+
+    try {
+      const data = await this.fetchJson(versionUrl.toString());
+      if (typeof data?.webSocketDebuggerUrl === 'string' && data.webSocketDebuggerUrl.length > 0) {
+        return true;
+      }
+    } catch {
+      // Tokenized endpoint may fail for stale/rotated token.
+    }
+
+    if (token.length > 0) {
+      try {
+        const fallbackData = await this.fetchJson(`http://${host}:${config.port}/json/version`);
+        return (
+          typeof fallbackData?.webSocketDebuggerUrl === 'string' &&
+          fallbackData.webSocketDebuggerUrl.length > 0
+        );
+      } catch {
+        return false;
+      }
+    }
+
+    return false;
+  }
+
+  private async listProcessTableLines(): Promise<string[]> {
+    return new Promise((resolve, reject) => {
+      const child = spawn('ps', ['-ax', '-o', 'pid=,command='], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      const lines: string[] = [];
+      let stdoutRemainder = '';
+      let stderrSnippet = '';
+
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        const combined = stdoutRemainder + chunk;
+        const splitLines = combined.split('\n');
+        stdoutRemainder = splitLines.pop() ?? '';
+        for (const rawLine of splitLines) {
+          const line = rawLine.trim();
+          if (line.length > 0) {
+            lines.push(line);
+          }
+        }
+      });
+
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk: string) => {
+        if (stderrSnippet.length >= 4096) {
+          return;
+        }
+        stderrSnippet += chunk;
+      });
+
+      child.on('error', error => reject(error));
+      child.on('close', code => {
+        const trailing = stdoutRemainder.trim();
+        if (trailing.length > 0) {
+          lines.push(trailing);
+        }
+        if (code === 0) {
+          resolve(lines);
+          return;
+        }
+        const suffix = stderrSnippet.trim();
+        reject(new Error(`ps exited with code ${code}${suffix ? `: ${suffix}` : ''}`));
+      });
+    });
+  }
+
   private async discoverElectronAutomationConfig(
     appId: string
   ): Promise<ElectronAutomationConfig | null> {
     const normalizedAppId = PathManager.normalizeElectronAutomationAppId(appId);
     const targetHint = normalizedAppId.toLowerCase();
     try {
-      const { stdout } = await execFileAsync('ps', ['-ax', '-o', 'pid=,command=']);
-      const lines = stdout
-        .split('\n')
-        .map(line => line.trim())
-        .filter(Boolean);
+      // Use streaming process discovery so large process tables never overflow child_process buffers.
+      const lines = await this.listProcessTableLines();
 
       const candidates: Array<{
         pid: number;
@@ -3015,9 +3113,6 @@ export class PlaywrightBrowserProvider {
         if (normalizedCommand.includes('/applications/') && normalizedCommand.includes('.app/')) {
           score += 10;
         }
-        if (normalizedCommand.includes('meridian')) {
-          score += 25;
-        }
 
         candidates.push({ pid, port, host, command, score });
       }
@@ -3049,6 +3144,236 @@ export class PlaywrightBrowserProvider {
     }
   }
 
+  private resolveElectronAutomationBundleId(appId: string): string | null {
+    const normalized = PathManager.normalizeElectronAutomationAppId(appId).toLowerCase().trim();
+    if (!normalized) {
+      return null;
+    }
+    if (/^[a-z0-9]+(?:\.[a-z0-9-]+)+$/.test(normalized)) {
+      return normalized;
+    }
+    if (/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(normalized)) {
+      const dotted = normalized.replace(/-/g, '.');
+      if (/^[a-z0-9]+(?:\.[a-z0-9-]+)+$/.test(dotted)) {
+        return dotted;
+      }
+    }
+    return null;
+  }
+
+  private canBootstrapKnownElectronAutomationConfig(appId: string): boolean {
+    return process.platform === 'darwin' && this.resolveElectronAutomationBundleId(appId) !== null;
+  }
+
+  private getElectronAutomationAliases(appId: string, bundleId: string | null): string[] {
+    const normalized = PathManager.normalizeElectronAutomationAppId(appId).toLowerCase();
+    const aliases = new Set<string>([normalized]);
+    if (bundleId) {
+      aliases.add(bundleId);
+      aliases.add(bundleId.replace(/\./g, '-'));
+    }
+    return Array.from(aliases).filter(Boolean);
+  }
+
+  private async reserveEphemeralDebugPort(): Promise<number | null> {
+    return await new Promise(resolve => {
+      const server = net.createServer();
+      server.once('error', () => resolve(null));
+      server.listen(0, '127.0.0.1', () => {
+        const address = server.address();
+        const port = typeof address === 'object' && address ? address.port : 0;
+        server.close(() => {
+          if (Number.isFinite(port) && port > 0) {
+            resolve(port);
+          } else {
+            resolve(null);
+          }
+        });
+      });
+    });
+  }
+
+  private async resolveMacExecutablePathForBundleId(bundleId: string): Promise<string | null> {
+    if (process.platform !== 'darwin') {
+      return null;
+    }
+
+    let appBundlePath: string | null = null;
+    try {
+      const { stdout } = await execFileAsync('osascript', [
+        '-e',
+        `POSIX path of (path to application id "${bundleId}")`,
+      ]);
+      const candidate = stdout
+        .split('\n')
+        .map(line => line.trim())
+        .find(Boolean);
+      if (candidate) {
+        appBundlePath = candidate.endsWith('/') ? candidate.slice(0, -1) : candidate;
+      }
+    } catch {
+      return null;
+    }
+
+    if (!appBundlePath || !fs.existsSync(appBundlePath)) {
+      return null;
+    }
+
+    const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+    let executableName = '';
+    try {
+      const { stdout } = await execFileAsync('/usr/libexec/PlistBuddy', [
+        '-c',
+        'Print :CFBundleExecutable',
+        plistPath,
+      ]);
+      executableName = stdout.trim();
+    } catch {
+      // Fall back to directory probing below.
+    }
+
+    const macOSDir = path.join(appBundlePath, 'Contents', 'MacOS');
+    if (!fs.existsSync(macOSDir)) {
+      return null;
+    }
+
+    if (executableName.length > 0) {
+      const candidate = path.join(macOSDir, executableName);
+      if (fs.existsSync(candidate)) {
+        return candidate;
+      }
+    }
+
+    try {
+      const entries = fs
+        .readdirSync(macOSDir)
+        .filter(entry => !entry.startsWith('.'))
+        .map(entry => path.join(macOSDir, entry))
+        .filter(entryPath => fs.existsSync(entryPath));
+      return entries[0] ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async stopElectronAutomationProcesses(
+    bundleId: string,
+    executablePath: string
+  ): Promise<void> {
+    try {
+      await execFileAsync('osascript', ['-e', `tell application id "${bundleId}" to quit`]);
+    } catch {
+      // Best effort application shutdown.
+    }
+    try {
+      await execFileAsync('pkill', ['-f', executablePath]);
+    } catch {
+      // Best effort process cleanup.
+    }
+    await this.delay(500);
+  }
+
+  private async launchElectronAutomationProcess(
+    executablePath: string,
+    port: number,
+    host: string,
+    automationAppId: string
+  ): Promise<number | undefined> {
+    const child = spawn(
+      executablePath,
+      [`--remote-debugging-port=${port}`, `--remote-debugging-address=${host}`],
+      {
+        detached: true,
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          AGLIT_ELECTRON_AUTOMATION: '1',
+          AGLIT_ELECTRON_AUTOMATION_ID: automationAppId,
+          AGLIT_SELF_AUTOMATION: '1',
+          AGLIT_SELF_AUTOMATION_ID: automationAppId,
+          AGLIT_USER_DATA_PATH: PathManager.getUserDataPath(),
+        },
+      }
+    );
+    child.unref();
+    await this.delay(800);
+    return typeof child.pid === 'number' && Number.isFinite(child.pid) && child.pid > 0
+      ? child.pid
+      : undefined;
+  }
+
+  private async bootstrapKnownElectronAutomationConfig(
+    appId: string
+  ): Promise<ElectronAutomationConfig | null> {
+    if (!this.canBootstrapKnownElectronAutomationConfig(appId)) {
+      return null;
+    }
+
+    const normalizedAppId = PathManager.normalizeElectronAutomationAppId(appId);
+    const bundleId = this.resolveElectronAutomationBundleId(appId);
+    if (!bundleId) {
+      return null;
+    }
+
+    const aliases = this.getElectronAutomationAliases(appId, bundleId);
+    const executablePath = await this.resolveMacExecutablePathForBundleId(bundleId);
+    if (!executablePath || !fs.existsSync(executablePath)) {
+      return null;
+    }
+
+    const host = '127.0.0.1';
+    const candidatePorts: number[] = [59218];
+    const ephemeralPort = await this.reserveEphemeralDebugPort();
+    if (ephemeralPort && !candidatePorts.includes(ephemeralPort)) {
+      candidatePorts.push(ephemeralPort);
+    }
+
+    for (const port of candidatePorts) {
+      await this.stopElectronAutomationProcesses(bundleId, executablePath);
+      const launchedPid = await this.launchElectronAutomationProcess(
+        executablePath,
+        port,
+        host,
+        bundleId
+      );
+
+      for (const alias of aliases) {
+        this.persistElectronAutomationConfig({
+          appId: alias,
+          port,
+          host,
+          ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
+        });
+      }
+
+      try {
+        await this.waitForChromeReady(port, 15000, host, undefined);
+        console.log(
+          `🔄 [BrowserService] Bootstrapped electron-automation config for "${normalizedAppId}" via "${bundleId}" relaunch on ${host}:${port}`
+        );
+        const refreshed = aliases
+          .map(alias => this.readElectronAutomationConfig(alias))
+          .find((value): value is ElectronAutomationConfig => Boolean(value));
+        if (refreshed) {
+          return refreshed;
+        }
+        return {
+          appId: normalizedAppId,
+          port,
+          host,
+          ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
+        };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `⚠️ [BrowserService] Electron automation bootstrap attempt failed for "${bundleId}" on ${host}:${port}: ${message}`
+        );
+      }
+    }
+
+    return null;
+  }
+
   private async attachToElectronAutomationRuntime(params: {
     agentId: string;
     sessionId: string;
@@ -3062,13 +3387,20 @@ export class PlaywrightBrowserProvider {
     let config = this.readElectronAutomationConfig(params.appId);
     const configPidAlive = this.isProcessAlive(config?.pid);
     let configPidValid = false;
+    let hadStaleConfig = false;
     if (config && config.pid && configPidAlive) {
       configPidValid = await this.isConfigPidValidForElectronAutomation(config);
       if (!configPidValid) {
+        hadStaleConfig = true;
         console.warn(
           `⚠️ [BrowserService] Ignoring stale electron-automation config for "${params.appId}" because PID ${config.pid} does not match a valid Electron app process.`
         );
       }
+    } else if (config && config.pid && !configPidAlive) {
+      hadStaleConfig = true;
+      console.warn(
+        `⚠️ [BrowserService] Ignoring stale electron-automation config for "${params.appId}" because PID ${config.pid} is no longer running.`
+      );
     }
     if (!config || (config.pid && (!configPidAlive || !configPidValid))) {
       const discovered = await this.discoverElectronAutomationConfig(params.appId);
@@ -3079,6 +3411,33 @@ export class PlaywrightBrowserProvider {
         if (refreshed) {
           config = refreshed;
         }
+      } else {
+        const refreshed = this.readElectronAutomationConfig(params.appId);
+        const nextConfig = this.selectPreferredElectronAutomationConfig(config, [refreshed]);
+        if (nextConfig) {
+          config = nextConfig;
+        } else if (hadStaleConfig) {
+          const endpointReachable = await this.isElectronAutomationEndpointReachable(config);
+          if (!endpointReachable) {
+            this.clearElectronAutomationConfig(
+              params.appId,
+              `PID ${config.pid} is stale and ${config.host}:${config.port} has no reachable debugging endpoint`
+            );
+            config = null;
+          } else {
+            console.warn(
+              `⚠️ [BrowserService] Continuing with electron-automation config for "${params.appId}" despite stale PID because endpoint is reachable on ${config.host}:${config.port}.`
+            );
+            config = { ...config, pid: undefined };
+            this.persistElectronAutomationConfig(config);
+          }
+        }
+      }
+    }
+    if (!config) {
+      const bootstrapped = await this.bootstrapKnownElectronAutomationConfig(params.appId);
+      if (bootstrapped) {
+        config = bootstrapped;
       }
     }
     if (!config) {
@@ -3089,6 +3448,44 @@ export class PlaywrightBrowserProvider {
 
     const playwrightModule = await this.getPlaywrightModuleSafe();
     const chromiumLauncher = playwrightModule.chromium;
+    const canBootstrapKnownConfig = this.canBootstrapKnownElectronAutomationConfig(params.appId);
+    let attemptedBootstrapRecovery = false;
+    const maybeBootstrapKnownConfig = async (reason: string): Promise<boolean> => {
+      if (!canBootstrapKnownConfig || attemptedBootstrapRecovery) {
+        return false;
+      }
+      attemptedBootstrapRecovery = true;
+      console.warn(
+        `🔁 [BrowserService] Attempting electron-automation relaunch recovery for "${params.appId}": ${reason}`
+      );
+      const bootstrapped = await this.bootstrapKnownElectronAutomationConfig(params.appId);
+      if (!bootstrapped) {
+        console.warn(
+          `⚠️ [BrowserService] Electron-automation relaunch recovery did not produce a reachable endpoint for "${params.appId}".`
+        );
+        return false;
+      }
+      config = bootstrapped;
+      console.log(
+        `✅ [BrowserService] Electron-automation relaunch recovered "${params.appId}" on ${config.host}:${config.port}`
+      );
+      return true;
+    };
+
+    if (canBootstrapKnownConfig) {
+      const updatedAtMs = this.parseElectronAutomationUpdatedAtMs(config);
+      const ageMs = updatedAtMs > 0 ? Date.now() - updatedAtMs : Number.POSITIVE_INFINITY;
+      if (ageMs > 15_000) {
+        const endpointReachable = await this.isElectronAutomationEndpointReachable(config);
+        if (!endpointReachable) {
+          await maybeBootstrapKnownConfig(
+            `config endpoint ${config.host}:${config.port} is unreachable (age=${Math.round(
+              ageMs
+            )}ms)`
+          );
+        }
+      }
+    }
 
     const attachDeadlineMs = Date.now() + Math.max(params.timeoutMs, 45000);
     let wsEndpoint: string | null = null;
@@ -3135,6 +3532,12 @@ export class PlaywrightBrowserProvider {
           console.log(
             `🔁 [BrowserService] Retrying electron automation attach with refreshed config for "${params.appId}" (${config.host}:${config.port})`
           );
+          continue;
+        }
+        const recovered = await maybeBootstrapKnownConfig(
+          `endpoint ${config.host}:${config.port} stayed unavailable after ${attemptTimeoutMs}ms`
+        );
+        if (recovered) {
           continue;
         }
         if (Date.now() < attachDeadlineMs) {
@@ -3372,6 +3775,65 @@ app.on('window-all-closed', () => {
       return pages.length === 0 || pages.every(p => p.isClosed());
     } catch {
       return true;
+    }
+  }
+
+  private isClosedContextError(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    return /Target page, context or browser has been closed/i.test(message);
+  }
+
+  private async recoverSessionAfterClosedContext(
+    session: BrowserSession,
+    operationName: string
+  ): Promise<BrowserSession | null> {
+    console.warn(
+      `🔄 [BrowserService] Recovering session ${session.sessionId} after closed-context error during ${operationName}.`
+    );
+
+    await this.closeSession(session.sessionId, session.agentId, session.windowId).catch(error => {
+      console.warn(
+        `⚠️ [BrowserService] closeSession failed during ${operationName} recovery for ${session.sessionId}:`,
+        error
+      );
+    });
+
+    const staleSession = this.findSession(session.sessionId, session.agentId, session.windowId);
+    if (staleSession) {
+      console.warn(
+        `⚠️ [BrowserService] Stale session registration remained after close for ${session.sessionId}; forcing unregister.`
+      );
+      this.unregisterSessionInstance(staleSession);
+      if (staleSession.agentId) {
+        this.refreshAgentActiveSession(staleSession.agentId);
+      }
+    }
+
+    const recoveryOptions: BrowserSecurityOptions = {
+      runtime: session.runtime,
+      browserProfileId: session.browserProfileId,
+      startInFocus: session.startInFocus,
+    };
+
+    const electronAutomationAppId = session.electronAutomationAppId ?? session.selfAutomationAppId;
+    if (this.isElectronAutomationRuntime(session.runtime) && electronAutomationAppId) {
+      recoveryOptions.electronAutomationAppId = electronAutomationAppId;
+      recoveryOptions.selfAutomationAppId = electronAutomationAppId;
+    }
+
+    try {
+      return await this.getOrCreateSession(
+        session.sessionId,
+        recoveryOptions,
+        session.agentId,
+        session.windowId
+      );
+    } catch (error) {
+      console.error(
+        `❌ [BrowserService] Failed to recover session ${session.sessionId} after ${operationName}:`,
+        error
+      );
+      return null;
     }
   }
 
@@ -7247,10 +7709,9 @@ Remember: This data persists until the browser session is closed. Use it to unde
     }
   ): Promise<any> {
     const session = this.requireSession(sessionId);
-    session.lastActivity = Date.now();
-
-    try {
-      await this.syncToTrulyActivePage(session);
+    const performClick = async (activeSession: BrowserSession): Promise<any> => {
+      activeSession.lastActivity = Date.now();
+      await this.syncToTrulyActivePage(activeSession);
 
       console.log(
         `🖱️ [BrowserService] Clicking at coordinates (${x}, ${y}) with human-like movement`
@@ -7262,7 +7723,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       );
 
       // Track pages before clicking to detect new tab creation
-      const pagesBefore = session.context.pages();
+      const pagesBefore = activeSession.context.pages();
       const pagesCountBefore = pagesBefore.length;
 
       // Simulate human-like mouse movement with jitter
@@ -7274,7 +7735,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const startY = y + (Math.random() - 0.5) * 20;
 
       // Move to starting position
-      await session.page.mouse.move(startX, startY);
+      await activeSession.page.mouse.move(startX, startY);
 
       // Create jittery path to target
       for (let i = 0; i < steps; i++) {
@@ -7282,8 +7743,8 @@ Remember: This data persists until the browser session is closed. Use it to unde
         const currentX = startX + (x - startX) * progress + (Math.random() - 0.5) * jitterRadius;
         const currentY = startY + (y - startY) * progress + (Math.random() - 0.5) * jitterRadius;
 
-        await session.page.mouse.move(currentX, currentY);
-        await session.page.waitForTimeout(20 + Math.random() * 60); // quicker but still human-like
+        await activeSession.page.mouse.move(currentX, currentY);
+        await activeSession.page.waitForTimeout(20 + Math.random() * 60); // quicker but still human-like
       }
 
       const clickType = options?.clickType ?? 'left';
@@ -7291,15 +7752,15 @@ Remember: This data persists until the browser session is closed. Use it to unde
       const clickCount = clickType === 'double' ? 2 : 1;
 
       // Final precise move to target and click
-      await session.page.mouse.move(x, y);
-      await session.page.waitForTimeout(40 + Math.random() * 80); // Brief pause before click
-      await session.page.mouse.click(x, y, { button, clickCount });
+      await activeSession.page.mouse.move(x, y);
+      await activeSession.page.waitForTimeout(40 + Math.random() * 80); // Brief pause before click
+      await activeSession.page.mouse.click(x, y, { button, clickCount });
 
       // Wait for potential page changes
-      await session.page.waitForTimeout(Math.max(implicitWaitMs, 120));
+      await activeSession.page.waitForTimeout(Math.max(implicitWaitMs, 120));
 
       // Check if new tabs were opened and switch to the most recently opened one
-      const pagesAfter = session.context.pages();
+      const pagesAfter = activeSession.context.pages();
       const pagesCountAfter = pagesAfter.length;
 
       if (pagesCountAfter > pagesCountBefore) {
@@ -7308,13 +7769,13 @@ Remember: This data persists until the browser session is closed. Use it to unde
         console.log(`🔄 [BrowserService] Click opened new tab, switching to it (${newPage.url()})`);
 
         // Update session to use the new page
-        session.page = newPage;
-        if (session.startInFocus) {
+        activeSession.page = newPage;
+        if (activeSession.startInFocus) {
           await newPage.bringToFront();
         }
 
         // Set up event listeners for the new page
-        this.setupPageEventListeners(newPage, session);
+        this.setupPageEventListeners(newPage, activeSession);
 
         // Wait for the new page to be ready
         await newPage.waitForTimeout(Math.max(implicitWaitMs, 250));
@@ -7326,11 +7787,24 @@ Remember: This data persists until the browser session is closed. Use it to unde
         success: true,
         action: 'click',
         coordinates: { x, y },
-        currentUrl: session.page.url(),
+        currentUrl: activeSession.page.url(),
         newTabOpened: pagesCountAfter > pagesCountBefore,
         totalTabs: pagesCountAfter,
       };
+    };
+
+    try {
+      return await performClick(session);
     } catch (error) {
+      if (this.isClosedContextError(error)) {
+        const recoveredSession = await this.recoverSessionAfterClosedContext(
+          session,
+          'clickAtCoordinates'
+        );
+        if (recoveredSession) {
+          return performClick(recoveredSession);
+        }
+      }
       console.error(`❌ [BrowserService] Click at coordinates failed: ${error}`);
       throw error;
     }
@@ -7368,198 +7842,99 @@ Remember: This data persists until the browser session is closed. Use it to unde
     } = {}
   ): Promise<any> {
     const session = this.requireSession(sessionId);
-    session.lastActivity = Date.now();
+    const performTyping = async (activeSession: BrowserSession): Promise<any> => {
+      activeSession.lastActivity = Date.now();
 
-    try {
       // Sync to truly active page before typing
-      await this.syncToTrulyActivePage(session);
+      await this.syncToTrulyActivePage(activeSession);
 
       const { pressEnter = false, specialKeys = [], clearBehavior = 'none' } = options;
+      let typingMethod = 'playwright-keyboard-type';
+      let cdpSession: CDPSession | null = null;
 
-      // Process escape sequences in the text
-      const segments = this.parseTypingSegments(text);
-
-      const resolvedDelay = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
-      const typingDelay = Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
-
-      if (clearBehavior === 'selectAllDelete') {
-        const selectAllChord = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
-        await session.page.keyboard.press(selectAllChord, { delay: typingDelay });
-        await session.page.waitForTimeout(Math.max(typingDelay, 40));
-        await session.page.keyboard.press('Backspace', { delay: typingDelay });
-        await session.page.waitForTimeout(Math.max(typingDelay, 40));
+      try {
+        cdpSession = await this.createCDPSession(activeSession);
+      } catch {
+        cdpSession = null;
       }
 
-      let pendingTextBuffer = '';
-      const flushPendingText = async () => {
-        if (!pendingTextBuffer) {
-          return;
-        }
-        await session.page.keyboard.insertText(pendingTextBuffer);
-        if (typingDelay > 0) {
-          await session.page.waitForTimeout(typingDelay);
-        }
-        pendingTextBuffer = '';
-      };
-
-      for (const segment of segments) {
-        if (segment.type === 'text') {
-          const processedText = this.processEscapeSequences(segment.value);
-          for (const char of processedText) {
-            if (char === '\n' || char === '\r') {
-              await flushPendingText();
-              await session.page.keyboard.press('Enter', { delay: typingDelay });
-            } else if (char === '\t') {
-              await flushPendingText();
-              await session.page.keyboard.press('Tab', { delay: typingDelay });
-            } else {
-              pendingTextBuffer += char;
-            }
-          }
-        } else if (segment.type === 'chord') {
-          await flushPendingText();
-          await session.page.keyboard.press(segment.chord, { delay: typingDelay });
+      if (cdpSession) {
+        try {
+          await CdpBrowserAutomationService.runCdpTypingSequence({
+            text,
+            clearBeforeType: clearBehavior === 'selectAllDelete',
+            pressEnter,
+            specialKeys,
+            processEscapeSequences: value => this.processEscapeSequences(value),
+            dispatchKeyEvent: async params => {
+              await cdpSession.send('Input.dispatchKeyEvent', params);
+            },
+          });
+          typingMethod = 'playwright-cdp-dispatch';
+        } catch (cdpTypingError) {
+          console.warn(
+            `⚠️ [BrowserService] Playwright CDP typing failed; falling back to keyboard events: ${cdpTypingError}`
+          );
+        } finally {
+          await cdpSession.detach().catch(() => undefined);
         }
       }
 
-      await flushPendingText();
+      if (typingMethod !== 'playwright-cdp-dispatch') {
+        const segments = CdpBrowserAutomationService.parseTypingSegments(text, {
+          normalizeChord: token => CdpBrowserAutomationService.normalizeChordForPlaywright(token),
+        });
+        const resolvedDelay = Number(process.env.AGLIT_BROWSER_TYPING_DELAY_MS);
+        const typingDelay =
+          Number.isFinite(resolvedDelay) && resolvedDelay >= 0 ? resolvedDelay : 0;
 
-      // Press Enter if requested
-      if (pressEnter) {
-        await flushPendingText();
-        await session.page.keyboard.press('Enter', { delay: typingDelay });
-      }
+        if (clearBehavior === 'selectAllDelete') {
+          const selectAllChord = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+          await activeSession.page.keyboard.press(selectAllChord, { delay: typingDelay });
+          await activeSession.page.waitForTimeout(Math.max(typingDelay, 40));
+          await activeSession.page.keyboard.press('Backspace', { delay: typingDelay });
+          await activeSession.page.waitForTimeout(Math.max(typingDelay, 40));
+        }
 
-      // Press any additional special keys
-      for (const key of specialKeys) {
-        await session.page.keyboard.press(key, { delay: typingDelay });
+        await CdpBrowserAutomationService.runBufferedTypingSequence({
+          segments,
+          processEscapeSequences: value => this.processEscapeSequences(value),
+          pressEnter,
+          specialKeys,
+          onTypeTextChunk: async textChunk => {
+            // Use real key events instead of insertText so spreadsheet/grid apps receive keydown/keyup.
+            await activeSession.page.keyboard.type(textChunk, { delay: typingDelay });
+          },
+          onPressKey: async key => {
+            await activeSession.page.keyboard.press(key, { delay: typingDelay });
+          },
+        });
       }
 
       return {
         success: true,
         action: 'type',
         text,
+        typingMethod,
         specialKeys: pressEnter ? ['Enter', ...specialKeys] : specialKeys,
-        currentUrl: session.page.url(),
+        currentUrl: activeSession.page.url(),
       };
+    };
+
+    try {
+      return await performTyping(session);
     } catch (error) {
+      if (this.isClosedContextError(error)) {
+        const recoveredSession = await this.recoverSessionAfterClosedContext(
+          session,
+          'typeWithSpecialKeys'
+        );
+        if (recoveredSession) {
+          return performTyping(recoveredSession);
+        }
+      }
       console.error(`❌ [BrowserService] Enhanced typing failed: ${error}`);
       throw error;
-    }
-  }
-
-  private parseTypingSegments(
-    text: string
-  ): Array<{ type: 'text'; value: string } | { type: 'chord'; chord: string }> {
-    const segments: Array<{ type: 'text'; value: string } | { type: 'chord'; chord: string }> = [];
-    const chordRegex = /<([^>]+)>/g;
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = chordRegex.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        segments.push({ type: 'text', value: text.slice(lastIndex, match.index) });
-      }
-
-      const chord = this.normalizeChord(match[1]);
-      if (chord) {
-        segments.push({ type: 'chord', chord });
-      } else {
-        segments.push({ type: 'text', value: `<${match[1]}>` });
-      }
-
-      lastIndex = chordRegex.lastIndex;
-    }
-
-    if (lastIndex < text.length) {
-      segments.push({ type: 'text', value: text.slice(lastIndex) });
-    }
-
-    return segments;
-  }
-
-  private normalizeChord(token: string): string | null {
-    const parts = token
-      .split('+')
-      .map(part => part.trim())
-      .filter(Boolean);
-    if (parts.length === 0) {
-      return null;
-    }
-
-    const modifiers: string[] = [];
-    const keyPart = parts[parts.length - 1];
-
-    for (let i = 0; i < parts.length - 1; i++) {
-      const normalized = this.mapModifierToPlaywright(parts[i]);
-      if (normalized) {
-        modifiers.push(normalized);
-      }
-    }
-
-    const normalizedKey = this.mapKeyToPlaywright(keyPart);
-    if (!normalizedKey) {
-      return null;
-    }
-
-    const chordParts = modifiers.length > 0 ? [...modifiers, normalizedKey] : [normalizedKey];
-    return chordParts.join('+');
-  }
-
-  private mapModifierToPlaywright(input: string): string | null {
-    const normalized = input.toLowerCase();
-    switch (normalized) {
-      case 'cmd':
-      case 'command':
-      case '⌘':
-        return 'Meta';
-      case 'ctrl':
-      case 'control':
-      case '⌃':
-        return 'Control';
-      case 'alt':
-      case 'option':
-      case '⌥':
-        return 'Alt';
-      case 'shift':
-      case '⇧':
-        return 'Shift';
-      default:
-        return null;
-    }
-  }
-
-  private mapKeyToPlaywright(input: string): string | null {
-    const normalized = input.toLowerCase();
-    switch (normalized) {
-      case 'enter':
-      case 'return':
-        return 'Enter';
-      case 'tab':
-        return 'Tab';
-      case 'escape':
-      case 'esc':
-        return 'Escape';
-      case 'space':
-      case 'spacebar':
-        return 'Space';
-      case 'backspace':
-      case 'delete':
-        return 'Backspace';
-      case 'up':
-      case 'arrowup':
-        return 'ArrowUp';
-      case 'down':
-      case 'arrowdown':
-        return 'ArrowDown';
-      case 'left':
-      case 'arrowleft':
-        return 'ArrowLeft';
-      case 'right':
-      case 'arrowright':
-        return 'ArrowRight';
-      default:
-        return input.length === 1 ? input.toUpperCase() : null;
     }
   }
 

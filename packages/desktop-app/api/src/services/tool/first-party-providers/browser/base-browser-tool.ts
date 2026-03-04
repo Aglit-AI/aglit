@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import * as path from 'node:path';
 
 import { CallToolResult } from '@aglit-ai/types';
@@ -407,6 +407,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    const actionStartedAt = Date.now();
     const runResult = await this.executeWithBrowser(args, context);
     await this.ensureConsoleStreamingForSessions(runResult.sessionId, args, context);
     const originalContent: ToolContentItem[] = Array.isArray(runResult.result.content)
@@ -447,7 +448,8 @@ export abstract class BaseBrowserTool extends BaseTool {
       annotatedResult,
       args,
       context,
-      runResult.sessionId
+      runResult.sessionId,
+      actionStartedAt
     );
 
     return this.stripScreenshotMetadata(resultWithFrame);
@@ -859,9 +861,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         );
         return result;
       }
-      if (isElectronAutomationWindowId(windowId)) {
-        return result;
-      }
+      const isElectronAutomationTarget = isElectronAutomationWindowId(windowId);
 
       // Note: We no longer gate on activeSession/hasDesktopSession - always annotate
       // The session check was too strict and prevented valid stream annotations
@@ -905,9 +905,12 @@ export abstract class BaseBrowserTool extends BaseTool {
         ? this.browserService.resolveExtensionStreamWindowId(sessionId, normalizedExtensionWindowId)
         : undefined;
       const metadataWindowId = extensionStreamWindowId ?? normalizedExtensionWindowId;
+      const electronIdentity = isElectronAutomationTarget
+        ? this.resolveElectronAutomationIdentity(windowId, args, meta ?? {})
+        : {};
 
       // If appId is missing but we have windowId, look it up from window management service
-      if (!appId && windowId && !isExtensionSession) {
+      if (!appId && windowId && !isExtensionSession && !isElectronAutomationTarget) {
         try {
           const windowInfo = await getWindowById(windowId);
           if (windowInfo?.appId) {
@@ -926,6 +929,9 @@ export abstract class BaseBrowserTool extends BaseTool {
 
       if (isExtensionSession) {
         appId = this.browserService.getExtensionAppId();
+      }
+      if (!appId && electronIdentity.appId) {
+        appId = electronIdentity.appId;
       }
 
       if (!appId) {
@@ -953,11 +959,17 @@ export abstract class BaseBrowserTool extends BaseTool {
       }
       (annotatedResult.metadata as Record<string, unknown>).appId = appId;
       (annotatedResult.metadata as Record<string, unknown>).windowId = metadataWindowId;
+      if (electronIdentity.appName) {
+        (annotatedResult.metadata as Record<string, unknown>).appName = electronIdentity.appName;
+      }
       if (streamId) {
         (annotatedResult.metadata as Record<string, unknown>).streamId = streamId;
       }
       (annotatedResult._meta as Record<string, unknown>).appId = appId;
       (annotatedResult._meta as Record<string, unknown>).windowId = metadataWindowId;
+      if (electronIdentity.appName) {
+        (annotatedResult._meta as Record<string, unknown>).appName = electronIdentity.appName;
+      }
       if (streamId) {
         (annotatedResult._meta as Record<string, unknown>).streamId = streamId;
       }
@@ -983,7 +995,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         agentId,
         sessionId: effectiveSessionId,
         streamId,
-        streamType: 'browser',
+        streamType: isElectronAutomationTarget ? 'app' : 'browser',
         toolResult: annotatedResult,
       });
 
@@ -1034,6 +1046,331 @@ export abstract class BaseBrowserTool extends BaseTool {
     return baseMetadata;
   }
 
+  private getUserDataPath(): string | null {
+    const value =
+      typeof process.env.AGLIT_USER_DATA_PATH === 'string'
+        ? process.env.AGLIT_USER_DATA_PATH.trim()
+        : '';
+    return value.length > 0 ? value : null;
+  }
+
+  private toSessionAssetPathFromHostPath(
+    hostPath: string,
+    agentId: string,
+    sessionId: string
+  ): string | null {
+    const userDataPath = this.getUserDataPath();
+    if (!userDataPath) {
+      return null;
+    }
+    const sessionRoot = path.resolve(userDataPath, 'agents', agentId, 'sessions', sessionId);
+    const resolvedHostPath = path.resolve(hostPath);
+    const relative = path.relative(sessionRoot, resolvedHostPath);
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+      return null;
+    }
+    const encodedSegments = relative
+      .split(path.sep)
+      .filter(Boolean)
+      .map(segment => encodeURIComponent(segment))
+      .join('/');
+    if (!encodedSegments) {
+      return null;
+    }
+    return `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(sessionId)}/${encodedSegments}`;
+  }
+
+  private humanizeElectronAppToken(value: string): string {
+    const cleaned = value
+      .trim()
+      .replace(/^com\./i, '')
+      .replace(/\./g, ' ')
+      .replace(/[-_]+/g, ' ')
+      .trim();
+    if (!cleaned) {
+      return 'Electron App';
+    }
+    return cleaned
+      .split(/\s+/)
+      .filter(Boolean)
+      .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
+  private resolveElectronAutomationIdentity(
+    windowId: string | undefined,
+    args: Record<string, any>,
+    meta: Record<string, unknown>
+  ): { appId?: string; appName?: string } {
+    const appIdCandidates: unknown[] = [
+      meta.appId,
+      meta.electronAutomationBundleId,
+      meta.electronAutomationAppId,
+      args?.electronAutomationBundleId,
+      args?.electronAutomationAppId,
+    ];
+
+    for (const candidate of appIdCandidates) {
+      if (typeof candidate === 'string' && candidate.trim().length > 0) {
+        const appId = candidate.trim();
+        return { appId, appName: this.humanizeElectronAppToken(appId) };
+      }
+    }
+
+    if (!windowId) {
+      return {};
+    }
+    const normalized = windowId.trim();
+    if (!isElectronAutomationWindowId(normalized)) {
+      return {};
+    }
+
+    const afterPrefix = normalized.includes(':') ? normalized.split(':').slice(1).join(':') : '';
+    const appToken = afterPrefix
+      .split(':')
+      .find(segment => segment.trim().length > 0)
+      ?.trim();
+    if (!appToken) {
+      return {};
+    }
+
+    return {
+      appId: appToken,
+      appName: this.humanizeElectronAppToken(appToken),
+    };
+  }
+
+  private collectFramePathCandidates(result: CallToolResult): string[] {
+    const candidates: string[] = [];
+    const push = (value: unknown) => {
+      if (typeof value !== 'string') {
+        return;
+      }
+      const trimmed = value.trim();
+      if (!trimmed || candidates.includes(trimmed)) {
+        return;
+      }
+      candidates.push(trimmed);
+    };
+
+    const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
+    push(meta.latestFramePath);
+    push(meta.localScreenshotPath);
+    push(meta.screenshotPath);
+
+    const captureMeta = meta.capture as Record<string, unknown> | undefined;
+    if (captureMeta) {
+      push(captureMeta.capturePath);
+      const captureEntries = Array.isArray(captureMeta.entries) ? captureMeta.entries : [];
+      for (const entry of captureEntries) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        push((entry as Record<string, unknown>).capturePath);
+      }
+    }
+
+    if (Array.isArray(result.content)) {
+      for (const entry of result.content) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const record = entry as Record<string, unknown>;
+        if (record.type === 'resource_link') {
+          push(record.uri);
+        }
+        const entryMeta =
+          record._meta && typeof record._meta === 'object'
+            ? (record._meta as Record<string, unknown>)
+            : undefined;
+        push(entryMeta?.localPath);
+        push(entryMeta?.sessionAssetUri);
+      }
+    }
+
+    return candidates;
+  }
+
+  private resolveFallbackFramePaths(
+    result: CallToolResult,
+    agentId: string,
+    sessionId: string
+  ): { framePath: string; hostPath: string } | null {
+    const candidates = this.collectFramePathCandidates(result);
+    for (const candidate of candidates) {
+      const hostPath = this.resolveSessionAssetHostPath(candidate);
+      if (!hostPath || !existsSync(hostPath)) {
+        continue;
+      }
+      const framePath = candidate.startsWith('/session-assets/')
+        ? candidate
+        : (this.toSessionAssetPathFromHostPath(hostPath, agentId, sessionId) ?? hostPath);
+      return { framePath, hostPath };
+    }
+    return null;
+  }
+
+  private async publishFallbackFrameFromToolResult(params: {
+    result: CallToolResult;
+    args: Record<string, any>;
+    context?: ToolExecutionContext;
+    browserSessionId?: string | string[];
+    agentId: string;
+    sessionId: string;
+    streamId?: string;
+    windowId?: string;
+    appId?: string;
+    preferExistingFrame?: boolean;
+  }): Promise<{ framePath: string; hostPath: string } | null> {
+    const {
+      result,
+      args,
+      context,
+      browserSessionId,
+      agentId,
+      sessionId,
+      streamId,
+      windowId,
+      appId,
+      preferExistingFrame,
+    } = params;
+
+    const targetWindowId = windowId?.trim() || streamId?.trim();
+    const targetStreamId = streamId?.trim() || targetWindowId;
+    if (!targetWindowId || !targetStreamId) {
+      return null;
+    }
+
+    const meta = (result._meta as Record<string, unknown> | undefined) ?? {};
+    const electronIdentity = this.resolveElectronAutomationIdentity(targetWindowId, args, meta);
+    const resolvedAppId = appId?.trim() || electronIdentity.appId || targetStreamId;
+    const resolvedAppName =
+      electronIdentity.appName ||
+      (typeof meta.appName === 'string' && meta.appName.trim().length > 0
+        ? meta.appName.trim()
+        : this.humanizeElectronAppToken(resolvedAppId));
+    const resolvedWindowName =
+      (typeof meta.windowName === 'string' && meta.windowName.trim().length > 0
+        ? meta.windowName.trim()
+        : undefined) ||
+      (typeof meta.title === 'string' && meta.title.trim().length > 0 ? meta.title.trim() : '') ||
+      resolvedAppName;
+
+    let resolvedFramePaths =
+      preferExistingFrame !== false
+        ? this.resolveFallbackFramePaths(result, agentId, sessionId)
+        : null;
+
+    if (!resolvedFramePaths) {
+      const normalizedBrowserSessionId = Array.isArray(browserSessionId)
+        ? browserSessionId.find(Boolean)
+        : browserSessionId;
+      const userDataPath = this.getUserDataPath();
+      if (normalizedBrowserSessionId && userDataPath) {
+        try {
+          const sanitizedStreamId = targetStreamId.replace(/[^a-zA-Z0-9._-]/g, '_');
+          const screenshotsDir = path.join(
+            userDataPath,
+            'agents',
+            agentId,
+            'sessions',
+            sessionId,
+            'browsers',
+            sanitizedStreamId,
+            'screenshots'
+          );
+          await fs.mkdir(screenshotsDir, { recursive: true });
+          const screenshotPath = path.join(screenshotsDir, `fallback-${Date.now()}.png`);
+          const screenshot = await this.browserService.screenshot(
+            normalizedBrowserSessionId,
+            screenshotPath,
+            {
+              format: 'png',
+              allowFocus: true,
+              tabId: this.getTabId(args),
+            }
+          );
+          if (screenshot.success && screenshot.screenshotPath) {
+            const framePath =
+              this.toSessionAssetPathFromHostPath(screenshot.screenshotPath, agentId, sessionId) ??
+              screenshot.screenshotPath;
+            resolvedFramePaths = {
+              framePath,
+              hostPath: screenshot.screenshotPath,
+            };
+          }
+        } catch (error) {
+          console.warn('[BaseBrowserTool] Failed to capture fallback browser frame:', error);
+        }
+      }
+    }
+
+    if (!resolvedFramePaths) {
+      return null;
+    }
+
+    const timestamp = Date.now();
+    const frameEntry = {
+      type: 'visual' as const,
+      path: resolvedFramePaths.framePath,
+      timestamp,
+    };
+    const liveStreamController = container.resolve(LiveStreamControllerService);
+    const fallbackStreamType = isElectronAutomationWindowId(targetWindowId) ? 'app' : 'browser';
+
+    try {
+      await liveStreamController.publishEvent(agentId, sessionId, {
+        streamId: targetStreamId,
+        sessionId,
+        agentId,
+        appId: resolvedAppId,
+        appName: resolvedAppName,
+        windowId: targetWindowId,
+        windowName: resolvedWindowName,
+        timestamp,
+        type: fallbackStreamType,
+        status: 'running',
+        frames: [frameEntry],
+      });
+
+      await liveStreamController.persistStreamSnapshot({
+        agentId,
+        sessionId,
+        streamId: targetStreamId,
+        streamType: fallbackStreamType,
+        snapshot: {
+          streamId: targetStreamId,
+          sessionId,
+          agentId,
+          appId: resolvedAppId,
+          appName: resolvedAppName,
+          windowId: targetWindowId,
+          windowName: resolvedWindowName,
+          timestamp,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+          status: 'running',
+          frames: [frameEntry],
+        },
+      });
+    } catch (error) {
+      console.warn('[BaseBrowserTool] Failed to publish fallback browser frame:', error);
+      return null;
+    }
+
+    if (context?.sessionId) {
+      await liveStreamController.annotateStreamAction({
+        agentId,
+        sessionId: context.sessionId,
+        streamId: targetStreamId,
+        streamType: fallbackStreamType,
+        toolResult: result,
+      });
+    }
+
+    return resolvedFramePaths;
+  }
+
   private resolveSessionAssetHostPath(candidate: unknown): string | null {
     if (typeof candidate !== 'string') {
       return null;
@@ -1048,15 +1385,21 @@ export abstract class BaseBrowserTool extends BaseTool {
       return trimmed;
     }
 
+    const userDataPath = this.getUserDataPath();
+    if (trimmed === '~/.aglit-ai' || trimmed.startsWith('~/.aglit-ai/')) {
+      if (!userDataPath) {
+        return null;
+      }
+      const relative = trimmed === '~/.aglit-ai' ? '' : trimmed.slice('~/.aglit-ai/'.length);
+      const resolved = path.join(userDataPath, relative);
+      return existsSync(resolved) ? resolved : null;
+    }
+
     // Convert /session-assets/{agentId}/{sessionId}/{...} to local session file path.
     const match = trimmed.match(/^\/session-assets\/([^/]+)\/([^/]+)\/(.+)$/);
     if (!match) {
       return null;
     }
-    const userDataPath =
-      typeof process.env.AGLIT_USER_DATA_PATH === 'string'
-        ? process.env.AGLIT_USER_DATA_PATH.trim()
-        : '';
     if (!userDataPath) {
       return null;
     }
@@ -1085,7 +1428,8 @@ export abstract class BaseBrowserTool extends BaseTool {
     result: CallToolResult,
     args: Record<string, any>,
     context?: ToolExecutionContext,
-    browserSessionId?: string | string[]
+    browserSessionId?: string | string[],
+    actionStartedAt?: number
   ): Promise<CallToolResult> {
     if (result.isError) {
       return result;
@@ -1105,12 +1449,23 @@ export abstract class BaseBrowserTool extends BaseTool {
         : typeof rawWindowId === 'number'
           ? String(rawWindowId)
           : undefined;
-    const appId = typeof meta.appId === 'string' ? meta.appId : undefined;
-    const streamId = typeof meta.streamId === 'string' ? meta.streamId : undefined;
+    const electronIdentity = this.resolveElectronAutomationIdentity(windowId, args, meta);
+    const appId =
+      (typeof meta.appId === 'string' && meta.appId.trim().length > 0 ? meta.appId.trim() : '') ||
+      electronIdentity.appId;
+    const streamId =
+      (typeof meta.streamId === 'string' && meta.streamId.trim().length > 0
+        ? meta.streamId.trim()
+        : undefined) ?? windowId;
+    const isElectronAutomationTarget = isElectronAutomationWindowId(windowId);
+    const targetStreamType = isElectronAutomationTarget ? 'app' : 'browser';
 
     const streamControllerService = container.resolve(LiveStreamControllerService);
     const desktopService = container.resolve(DesktopService);
-    const actionStartTs = Date.now();
+    const actionStartTs =
+      typeof actionStartedAt === 'number' && Number.isFinite(actionStartedAt)
+        ? actionStartedAt
+        : Date.now();
 
     const fetchFrame = async () =>
       streamControllerService.getLatestVisualFrameForIdentity({
@@ -1119,7 +1474,7 @@ export abstract class BaseBrowserTool extends BaseTool {
         streamId,
         appId,
         windowId,
-        streamType: 'browser',
+        streamType: targetStreamType,
       });
 
     const captureFreshFrame = async (): Promise<void> => {
@@ -1154,7 +1509,7 @@ export abstract class BaseBrowserTool extends BaseTool {
     };
 
     const frameTimestampFromPath = (framePath: string): number | null => {
-      const match = framePath.match(/frame-(\d+)-/);
+      const match = framePath.match(/(?:frame|fallback|view)-(\d+)(?:-|\.|$)/);
       if (!match) return null;
       const parsed = Number(match[1]);
       return Number.isFinite(parsed) ? parsed : null;
@@ -1173,27 +1528,110 @@ export abstract class BaseBrowserTool extends BaseTool {
       return null;
     };
 
-    let frameResult = await fetchFrame();
+    const freshResultFrameCandidate = this.resolveFallbackFramePaths(result, agentId, sessionId);
+    const freshResultFrameTimestamp = freshResultFrameCandidate
+      ? frameTimestampFromPath(freshResultFrameCandidate.framePath)
+      : null;
+
+    let frameResult =
+      freshResultFrameCandidate &&
+      typeof freshResultFrameTimestamp === 'number' &&
+      freshResultFrameTimestamp >= actionStartTs
+        ? {
+            frame: {
+              type: 'visual' as const,
+              path: freshResultFrameCandidate.framePath,
+              timestamp: freshResultFrameTimestamp,
+            },
+            stream: null,
+            streamId: streamId ?? null,
+          }
+        : await fetchFrame();
     const frameTs = resolveFrameTimestamp(frameResult.frame as any);
-    const frameLooksStale = typeof frameTs === 'number' && frameTs + 1000 < actionStartTs;
+    const frameLooksStale = typeof frameTs === 'number' ? frameTs < actionStartTs : true;
 
     if (!frameResult.frame?.path || frameLooksStale) {
       await captureFreshFrame();
       await new Promise(resolve => setTimeout(resolve, 600));
       frameResult = await fetchFrame();
     }
+    const recapturedTs = resolveFrameTimestamp(frameResult.frame as any);
+    const recapturedStillStale =
+      typeof recapturedTs === 'number' ? recapturedTs < actionStartTs : true;
     if (!frameResult.frame?.path) {
+      const publishedFallback = await this.publishFallbackFrameFromToolResult({
+        result,
+        args,
+        context,
+        browserSessionId,
+        agentId,
+        sessionId,
+        streamId,
+        windowId,
+        appId,
+        preferExistingFrame: false,
+      });
+      if (publishedFallback?.framePath) {
+        frameResult = {
+          frame: {
+            type: 'visual',
+            path: publishedFallback.framePath,
+            timestamp: Date.now(),
+          },
+          stream: frameResult.stream ?? null,
+          streamId: frameResult.streamId ?? streamId ?? null,
+        };
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        frameResult = await fetchFrame();
+      }
+    } else if (recapturedStillStale) {
+      const publishedFallback = await this.publishFallbackFrameFromToolResult({
+        result,
+        args,
+        context,
+        browserSessionId,
+        agentId,
+        sessionId,
+        streamId,
+        windowId,
+        appId,
+        preferExistingFrame: false,
+      });
+      if (publishedFallback?.framePath) {
+        frameResult = {
+          frame: {
+            type: 'visual',
+            path: publishedFallback.framePath,
+            timestamp: Date.now(),
+          },
+          stream: frameResult.stream ?? null,
+          streamId: frameResult.streamId ?? streamId ?? null,
+        };
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        frameResult = await fetchFrame();
+      }
+    }
+    const finalTs = resolveFrameTimestamp(frameResult.frame as any);
+    const finalStillStale = typeof finalTs === 'number' ? finalTs < actionStartTs : true;
+    if (!frameResult.frame?.path || finalStillStale) {
       const content = Array.isArray(result.content) ? [...result.content] : [];
       content.push({
         type: 'text',
-        text: '⚠️ Browser frame unavailable for this step; continuing without preview frame.',
+        text: finalStillStale
+          ? '⚠️ Browser frame did not update for this step; continuing with the latest available preview frame.'
+          : '⚠️ Browser frame unavailable for this step; continuing without preview frame.',
       });
       return {
         ...result,
         content,
         _meta: {
           ...meta,
-          frameError: 'missing_browser_frame',
+          ...(appId ? { appId } : {}),
+          ...(windowId ? { windowId } : {}),
+          ...(streamId ? { streamId } : {}),
+          frameError: finalStillStale ? 'stale_browser_frame' : 'missing_browser_frame',
         },
       };
     }
@@ -1238,6 +1676,9 @@ export abstract class BaseBrowserTool extends BaseTool {
       content,
       _meta: {
         ...meta,
+        ...(appId ? { appId } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(streamId ? { streamId } : {}),
         latestFramePath: framePath,
         ...(frameHostPath ? { latestFrameHostPath: frameHostPath } : {}),
       },

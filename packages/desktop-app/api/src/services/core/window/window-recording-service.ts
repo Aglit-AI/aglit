@@ -327,9 +327,6 @@ export class WindowRecordingService {
       this.isElectronContext = true;
       verboseLog('✅ [WindowRecordingService] Initialized in Electron context');
 
-      // Trigger accessibility permission request on first launch
-      this.requestAccessibilityPermissions();
-
       this.healthLoggerInterval = setInterval(() => {
         this.logHealthSnapshot();
       }, 30_000);
@@ -570,6 +567,18 @@ export class WindowRecordingService {
   }
 
   private warmScreenCaptureKitWorker(): void {
+    // Keep permission prompts setup-driven. Warming ScreenCaptureKit can trigger
+    // macOS Screen Recording prompts on clean installs.
+    if (process.platform === 'darwin') {
+      const status = this.getScreenRecordingStatus();
+      if (status !== 'granted') {
+        verboseLog(
+          `ℹ️  [WindowRecordingService] Skipping ScreenCaptureKit warmup (screen permission: ${status})`
+        );
+        return;
+      }
+    }
+
     const worker = this.getScreenCaptureKitWorker();
     if (!worker) {
       return;

@@ -379,7 +379,6 @@ export class DesktopService {
     verboseLog(
       `🖥️  [DesktopService] Initialized with ${this.automation.getAutomationMethod()} automation`
     );
-    this.startAutomationPrewarm();
   }
 
   private async getCachedDisplays(): Promise<DisplayInfo[]> {
@@ -891,7 +890,42 @@ export class DesktopService {
 
     const captureTarget = this.desktopStreamCaptureTargets.get(key);
     const label = this.desktopStreamLabels.get(key);
-    const identity = await deriveStreamIdentity(captureTarget, streamType, label);
+    let identity = await deriveStreamIdentity(captureTarget, streamType, label, {
+      windowManager: this.windowManagementService,
+    });
+    if (
+      (!identity.appId ||
+        identity.appId === 'unknown-app' ||
+        !identity.windowId ||
+        identity.windowId === 'unknown') &&
+      this.liveStreamControllerService
+    ) {
+      const existingStream = this.liveStreamControllerService.getStreamState(agentId, sessionId)?.[
+        streamId
+      ] as
+        | {
+            appId?: string;
+            appName?: string;
+            windowId?: string;
+            windowName?: string;
+            appIcon?: string | null;
+          }
+        | undefined;
+      if (
+        existingStream?.appId &&
+        existingStream.appId !== 'unknown-app' &&
+        existingStream.windowId &&
+        existingStream.windowId !== 'unknown'
+      ) {
+        identity = {
+          appId: existingStream.appId,
+          appName: existingStream.appName,
+          windowId: existingStream.windowId,
+          windowName: existingStream.windowName,
+          appIcon: typeof existingStream.appIcon === 'undefined' ? null : existingStream.appIcon,
+        };
+      }
+    }
 
     // Log current state before cleanup
     const hadActiveStream = this.activeDesktopStreams.has(key);
@@ -2292,20 +2326,6 @@ export class DesktopService {
       appName: target.appName ?? target.appId,
       bounds,
     };
-  }
-
-  private startAutomationPrewarm(): void {
-    if (typeof this.automation.prewarm === 'function') {
-      // Fire-and-forget so we don't block startup; this triggers macOS permission dialogs
-      void this.automation
-        .prewarm()
-        .then(() => {
-          verboseLog('✅ [DesktopService] Automation prewarm complete');
-        })
-        .catch(error => {
-          console.warn('⚠️  [DesktopService] Automation prewarm failed:', error);
-        });
-    }
   }
 
   /**

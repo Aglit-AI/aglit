@@ -1005,10 +1005,12 @@ export class StreamStateRepository {
         return;
       }
 
-      const identityUpdates =
-        process.platform === 'win32'
-          ? this.sanitizeIdentityUpdates(existing, { appId, appName, windowId, windowName })
-          : { appId, appName, windowId, windowName };
+      const identityUpdates = this.sanitizeIdentityUpdates(existing, {
+        appId,
+        appName,
+        windowId,
+        windowName,
+      });
 
       const resolvedAppId = (identityUpdates as any).appId ?? existing.appId ?? appId;
       const resolvedAppName = (identityUpdates as any).appName ?? existing.appName ?? appName;

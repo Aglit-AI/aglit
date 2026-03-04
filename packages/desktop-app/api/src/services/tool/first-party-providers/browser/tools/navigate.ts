@@ -33,6 +33,37 @@ const isBlankAttachUrl = (value: unknown): boolean => {
   return normalized === 'about:blank';
 };
 
+const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return false;
+    }
+    const host = parsed.hostname.toLowerCase();
+    const isLocalHost = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+    if (!isLocalHost) {
+      return false;
+    }
+    const pathname = parsed.pathname.toLowerCase();
+    return (
+      pathname === '/json' ||
+      pathname === '/json/version' ||
+      pathname.startsWith('/json/') ||
+      pathname.startsWith('/devtools')
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const isElectronAutomationWindowId = (windowId: unknown): boolean => {
   if (!hasNonEmptyString(windowId)) {
     return false;
@@ -194,8 +225,13 @@ export class NavigateTool extends BaseBrowserTool {
     const runtime = resolveNavigateRuntime(args, windowId);
     const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
     const hasNavigationUrl = hasNonEmptyString(args.url);
+    const diagnosticAttachUrlRequested =
+      runtime === 'electron-automation' &&
+      hasNavigationUrl &&
+      isElectronAutomationDiagnosticUrl(args.url);
     const attachOnlyElectronAutomation =
-      runtime === 'electron-automation' && (!hasNavigationUrl || isBlankAttachUrl(args.url));
+      runtime === 'electron-automation' &&
+      (!hasNavigationUrl || isBlankAttachUrl(args.url) || diagnosticAttachUrlRequested);
     const preferredElectronWindowId =
       runtime === 'electron-automation'
         ? windowId || `electron-automation:${electronAutomationAppId ?? 'default'}`
@@ -249,6 +285,18 @@ export class NavigateTool extends BaseBrowserTool {
               title = await attachedSession.page.title();
             } catch {
               title = '';
+            }
+            if (isElectronAutomationDiagnosticUrl(url)) {
+              return {
+                success: false,
+                sessionId: attachedSession.sessionId,
+                windowId: preferredElectronWindowId || attachedSession.windowId,
+                url,
+                title,
+                error:
+                  `Electron automation attached to CDP diagnostics endpoint (${url}) instead of the app UI. ` +
+                  'Attach without /json/version and ensure the app window is open.',
+              };
             }
             return {
               success: true,
