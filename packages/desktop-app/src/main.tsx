@@ -9,6 +9,7 @@ import { WakeWordSummonListener } from './components/voice/WakeWordSummonListene
 import i18n from './i18n';
 import './index.css';
 import { AvatarTestPage } from './pages/AvatarTestPage';
+import { RemoteAglitPage } from './pages/RemoteAglitPage';
 import { RemoteChatPage } from './pages/RemoteChatPage';
 import { RemoteTwoFactorPage } from './pages/RemoteTwoFactorPage';
 import { useThemeStore } from './stores/themeStore';
@@ -18,8 +19,18 @@ if (typeof window !== 'undefined') {
 }
 
 // Check if we're in remote chat mode early (before splash timing)
-const chatMode = (window as any).__CHAT_MODE__;
+let chatMode = (window as any).__CHAT_MODE__;
 const isTwoFactorMode = chatMode === 'two-factor';
+const startupSearchParams = new URLSearchParams(window.location.search);
+const hasAglitReferenceId = startupSearchParams.get('aglitReferenceId')?.trim().length
+  ? true
+  : false;
+const isRemoteAglitMode =
+  hasAglitReferenceId || startupSearchParams.get('surface')?.trim().toLowerCase() === 'home';
+if (hasAglitReferenceId && !chatMode) {
+  (window as any).__CHAT_MODE__ = 'public';
+  chatMode = 'public';
+}
 const isRemoteChatMode =
   chatMode === 'public' ||
   chatMode === 'user' ||
@@ -30,7 +41,7 @@ const isRemoteChatMode =
 const isAvatarTestMode = window.location.pathname === '/avatar-test';
 
 // Only add minimum splash time for desktop app, not remote chat (which had issues with delays)
-const MIN_STARTUP_SCREEN_MS = isRemoteChatMode || isAvatarTestMode ? 0 : 3500;
+const MIN_STARTUP_SCREEN_MS = isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode ? 0 : 3500;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
 console.log(
@@ -128,6 +139,12 @@ root.render(
           <Route path="*" element={<RemoteTwoFactorPage externalPublicKey={externalPublicKey} />} />
         </Routes>
       </BrowserRouter>
+    ) : isRemoteAglitMode ? (
+      <BrowserRouter>
+        <Routes>
+          <Route path="*" element={<RemoteAglitPage />} />
+        </Routes>
+      </BrowserRouter>
     ) : isRemoteChatMode ? (
       <BrowserRouter>
         <Routes>
@@ -150,7 +167,7 @@ root.render(
 // For remote chat mode, hide splash immediately after React mounts
 // For desktop app, App.tsx controls when splash hides (after APIs load)
 scheduleDependencyStatusMessage();
-if (isRemoteChatMode || isAvatarTestMode) {
+if (isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

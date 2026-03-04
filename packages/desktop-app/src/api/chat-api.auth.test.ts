@@ -125,3 +125,42 @@ describe('ChatAPI.authenticateWithApiKey', () => {
     expect(storeApiKey).toHaveBeenCalledWith('public-session-2', 'sk_test_123');
   });
 });
+
+describe('ChatAPI.initSession', () => {
+  beforeEach(() => {
+    (window as any).__API_BASE_URL__ = 'https://example.com';
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ = 'test-token';
+    jest.clearAllMocks();
+  });
+
+  test('public-remote: does not append agentId query param', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'public-init-1' },
+      })
+    );
+
+    const api = new ChatAPI({ context: 'public-remote', agentId: 'root-agent' });
+    await api.initSession({ agentId: 'root-agent' });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/remote-access/public/api/chats/init');
+    expect(String(url)).not.toContain('agentId=');
+  });
+
+  test('desktop: keeps agentId query param', async () => {
+    (global.fetch as jest.Mock).mockResolvedValue(
+      createMockResponse({
+        status: 200,
+        body: { success: true, sessionId: 'desktop-init-1' },
+      })
+    );
+
+    const api = new ChatAPI({ context: 'desktop', agentId: 'root-agent' });
+    await api.initSession({ agentId: 'root-agent' });
+
+    const [url] = (global.fetch as jest.Mock).mock.calls[0] ?? [];
+    expect(String(url)).toContain('/chats/init?agentId=root-agent');
+  });
+});

@@ -96,6 +96,16 @@ textarea {
   text-align: left;
 }
 
+.markdown-content th img,
+.markdown-content td img {
+  display: block;
+  max-width: min(220px, 100%);
+  max-height: 140px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
 .dark .markdown-content th,
 .dark .markdown-content td {
   border-color: #4b5563;

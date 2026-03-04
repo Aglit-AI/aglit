@@ -23,6 +23,7 @@ import { typedApi } from '../../api/desktop-api';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { ActionConfig, BaseListItem, TabConfig } from '../../components/layouts';
 import { agentKeys } from '../../hooks/useAgents';
+import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
 import { useTypedTranslation } from '../../i18n';
 import { useAgentStore } from '../../stores/agentStore';
@@ -137,6 +138,14 @@ type ReferenceHistoryResponse = {
   };
 };
 
+type ReferenceApiKeySummary = {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsed?: string;
+  keyPreview: string;
+};
+
 type AglitsListItem = BaseListItem & {
   reference?: TrackedReference;
   managedByLabel: string;
@@ -176,6 +185,10 @@ type DetailsTabProps = {
     lastUsed?: string;
   }>;
   apiKeysBusyReferenceId: string | null;
+  demoUrl?: string | null;
+  apiKeys: ReferenceApiKeySummary[];
+  apiKeysLoading: boolean;
+  apiKeysError?: string | null;
 };
 
 type ResourcesTabProps = {
@@ -458,6 +471,10 @@ function DetailsTab({
   onCreateDemo,
   onGenerateApiKey,
   apiKeysBusyReferenceId,
+  demoUrl,
+  apiKeys,
+  apiKeysLoading,
+  apiKeysError,
 }: DetailsTabProps) {
   const { t } = useTypedTranslation();
   const reference = item.reference;
@@ -571,6 +588,61 @@ function DetailsTab({
             className="w-full"
           />
         </div>
+
+        <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
+          <div className="text-[11px] uppercase tracking-wide text-slate-400">Demo URL</div>
+          {demoUrl ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <code className="min-w-0 flex-1 break-all rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200">
+                {demoUrl}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(demoUrl);
+                }}
+                className="inline-flex items-center gap-1 rounded border border-slate-600/70 bg-slate-900 px-2 py-1 text-[11px] text-slate-200 hover:border-slate-500"
+              >
+                <Copy size={12} />
+                Copy
+              </button>
+            </div>
+          ) : (
+            <div className="mt-2 text-xs text-slate-500">Create a demo link to generate a URL.</div>
+          )}
+        </div>
+
+        <div className="mt-3 rounded-lg border border-slate-700/70 bg-slate-950/60 p-3">
+          <div className="text-[11px] uppercase tracking-wide text-slate-400">Active API Keys</div>
+          {apiKeysLoading ? (
+            <div className="mt-2 inline-flex items-center gap-2 text-xs text-slate-300">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              Loading API keys...
+            </div>
+          ) : apiKeysError ? (
+            <div className="mt-2 text-xs text-rose-300">
+              Failed to load API keys: {apiKeysError}
+            </div>
+          ) : apiKeys.length === 0 ? (
+            <div className="mt-2 text-xs text-slate-500">No API keys yet.</div>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {apiKeys.map(key => (
+                <div
+                  key={key.id}
+                  className="rounded border border-slate-700 bg-slate-900/70 px-2 py-2 text-xs"
+                >
+                  <div className="font-medium text-slate-100">{key.name}</div>
+                  <div className="mt-1 font-mono text-[11px] text-slate-300">{key.keyPreview}</div>
+                  <div className="mt-1 text-[11px] text-slate-500">
+                    Created {new Date(key.createdAt).toLocaleString()}
+                    {key.lastUsed ? ` • Last used ${new Date(key.lastUsed).toLocaleString()}` : ''}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -666,8 +738,35 @@ const resolveReferenceIconSrc = (reference: TrackedReference): string | null => 
   return `/system/package-resources/references/${encodeURIComponent(reference.id)}/icon`;
 };
 
+const DEMO_ACCOUNT_HASH_LENGTH = 12;
+
+const buildDemoAccountHash = (seed: string): string => {
+  const normalized = seed.trim().toLowerCase();
+  if (!normalized) {
+    return '';
+  }
+
+  let primary = 0x811c9dc5;
+  let secondary = 0x9e3779b9;
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+
+    primary ^= code;
+    primary = Math.imul(primary, 0x01000193);
+
+    secondary ^= code + i;
+    secondary = Math.imul(secondary, 0x85ebca6b);
+  }
+
+  const primaryPart = (primary >>> 0).toString(36).padStart(7, '0');
+  const secondaryPart = (secondary >>> 0).toString(36).padStart(7, '0');
+  return `u${primaryPart}${secondaryPart}`.slice(0, 1 + DEMO_ACCOUNT_HASH_LENGTH);
+};
+
 export function AglitsPage() {
   const { t } = useTypedTranslation();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -705,6 +804,23 @@ export function AglitsPage() {
   const [historyLoadingReferenceId, setHistoryLoadingReferenceId] = useState<string | null>(null);
 
   const [apiKeysBusyReferenceId, setApiKeysBusyReferenceId] = useState<string | null>(null);
+  const [demoUrlByReference, setDemoUrlByReference] = useState<Record<string, string | null>>({});
+  const [apiKeysByReference, setApiKeysByReference] = useState<
+    Record<string, ReferenceApiKeySummary[]>
+  >({});
+  const [apiKeysLoadErrorByReference, setApiKeysLoadErrorByReference] = useState<
+    Record<string, string | null>
+  >({});
+  const [apiKeysLoadingReferenceId, setApiKeysLoadingReferenceId] = useState<string | null>(null);
+
+  const demoAccountHash = useMemo(() => {
+    const accountSeed =
+      (typeof user?.userId === 'string' && user.userId.trim()) ||
+      (typeof user?.id === 'string' && user.id.trim()) ||
+      (typeof user?.email === 'string' && user.email.trim().toLowerCase()) ||
+      '';
+    return buildDemoAccountHash(accountSeed);
+  }, [user?.email, user?.id, user?.userId]);
 
   const loadReferences = useCallback(async () => {
     setIsLoading(true);
@@ -809,6 +925,43 @@ export function AglitsPage() {
     }
   }, []);
 
+  const loadReferenceApiKeys = useCallback(async (referenceId: string) => {
+    setApiKeysLoadingReferenceId(referenceId);
+    setApiKeysLoadErrorByReference(prev => ({
+      ...prev,
+      [referenceId]: null,
+    }));
+
+    try {
+      const response = await typedApi.call<{
+        success: boolean;
+        error?: string;
+        apiKeys?: ReferenceApiKeySummary[];
+      }>({
+        method: 'GET',
+        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
+      });
+
+      if (!response?.success) {
+        throw new Error(response?.error || 'Failed to load API keys');
+      }
+
+      setApiKeysByReference(prev => ({
+        ...prev,
+        [referenceId]: Array.isArray(response.apiKeys) ? response.apiKeys : [],
+      }));
+    } catch (loadKeysError) {
+      const message =
+        loadKeysError instanceof Error ? loadKeysError.message : 'Failed to load API keys';
+      setApiKeysLoadErrorByReference(prev => ({
+        ...prev,
+        [referenceId]: message,
+      }));
+    } finally {
+      setApiKeysLoadingReferenceId(current => (current === referenceId ? null : current));
+    }
+  }, []);
+
   const createDemo = useCallback(
     async (referenceId: string) => {
       setApiKeysBusyReferenceId(referenceId);
@@ -858,7 +1011,9 @@ export function AglitsPage() {
           runtimeUrl?.hostname === '127.0.0.1' ||
           runtimeUrl?.hostname === '::1';
         const demoOrigin = isProductionBuild
-          ? 'https://demo.aglit.ai'
+          ? demoAccountHash
+            ? `https://${demoAccountHash}.demo.aglit.ai`
+            : 'https://demo.aglit.ai'
           : typeof configuredRemoteAccessRuntimeOrigin === 'string' &&
               configuredRemoteAccessRuntimeOrigin.trim().length > 0
             ? configuredRemoteAccessRuntimeOrigin.trim()
@@ -867,11 +1022,16 @@ export function AglitsPage() {
               : runtimeOrigin && !runtimeOrigin.startsWith('file://')
                 ? runtimeOrigin
                 : 'https://app.aglit.ai';
-        const demoUrl = `${demoOrigin.replace(/\/$/, '')}/?aglitReferenceId=${encodeURIComponent(referenceId)}`;
+        const demoUrl = `${demoOrigin.replace(/\/$/, '')}/remote-access/public?aglitReferenceId=${encodeURIComponent(referenceId)}`;
         const clipboardPayload = demoUrl;
         if (navigator?.clipboard?.writeText) {
           await navigator.clipboard.writeText(clipboardPayload);
         }
+        setDemoUrlByReference(prev => ({
+          ...prev,
+          [referenceId]: demoUrl,
+        }));
+        await loadReferenceApiKeys(referenceId);
         setRefreshMessage(t('aglitsPage.messages.demoCreated', { url: demoUrl }));
         toast.success(t('aglitsPage.toasts.demoCreated'));
       } catch (error) {
@@ -882,7 +1042,7 @@ export function AglitsPage() {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [t, toast]
+    [demoAccountHash, loadReferenceApiKeys, t, toast]
   );
 
   const generateReferenceApiKey = useCallback(
@@ -918,6 +1078,8 @@ export function AglitsPage() {
         throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
       }
 
+      await loadReferenceApiKeys(referenceId);
+
       return {
         id: response.apiKey.id,
         name: response.apiKey.name,
@@ -926,7 +1088,7 @@ export function AglitsPage() {
         lastUsed: response.apiKey.lastUsed,
       };
     },
-    [t]
+    [loadReferenceApiKeys, t]
   );
 
   const importPackage = useCallback(
@@ -1132,6 +1294,30 @@ export function AglitsPage() {
     return historyLoadErrorByReference[referenceId] || null;
   }, [historyLoadErrorByReference, selectedItem?.reference?.id]);
 
+  const selectedDemoUrl = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return null;
+    }
+    return demoUrlByReference[referenceId] || null;
+  }, [demoUrlByReference, selectedItem?.reference?.id]);
+
+  const selectedApiKeys = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return [];
+    }
+    return apiKeysByReference[referenceId] || [];
+  }, [apiKeysByReference, selectedItem?.reference?.id]);
+
+  const selectedApiKeysError = useMemo(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId) {
+      return null;
+    }
+    return apiKeysLoadErrorByReference[referenceId] || null;
+  }, [apiKeysLoadErrorByReference, selectedItem?.reference?.id]);
+
   const copySourcePointer = useCallback(
     async (pointer: string) => {
       const trimmed = pointer.trim();
@@ -1177,6 +1363,12 @@ export function AglitsPage() {
           onCreateDemo: createDemo,
           onGenerateApiKey: generateReferenceApiKey,
           apiKeysBusyReferenceId,
+          demoUrl: selectedDemoUrl,
+          apiKeys: selectedApiKeys,
+          apiKeysLoading:
+            !!selectedItem?.reference?.id &&
+            apiKeysLoadingReferenceId === selectedItem.reference.id,
+          apiKeysError: selectedApiKeysError,
         },
       },
       {
@@ -1216,9 +1408,13 @@ export function AglitsPage() {
     historyLoadingReferenceId,
     highlightedResourceId,
     apiKeysBusyReferenceId,
+    apiKeysLoadingReferenceId,
     openResource,
     refreshMessage,
     resourceLoadingReferenceId,
+    selectedApiKeys,
+    selectedApiKeysError,
+    selectedDemoUrl,
     selectedHistory,
     selectedHistoryError,
     selectedItem?.reference?.id,
@@ -1294,6 +1490,28 @@ export function AglitsPage() {
     historyByReference,
     historyLoadingReferenceId,
     loadReferenceHistory,
+    selectedItem?.reference?.id,
+  ]);
+
+  useEffect(() => {
+    const referenceId = selectedItem?.reference?.id;
+    if (!referenceId || activeTabId !== 'details') {
+      return;
+    }
+
+    if (
+      !apiKeysByReference[referenceId] &&
+      !apiKeysLoadErrorByReference[referenceId] &&
+      apiKeysLoadingReferenceId !== referenceId
+    ) {
+      void loadReferenceApiKeys(referenceId);
+    }
+  }, [
+    activeTabId,
+    apiKeysByReference,
+    apiKeysLoadErrorByReference,
+    apiKeysLoadingReferenceId,
+    loadReferenceApiKeys,
     selectedItem?.reference?.id,
   ]);
 

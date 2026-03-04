@@ -737,9 +737,13 @@ export class ChatAPI {
 
     const normalizedAgentId = agentId.trim();
 
-    // Use consolidated route - all contexts use /chats/init
+    // Use consolidated route.
+    // Public remote chat resolves agent from subdomain/session context, so do not pass agentId.
     const basePath = this.getRoutePath(ChatApiEndpoint.INIT_SESSION);
-    const path = `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
+    const path =
+      this.context === 'public-remote'
+        ? basePath
+        : `${basePath}?agentId=${encodeURIComponent(normalizedAgentId)}`;
 
     const body: Record<string, any> = {};
     if (provider) body.provider = provider;

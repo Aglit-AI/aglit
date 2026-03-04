@@ -56,6 +56,17 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Keep markdown table screenshots compact/readable */
+.markdown-content td img,
+.markdown-content th img {
+  display: block;
+  max-width: min(220px, 100%);
+  max-height: 140px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
 /* iOS safe area support - extend backgrounds to fill safe areas */
 .safe-area-container {
   min-height: 100vh;

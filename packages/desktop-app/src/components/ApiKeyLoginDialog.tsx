@@ -3,7 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChatApiEndpoint, requestChatApi } from '@aglit-ai/types';
-import { AlertTriangle, Key } from 'lucide-react';
+import { AlertTriangle, Key, Loader2 } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import {
@@ -13,6 +13,7 @@ import {
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
 } from '../config/api';
+import { ApiKeyGenerator } from '../pages/agent/components/shared/ApiKeyGenerator';
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import { storeApiKey } from '../utils/symmetricCrypto';
 import { Dialog } from './Dialog';
@@ -37,6 +38,22 @@ interface AglitAccessPayload {
   apiKeyName?: string;
 }
 
+interface GeneratedReferenceApiKey {
+  id: string;
+  name: string;
+  key: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
+interface ReferenceApiKeySummary {
+  id: string;
+  name: string;
+  keyPreview: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
 export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   isOpen,
   onSuccess,
@@ -47,6 +64,9 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
   const [apiKey, setApiKey] = useState('');
   const [validating, setValidating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeReferenceKeys, setActiveReferenceKeys] = useState<ReferenceApiKeySummary[]>([]);
+  const [referenceKeysLoading, setReferenceKeysLoading] = useState(false);
+  const [referenceKeysError, setReferenceKeysError] = useState<string | null>(null);
   const hasAttemptedStoredKeyRef = useRef(false);
   const trackEvent = useCallback((eventName: string, payload?: Record<string, unknown>) => {
     analyticsService.trackEvent(eventName, {
@@ -69,6 +89,100 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
     }
     return '/remote-access/public/api';
   }, []);
+
+  const isPublicChatMode = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    return (window as any).__CHAT_MODE__ === 'public';
+  }, []);
+
+  const aglitReferenceId = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return null;
+    }
+    const value = new URLSearchParams(window.location.search).get('aglitReferenceId');
+    if (!value || value.trim().length === 0) {
+      return null;
+    }
+    return value.trim();
+  }, []);
+
+  const canManageReferenceApiKeys = useMemo(() => {
+    if (!aglitReferenceId || typeof window === 'undefined') {
+      return false;
+    }
+    return typeof window.electronAPI?.invoke === 'function';
+  }, [aglitReferenceId]);
+
+  const invokeDesktopApi = useCallback(
+    async <T,>(request: { method: string; path: string; body?: unknown }): Promise<T> => {
+      const invoke = window.electronAPI?.invoke;
+      if (typeof invoke !== 'function') {
+        throw new Error('Desktop API is unavailable');
+      }
+      const result = await invoke('api', request);
+      return result as T;
+    },
+    []
+  );
+
+  const loadReferenceApiKeys = useCallback(async () => {
+    if (!aglitReferenceId || !canManageReferenceApiKeys) {
+      return;
+    }
+
+    setReferenceKeysLoading(true);
+    setReferenceKeysError(null);
+    try {
+      const response = await invokeDesktopApi<{
+        success: boolean;
+        error?: string;
+        apiKeys?: ReferenceApiKeySummary[];
+      }>({
+        method: 'GET',
+        path: `/system/package-resources/references/${encodeURIComponent(aglitReferenceId)}/api-keys`,
+      });
+
+      if (!response?.success) {
+        throw new Error(response?.error || 'Failed to load API keys');
+      }
+
+      setActiveReferenceKeys(Array.isArray(response.apiKeys) ? response.apiKeys : []);
+    } catch (loadError) {
+      const message =
+        loadError instanceof Error ? loadError.message : 'Failed to load API keys for this aglit';
+      setReferenceKeysError(message);
+    } finally {
+      setReferenceKeysLoading(false);
+    }
+  }, [aglitReferenceId, canManageReferenceApiKeys, invokeDesktopApi]);
+
+  const generateReferenceApiKey = useCallback(
+    async (apiKeyName: string): Promise<GeneratedReferenceApiKey> => {
+      if (!aglitReferenceId) {
+        throw new Error('Missing aglit reference ID');
+      }
+
+      const response = await invokeDesktopApi<{
+        success: boolean;
+        error?: string;
+        apiKey?: GeneratedReferenceApiKey;
+      }>({
+        method: 'POST',
+        path: `/system/package-resources/references/${encodeURIComponent(aglitReferenceId)}/api-keys`,
+        body: { name: apiKeyName },
+      });
+
+      if (!response?.success || !response.apiKey?.key) {
+        throw new Error(response?.error || 'Failed to generate API key');
+      }
+
+      await loadReferenceApiKeys();
+      return response.apiKey;
+    },
+    [aglitReferenceId, invokeDesktopApi, loadReferenceApiKeys]
+  );
 
   const submitApiKey = useCallback(
     async (rawKey: string, isAuto = false) => {
@@ -93,6 +207,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           baseUrl: resolvedBaseUrl,
           endpoint: ChatApiEndpoint.AUTHENTICATE,
           params: {},
+          context: isPublicChatMode ? 'public' : 'user',
           query:
             typeof window !== 'undefined'
               ? {
@@ -101,9 +216,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
                     undefined,
                 }
               : undefined,
-          headers: {
-            ...getRemoteUserAuthHeaders(),
-          },
+          headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
           body: { apiKey: trimmedKey, cryptoEnabled: true },
           credentials: 'include',
         });
@@ -176,7 +289,15 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
         setValidating(false);
       }
     },
-    [onSuccess, remoteChatApiBasePath, t, trackEvent, setActiveAglitAccess, clearActiveAglitAccess]
+    [
+      onSuccess,
+      remoteChatApiBasePath,
+      t,
+      trackEvent,
+      setActiveAglitAccess,
+      clearActiveAglitAccess,
+      isPublicChatMode,
+    ]
   );
 
   useEffect(() => {
@@ -215,6 +336,13 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
       console.warn('⚠️ Failed to access stored API key:', storageError);
     }
   }, [isOpen, submitApiKey, trackEvent]);
+
+  useEffect(() => {
+    if (!isOpen || !canManageReferenceApiKeys) {
+      return;
+    }
+    void loadReferenceApiKeys();
+  }, [canManageReferenceApiKeys, isOpen, loadReferenceApiKeys]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -257,6 +385,58 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
             disabled={validating}
           />
         </div>
+
+        {canManageReferenceApiKeys ? (
+          <div className="rounded-lg border border-blue-500/20 bg-slate-900/40 p-3 space-y-3">
+            <div className="text-xs font-semibold uppercase tracking-wide text-blue-200/80">
+              Generate API Key
+            </div>
+            <ApiKeyGenerator
+              variant="compact"
+              onGenerateApiKey={generateReferenceApiKey}
+              onKeyGenerated={generated => {
+                setApiKey(generated.key);
+                setReferenceKeysError(null);
+              }}
+            />
+
+            <div className="rounded-md border border-slate-700/70 bg-slate-950/70 p-2.5">
+              <div className="text-[11px] uppercase tracking-wide text-slate-400">
+                Active API Keys
+              </div>
+              {referenceKeysLoading ? (
+                <div className="mt-2 inline-flex items-center gap-1.5 text-xs text-slate-300">
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                  Loading...
+                </div>
+              ) : referenceKeysError ? (
+                <div className="mt-2 text-xs text-rose-300">{referenceKeysError}</div>
+              ) : activeReferenceKeys.length === 0 ? (
+                <div className="mt-2 text-xs text-slate-500">No API keys yet.</div>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  {activeReferenceKeys.map(key => (
+                    <div
+                      key={key.id}
+                      className="rounded border border-slate-700 bg-slate-900/70 px-2 py-2 text-xs"
+                    >
+                      <div className="font-medium text-slate-100">{key.name}</div>
+                      <div className="mt-1 font-mono text-[11px] text-slate-300">
+                        {key.keyPreview}
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        Created {new Date(key.createdAt).toLocaleString()}
+                        {key.lastUsed
+                          ? ` • Last used ${new Date(key.lastUsed).toLocaleString()}`
+                          : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : null}
 
         <div className="flex justify-end pt-4 border-t border-blue-400/20">
           <button
