@@ -1,6 +1,7 @@
 import {
   getApiUrl,
   getPublicChatApiKey,
+  getPublicChatAuthSessionId,
   getRemoteSessionClientId,
   getRemoteSessionToken,
   getRemoteUserAuthHeaders,
@@ -13,6 +14,10 @@ import {
   isEncryptedEnvelope,
   type EncryptedPayloadEnvelope,
 } from '../utils/requestEncryption';
+import {
+  decryptBody as decryptSymmetricBody,
+  isEncryptedPayload as isSymmetricEncryptedPayload,
+} from '../utils/symmetricCrypto';
 
 // API request interface for the generic call method
 export interface APIRequest<TBody = unknown> {
@@ -124,6 +129,11 @@ class ApiClient {
 
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
+    const isPublicChatMode =
+      typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
+    if (isPublicChatMode && !normalized.startsWith('/remote-access/user')) {
+      return true;
+    }
     return (
       normalized.startsWith('/remote-access/public') ||
       normalized.startsWith('/sessions') ||
@@ -282,9 +292,18 @@ class ApiClient {
       const isPublicChatMode =
         typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
       const publicChatApiKey = getPublicChatApiKey();
+      const publicChatSessionId = getPublicChatAuthSessionId();
+      const normalizedResolvedPath = resolvedPath.startsWith('/')
+        ? resolvedPath
+        : `/${resolvedPath}`;
+      const isPublicAuthPath =
+        normalizedResolvedPath === '/chats/auth' ||
+        normalizedResolvedPath === '/remote-access/public/api/chats/auth';
+      const shouldAttachKeyHeader = !publicChatSessionId || isPublicAuthPath;
       if (
         isPublicChatMode &&
         publicChatApiKey &&
+        shouldAttachKeyHeader &&
         this.shouldAttachPublicChatKey(resolvedPath) &&
         !this.hasHeader(headers, 'x-api-key')
       ) {
@@ -389,7 +408,10 @@ class ApiClient {
 
       const contentType = response.headers.get('content-type') || '';
       const isJsonResponse = contentType.includes('application/json');
-      const isEncryptedResponse = response.headers.get('x-aglit-encrypted') === '1';
+      const encryptedHeader = response.headers.get('x-aglit-encrypted');
+      const isEncryptedResponse =
+        encryptedHeader === '1' ||
+        (typeof encryptedHeader === 'string' && encryptedHeader.toLowerCase() === 'true');
       const responseText = await response.text();
       let parsedBody: unknown = null;
 
@@ -404,11 +426,22 @@ class ApiClient {
           }
 
           if (isEncryptedResponse) {
-            if (!isEncryptedEnvelope(jsonPayload)) {
-              throw new Error('Encrypted response payload was malformed');
+            if (isPublicChatMode) {
+              const publicSessionId = getPublicChatAuthSessionId();
+              if (!publicSessionId) {
+                throw new Error('Public chat session is missing for encrypted response');
+              }
+              if (!isSymmetricEncryptedPayload(jsonPayload)) {
+                throw new Error('Encrypted public response payload was malformed');
+              }
+              parsedBody = await decryptSymmetricBody(publicSessionId, jsonPayload);
+            } else {
+              if (!isEncryptedEnvelope(jsonPayload)) {
+                throw new Error('Encrypted response payload was malformed');
+              }
+              // Device-based encryption (2FA user remote sessions)
+              parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
             }
-            // Device-based encryption
-            parsedBody = await decryptPayload(jsonPayload as EncryptedPayloadEnvelope);
           } else {
             parsedBody = jsonPayload;
           }

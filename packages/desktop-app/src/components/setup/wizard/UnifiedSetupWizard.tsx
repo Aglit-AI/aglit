@@ -22,6 +22,7 @@ import { AnywhereAccessMobileStep } from './steps/AnywhereAccessMobileStep';
 import { ChromeExtensionStep } from './steps/ChromeExtensionStep';
 import { ChromeJsFallbackStep } from './steps/ChromeJsFallbackStep';
 import {
+  type DesktopPermissionCard,
   type DesktopPermissionStatus,
   DesktopPermissionsStep,
 } from './steps/DesktopPermissionsStep';
@@ -51,9 +52,27 @@ type MacOSPermissionsStatus = {
   supported: boolean;
   accessibility: DesktopPermissionStatus;
   screenRecording: DesktopPermissionStatus;
+  camera: DesktopPermissionStatus;
+  microphone: DesktopPermissionStatus;
+  appleEvents: DesktopPermissionStatus;
+  localNetwork: DesktopPermissionStatus;
+  bluetooth: DesktopPermissionStatus;
+  filesAndFolders: DesktopPermissionStatus;
+  networkVolumes: DesktopPermissionStatus;
+  removableVolumes: DesktopPermissionStatus;
 };
 
-type SetupPermissionKind = 'screen-recording' | 'accessibility';
+type SetupPermissionKind =
+  | 'screen-recording'
+  | 'accessibility'
+  | 'camera'
+  | 'microphone'
+  | 'apple-events'
+  | 'local-network'
+  | 'bluetooth'
+  | 'files-and-folders'
+  | 'network-volumes'
+  | 'removable-volumes';
 
 const CHROME_EXTENSION_STORE_URL =
   'https://chromewebstore.google.com/detail/aglit-ai/bbobmchijgohbkajmidhccpdgmdfinno';
@@ -66,6 +85,14 @@ const DEFAULT_MACOS_PERMISSIONS_STATUS: MacOSPermissionsStatus = {
   supported: false,
   accessibility: 'unknown',
   screenRecording: 'unknown',
+  camera: 'unknown',
+  microphone: 'unknown',
+  appleEvents: 'unknown',
+  localNetwork: 'unknown',
+  bluetooth: 'unknown',
+  filesAndFolders: 'unknown',
+  networkVolumes: 'unknown',
+  removableVolumes: 'unknown',
 };
 
 function normalizePermissionStatus(value: unknown): DesktopPermissionStatus {
@@ -79,10 +106,6 @@ function normalizePermissionStatus(value: unknown): DesktopPermissionStatus {
     return value;
   }
   return 'unknown';
-}
-
-function areDesktopPermissionsGranted(status: MacOSPermissionsStatus): boolean {
-  return status.accessibility === 'granted' && status.screenRecording === 'granted';
 }
 
 export function UnifiedSetupWizard({
@@ -116,12 +139,19 @@ export function UnifiedSetupWizard({
   const [desktopPermissionsStatus, setDesktopPermissionsStatus] = useState<MacOSPermissionsStatus>(
     DEFAULT_MACOS_PERMISSIONS_STATUS
   );
-  const [desktopPermissionPending, setDesktopPermissionPending] = useState<{
-    accessibility: boolean;
-    'screen-recording': boolean;
-  }>({
+  const [desktopPermissionPending, setDesktopPermissionPending] = useState<
+    Record<SetupPermissionKind, boolean>
+  >({
     accessibility: false,
     'screen-recording': false,
+    camera: false,
+    microphone: false,
+    'apple-events': false,
+    'local-network': false,
+    bluetooth: false,
+    'files-and-folders': false,
+    'network-volumes': false,
+    'removable-volumes': false,
   });
   const [desktopPermissionMessage, setDesktopPermissionMessage] = useState<string | null>(null);
 
@@ -141,7 +171,6 @@ export function UnifiedSetupWizard({
   const autoOpenCheckedRef = useRef(false);
   const deferredOpenOptionsRef = useRef<OpenSetupWizardOptions | undefined>(undefined);
   const geminiAutoLaunchAttemptedRef = useRef(false);
-  const permissionReopenInFlightRef = useRef(false);
 
   const wakeWordSummonEnabled = providerSettingsStore(state => state.wakeWordSummonEnabled);
   const setWakeWordSummonEnabled = providerSettingsStore(state => state.setWakeWordSummonEnabled);
@@ -376,15 +405,22 @@ export function UnifiedSetupWizard({
         supported: Boolean(response?.supported),
         accessibility: normalizePermissionStatus(response?.accessibility),
         screenRecording: normalizePermissionStatus(response?.screenRecording),
+        camera: normalizePermissionStatus(response?.camera),
+        microphone: normalizePermissionStatus(response?.microphone),
+        appleEvents: normalizePermissionStatus(response?.appleEvents),
+        localNetwork: normalizePermissionStatus(response?.localNetwork),
+        bluetooth: normalizePermissionStatus(response?.bluetooth),
+        filesAndFolders: normalizePermissionStatus(response?.filesAndFolders),
+        networkVolumes: normalizePermissionStatus(response?.networkVolumes),
+        removableVolumes: normalizePermissionStatus(response?.removableVolumes),
       };
       setDesktopPermissionsStatus(nextStatus);
       return nextStatus;
     } catch (error) {
       console.warn('[UnifiedSetupWizard] Failed to refresh macOS permissions status:', error);
       const fallback: MacOSPermissionsStatus = {
+        ...DEFAULT_MACOS_PERMISSIONS_STATUS,
         supported: true,
-        accessibility: 'unknown',
-        screenRecording: 'unknown',
       };
       setDesktopPermissionsStatus(fallback);
       return fallback;
@@ -418,15 +454,12 @@ export function UnifiedSetupWizard({
   );
 
   const refreshSetupStatuses = useCallback(async () => {
-    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus, nextDesktopPermissions] =
-      await Promise.all([
-        checkGeminiReady(),
-        refreshChromeExtensionStatus(),
-        fetchProviderSetupStatus(),
-        isMac
-          ? refreshDesktopPermissionsStatus()
-          : Promise.resolve(DEFAULT_MACOS_PERMISSIONS_STATUS),
-      ]);
+    const [nextGeminiReady, nextChromeStatus, nextProviderSetupStatus] = await Promise.all([
+      checkGeminiReady(),
+      refreshChromeExtensionStatus(),
+      fetchProviderSetupStatus(),
+      isMac ? refreshDesktopPermissionsStatus() : Promise.resolve(DEFAULT_MACOS_PERMISSIONS_STATUS),
+    ]);
     const nextChromeJs = showChromeJsFallbackStep ? await checkChromeJsStatus() : chromeJsStatus;
     const nextProviderConfigured = Boolean(nextProviderSetupStatus.providerSettings?.chatProvider);
     setProviderConfigured(nextProviderConfigured);
@@ -434,7 +467,7 @@ export function UnifiedSetupWizard({
     return {
       providerConfigured: nextProviderConfigured,
       geminiReady: nextGeminiReady,
-      desktopPermissionsReady: !isMac || areDesktopPermissionsGranted(nextDesktopPermissions),
+      desktopPermissionsReady: true,
       chromeNeedsSetup:
         !showChromeJsFallbackStep && shouldShowChromeExtensionSetup(nextChromeStatus),
       chromeJsReady: !showChromeJsFallbackStep || Boolean(nextChromeJs?.jsAccessEnabled),
@@ -461,6 +494,136 @@ export function UnifiedSetupWizard({
     return null;
   }, [chromeExtensionStatus, getChromeExtensionSetupBlocker]);
 
+  const desktopPermissionCards = useMemo<DesktopPermissionCard[]>(
+    () => [
+      {
+        key: 'accessibility',
+        title: 'Accessibility',
+        description: 'Needed to click, type, and inspect native app UI.',
+        detail:
+          'Core desktop automation permission. If skipped now, it will be requested only when a desktop tool needs it.',
+        status: desktopPermissionsStatus.accessibility,
+        pending: desktopPermissionPending.accessibility,
+        requestLabel: 'Open accessibility settings',
+        onRequest: () => {
+          void requestDesktopPermission('accessibility');
+        },
+        required: true,
+      },
+      {
+        key: 'screen-recording',
+        title: 'Screen Recording',
+        description: 'Needed for screenshots, visual context, and desktop capture.',
+        detail:
+          'Core desktop automation permission. If skipped now, it will be requested only when a capture tool needs it.',
+        status: desktopPermissionsStatus.screenRecording,
+        pending: desktopPermissionPending['screen-recording'],
+        requestLabel: 'Request screen recording',
+        onRequest: () => {
+          void requestDesktopPermission('screen-recording');
+        },
+        required: true,
+      },
+      {
+        key: 'camera',
+        title: 'Camera',
+        description: 'Used for camera capture tools and camera-based workflows.',
+        detail: 'Optional. Requested only when camera features are used.',
+        status: desktopPermissionsStatus.camera,
+        pending: desktopPermissionPending.camera,
+        requestLabel: 'Request camera access',
+        onRequest: () => {
+          void requestDesktopPermission('camera');
+        },
+      },
+      {
+        key: 'microphone',
+        title: 'Microphone',
+        description: 'Used for voice capture and audio recording tools.',
+        detail: 'Optional. Requested only when microphone features are used.',
+        status: desktopPermissionsStatus.microphone,
+        pending: desktopPermissionPending.microphone,
+        requestLabel: 'Request microphone access',
+        onRequest: () => {
+          void requestDesktopPermission('microphone');
+        },
+      },
+      {
+        key: 'apple-events',
+        title: 'Automation (Apple Events)',
+        description: 'Allows controlling other apps through macOS Automation.',
+        detail: 'Optional. Requested by app-control tools when needed.',
+        status: desktopPermissionsStatus.appleEvents,
+        pending: desktopPermissionPending['apple-events'],
+        requestLabel: 'Open automation settings',
+        onRequest: () => {
+          void requestDesktopPermission('apple-events');
+        },
+      },
+      {
+        key: 'local-network',
+        title: 'Local Network',
+        description: 'Used for smart-home and local device discovery.',
+        detail: 'Optional. Requested by network-device tools when needed.',
+        status: desktopPermissionsStatus.localNetwork,
+        pending: desktopPermissionPending['local-network'],
+        requestLabel: 'Open local network settings',
+        onRequest: () => {
+          void requestDesktopPermission('local-network');
+        },
+      },
+      {
+        key: 'bluetooth',
+        title: 'Bluetooth',
+        description: 'Used for Bluetooth smart-home device discovery.',
+        detail: 'Optional. Requested by Bluetooth device tools when needed.',
+        status: desktopPermissionsStatus.bluetooth,
+        pending: desktopPermissionPending.bluetooth,
+        requestLabel: 'Open Bluetooth settings',
+        onRequest: () => {
+          void requestDesktopPermission('bluetooth');
+        },
+      },
+      {
+        key: 'files-and-folders',
+        title: 'Files & Folders',
+        description: 'Used for Desktop/Documents/Downloads file automation.',
+        detail: 'Optional. Requested when tools access protected folders.',
+        status: desktopPermissionsStatus.filesAndFolders,
+        pending: desktopPermissionPending['files-and-folders'],
+        requestLabel: 'Open files & folders settings',
+        onRequest: () => {
+          void requestDesktopPermission('files-and-folders');
+        },
+      },
+      {
+        key: 'network-volumes',
+        title: 'Network Volumes',
+        description: 'Used when tools access mounted network drives.',
+        detail: 'Optional. Requested only when network volume access is needed.',
+        status: desktopPermissionsStatus.networkVolumes,
+        pending: desktopPermissionPending['network-volumes'],
+        requestLabel: 'Open network volumes settings',
+        onRequest: () => {
+          void requestDesktopPermission('network-volumes');
+        },
+      },
+      {
+        key: 'removable-volumes',
+        title: 'Removable Volumes',
+        description: 'Used when tools access USB/external removable drives.',
+        detail: 'Optional. Requested only when removable volume access is needed.',
+        status: desktopPermissionsStatus.removableVolumes,
+        pending: desktopPermissionPending['removable-volumes'],
+        requestLabel: 'Open removable volumes settings',
+        onRequest: () => {
+          void requestDesktopPermission('removable-volumes');
+        },
+      },
+    ],
+    [desktopPermissionPending, desktopPermissionsStatus, requestDesktopPermission]
+  );
+
   const steps = useMemo<UnifiedSetupStepDefinition[]>(() => {
     const result: UnifiedSetupStepDefinition[] = [
       {
@@ -474,7 +637,7 @@ export function UnifiedSetupWizard({
       result.push({
         key: 'desktop-permissions',
         label: 'Desktop permissions',
-        description: 'Grant Accessibility and Screen Recording on macOS.',
+        description: 'Review and pre-grant macOS automation permissions.',
       });
     }
 
@@ -529,10 +692,7 @@ export function UnifiedSetupWizard({
     [chromeExtensionStatus, shouldShowChromeExtensionSetup, showChromeJsFallbackStep]
   );
 
-  const isDesktopPermissionsReady = useMemo(
-    () => !isMac || areDesktopPermissionsGranted(desktopPermissionsStatus),
-    [desktopPermissionsStatus, isMac]
-  );
+  const isDesktopPermissionsReady = useMemo(() => true, []);
 
   const isChromeJsReady = useMemo(
     () => !showChromeJsFallbackStep || chromeJsStatus.jsAccessEnabled,
@@ -607,9 +767,6 @@ export function UnifiedSetupWizard({
       if (!source.geminiReady) {
         return 'provider-selection';
       }
-      if (!source.desktopPermissionsReady && isMac) {
-        return 'desktop-permissions';
-      }
       if (source.chromeNeedsSetup) {
         return 'chrome-extension';
       }
@@ -623,7 +780,6 @@ export function UnifiedSetupWizard({
       isChromeExtensionReady,
       isChromeJsReady,
       isDesktopPermissionsReady,
-      isMac,
       isWindows,
       showChromeJsFallbackStep,
     ]
@@ -720,49 +876,6 @@ export function UnifiedSetupWizard({
     determineInitialStep,
     initialSetupChecked,
     refreshSetupStatuses,
-    skipSetupFlag,
-  ]);
-
-  useEffect(() => {
-    if (skipSetupFlag || !isMac || !initialSetupChecked || !dependencyInstallChecked) {
-      return;
-    }
-
-    const checkAndReopenIfNeeded = async () => {
-      if (isOpen || permissionReopenInFlightRef.current) {
-        return;
-      }
-      permissionReopenInFlightRef.current = true;
-      try {
-        const status = await refreshDesktopPermissionsStatus();
-        if (!areDesktopPermissionsGranted(status)) {
-          setCurrentStepKey('desktop-permissions');
-          setIsOpen(true);
-        }
-      } finally {
-        permissionReopenInFlightRef.current = false;
-      }
-    };
-
-    const handleWindowFocus = () => {
-      void checkAndReopenIfNeeded();
-    };
-
-    window.addEventListener('focus', handleWindowFocus);
-    const timer = setInterval(() => {
-      void checkAndReopenIfNeeded();
-    }, 45000);
-
-    return () => {
-      window.removeEventListener('focus', handleWindowFocus);
-      clearInterval(timer);
-    };
-  }, [
-    dependencyInstallChecked,
-    initialSetupChecked,
-    isMac,
-    isOpen,
-    refreshDesktopPermissionsStatus,
     skipSetupFlag,
   ]);
 
@@ -1096,13 +1209,7 @@ export function UnifiedSetupWizard({
       }
 
       if (currentStepKey === 'desktop-permissions') {
-        const status = await refreshDesktopPermissionsStatus();
-        if (!areDesktopPermissionsGranted(status)) {
-          setNextValidationMessage(
-            'Grant Accessibility and Screen Recording in macOS before continuing.'
-          );
-          return;
-        }
+        await refreshDesktopPermissionsStatus();
       }
 
       if (currentStepKey === 'chrome-extension' && !showChromeJsFallbackStep) {
@@ -1207,17 +1314,8 @@ export function UnifiedSetupWizard({
       case 'desktop-permissions':
         return (
           <DesktopPermissionsStep
-            accessibilityStatus={desktopPermissionsStatus.accessibility}
-            screenRecordingStatus={desktopPermissionsStatus.screenRecording}
-            accessibilityPending={desktopPermissionPending.accessibility}
-            screenRecordingPending={desktopPermissionPending['screen-recording']}
+            permissions={desktopPermissionCards}
             statusMessage={desktopPermissionMessage}
-            onRequestAccessibility={() => {
-              void requestDesktopPermission('accessibility');
-            }}
-            onRequestScreenRecording={() => {
-              void requestDesktopPermission('screen-recording');
-            }}
             onRefreshStatus={() => {
               setDesktopPermissionMessage(null);
               void refreshDesktopPermissionsStatus();
@@ -1329,10 +1427,8 @@ export function UnifiedSetupWizard({
     chromeJsStatus.chromeInstalled,
     chromeJsStatus.jsAccessEnabled,
     currentStepKey,
+    desktopPermissionCards,
     desktopPermissionMessage,
-    desktopPermissionPending,
-    desktopPermissionsStatus.accessibility,
-    desktopPermissionsStatus.screenRecording,
     geminiErrorMessage,
     geminiLaunching,
     geminiReady,
@@ -1357,7 +1453,6 @@ export function UnifiedSetupWizard({
     providerOptions,
     refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
-    requestDesktopPermission,
     resetProviderAuthFlow,
     selectedProvider,
     selectedProviderRequiresCliAuth,

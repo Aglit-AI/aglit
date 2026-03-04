@@ -357,8 +357,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
   focusApp: () => ipcRenderer.invoke('app:focus'),
   openSettings: (tab?: string) => ipcRenderer.invoke('app:open-settings', { tab }),
   getMacOSPermissionsStatus: () => ipcRenderer.invoke('app:macos-permissions-status'),
-  requestMacOSPermission: (permission: 'screen-recording' | 'accessibility') =>
-    ipcRenderer.invoke('app:macos-permissions-request', { permission }),
+  requestMacOSPermission: (
+    permission:
+      | 'screen-recording'
+      | 'accessibility'
+      | 'camera'
+      | 'microphone'
+      | 'apple-events'
+      | 'local-network'
+      | 'bluetooth'
+      | 'files-and-folders'
+      | 'network-volumes'
+      | 'removable-volumes'
+  ) => ipcRenderer.invoke('app:macos-permissions-request', { permission }),
 
   // Auto-updater API
   updater: {

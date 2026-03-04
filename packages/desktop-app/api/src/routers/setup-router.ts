@@ -33,6 +33,8 @@ const CODEX_IPV6_HOST = '::1';
 const CODEX_IPV4_HOST = '127.0.0.1';
 const CODEX_PROXY_TTL_MS = 10 * 60 * 1000;
 const SETUP_AUTH_DEBUG_TTL_MS = 5 * 60 * 1000;
+const PROVIDER_OAUTH_CANARY_TIMEOUT_MS = 25_000;
+const PROVIDER_OAUTH_CANARY_DEFAULT_PROMPT = 'hi';
 
 let codexIpv6Proxy: http.Server | null = null;
 let codexIpv6ProxyTimer: NodeJS.Timeout | null = null;
@@ -396,6 +398,222 @@ const ensureGeminiAuthAndUpdateSettings = () => {
   } catch (error) {
     console.warn('⚠️ [Setup] Failed to ensure Gemini auth/update settings:', error);
   }
+};
+
+type ProviderOAuthCanaryErrorType =
+  | 'ineligible_tier'
+  | 'auth_required'
+  | 'quota_exceeded'
+  | 'timeout'
+  | 'provider_error';
+
+interface ProviderOAuthCanaryResult {
+  ok: boolean;
+  provider: 'gemini';
+  message?: string;
+  errorType?: ProviderOAuthCanaryErrorType;
+  detail?: string;
+  exitCode?: number | null;
+  signal?: NodeJS.Signals | null;
+}
+
+const buildProviderAuthCanaryEnvironment = (providerId: string): Record<string, string> => {
+  const nodeExecutable = PathManager.getNodeExecutablePath();
+  const nodeBinaryDir = path.dirname(nodeExecutable);
+  const envPath = buildPathEnv(
+    [nodeBinaryDir, path.join(PathManager.getUserDataPath(), 'bin')],
+    process.env.PATH ?? process.env.Path
+  );
+  const environmentVars: Record<string, string> = {
+    PATH: envPath,
+    Path: envPath,
+    NODE_NO_WARNINGS: '1',
+  };
+
+  try {
+    const appInstallPath = PathManager.getAppInstallationPath();
+    const nodePathCandidates = [
+      path.join(appInstallPath, 'node_modules'),
+      path.join(process.cwd(), 'node_modules'),
+      ...(process.env.NODE_PATH ? process.env.NODE_PATH.split(path.delimiter) : []),
+    ].filter(candidate => typeof candidate === 'string' && candidate.trim().length > 0);
+    const existingEntries = nodePathCandidates.filter(entry => fs.existsSync(entry));
+    if (existingEntries.length > 0) {
+      environmentVars.NODE_PATH = Array.from(new Set(existingEntries)).join(path.delimiter);
+    }
+  } catch (error) {
+    console.warn('[WARN] [Setup] Failed to resolve NODE_PATH entries for OAuth canary:', error);
+  }
+
+  // Keep browser-launch behavior aligned with login-terminal setup.
+  if (process.platform === 'darwin') {
+    const macOpenBinary = '/usr/bin/open';
+    environmentVars.BROWSER = fs.existsSync(macOpenBinary) ? macOpenBinary : 'open';
+  }
+  if (process.platform === 'win32' && !process.env.HOME && process.env.USERPROFILE) {
+    environmentVars.HOME = process.env.USERPROFILE;
+  }
+
+  applyProviderAuthEnvironment(providerId, environmentVars);
+  return environmentVars;
+};
+
+const classifyGeminiOauthCanaryFailure = (
+  detail: string,
+  timedOut: boolean
+): Pick<ProviderOAuthCanaryResult, 'errorType' | 'message'> => {
+  if (timedOut) {
+    return {
+      errorType: 'timeout',
+      message:
+        'Signed in, but Gemini did not return a response to a quick canary check. Please retry.',
+    };
+  }
+
+  const lower = detail.toLowerCase();
+  if (
+    lower.includes('ineligibletiererror') ||
+    lower.includes('ineligible tier') ||
+    lower.includes('ineligible for code assist') ||
+    lower.includes('code assist is not available for your account')
+  ) {
+    return {
+      errorType: 'ineligible_tier',
+      message:
+        'Signed in, but this Google account is not eligible for Gemini Code Assist. Switch to an eligible account and retry.',
+    };
+  }
+
+  if (
+    lower.includes('login required') ||
+    lower.includes('code assist login required') ||
+    lower.includes('validation_required') ||
+    lower.includes('permission_denied') ||
+    lower.includes('status 403') ||
+    lower.includes('http 403') ||
+    lower.includes('forbidden')
+  ) {
+    return {
+      errorType: 'auth_required',
+      message:
+        'Signed in, but Gemini still reports an authentication/permission error. Try switching accounts and signing in again.',
+    };
+  }
+
+  if (
+    lower.includes('status 429') ||
+    lower.includes('http 429') ||
+    lower.includes('too many requests') ||
+    lower.includes('resource exhausted') ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('usage limit')
+  ) {
+    return {
+      errorType: 'quota_exceeded',
+      message:
+        'Signed in, but Gemini is currently rate limited or out of capacity. Retry shortly or switch models.',
+    };
+  }
+
+  return {
+    errorType: 'provider_error',
+    message: 'Signed in, but Gemini failed a quick canary prompt.',
+  };
+};
+
+const runGeminiOauthCanary = async (
+  promptText: string
+): Promise<{
+  stdout: string;
+  stderr: string;
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+}> => {
+  ensureGeminiAuthAndUpdateSettings();
+
+  const nodeExecutable = PathManager.getNodeExecutablePath();
+  const geminiCliPath = PathManager.getGeminiCliPath();
+  const env = {
+    ...process.env,
+    ...buildProviderAuthCanaryEnvironment('gemini'),
+  };
+  const args = [
+    geminiCliPath,
+    '--output-format',
+    'stream-json',
+    '--approval-mode',
+    'yolo',
+    promptText,
+  ];
+
+  return new Promise(resolve => {
+    let stdout = '';
+    let stderr = '';
+    let resolved = false;
+    let timedOut = false;
+    const child = spawn(
+      nodeExecutable,
+      args,
+      withWindowsHideSpawn({
+        cwd: os.homedir(),
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    );
+
+    const finalize = (payload: {
+      stdout: string;
+      stderr: string;
+      exitCode: number | null;
+      signal: NodeJS.Signals | null;
+      timedOut: boolean;
+    }) => {
+      if (resolved) {
+        return;
+      }
+      resolved = true;
+      clearTimeout(timeout);
+      resolve(payload);
+    };
+
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      try {
+        child.kill();
+      } catch {
+        // Best-effort kill
+      }
+    }, PROVIDER_OAUTH_CANARY_TIMEOUT_MS);
+    timeout.unref?.();
+
+    child.stdout?.on('data', chunk => {
+      stdout += chunk.toString();
+    });
+    child.stderr?.on('data', chunk => {
+      stderr += chunk.toString();
+    });
+    child.on('error', error => {
+      stderr += `\n${error instanceof Error ? error.stack || error.message : String(error)}`;
+      finalize({
+        stdout,
+        stderr,
+        exitCode: 1,
+        signal: null,
+        timedOut,
+      });
+    });
+    child.on('close', (code, signal) => {
+      finalize({
+        stdout,
+        stderr,
+        exitCode: code,
+        signal,
+        timedOut,
+      });
+    });
+  });
 };
 
 // System dependencies management
@@ -1456,6 +1674,76 @@ export function createSetupRouter(_config: SetupRouterConfig = {}): Router {
   };
   router.post('/providers/:providerId/login-terminal', launchProviderLoginHandler);
   registerRoute('POST', '/providers/:providerId/login-terminal', launchProviderLoginHandler);
+
+  const providerOauthCanaryHandler = async (req: Request, res: Response) => {
+    try {
+      const providerId = normalizeProviderId(req.params.providerId);
+      if (!providerId) {
+        res.status(400).json({ success: false, error: 'Invalid provider id' });
+        return;
+      }
+
+      if (providerId !== 'google' && providerId !== 'gemini') {
+        res.status(400).json({
+          success: false,
+          error: `Provider '${providerId}' does not support OAuth canary checks`,
+        });
+        return;
+      }
+
+      const prompt =
+        typeof req.body?.prompt === 'string' && req.body.prompt.trim().length > 0
+          ? req.body.prompt.trim().slice(0, 280)
+          : PROVIDER_OAUTH_CANARY_DEFAULT_PROMPT;
+      const invocation = await runGeminiOauthCanary(prompt);
+      const stdout = invocation.stdout.trim();
+      const stderr = invocation.stderr.trim();
+      const combined = [stderr, stdout].filter(Boolean).join('\n').trim();
+      const hasJsonResponseEvent = /"type"\s*:\s*"(content|message|result)"/.test(stdout);
+
+      if (!invocation.timedOut && invocation.exitCode === 0 && hasJsonResponseEvent) {
+        console.info('[Setup] Gemini OAuth canary succeeded', {
+          providerId,
+          promptLength: prompt.length,
+          exitCode: invocation.exitCode,
+          signal: invocation.signal,
+        });
+        res.json({
+          success: true,
+          data: {
+            ok: true,
+            provider: 'gemini',
+          },
+        });
+        return;
+      }
+
+      const classification = classifyGeminiOauthCanaryFailure(combined, invocation.timedOut);
+      console.error(
+        `[Setup] Gemini OAuth canary failed (type=${classification.errorType}, exitCode=${String(invocation.exitCode)}, signal=${String(invocation.signal)})\n${combined}`
+      );
+      res.json({
+        success: true,
+        data: {
+          ok: false,
+          provider: 'gemini',
+          errorType: classification.errorType,
+          message: classification.message,
+          detail: combined,
+          exitCode: invocation.exitCode,
+          signal: invocation.signal,
+        },
+      });
+    } catch (error) {
+      console.error('[ERROR] [Setup] OAuth canary failed unexpectedly:', error);
+      res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to run OAuth canary',
+      });
+    }
+  };
+  router.post('/providers/:providerId/oauth-canary', providerOauthCanaryHandler);
+  registerRoute('POST', '/providers/:providerId/oauth-canary', providerOauthCanaryHandler);
 
   function buildSummary(descriptors: ProviderDescriptor[], thirdPartyConfigs: any[]) {
     const configMap = new Map<string, any>();

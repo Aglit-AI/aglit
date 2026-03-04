@@ -7,14 +7,21 @@ export type DesktopPermissionStatus =
   | 'restricted'
   | 'unknown';
 
+export type DesktopPermissionCard = {
+  key: string;
+  title: string;
+  description: string;
+  detail: string;
+  status: DesktopPermissionStatus;
+  pending?: boolean;
+  requestLabel: string;
+  onRequest: () => void;
+  required?: boolean;
+};
+
 type DesktopPermissionsStepProps = {
-  accessibilityStatus: DesktopPermissionStatus;
-  screenRecordingStatus: DesktopPermissionStatus;
-  accessibilityPending?: boolean;
-  screenRecordingPending?: boolean;
+  permissions: DesktopPermissionCard[];
   statusMessage?: string | null;
-  onRequestAccessibility: () => void;
-  onRequestScreenRecording: () => void;
   onRefreshStatus: () => void;
 };
 
@@ -97,17 +104,14 @@ function PermissionCard({
 }
 
 export function DesktopPermissionsStep({
-  accessibilityStatus,
-  screenRecordingStatus,
-  accessibilityPending = false,
-  screenRecordingPending = false,
+  permissions,
   statusMessage = null,
-  onRequestAccessibility,
-  onRequestScreenRecording,
   onRefreshStatus,
 }: DesktopPermissionsStepProps) {
   const { t } = useTypedTranslation();
-  const complete = accessibilityStatus === 'granted' && screenRecordingStatus === 'granted';
+  const requiredPermissions = permissions.filter(permission => permission.required);
+  const complete = requiredPermissions.every(permission => permission.status === 'granted');
+  const grantedCount = permissions.filter(permission => permission.status === 'granted').length;
 
   return (
     <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
@@ -125,30 +129,23 @@ export function DesktopPermissionsStep({
             : 'border-amber-500/40 bg-amber-500/10 text-amber-100'
         }`}
       >
-        {complete
+        {complete && requiredPermissions.length > 0
           ? t('setupWizard.steps.desktopPermissions.completion.ready')
-          : t('setupWizard.steps.desktopPermissions.completion.incomplete')}
+          : `${t('setupWizard.steps.desktopPermissions.completion.incomplete')} (${grantedCount}/${permissions.length} granted)`}
       </div>
 
-      <PermissionCard
-        title={t('setupWizard.steps.desktopPermissions.accessibility.title')}
-        description={t('setupWizard.steps.desktopPermissions.accessibility.description')}
-        detail={t('setupWizard.steps.desktopPermissions.accessibility.detail')}
-        status={accessibilityStatus}
-        pending={accessibilityPending}
-        requestLabel={t('setupWizard.steps.desktopPermissions.accessibility.requestLabel')}
-        onRequest={onRequestAccessibility}
-      />
-
-      <PermissionCard
-        title={t('setupWizard.steps.desktopPermissions.screenRecording.title')}
-        description={t('setupWizard.steps.desktopPermissions.screenRecording.description')}
-        detail={t('setupWizard.steps.desktopPermissions.screenRecording.detail')}
-        status={screenRecordingStatus}
-        pending={screenRecordingPending}
-        requestLabel={t('setupWizard.steps.desktopPermissions.screenRecording.requestLabel')}
-        onRequest={onRequestScreenRecording}
-      />
+      {permissions.map(permission => (
+        <PermissionCard
+          key={permission.key}
+          title={permission.title}
+          description={permission.description}
+          detail={permission.detail}
+          status={permission.status}
+          pending={permission.pending}
+          requestLabel={permission.requestLabel}
+          onRequest={permission.onRequest}
+        />
+      ))}
 
       <div className="flex flex-wrap items-center gap-2">
         <button

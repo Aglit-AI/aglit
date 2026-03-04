@@ -103,12 +103,42 @@ interface ElectronAPI {
   openSettings?: (tab?: string) => Promise<{ success: boolean; message?: string; error?: string }>;
   getMacOSPermissionsStatus?: () => Promise<{
     supported: boolean;
-    screenRecording: 'not-determined' | 'granted' | 'denied' | 'restricted';
-    accessibility: 'granted' | 'denied' | 'unknown';
+    screenRecording: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    accessibility: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    camera: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    microphone: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    appleEvents: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    localNetwork: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    bluetooth: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    filesAndFolders: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    networkVolumes: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
+    removableVolumes: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';
   }>;
-  requestMacOSPermission?: (permission: 'screen-recording' | 'accessibility') => Promise<{
+  requestMacOSPermission?: (
+    permission:
+      | 'screen-recording'
+      | 'accessibility'
+      | 'camera'
+      | 'microphone'
+      | 'apple-events'
+      | 'local-network'
+      | 'bluetooth'
+      | 'files-and-folders'
+      | 'network-volumes'
+      | 'removable-volumes'
+  ) => Promise<{
     supported: boolean;
-    permission: 'screen-recording' | 'accessibility';
+    permission:
+      | 'screen-recording'
+      | 'accessibility'
+      | 'camera'
+      | 'microphone'
+      | 'apple-events'
+      | 'local-network'
+      | 'bluetooth'
+      | 'files-and-folders'
+      | 'network-volumes'
+      | 'removable-volumes';
     granted: boolean;
     openedSettings: boolean;
     status: 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown';

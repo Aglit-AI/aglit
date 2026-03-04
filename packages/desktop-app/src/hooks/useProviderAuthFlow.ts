@@ -34,6 +34,20 @@ interface UseProviderAuthFlowOptions {
   onAuthenticated?: (provider: Provider) => void;
 }
 
+interface ProviderOauthCanaryResponse {
+  success?: boolean;
+  error?: string;
+  data?: {
+    ok?: boolean;
+    provider?: string;
+    errorType?: string;
+    message?: string;
+    detail?: string;
+    exitCode?: number | null;
+    signal?: string | null;
+  };
+}
+
 export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAuthFlowOptions) {
   const [authState, setAuthState] = useState<ProviderAuthState>({
     provider: null,
@@ -67,6 +81,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const authDialogConfirmedRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
+  const authCanaryInFlightRef = useRef(false);
+  const authCanaryPassedRef = useRef(false);
   const { addToast } = useToastStore();
 
   const clearAuthSequenceTimer = useCallback(() => {
@@ -107,6 +123,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     authDialogConfirmedRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
+    authCanaryInFlightRef.current = false;
+    authCanaryPassedRef.current = false;
     setAuthState({
       provider: null,
       mode: 'login',
@@ -151,6 +169,52 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       return true;
     },
     [authState.mode, enabled, terminalState.sendInput]
+  );
+
+  const runProviderOauthCanary = useCallback(
+    async (provider: Provider): Promise<{ ok: boolean; errorMessage: string | null }> => {
+      if (provider !== 'gemini') {
+        return { ok: true, errorMessage: null };
+      }
+
+      try {
+        const response = await typedApi.call<ProviderOauthCanaryResponse>({
+          method: 'POST',
+          path: `/system/setup/providers/${provider}/oauth-canary`,
+          body: { prompt: 'hi' },
+        });
+        const canaryData = response?.data;
+        if (response?.success && canaryData?.ok) {
+          providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary passed', {
+            provider,
+          });
+          return { ok: true, errorMessage: null };
+        }
+
+        const errorMessage =
+          canaryData?.message ||
+          response?.error ||
+          'Signed in, but Gemini failed a quick verification prompt. Try switching accounts and retry.';
+        providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary failed', {
+          provider,
+          errorType: canaryData?.errorType,
+          message: errorMessage,
+          detail: canaryData?.detail,
+        });
+        return { ok: false, errorMessage };
+      } catch (error) {
+        const errorMessage =
+          error instanceof Error
+            ? error.message
+            : 'Signed in, but Gemini verification failed unexpectedly. Please retry.';
+        providerAuthDebugLog('[ProviderAuth] Gemini OAuth canary request failed', {
+          provider,
+          error,
+        });
+        return { ok: false, errorMessage };
+      }
+    },
+    []
   );
 
   useEffect(() => {
@@ -451,6 +515,8 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       claudeGoogleLoginPromptHandledRef.current = false;
       claudeRescueAttemptedRef.current = false;
       authDialogConfirmedRef.current = false;
+      authCanaryInFlightRef.current = false;
+      authCanaryPassedRef.current = false;
       // Codex receives an explicit "login" command as part of terminal launch.
       // Claude still benefits from deterministic Enter + /login priming to get past
       // first-run prompts and reliably open OAuth from setup retries.
@@ -469,6 +535,20 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           const status = await fetchProviderSetupStatus();
           const alreadyAuthenticated = isProviderAuthenticated(provider, status.cliStatus);
           if (alreadyAuthenticated) {
+            authCanaryInFlightRef.current = true;
+            const canary = await runProviderOauthCanary(provider);
+            authCanaryInFlightRef.current = false;
+            if (!canary.ok) {
+              setAuthState({
+                provider,
+                mode,
+                status: 'error',
+                error: canary.errorMessage || 'Provider verification failed.',
+                terminalSessionId: null,
+              });
+              return;
+            }
+            authCanaryPassedRef.current = true;
             setAuthState({
               provider,
               mode,
@@ -549,7 +629,7 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         });
       }
     },
-    [clearTimeouts, onAuthenticated]
+    [clearTimeouts, onAuthenticated, runProviderOauthCanary]
   );
 
   const sendAuthSequence = useCallback(
@@ -821,7 +901,12 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
 
   useEffect(() => {
     const provider = authState.provider;
-    if (!enabled || !provider || authState.status === 'authenticated') {
+    if (
+      !enabled ||
+      !provider ||
+      authState.status === 'authenticated' ||
+      authState.status === 'error'
+    ) {
       return;
     }
 
@@ -878,6 +963,28 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
         if (!authenticated || cancelled) {
           return;
         }
+
+        if (!authCanaryPassedRef.current) {
+          if (authCanaryInFlightRef.current) {
+            return;
+          }
+          authCanaryInFlightRef.current = true;
+          const canary = await runProviderOauthCanary(provider);
+          authCanaryInFlightRef.current = false;
+          if (cancelled) {
+            return;
+          }
+          if (!canary.ok) {
+            setAuthState(prev => ({
+              ...prev,
+              status: 'error',
+              error: canary.errorMessage || 'Provider verification failed.',
+            }));
+            return;
+          }
+          authCanaryPassedRef.current = true;
+        }
+
         setAuthState(prev => ({ ...prev, status: 'authenticated', error: null }));
         if (!authCallbackFiredRef.current && onAuthenticated) {
           authCallbackFiredRef.current = true;
@@ -895,7 +1002,14 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       cancelled = true;
       clearInterval(interval);
     };
-  }, [authState.provider, authState.status, enabled, onAuthenticated]);
+  }, [
+    authState.mode,
+    authState.provider,
+    authState.status,
+    enabled,
+    onAuthenticated,
+    runProviderOauthCanary,
+  ]);
 
   return {
     provider: authState.provider,

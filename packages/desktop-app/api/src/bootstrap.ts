@@ -242,19 +242,7 @@ export async function bootstrapServices(options: BootstrapOptions = {}): Promise
   const homeAssistantService = container.resolve<HomeAssistantService>(HomeAssistantService);
   container.registerInstance('HomeAssistantService', homeAssistantService);
   container.registerInstance(HomeAssistantService, homeAssistantService);
-
-  const shouldStartHomeAssistant = process.env.AGLIT_API_MODE !== 'hmr';
-  if (shouldStartHomeAssistant) {
-    try {
-      const settings = await systemSettingsService.getSettings();
-      await homeAssistantService.ensureRunning(settings?.smartHomeSettings?.baseUrl);
-      console.log('[Bootstrap] Home Assistant service initialized');
-    } catch (error) {
-      console.warn('[Bootstrap] Failed to start Home Assistant:', error);
-    }
-  } else {
-    console.log('[Bootstrap] Skipping Home Assistant startup in HMR mode');
-  }
+  console.log('[Bootstrap] Home Assistant startup is lazy (launches on first smart-home use)');
 
   // Initialize browser provider
   const browserProvider = container.resolve<BrowserProvider>(BrowserProvider);
