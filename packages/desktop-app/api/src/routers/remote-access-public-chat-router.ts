@@ -876,6 +876,94 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   );
 
   apiRouter.get(
+    '/chats',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics('GET /chats', async (req: RemoteAccessRequest, res: Response) => {
+      try {
+        const agentId = req.agentId!;
+        const host = req.get('Host') ?? undefined;
+        const remoteAccessService = getRemoteAccessService();
+        const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+        const requireApiKey = chatConfig?.requireApiKey !== false;
+
+        if (requireApiKey) {
+          const { apiKey, sessionId: cookieSessionId } = await resolveSessionApiKey(req, res);
+          if (!apiKey) {
+            return res.status(401).json({
+              success: false,
+              error: 'Authentication required',
+            });
+          }
+
+          const validation = await validatePublicChatApiKey(
+            agentId,
+            apiKey,
+            extractExpectedAglitReferenceId(req)
+          );
+          if (!validation.isValid) {
+            if (cookieSessionId) {
+              remoteAccessService.revokePublicChatSession(agentId, cookieSessionId);
+              RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+            }
+            return res.status(401).json({
+              success: false,
+              error: 'Invalid API key',
+            });
+          }
+        }
+
+        const parsedLimit =
+          typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
+        const limit =
+          Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 50) : 20;
+
+        const sessionsService = getChatHistoryService();
+        const result = await sessionsService.getRecentConversations({
+          agentId,
+          limit,
+          sortBy: 'lastActivity',
+          sortOrder: 'desc',
+          includeMessages: false,
+          includeToolExecutions: false,
+        });
+
+        const conversations = (result.conversations ?? []).map(conversation => {
+          const startTime =
+            conversation && typeof conversation === 'object' && 'startTime' in conversation
+              ? (conversation as { startTime?: unknown }).startTime
+              : undefined;
+          const title =
+            typeof conversation.title === 'string' && conversation.title.trim().length > 0
+              ? conversation.title.trim()
+              : `Session ${conversation.id}`;
+          return {
+            id: conversation.id,
+            agentId: conversation.agentId,
+            agentName: conversation.agentName,
+            title,
+            startTime,
+            lastActivity: conversation.lastActivity,
+          };
+        });
+
+        res.json({
+          success: true,
+          conversations,
+          totalCount: result.totalCount,
+          lastScanTime: result.lastScanTime,
+        });
+      } catch (error) {
+        console.error('❌ [PublicChat] Failed to list chats:', error);
+        res.status(500).json({
+          success: false,
+          error: error instanceof Error ? error.message : 'Failed to list chats',
+        });
+      }
+    })
+  );
+
+  apiRouter.get(
     '/chats/:sessionId',
     remoteChatSecurity,
     publicChatCryptoMiddleware,
