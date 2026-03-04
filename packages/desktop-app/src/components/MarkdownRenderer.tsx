@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown, { Components } from 'react-markdown';
 
 import 'highlight.js/styles/github-dark.css';
@@ -13,7 +13,7 @@ import remarkFootnotes from 'remark-footnotes';
 import remarkGfm from 'remark-gfm';
 
 import { isExternalLink, openExternalUrl } from '../utils/externalLinks';
-import { isAnySessionAssetUri, stripAnySessionAssetScheme } from '../utils/sessionAssetUtils';
+import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
 import { Dialog } from './Dialog';
 import { cn } from './layouts/typography';
 import { SecureImage } from './shared/SecureMedia';
@@ -28,6 +28,110 @@ interface MarkdownRendererProps {
 const listClassName = 'list-disc pl-5 space-y-1';
 const orderedListClassName = 'list-decimal pl-5 space-y-1';
 const MARKDOWN_MIME_PATTERN = /markdown|commonmark|gfm|mkd|mkdown|mdown|text\/md/i;
+const IMAGE_SIZE_TITLE_PREFIX = 'aglit-img-size:';
+
+const readHtmlAttribute = (tag: string, attribute: string): string | null => {
+  const regex = new RegExp(`${attribute}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = tag.match(regex);
+  if (!match) {
+    return null;
+  }
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+};
+
+const parseImageDimensionAttribute = (value: string | null): number | null => {
+  if (!value) {
+    return null;
+  }
+  const numeric = Number.parseInt(value.replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return Math.min(4096, numeric);
+};
+
+const buildImageTitleMetadata = (
+  titleRaw: string | null,
+  width: number | null,
+  height: number | null
+): string | null => {
+  const cleanTitle = (titleRaw ?? '').trim();
+  if (!width && !height) {
+    return cleanTitle.length > 0 ? cleanTitle : null;
+  }
+
+  const sizeTokens: string[] = [];
+  if (width) {
+    sizeTokens.push(`w=${width}`);
+  }
+  if (height) {
+    sizeTokens.push(`h=${height}`);
+  }
+  const sizeMetadata = `${IMAGE_SIZE_TITLE_PREFIX}${sizeTokens.join(',')}`;
+  return cleanTitle.length > 0 ? `${sizeMetadata}|${cleanTitle}` : sizeMetadata;
+};
+
+const parseImageTitleMetadata = (
+  title: string | null | undefined
+): { displayTitle: string | undefined; width: number | null; height: number | null } => {
+  if (!title || !title.startsWith(IMAGE_SIZE_TITLE_PREFIX)) {
+    return {
+      displayTitle: title && title.length > 0 ? title : undefined,
+      width: null,
+      height: null,
+    };
+  }
+
+  const payload = title.slice(IMAGE_SIZE_TITLE_PREFIX.length);
+  const delimiterIndex = payload.indexOf('|');
+  const sizePart = delimiterIndex >= 0 ? payload.slice(0, delimiterIndex) : payload;
+  const remainder = delimiterIndex >= 0 ? payload.slice(delimiterIndex + 1).trim() : '';
+  const segments = sizePart.split(',').map(segment => segment.trim());
+
+  let width: number | null = null;
+  let height: number | null = null;
+  for (const segment of segments) {
+    if (segment.startsWith('w=')) {
+      width = parseImageDimensionAttribute(segment.slice(2));
+      continue;
+    }
+    if (segment.startsWith('h=')) {
+      height = parseImageDimensionAttribute(segment.slice(2));
+    }
+  }
+
+  return {
+    displayTitle: remainder.length > 0 ? remainder : undefined,
+    width,
+    height,
+  };
+};
+
+/**
+ * Convert raw HTML img tags into markdown image syntax.
+ * This keeps rendering safe while still supporting `<img ...>` in markdown tables.
+ */
+const preprocessHtmlImageTags = (content: string): string => {
+  return content.replace(/<img\b[^>]*>/gi, tag => {
+    const src = readHtmlAttribute(tag, 'src');
+    if (!src) {
+      return tag;
+    }
+
+    const alt = (readHtmlAttribute(tag, 'alt') ?? '').replace(/\]/g, '\\]');
+    const titleRaw = readHtmlAttribute(tag, 'title');
+    const width = parseImageDimensionAttribute(readHtmlAttribute(tag, 'width'));
+    const height = parseImageDimensionAttribute(readHtmlAttribute(tag, 'height'));
+    const titleWithMetadata = buildImageTitleMetadata(titleRaw, width, height);
+    const normalizedSrc = src.replace(/\s+/g, '%20').replace(/\)/g, '%29');
+
+    if (titleWithMetadata && titleWithMetadata.length > 0) {
+      const title = titleWithMetadata.replace(/"/g, '\\"');
+      return `![${alt}](${normalizedSrc} "${title}")`;
+    }
+    return `![${alt}](${normalizedSrc})`;
+  });
+};
 
 /**
  * Preprocess markdown content to convert bare session asset URIs to markdown image syntax.
@@ -326,45 +430,44 @@ const extractNodeText = (node: any): string => {
 const resolveImageSrc = (src: string | undefined): string | undefined => {
   if (!src || src.trim() === '') return undefined;
 
-  // Handle session asset URI scheme (handles both aglit-ai://session/ and aglit-ai-dev://session/)
-  // Format: {scheme}://session/agents/{agentId}/sessions/{sessionId}/{path}
-  if (isAnySessionAssetUri(src)) {
-    const withoutScheme = stripAnySessionAssetScheme(src);
-    if (!withoutScheme) return src;
-
-    const parts = withoutScheme.split('/').filter(Boolean);
-
-    // Expected: agents/{agentId}/sessions/{sessionId}/{...rest}
-    if (parts[0] === 'agents' && parts[2] === 'sessions' && parts.length >= 4) {
-      const agentId = parts[1];
-      const sessionId = parts[3];
-      const rest = parts.slice(4).join('/');
-      return rest
-        ? `/session-assets/${agentId}/${sessionId}/${rest}`
-        : `/session-assets/${agentId}/${sessionId}`;
-    }
+  // Normalize all known session-asset forms, including absolute host paths:
+  // /Users/.../agents/{agentId}/sessions/{sessionId}/... -> /session-assets/{agentId}/{sessionId}/...
+  const resolved = resolveSessionAssetSrc([src]);
+  if (resolved) {
+    return resolved;
   }
-
-  // Already a relative path starting with /session-assets/ - use as-is
-  if (src.startsWith('/session-assets/')) {
-    return src;
-  }
-
   return src;
 };
 
 const baseComponents: Components = {
   // Custom image component to handle session asset URLs
-  img: ({ src, alt, className, ...props }) => {
+  img: ({ src, alt, title, className, style: rawStyle, ...props }) => {
     const resolvedSrc = resolveImageSrc(src);
     if (!resolvedSrc) {
       return null;
     }
+
+    const metadata = parseImageTitleMetadata(typeof title === 'string' ? title : undefined);
+    const style = (rawStyle as CSSProperties | undefined) ?? {};
+    const sizedStyle: CSSProperties = {
+      ...style,
+      ...(metadata.width ? { width: `${metadata.width}px`, maxWidth: '100%' } : {}),
+      ...(metadata.height
+        ? {
+            height: `${metadata.height}px`,
+            maxHeight: `${Math.max(120, metadata.height)}px`,
+            objectFit: 'contain',
+          }
+        : {}),
+    };
+
     return (
       <SecureImage
         src={resolvedSrc}
         alt={alt}
+        title={metadata.displayTitle}
         className={cn('max-w-full h-auto rounded-lg my-2', className)}
+        style={sizedStyle}
         loading="lazy"
         {...props}
       />
@@ -529,8 +632,10 @@ const MarkdownRendererInner = ({
     return openExternalUrl(href);
   }, []);
 
-  // Preprocess content to convert bare session asset URIs to markdown image syntax
-  const processedContent = useMemo(() => preprocessSessionAssetUris(content), [content]);
+  // Preprocess content to normalize html img tags and bare session asset URIs into markdown images.
+  const processedContent = useMemo(() => {
+    return preprocessSessionAssetUris(preprocessHtmlImageTags(content));
+  }, [content]);
 
   const mergedComponents = useMemo<Components>(
     () => ({

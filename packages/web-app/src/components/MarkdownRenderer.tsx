@@ -6,9 +6,114 @@ type MarkdownRendererProps = {
   components?: Components;
 };
 
+const IMAGE_SIZE_TITLE_PREFIX = 'aglit-img-size:';
+
+const readHtmlAttribute = (tag: string, attribute: string): string | null => {
+  const regex = new RegExp(`${attribute}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i');
+  const match = tag.match(regex);
+  if (!match) {
+    return null;
+  }
+  return (match[1] ?? match[2] ?? match[3] ?? '').trim();
+};
+
+const parseImageDimensionAttribute = (value: string | null): number | null => {
+  if (!value) {
+    return null;
+  }
+  const numeric = Number.parseInt(value.replace(/[^\d]/g, ''), 10);
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+  return Math.min(4096, numeric);
+};
+
+const buildImageTitleMetadata = (
+  titleRaw: string | null,
+  width: number | null,
+  height: number | null
+): string | null => {
+  const cleanTitle = (titleRaw ?? '').trim();
+  if (!width && !height) {
+    return cleanTitle.length > 0 ? cleanTitle : null;
+  }
+
+  const sizeTokens: string[] = [];
+  if (width) {
+    sizeTokens.push(`w=${width}`);
+  }
+  if (height) {
+    sizeTokens.push(`h=${height}`);
+  }
+
+  const sizeMetadata = `${IMAGE_SIZE_TITLE_PREFIX}${sizeTokens.join(',')}`;
+  return cleanTitle.length > 0 ? `${sizeMetadata}|${cleanTitle}` : sizeMetadata;
+};
+
+const parseImageTitleMetadata = (
+  title: string | null | undefined
+): { displayTitle: string | undefined; width: number | null; height: number | null } => {
+  if (!title || !title.startsWith(IMAGE_SIZE_TITLE_PREFIX)) {
+    return {
+      displayTitle: title && title.length > 0 ? title : undefined,
+      width: null,
+      height: null,
+    };
+  }
+
+  const payload = title.slice(IMAGE_SIZE_TITLE_PREFIX.length);
+  const delimiterIndex = payload.indexOf('|');
+  const sizePart = delimiterIndex >= 0 ? payload.slice(0, delimiterIndex) : payload;
+  const remainder = delimiterIndex >= 0 ? payload.slice(delimiterIndex + 1).trim() : '';
+  const segments = sizePart.split(',').map(segment => segment.trim());
+
+  let width: number | null = null;
+  let height: number | null = null;
+  for (const segment of segments) {
+    if (segment.startsWith('w=')) {
+      width = parseImageDimensionAttribute(segment.slice(2));
+      continue;
+    }
+    if (segment.startsWith('h=')) {
+      height = parseImageDimensionAttribute(segment.slice(2));
+    }
+  }
+
+  return {
+    displayTitle: remainder.length > 0 ? remainder : undefined,
+    width,
+    height,
+  };
+};
+
+const preprocessHtmlImageTags = (content: string): string => {
+  return content.replace(/<img\b[^>]*>/gi, tag => {
+    const src = readHtmlAttribute(tag, 'src');
+    if (!src) {
+      return tag;
+    }
+
+    const alt = (readHtmlAttribute(tag, 'alt') ?? '').replace(/\]/g, '\\]');
+    const titleRaw = readHtmlAttribute(tag, 'title');
+    const width = parseImageDimensionAttribute(readHtmlAttribute(tag, 'width'));
+    const height = parseImageDimensionAttribute(readHtmlAttribute(tag, 'height'));
+    const titleWithMetadata = buildImageTitleMetadata(titleRaw, width, height);
+    const normalizedSrc = src.replace(/\s+/g, '%20').replace(/\)/g, '%29');
+
+    if (titleWithMetadata && titleWithMetadata.length > 0) {
+      const title = titleWithMetadata.replace(/"/g, '\\"');
+      return `![${alt}](${normalizedSrc} "${title}")`;
+    }
+    return `![${alt}](${normalizedSrc})`;
+  });
+};
+
 export function MarkdownRenderer({ content, className, components }: MarkdownRendererProps) {
+  const processedContent = preprocessHtmlImageTags(content);
+  const rootClassName = ['markdown-content', className].filter(Boolean).join(' ');
+
   return (
-    <div className={className}>
+    <div className={rootClassName}>
       <ReactMarkdown
         components={{
           h1: ({ children }) => (
@@ -53,10 +158,32 @@ export function MarkdownRenderer({ content, className, components }: MarkdownRen
               {children}
             </a>
           ),
+          img: ({ src, alt, title }) => {
+            const metadata = parseImageTitleMetadata(typeof title === 'string' ? title : undefined);
+            return (
+              <img
+                src={src}
+                alt={alt ?? ''}
+                title={metadata.displayTitle}
+                className="my-1 max-w-full rounded border border-slate-700/70"
+                style={{
+                  ...(metadata.width ? { width: `${metadata.width}px`, maxWidth: '100%' } : {}),
+                  ...(metadata.height
+                    ? {
+                        height: `${metadata.height}px`,
+                        maxHeight: `${Math.max(120, metadata.height)}px`,
+                        objectFit: 'contain',
+                      }
+                    : {}),
+                }}
+                loading="lazy"
+              />
+            );
+          },
           ...components,
         }}
       >
-        {content}
+        {processedContent}
       </ReactMarkdown>
     </div>
   );
