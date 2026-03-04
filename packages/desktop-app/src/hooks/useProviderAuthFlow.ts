@@ -79,6 +79,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
   const claudeGoogleLoginPromptHandledRef = useRef(false);
   const claudeRescueAttemptedRef = useRef(false);
   const authDialogConfirmedRef = useRef(false);
+  const geminiVerificationPromptDetectedRef = useRef(false);
+  const geminiVerificationPromptHandledRef = useRef(false);
+  const geminiVerificationNoticeShownRef = useRef(false);
   const skipAuthSequenceRef = useRef(false);
   const launchToastShownRef = useRef(false);
   const authCanaryInFlightRef = useRef(false);
@@ -121,6 +124,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     claudeGoogleLoginPromptHandledRef.current = false;
     claudeRescueAttemptedRef.current = false;
     authDialogConfirmedRef.current = false;
+    geminiVerificationPromptDetectedRef.current = false;
+    geminiVerificationPromptHandledRef.current = false;
+    geminiVerificationNoticeShownRef.current = false;
     skipAuthSequenceRef.current = false;
     launchToastShownRef.current = false;
     authCanaryInFlightRef.current = false;
@@ -269,6 +275,45 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
           { mode: authState.mode },
         ]);
       }, 200);
+    }
+
+    if (authState.provider === 'gemini') {
+      const hasFurtherActionPrompt =
+        (promptChunk.includes('further action is required to use this service') &&
+          promptChunk.includes('verify your account')) ||
+        (promptChunk.includes('verify your account') &&
+          promptChunk.includes('change authentication')) ||
+        promptChunk.includes('support.google.com/accounts?p=al_alert');
+      if (hasFurtherActionPrompt) {
+        geminiVerificationPromptDetectedRef.current = true;
+        sawOauthPromptRef.current = true;
+        if (!geminiVerificationPromptHandledRef.current) {
+          geminiVerificationPromptHandledRef.current = true;
+          setTimeout(() => {
+            if (!enabled) {
+              return;
+            }
+            terminalState.sendInput(lineBreak);
+            providerAuthDebugLog(() => [
+              '[ProviderAuth] Confirmed Gemini account verification prompt',
+              { mode: authState.mode },
+            ]);
+          }, 250);
+        }
+        if (!geminiVerificationNoticeShownRef.current) {
+          geminiVerificationNoticeShownRef.current = true;
+          setAuthState(prev => {
+            if (prev.provider !== 'gemini' || prev.status !== 'waiting') {
+              return prev;
+            }
+            return {
+              ...prev,
+              error:
+                'Google requires additional account verification. Complete the verification in your browser, then retry sign-in if needed.',
+            };
+          });
+        }
+      }
     }
 
     if (authState.provider === 'claude') {
@@ -515,6 +560,9 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
       claudeGoogleLoginPromptHandledRef.current = false;
       claudeRescueAttemptedRef.current = false;
       authDialogConfirmedRef.current = false;
+      geminiVerificationPromptDetectedRef.current = false;
+      geminiVerificationPromptHandledRef.current = false;
+      geminiVerificationNoticeShownRef.current = false;
       authCanaryInFlightRef.current = false;
       authCanaryPassedRef.current = false;
       // Codex receives an explicit "login" command as part of terminal launch.
@@ -898,6 +946,42 @@ export function useProviderAuthFlow({ enabled, onAuthenticated }: UseProviderAut
     maybeSendClaudeLoginCommand,
     terminalState.sendInput,
   ]);
+
+  useEffect(() => {
+    if (
+      !enabled ||
+      authState.provider !== 'gemini' ||
+      authState.status !== 'waiting' ||
+      !authState.terminalSessionId
+    ) {
+      return;
+    }
+
+    const startTime = authStartedAtRef.current ?? Date.now();
+    const loginTimeoutMs = 90_000;
+    const elapsedMs = Date.now() - startTime;
+    const remainingMs = Math.max(0, loginTimeoutMs - elapsedMs);
+
+    const timer = setTimeout(() => {
+      if (!enabled) {
+        return;
+      }
+      setAuthState(prev => {
+        if (prev.provider !== 'gemini' || prev.status !== 'waiting') {
+          return prev;
+        }
+        return {
+          ...prev,
+          status: 'error',
+          error: geminiVerificationPromptDetectedRef.current
+            ? 'Google account verification is still required. Finish verification in your browser, or switch to a verified account and retry.'
+            : 'Gemini sign-in timed out. Try again and complete all browser verification prompts.',
+        };
+      });
+    }, remainingMs);
+
+    return () => clearTimeout(timer);
+  }, [authState.provider, authState.status, authState.terminalSessionId, enabled]);
 
   useEffect(() => {
     const provider = authState.provider;
