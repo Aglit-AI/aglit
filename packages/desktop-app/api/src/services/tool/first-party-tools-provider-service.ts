@@ -390,6 +390,13 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
         outputSchema: (specSchema?.outputSchema ?? tool.outputSchema) as any,
         execute: async (args: Record<string, any>, context: ToolExecutionContext) => {
           let finalArgs = args;
+          const needsProfileInjection = (value: unknown): boolean => {
+            if (typeof value !== 'string') {
+              return value == null;
+            }
+            const normalized = value.trim().toLowerCase();
+            return normalized.length === 0 || normalized === 'default';
+          };
 
           if (context?.toolContext?.fixedInputs) {
             finalArgs = {
@@ -410,7 +417,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           if (
             shouldInjectBrowserProfile &&
             toolSecurity?.browserProfileId &&
-            !finalArgs.browserProfileId
+            needsProfileInjection(finalArgs.browserProfileId)
           ) {
             finalArgs = {
               ...finalArgs,
@@ -421,7 +428,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
           if (
             shouldInjectTerminalProfile &&
             toolSecurity?.terminalProfileId &&
-            !finalArgs.terminalProfileId
+            needsProfileInjection(finalArgs.terminalProfileId)
           ) {
             finalArgs = {
               ...finalArgs,
@@ -449,7 +456,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
                 if (
                   shouldInjectBrowserProfile &&
                   agentSecurity.browserProfileId &&
-                  !finalArgs.browserProfileId
+                  needsProfileInjection(finalArgs.browserProfileId)
                 ) {
                   finalArgs = {
                     ...finalArgs,
@@ -460,7 +467,7 @@ export class FirstPartyToolsProviderService implements ToolProviderAdapter {
                 if (
                   shouldInjectTerminalProfile &&
                   agentSecurity.terminalProfileId &&
-                  !finalArgs.terminalProfileId
+                  needsProfileInjection(finalArgs.terminalProfileId)
                 ) {
                   finalArgs = {
                     ...finalArgs,
