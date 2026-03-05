@@ -226,7 +226,14 @@ const REMOTE_CHAT_DEVICE_COOKIE = 'aglit_chat_device_id';
 const REMOTE_CHAT_DEVICE_COOKIE_MAX_AGE_SECONDS = 24 * 60 * 60;
 const REMOTE_SESSION_COOKIE_NAMES = ['aglit_remote_session', 'aglit_remote_session_token'] as const;
 const AGLIT_REFERENCE_PREFIX = 'aglit-reference:';
+const AGLIT_COMPANY_DIRECTORY_PREFIX = 'aglit-company:';
+const COMPANY_MEMBERSHIP_SCOPE_PREFIX = 'company-membership-scope:';
+const COMPANY_MEMBERSHIP_USER_PREFIX = 'company-membership-user:';
+const DEFAULT_COMPANY_SCOPE_ID = 'Default';
 const MAX_AGLIT_REFERENCE_AUDIT_ENTRIES = 200;
+const BUILTIN_COMPANY_ALLOWLIST = new Map<string, { companyId: string; companyName: string }>([
+  ['aglit.ai', { companyId: 'aglit.ai', companyName: 'Aglit AI, Inc.' }],
+]);
 
 type AglitReferenceScopeType = 'team' | 'organization' | 'company';
 type AglitReferenceSourceType = 'local_path' | 'zip_url' | 'package';
@@ -264,6 +271,40 @@ type AglitScopedReference = {
   lastError?: string;
   metadata?: Record<string, unknown>;
   auditLog?: AglitReferenceAuditEntry[];
+};
+
+type RegisteredCompanyDomain = {
+  domain: string;
+  companyId?: string;
+  companyName?: string;
+  firstSeenAt: string;
+  firstSeenByUserId?: string;
+  firstSeenEmail?: string;
+  lastSeenAt: string;
+  lastSeenByUserId?: string;
+  lastSeenEmail?: string;
+};
+
+type CompanyMembershipScopeRecord = {
+  id?: string;
+  userId?: string;
+  userEmail?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  role?: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  createdAt?: string;
+  updatedAt?: string;
+  createdByUserId?: string;
+  createdByEmail?: string;
+};
+
+type AssociatedCompanyInfo = {
+  companyId: string;
+  companyName?: string;
+  organizationId?: string;
 };
 
 /**
@@ -1275,6 +1316,360 @@ const getEmailDomain = (email: string | null | undefined): string | null => {
   return normalized.slice(atIndex + 1);
 };
 
+const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase().replace(/^@+/, '');
+  if (!normalized) {
+    return null;
+  }
+  return normalized;
+};
+
+const normalizeCompanyName = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  return normalized.length > 0 ? normalized : null;
+};
+
+const getCompanyDirectoryKey = (companyDomain: string): string =>
+  `${AGLIT_COMPANY_DIRECTORY_PREFIX}${companyDomain}`;
+
+const resolveRegisteredCompany = async (
+  env: Env,
+  companyDomain: string
+): Promise<{ companyId: string; companyName: string } | null> => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    return null;
+  }
+  const builtin = BUILTIN_COMPANY_ALLOWLIST.get(normalizedDomain);
+  if (builtin) {
+    return builtin;
+  }
+
+  const raw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw) as RegisteredCompanyDomain;
+    const companyId = normalizeCompanyDomain(parsed.companyId) || normalizedDomain;
+    const companyName = normalizeCompanyName(parsed.companyName) || companyId;
+    return { companyId, companyName };
+  } catch {
+    return {
+      companyId: normalizedDomain,
+      companyName: normalizedDomain,
+    };
+  }
+};
+
+const upsertCompanyAllowlistDomain = async (
+  env: Env,
+  companyDomain: string,
+  actor?: { userId?: string; email?: string },
+  options?: { companyName?: string }
+): Promise<void> => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    throw new Error('Invalid company domain.');
+  }
+  const normalizedCompanyName = normalizeCompanyName(options?.companyName);
+
+  const key = getCompanyDirectoryKey(normalizedDomain);
+  const existingRaw = await env.USER_REGISTRY.get(key);
+  const nowIso = new Date().toISOString();
+  if (existingRaw) {
+    try {
+      const existing = JSON.parse(existingRaw) as RegisteredCompanyDomain;
+      const nextRecord: RegisteredCompanyDomain = {
+        ...existing,
+        domain: normalizedDomain,
+        companyId: normalizedDomain,
+        ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
+        lastSeenAt: nowIso,
+        ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
+        ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
+      };
+      await env.USER_REGISTRY.put(key, JSON.stringify(nextRecord));
+    } catch {
+      const fallbackRecord: RegisteredCompanyDomain = {
+        domain: normalizedDomain,
+        companyId: normalizedDomain,
+        ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
+        firstSeenAt: nowIso,
+        ...(actor?.userId ? { firstSeenByUserId: actor.userId } : {}),
+        ...(actor?.email ? { firstSeenEmail: actor.email } : {}),
+        lastSeenAt: nowIso,
+        ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
+        ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
+      };
+      await env.USER_REGISTRY.put(key, JSON.stringify(fallbackRecord));
+    }
+    return;
+  }
+
+  const record: RegisteredCompanyDomain = {
+    domain: normalizedDomain,
+    companyId: normalizedDomain,
+    ...(normalizedCompanyName ? { companyName: normalizedCompanyName } : {}),
+    firstSeenAt: nowIso,
+    ...(actor?.userId ? { firstSeenByUserId: actor.userId } : {}),
+    ...(actor?.email ? { firstSeenEmail: actor.email } : {}),
+    lastSeenAt: nowIso,
+    ...(actor?.userId ? { lastSeenByUserId: actor.userId } : {}),
+    ...(actor?.email ? { lastSeenEmail: actor.email } : {}),
+  };
+  await env.USER_REGISTRY.put(key, JSON.stringify(record));
+};
+
+const registerCompanyDomainFromEmail = async (
+  env: Env,
+  email: string,
+  actor?: { userId?: string; email?: string },
+  options?: { companyName?: string }
+): Promise<string> => {
+  const companyDomain = normalizeCompanyDomain(getEmailDomain(email));
+  if (!companyDomain) {
+    throw new Error('A valid email is required to derive company domain.');
+  }
+  await upsertCompanyAllowlistDomain(env, companyDomain, actor, options);
+  return companyDomain;
+};
+
+const isCompanyDomainRegistered = async (env: Env, companyDomain: string): Promise<boolean> => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    return false;
+  }
+  if (BUILTIN_COMPANY_ALLOWLIST.has(normalizedDomain)) {
+    return true;
+  }
+  const existingRaw = await env.USER_REGISTRY.get(getCompanyDirectoryKey(normalizedDomain));
+  return typeof existingRaw === 'string' && existingRaw.trim().length > 0;
+};
+
+const assertCompanyDomainAllowed = async (env: Env, companyDomain: string): Promise<void> => {
+  const normalizedDomain = normalizeCompanyDomain(companyDomain);
+  if (!normalizedDomain) {
+    throw new Error('Invalid company domain.');
+  }
+  if (!(await isCompanyDomainRegistered(env, normalizedDomain))) {
+    throw new Error(`Company domain ${normalizedDomain} is not allow-listed.`);
+  }
+};
+
+const listCompanyMembershipsForUser = async (
+  env: Env,
+  userId: string
+): Promise<CompanyMembershipScopeRecord[]> => {
+  const normalizedUserId = typeof userId === 'string' ? userId.trim() : '';
+  if (!normalizedUserId) {
+    return [];
+  }
+
+  const prefix = `${COMPANY_MEMBERSHIP_USER_PREFIX}${normalizedUserId}:`;
+  const listed = await env.USER_REGISTRY.list({ prefix, limit: 300 });
+  const records = await Promise.all(
+    listed.keys.map(async entry => {
+      const raw = await env.USER_REGISTRY.get(entry.name);
+      if (!raw) {
+        return null;
+      }
+      try {
+        const parsed = JSON.parse(raw) as CompanyMembershipScopeRecord;
+        if (typeof parsed?.companyId !== 'string' || parsed.companyId.trim().length === 0) {
+          return null;
+        }
+        return parsed;
+      } catch {
+        return null;
+      }
+    })
+  );
+
+  return records.filter((record): record is CompanyMembershipScopeRecord => record !== null);
+};
+
+const membershipScopeKey = (record: {
+  scopeType: 'organization' | 'team';
+  scopeId: string;
+  userId: string;
+  role: 'member';
+}): string =>
+  `${COMPANY_MEMBERSHIP_SCOPE_PREFIX}${record.scopeType}:${record.scopeId}:${record.userId}:${record.role}`;
+
+const membershipUserKey = (record: {
+  scopeType: 'organization' | 'team';
+  scopeId: string;
+  userId: string;
+  role: 'member';
+}): string =>
+  `${COMPANY_MEMBERSHIP_USER_PREFIX}${record.userId}:${record.scopeType}:${record.scopeId}:${record.role}`;
+
+const ensureDefaultCompanyMembershipsForUser = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser
+): Promise<void> => {
+  const companyDomain = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
+  if (!companyDomain) {
+    return;
+  }
+
+  const registeredCompany = await resolveRegisteredCompany(env, companyDomain);
+  if (!registeredCompany) {
+    return;
+  }
+
+  const companyId = normalizeCompanyDomain(registeredCompany.companyId) || companyDomain;
+  const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
+  const companyMemberships = memberships.filter(
+    membership => normalizeCompanyDomain(membership.companyId || '') === companyId
+  );
+  const hasDefaultOrganization = companyMemberships.some(
+    membership =>
+      (membership.scopeType === 'organization' && membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
+      membership.organizationId === DEFAULT_COMPANY_SCOPE_ID
+  );
+  const hasDefaultTeam = companyMemberships.some(
+    membership =>
+      (membership.scopeType === 'team' && membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
+      membership.teamId === DEFAULT_COMPANY_SCOPE_ID
+  );
+  if (hasDefaultOrganization && hasDefaultTeam) {
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const writes: Array<Promise<void>> = [];
+
+  if (!hasDefaultOrganization) {
+    const membership: CompanyMembershipScopeRecord = {
+      id: crypto.randomUUID(),
+      userId: authenticatedUser.id,
+      userEmail: authenticatedUser.email,
+      scopeType: 'organization',
+      scopeId: DEFAULT_COMPANY_SCOPE_ID,
+      companyId,
+      organizationId: DEFAULT_COMPANY_SCOPE_ID,
+      role: 'member',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdByUserId: authenticatedUser.id,
+      createdByEmail: authenticatedUser.email,
+    };
+    writes.push(
+      env.USER_REGISTRY.put(
+        membershipScopeKey({
+          scopeType: 'organization',
+          scopeId: DEFAULT_COMPANY_SCOPE_ID,
+          userId: authenticatedUser.id,
+          role: 'member',
+        }),
+        JSON.stringify(membership)
+      )
+    );
+    writes.push(
+      env.USER_REGISTRY.put(
+        membershipUserKey({
+          scopeType: 'organization',
+          scopeId: DEFAULT_COMPANY_SCOPE_ID,
+          userId: authenticatedUser.id,
+          role: 'member',
+        }),
+        JSON.stringify(membership)
+      )
+    );
+  }
+
+  if (!hasDefaultTeam) {
+    const membership: CompanyMembershipScopeRecord = {
+      id: crypto.randomUUID(),
+      userId: authenticatedUser.id,
+      userEmail: authenticatedUser.email,
+      scopeType: 'team',
+      scopeId: DEFAULT_COMPANY_SCOPE_ID,
+      companyId,
+      organizationId: DEFAULT_COMPANY_SCOPE_ID,
+      teamId: DEFAULT_COMPANY_SCOPE_ID,
+      role: 'member',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      createdByUserId: authenticatedUser.id,
+      createdByEmail: authenticatedUser.email,
+    };
+    writes.push(
+      env.USER_REGISTRY.put(
+        membershipScopeKey({
+          scopeType: 'team',
+          scopeId: DEFAULT_COMPANY_SCOPE_ID,
+          userId: authenticatedUser.id,
+          role: 'member',
+        }),
+        JSON.stringify(membership)
+      )
+    );
+    writes.push(
+      env.USER_REGISTRY.put(
+        membershipUserKey({
+          scopeType: 'team',
+          scopeId: DEFAULT_COMPANY_SCOPE_ID,
+          userId: authenticatedUser.id,
+          role: 'member',
+        }),
+        JSON.stringify(membership)
+      )
+    );
+  }
+
+  if (writes.length > 0) {
+    await Promise.all(writes);
+  }
+};
+
+const resolveAssociatedCompanyForUser = async (
+  env: Env,
+  authenticatedUser: AuthenticatedContextUser
+): Promise<AssociatedCompanyInfo | null> => {
+  const companyId = normalizeCompanyDomain(getEmailDomain(authenticatedUser.email));
+  if (!companyId) {
+    return null;
+  }
+
+  const registeredCompany = await resolveRegisteredCompany(env, companyId);
+  if (!registeredCompany) {
+    return null;
+  }
+
+  const memberships = await listCompanyMembershipsForUser(env, authenticatedUser.id);
+  const matchingMemberships = memberships.filter(
+    membership =>
+      normalizeCompanyDomain(membership.companyId) === companyId &&
+      typeof membership.organizationId === 'string' &&
+      membership.organizationId.trim().length > 0
+  );
+  const sortedOrganizationIds =
+    matchingMemberships.length > 0
+      ? matchingMemberships
+          .sort((a, b) => Date.parse(b.updatedAt || '') - Date.parse(a.updatedAt || ''))
+          .map(membership => membership.organizationId?.trim() || '')
+      : [];
+  const organizationId =
+    sortedOrganizationIds.find(
+      value => value.length > 0 && value.toLowerCase() !== DEFAULT_COMPANY_SCOPE_ID.toLowerCase()
+    ) || sortedOrganizationIds.find(value => value.length > 0);
+
+  return {
+    companyId: registeredCompany.companyId,
+    companyName: registeredCompany.companyName,
+    ...(organizationId ? { organizationId } : {}),
+  };
+};
+
 const canReadAglitScope = (
   authenticatedUser: AuthenticatedContextUser | undefined,
   scopeType: AglitReferenceScopeType,
@@ -1399,6 +1794,65 @@ const listAglitReferencesForScope = async (
   return records
     .filter((record): record is AglitScopedReference => !!record)
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+};
+
+const normalizeReferenceCriterion = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim().toLowerCase();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+const toMetadataRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return null;
+  }
+  return value as Record<string, unknown>;
+};
+
+const readReferenceCriteria = (
+  reference: AglitScopedReference
+): { companyId: string | null; organizationId: string | null; teamId: string | null } => {
+  const metadata = toMetadataRecord(reference.metadata);
+  const metadataCompanyId =
+    typeof metadata?.companyId === 'string' ? normalizeReferenceCriterion(metadata.companyId) : null;
+  const metadataOrganizationId =
+    typeof metadata?.organizationId === 'string'
+      ? normalizeReferenceCriterion(metadata.organizationId)
+      : null;
+  const metadataTeamId =
+    typeof metadata?.teamId === 'string' ? normalizeReferenceCriterion(metadata.teamId) : null;
+  const scopeId = normalizeReferenceCriterion(reference.scopeId);
+
+  return {
+    companyId:
+      metadataCompanyId || (reference.scopeType === 'company' ? scopeId : null) || null,
+    organizationId:
+      metadataOrganizationId || (reference.scopeType === 'organization' ? scopeId : null) || null,
+    teamId: metadataTeamId || (reference.scopeType === 'team' ? scopeId : null) || null,
+  };
+};
+
+const matchesRequestedAglitCriteria = (
+  reference: AglitScopedReference,
+  filters: { companyId?: string; organizationId?: string; teamId?: string }
+): boolean => {
+  const criteria = readReferenceCriteria(reference);
+  const normalizedCompanyId = normalizeReferenceCriterion(filters.companyId) || null;
+  const normalizedOrganizationId = normalizeReferenceCriterion(filters.organizationId) || null;
+  const normalizedTeamId = normalizeReferenceCriterion(filters.teamId) || null;
+
+  if (normalizedCompanyId && criteria.companyId !== normalizedCompanyId) {
+    return false;
+  }
+  if (normalizedOrganizationId && criteria.organizationId !== normalizedOrganizationId) {
+    return false;
+  }
+  if (normalizedTeamId && criteria.teamId !== normalizedTeamId) {
+    return false;
+  }
+  return true;
 };
 
 const hashRemoteSessionToken = async (token: string): Promise<string | null> => {
@@ -3210,7 +3664,57 @@ app.get('/me', requireAuth, async c => {
       401
     );
   }
-  return c.json({ user: authenticatedUser });
+
+  let effectiveUser = authenticatedUser;
+  const asUserEmail = (c.req.query('asUserEmail') || '').trim().toLowerCase();
+  if (asUserEmail) {
+    if (!isAglitEmail(authenticatedUser.email)) {
+      return c.json(
+        {
+          error: 'Forbidden',
+          message: 'asUserEmail impersonation is restricted to @aglit.ai users',
+        },
+        403
+      );
+    }
+    const userService = c.get('userService') as UserInformationService;
+    const targetUser = await userService.getUserByEmail(asUserEmail);
+    if (!targetUser) {
+      return c.json(
+        {
+          error: 'Not Found',
+          message: 'Target user not found',
+        },
+        404
+      );
+    }
+    effectiveUser = {
+      id: targetUser.id,
+      userId: targetUser.userId || targetUser.id,
+      email: targetUser.email,
+      firstName: targetUser.firstName || '',
+      lastName: targetUser.lastName || '',
+      picture: targetUser.picture,
+    };
+  }
+
+  try {
+    await ensureDefaultCompanyMembershipsForUser(c.env, effectiveUser);
+  } catch (error) {
+    console.warn('[UserManagement] Failed to ensure default company memberships:', {
+      userId: effectiveUser.id,
+      email: effectiveUser.email,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+
+  const associatedCompany = await resolveAssociatedCompanyForUser(c.env, effectiveUser);
+  return c.json({
+    user: {
+      ...effectiveUser,
+      ...(associatedCompany ? { company: associatedCompany } : {}),
+    },
+  });
 });
 
 // PUT /me - Update current user's data
@@ -6397,6 +6901,145 @@ app.post('/me/push/send', requireAuth, async c => {
 });
 
 /**
+ * GET /me/aglits/company-allowlist
+ * List registered company domains allowed for company-scoped aglits.
+ */
+app.get('/me/aglits/company-allowlist', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!isAglitEmail(authenticatedUser?.email)) {
+      return c.json(
+        {
+          success: false,
+          error: 'Company allow-list is restricted to @aglit.ai emails.',
+        },
+        403
+      );
+    }
+
+    const listed = await c.env.USER_REGISTRY.list({
+      prefix: AGLIT_COMPANY_DIRECTORY_PREFIX,
+      limit: 1000,
+    });
+    const entries = await Promise.all(
+      listed.keys.map(async key => {
+        const raw = await c.env.USER_REGISTRY.get(key.name);
+        if (!raw) {
+          return null;
+        }
+        try {
+          return JSON.parse(raw) as RegisteredCompanyDomain;
+        } catch {
+          return null;
+        }
+      })
+    );
+
+    const kvCompanies = entries
+      .filter((entry): entry is RegisteredCompanyDomain => !!entry && !!entry.domain)
+      .map(entry => ({
+        domain: entry.domain,
+        companyId: normalizeCompanyDomain(entry.companyId) || entry.domain,
+        companyName: normalizeCompanyName(entry.companyName) || entry.domain,
+        firstSeenAt: entry.firstSeenAt,
+        lastSeenAt: entry.lastSeenAt,
+      }));
+
+    const builtinCompanies = Array.from(BUILTIN_COMPANY_ALLOWLIST.entries()).map(([domain, metadata]) => ({
+      domain,
+      companyId: metadata.companyId,
+      companyName: metadata.companyName,
+      firstSeenAt: null,
+      lastSeenAt: null,
+    }));
+
+    const mergedByDomain = new Map<
+      string,
+      {
+        domain: string;
+        companyId: string;
+        companyName: string;
+        firstSeenAt: string | null;
+        lastSeenAt: string | null;
+      }
+    >();
+    for (const company of kvCompanies) {
+      mergedByDomain.set(company.domain, company);
+    }
+    for (const company of builtinCompanies) {
+      if (!mergedByDomain.has(company.domain)) {
+        mergedByDomain.set(company.domain, company);
+      }
+    }
+
+    const companies = Array.from(mergedByDomain.values()).sort((a, b) =>
+      a.domain.localeCompare(b.domain)
+    );
+
+    return c.json({
+      success: true,
+      companies,
+    });
+  } catch (error) {
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to list company allow-list',
+      },
+      500
+    );
+  }
+});
+
+/**
+ * POST /me/aglits/company-allowlist
+ * Register an allow-listed company domain from a provided email.
+ */
+app.post('/me/aglits/company-allowlist', requireAuth, async c => {
+  try {
+    const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    if (!isAglitEmail(authenticatedUser?.email)) {
+      return c.json(
+        {
+          success: false,
+          error: 'Company allow-list is restricted to @aglit.ai emails.',
+        },
+        403
+      );
+    }
+
+    const body = await c.req.json<{ email?: string; companyName?: string }>();
+    const candidateEmail = (body.email || '').trim();
+    if (!candidateEmail) {
+      return c.json({ success: false, error: 'email is required' }, 400);
+    }
+    const companyName = normalizeCompanyName(body.companyName);
+
+    const companyDomain = await registerCompanyDomainFromEmail(c.env, candidateEmail, {
+      userId: authenticatedUser?.id,
+      email: authenticatedUser?.email,
+    }, {
+      ...(companyName ? { companyName } : {}),
+    });
+    const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
+    return c.json({
+      success: true,
+      companyDomain,
+      companyId: registeredCompany?.companyId || companyDomain,
+      companyName: registeredCompany?.companyName || companyName || companyDomain,
+    });
+  } catch (error) {
+    return c.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to register company allow-list',
+      },
+      500
+    );
+  }
+});
+
+/**
  * GET /me/aglits/references
  * List scoped aglit pointer references.
  * Query either:
@@ -6419,6 +7062,19 @@ app.get('/me/aglits/references', requireAuth, async c => {
           { success: false, error: 'scopeType must be team, organization, or company' },
           400
         );
+      }
+      if (scopeTypeQuery === 'company') {
+        try {
+          await assertCompanyDomainAllowed(c.env, scopeIdQuery);
+        } catch (error) {
+          return c.json(
+            {
+              success: false,
+              error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+            },
+            403
+          );
+        }
       }
       if (!canReadAglitScope(authenticatedUser, scopeTypeQuery, scopeIdQuery)) {
         return c.json(
@@ -6456,6 +7112,19 @@ app.get('/me/aglits/references', requireAuth, async c => {
         403
       );
     }
+    if (companyId) {
+      try {
+        await assertCompanyDomainAllowed(c.env, companyId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
       return c.json(
@@ -6484,13 +7153,23 @@ app.get('/me/aglits/references', requireAuth, async c => {
         : Promise.resolve([]),
       companyId ? listAglitReferencesForScope(c.env, 'company', companyId) : Promise.resolve([]),
     ]);
+    const requestedCriteria = { companyId, organizationId, teamId };
+    const filteredTeamReferences = teamReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
+    const filteredOrganizationReferences = organizationReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
+    const filteredCompanyReferences = companyReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
 
     return c.json({
       success: true,
       references: {
-        team: teamReferences,
-        organization: organizationReferences,
-        company: companyReferences,
+        team: filteredTeamReferences,
+        organization: filteredOrganizationReferences,
+        company: filteredCompanyReferences,
       },
     });
   } catch (error) {
@@ -6557,6 +7236,39 @@ app.post('/me/aglits/references', requireAuth, async c => {
     if (!scopeId) {
       return c.json({ success: false, error: 'scopeId is required' }, 400);
     }
+    if (scopeTypeRaw === 'company') {
+      try {
+        await assertCompanyDomainAllowed(c.env, scopeId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
+    const metadataCompanyId =
+      body.metadata &&
+      typeof body.metadata === 'object' &&
+      !Array.isArray(body.metadata) &&
+      typeof (body.metadata as Record<string, unknown>).companyId === 'string'
+        ? String((body.metadata as Record<string, unknown>).companyId).trim()
+        : '';
+    if (metadataCompanyId) {
+      try {
+        await assertCompanyDomainAllowed(c.env, metadataCompanyId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
     if (!isSourceType(sourceTypeRaw)) {
       return c.json(
         { success: false, error: 'sourceType must be local_path, zip_url, or package' },
@@ -6566,7 +7278,6 @@ app.post('/me/aglits/references', requireAuth, async c => {
     if (!source) {
       return c.json({ success: false, error: 'source is required' }, 400);
     }
-
     const slug =
       typeof body.slug === 'string' && body.slug.trim().length > 0 ? body.slug.trim() : undefined;
     const stableSeed = `${scopeTypeRaw}:${scopeId}:${slug || ''}:${sourceTypeRaw}:${source}`;
@@ -6702,6 +7413,19 @@ app.put('/me/aglits/references/:referenceId', requireAuth, async c => {
     if (!isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json({ success: false, error: 'scopeType and scopeId are required' }, 400);
     }
+    if (scopeTypeRaw === 'company') {
+      try {
+        await assertCompanyDomainAllowed(c.env, scopeId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
@@ -6811,6 +7535,39 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
     if (!isScopeType(scopeTypeRaw) || !scopeId) {
       return c.json({ success: false, error: 'scopeType and scopeId are required' }, 400);
     }
+    if (scopeTypeRaw === 'company') {
+      try {
+        await assertCompanyDomainAllowed(c.env, scopeId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
+    const metadataCompanyId =
+      body.metadata &&
+      typeof body.metadata === 'object' &&
+      !Array.isArray(body.metadata) &&
+      typeof (body.metadata as Record<string, unknown>).companyId === 'string'
+        ? String((body.metadata as Record<string, unknown>).companyId).trim()
+        : '';
+    if (metadataCompanyId) {
+      try {
+        await assertCompanyDomainAllowed(c.env, metadataCompanyId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
@@ -6894,6 +7651,19 @@ app.get('/me/aglits/references/:referenceId/history', requireAuth, async c => {
         400
       );
     }
+    if (scopeTypeRaw === 'company') {
+      try {
+        await assertCompanyDomainAllowed(c.env, scopeId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     if (!canReadAglitScope(authenticatedUser, scopeTypeRaw, scopeId)) {
       return c.json(
@@ -6955,6 +7725,19 @@ app.delete('/me/aglits/references/:referenceId', requireAuth, async c => {
         400
       );
     }
+    if (scopeTypeRaw === 'company') {
+      try {
+        await assertCompanyDomainAllowed(c.env, scopeId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     const key = buildAglitReferenceKey(scopeTypeRaw, scopeId, referenceId);
     const existingRaw = await c.env.USER_REGISTRY.get(key);
@@ -7009,6 +7792,19 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
         403
       );
     }
+    if (companyId) {
+      try {
+        await assertCompanyDomainAllowed(c.env, companyId);
+      } catch (error) {
+        return c.json(
+          {
+            success: false,
+            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
+          },
+          403
+        );
+      }
+    }
 
     if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
       return c.json(
@@ -7037,9 +7833,23 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
         : Promise.resolve([]),
       teamId ? listAglitReferencesForScope(c.env, 'team', teamId) : Promise.resolve([]),
     ]);
+    const requestedCriteria = { companyId, organizationId, teamId };
+    const filteredCompanyReferences = companyReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
+    const filteredOrganizationReferences = organizationReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
+    const filteredTeamReferences = teamReferences.filter(reference =>
+      matchesRequestedAglitCriteria(reference, requestedCriteria)
+    );
 
     const effectiveMap = new Map<string, AglitScopedReference>();
-    const precedenceOrdered = [companyReferences, organizationReferences, teamReferences];
+    const precedenceOrdered = [
+      filteredCompanyReferences,
+      filteredOrganizationReferences,
+      filteredTeamReferences,
+    ];
 
     for (const scopeRecords of precedenceOrdered) {
       for (const record of scopeRecords) {
@@ -7054,9 +7864,9 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
       success: true,
       effectiveReferences: Array.from(effectiveMap.values()),
       sourceReferences: {
-        team: teamReferences,
-        organization: organizationReferences,
-        company: companyReferences,
+        team: filteredTeamReferences,
+        organization: filteredOrganizationReferences,
+        company: filteredCompanyReferences,
       },
       precedence: ['team', 'organization', 'company'],
     });

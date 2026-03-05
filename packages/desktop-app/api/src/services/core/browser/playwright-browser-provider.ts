@@ -3022,6 +3022,125 @@ export class PlaywrightBrowserProvider {
     return false;
   }
 
+  private extractBundleNameFromExecutablePath(executablePath: string): string | null {
+    if (typeof executablePath !== 'string' || executablePath.length === 0) {
+      return null;
+    }
+    const marker = '/Contents/';
+    const markerIndex = executablePath.indexOf(marker);
+    if (markerIndex <= 0) {
+      return null;
+    }
+    const bundlePath = executablePath.slice(0, markerIndex);
+    const bundleName = path.basename(bundlePath).trim().toLowerCase();
+    return bundleName.endsWith('.app') ? bundleName : null;
+  }
+
+  private extractBundleNameFromElectronTargetUrl(urlValue: string): string | null {
+    if (typeof urlValue !== 'string' || urlValue.trim().length === 0) {
+      return null;
+    }
+    let value = urlValue.trim();
+    try {
+      value = decodeURIComponent(value);
+    } catch {
+      // Ignore malformed URI sequences and use raw string.
+    }
+    const match = value.match(/\/([^/]+\.app)\//i);
+    const bundleName = match?.[1]?.trim().toLowerCase();
+    return bundleName && bundleName.length > 0 ? bundleName : null;
+  }
+
+  private async resolveExpectedElectronAutomationBundleName(appId: string): Promise<string | null> {
+    const bundleId = this.resolveElectronAutomationBundleId(appId);
+    if (!bundleId) {
+      return null;
+    }
+    const executablePath = await this.resolveMacExecutablePathForBundleId(bundleId);
+    if (!executablePath) {
+      return null;
+    }
+    return this.extractBundleNameFromExecutablePath(executablePath);
+  }
+
+  private async readEndpointObservedElectronBundleNames(
+    config: ElectronAutomationConfig
+  ): Promise<Set<string>> {
+    const host =
+      typeof config.host === 'string' && config.host.trim().length > 0
+        ? config.host.trim()
+        : '127.0.0.1';
+    const token = typeof config.token === 'string' ? config.token.trim() : '';
+
+    const collectBundleNames = (payload: unknown): Set<string> => {
+      const names = new Set<string>();
+      if (!Array.isArray(payload)) {
+        return names;
+      }
+      for (const entry of payload) {
+        if (!entry || typeof entry !== 'object') {
+          continue;
+        }
+        const urlValue = typeof (entry as any).url === 'string' ? (entry as any).url : '';
+        const devtoolsUrlValue =
+          typeof (entry as any).devtoolsFrontendUrl === 'string'
+            ? (entry as any).devtoolsFrontendUrl
+            : '';
+        const urlBundleName = this.extractBundleNameFromElectronTargetUrl(urlValue);
+        const devtoolsBundleName = this.extractBundleNameFromElectronTargetUrl(devtoolsUrlValue);
+        if (urlBundleName) {
+          names.add(urlBundleName);
+        }
+        if (devtoolsBundleName) {
+          names.add(devtoolsBundleName);
+        }
+      }
+      return names;
+    };
+
+    const listUrl = new URL(`http://${host}:${config.port}/json/list`);
+    if (token.length > 0) {
+      listUrl.searchParams.set('token', token);
+    }
+
+    try {
+      const data = await this.fetchJson(listUrl.toString());
+      return collectBundleNames(data);
+    } catch {
+      if (token.length > 0) {
+        try {
+          const fallbackData = await this.fetchJson(`http://${host}:${config.port}/json/list`);
+          return collectBundleNames(fallbackData);
+        } catch {
+          return new Set<string>();
+        }
+      }
+      return new Set<string>();
+    }
+  }
+
+  private async isElectronAutomationConfigLikelyForRequestedApp(
+    config: ElectronAutomationConfig,
+    appId: string
+  ): Promise<boolean> {
+    if (process.platform !== 'darwin') {
+      return true;
+    }
+
+    const expectedBundleName = await this.resolveExpectedElectronAutomationBundleName(appId);
+    if (!expectedBundleName) {
+      return true;
+    }
+
+    const observedBundleNames = await this.readEndpointObservedElectronBundleNames(config);
+    if (observedBundleNames.size === 0) {
+      // Endpoint exposed no app-identifiable targets; do not block attach on inconclusive data.
+      return true;
+    }
+
+    return observedBundleNames.has(expectedBundleName);
+  }
+
   private async listProcessTableLines(): Promise<string[]> {
     return new Promise((resolve, reject) => {
       const child = spawn('ps', ['-ax', '-o', 'pid=,command='], {
@@ -3067,6 +3186,84 @@ export class PlaywrightBrowserProvider {
         reject(new Error(`ps exited with code ${code}${suffix ? `: ${suffix}` : ''}`));
       });
     });
+  }
+
+  private async listPidsForExecutablePath(executablePath: string): Promise<number[]> {
+    const normalizedExecutable = executablePath.trim().toLowerCase();
+    if (!normalizedExecutable) {
+      return [];
+    }
+
+    try {
+      const lines = await this.listProcessTableLines();
+      const pids = new Set<number>();
+      for (const line of lines) {
+        const firstSpace = line.indexOf(' ');
+        if (firstSpace <= 0) {
+          continue;
+        }
+        const pidRaw = line.slice(0, firstSpace).trim();
+        const command = line.slice(firstSpace + 1).trim();
+        const pid = Number(pidRaw);
+        if (!Number.isFinite(pid) || pid <= 0) {
+          continue;
+        }
+
+        const executable = this.extractExecutableFromCommand(command).trim().toLowerCase();
+        if (!executable || executable !== normalizedExecutable) {
+          continue;
+        }
+        pids.add(pid);
+      }
+      return Array.from(pids).sort((left, right) => left - right);
+    } catch (error) {
+      console.warn('⚠️ [BrowserService] Failed to list process table for executable lookup:', error);
+      return [];
+    }
+  }
+
+  private async terminateProcessForElectronAutomation(pid: number): Promise<boolean> {
+    if (!this.isProcessAlive(pid)) {
+      return true;
+    }
+
+    try {
+      process.kill(pid, 'SIGTERM');
+    } catch {
+      return !this.isProcessAlive(pid);
+    }
+
+    const gracefulDeadline = Date.now() + 2500;
+    while (Date.now() < gracefulDeadline) {
+      if (!this.isProcessAlive(pid)) {
+        return true;
+      }
+      await this.delay(100);
+    }
+
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      return !this.isProcessAlive(pid);
+    }
+
+    await this.delay(200);
+    return !this.isProcessAlive(pid);
+  }
+
+  private async restartElectronAutomationTargetExecutable(executablePath: string): Promise<boolean> {
+    const targetPids = await this.listPidsForExecutablePath(executablePath);
+    if (targetPids.length === 0) {
+      return false;
+    }
+
+    let terminatedAny = false;
+    for (const pid of targetPids) {
+      if (await this.terminateProcessForElectronAutomation(pid)) {
+        terminatedAny = true;
+      }
+    }
+    return terminatedAny;
   }
 
   private async discoverElectronAutomationConfig(
@@ -3256,23 +3453,6 @@ export class PlaywrightBrowserProvider {
     }
   }
 
-  private async stopElectronAutomationProcesses(
-    bundleId: string,
-    executablePath: string
-  ): Promise<void> {
-    try {
-      await execFileAsync('osascript', ['-e', `tell application id "${bundleId}" to quit`]);
-    } catch {
-      // Best effort application shutdown.
-    }
-    try {
-      await execFileAsync('pkill', ['-f', executablePath]);
-    } catch {
-      // Best effort process cleanup.
-    }
-    await this.delay(500);
-  }
-
   private async launchElectronAutomationProcess(
     executablePath: string,
     port: number,
@@ -3316,58 +3496,83 @@ export class PlaywrightBrowserProvider {
     }
 
     const aliases = this.getElectronAutomationAliases(appId, bundleId);
+    const existingConfig = this.readElectronAutomationConfig(appId);
+    const allowTargetRestart = Boolean(existingConfig && typeof existingConfig.pid === 'number');
     const executablePath = await this.resolveMacExecutablePathForBundleId(bundleId);
     if (!executablePath || !fs.existsSync(executablePath)) {
       return null;
     }
 
     const host = '127.0.0.1';
-    const candidatePorts: number[] = [59218];
+    const candidatePorts: number[] = [];
     const ephemeralPort = await this.reserveEphemeralDebugPort();
-    if (ephemeralPort && !candidatePorts.includes(ephemeralPort)) {
+    if (ephemeralPort && Number.isFinite(ephemeralPort) && ephemeralPort > 0) {
       candidatePorts.push(ephemeralPort);
+    }
+    if (!candidatePorts.includes(59218)) {
+      candidatePorts.push(59218);
     }
 
     for (const port of candidatePorts) {
-      await this.stopElectronAutomationProcesses(bundleId, executablePath);
-      const launchedPid = await this.launchElectronAutomationProcess(
-        executablePath,
-        port,
-        host,
-        bundleId
-      );
-
-      for (const alias of aliases) {
-        this.persistElectronAutomationConfig({
-          appId: alias,
-          port,
-          host,
-          ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
-        });
+      if (!(await this.isPortAvailable(port))) {
+        console.log(
+          `ℹ️ [BrowserService] Skipping electron-automation bootstrap port ${port} for "${bundleId}" because it is already in use`
+        );
+        continue;
       }
 
-      try {
-        await this.waitForChromeReady(port, 15000, host, undefined);
-        console.log(
-          `🔄 [BrowserService] Bootstrapped electron-automation config for "${normalizedAppId}" via "${bundleId}" relaunch on ${host}:${port}`
-        );
-        const refreshed = aliases
-          .map(alias => this.readElectronAutomationConfig(alias))
-          .find((value): value is ElectronAutomationConfig => Boolean(value));
-        if (refreshed) {
-          return refreshed;
-        }
-        return {
-          appId: normalizedAppId,
+      let retriedWithTargetRestart = false;
+      while (true) {
+        const launchedPid = await this.launchElectronAutomationProcess(
+          executablePath,
           port,
           host,
-          ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
-        };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.warn(
-          `⚠️ [BrowserService] Electron automation bootstrap attempt failed for "${bundleId}" on ${host}:${port}: ${message}`
+          bundleId
         );
+
+        try {
+          await this.waitForChromeReady(port, 15000, host, undefined);
+          for (const alias of aliases) {
+            this.persistElectronAutomationConfig({
+              appId: alias,
+              port,
+              host,
+              ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
+            });
+          }
+          console.log(
+            `🔄 [BrowserService] Bootstrapped electron-automation config for "${normalizedAppId}" via "${bundleId}" relaunch on ${host}:${port}`
+          );
+          const refreshed = aliases
+            .map(alias => this.readElectronAutomationConfig(alias))
+            .find((value): value is ElectronAutomationConfig => Boolean(value));
+          if (refreshed) {
+            return refreshed;
+          }
+          return {
+            appId: normalizedAppId,
+            port,
+            host,
+            ...(typeof launchedPid === 'number' ? { pid: launchedPid } : {}),
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.warn(
+            `⚠️ [BrowserService] Electron automation bootstrap attempt failed for "${bundleId}" on ${host}:${port}: ${message}`
+          );
+
+          if (!allowTargetRestart || retriedWithTargetRestart) {
+            break;
+          }
+          const restarted = await this.restartElectronAutomationTargetExecutable(executablePath);
+          if (!restarted) {
+            break;
+          }
+          retriedWithTargetRestart = true;
+          console.log(
+            `🔁 [BrowserService] Retrying electron-automation bootstrap for "${bundleId}" on ${host}:${port} after targeted app restart`
+          );
+        }
       }
     }
 
@@ -3432,6 +3637,25 @@ export class PlaywrightBrowserProvider {
             this.persistElectronAutomationConfig(config);
           }
         }
+      }
+    }
+    if (config) {
+      const likelyMatchesRequestedApp = await this.isElectronAutomationConfigLikelyForRequestedApp(
+        config,
+        params.appId
+      );
+      if (!likelyMatchesRequestedApp) {
+        this.clearElectronAutomationConfig(
+          params.appId,
+          `config endpoint ${config.host}:${config.port} appears to target a different app`
+        );
+        config = null;
+      }
+    }
+    if (!config) {
+      const discovered = await this.discoverElectronAutomationConfig(params.appId);
+      if (discovered) {
+        config = discovered;
       }
     }
     if (!config) {

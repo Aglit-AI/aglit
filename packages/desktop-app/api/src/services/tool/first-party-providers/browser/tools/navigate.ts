@@ -25,15 +25,7 @@ const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set([
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-const isBlankAttachUrl = (value: unknown): boolean => {
-  if (typeof value !== 'string') {
-    return false;
-  }
-  const normalized = value.trim().toLowerCase();
-  return normalized === 'about:blank';
-};
-
-const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
+export const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
   if (typeof value !== 'string') {
     return false;
   }
@@ -72,6 +64,18 @@ export const isElectronAutomationWindowId = (windowId: unknown): boolean => {
   return normalized.startsWith('electron-automation') || normalized.startsWith('aglit-self');
 };
 
+export const parseElectronAutomationAppIdFromWindowId = (windowId: unknown): string | undefined => {
+  if (!hasNonEmptyString(windowId)) {
+    return undefined;
+  }
+  if (!isElectronAutomationWindowId(windowId)) {
+    return undefined;
+  }
+  const [, suffix = ''] = windowId.trim().split(':', 2);
+  const normalized = suffix.trim();
+  return normalized.length > 0 ? normalized : undefined;
+};
+
 export const resolveNavigateRuntime = (
   args: Record<string, unknown>,
   windowId?: string
@@ -96,23 +100,12 @@ export const resolveElectronAutomationAppId = (
   const explicit =
     hasNonEmptyString(args.electronAutomationAppId) && args.electronAutomationAppId.trim()
       ? args.electronAutomationAppId.trim()
-      : hasNonEmptyString(args.selfAutomationAppId) && args.selfAutomationAppId.trim()
-        ? args.selfAutomationAppId.trim()
-        : undefined;
+      : undefined;
 
   if (explicit) {
     return explicit;
   }
-  if (hasNonEmptyString(windowId)) {
-    const parts = windowId.split(':');
-    if (parts.length > 1) {
-      const suffix = parts.slice(1).join(':').trim();
-      if (suffix.length > 0) {
-        return suffix;
-      }
-    }
-  }
-  return undefined;
+  return parseElectronAutomationAppIdFromWindowId(windowId);
 };
 /**
  * Navigate tool - navigates to a URL and captures page data
@@ -150,9 +143,8 @@ export class NavigateTool extends BaseBrowserTool {
         : typeof args?.windowId === 'number'
           ? String(args.windowId)
           : undefined;
-    const runtime = resolveNavigateRuntime(args, windowId);
     const hasUrl = hasNonEmptyString(args.url);
-    if (!hasUrl && runtime !== 'electron-automation') {
+    if (!hasUrl) {
       throw new Error('url parameter is required');
     }
 
@@ -224,18 +216,6 @@ export class NavigateTool extends BaseBrowserTool {
         : true;
     const runtime = resolveNavigateRuntime(args, windowId);
     const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
-    const hasNavigationUrl = hasNonEmptyString(args.url);
-    const diagnosticAttachUrlRequested =
-      runtime === 'electron-automation' &&
-      hasNavigationUrl &&
-      isElectronAutomationDiagnosticUrl(args.url);
-    const attachOnlyElectronAutomation =
-      runtime === 'electron-automation' &&
-      (!hasNavigationUrl || isBlankAttachUrl(args.url) || diagnosticAttachUrlRequested);
-    const preferredElectronWindowId =
-      runtime === 'electron-automation'
-        ? windowId || `electron-automation:${electronAutomationAppId ?? 'default'}`
-        : undefined;
 
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
@@ -254,9 +234,6 @@ export class NavigateTool extends BaseBrowserTool {
             ? false
             : Boolean(args.forcePlaywright),
       electronAutomationAppId,
-      selfAutomationAppId: hasNonEmptyString(args.selfAutomationAppId)
-        ? args.selfAutomationAppId
-        : undefined,
       tabId,
       openInNewTab:
         args.__aglitOpenInNewTab === true &&
@@ -266,54 +243,13 @@ export class NavigateTool extends BaseBrowserTool {
     };
 
     try {
-      const navigationResult: BrowserNavigationResult = attachOnlyElectronAutomation
-        ? await (async () => {
-            const attachedSession = await this.browserService.getOrCreateSession(
-              sessionId,
-              navigationOptions,
-              agentId,
-              windowId
-            );
-            let url = '';
-            let title = '';
-            try {
-              url = attachedSession.page.url();
-            } catch {
-              url = '';
-            }
-            try {
-              title = await attachedSession.page.title();
-            } catch {
-              title = '';
-            }
-            if (isElectronAutomationDiagnosticUrl(url)) {
-              return {
-                success: false,
-                sessionId: attachedSession.sessionId,
-                windowId: preferredElectronWindowId || attachedSession.windowId,
-                url,
-                title,
-                error:
-                  `Electron automation attached to CDP diagnostics endpoint (${url}) instead of the app UI. ` +
-                  'Attach without /json/version and ensure the app window is open.',
-              };
-            }
-            return {
-              success: true,
-              sessionId: attachedSession.sessionId,
-              windowId: preferredElectronWindowId || attachedSession.windowId,
-              url,
-              title,
-              error: undefined,
-            };
-          })()
-        : await this.browserService.navigateToUrl(
-            sessionId,
-            windowId,
-            args.url,
-            navigationOptions,
-            agentId
-          );
+      const navigationResult: BrowserNavigationResult = await this.browserService.navigateToUrl(
+        sessionId,
+        windowId,
+        args.url,
+        navigationOptions,
+        agentId
+      );
 
       if (!navigationResult.success) {
         const failureMessage =
@@ -340,12 +276,9 @@ export class NavigateTool extends BaseBrowserTool {
 
       const resolvedSessionId = navigationResult.sessionId || sessionId;
       const resolvedBrowserId =
-        runtime === 'electron-automation' && preferredElectronWindowId
-          ? preferredElectronWindowId
-          : typeof navigationResult.windowId === 'string' &&
-              navigationResult.windowId.trim().length > 0
-            ? navigationResult.windowId.trim()
-            : windowId;
+        typeof navigationResult.windowId === 'string' && navigationResult.windowId.trim().length > 0
+          ? navigationResult.windowId.trim()
+          : windowId;
 
       // If we reused an existing window, avoid forcing focus/activation
       const usedExistingWindow = Boolean(windowId);
@@ -468,9 +401,8 @@ export class NavigateTool extends BaseBrowserTool {
         `• networkRequestsPath: ${networkRequestsPath ?? 'Unavailable (network logs unavailable)'}`,
       ];
       const artifactText = ['**Captured Artifacts**', ...artifactLines].join('\n');
-      const navigationSummary = attachOnlyElectronAutomation
-        ? `Attached to electron automation target "${electronAutomationAppId ?? 'default'}".`
-        : navigationResult.url && navigationResult.url.trim().length > 0
+      const navigationSummary =
+        navigationResult.url && navigationResult.url.trim().length > 0
           ? `Navigated to ${navigationResult.url}`
           : 'Navigation completed.';
 

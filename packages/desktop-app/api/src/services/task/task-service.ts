@@ -41,6 +41,7 @@ const MANAGED_TASK_RUNTIME_KEY_PREFIX = 'runtime:';
 type ManagedTaskRuntimeState = {
   nextRunAt?: string;
   lastRunAt?: string;
+  status?: TaskStatus;
   updatedAt: string;
 };
 
@@ -209,6 +210,7 @@ export class TaskService {
 
     return {
       ...task,
+      ...(runtime.status !== undefined ? { status: runtime.status } : {}),
       ...(runtime.nextRunAt !== undefined ? { nextRunAt: runtime.nextRunAt } : {}),
       ...(runtime.lastRunAt !== undefined ? { lastRunAt: runtime.lastRunAt } : {}),
     };
@@ -471,7 +473,7 @@ export class TaskService {
       const providedKeys = Object.entries(updates)
         .filter(([, value]) => value !== undefined)
         .map(([key]) => key);
-      const disallowed = providedKeys.filter(key => key !== 'nextRunAt');
+      const disallowed = providedKeys.filter(key => key !== 'nextRunAt' && key !== 'status');
       if (disallowed.length > 0) {
         throw new Error(
           `Task "${taskId}" is managed by an Aglit pointer reference and is read-only. Open the Aglits page to update the source reference.`
@@ -490,6 +492,7 @@ export class TaskService {
       const runtime = (await this.getManagedTaskRuntimeState(taskId)) ?? { updatedAt: now };
       const nextRuntime: ManagedTaskRuntimeState = {
         ...runtime,
+        ...(updates.status !== undefined ? { status: updates.status as TaskStatus } : {}),
         ...(updates.nextRunAt !== undefined ? { nextRunAt: updates.nextRunAt ?? undefined } : {}),
         updatedAt: now,
       };

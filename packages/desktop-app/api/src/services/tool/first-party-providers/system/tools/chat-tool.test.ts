@@ -155,6 +155,7 @@ const emitGlobalSessionEvent = (
 jest.mock('../../../../chat/chat-orchestrator-service', () => ({
   invokeSessionHidden: (...args: unknown[]) => mockInvokeSessionHidden(...args),
   invokeSession: jest.fn().mockResolvedValue(true),
+  getActiveProviderInvocations: jest.fn().mockReturnValue([]),
   subscribeToGlobalSessionEvents: (subscriber: any) => globalSessionSubscribers.add(subscriber),
   unsubscribeFromGlobalSessionEvents: (subscriber: any) =>
     globalSessionSubscribers.delete(subscriber),
@@ -846,6 +847,47 @@ describe('ChatTool', () => {
       expect([terminalAssistantMessage, 'Exited with code: 1']).toContain(terminalText);
       expect(result._meta?.awaitFinalMessage).toBe(true);
       expect(result._meta?.awaitFinalMessageTimedOut).toBe(false);
+    });
+
+    it('should defer timeout while pending tool approval is active', async () => {
+      jest.useFakeTimers();
+      try {
+        const { getActiveProviderInvocations } = await import(
+          '../../../../chat/chat-orchestrator-service'
+        );
+        const getActiveInvocationsMock = getActiveProviderInvocations as jest.Mock;
+        const sessionId = 'pending-approval-session';
+        getActiveInvocationsMock.mockImplementation(() => [
+          { sessionId, status: 'active', hasPendingApproval: true },
+        ]);
+
+        let settled = false;
+        const finalizationPromise = (chatTool as any)
+          .awaitFinalizedMessage({
+            sessionId,
+            agentId: 'test-agent',
+            timeoutMs: 100,
+            start: async () => true,
+          })
+          .then((result: any) => {
+            settled = true;
+            return result;
+          });
+
+        await jest.advanceTimersByTimeAsync(100);
+        await Promise.resolve();
+        expect(settled).toBe(false);
+
+        getActiveInvocationsMock.mockImplementation(() => [
+          { sessionId, status: 'active', hasPendingApproval: false },
+        ]);
+        await jest.advanceTimersByTimeAsync(100);
+
+        const result = await finalizationPromise;
+        expect(result.timedOut).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('should honor context timeout override for task sessions', () => {

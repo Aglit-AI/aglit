@@ -17,6 +17,7 @@ import {
   Monitor,
   Terminal,
   Trash2,
+  Upload,
   Wrench,
 } from 'lucide-react';
 
@@ -907,9 +908,49 @@ const redactApiKeyFromDemoUrl = (value: string): string => {
   }
 };
 
+const normalizeImportInput = (value: string): string => {
+  let normalized = value.trim();
+  if (
+    (normalized.startsWith('"') && normalized.endsWith('"')) ||
+    (normalized.startsWith("'") && normalized.endsWith("'"))
+  ) {
+    normalized = normalized.slice(1, -1).trim();
+  }
+  if (/^file:\/\//i.test(normalized)) {
+    try {
+      const parsed = new URL(normalized);
+      normalized = decodeURIComponent(parsed.pathname || '').trim();
+    } catch {
+      // Keep original string if URL parsing fails.
+    }
+  }
+  return normalized;
+};
+
+const isZipSourceInput = (value: string): boolean => /^https:\/\//i.test(value);
+
+const isPackageSourceInput = (value: string): boolean =>
+  value.startsWith('package:') && value.trim().length > 'package:'.length;
+
+const getEmailDomain = (email: string | undefined): string => {
+  if (!email) {
+    return '';
+  }
+  const normalized = email.trim().toLowerCase();
+  const atIndex = normalized.lastIndexOf('@');
+  if (atIndex <= 0 || atIndex >= normalized.length - 1) {
+    return '';
+  }
+  return normalized.slice(atIndex + 1);
+};
+
 export function AglitsPage() {
   const { t } = useTypedTranslation();
   const { user } = useAuth();
+  const normalizedUserEmail =
+    typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
+  const userCompanyDomain = useMemo(() => getEmailDomain(normalizedUserEmail), [normalizedUserEmail]);
+  const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
   const queryClient = useQueryClient();
   const toast = useToast();
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -929,6 +970,7 @@ export function AglitsPage() {
 
   const [packagePath, setPackagePath] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [publishingReferenceId, setPublishingReferenceId] = useState<string | null>(null);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
 
   const [resourcesByReference, setResourcesByReference] = useState<
@@ -1443,8 +1485,11 @@ export function AglitsPage() {
   );
 
   const importPackage = useCallback(
-    async (overridePath?: string) => {
-      const normalizedPath = (overridePath || packagePath).trim();
+    async (
+      overridePath?: string,
+      options?: { sourceType?: 'zip_url' | 'package'; scopeCompanyId?: string }
+    ) => {
+      const normalizedPath = normalizeImportInput(overridePath || packagePath);
       if (!normalizedPath) {
         toast.error(t('aglitsPage.errors.importPathRequired'));
         return;
@@ -1454,19 +1499,39 @@ export function AglitsPage() {
       setRefreshMessage(null);
 
       try {
-        const response = await typedApi.call<ImportPackageResponse>({
-          method: 'POST',
-          path: '/system/package-resources/import',
-          body: {
-            packagePath: normalizedPath,
-            updatePreference: 'latest',
-          },
-        });
+        const response = options?.sourceType
+          ? await typedApi.call<{
+              success: boolean;
+              error?: string;
+              reference?: TrackedReference;
+            }>({
+              method: 'POST',
+              path: '/system/package-resources/references',
+              body: {
+                sourceType: options.sourceType,
+                source: normalizedPath,
+                scopeType: 'company',
+                scopeId: options.scopeCompanyId,
+                companyId: options.scopeCompanyId,
+                updatePreference: 'latest',
+              },
+            })
+          : await typedApi.call<ImportPackageResponse>({
+              method: 'POST',
+              path: '/system/package-resources/import',
+              body: {
+                packagePath: normalizedPath,
+                updatePreference: 'latest',
+              },
+            });
 
         if (!response?.success || !response.reference) {
           throw new Error(t('aglitsPage.errors.registerPointerFailed'));
         }
 
+        if (!options?.sourceType) {
+          setPackagePath(normalizedPath);
+        }
         await loadReferences();
         await loadReferenceResources(response.reference.id);
         await Promise.all([
@@ -1962,26 +2027,216 @@ export function AglitsPage() {
     consumeAglitNavigation();
   }, [consumeAglitNavigation, loadReferenceResources, pendingAglitNavigation]);
 
+  const publishReference = useCallback(
+    async (reference: TrackedReference) => {
+      if (!isAglitEmployee) {
+        toast.error('Publishing is restricted to @aglit.ai users.');
+        return;
+      }
+
+      const normalizedReferenceId = reference.id.trim();
+      if (!normalizedReferenceId) {
+        toast.error('Missing reference ID.');
+        return;
+      }
+
+      const defaultCompanyId = reference.companyId || userCompanyDomain;
+      const companyIdPrompt = window.prompt('Company ID (required)', defaultCompanyId || '');
+      if (companyIdPrompt === null) {
+        return;
+      }
+      const companyId = companyIdPrompt.trim().toLowerCase();
+      if (!companyId) {
+        toast.error('Company ID is required.');
+        return;
+      }
+
+      const organizationIdPrompt = window.prompt(
+        'Organization ID (optional)',
+        reference.organizationId || ''
+      );
+      if (organizationIdPrompt === null) {
+        return;
+      }
+      const organizationId = organizationIdPrompt.trim();
+
+      const teamIdPrompt = window.prompt('Team ID (optional)', reference.teamId || '');
+      if (teamIdPrompt === null) {
+        return;
+      }
+      const teamId = teamIdPrompt.trim();
+
+      const defaultScopeType = teamId ? 'team' : organizationId ? 'organization' : 'company';
+      const scopeTypePrompt = window.prompt(
+        'Scope type (company, organization, team)',
+        defaultScopeType
+      );
+      if (scopeTypePrompt === null) {
+        return;
+      }
+      const scopeType = scopeTypePrompt.trim().toLowerCase();
+      if (scopeType !== 'company' && scopeType !== 'organization' && scopeType !== 'team') {
+        toast.error('Scope type must be one of: company, organization, team.');
+        return;
+      }
+
+      const defaultScopeId =
+        scopeType === 'team' ? teamId : scopeType === 'organization' ? organizationId : companyId;
+      const scopeIdPrompt = window.prompt(`Scope ID for ${scopeType} (required)`, defaultScopeId);
+      if (scopeIdPrompt === null) {
+        return;
+      }
+      const scopeId = scopeIdPrompt.trim();
+      if (!scopeId) {
+        toast.error('Scope ID is required.');
+        return;
+      }
+
+      let publishSourceType: 'package' | 'zip_url' | 'local_path' = reference.sourceType;
+      let publishSource = (reference.sourceReference || reference.sourcePath || '').trim();
+      if (!publishSource || publishSourceType === 'local_path') {
+        const sourcePrompt = window.prompt(
+          'Publish source (required): package:@scope/name or https://...zip',
+          publishSource || `package:@aglit-ai/${reference.slug || 'aglit-aglit'}`
+        );
+        if (sourcePrompt === null) {
+          return;
+        }
+        const normalizedSource = normalizeImportInput(sourcePrompt);
+        if (!normalizedSource) {
+          toast.error('A publish source is required.');
+          return;
+        }
+        if (isPackageSourceInput(normalizedSource)) {
+          publishSourceType = 'package';
+          publishSource = normalizedSource;
+        } else if (/^https:\/\//i.test(normalizedSource)) {
+          publishSourceType = 'zip_url';
+          publishSource = normalizedSource;
+        } else {
+          toast.error('Publish source must be package:... or an https:// ZIP URL.');
+          return;
+        }
+      } else if (publishSourceType === 'zip_url' && !/^https:\/\//i.test(publishSource)) {
+        toast.error('ZIP source must use https://');
+        return;
+      } else if (publishSourceType === 'package' && !publishSource.startsWith('package:')) {
+        publishSource = `package:${publishSource}`;
+      }
+
+      setPublishingReferenceId(normalizedReferenceId);
+      try {
+        const callPublish = async (allowlistEmail?: string) =>
+          typedApi.call<{
+            success: boolean;
+            error?: string;
+            reference?: TrackedReference;
+          }>({
+            method: 'POST',
+            path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/publish`,
+            body: {
+              scopeType,
+              scopeId,
+              companyId,
+              sourceType: publishSourceType,
+              source: publishSource,
+              ...(organizationId ? { organizationId } : {}),
+              ...(teamId ? { teamId } : {}),
+              ...(reference.companyName ? { companyName: reference.companyName } : {}),
+              ...(reference.organizationName ? { organizationName: reference.organizationName } : {}),
+              ...(reference.teamName ? { teamName: reference.teamName } : {}),
+              ...(reference.companyLogoUrl ? { companyLogoUrl: reference.companyLogoUrl } : {}),
+              ...(allowlistEmail ? { allowlistEmail } : {}),
+            },
+          });
+
+        let response = await callPublish();
+        if (!response?.success || !response.reference) {
+          const initialMessage = response?.error || 'Failed to publish package pointer.';
+          if (/not allow-listed/i.test(initialMessage)) {
+            const allowlistEmailPrompt = window.prompt(
+              `Company ${companyId} is not allow-listed. Enter a company email to allow-list this domain:`,
+              `admin@${companyId}`
+            );
+            if (allowlistEmailPrompt === null) {
+              throw new Error(initialMessage);
+            }
+            const allowlistEmail = allowlistEmailPrompt.trim();
+            if (!allowlistEmail) {
+              throw new Error(initialMessage);
+            }
+            response = await callPublish(allowlistEmail);
+          }
+        }
+
+        if (!response?.success || !response.reference) {
+          throw new Error(response?.error || 'Failed to publish package pointer.');
+        }
+
+        await loadReferences();
+        setSelectedItemId(response.reference.id);
+        toast.success(`Published to ${scopeType}:${scopeId}`);
+      } catch (publishError) {
+        const message =
+          publishError instanceof Error ? publishError.message : 'Failed to publish package pointer.';
+        toast.error(message);
+      } finally {
+        setPublishingReferenceId(current => (current === normalizedReferenceId ? null : current));
+      }
+    },
+    [isAglitEmployee, loadReferences, toast, userCompanyDomain]
+  );
+
   const promptImportPackage = useCallback(() => {
     if (isImporting) {
       return;
     }
     const suggestedPath = packagePath.trim();
     const importPath = window.prompt(
-      t('aglitsPage.prompts.importPackagePath'),
+      'Import package source: local path, package:@scope/name, or https://...zip',
       suggestedPath.length > 0 ? suggestedPath : t('aglitsPage.create.pathPlaceholder')
     );
     if (importPath === null) {
       return;
     }
-    void importPackage(importPath);
-  }, [importPackage, isImporting, packagePath, t]);
+    const normalizedInput = normalizeImportInput(importPath);
+    if (!normalizedInput) {
+      toast.error(t('aglitsPage.errors.importPathRequired'));
+      return;
+    }
+
+    if (isZipSourceInput(normalizedInput) || isPackageSourceInput(normalizedInput)) {
+      const defaultScopeCompanyId = userCompanyDomain || selectedItem?.reference?.companyId || '';
+      const scopeCompanyIdPrompt = window.prompt(
+        'Company scope ID for this pointer (required)',
+        defaultScopeCompanyId
+      );
+      if (scopeCompanyIdPrompt === null) {
+        return;
+      }
+      const scopeCompanyId = scopeCompanyIdPrompt.trim().toLowerCase();
+      if (!scopeCompanyId) {
+        toast.error('Company scope ID is required for package/zip pointers.');
+        return;
+      }
+      void importPackage(normalizedInput, {
+        sourceType: isZipSourceInput(normalizedInput) ? 'zip_url' : 'package',
+        scopeCompanyId,
+      });
+      return;
+    }
+
+    void importPackage(normalizedInput);
+  }, [importPackage, isImporting, packagePath, selectedItem?.reference?.companyId, t, toast, userCompanyDomain]);
 
   const selectedReferenceId = selectedItem?.reference?.id ?? null;
   const isCreatingDemo = !!selectedReferenceId && apiKeysBusyReferenceId === selectedReferenceId;
+  const isPublishingSelectedReference =
+    !!selectedReferenceId && publishingReferenceId === selectedReferenceId;
   const disableCreateDemo = !selectedReferenceId || !!apiKeysBusyReferenceId;
+  const disablePublish = !selectedReferenceId || !!publishingReferenceId;
   const detailActions = useMemo<ActionConfig[]>(() => {
-    return [
+    const actions: ActionConfig[] = [
       {
         id: 'create-demo',
         label: t('aglitsPage.actions.createDemo'),
@@ -1997,7 +2252,37 @@ export function AglitsPage() {
         },
       },
     ];
-  }, [createDemo, disableCreateDemo, isCreatingDemo, selectedReferenceId, t]);
+
+    if (isAglitEmployee) {
+      actions.push({
+        id: 'publish-reference',
+        label: 'Publish',
+        icon: <Upload className="h-4 w-4" />,
+        variant: 'secondary',
+        loading: isPublishingSelectedReference,
+        disabled: disablePublish,
+        onClick: () => {
+          if (!selectedItem?.reference || disablePublish) {
+            return;
+          }
+          void publishReference(selectedItem.reference);
+        },
+      });
+    }
+
+    return actions;
+  }, [
+    createDemo,
+    disableCreateDemo,
+    disablePublish,
+    isAglitEmployee,
+    isCreatingDemo,
+    isPublishingSelectedReference,
+    publishReference,
+    selectedItem?.reference,
+    selectedReferenceId,
+    t,
+  ]);
 
   return (
     <div className="h-full">

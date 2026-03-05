@@ -1,0 +1,169 @@
+import { useTypedTranslation } from '@/i18n';
+
+import { useCallback, useMemo, useState } from 'react';
+
+import { Keyboard } from 'lucide-react';
+
+import {
+  TERMINAL_FUNCTION_KEYS,
+  isMacClient,
+  terminalFunctionKeySequence,
+  terminalModifierKeyRows,
+  toTerminalControlChar,
+} from './terminal-stream-keyboard-utils';
+
+type TerminalKeyboardPanelProps = {
+  onSendInput: (data: string) => void;
+};
+
+export function TerminalKeyboardPanel({ onSendInput }: TerminalKeyboardPanelProps) {
+  const { t } = useTypedTranslation();
+  const [showTypePanel, setShowTypePanel] = useState(false);
+  const [typeInput, setTypeInput] = useState('');
+  const [pendingModifier, setPendingModifier] = useState<string | null>(null);
+
+  const handleTerminalPanelKey = useCallback(
+    (key: string) => {
+      const normalized = key.toLowerCase();
+      if (['control', 'command', 'option', 'alt', 'shift', 'fn'].includes(normalized)) {
+        setPendingModifier(normalized);
+        return;
+      }
+
+      const functionSequence = terminalFunctionKeySequence(normalized);
+      if (functionSequence) {
+        onSendInput(functionSequence);
+        setPendingModifier(null);
+        return;
+      }
+
+      if (normalized === 'escape') {
+        onSendInput('\u001b');
+        setPendingModifier(null);
+      }
+    },
+    [onSendInput]
+  );
+
+  const handleTypeSubmit = useCallback(() => {
+    const value = typeInput;
+    if (!value) return;
+    let next = value;
+    if (pendingModifier === 'control') {
+      next = value.length === 1 ? toTerminalControlChar(value) : value;
+    } else if (pendingModifier === 'option' || pendingModifier === 'alt') {
+      next = `\u001b${value}`;
+    } else if (pendingModifier === 'shift') {
+      next = value.toUpperCase();
+    }
+    onSendInput(next);
+    setTypeInput('');
+    setPendingModifier(null);
+  }, [onSendInput, pendingModifier, typeInput]);
+
+  const panelKeys = useMemo(() => {
+    const platform: 'mac' | 'windows' = isMacClient() ? 'mac' : 'windows';
+    return terminalModifierKeyRows(platform);
+  }, []);
+  const modifierPanelKeys = useMemo(
+    () => panelKeys.filter(item => item.key !== 'escape'),
+    [panelKeys]
+  );
+  const pendingModifierLabel = useMemo(() => {
+    if (!pendingModifier) return null;
+    return panelKeys.find(item => item.key === pendingModifier)?.label ?? pendingModifier;
+  }, [panelKeys, pendingModifier]);
+  const sendPreviewLabel = useMemo(() => {
+    if (!pendingModifierLabel) return t('common.action.send');
+    return t('liveStream.terminalWindow.sendWithModifier', {
+      modifier: pendingModifierLabel,
+      text: typeInput || '...',
+    });
+  }, [pendingModifierLabel, t, typeInput]);
+
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setShowTypePanel(value => !value)}
+        className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
+        title={t('liveStream.terminalWindow.terminalKeysTitle')}
+      >
+        <Keyboard className="h-4 w-4" />
+      </button>
+      {showTypePanel ? (
+        <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+          <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
+            <button
+              onClick={() => handleTerminalPanelKey('escape')}
+              className="rounded border border-slate-700 bg-slate-800 px-1 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+            >
+              Esc
+            </button>
+            {TERMINAL_FUNCTION_KEYS.map(fnKey => (
+              <button
+                key={fnKey}
+                onClick={() => handleTerminalPanelKey(fnKey)}
+                className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-100 hover:bg-slate-700"
+              >
+                {fnKey}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
+            {pendingModifierLabel ? (
+              <span className="inline-flex items-center rounded border border-sky-500/60 bg-sky-600/20 px-2 py-1 text-[11px] text-sky-100">
+                {pendingModifierLabel}+
+              </span>
+            ) : null}
+            <input
+              value={typeInput}
+              onChange={e => setTypeInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleTypeSubmit();
+                }
+              }}
+              placeholder={
+                pendingModifierLabel
+                  ? t('liveStream.terminalWindow.typeWithModifierPlaceholder', {
+                      modifier: pendingModifierLabel,
+                    })
+                  : t('liveStream.terminalWindow.typeInputPlaceholder')
+              }
+              className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 outline-none focus:border-sky-500"
+            />
+            <button
+              onClick={handleTypeSubmit}
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+            >
+              {sendPreviewLabel}
+            </button>
+          </div>
+          <div className="mt-2 grid grid-cols-6 gap-1">
+            {modifierPanelKeys.map(item => (
+              <button
+                key={item.key}
+                onClick={() => handleTerminalPanelKey(item.key)}
+                className={`rounded border px-2 py-1 text-[11px] ${
+                  pendingModifier === item.key
+                    ? 'border-sky-500 bg-sky-600/20 text-sky-100'
+                    : 'border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                }`}
+                title={item.key}
+              >
+                {item.label}
+              </button>
+            ))}
+            <button
+              onClick={() => onSendInput(toTerminalControlChar('c'))}
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-100 hover:bg-slate-700"
+            >
+              {t('liveStream.terminalWindow.ctrlC')}
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

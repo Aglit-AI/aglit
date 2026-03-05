@@ -2,7 +2,7 @@ import { promises as fs } from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 
-import type { AgentConfig, AglitWidgetDefinition, Task } from '@aglit-ai/types';
+import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
 
@@ -901,6 +901,21 @@ function toManagedTaskResource(
     prefixedId
   );
   (taskRecord as Record<string, unknown>).managedSourceUrl = sourceUrl;
+  const normalizedStatus =
+    typeof taskRecord.status === 'string' ? taskRecord.status.trim().toLowerCase() : '';
+  if (
+    (source.scopeType || source.scopeId || source.companyId || source.organizationId || source.teamId) &&
+    normalizedStatus === 'active'
+  ) {
+    // Security default for scoped package imports: require explicit user enablement.
+    (taskRecord as Record<string, unknown>).status = 'draft' as TaskStatus;
+  } else if (
+    normalizedStatus !== 'active' &&
+    normalizedStatus !== 'draft' &&
+    normalizedStatus !== 'paused'
+  ) {
+    (taskRecord as Record<string, unknown>).status = 'draft' as TaskStatus;
+  }
 
   return {
     id: prefixedId,

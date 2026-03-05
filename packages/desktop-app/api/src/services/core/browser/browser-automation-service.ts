@@ -1695,7 +1695,26 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return { sessionId: options.sessionId, windowId: options.windowId };
     }
     if (this.hasSession(sessionId)) {
-      return { sessionId, windowId: options.windowId };
+      const trackedSessionInfo = this.getSessionInfo(sessionId);
+      const trackedWindowId =
+        typeof trackedSessionInfo?.windowId === 'string'
+          ? trackedSessionInfo.windowId.trim()
+          : undefined;
+      const requestedWindowId =
+        typeof options.windowId === 'string' ? options.windowId.trim() : undefined;
+
+      if (
+        trackedWindowId &&
+        requestedWindowId &&
+        trackedWindowId !== requestedWindowId &&
+        requestedWindowId.length > 0
+      ) {
+        console.warn(
+          `⚠️ [BrowserAutomationService] ensureSessionForAgent windowId mismatch for session ${sessionId}; using tracked windowId ${trackedWindowId} instead of requested ${requestedWindowId}`
+        );
+      }
+
+      return { sessionId, windowId: trackedWindowId || requestedWindowId || options.windowId };
     }
 
     const windowId = typeof options.windowId === 'string' ? options.windowId.trim() : '';

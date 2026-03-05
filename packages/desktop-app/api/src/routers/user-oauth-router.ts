@@ -48,6 +48,31 @@ interface LegacyAuthenticatedUserSession {
   lastActivity: Date;
 }
 
+type AssociatedCompanyInfo = {
+  companyId: string;
+  companyName?: string;
+  organizationId?: string;
+};
+
+type SpoofState = {
+  actorEmail: string;
+  targetEmail: string;
+  activatedAt: string;
+};
+
+const BUILTIN_COMPANY_DOMAIN = 'aglit.ai';
+const BUILTIN_COMPANY_NAME = 'Aglit AI, Inc.';
+const deriveBuiltinCompanyAssociation = (email: string): AssociatedCompanyInfo | null => {
+  const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalized.endsWith(`@${BUILTIN_COMPANY_DOMAIN}`)) {
+    return null;
+  }
+  return {
+    companyId: BUILTIN_COMPANY_DOMAIN,
+    companyName: BUILTIN_COMPANY_NAME,
+  };
+};
+
 @injectable()
 export class UserOAuthRouter {
   /**
@@ -66,6 +91,7 @@ export class UserOAuthRouter {
   private static sessions = new Map<string, OAuthRequestSession>(); // Static to persist across instances
   private unifiedStorage: UnifiedOAuthStorage | null = null; // Unified OAuth storage
   private static readonly REQUEST_SESSION_STORAGE_KEY = 'requestSessions';
+  private static readonly SPOOF_STORAGE_KEY = 'spoofState';
 
   constructor(@inject('StorageManager') private storageManager: FileStorageManager) {
     // Load unified OAuth storage on startup
@@ -229,6 +255,150 @@ export class UserOAuthRouter {
     if (storedDirty) {
       await this.saveRequestSessionsToStorage(stored);
     }
+  }
+
+  private isAglitEmployeeEmail(email: string | null | undefined): boolean {
+    return typeof email === 'string' && email.trim().toLowerCase().endsWith('@aglit.ai');
+  }
+
+  private async getSpoofState(actorEmail?: string): Promise<SpoofState | null> {
+    const stored = await this.storageManager.get<SpoofState>(
+      OAuthStorageHelper.STORAGE_KEY,
+      UserOAuthRouter.SPOOF_STORAGE_KEY
+    );
+    if (!stored || typeof stored.targetEmail !== 'string' || typeof stored.actorEmail !== 'string') {
+      if (stored) {
+        await this.setSpoofState(null);
+      }
+      return null;
+    }
+    const storedActorEmail = stored.actorEmail.trim().toLowerCase();
+    const targetEmail = stored.targetEmail.trim().toLowerCase();
+    if (!storedActorEmail || !targetEmail) {
+      await this.setSpoofState(null);
+      return null;
+    }
+    const expectedActorEmail = actorEmail?.trim().toLowerCase();
+    if (expectedActorEmail && storedActorEmail !== expectedActorEmail) {
+      await this.setSpoofState(null);
+      return null;
+    }
+    return {
+      actorEmail: storedActorEmail,
+      targetEmail,
+      activatedAt:
+        typeof stored.activatedAt === 'string' && stored.activatedAt.trim().length > 0
+          ? stored.activatedAt
+          : new Date().toISOString(),
+    };
+  }
+
+  private async setSpoofState(state: SpoofState | null): Promise<void> {
+    if (!state) {
+      await this.storageManager.delete(OAuthStorageHelper.STORAGE_KEY, UserOAuthRouter.SPOOF_STORAGE_KEY);
+      return;
+    }
+    await this.storageManager.put(OAuthStorageHelper.STORAGE_KEY, UserOAuthRouter.SPOOF_STORAGE_KEY, {
+      actorEmail: state.actorEmail.trim().toLowerCase(),
+      targetEmail: state.targetEmail.trim().toLowerCase(),
+      activatedAt: state.activatedAt,
+    } satisfies SpoofState);
+  }
+
+  private async getEffectiveSpoofTargetEmail(session: UserOAuthSession): Promise<string | null> {
+    if (!this.isAglitEmployeeEmail(session.user.email)) {
+      await this.setSpoofState(null);
+      return null;
+    }
+    const spoof = await this.getSpoofState(session.user.email);
+    return spoof?.targetEmail ?? null;
+  }
+
+  private async fetchPublicApiUser(
+    accessToken: string,
+    actorEmail: string,
+    asUserEmail?: string
+  ): Promise<
+    | {
+        id: string;
+        userId: string;
+        email: string;
+        firstName: string;
+        lastName: string;
+        picture?: string;
+        company?: AssociatedCompanyInfo;
+      }
+    | null
+  > {
+    const normalizedToken = accessToken.startsWith('Bearer ')
+      ? accessToken
+      : `Bearer ${accessToken}`;
+    const query = asUserEmail ? `?asUserEmail=${encodeURIComponent(asUserEmail)}` : '';
+    const response = await fetch(`${getManagementApiBase()}/users/me${query}`, {
+      method: 'GET',
+      headers: {
+        Authorization: normalizedToken,
+      },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const payload = (await response.json()) as {
+      user?: {
+        id?: unknown;
+        userId?: unknown;
+        email?: unknown;
+        firstName?: unknown;
+        lastName?: unknown;
+        picture?: unknown;
+        company?: {
+          companyId?: unknown;
+          companyName?: unknown;
+          organizationId?: unknown;
+        };
+      };
+    };
+    const user = payload?.user;
+    if (!user || typeof user.id !== 'string' || typeof user.email !== 'string') {
+      return null;
+    }
+
+    const resolvedAsEmail = asUserEmail?.trim().toLowerCase();
+    if (
+      resolvedAsEmail &&
+      this.isAglitEmployeeEmail(actorEmail) &&
+      user.email.trim().toLowerCase() !== resolvedAsEmail
+    ) {
+      return null;
+    }
+
+    const company =
+      user.company && typeof user.company.companyId === 'string'
+        ? {
+            companyId: user.company.companyId.trim(),
+            ...(typeof user.company.companyName === 'string' &&
+            user.company.companyName.trim().length > 0
+              ? { companyName: user.company.companyName.trim() }
+              : {}),
+            ...(typeof user.company.organizationId === 'string' &&
+            user.company.organizationId.trim().length > 0
+              ? { organizationId: user.company.organizationId.trim() }
+              : {}),
+          }
+        : undefined;
+
+    return {
+      id: user.id,
+      userId: typeof user.userId === 'string' && user.userId.trim().length > 0 ? user.userId : user.id,
+      email: user.email,
+      firstName: typeof user.firstName === 'string' ? user.firstName : '',
+      lastName: typeof user.lastName === 'string' ? user.lastName : '',
+      ...(typeof user.picture === 'string' && user.picture.trim().length > 0
+        ? { picture: user.picture }
+        : {}),
+      ...(company ? { company } : {}),
+    };
   }
 
   /**
@@ -730,10 +900,504 @@ export class UserOAuthRouter {
         // Continue with existing session if refresh fails
       }
 
-      res.json({ user: userSession.user });
+      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(userSession);
+      const spoofedUser = spoofTargetEmail
+        ? await this.fetchPublicApiUser(
+            userSession.tokens.accessToken,
+            userSession.user.email,
+            spoofTargetEmail
+          )
+        : null;
+
+      const baseUser = spoofedUser
+        ? {
+            ...userSession.user,
+            ...spoofedUser,
+          }
+        : userSession.user;
+
+      const companyAssociation =
+        spoofedUser?.company ||
+        (await this.getCompanyAssociationFromPublicApi(
+          userSession.tokens.accessToken,
+          baseUser.email,
+          spoofTargetEmail || undefined
+        ));
+      const userResponse = companyAssociation
+        ? {
+            ...baseUser,
+            company: companyAssociation,
+          }
+        : baseUser;
+
+      res.json({
+        user: userResponse,
+        spoofing: {
+          active: Boolean(spoofTargetEmail),
+          targetEmail: spoofTargetEmail || null,
+          actorEmail: userSession.user.email,
+        },
+      });
     } catch (error) {
       console.error('Get current user error:', error);
       res.status(500).json({ error: 'Failed to get user information' });
+    }
+  }
+
+  private async getCurrentActiveSession(): Promise<UserOAuthSession | null> {
+    if (!this.unifiedStorage) {
+      await this.loadUnifiedStorage();
+    }
+    if (!this.unifiedStorage) {
+      return null;
+    }
+
+    const session = OAuthStorageHelper.getMostRecentSession(this.unifiedStorage);
+    if (!session || !session.session.isActive) {
+      return null;
+    }
+
+    try {
+      const refreshed = await this.refreshSessionIfNeeded(session);
+      if (this.unifiedStorage) {
+        this.unifiedStorage.userSessions[refreshed.sessionId] = refreshed;
+        await this.persistUnifiedStorage();
+      }
+      return refreshed;
+    } catch {
+      return session;
+    }
+  }
+
+  private async proxyCompanyApi(
+    req: Request,
+    res: Response,
+    options: {
+      method: 'GET' | 'POST';
+      path: string;
+      body?: unknown;
+    }
+  ) {
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
+
+      const accessToken = session.tokens.accessToken.startsWith('Bearer ')
+        ? session.tokens.accessToken
+        : `Bearer ${session.tokens.accessToken}`;
+      const managementApiBase = getManagementApiBase();
+      const response = await fetch(`${managementApiBase}${options.path}`, {
+        method: options.method,
+        headers: {
+          Authorization: accessToken,
+          ...(options.method === 'POST' ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(options.method === 'POST' ? { body: JSON.stringify(options.body ?? {}) } : {}),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const text = await response.text();
+      const payload = text.length > 0 ? JSON.parse(text) : {};
+      return res.status(response.status).json(payload);
+    } catch (error) {
+      return res.status(500).json({
+        error: 'Failed to proxy company request',
+        message: error instanceof Error ? error.message : 'Unknown error',
+      });
+    }
+  }
+
+  private async getCompanyOverview(req: Request, res: Response) {
+    const companyId = typeof req.query.companyId === 'string' ? req.query.companyId.trim() : '';
+    if (!companyId) {
+      return res.status(400).json({ success: false, error: 'companyId is required' });
+    }
+    const limit =
+      typeof req.query.limit === 'string' && req.query.limit.trim().length > 0
+        ? Number.parseInt(req.query.limit.trim(), 10)
+        : 25;
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor.trim() : '';
+    const usersPath = `/companies/members?companyId=${encodeURIComponent(companyId)}&limit=${Math.max(
+      1,
+      Math.min(Number.isFinite(limit) ? limit : 25, 100)
+    )}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`;
+    const isFirstPage = cursor.length === 0;
+
+    try {
+      const session = await this.getCurrentActiveSession();
+      if (!session?.tokens?.accessToken) {
+        return res.status(401).json({ success: false, error: 'Authentication required' });
+      }
+      const accessToken = session.tokens.accessToken.startsWith('Bearer ')
+        ? session.tokens.accessToken
+        : `Bearer ${session.tokens.accessToken}`;
+      const managementApiBase = getManagementApiBase();
+      const spoofTargetEmail = await this.getEffectiveSpoofTargetEmail(session);
+      const asUserParam = spoofTargetEmail
+        ? `&asUserEmail=${encodeURIComponent(spoofTargetEmail)}`
+        : '';
+      const fetchCompanyRoute = async (
+        path: string,
+        timeoutMs: number
+      ): Promise<globalThis.Response | null> => {
+        try {
+          return await fetch(`${managementApiBase}${path}`, {
+            headers: { Authorization: accessToken },
+            signal: AbortSignal.timeout(timeoutMs),
+          });
+        } catch {
+          return null;
+        }
+      };
+      const parseJsonSafe = async (
+        response: globalThis.Response | null
+      ): Promise<{ data: Record<string, unknown>; parsed: boolean }> => {
+        if (!response) {
+          return { data: {}, parsed: true };
+        }
+        try {
+          const text = await response.text();
+          if (!text || text.trim().length === 0) {
+            return { data: {}, parsed: true };
+          }
+          const parsed = JSON.parse(text);
+          if (typeof parsed === 'object' && parsed !== null) {
+            return { data: parsed as Record<string, unknown>, parsed: true };
+          }
+          return { data: {}, parsed: false };
+        } catch {
+          return { data: {}, parsed: false };
+        }
+      };
+      const errorPayload = (fallback: string, data: Record<string, unknown>) =>
+        Object.keys(data).length > 0 ? data : { success: false, error: fallback };
+
+      const membersPromise = fetchCompanyRoute(`${usersPath}${asUserParam}`, 8000);
+      const joinOptionsPromise = isFirstPage
+        ? fetchCompanyRoute(
+            `/companies/join-options?companyId=${encodeURIComponent(companyId)}${asUserParam}`,
+            7000
+          )
+        : Promise.resolve(null);
+      const joinRequestsPromise = isFirstPage
+        ? fetchCompanyRoute(
+            `/companies/join-requests?companyId=${encodeURIComponent(companyId)}${asUserParam}`,
+            7000
+          )
+        : Promise.resolve(null);
+      const rolesPromise = isFirstPage
+        ? fetchCompanyRoute(
+            `/companies/me/roles${asUserParam ? `?asUserEmail=${encodeURIComponent(spoofTargetEmail || '')}` : ''}`,
+            7000
+          )
+        : Promise.resolve(null);
+
+      const [membersResponse, joinOptionsResponse, joinRequestsResponse, rolesResponse] = await Promise.all([
+        membersPromise,
+        joinOptionsPromise,
+        joinRequestsPromise,
+        rolesPromise,
+      ]);
+      const [membersParsed, joinOptionsParsed, joinRequestsParsed, rolesParsed] = await Promise.all([
+        parseJsonSafe(membersResponse),
+        parseJsonSafe(joinOptionsResponse),
+        parseJsonSafe(joinRequestsResponse),
+        parseJsonSafe(rolesResponse),
+      ]);
+
+      if (membersResponse && !membersResponse.ok && membersResponse.status < 500) {
+        return res
+          .status(membersResponse.status)
+          .json(errorPayload('Failed to load company members.', membersParsed.data));
+      }
+      if (joinOptionsResponse && !joinOptionsResponse.ok && joinOptionsResponse.status < 500) {
+        return res
+          .status(joinOptionsResponse.status)
+          .json(errorPayload('Failed to load join options.', joinOptionsParsed.data));
+      }
+      if (joinRequestsResponse && !joinRequestsResponse.ok && joinRequestsResponse.status < 500) {
+        return res
+          .status(joinRequestsResponse.status)
+          .json(errorPayload('Failed to load join requests.', joinRequestsParsed.data));
+      }
+      if (rolesResponse && !rolesResponse.ok && rolesResponse.status < 500) {
+        return res
+          .status(rolesResponse.status)
+          .json(errorPayload('Failed to load company roles.', rolesParsed.data));
+      }
+
+      const fallbackJoinOptions = {
+        success: true,
+        companyId,
+        myRoles: [] as string[],
+        myMemberships: [] as unknown[],
+        organizations: [{ organizationId: 'Default', memberCount: 0, isMember: true }],
+        teams: [{ teamId: 'Default', organizationId: 'Default', memberCount: 0, isMember: true }],
+      };
+
+      return res.json({
+        success: true,
+        companyId,
+        users:
+          membersResponse?.ok && Array.isArray(membersParsed.data.users)
+            ? (membersParsed.data.users as unknown[])
+            : [],
+        usersTotalCount:
+          membersResponse?.ok && typeof membersParsed.data.totalCount === 'number'
+            ? membersParsed.data.totalCount
+            : 0,
+        usersPagination:
+          membersResponse?.ok && membersParsed.parsed && membersParsed.data.pagination
+            ? membersParsed.data.pagination
+            : null,
+        ...(isFirstPage
+          ? {
+              joinOptions:
+                joinOptionsResponse?.ok && joinOptionsParsed.parsed
+                  ? joinOptionsParsed.data
+                  : fallbackJoinOptions,
+            }
+          : {}),
+        ...(isFirstPage
+          ? {
+              joinRequests: Array.isArray(joinRequestsParsed.data.requests)
+                ? joinRequestsParsed.data.requests
+                : [],
+            }
+          : {}),
+        ...(isFirstPage
+          ? {
+              adminJoinRequests: Array.isArray(joinRequestsParsed.data.adminRequests)
+                ? joinRequestsParsed.data.adminRequests
+                : [],
+            }
+          : {}),
+        ...(isFirstPage
+          ? {
+              canReviewJoinRequests: Boolean(joinRequestsParsed.data.canReviewJoinRequests),
+            }
+          : {}),
+        ...(isFirstPage
+          ? {
+              roles: Array.isArray(rolesParsed.data.roles) ? rolesParsed.data.roles : [],
+            }
+          : {}),
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to load company overview',
+      });
+    }
+  }
+
+  private async submitJoinRequest(req: Request, res: Response) {
+    const session = await this.getCurrentActiveSession();
+    const spoofTargetEmail =
+      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+    return this.proxyCompanyApi(req, res, {
+      method: 'POST',
+      path: '/companies/join-requests',
+      body: {
+        ...(req.body ?? {}),
+        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+      },
+    });
+  }
+
+  private async getPendingJoinApprovals(req: Request, res: Response) {
+    const companyId = typeof req.query.companyId === 'string' ? req.query.companyId.trim() : '';
+    if (!companyId) {
+      return res.status(400).json({ success: false, error: 'companyId is required' });
+    }
+    const session = await this.getCurrentActiveSession();
+    const spoofTargetEmail =
+      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+    return this.proxyCompanyApi(req, res, {
+      method: 'GET',
+      path: `/companies/join-requests/pending?companyId=${encodeURIComponent(companyId)}${
+        spoofTargetEmail ? `&asUserEmail=${encodeURIComponent(spoofTargetEmail)}` : ''
+      }`,
+    });
+  }
+
+  private async approveJoinRequest(req: Request, res: Response) {
+    const requestId = typeof req.params.requestId === 'string' ? req.params.requestId.trim() : '';
+    if (!requestId) {
+      return res.status(400).json({ success: false, error: 'requestId is required' });
+    }
+    const session = await this.getCurrentActiveSession();
+    const spoofTargetEmail =
+      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+    return this.proxyCompanyApi(req, res, {
+      method: 'POST',
+      path: `/companies/join-requests/${encodeURIComponent(requestId)}/approve`,
+      body: {
+        ...(req.body ?? {}),
+        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+      },
+    });
+  }
+
+  private async rejectJoinRequest(req: Request, res: Response) {
+    const requestId = typeof req.params.requestId === 'string' ? req.params.requestId.trim() : '';
+    if (!requestId) {
+      return res.status(400).json({ success: false, error: 'requestId is required' });
+    }
+    const session = await this.getCurrentActiveSession();
+    const spoofTargetEmail =
+      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+    return this.proxyCompanyApi(req, res, {
+      method: 'POST',
+      path: `/companies/join-requests/${encodeURIComponent(requestId)}/reject`,
+      body: {
+        ...(req.body ?? {}),
+        ...(spoofTargetEmail ? { asUserEmail: spoofTargetEmail } : {}),
+      },
+    });
+  }
+
+  private async getSpoofStatus(_req: Request, res: Response) {
+    const session = await this.getCurrentActiveSession();
+    if (!session) {
+      return res.json({ success: true, active: false, targetEmail: null, actorEmail: null });
+    }
+
+    if (!this.isAglitEmployeeEmail(session.user.email)) {
+      await this.setSpoofState(null);
+      return res.json({
+        success: true,
+        active: false,
+        targetEmail: null,
+        actorEmail: session.user.email,
+      });
+    }
+
+    const spoof = await this.getSpoofState(session.user.email);
+    return res.json({
+      success: true,
+      active: Boolean(spoof?.targetEmail),
+      targetEmail: spoof?.targetEmail || null,
+      actorEmail: session.user.email,
+      activatedAt: spoof?.activatedAt || null,
+    });
+  }
+
+  private async startSpoof(req: Request, res: Response) {
+    const session = await this.getCurrentActiveSession();
+    if (!session) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+    if (!this.isAglitEmployeeEmail(session.user.email)) {
+      return res
+        .status(403)
+        .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
+    }
+
+    const userEmail =
+      req.body && typeof req.body.userEmail === 'string' ? req.body.userEmail.trim().toLowerCase() : '';
+    if (!userEmail || !userEmail.includes('@')) {
+      return res.status(400).json({ success: false, error: 'Valid userEmail is required.' });
+    }
+
+    const targetUser = await this.fetchPublicApiUser(
+      session.tokens.accessToken,
+      session.user.email,
+      userEmail
+    );
+    if (!targetUser) {
+      return res.status(404).json({ success: false, error: 'Target user not found.' });
+    }
+
+    await this.setSpoofState({
+      actorEmail: session.user.email.trim().toLowerCase(),
+      targetEmail: targetUser.email.trim().toLowerCase(),
+      activatedAt: new Date().toISOString(),
+    });
+    return res.json({
+      success: true,
+      active: true,
+      targetEmail: targetUser.email.trim().toLowerCase(),
+      actorEmail: session.user.email,
+    });
+  }
+
+  private async stopSpoof(_req: Request, res: Response) {
+    const session = await this.getCurrentActiveSession();
+    if (!session) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+    if (!this.isAglitEmployeeEmail(session.user.email)) {
+      await this.setSpoofState(null);
+      return res
+        .status(403)
+        .json({ success: false, error: 'Spoofing is restricted to @aglit.ai users.' });
+    }
+
+    await this.setSpoofState(null);
+    return res.json({
+      success: true,
+      active: false,
+      targetEmail: null,
+      actorEmail: session.user.email,
+    });
+  }
+
+  private async getCompanyAssociationFromPublicApi(
+    accessToken: string,
+    userEmail: string,
+    asUserEmail?: string
+  ): Promise<AssociatedCompanyInfo | null> {
+    const normalizedToken = accessToken.startsWith('Bearer ')
+      ? accessToken
+      : `Bearer ${accessToken}`;
+    try {
+      const managementApiBase = getManagementApiBase();
+      const query = asUserEmail ? `?asUserEmail=${encodeURIComponent(asUserEmail)}` : '';
+      const response = await fetch(`${managementApiBase}/users/me${query}`, {
+        method: 'GET',
+        headers: {
+          Authorization: normalizedToken,
+        },
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!response.ok) {
+        return deriveBuiltinCompanyAssociation(userEmail);
+      }
+
+      const payload = (await response.json()) as {
+        user?: {
+          company?: {
+            companyId?: unknown;
+            companyName?: unknown;
+            organizationId?: unknown;
+          };
+        };
+      };
+      const company = payload?.user?.company;
+      if (!company || typeof company.companyId !== 'string' || company.companyId.trim().length === 0) {
+        return deriveBuiltinCompanyAssociation(userEmail);
+      }
+
+      const companyId = company.companyId.trim();
+      const companyName =
+        typeof company.companyName === 'string' && company.companyName.trim().length > 0
+          ? company.companyName.trim()
+          : companyId;
+      const organizationId =
+        typeof company.organizationId === 'string' && company.organizationId.trim().length > 0
+          ? company.organizationId.trim()
+          : undefined;
+
+      return {
+        companyId,
+        companyName,
+        ...(organizationId ? { organizationId } : {}),
+      };
+    } catch {
+      return deriveBuiltinCompanyAssociation(userEmail);
     }
   }
 
@@ -1166,6 +1830,62 @@ export function createUserOAuthRouter(
       method: 'POST',
       handler: async (req: Request, res: Response) => {
         return userOAuthRouter['deleteAccount'](req, res);
+      },
+    },
+    {
+      path: '/company/overview',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getCompanyOverview'](req, res);
+      },
+    },
+    {
+      path: '/company/join-requests',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['submitJoinRequest'](req, res);
+      },
+    },
+    {
+      path: '/company/join-requests/pending',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getPendingJoinApprovals'](req, res);
+      },
+    },
+    {
+      path: '/company/join-requests/:requestId/approve',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['approveJoinRequest'](req, res);
+      },
+    },
+    {
+      path: '/company/join-requests/:requestId/reject',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['rejectJoinRequest'](req, res);
+      },
+    },
+    {
+      path: '/spoof/status',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['getSpoofStatus'](req, res);
+      },
+    },
+    {
+      path: '/spoof/start',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['startSpoof'](req, res);
+      },
+    },
+    {
+      path: '/spoof/stop',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        return userOAuthRouter['stopSpoof'](req, res);
       },
     },
   ]);

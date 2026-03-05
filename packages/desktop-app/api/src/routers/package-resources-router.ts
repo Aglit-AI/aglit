@@ -1501,6 +1501,28 @@ function buildEffectiveReferencesEndpointCandidates(baseUrl: string): string[] {
   return [`${normalizedBase}/api/users/me/aglits`];
 }
 
+function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  if (normalizedBase.endsWith('/users')) {
+    return [`${normalizedBase}/me/aglits/references`];
+  }
+  if (normalizedBase.endsWith('/api')) {
+    return [`${normalizedBase}/users/me/aglits/references`];
+  }
+  return [`${normalizedBase}/api/users/me/aglits/references`];
+}
+
+function buildCompanyAllowlistEndpointCandidates(baseUrl: string): string[] {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  if (normalizedBase.endsWith('/users')) {
+    return [`${normalizedBase}/me/aglits/company-allowlist`];
+  }
+  if (normalizedBase.endsWith('/api')) {
+    return [`${normalizedBase}/users/me/aglits/company-allowlist`];
+  }
+  return [`${normalizedBase}/api/users/me/aglits/company-allowlist`];
+}
+
 function normalizeSourceReferenceForComparison(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) {
@@ -1515,10 +1537,90 @@ function normalizeSourceReferenceForComparison(value: string): string {
   }
 }
 
+function normalizeScopeCriterion(value: string | undefined): string | undefined {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return undefined;
+  }
+  return trimmed.toLowerCase();
+}
+
+function extractEffectiveReferenceScopeCriteria(effectiveReference: ScopedReferencePayload): {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+} {
+  const metadata = toRecord(effectiveReference.metadata) || {};
+  const metadataCompanyId = toOptionalTrimmedString(metadata.companyId);
+  const metadataOrganizationId = toOptionalTrimmedString(metadata.organizationId);
+  const metadataTeamId = toOptionalTrimmedString(metadata.teamId);
+
+  return {
+    companyId:
+      normalizeScopeCriterion(
+        metadataCompanyId ||
+          (effectiveReference.scopeType === 'company'
+            ? toOptionalTrimmedString(effectiveReference.scopeId)
+            : undefined)
+      ) || undefined,
+    organizationId:
+      normalizeScopeCriterion(
+        metadataOrganizationId ||
+          (effectiveReference.scopeType === 'organization'
+            ? toOptionalTrimmedString(effectiveReference.scopeId)
+            : undefined)
+      ) || undefined,
+    teamId:
+      normalizeScopeCriterion(
+        metadataTeamId ||
+          (effectiveReference.scopeType === 'team'
+            ? toOptionalTrimmedString(effectiveReference.scopeId)
+            : undefined)
+      ) || undefined,
+  };
+}
+
+function doesScopeCriteriaMatchAllFilters(
+  criteria: { companyId?: string; organizationId?: string; teamId?: string },
+  filters: { companyId?: string; organizationId?: string; teamId?: string }
+): boolean {
+  const normalizedCompanyFilter = normalizeScopeCriterion(filters.companyId);
+  const normalizedOrganizationFilter = normalizeScopeCriterion(filters.organizationId);
+  const normalizedTeamFilter = normalizeScopeCriterion(filters.teamId);
+
+  if (normalizedCompanyFilter && criteria.companyId !== normalizedCompanyFilter) {
+    return false;
+  }
+  if (normalizedOrganizationFilter && criteria.organizationId !== normalizedOrganizationFilter) {
+    return false;
+  }
+  if (normalizedTeamFilter && criteria.teamId !== normalizedTeamFilter) {
+    return false;
+  }
+  return true;
+}
+
 function doesReferenceScopeMatchEffectiveReference(
   reference: PackageReferenceRecord,
   effectiveReference: ScopedReferencePayload
 ): boolean {
+  const effectiveCriteria = extractEffectiveReferenceScopeCriteria(effectiveReference);
+  const referenceCriteria = {
+    companyId: normalizeScopeCriterion(toOptionalTrimmedString(reference.companyId)),
+    organizationId: normalizeScopeCriterion(toOptionalTrimmedString(reference.organizationId)),
+    teamId: normalizeScopeCriterion(toOptionalTrimmedString(reference.teamId)),
+  };
+
+  if (
+    !doesScopeCriteriaMatchAllFilters(effectiveCriteria, {
+      companyId: referenceCriteria.companyId,
+      organizationId: referenceCriteria.organizationId,
+      teamId: referenceCriteria.teamId,
+    })
+  ) {
+    return false;
+  }
+
   if (reference.scopeType && reference.scopeId) {
     return (
       effectiveReference.scopeType === reference.scopeType &&
@@ -3112,13 +3214,24 @@ async function syncServerReferences(
   const effectiveReferences = Array.isArray(payload.effectiveReferences)
     ? payload.effectiveReferences
     : [];
+  const normalizedFilters = {
+    companyId: normalizeScopeCriterion(companyId),
+    organizationId: normalizeScopeCriterion(organizationId),
+    teamId: normalizeScopeCriterion(teamId),
+  };
+  const filteredEffectiveReferences = effectiveReferences.filter(effectiveReference =>
+    doesScopeCriteriaMatchAllFilters(
+      extractEffectiveReferenceScopeCriteria(effectiveReference),
+      normalizedFilters
+    )
+  );
 
   const synced: PackageReferenceRecord[] = [];
   let created = 0;
   let updated = 0;
   const actor = session.email || 'system';
 
-  for (const reference of effectiveReferences) {
+  for (const reference of filteredEffectiveReferences) {
     if (!reference || typeof reference !== 'object') {
       continue;
     }
@@ -3187,9 +3300,321 @@ async function syncServerReferences(
 
   return {
     references: synced,
-    fetched: effectiveReferences.length,
+    fetched: filteredEffectiveReferences.length,
     created,
     updated,
+  };
+}
+
+async function publishReferenceToServer(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord,
+  payload?: {
+    scopeType?: 'company' | 'organization' | 'team';
+    scopeId?: string;
+    companyId?: string;
+    organizationId?: string;
+    teamId?: string;
+    companyName?: string;
+    organizationName?: string;
+    teamName?: string;
+    companyLogoUrl?: string;
+    sourceType?: ReferenceSourceType;
+    source?: string;
+    displayName?: string;
+    version?: string;
+    slug?: string;
+    allowlistEmail?: string;
+  }
+): Promise<{
+  publishedReference: ScopedReferencePayload;
+  updatedLocalReference: PackageReferenceRecord;
+}> {
+  const session = await getCurrentOAuthSession(storageManager);
+  const userEmail = toOptionalTrimmedString(session.email);
+  if (!session.accessToken || !userEmail) {
+    throw new Error('Sign in is required to publish package pointers.');
+  }
+  if (!userEmail.toLowerCase().endsWith(`@${AGLIT_COMPANY_DOMAIN}`)) {
+    throw new Error('Publishing package pointers is restricted to @aglit.ai emails.');
+  }
+
+  const requestedSourceType =
+    payload?.sourceType === 'local_path' ||
+    payload?.sourceType === 'zip_url' ||
+    payload?.sourceType === 'package'
+      ? payload.sourceType
+      : undefined;
+  const sourceType = requestedSourceType || reference.sourceType;
+  const resolvedSource =
+    toOptionalTrimmedString(payload?.source) ||
+    toOptionalTrimmedString(reference.sourceReference) ||
+    toOptionalTrimmedString(reference.sourcePath) ||
+    toOptionalTrimmedString(reference.packageRoot);
+  if (!resolvedSource) {
+    throw new Error('Could not determine package source for publishing.');
+  }
+  const source =
+    sourceType === 'package' && !resolvedSource.startsWith('package:')
+      ? `package:${resolvedSource}`
+      : resolvedSource;
+  if (sourceType === 'local_path') {
+    throw new Error(
+      'Publishing local_path sources is disabled for security. Use package:... or an https ZIP URL.'
+    );
+  }
+  if (sourceType === 'zip_url' && !/^https:\/\//i.test(source)) {
+    throw new Error('ZIP source URLs must use https://');
+  }
+  if (sourceType === 'package' && !source.startsWith('package:')) {
+    throw new Error('Package sources must use the package: prefix.');
+  }
+
+  const companyId = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.companyId),
+    toOptionalTrimmedString(reference.companyId)
+  );
+  const organizationId = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.organizationId),
+    toOptionalTrimmedString(reference.organizationId)
+  );
+  const teamId = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.teamId),
+    toOptionalTrimmedString(reference.teamId)
+  );
+
+  const allowlistEmail = toOptionalTrimmedString(payload?.allowlistEmail);
+  if (allowlistEmail) {
+    const allowlistDomain = inferDefaultCompanyIdFromEmail(allowlistEmail);
+    const normalizedCompanyId = toOptionalTrimmedString(companyId)?.toLowerCase();
+    if (normalizedCompanyId && allowlistDomain !== normalizedCompanyId) {
+      throw new Error(
+        `Allow-list email domain (${allowlistDomain || 'unknown'}) must match companyId ${normalizedCompanyId}.`
+      );
+    }
+    const allowlistEndpointCandidates = buildCompanyAllowlistEndpointCandidates(
+      resolvePublicApiBaseUrl()
+    );
+    let allowlistRegistered = false;
+    for (let index = 0; index < allowlistEndpointCandidates.length; index += 1) {
+      const endpoint = allowlistEndpointCandidates[index];
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: allowlistEmail,
+        }),
+      });
+      if (!response.ok) {
+        const bodyText = await response.text();
+        const isNotFound = response.status === 404;
+        const hasAnotherCandidate = index < allowlistEndpointCandidates.length - 1;
+        if (isNotFound && hasAnotherCandidate) {
+          continue;
+        }
+        throw new Error(
+          bodyText || `Failed to register company allow-list entry (${response.status}).`
+        );
+      }
+      const responseJson = (await response.json()) as { success?: boolean; error?: string };
+      if (!responseJson?.success) {
+        throw new Error(responseJson?.error || 'Failed to register company allow-list entry.');
+      }
+      allowlistRegistered = true;
+      break;
+    }
+    if (!allowlistRegistered) {
+      throw new Error('Failed to register company allow-list entry.');
+    }
+  }
+
+  const scopeType: 'company' | 'organization' | 'team' =
+    payload?.scopeType ||
+    (teamId
+      ? 'team'
+      : organizationId
+        ? 'organization'
+        : companyId
+          ? 'company'
+          : reference.scopeType || 'company');
+  const scopeId = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.scopeId),
+    scopeType === 'team' ? teamId : undefined,
+    scopeType === 'organization' ? organizationId : undefined,
+    scopeType === 'company' ? companyId : undefined,
+    toOptionalTrimmedString(reference.scopeId)
+  );
+  if (!scopeId) {
+    throw new Error(`A ${scopeType} scopeId is required to publish this package pointer.`);
+  }
+
+  const metadata = {
+    ...(companyId ? { companyId } : {}),
+    ...(organizationId ? { organizationId } : {}),
+    ...(teamId ? { teamId } : {}),
+    ...(firstNonEmptyString(
+      toOptionalTrimmedString(payload?.companyName),
+      toOptionalTrimmedString(reference.companyName)
+    )
+      ? {
+          companyName: firstNonEmptyString(
+            toOptionalTrimmedString(payload?.companyName),
+            toOptionalTrimmedString(reference.companyName)
+          ),
+        }
+      : {}),
+    ...(firstNonEmptyString(
+      toOptionalTrimmedString(payload?.organizationName),
+      toOptionalTrimmedString(reference.organizationName)
+    )
+      ? {
+          organizationName: firstNonEmptyString(
+            toOptionalTrimmedString(payload?.organizationName),
+            toOptionalTrimmedString(reference.organizationName)
+          ),
+        }
+      : {}),
+    ...(firstNonEmptyString(
+      toOptionalTrimmedString(payload?.teamName),
+      toOptionalTrimmedString(reference.teamName)
+    )
+      ? {
+          teamName: firstNonEmptyString(
+            toOptionalTrimmedString(payload?.teamName),
+            toOptionalTrimmedString(reference.teamName)
+          ),
+        }
+      : {}),
+    ...(firstNonEmptyString(
+      toOptionalTrimmedString(payload?.companyLogoUrl),
+      toOptionalTrimmedString(reference.companyLogoUrl)
+    )
+      ? {
+          companyLogoUrl: firstNonEmptyString(
+            toOptionalTrimmedString(payload?.companyLogoUrl),
+            toOptionalTrimmedString(reference.companyLogoUrl)
+          ),
+        }
+      : {}),
+  };
+
+  const endpointCandidates = buildScopedReferencesEndpointCandidates(resolvePublicApiBaseUrl());
+  let publishedReference: ScopedReferencePayload | null = null;
+  let lastErrorMessage: string | null = null;
+
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = endpointCandidates[index];
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: reference.id,
+        scopeType,
+        scopeId,
+        sourceType,
+        source,
+        slug: firstNonEmptyString(
+          toOptionalTrimmedString(payload?.slug),
+          toOptionalTrimmedString(reference.slug)
+        ),
+        displayName: firstNonEmptyString(
+          toOptionalTrimmedString(payload?.displayName),
+          toOptionalTrimmedString(reference.displayName)
+        ),
+        version: firstNonEmptyString(
+          toOptionalTrimmedString(payload?.version),
+          toOptionalTrimmedString(reference.version)
+        ),
+        checksum: toOptionalTrimmedString(reference.contentHash),
+        idPrefix: toOptionalTrimmedString(reference.importPrefix),
+        enabled: reference.enabled !== false,
+        metadata,
+      }),
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      lastErrorMessage =
+        bodyText || `Failed to publish package pointer (${response.status} ${response.statusText}).`;
+      const isNotFound = response.status === 404;
+      const hasAnotherCandidate = index < endpointCandidates.length - 1;
+      if (isNotFound && hasAnotherCandidate) {
+        continue;
+      }
+      throw new Error(lastErrorMessage);
+    }
+
+    const responseJson = (await response.json()) as {
+      success?: boolean;
+      reference?: ScopedReferencePayload;
+      error?: string;
+    };
+    if (!responseJson?.success || !responseJson.reference) {
+      throw new Error(responseJson?.error || 'Failed to publish package pointer.');
+    }
+    publishedReference = responseJson.reference;
+    break;
+  }
+
+  if (!publishedReference) {
+    throw new Error(lastErrorMessage || 'Failed to publish package pointer.');
+  }
+
+  const actor = userEmail;
+  const updatedReference = appendReferenceHistory(
+    {
+      ...reference,
+      sourceType,
+      sourceReference: source,
+      scopeType,
+      scopeId,
+      companyId: firstNonEmptyString(companyId, reference.companyId),
+      organizationId: firstNonEmptyString(organizationId, reference.organizationId),
+      teamId: firstNonEmptyString(teamId, reference.teamId),
+      companyName: firstNonEmptyString(
+        toOptionalTrimmedString(payload?.companyName),
+        reference.companyName
+      ),
+      organizationName: firstNonEmptyString(
+        toOptionalTrimmedString(payload?.organizationName),
+        reference.organizationName
+      ),
+      teamName: firstNonEmptyString(toOptionalTrimmedString(payload?.teamName), reference.teamName),
+      companyLogoUrl: firstNonEmptyString(
+        toOptionalTrimmedString(payload?.companyLogoUrl),
+        reference.companyLogoUrl
+      ),
+      displayName: firstNonEmptyString(
+        toOptionalTrimmedString(payload?.displayName),
+        reference.displayName
+      ),
+      version: firstNonEmptyString(toOptionalTrimmedString(payload?.version), reference.version),
+      lastSyncedAt: new Date().toISOString(),
+      lastError: undefined,
+    },
+    createHistoryEntry({
+      actor,
+      action: 'publish_server',
+      summary: `Published package pointer to ${scopeType} scope ${scopeId}.`,
+      changedFields: ['scopeType', 'scopeId', 'companyId', 'organizationId', 'teamId'],
+    })
+  );
+
+  await storageManager.put(
+    PACKAGE_TRACKING_DATABASE,
+    `${REFERENCE_KEY_PREFIX}${reference.id}`,
+    updatedReference
+  );
+
+  return {
+    publishedReference,
+    updatedLocalReference: updatedReference,
   };
 }
 
@@ -3879,6 +4304,82 @@ export function createPackageResourcesRouter(
           reference: scopedRecord,
           disabledDuplicates,
         });
+      },
+    },
+    {
+      path: '/references/:referenceId/publish',
+      method: 'POST',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${referenceId}`
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        try {
+          const result = await publishReferenceToServer(storageManager, existing, {
+            scopeType:
+              body.scopeType === 'company' ||
+              body.scopeType === 'organization' ||
+              body.scopeType === 'team'
+                ? body.scopeType
+                : undefined,
+            scopeId: toOptionalTrimmedString(body.scopeId),
+            companyId: toOptionalTrimmedString(body.companyId),
+            organizationId: toOptionalTrimmedString(body.organizationId),
+            teamId: toOptionalTrimmedString(body.teamId),
+            companyName: toOptionalTrimmedString(body.companyName),
+            organizationName: toOptionalTrimmedString(body.organizationName),
+            teamName: toOptionalTrimmedString(body.teamName),
+            companyLogoUrl: toOptionalTrimmedString(body.companyLogoUrl),
+            sourceType:
+              body.sourceType === 'local_path' ||
+              body.sourceType === 'zip_url' ||
+              body.sourceType === 'package'
+                ? body.sourceType
+                : undefined,
+            source: toOptionalTrimmedString(body.source),
+            displayName: toOptionalTrimmedString(body.displayName),
+            version: toOptionalTrimmedString(body.version),
+            slug: toOptionalTrimmedString(body.slug),
+            allowlistEmail: toOptionalTrimmedString(body.allowlistEmail),
+          });
+
+          res.json({
+            success: true,
+            reference: result.updatedLocalReference,
+            publishedReference: result.publishedReference,
+          });
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Failed to publish package pointer.';
+          const lower = message.toLowerCase();
+          const status = lower.includes('sign in is required')
+            ? 401
+            : lower.includes('restricted to @aglit.ai') || lower.includes('allow-list')
+              ? 403
+              : 400;
+          res.status(status).json({
+            success: false,
+            error: message,
+          });
+        }
       },
     },
     {

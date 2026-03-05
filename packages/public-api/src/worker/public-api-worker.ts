@@ -8,6 +8,7 @@
 import { REMOTE_ACCESS_CORS_ALLOWED_HEADERS } from '@aglit-ai/types';
 import { Hono } from 'hono';
 import userManagementApp from './user-management-worker';
+import companyManagementApp from './company-management-worker';
 import subscriptionManagementApp from './subscription-management-worker';
 import subdomainManagementApp from './subdomain-management-worker';
 import pushNotificationApp from './push-notification-worker';
@@ -347,6 +348,7 @@ function escapeHtml(text: string): string {
 
 // Mount service-specific workers with their path prefixes
 app.route('/api/users', userManagementApp);
+app.route('/api/companies', companyManagementApp);
 app.route('/api/subscriptions', subscriptionManagementApp);
 app.route('/api/subdomains', subdomainManagementApp);
 app.route('/api/push', pushNotificationApp);

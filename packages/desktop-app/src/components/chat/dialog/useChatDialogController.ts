@@ -83,6 +83,14 @@ const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
 const LIVE_STREAM_HYDRATION_TAIL = 250;
 const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
 const OLDER_SESSION_HISTORY_PAGE_SIZE = 80;
+const PROACTIVE_PHRASE_FETCH_DELAY_MS = 2200;
+const PROACTIVE_PHRASE_CACHE_VERSION = 'v3';
+const PROACTIVE_PHRASE_TARGET_COUNT = 6;
+type CachedProactivePhraseEntry = {
+  updatedAt: number;
+  phrases: Array<{ phrase: string; tags?: string[] }>;
+};
+const proactivePhraseAppCache = new Map<string, CachedProactivePhraseEntry>();
 const QUOTA_ERROR_TOKENS = [
   'quota exceeded',
   'resource exhausted',
@@ -2113,6 +2121,9 @@ export function useChatDialogController({
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
   );
+  const proactiveAgentModeEnabled = useProviderSettingsStore(
+    state => state.proactiveAgentModeEnabled
+  );
   const normalizeSessionId = useCallback((value?: string | null): string | null => {
     if (typeof value !== 'string') {
       return null;
@@ -2421,6 +2432,18 @@ export function useChatDialogController({
   const [queueSubmitting, setQueueSubmitting] = useState(false);
   // Suggested phrases fetched from storage (stored by finalize when memoryEnabled)
   const [suggestedPhrases, setSuggestedPhrases] = useState<SuggestedPhrasesResponse | null>(null);
+  // Session-scoped proactive phrases generated from live apps/windows/tabs context.
+  const [proactiveExamplePhrases, setProactiveExamplePhrases] = useState<
+    Array<{ phrase: string; tags?: string[] }>
+  >([]);
+  const [proactivePhraseOrderMode, setProactivePhraseOrderMode] = useState<'prioritize' | 'append'>(
+    'append'
+  );
+  const proactivePhraseSessionsRequestedRef = useRef<Set<string>>(new Set());
+  const proactivePhraseCacheRef = useRef<Map<string, CachedProactivePhraseEntry>>(
+    proactivePhraseAppCache
+  );
+  const proactivePhraseSessionRef = useRef<string | null>(null);
   const sessionEndedRef = useRef(false);
   const endedSessionIdRef = useRef<string | null>(null);
 
@@ -5487,14 +5510,273 @@ export function useChatDialogController({
     });
   }, [resolvedAgent?.id, isOpen]);
 
+  // When session changes, reset session-scoped proactive phrase cache.
+  useEffect(() => {
+    const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey;
+    if (targetSessionId === proactivePhraseSessionRef.current) {
+      return;
+    }
+    proactivePhraseSessionRef.current = targetSessionId ?? null;
+    // Keep current phrases visible while the next request resolves.
+  }, [currentSession?.id, sessionId, storeSessionKey]);
+
+  useEffect(() => {
+    if (isOpen) {
+      return;
+    }
+    proactivePhraseSessionsRequestedRef.current.clear();
+    proactivePhraseSessionRef.current = null;
+  }, [isOpen]);
+
+  // Generate personalized command phrases on chat-open when Proactive Autopilot is enabled.
+  useEffect(() => {
+    if (!isOpen || !proactiveAgentModeEnabled || autoLaunch) {
+      return;
+    }
+    // Local desktop only for now; remote chat routes do not expose this endpoint.
+    if (sessionApiConfig?.buildInitSessionPath) {
+      return;
+    }
+    // Skip task-scoped contexts; only run for manual chat opens.
+    const rawFilterTags = Array.isArray(examplePhraseTagFilter)
+      ? examplePhraseTagFilter
+      : typeof examplePhraseTagFilter === 'string'
+        ? [examplePhraseTagFilter]
+        : [];
+    const normalizedFilterTags = rawFilterTags
+      .map(tag => (typeof tag === 'string' ? tag.trim().toLowerCase() : ''))
+      .filter(Boolean);
+    const isTaskScopedContext = normalizedFilterTags.some(tag => tag.includes('task'));
+    if (isTaskScopedContext) {
+      return;
+    }
+
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey ?? null;
+    const targetAgentId = resolvedAgent?.id ?? currentSession?.agentId ?? agentId ?? null;
+    if (!targetAgentId) {
+      return;
+    }
+    const tagKey = normalizedFilterTags.join('|') || 'all';
+    const requestKey = `${PROACTIVE_PHRASE_CACHE_VERSION}::${targetSessionId ?? `new:${targetAgentId}`}::${tagKey}`;
+    const agentScopedKey = `${PROACTIVE_PHRASE_CACHE_VERSION}::agent:${targetAgentId}::${tagKey}`;
+    const staleExactCached = proactivePhraseCacheRef.current.get(requestKey);
+    const normalizePhraseEntries = (
+      preferred?: Array<{ phrase: string; tags?: string[] }> | null,
+      fallback?: Array<{ phrase: string; tags?: string[] }> | null
+    ): Array<{ phrase: string; tags?: string[] }> => {
+      const seen = new Set<string>();
+      const out: Array<{ phrase: string; tags?: string[] }> = [];
+      const add = (entries?: Array<{ phrase: string; tags?: string[] }> | null) => {
+        if (!entries) {
+          return;
+        }
+        for (const entry of entries) {
+          if (out.length >= PROACTIVE_PHRASE_TARGET_COUNT) {
+            break;
+          }
+          const phrase = typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
+          if (!phrase) {
+            continue;
+          }
+          const key = phrase.toLowerCase();
+          if (seen.has(key)) {
+            continue;
+          }
+          seen.add(key);
+          out.push({
+            phrase,
+            tags: Array.isArray(entry?.tags) ? entry.tags : undefined,
+          });
+        }
+      };
+      add(preferred);
+      add(fallback);
+      return out.slice(0, PROACTIVE_PHRASE_TARGET_COUNT);
+    };
+    const resolveCachedFallbackPhrases = (): Array<{ phrase: string; tags?: string[] }> | null => {
+      if (staleExactCached && staleExactCached.phrases.length > 0) {
+        return normalizePhraseEntries(staleExactCached.phrases);
+      }
+      const requestedTagKey = normalizedFilterTags.join('|') || 'all';
+      let latest: Array<{ phrase: string; tags?: string[] }> | null = null;
+      let latestUpdatedAt = Number.NEGATIVE_INFINITY;
+      for (const [key, value] of proactivePhraseCacheRef.current) {
+        if (!value || value.phrases.length === 0) {
+          continue;
+        }
+        if (!key.endsWith(`::${requestedTagKey}`)) {
+          continue;
+        }
+        if (value.updatedAt > latestUpdatedAt) {
+          latestUpdatedAt = value.updatedAt;
+          latest = value.phrases;
+        }
+      }
+      return normalizePhraseEntries(latest);
+    };
+    const cached = proactivePhraseCacheRef.current.get(requestKey);
+    if (cached && cached.phrases.length > 0) {
+      const normalizedCached = normalizePhraseEntries(cached.phrases);
+      setProactiveExamplePhrases(normalizedCached);
+      setProactivePhraseOrderMode('prioritize');
+      proactivePhraseSessionsRequestedRef.current.add(requestKey);
+      if (normalizedCached.length >= PROACTIVE_PHRASE_TARGET_COUNT) {
+        return;
+      }
+    }
+    const agentScopedCached = proactivePhraseCacheRef.current.get(agentScopedKey);
+    if (agentScopedCached && agentScopedCached.phrases.length > 0) {
+      const normalizedAgentCached = normalizePhraseEntries(agentScopedCached.phrases);
+      if (normalizedAgentCached.length > 0) {
+        setProactiveExamplePhrases(normalizedAgentCached);
+        setProactivePhraseOrderMode('prioritize');
+      }
+    }
+    const fallbackCachedPhrases = resolveCachedFallbackPhrases();
+    if (fallbackCachedPhrases && fallbackCachedPhrases.length > 0) {
+      setProactiveExamplePhrases(fallbackCachedPhrases);
+      setProactivePhraseOrderMode('prioritize');
+    }
+    if (proactivePhraseSessionsRequestedRef.current.has(requestKey)) {
+      return;
+    }
+
+    const hasVisibleUserMessage = Boolean(
+      currentSession?.messages?.some(
+        entry =>
+          entry?.role === 'user' &&
+          entry?.hidden !== true &&
+          typeof entry?.content === 'string' &&
+          entry.content.trim().length > 0
+      )
+    );
+    if (hasVisibleUserMessage) {
+      return;
+    }
+
+    const proactivePhraseTags = Array.from(
+      new Set(
+        ['suggested', 'proactive', ...rawFilterTags]
+          .map(tag => (typeof tag === 'string' ? tag.trim() : ''))
+          .filter(Boolean)
+      )
+    );
+    let requestStarted = false;
+    let idleCallbackId: number | null = null;
+    const runProactivePhraseFetch = () => {
+      requestStarted = true;
+      proactivePhraseSessionsRequestedRef.current.add(requestKey);
+      void chatAPI
+        .getProactiveExamplePhrases(targetSessionId, {
+          agentId: targetAgentId,
+          limit: PROACTIVE_PHRASE_TARGET_COUNT,
+        })
+        .then(response => {
+          const phrases = Array.isArray(response?.phrases)
+            ? response.phrases
+                .map(phrase => (typeof phrase === 'string' ? phrase.trim() : ''))
+                .filter((phrase): phrase is string => phrase.length > 0)
+            : [];
+          const generatedEntries = normalizePhraseEntries(
+            phrases.map(phrase => ({
+              phrase,
+              tags: proactivePhraseTags,
+            })),
+            fallbackCachedPhrases
+          );
+          if (generatedEntries.length === 0) {
+            if (fallbackCachedPhrases && fallbackCachedPhrases.length > 0) {
+              setProactiveExamplePhrases(fallbackCachedPhrases);
+              setProactivePhraseOrderMode('append');
+              proactivePhraseCacheRef.current.set(requestKey, {
+                updatedAt: Date.now(),
+                phrases: fallbackCachedPhrases,
+              });
+              proactivePhraseCacheRef.current.set(agentScopedKey, {
+                updatedAt: Date.now(),
+                phrases: fallbackCachedPhrases,
+              });
+            }
+            return;
+          }
+          setProactiveExamplePhrases(generatedEntries);
+          setProactivePhraseOrderMode('append');
+          proactivePhraseCacheRef.current.set(requestKey, {
+            updatedAt: Date.now(),
+            phrases: generatedEntries,
+          });
+          proactivePhraseCacheRef.current.set(agentScopedKey, {
+            updatedAt: Date.now(),
+            phrases: generatedEntries,
+          });
+        })
+        .catch(error => {
+          console.warn('[ChatDialogController] Failed to fetch proactive example phrases:', error);
+          if (fallbackCachedPhrases && fallbackCachedPhrases.length > 0) {
+            setProactiveExamplePhrases(fallbackCachedPhrases);
+            setProactivePhraseOrderMode('append');
+            proactivePhraseCacheRef.current.set(requestKey, {
+              updatedAt: Date.now(),
+              phrases: fallbackCachedPhrases,
+            });
+            proactivePhraseCacheRef.current.set(agentScopedKey, {
+              updatedAt: Date.now(),
+              phrases: fallbackCachedPhrases,
+            });
+          }
+        });
+    };
+    const timerId = window.setTimeout(() => {
+      const requestIdle = (window as any).requestIdleCallback as
+        | ((cb: () => void, options?: { timeout?: number }) => number)
+        | undefined;
+      if (typeof requestIdle === 'function') {
+        idleCallbackId = requestIdle(() => {
+          idleCallbackId = null;
+          runProactivePhraseFetch();
+        }, { timeout: 600 });
+        return;
+      }
+      runProactivePhraseFetch();
+    }, PROACTIVE_PHRASE_FETCH_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timerId);
+      if (idleCallbackId != null) {
+        const cancelIdle = (window as any).cancelIdleCallback as
+          | ((id: number) => void)
+          | undefined;
+        cancelIdle?.(idleCallbackId);
+      }
+      if (!requestStarted) {
+        proactivePhraseSessionsRequestedRef.current.delete(requestKey);
+      }
+    };
+  }, [
+    autoLaunch,
+    agentId,
+    currentSession?.agentId,
+    currentSession?.id,
+    currentSession?.messages,
+    examplePhraseTagFilter,
+    isOpen,
+    proactiveAgentModeEnabled,
+    resolvedAgent?.id,
+    sessionApiConfig?.buildInitSessionPath,
+    sessionId,
+    storeSessionKey,
+  ]);
+
   const normalizedExamplePhrases = useMemo<ExamplePhraseWithTags[]>(() => {
-    // Merge suggested example phrases (from finalize, fetched from storage) with static example phrases
-    // Suggested phrases are placed first (most relevant based on last session)
+    // Merge static/session suggestions first, then append proactive phrases.
+    // This keeps existing examples and adds proactive entries after them.
+    const proactivePhrases = normalizeExamplePhraseList(proactiveExamplePhrases as any);
     const staticPhrases = normalizeExamplePhraseList(resolvedAgent?.examplePhrases as any);
     const fetchedSuggestedPhrases = normalizeExamplePhraseList(
       suggestedPhrases?.examplePhrases as any
     );
-    // Deduplicate by phrase text (suggested take precedence)
+    // Deduplicate by phrase text.
     const seenPhrases = new Set<string>();
     const combined: ExamplePhraseWithTags[] = [];
     for (const phrase of fetchedSuggestedPhrases) {
@@ -5511,8 +5793,15 @@ export function useChatDialogController({
         combined.push(phrase);
       }
     }
+    for (const phrase of proactivePhrases) {
+      const key = phrase.phrase.toLowerCase().trim();
+      if (!seenPhrases.has(key)) {
+        seenPhrases.add(key);
+        combined.push(phrase);
+      }
+    }
     return combined;
-  }, [resolvedAgent?.examplePhrases, suggestedPhrases?.examplePhrases]);
+  }, [proactiveExamplePhrases, resolvedAgent?.examplePhrases, suggestedPhrases?.examplePhrases]);
 
   // Lightweight poll to reconcile missed live stream updates (e.g., SSE hiccups or other clients).
   // More aggressive when streams have placeholder values that need resolution.
@@ -5565,13 +5854,53 @@ export function useChatDialogController({
       return normalizedExamplePhrases;
     }
     const filtered = filterExamplePhrasesByTags(normalizedExamplePhrases, examplePhraseTagFilter);
-    return filtered;
+    // If tag filters over-restrict and produce an empty list, fall back to full examples.
+    return filtered.length > 0 ? filtered : normalizedExamplePhrases;
   }, [normalizedExamplePhrases, examplePhraseTagFilter]);
 
-  const examplePhrases = useMemo(
-    () => examplePhrasesToStrings(filteredExamplePhrases),
-    [filteredExamplePhrases]
-  );
+  const examplePhrases = useMemo(() => {
+    const seen = new Set<string>();
+    const selected: ExamplePhraseWithTags[] = [];
+    const proactive = filteredExamplePhrases.filter(phrase =>
+      Array.isArray(phrase.tags) &&
+      phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
+    );
+    const nonProactive = filteredExamplePhrases.filter(phrase => !proactive.includes(phrase));
+    const unfilteredNonProactive = normalizedExamplePhrases.filter(
+      phrase =>
+        !(
+          Array.isArray(phrase.tags) &&
+          phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
+        )
+    );
+
+    const pushUnique = (entries: ExamplePhraseWithTags[]) => {
+      for (const entry of entries) {
+        const key = entry.phrase.trim().toLowerCase();
+        if (!key || seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        selected.push(entry);
+      }
+    };
+
+    if (proactivePhraseOrderMode === 'prioritize') {
+      pushUnique(proactive);
+      pushUnique(nonProactive);
+    } else {
+      // Lazy-generated proactive phrases are appended.
+      pushUnique(nonProactive);
+      pushUnique(proactive);
+    }
+
+    // Backfill to minimum target when filters/payload are sparse.
+    if (selected.length < PROACTIVE_PHRASE_TARGET_COUNT) {
+      pushUnique(unfilteredNonProactive);
+    }
+
+    return examplePhrasesToStrings(selected);
+  }, [filteredExamplePhrases, normalizedExamplePhrases, proactivePhraseOrderMode]);
 
   useEffect(() => {
     if (!isOpen) {

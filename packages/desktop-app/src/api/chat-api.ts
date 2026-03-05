@@ -172,6 +172,21 @@ export interface StopChatResponse {
   error?: string;
 }
 
+export interface ProactiveExamplePhrasesResponse {
+  success: boolean;
+  sessionId: string;
+  agentId: string;
+  phrases: string[];
+  generatedAt?: string;
+  contextSummary?: {
+    applications: number;
+    windows: number;
+    tabs: number;
+    historyEntries: number;
+  };
+  error?: string;
+}
+
 export interface AuthCheckResponse {
   authenticated: boolean;
   requiresApiKey?: boolean;
@@ -941,6 +956,44 @@ export class ChatAPI {
     });
   }
 
+  /**
+   * Generate proactive example phrases for a session or pre-session context.
+   * Desktop-only endpoint used to personalize the first-run phrase carousel.
+   */
+  async getProactiveExamplePhrases(
+    sessionId?: string | null,
+    options?: { agentId?: string; limit?: number }
+  ): Promise<ProactiveExamplePhrasesResponse> {
+    const normalizedSessionId =
+      typeof sessionId === 'string' && sessionId.trim().length > 0 ? sessionId.trim() : null;
+
+    const queryParams = new URLSearchParams();
+    const targetAgentId = options?.agentId ?? this.agentId;
+    if (targetAgentId && targetAgentId.trim().length > 0 && this.context !== 'public-remote') {
+      queryParams.set('agentId', targetAgentId.trim());
+    }
+    if (
+      typeof options?.limit === 'number' &&
+      Number.isFinite(options.limit) &&
+      options.limit > 0
+    ) {
+      queryParams.set('limit', String(Math.floor(options.limit)));
+    }
+
+    const basePath = normalizedSessionId
+      ? `/chats/${encodeURIComponent(normalizedSessionId)}/proactive-example-phrases`
+      : '/chats/proactive-example-phrases';
+    const path = queryParams.size > 0 ? `${basePath}?${queryParams.toString()}` : basePath;
+
+    return makeRequest<ProactiveExamplePhrasesResponse>(
+      this.context,
+      'POST',
+      path,
+      undefined,
+      normalizedSessionId ? { sessionId: normalizedSessionId } : undefined
+    );
+  }
+
   // ---------------------------------------------------------------------------
   // Session Assets
   // ---------------------------------------------------------------------------
@@ -1508,6 +1561,13 @@ export const chatAPI = {
 
   stopChat(sessionId?: string): Promise<StopChatResponse> {
     return getChatAPI().stopChat(sessionId);
+  },
+
+  getProactiveExamplePhrases(
+    sessionId?: string | null,
+    options?: { agentId?: string; limit?: number }
+  ): Promise<ProactiveExamplePhrasesResponse> {
+    return getChatAPI().getProactiveExamplePhrases(sessionId, options);
   },
 
   // Tool execution

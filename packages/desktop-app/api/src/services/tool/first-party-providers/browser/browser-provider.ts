@@ -425,8 +425,24 @@ export class BrowserProvider {
           : isBrowserSessionTool && typeof toolArgs.operation === 'string'
             ? toolArgs.operation
             : undefined;
+      const isAttachDebuggerOperation = sessionOperation === 'attach_debugger';
+      if (isAttachDebuggerOperation) {
+        toolArgs.runtime = 'electron-automation';
+        const explicitElectronAppId =
+          typeof toolArgs.electronAutomationAppId === 'string' &&
+          toolArgs.electronAutomationAppId.trim().length > 0
+            ? toolArgs.electronAutomationAppId.trim()
+            : undefined;
+        const hasWindowId =
+          (typeof toolArgs.windowId === 'string' && toolArgs.windowId.trim().length > 0) ||
+          typeof toolArgs.windowId === 'number';
+        if (!hasWindowId && explicitElectronAppId) {
+          toolArgs.windowId = `electron-automation:${explicitElectronAppId}`;
+        }
+      }
       const isSessionNavigationOperation =
         sessionOperation === 'navigate' ||
+        sessionOperation === 'attach_debugger' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
       const desktopToolAllowsImplicitBrowserId =
@@ -544,6 +560,7 @@ export class BrowserProvider {
       // Read-only actions (list, list_tabs, view_logs, etc.) run without locking.
       const BROWSER_LOCKED_ACTIONS = new Set([
         'navigate',
+        'attach_debugger',
         'execute_javascript',
         'open_tab',
         'close_tab',

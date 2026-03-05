@@ -3,6 +3,7 @@ import { crossWindowSync } from './crossWindowSync';
 
 export type SettingsTab =
   | 'account'
+  | 'company'
   | 'preferences'
   | 'accessibility'
   | 'ai'

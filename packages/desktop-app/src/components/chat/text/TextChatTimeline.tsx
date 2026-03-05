@@ -249,6 +249,8 @@ const isAssistantThoughtMessage = (
 };
 
 const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
+const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
+const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
 
 const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
   if (!tool) {
@@ -1859,6 +1861,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Track container width to switch to swipeable mode when narrow
   const exampleCarouselContainerRef = useRef<HTMLDivElement | null>(null);
   const [isNarrowWidth, setIsNarrowWidth] = useState(false);
+  const shouldUseSwipeableCarousel =
+    isNarrowWidth || isCompactExampleCarousel || examplePhraseCount > 3;
 
   useEffect(() => {
     const container = exampleCarouselContainerRef.current;
@@ -1928,6 +1932,28 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   const [compactCarouselPageIndex, setCompactCarouselPageIndex] = useState(0);
   const carouselCleanupRef = useRef<(() => void) | null>(null);
+  const compactCarouselNodeRef = useRef<HTMLDivElement | null>(null);
+  const compactCarouselPageIndexRef = useRef(0);
+  const autoSwipeRafRef = useRef<number | null>(null);
+  const [carouselAutoSwipeDisabled, setCarouselAutoSwipeDisabled] = useState(false);
+  const carouselAutoSwipeDisabledRef = useRef(false);
+
+  const disableCarouselAutoSwipe = useCallback(() => {
+    if (carouselAutoSwipeDisabledRef.current) {
+      return;
+    }
+    carouselAutoSwipeDisabledRef.current = true;
+    setCarouselAutoSwipeDisabled(true);
+  }, []);
+
+  useEffect(() => {
+    compactCarouselPageIndexRef.current = compactCarouselPageIndex;
+  }, [compactCarouselPageIndex]);
+
+  useEffect(() => {
+    carouselAutoSwipeDisabledRef.current = false;
+    setCarouselAutoSwipeDisabled(false);
+  }, [session.id, trimmedExamplePhrases]);
 
   // Calculate number of pages (groups of 3)
   const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
@@ -1935,6 +1961,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Use callback ref to set up scroll listener when element mounts
   const compactCarouselRef = useCallback(
     (node: HTMLDivElement | null) => {
+      compactCarouselNodeRef.current = node;
       // Cleanup previous listener if any
       if (carouselCleanupRef.current) {
         carouselCleanupRef.current();
@@ -1975,16 +2002,79 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       // Initial calculation
       handleScroll();
 
+      const handleUserInteraction = () => {
+        disableCarouselAutoSwipe();
+      };
+
       // Set up scroll listener
       node.addEventListener('scroll', handleScroll, { passive: true });
+      node.addEventListener('wheel', handleUserInteraction, { passive: true });
+      node.addEventListener('touchstart', handleUserInteraction, { passive: true });
+      node.addEventListener('pointerdown', handleUserInteraction, { passive: true });
 
       // Store cleanup function
       carouselCleanupRef.current = () => {
         node.removeEventListener('scroll', handleScroll);
+        node.removeEventListener('wheel', handleUserInteraction);
+        node.removeEventListener('touchstart', handleUserInteraction);
+        node.removeEventListener('pointerdown', handleUserInteraction);
       };
     },
-    [trimmedExamplePhrases.length]
+    [disableCarouselAutoSwipe, trimmedExamplePhrases.length]
   );
+
+  useEffect(() => {
+    if (!shouldUseSwipeableCarousel || swipeablePageCount <= 1 || carouselAutoSwipeDisabled) {
+      return;
+    }
+    const node = compactCarouselNodeRef.current;
+    if (!node) {
+      return;
+    }
+
+    const animateScrollTo = (targetLeft: number) => {
+      if (autoSwipeRafRef.current != null) {
+        window.cancelAnimationFrame(autoSwipeRafRef.current);
+        autoSwipeRafRef.current = null;
+      }
+      const startLeft = node.scrollLeft;
+      const delta = targetLeft - startLeft;
+      if (Math.abs(delta) < 1) {
+        node.scrollLeft = targetLeft;
+        return;
+      }
+      const startTs = performance.now();
+      const step = (ts: number) => {
+        const elapsed = ts - startTs;
+        const t = Math.max(0, Math.min(1, elapsed / EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS));
+        // easeInOutSine for very gentle page transitions
+        const eased = -(Math.cos(Math.PI * t) - 1) / 2;
+        node.scrollLeft = startLeft + delta * eased;
+        if (t < 1) {
+          autoSwipeRafRef.current = window.requestAnimationFrame(step);
+        } else {
+          autoSwipeRafRef.current = null;
+        }
+      };
+      autoSwipeRafRef.current = window.requestAnimationFrame(step);
+    };
+
+    const intervalId = window.setInterval(() => {
+      if (carouselAutoSwipeDisabledRef.current) {
+        return;
+      }
+      const nextIndex = (compactCarouselPageIndexRef.current + 1) % swipeablePageCount;
+      animateScrollTo(node.clientWidth * nextIndex);
+    }, EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (autoSwipeRafRef.current != null) {
+        window.cancelAnimationFrame(autoSwipeRafRef.current);
+        autoSwipeRafRef.current = null;
+      }
+    };
+  }, [carouselAutoSwipeDisabled, shouldUseSwipeableCarousel, swipeablePageCount]);
 
   // Memoize the select handler to prevent re-renders of child buttons
   const handlePhraseSelect = useCallback(
@@ -2599,8 +2689,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       ) : null;
 
-    // Use swipeable mode when narrow OR when compact variant is explicitly set
-    const useSwipeableCarousel = isNarrowWidth || isCompactExampleCarousel;
+    // Use swipeable mode for compact/narrow layouts and whenever more than one page exists.
+    const useSwipeableCarousel = shouldUseSwipeableCarousel;
 
     return (
       <div
@@ -2634,7 +2724,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                 <>
                   <div
                     ref={compactCarouselRef}
-                    className="flex w-full gap-4 overflow-x-auto px-1 py-1 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
+                    className="flex w-full gap-4 overflow-x-auto px-1 pt-1 pb-0 [contain:content] snap-x snap-mandatory scroll-smooth scrollbar-hide"
                     role="group"
                     aria-label={t('chat.timeline.examplePhrasesCarousel')}
                   >
@@ -2663,7 +2753,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
                   {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
                   {swipeablePageCount > 1 ? (
-                    <div className="flex flex-col items-center gap-0.5 mt-2">
+                    <div className="flex flex-col items-center gap-0.5 mt-1">
+                      <span className="text-[10px] text-slate-500">
+                        {t('chat.timeline.swipeToViewMore')}
+                      </span>
                       <div
                         className="flex items-center gap-1.5"
                         role="tablist"
@@ -2682,9 +2775,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           />
                         ))}
                       </div>
-                      <span className="text-[10px] text-slate-500">
-                        {t('chat.timeline.swipeToViewMore')}
-                      </span>
                     </div>
                   ) : null}
                 </>

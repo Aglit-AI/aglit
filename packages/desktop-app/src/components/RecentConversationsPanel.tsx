@@ -275,6 +275,7 @@ const renderChannelIcon = (channel: ConversationChannel, className: string): Rea
 
 const RECENT_CONVERSATIONS_PAGE_SIZE = 10;
 const TOOL_EXECUTION_PREVIEW_SCAN_LIMIT = 40;
+const HISTORY_SCROLL_DEBOUNCE_MS = 80;
 // const APPROVAL_PAGE_SIZE = 8;
 const PREVIEW_IMAGE_EXTENSION_REGEX = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i;
 const PREVIEW_NON_IMAGE_HINTS = [
@@ -753,6 +754,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [approvalPage, setApprovalPage] = React.useState(0);
   */
   const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
+  const [historyCanScrollDown, setHistoryCanScrollDown] = React.useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -760,6 +762,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [isSearching, setIsSearching] = React.useState(false);
   const [showSearchResults, setShowSearchResults] = React.useState(false);
   const searchDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
+  const historyScrollDebounceRef = React.useRef<NodeJS.Timeout | null>(null);
 
   // Load conversations on mount
   React.useEffect(() => {
@@ -1107,6 +1110,40 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     hasMore,
   ]);
 
+  const updateHistoryScrollHint = React.useCallback(() => {
+    const element = conversationListRef.current;
+    if (!element || showSearchResults) {
+      setHistoryCanScrollDown(false);
+      return;
+    }
+    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
+    setHistoryCanScrollDown(remaining > 8);
+  }, [showSearchResults]);
+
+  const runHistoryScrollChecks = React.useCallback(() => {
+    const element = conversationListRef.current;
+    if (!element || showSearchResults) {
+      setHistoryCanScrollDown(false);
+      return;
+    }
+
+    const { scrollTop, scrollHeight, clientHeight } = element;
+    const remaining = scrollHeight - scrollTop - clientHeight;
+    setHistoryCanScrollDown(remaining > 8);
+
+    if (import.meta.env.DEV) {
+      console.log('🧭 [RecentConversationsPanel] scroll', {
+        scrollTop,
+        scrollHeight,
+        clientHeight,
+        remaining,
+      });
+    }
+    if (remaining <= 160) {
+      void handleLoadMoreHistory();
+    }
+  }, [handleLoadMoreHistory, showSearchResults]);
+
   React.useEffect(() => {
     const element = conversationListRef.current;
     if (!element) {
@@ -1114,25 +1151,35 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
 
     const onScroll = () => {
-      const { scrollTop, scrollHeight, clientHeight } = element;
-      if (import.meta.env.DEV) {
-        console.log('🧭 [RecentConversationsPanel] scroll', {
-          scrollTop,
-          scrollHeight,
-          clientHeight,
-          remaining: scrollHeight - scrollTop - clientHeight,
-        });
+      if (historyScrollDebounceRef.current) {
+        window.clearTimeout(historyScrollDebounceRef.current);
       }
-      if (scrollHeight - scrollTop - clientHeight <= 160) {
-        void handleLoadMoreHistory();
-      }
+      historyScrollDebounceRef.current = setTimeout(() => {
+        historyScrollDebounceRef.current = null;
+        runHistoryScrollChecks();
+      }, HISTORY_SCROLL_DEBOUNCE_MS);
     };
 
+    runHistoryScrollChecks();
     element.addEventListener('scroll', onScroll, { passive: true });
     return () => {
+      if (historyScrollDebounceRef.current) {
+        window.clearTimeout(historyScrollDebounceRef.current);
+        historyScrollDebounceRef.current = null;
+      }
       element.removeEventListener('scroll', onScroll);
     };
-  }, [handleLoadMoreHistory]);
+  }, [runHistoryScrollChecks]);
+
+  React.useEffect(() => {
+    updateHistoryScrollHint();
+    const frame = window.requestAnimationFrame(updateHistoryScrollHint);
+    window.addEventListener('resize', updateHistoryScrollHint);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', updateHistoryScrollHint);
+    };
+  }, [displaySummaries.length, showSearchResults, isLoadingMoreHistory, updateHistoryScrollHint]);
 
   React.useEffect(() => {
     if (!includeRecentHistory) {
@@ -1468,7 +1515,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Search Results */}
       {showSearchResults && searchResults.length > 0 && (
-        <div className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
+        <div className="flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
           <div className="text-[10px] text-slate-500 px-2 pb-1">
             {t('common.sessionHistory.searchResultsFor', {
               count: searchResults.length,
@@ -1527,7 +1574,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
 
       {/* Conversations List */}
       {!showSearchResults && (
-        <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-8 scrollbar-hide">
+        <div ref={conversationListRef} className="flex-1 overflow-y-auto px-2 pb-3 scrollbar-hide">
           {loading && displaySummaries.length === 0 ? (
             <div className="py-2 text-center text-xs text-slate-400">
               {t('common.status.loading')}
@@ -1722,6 +1769,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && displaySummaries.length > 0 && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
+      {!showSearchResults && displaySummaries.length > 0 && historyCanScrollDown ? (
+        <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
+          <span className="rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5 text-[10px] text-slate-300 shadow-sm">
+            {t('chat.timeline.swipeToViewMore')}
+          </span>
+        </div>
+      ) : null}
 
       {/*
       <Dialog

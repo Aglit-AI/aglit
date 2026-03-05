@@ -27,6 +27,7 @@ const RUN_E2E =
   process.env.RUN_ELECTRON_AUTOMATION_E2E === '1' ||
   process.env.RUN_ELECTRON_AUTOMATION_E2E === 'true';
 const describeElectronAutomation = RUN_E2E ? describe : describe.skip;
+const E2E_CHAT_PROVIDER = process.env.ELECTRON_AUTOMATION_E2E_CHAT_PROVIDER || 'claude';
 
 const DEFAULT_AGLIT_BUNDLE_ID =
   process.env.ELECTRON_AUTOMATION_E2E_AGLIT_APP_ID || 'ai.aglit-dev.desktop';
@@ -570,7 +571,7 @@ async function runElectronAutomationSmoke(
   target: TargetSpec,
   sessionId: string
 ): Promise<void> {
-  const windowId = `electron-automation:${target.automationAppId}:e2e-${Date.now()}`;
+  const windowId = `electron-automation:${target.automationAppId}`;
   const isBackgroundPendingError = (value: string | undefined): boolean =>
     /did not finish within 10s and is still running in the background/i.test(value || '');
   const extractExecutionId = (value: string | undefined): string | undefined => {
@@ -700,9 +701,7 @@ async function runElectronAutomationSmoke(
   };
 
   const attachArgs = {
-    action: 'navigate' as const,
-    runtime: 'electron-automation' as const,
-    windowId,
+    action: 'attach_debugger' as const,
     electronAutomationAppId: target.automationAppId,
   };
   const attachOptions = {
@@ -780,7 +779,7 @@ async function runElectronAutomationSmoke(
   }
 
   const attachedWindowId = harness.extractWindowId(attachResult);
-  const activeWindowId = windowId;
+  const activeWindowId = attachedWindowId || windowId;
   if (attachedWindowId && attachedWindowId !== windowId) {
     // Keep a stable target windowId for electron-automation to avoid stale/session-crossed IDs.
     // Some deferred attach paths can surface a prior non-electron windowId in textual responses.
@@ -1426,7 +1425,7 @@ async function createElectronAutomationTestAgent(harness: TestHarness): Promise<
       id: requestedAgentId,
       name: 'Electron Automation E2E Agent',
       shortDescription: 'Dedicated no-approval agent for electron automation browser E2E tests',
-      providerSettings: { chatProvider: 'claude' },
+      providerSettings: { chatProvider: E2E_CHAT_PROVIDER },
       toolIds: [...toolIds],
       toolIdToAgentSpecificToolContext,
       systemPrompt: 'You are a test agent.',

@@ -117,6 +117,188 @@ const isAnywhereAccessEntitlementError = (error: unknown): boolean => {
   return message.includes('ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED');
 };
 
+type UserCompanyAssociation = {
+  companyId: string;
+  companyName?: string;
+  organizationId?: string;
+};
+
+type CompanyUserRow = {
+  userId: string;
+  userEmail: string;
+  roles: string[];
+  scopes: Array<{ scopeType: 'company' | 'organization' | 'team'; scopeId: string; roleLabel: string }>;
+};
+
+type CompanyMembershipRow = {
+  id: string;
+  scopeType: 'company' | 'organization' | 'team';
+  scopeId: string;
+  companyId: string;
+  organizationId?: string;
+  teamId?: string;
+  role: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  roleLabel: string;
+  updatedAt: string;
+};
+
+type CompanyJoinRequestRow = {
+  id: string;
+  userId?: string;
+  userEmail?: string;
+  companyId: string;
+  scopeType: 'organization' | 'team';
+  scopeId: string;
+  organizationId?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedAt: string;
+  updatedAt: string;
+};
+
+type CompanyJoinOptionsResponse = {
+  success?: boolean;
+  companyId?: string;
+  myRoles?: string[];
+  myMemberships?: CompanyMembershipRow[];
+  organizations?: Array<{ organizationId: string; memberCount: number; isMember: boolean }>;
+  teams?: Array<{ teamId: string; organizationId?: string; memberCount: number; isMember: boolean }>;
+};
+
+type CompanyOverviewResponse = {
+  success?: boolean;
+  companyId?: string;
+  users?: CompanyUserRow[];
+  usersTotalCount?: number;
+  usersPagination?: { limit: number; cursor: string; nextCursor: string | null } | null;
+  joinOptions?: CompanyJoinOptionsResponse;
+  joinRequests?: CompanyJoinRequestRow[];
+  adminJoinRequests?: CompanyJoinRequestRow[];
+  canReviewJoinRequests?: boolean;
+  roles?: CompanyMembershipRow[];
+};
+
+type SpoofStatusResponse = {
+  success?: boolean;
+  active?: boolean;
+  targetEmail?: string | null;
+  actorEmail?: string | null;
+  activatedAt?: string | null;
+};
+
+type PersistedCompanySelection = {
+  lastCompanyId?: string;
+  lastOrganizationByCompany?: Record<string, string>;
+  lastTeamByCompany?: Record<string, string>;
+};
+
+const COMPANY_SELECTION_STORAGE_KEY = 'settings-dialog-company-selection-v1';
+const DEFAULT_SCOPE_ID = 'Default';
+const formatOrganizationLabel = (organizationId: string): string =>
+  organizationId === DEFAULT_SCOPE_ID ? 'Default Org' : organizationId;
+const formatTeamLabel = (teamId: string): string =>
+  teamId === DEFAULT_SCOPE_ID ? 'Default Team' : teamId;
+const buildFallbackJoinOptions = (companyId: string): CompanyJoinOptionsResponse => ({
+  success: true,
+  companyId,
+  myRoles: ['Member'],
+  myMemberships: [
+    {
+      id: `fallback-org-${companyId}`,
+      scopeType: 'organization',
+      scopeId: DEFAULT_SCOPE_ID,
+      companyId,
+      organizationId: DEFAULT_SCOPE_ID,
+      role: 'member',
+      roleLabel: 'Member',
+      updatedAt: new Date().toISOString(),
+    },
+    {
+      id: `fallback-team-${companyId}`,
+      scopeType: 'team',
+      scopeId: DEFAULT_SCOPE_ID,
+      companyId,
+      organizationId: DEFAULT_SCOPE_ID,
+      teamId: DEFAULT_SCOPE_ID,
+      role: 'member',
+      roleLabel: 'Member',
+      updatedAt: new Date().toISOString(),
+    },
+  ],
+  organizations: [{ organizationId: DEFAULT_SCOPE_ID, memberCount: 1, isMember: true }],
+  teams: [{ teamId: DEFAULT_SCOPE_ID, organizationId: DEFAULT_SCOPE_ID, memberCount: 1, isMember: true }],
+});
+
+const readPersistedCompanySelection = (): PersistedCompanySelection => {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+  try {
+    const raw = window.localStorage.getItem(COMPANY_SELECTION_STORAGE_KEY);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as PersistedCompanySelection;
+    const teamMap =
+      parsed.lastTeamByCompany && typeof parsed.lastTeamByCompany === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.lastTeamByCompany)
+              .filter(([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0)
+              .map(([key, value]) => [key.toLowerCase(), value])
+          )
+        : undefined;
+    const organizationMap =
+      parsed.lastOrganizationByCompany && typeof parsed.lastOrganizationByCompany === 'object'
+        ? Object.fromEntries(
+            Object.entries(parsed.lastOrganizationByCompany)
+              .filter(([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0)
+              .map(([key, value]) => [key.toLowerCase(), value])
+          )
+        : undefined;
+    return {
+      ...(typeof parsed.lastCompanyId === 'string' && parsed.lastCompanyId.length > 0
+        ? { lastCompanyId: parsed.lastCompanyId.toLowerCase() }
+        : {}),
+      ...(organizationMap ? { lastOrganizationByCompany: organizationMap } : {}),
+      ...(teamMap ? { lastTeamByCompany: teamMap } : {}),
+    };
+  } catch {
+    return {};
+  }
+};
+
+const getUserCompanyAssociation = (user: unknown): UserCompanyAssociation | null => {
+  if (!user || typeof user !== 'object') {
+    return null;
+  }
+  const company = (user as { company?: unknown }).company;
+  if (!company || typeof company !== 'object') {
+    return null;
+  }
+
+  const companyId =
+    typeof (company as { companyId?: unknown }).companyId === 'string'
+      ? (company as { companyId?: string }).companyId?.trim() || ''
+      : '';
+  if (!companyId) {
+    return null;
+  }
+
+  const companyName =
+    typeof (company as { companyName?: unknown }).companyName === 'string'
+      ? (company as { companyName?: string }).companyName?.trim() || undefined
+      : undefined;
+  const organizationId =
+    typeof (company as { organizationId?: unknown }).organizationId === 'string'
+      ? (company as { organizationId?: string }).organizationId?.trim() || undefined
+      : undefined;
+
+  return {
+    companyId,
+    ...(companyName ? { companyName } : {}),
+    ...(organizationId ? { organizationId } : {}),
+  };
+};
+
 export const SettingsDialog = memo(function SettingsDialog({
   isOpen,
   onClose,
@@ -125,7 +307,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const { defaultTab } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
-  const { user, isSigningIn, signIn, signInWithApple, signOut } = useAuth();
+  const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   const {
     toolApprovalMode,
     setToolApprovalMode,
@@ -163,11 +345,43 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [isBugDialogOpen, setIsBugDialogOpen] = useState(false);
   const [apiHint, setApiHint] = useState<string | null>(null);
   const showVisionProviderCard = import.meta.env.VITE_SHOW_VISION_PROVIDER_SETTINGS === '1';
+  const associatedCompany = useMemo(() => getUserCompanyAssociation(user), [user]);
+  const persistedCompanySelection = useMemo(() => readPersistedCompanySelection(), []);
+  const [companyLoading, setCompanyLoading] = useState(false);
+  const [companyError, setCompanyError] = useState<string | null>(null);
+  const [companyUsers, setCompanyUsers] = useState<CompanyUserRow[]>([]);
+  const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);
+  const [companyJoinOptions, setCompanyJoinOptions] = useState<CompanyJoinOptionsResponse | null>(null);
+  const [companyJoinRequests, setCompanyJoinRequests] = useState<CompanyJoinRequestRow[]>([]);
+  const [companyAdminJoinRequests, setCompanyAdminJoinRequests] = useState<CompanyJoinRequestRow[]>([]);
+  const [canReviewJoinRequests, setCanReviewJoinRequests] = useState(false);
+  const [joinRequestBusyId, setJoinRequestBusyId] = useState<string | null>(null);
+  const [joinApprovalBusyId, setJoinApprovalBusyId] = useState<string | null>(null);
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>(
+    persistedCompanySelection.lastCompanyId || ''
+  );
+  const [selectedOrganizationByCompany, setSelectedOrganizationByCompany] = useState<
+    Record<string, string>
+  >(persistedCompanySelection.lastOrganizationByCompany || {});
+  const [selectedTeamByCompany, setSelectedTeamByCompany] = useState<Record<string, string>>(
+    persistedCompanySelection.lastTeamByCompany || {}
+  );
+  const [companyHierarchyStep, setCompanyHierarchyStep] = useState<'company' | 'organization' | 'team'>(
+    'company'
+  );
+  const [spoofStatusLoading, setSpoofStatusLoading] = useState(false);
+  const [spoofActive, setSpoofActive] = useState(false);
+  const [spoofTargetEmail, setSpoofTargetEmail] = useState<string | null>(null);
+  const [spoofActorEmail, setSpoofActorEmail] = useState<string | null>(null);
+  const [spoofInputEmail, setSpoofInputEmail] = useState('');
+  const [spoofBusy, setSpoofBusy] = useState(false);
+  const [spoofError, setSpoofError] = useState<string | null>(null);
 
   const [settingsTab, setSettingsTab] = useState<
-    'account' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer'
+    'account' | 'company' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer'
   >(
     defaultTab === 'account' ||
+      defaultTab === 'company' ||
       defaultTab === 'preferences' ||
       defaultTab === 'accessibility' ||
       defaultTab === 'system' ||
@@ -180,10 +394,13 @@ export const SettingsDialog = memo(function SettingsDialog({
   const developerTabUnlocked = developerUnlockKeypressCount >= 7;
   const settingsTabs = useMemo(() => {
     const tabs: Array<{
-      id: 'account' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer';
+      id: 'account' | 'company' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer';
       label: string;
     }> = [
       { id: 'account', label: t('common.nav.profile') },
+      ...((associatedCompany || companyRoles.length > 0)
+        ? [{ id: 'company' as const, label: 'Companies' }]
+        : []),
       { id: 'ai', label: t('settings.aiProviders') },
       { id: 'preferences', label: t('settings.preferences') },
       { id: 'accessibility', label: t('settingsDialog.tabs.accessibility') },
@@ -195,7 +412,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
 
     return tabs;
-  }, [developerTabUnlocked, t]);
+  }, [associatedCompany, companyRoles.length, developerTabUnlocked, t]);
 
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
@@ -225,6 +442,7 @@ export const SettingsDialog = memo(function SettingsDialog({
     if (isOpen) {
       if (
         defaultTab === 'account' ||
+        defaultTab === 'company' ||
         defaultTab === 'preferences' ||
         defaultTab === 'accessibility' ||
         defaultTab === 'ai' ||
@@ -276,13 +494,20 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [developerTabUnlocked, settingsTab]);
 
   useEffect(() => {
+    if (!associatedCompany && companyRoles.length === 0 && settingsTab === 'company') {
+      setSettingsTab('account');
+    }
+  }, [associatedCompany, companyRoles.length, settingsTab]);
+
+  useEffect(() => {
     if (!isOpen) {
       return;
     }
+    void checkAuth();
     if (window.electronAPI?.focusApp) {
       window.electronAPI.focusApp().catch(() => {});
     }
-  }, [isOpen]);
+  }, [checkAuth, isOpen]);
 
   // Load language preference on mount
   useEffect(() => {
@@ -632,6 +857,617 @@ export const SettingsDialog = memo(function SettingsDialog({
     return user.email.toLowerCase().endsWith('@aglit.ai');
   }, [user?.email]);
 
+  const isAglitEmployee = useMemo(() => {
+    const email = user?.email?.toLowerCase() || '';
+    return email.endsWith('@aglit.ai') || (spoofActorEmail || '').toLowerCase().endsWith('@aglit.ai');
+  }, [spoofActorEmail, user?.email]);
+
+  const organizationList = useMemo(() => {
+    const organizations = companyJoinOptions?.organizations || [];
+    const teams = companyJoinOptions?.teams || [];
+    const byOrg = new Map<
+      string,
+      {
+        organization: { organizationId: string; memberCount: number; isMember: boolean };
+        teams: Array<{ teamId: string; organizationId?: string; memberCount: number; isMember: boolean }>;
+      }
+    >();
+
+    for (const org of organizations) {
+      byOrg.set(org.organizationId, {
+        organization: org,
+        teams: [],
+      });
+    }
+
+    for (const team of teams) {
+      const organizationId = team.organizationId || 'Default';
+      if (!byOrg.has(organizationId)) {
+        byOrg.set(organizationId, {
+          organization: {
+            organizationId,
+            memberCount: 0,
+            isMember: false,
+          },
+          teams: [],
+        });
+      }
+      byOrg.get(organizationId)?.teams.push(team);
+    }
+
+    return Array.from(byOrg.values())
+      .map(entry => ({
+        organization: entry.organization,
+        teams: entry.teams.sort((a, b) => a.teamId.localeCompare(b.teamId)),
+      }))
+      .sort((a, b) => a.organization.organizationId.localeCompare(b.organization.organizationId));
+  }, [companyJoinOptions?.organizations, companyJoinOptions?.teams]);
+
+  const memberOrganizationTree = useMemo(() => {
+    const memberships = companyJoinOptions?.myMemberships || [];
+    const byOrg = new Map<
+      string,
+      {
+        organizationId: string;
+        orgRoles: Set<string>;
+        teams: Map<string, { teamId: string; roles: Set<string> }>;
+      }
+    >();
+
+    for (const membership of memberships) {
+      if (membership.scopeType === 'company') {
+        continue;
+      }
+      const organizationId =
+        membership.organizationId || (membership.scopeType === 'organization' ? membership.scopeId : '');
+      if (!organizationId) {
+        continue;
+      }
+      if (!byOrg.has(organizationId)) {
+        byOrg.set(organizationId, {
+          organizationId,
+          orgRoles: new Set<string>(),
+          teams: new Map<string, { teamId: string; roles: Set<string> }>(),
+        });
+      }
+      const orgEntry = byOrg.get(organizationId)!;
+
+      if (membership.scopeType === 'organization') {
+        orgEntry.orgRoles.add(membership.roleLabel);
+        continue;
+      }
+
+      const teamId = membership.teamId || membership.scopeId;
+      if (!orgEntry.teams.has(teamId)) {
+        orgEntry.teams.set(teamId, { teamId, roles: new Set<string>() });
+      }
+      orgEntry.teams.get(teamId)?.roles.add(membership.roleLabel);
+    }
+
+    return Array.from(byOrg.values())
+      .map(entry => ({
+        organizationId: entry.organizationId,
+        orgRoles: Array.from(entry.orgRoles.values()).sort((a, b) => a.localeCompare(b)),
+        teams: Array.from(entry.teams.values())
+          .map(team => ({
+            teamId: team.teamId,
+            roles: Array.from(team.roles.values()).sort((a, b) => a.localeCompare(b)),
+          }))
+          .sort((a, b) => a.teamId.localeCompare(b.teamId)),
+      }))
+      .sort((a, b) => a.organizationId.localeCompare(b.organizationId));
+  }, [companyJoinOptions?.myMemberships]);
+  const memberTeamRolesById = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const org of memberOrganizationTree) {
+      for (const team of org.teams) {
+        map.set(team.teamId, team.roles);
+      }
+    }
+    return map;
+  }, [memberOrganizationTree]);
+
+  const companyIds = useMemo(() => {
+    const unique = new Set<string>();
+    if (associatedCompany?.companyId) {
+      unique.add(associatedCompany.companyId.toLowerCase());
+    }
+    for (const membership of companyRoles) {
+      if (typeof membership.companyId === 'string' && membership.companyId.length > 0) {
+        unique.add(membership.companyId.toLowerCase());
+      }
+    }
+    return Array.from(unique.values()).sort((a, b) => a.localeCompare(b));
+  }, [associatedCompany?.companyId, companyRoles]);
+  const companyDisplayById = useMemo(() => {
+    const map = new Map<string, string>();
+    if (associatedCompany?.companyId) {
+      const normalizedCompanyId = associatedCompany.companyId.toLowerCase();
+      map.set(normalizedCompanyId, associatedCompany.companyName || associatedCompany.companyId);
+    }
+    return map;
+  }, [associatedCompany?.companyId, associatedCompany?.companyName]);
+
+  const selectedOrganizationId = selectedCompanyId
+    ? selectedOrganizationByCompany[selectedCompanyId] || ''
+    : '';
+  const selectedTeamId = selectedCompanyId ? selectedTeamByCompany[selectedCompanyId] || '' : '';
+  const selectedCompanyLabel = selectedCompanyId
+    ? companyDisplayById.get(selectedCompanyId) || selectedCompanyId
+    : 'Default Company';
+  const allTeamsForSelectedOrganization = useMemo(
+    () =>
+      organizationList.find(entry => entry.organization.organizationId === selectedOrganizationId)?.teams ||
+      [],
+    [organizationList, selectedOrganizationId]
+  );
+  const selectedTeamEntry = useMemo(
+    () => allTeamsForSelectedOrganization.find(team => team.teamId === selectedTeamId) || null,
+    [allTeamsForSelectedOrganization, selectedTeamId]
+  );
+  const isSelectedTeamMember = Boolean(selectedTeamEntry?.isMember);
+  const selectedOrganizationLabel =
+    formatOrganizationLabel(
+      selectedOrganizationId ||
+        associatedCompany?.organizationId ||
+        organizationList[0]?.organization.organizationId ||
+        DEFAULT_SCOPE_ID
+    );
+  const selectedTeamLabel = selectedTeamId ? formatTeamLabel(selectedTeamId) : 'Select Team';
+  const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
+  const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
+  const companyCrumbActive = companyHierarchyStep === 'company';
+  const organizationCrumbActive = companyHierarchyStep === 'organization';
+  const teamCrumbActive = companyHierarchyStep === 'team';
+
+  const selectedTeamUsers = useMemo(() => {
+    if (!selectedTeamId) {
+      return [] as CompanyUserRow[];
+    }
+    const members = companyUsers.filter(user =>
+      user.scopes.some(scope => scope.scopeType === 'team' && scope.scopeId === selectedTeamId)
+    );
+    const currentUserEmail = user?.email?.trim().toLowerCase() || '';
+    if (!currentUserEmail) {
+      return members;
+    }
+    const alreadyIncluded = members.some(
+      member => member.userEmail.trim().toLowerCase() === currentUserEmail
+    );
+    if (alreadyIncluded) {
+      return members;
+    }
+    const myMemberships = companyJoinOptions?.myMemberships || [];
+    const isCurrentUserMemberOfSelectedTeam = myMemberships.some(
+      membership =>
+        (membership.scopeType === 'team' && membership.scopeId === selectedTeamId) ||
+        membership.teamId === selectedTeamId
+    );
+    if (!isCurrentUserMemberOfSelectedTeam) {
+      return members;
+    }
+    const fallbackRoles = memberTeamRolesById.get(selectedTeamId) || ['Member'];
+    const fallbackUser: CompanyUserRow = {
+      userId:
+        typeof (user as { id?: unknown })?.id === 'string' && (user as { id: string }).id.length > 0
+          ? (user as { id: string }).id
+          : `self:${currentUserEmail}`,
+      userEmail: user?.email || currentUserEmail,
+      roles: fallbackRoles,
+      scopes: [{ scopeType: 'team', scopeId: selectedTeamId, roleLabel: fallbackRoles[0] || 'Member' }],
+    };
+    return [...members, fallbackUser];
+  }, [companyJoinOptions?.myMemberships, companyUsers, memberTeamRolesById, selectedTeamId, user]);
+
+
+  const requestableTeamsByOrganization = useMemo(
+    () =>
+      organizationList
+        .map(({ organization, teams }) => ({
+          organizationId: organization.organizationId,
+          teams: teams.filter(team => !team.isMember),
+        }))
+        .filter(entry => entry.teams.length > 0),
+    [organizationList]
+  );
+  const requestableTeamsForSelectedOrganization = useMemo(
+    () =>
+      requestableTeamsByOrganization.find(entry => entry.organizationId === selectedOrganizationId)?.teams ||
+      [],
+    [requestableTeamsByOrganization, selectedOrganizationId]
+  );
+  const pendingTeamJoinRequestIds = useMemo(
+    () =>
+      new Set(
+        companyJoinRequests
+          .filter(request => request.scopeType === 'team' && request.status === 'pending')
+          .map(request => request.scopeId)
+      ),
+    [companyJoinRequests]
+  );
+  const selectedTeamJoinPending = selectedTeamId ? pendingTeamJoinRequestIds.has(selectedTeamId) : false;
+  const canRequestSelectedTeam =
+    Boolean(selectedTeamId) &&
+    !isSelectedTeamMember &&
+    requestableTeamsForSelectedOrganization.some(team => team.teamId === selectedTeamId) &&
+    !selectedTeamJoinPending;
+  const visibleAdminJoinRequests = useMemo(() => {
+    if (!selectedOrganizationId) {
+      return companyAdminJoinRequests;
+    }
+    return companyAdminJoinRequests.filter(request => {
+      if (request.scopeType === 'organization') {
+        return request.scopeId === selectedOrganizationId;
+      }
+      return request.organizationId === selectedOrganizationId;
+    });
+  }, [companyAdminJoinRequests, selectedOrganizationId]);
+
+  useEffect(() => {
+    if (companyIds.length === 0) {
+      if (selectedCompanyId) {
+        setSelectedCompanyId('');
+      }
+      return;
+    }
+    if (selectedCompanyId && companyIds.includes(selectedCompanyId)) {
+      return;
+    }
+    const fallbackCompanyId =
+      (associatedCompany?.companyId && companyIds.includes(associatedCompany.companyId)
+        ? associatedCompany.companyId
+        : null) || companyIds[0];
+    setSelectedCompanyId(fallbackCompanyId);
+  }, [associatedCompany?.companyId, companyIds, selectedCompanyId]);
+
+  useEffect(() => {
+    if (!selectedCompanyId) {
+      return;
+    }
+    const fallbackOrgIds = organizationList.map(entry => entry.organization.organizationId);
+    if (fallbackOrgIds.length === 0) {
+      return;
+    }
+    const currentSelectedOrganizationId = selectedOrganizationByCompany[selectedCompanyId];
+    if (currentSelectedOrganizationId && fallbackOrgIds.includes(currentSelectedOrganizationId)) {
+      return;
+    }
+    setSelectedOrganizationByCompany(previous => ({
+      ...previous,
+      [selectedCompanyId]: fallbackOrgIds[0],
+    }));
+  }, [organizationList, selectedCompanyId, selectedOrganizationByCompany]);
+
+  useEffect(() => {
+    if (!selectedCompanyId || !selectedOrganizationId) {
+      return;
+    }
+    const teamIds = allTeamsForSelectedOrganization.map(team => team.teamId);
+    const preferredTeamId =
+      allTeamsForSelectedOrganization.find(team => team.isMember)?.teamId ||
+      allTeamsForSelectedOrganization[0]?.teamId ||
+      '';
+    const currentSelectedTeamId = selectedTeamByCompany[selectedCompanyId];
+
+    if (teamIds.length === 0) {
+      if (currentSelectedTeamId) {
+        setSelectedTeamByCompany(previous => ({
+          ...previous,
+          [selectedCompanyId]: '',
+        }));
+      }
+      return;
+    }
+
+    if (currentSelectedTeamId && teamIds.includes(currentSelectedTeamId)) {
+      return;
+    }
+
+    setSelectedTeamByCompany(previous => ({
+      ...previous,
+      [selectedCompanyId]: preferredTeamId,
+    }));
+  }, [
+    allTeamsForSelectedOrganization,
+    selectedCompanyId,
+    selectedOrganizationId,
+    selectedTeamByCompany,
+  ]);
+
+  useEffect(() => {
+    if (!selectedCompanyId) {
+      if (companyHierarchyStep !== 'company') {
+        setCompanyHierarchyStep('company');
+      }
+      return;
+    }
+    if (!selectedOrganizationId && companyHierarchyStep === 'team') {
+      setCompanyHierarchyStep('organization');
+    }
+  }, [companyHierarchyStep, selectedCompanyId, selectedOrganizationId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      window.localStorage.setItem(
+        COMPANY_SELECTION_STORAGE_KEY,
+        JSON.stringify({
+          ...(selectedCompanyId ? { lastCompanyId: selectedCompanyId } : {}),
+          lastOrganizationByCompany: selectedOrganizationByCompany,
+          lastTeamByCompany: selectedTeamByCompany,
+        } satisfies PersistedCompanySelection)
+      );
+    } catch {
+      // Best-effort local preference persistence.
+    }
+  }, [selectedCompanyId, selectedOrganizationByCompany, selectedTeamByCompany]);
+
+  const refreshSpoofStatus = useCallback(async () => {
+    setSpoofStatusLoading(true);
+    setSpoofError(null);
+    try {
+      const response = await typedApi.call<SpoofStatusResponse>({
+        method: 'GET',
+        path: '/oauth/spoof/status',
+      });
+      setSpoofActive(Boolean(response?.active));
+      setSpoofTargetEmail(typeof response?.targetEmail === 'string' ? response.targetEmail : null);
+      setSpoofActorEmail(typeof response?.actorEmail === 'string' ? response.actorEmail : null);
+      if (typeof response?.targetEmail === 'string' && response.targetEmail.length > 0) {
+        setSpoofInputEmail(response.targetEmail);
+      }
+    } catch (error) {
+      setSpoofError(error instanceof Error ? error.message : 'Failed to load spoof status');
+    } finally {
+      setSpoofStatusLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || !user) {
+      return;
+    }
+    void refreshSpoofStatus();
+  }, [isOpen, refreshSpoofStatus, user]);
+
+  const fetchCompanyOverview = useCallback(async (companyId: string) => {
+    if (!companyId) {
+      return;
+    }
+    setCompanyLoading(true);
+    setCompanyError(null);
+    try {
+      const query: URLSearchParams = new URLSearchParams({
+        companyId,
+        limit: '100',
+      });
+      const response: CompanyOverviewResponse = await typedApi.call<CompanyOverviewResponse>({
+        method: 'GET',
+        path: `/oauth/company/overview?${query.toString()}`,
+      });
+      if (!response?.success) {
+        throw new Error('Failed to load company data');
+      }
+
+      const aggregatedUsers = Array.isArray(response.users) ? response.users : [];
+      const nextJoinOptions = response.joinOptions ?? buildFallbackJoinOptions(companyId);
+      const nextJoinRequests = Array.isArray(response.joinRequests) ? response.joinRequests : [];
+      const nextAdminJoinRequests = Array.isArray(response.adminJoinRequests)
+        ? response.adminJoinRequests
+        : [];
+      const nextCanReviewJoinRequests = Boolean(response.canReviewJoinRequests);
+      const nextRoles = Array.isArray(response.roles) ? response.roles : [];
+
+      const uniqueUsersById = new Map<string, CompanyUserRow>();
+      for (const row of aggregatedUsers) {
+        uniqueUsersById.set(row.userId, row);
+      }
+      const currentUserEmail = user?.email?.trim() || '';
+      if (currentUserEmail.length > 0) {
+        const hasCurrentUser = Array.from(uniqueUsersById.values()).some(
+          row => row.userEmail.trim().toLowerCase() === currentUserEmail.toLowerCase()
+        );
+        if (!hasCurrentUser) {
+          uniqueUsersById.set(`self:${currentUserEmail.toLowerCase()}`, {
+            userId:
+              typeof (user as { id?: unknown })?.id === 'string'
+                ? ((user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`)
+                : `self:${currentUserEmail.toLowerCase()}`,
+            userEmail: currentUserEmail,
+            roles: ['Member'],
+            scopes: [
+              { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+              { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+            ],
+          });
+        }
+      }
+      setCompanyUsers(Array.from(uniqueUsersById.values()));
+      setCompanyJoinOptions(nextJoinOptions);
+      setCompanyJoinRequests(nextJoinRequests);
+      setCompanyAdminJoinRequests(nextAdminJoinRequests);
+      setCanReviewJoinRequests(nextCanReviewJoinRequests);
+      setCompanyRoles(nextRoles);
+    } catch (error) {
+      const currentUserEmail = user?.email?.trim() || '';
+      setCompanyJoinOptions(buildFallbackJoinOptions(companyId));
+      setCompanyUsers(
+        currentUserEmail.length > 0
+          ? [
+              {
+                userId:
+                  typeof (user as { id?: unknown })?.id === 'string'
+                    ? ((user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`)
+                    : `self:${currentUserEmail.toLowerCase()}`,
+                userEmail: currentUserEmail,
+                roles: ['Member'],
+                scopes: [
+                  { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+                  { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+                ],
+              },
+            ]
+          : []
+      );
+      setCompanyAdminJoinRequests([]);
+      setCanReviewJoinRequests(false);
+      setCompanyError('Company data is temporarily unavailable. Showing defaults.');
+    } finally {
+      setCompanyLoading(false);
+    }
+  }, [user]);
+
+  const startSpoof = useCallback(async () => {
+    if (!spoofInputEmail.trim()) {
+      setSpoofError('Enter a target user email.');
+      return;
+    }
+    setSpoofBusy(true);
+    setSpoofError(null);
+    try {
+      const response = await typedApi.call<{ success?: boolean; error?: string }>({
+        method: 'POST',
+        path: '/oauth/spoof/start',
+        body: { userEmail: spoofInputEmail.trim().toLowerCase() },
+      });
+      if (!response?.success) {
+        throw new Error(response?.error || 'Failed to start spoof mode');
+      }
+      await refreshSpoofStatus();
+      await checkAuth();
+      if (settingsTab === 'company' && selectedCompanyId) {
+        await fetchCompanyOverview(selectedCompanyId);
+      }
+    } catch (error) {
+      setSpoofError(error instanceof Error ? error.message : 'Failed to start spoof mode');
+    } finally {
+      setSpoofBusy(false);
+    }
+  }, [
+    checkAuth,
+    fetchCompanyOverview,
+    refreshSpoofStatus,
+    selectedCompanyId,
+    settingsTab,
+    spoofInputEmail,
+  ]);
+
+  const stopSpoof = useCallback(async () => {
+    setSpoofBusy(true);
+    setSpoofError(null);
+    try {
+      const response = await typedApi.call<{ success?: boolean; error?: string }>({
+        method: 'POST',
+        path: '/oauth/spoof/stop',
+      });
+      if (!response?.success) {
+        throw new Error(response?.error || 'Failed to stop spoof mode');
+      }
+      setSpoofInputEmail('');
+      await refreshSpoofStatus();
+      await checkAuth();
+      if (settingsTab === 'company' && selectedCompanyId) {
+        await fetchCompanyOverview(selectedCompanyId);
+      }
+    } catch (error) {
+      setSpoofError(error instanceof Error ? error.message : 'Failed to stop spoof mode');
+    } finally {
+      setSpoofBusy(false);
+    }
+  }, [checkAuth, fetchCompanyOverview, refreshSpoofStatus, selectedCompanyId, settingsTab]);
+
+  const submitJoinRequest = useCallback(
+    async (params: { scopeType: 'organization' | 'team'; scopeId: string; organizationId?: string }) => {
+      if (!selectedCompanyId) {
+        return;
+      }
+      const requestKey = `${params.scopeType}:${params.scopeId}`;
+      setJoinRequestBusyId(requestKey);
+      try {
+        const response = await typedApi.call<{ success?: boolean; error?: string }>({
+          method: 'POST',
+          path: '/oauth/company/join-requests',
+          body: {
+            companyId: selectedCompanyId,
+            scopeType: params.scopeType,
+            scopeId: params.scopeId,
+            ...(params.organizationId ? { organizationId: params.organizationId } : {}),
+          },
+        });
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to submit join request');
+        }
+
+        await fetchCompanyOverview(selectedCompanyId);
+      } catch (error) {
+        setCompanyError(error instanceof Error ? error.message : 'Failed to submit join request');
+      } finally {
+        setJoinRequestBusyId(null);
+      }
+    },
+    [fetchCompanyOverview, selectedCompanyId]
+  );
+
+  const approveJoinRequest = useCallback(
+    async (requestId: string) => {
+      if (!selectedCompanyId || !requestId) {
+        return;
+      }
+      setJoinApprovalBusyId(`approve:${requestId}`);
+      try {
+        const response = await typedApi.call<{ success?: boolean; error?: string }>({
+          method: 'POST',
+          path: `/oauth/company/join-requests/${encodeURIComponent(requestId)}/approve`,
+          body: {},
+        });
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to approve join request');
+        }
+        await fetchCompanyOverview(selectedCompanyId);
+      } catch (error) {
+        setCompanyError(error instanceof Error ? error.message : 'Failed to approve join request');
+      } finally {
+        setJoinApprovalBusyId(null);
+      }
+    },
+    [fetchCompanyOverview, selectedCompanyId]
+  );
+
+  const rejectJoinRequest = useCallback(
+    async (requestId: string) => {
+      if (!selectedCompanyId || !requestId) {
+        return;
+      }
+      setJoinApprovalBusyId(`reject:${requestId}`);
+      try {
+        const response = await typedApi.call<{ success?: boolean; error?: string }>({
+          method: 'POST',
+          path: `/oauth/company/join-requests/${encodeURIComponent(requestId)}/reject`,
+          body: {},
+        });
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to reject join request');
+        }
+        await fetchCompanyOverview(selectedCompanyId);
+      } catch (error) {
+        setCompanyError(error instanceof Error ? error.message : 'Failed to reject join request');
+      } finally {
+        setJoinApprovalBusyId(null);
+      }
+    },
+    [fetchCompanyOverview, selectedCompanyId]
+  );
+
+  useEffect(() => {
+    if (!isOpen || settingsTab !== 'company' || !selectedCompanyId) {
+      return;
+    }
+    void fetchCompanyOverview(selectedCompanyId);
+  }, [fetchCompanyOverview, isOpen, selectedCompanyId, settingsTab]);
+
   const handleCopySubmitApiSnippet = useCallback(async () => {
     const endpoint = getApiUrl('/bug-reports');
     const displayName =
@@ -778,6 +1614,58 @@ export const SettingsDialog = memo(function SettingsDialog({
             {/* Account Tab */}
             {settingsTab === 'account' && (
               <div className="space-y-3">
+                {isAglitEmployee && (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4">
+                    <div className="mb-2 flex items-center justify-between">
+                      <p className="text-sm font-medium text-amber-100">Employee Spoof User</p>
+                      {spoofStatusLoading ? (
+                        <span className="text-[10px] text-amber-200/70">Checking...</span>
+                      ) : spoofActive ? (
+                        <span className="text-[10px] text-emerald-300">Active</span>
+                      ) : (
+                        <span className="text-[10px] text-slate-400">Inactive</span>
+                      )}
+                    </div>
+                    <p className="mb-3 text-[11px] text-amber-200/80">
+                      Restricted: only authenticated <code>@aglit.ai</code> users can spoof.
+                    </p>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="email"
+                        value={spoofInputEmail}
+                        onChange={event => setSpoofInputEmail(event.target.value)}
+                        placeholder="allen@aglit.ai"
+                        className="h-8 flex-1 rounded-lg border border-amber-400/30 bg-slate-900/60 px-2 text-xs text-slate-100 focus:border-amber-400/70 focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={spoofBusy || !isAglitEmployee}
+                        onClick={() => void startSpoof()}
+                        className="rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+                      >
+                        {spoofBusy ? 'Starting...' : 'Spoof User'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={spoofBusy || !spoofActive || !isAglitEmployee}
+                        onClick={() => void stopSpoof()}
+                        className="rounded-md border border-red-400/40 bg-red-500/20 px-2 py-1 text-[11px] text-red-100 hover:bg-red-500/30 disabled:opacity-50"
+                      >
+                        {spoofBusy ? 'Stopping...' : 'Stop'}
+                      </button>
+                    </div>
+                    {spoofActive && spoofTargetEmail && (
+                      <p className="mt-2 text-[11px] text-slate-300">
+                        Spoofing as <span className="text-amber-100">{spoofTargetEmail}</span>
+                        {spoofActorEmail ? (
+                          <span className="text-slate-500"> (actor: {spoofActorEmail})</span>
+                        ) : null}
+                      </p>
+                    )}
+                    {spoofError && <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>}
+                  </div>
+                )}
+
                 {/* Subscription Card */}
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5">
@@ -895,6 +1783,271 @@ export const SettingsDialog = memo(function SettingsDialog({
                     </button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {/* Company Tab */}
+            {settingsTab === 'company' && (associatedCompany || companyIds.length > 0) && (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
+                  <div className="mb-3 rounded-md border border-slate-700/50 bg-slate-900/50 px-3 py-2">
+                    <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-300">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!selectedCompanyId) {
+                            setCompanyHierarchyStep('company');
+                            return;
+                          }
+                          setCompanyHierarchyStep('company');
+                        }}
+                        className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 ${
+                          companyCrumbActive ? 'bg-cyan-500/20 text-cyan-100' : 'text-slate-100'
+                        }`}
+                      >
+                        {selectedCompanyLabel}
+                      </button>
+                      {selectedOrganizationId && (
+                        <>
+                          <span className="text-slate-500">&gt;</span>
+                          <button
+                            type="button"
+                            disabled={!canNavigateToOrganizationStep}
+                            onClick={() => {
+                              setCompanyHierarchyStep('organization');
+                            }}
+                            className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 disabled:cursor-default disabled:text-slate-500 disabled:hover:bg-transparent ${
+                              organizationCrumbActive ? 'bg-cyan-500/20 text-cyan-100' : 'text-slate-100'
+                            }`}
+                          >
+                            {selectedOrganizationLabel}
+                          </button>
+                        </>
+                      )}
+                      {selectedTeamId && (
+                        <>
+                          <span className="text-slate-500">&gt;</span>
+                          <button
+                            type="button"
+                            disabled={!canNavigateToTeamStep}
+                            onClick={() => {
+                              setCompanyHierarchyStep('team');
+                            }}
+                            className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 disabled:cursor-default disabled:text-slate-500 disabled:hover:bg-transparent ${
+                              teamCrumbActive ? 'bg-cyan-500/20 text-cyan-100' : 'text-slate-100'
+                            }`}
+                          >
+                            {selectedTeamLabel}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-700/50 bg-slate-900/40 p-3">
+                    {companyHierarchyStep === 'company' && (
+                      <>
+                        <p className="mb-2 text-xs font-medium text-slate-200">Organizations</p>
+                        <div className="space-y-1.5">
+                          {organizationList.map(({ organization, teams }) => (
+                            <button
+                              key={`org-select-${selectedCompanyId}-${organization.organizationId}`}
+                              type="button"
+                              onClick={() => {
+                                setSelectedOrganizationByCompany(previous => ({
+                                  ...previous,
+                                  [selectedCompanyId]: organization.organizationId,
+                                }));
+                                setCompanyHierarchyStep('organization');
+                              }}
+                              className="w-full rounded-md border border-slate-700/60 bg-slate-800/60 px-2.5 py-2 text-left text-[11px] text-slate-200 hover:bg-slate-800/80"
+                            >
+                              <p className="truncate font-medium">
+                                {formatOrganizationLabel(organization.organizationId)}
+                              </p>
+                              <p className="text-[10px] text-slate-500">
+                                {teams.length} teams {organization.isMember ? '• Member' : ''}
+                              </p>
+                            </button>
+                          ))}
+                          {organizationList.length === 0 && !companyLoading && (
+                            <p className="text-[11px] text-slate-400">No organizations in this company.</p>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {companyHierarchyStep === 'organization' && (
+                      <>
+                        <p className="mb-2 text-xs font-medium text-slate-200">Teams</p>
+                        <div className="space-y-1.5">
+                          {allTeamsForSelectedOrganization.map(team => {
+                            const pending = pendingTeamJoinRequestIds.has(team.teamId);
+                            const busy = joinRequestBusyId === `team:${team.teamId}`;
+                            return (
+                              <div
+                                key={`team-entry-${selectedCompanyId}-${selectedOrganizationId}-${team.teamId}`}
+                                className="flex items-center justify-between gap-2 rounded-md border border-slate-700/60 bg-slate-800/60 px-2 py-1.5"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedTeamByCompany(previous => ({
+                                      ...previous,
+                                      [selectedCompanyId]: team.teamId,
+                                    }));
+                                    setCompanyHierarchyStep('team');
+                                  }}
+                                  className="min-w-0 flex-1 text-left"
+                                >
+                                  <p className="truncate text-[11px] font-medium text-slate-100">
+                                    {formatTeamLabel(team.teamId)}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {team.isMember
+                                      ? memberTeamRolesById.get(team.teamId)?.join(', ') || 'Member'
+                                      : 'Not a member'}
+                                  </p>
+                                </button>
+                                {team.isMember ? (
+                                  <span className="text-[10px] text-emerald-300">Member</span>
+                                ) : pending ? (
+                                  <span className="text-[10px] text-amber-300">Requested</span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() =>
+                                      void submitJoinRequest({
+                                        scopeType: 'team',
+                                        scopeId: team.teamId,
+                                        organizationId: team.organizationId || selectedOrganizationId,
+                                      })
+                                    }
+                                    className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
+                                  >
+                                    {busy ? 'Requesting...' : 'Request Join'}
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
+                          {allTeamsForSelectedOrganization.length === 0 && (
+                            <p className="text-[11px] text-slate-400">No teams in selected organization.</p>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {companyHierarchyStep === 'team' && (
+                      <div className="space-y-4">
+                        <div>
+                          <p className="mb-2 text-xs font-medium text-slate-200">
+                            Members - {selectedTeamLabel}
+                          </p>
+                          {selectedTeamId && !isSelectedTeamMember && (
+                            <div className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
+                              <p className="text-[10px] text-amber-200">You are not a member of this team.</p>
+                              <div className="mt-1.5">
+                                {selectedTeamJoinPending ? (
+                                  <span className="text-[10px] text-amber-300">Join request pending</span>
+                                ) : canRequestSelectedTeam ? (
+                                  <button
+                                    type="button"
+                                    disabled={joinRequestBusyId === `team:${selectedTeamId}`}
+                                    onClick={() =>
+                                      void submitJoinRequest({
+                                        scopeType: 'team',
+                                        scopeId: selectedTeamId,
+                                        organizationId: selectedOrganizationId,
+                                      })
+                                    }
+                                    className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
+                                  >
+                                    {joinRequestBusyId === `team:${selectedTeamId}`
+                                      ? 'Requesting...'
+                                      : 'Request Join'}
+                                  </button>
+                                ) : null}
+                              </div>
+                            </div>
+                          )}
+                          {selectedTeamId ? (
+                            <div className="space-y-1.5">
+                              {selectedTeamUsers.map(member => (
+                                <div
+                                  key={`selected-team-user-${selectedCompanyId}-${selectedTeamId}-${member.userId}`}
+                                  className="rounded-md border border-slate-700/60 bg-slate-800/60 px-3 py-2"
+                                >
+                                  <p className="text-[11px] text-slate-100">{member.userEmail}</p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {member.roles.join(', ') || 'Member'}
+                                  </p>
+                                </div>
+                              ))}
+                              {selectedTeamUsers.length === 0 && (
+                                <p className="text-[11px] text-slate-400">No users loaded for this team yet.</p>
+                              )}
+                            </div>
+                          ) : (
+                            <p className="text-[11px] text-slate-400">Select a team to view members.</p>
+                          )}
+                        </div>
+                        {canReviewJoinRequests && (
+                          <div>
+                            <p className="mb-2 text-xs font-medium text-slate-200">Pending Join Requests</p>
+                            <div className="space-y-1.5">
+                              {visibleAdminJoinRequests.map(request => (
+                                <div
+                                  key={`admin-join-request-${request.id}`}
+                                  className="rounded-md border border-slate-700/60 bg-slate-800/60 px-2.5 py-2"
+                                >
+                                  <p className="text-[11px] text-slate-100">
+                                    {request.userEmail || request.userId || 'Unknown user'}
+                                  </p>
+                                  <p className="text-[10px] text-slate-500">
+                                    {request.scopeType === 'team'
+                                      ? `Team: ${request.scopeId}`
+                                      : `Organization: ${request.scopeId}`}
+                                  </p>
+                                  <div className="mt-1.5 flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(joinApprovalBusyId)}
+                                      onClick={() => void approveJoinRequest(request.id)}
+                                      className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
+                                    >
+                                      {joinApprovalBusyId === `approve:${request.id}`
+                                        ? 'Approving...'
+                                        : 'Approve'}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(joinApprovalBusyId)}
+                                      onClick={() => void rejectJoinRequest(request.id)}
+                                      className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-[10px] text-red-100 hover:bg-red-500/25 disabled:opacity-50"
+                                    >
+                                      {joinApprovalBusyId === `reject:${request.id}`
+                                        ? 'Rejecting...'
+                                        : 'Reject'}
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                              {visibleAdminJoinRequests.length === 0 && (
+                                <p className="text-[11px] text-slate-400">
+                                  No pending join requests for this organization.
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {companyLoading && <p className="text-[11px] text-slate-400">Loading company data...</p>}
+                {companyError && <p className="text-[11px] text-red-300">{companyError}</p>}
               </div>
             )}
 

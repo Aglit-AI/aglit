@@ -45,6 +45,7 @@ import { createProviderRequestHandler } from '../services/provider/provider-requ
 import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
+import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
@@ -223,6 +224,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const systemSettingsService = container.resolve(SystemSettingsService);
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
+  const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
@@ -1117,11 +1119,91 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     res.status(result.status).json(result.body);
   };
 
+  const proactiveExamplePhrasesHandler = async (req: Request, res: Response) => {
+    const sessionIdParam = typeof req.params?.sessionId === 'string' ? req.params.sessionId : undefined;
+    const querySessionId =
+      typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
+        ? req.query.sessionId.trim()
+        : undefined;
+    const bodySessionId =
+      typeof req.body?.sessionId === 'string' && req.body.sessionId.trim().length > 0
+        ? req.body.sessionId.trim()
+        : undefined;
+    const sessionId =
+      (typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+        ? sessionIdParam.trim()
+        : undefined) ??
+      bodySessionId ??
+      querySessionId ??
+      'hidden';
+
+    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
+    const explicitAgentId = bodyAgentId ?? queryAgentId;
+    const resolvedAgentId =
+      (sessionId !== 'hidden'
+        ? resolveAgentIdForSession(sessionId, explicitAgentId, storageManager)
+        : null) ??
+      explicitAgentId ??
+      null;
+
+    if (!resolvedAgentId || resolvedAgentId.trim().length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'agentId is required (or inferable from sessionId)',
+      });
+    }
+
+    const rawLimit =
+      typeof req.body?.limit === 'number'
+        ? req.body.limit
+        : typeof req.query?.limit === 'string'
+          ? Number(req.query.limit)
+          : undefined;
+    const normalizedLimit =
+      typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+        ? Math.max(1, Math.min(6, Math.floor(rawLimit)))
+        : 6;
+
+    try {
+      const generated = await proactiveExamplePhrasesService.generateForSession({
+        sessionId: sessionId === 'hidden' ? null : sessionId,
+        agentId: resolvedAgentId.trim(),
+        limit: normalizedLimit,
+      });
+
+      return res.status(200).json({
+        success: true,
+        sessionId,
+        agentId: resolvedAgentId.trim(),
+        phrases: generated.phrases,
+        generatedAt: generated.generatedAt,
+        contextSummary: generated.contextSummary,
+      });
+    } catch (error) {
+      console.error('❌ [ChatsRouter] Failed to generate proactive example phrases:', error);
+      return res.status(500).json({
+        success: false,
+        error: error instanceof Error ? error.message : 'Failed to generate proactive example phrases',
+      });
+    }
+  };
+
   baseRouter.registerRoutes([
     {
       path: '/init',
       method: 'POST',
       handler: initSessionHandler,
+    },
+    {
+      path: '/proactive-example-phrases',
+      method: 'POST',
+      handler: proactiveExamplePhrasesHandler,
+    },
+    {
+      path: '/:sessionId/proactive-example-phrases',
+      method: 'POST',
+      handler: proactiveExamplePhrasesHandler,
     },
     // Search chats (local full-text search)
     {

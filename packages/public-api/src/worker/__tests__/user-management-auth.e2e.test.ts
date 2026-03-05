@@ -286,6 +286,315 @@ describe('User management auth routes', () => {
     expect(payload.user?.id).toBe('google_google-42');
   });
 
+  it('adds allow-listed company association to /me using email domain and auto-default org', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-77',
+      JSON.stringify({
+        id: 'google_google-77',
+        userId: 'public-google-77',
+        email: 'allen@aglit.ai',
+        firstName: 'Meridian',
+        lastName: 'Member',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-77');
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-77',
+      email: 'allen@aglit.ai',
+      given_name: 'Meridian',
+      family_name: 'Member',
+    };
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      user?: {
+        company?: {
+          companyId?: string;
+          companyName?: string;
+          organizationId?: string;
+        };
+      };
+    };
+    expect(payload.user?.company?.companyId).toBe('meridian.ai');
+    expect(payload.user?.company?.companyName).toBe('meridian.ai');
+    expect(payload.user?.company?.organizationId).toBe('Default');
+
+    const defaultOrgMembership = await env.USER_REGISTRY.get(
+      'company-membership-user:google_google-77:organization:Default:member'
+    );
+    const defaultTeamMembership = await env.USER_REGISTRY.get(
+      'company-membership-user:google_google-77:team:Default:member'
+    );
+    expect(defaultOrgMembership).toBeTruthy();
+    expect(defaultTeamMembership).toBeTruthy();
+  });
+
+  it('keeps organizationId optional and includes it only when membership provides it', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-91',
+      JSON.stringify({
+        id: 'google_google-91',
+        userId: 'public-google-91',
+        email: 'allen@aglit.ai',
+        firstName: 'Team',
+        lastName: 'Lead',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-91');
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+    await env.USER_REGISTRY.put(
+      'company-membership-user:google_google-91:team:team-alpha:member',
+      JSON.stringify({
+        userId: 'google_google-91',
+        companyId: 'meridian.ai',
+        organizationId: 'org-meridian',
+        teamId: 'team-alpha',
+        role: 'member',
+        updatedAt: now,
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-91',
+      email: 'allen@aglit.ai',
+      given_name: 'Team',
+      family_name: 'Lead',
+    };
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      user?: { company?: { organizationId?: string } };
+    };
+    expect(payload.user?.company?.organizationId).toBe('org-meridian');
+  });
+
+  it('returns aglit.ai as associated company from built-in allow-list', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-500',
+      JSON.stringify({
+        id: 'google_google-500',
+        userId: 'public-google-500',
+        email: 'staff@aglit.ai',
+        firstName: 'Aglit',
+        lastName: 'Staff',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('staff@aglit.ai', 'google_google-500');
+
+    authState.bearerUser = {
+      id: 'google-500',
+      email: 'staff@aglit.ai',
+      given_name: 'Aglit',
+      family_name: 'Staff',
+    };
+
+    const response = await app.request(
+      '/me',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      user?: { company?: { companyId?: string; organizationId?: string } };
+    };
+    expect(payload.user?.company?.companyId).toBe('aglit.ai');
+    expect(payload.user?.company?.organizationId).toBe('Default');
+  });
+
+  it('rejects /me asUserEmail impersonation for non-@aglit.ai users', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-610',
+      JSON.stringify({
+        id: 'google_google-610',
+        userId: 'public-google-610',
+        email: 'allen@aglit.ai',
+        firstName: 'Meridian',
+        lastName: 'Member',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-610');
+    await env.USER_REGISTRY.put(
+      'user:google_google-611',
+      JSON.stringify({
+        id: 'google_google-611',
+        userId: 'public-google-611',
+        email: 'allen@aglit.ai',
+        firstName: 'Other',
+        lastName: 'User',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-611');
+
+    authState.bearerUser = {
+      id: 'google-610',
+      email: 'allen@aglit.ai',
+      given_name: 'Meridian',
+      family_name: 'Member',
+    };
+
+    const response = await app.request(
+      '/me?asUserEmail=allen@aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(403);
+    const payload = (await response.json()) as { message?: string };
+    expect(payload.message).toContain('restricted to @aglit.ai users');
+  });
+
+  it('allows /me asUserEmail impersonation for @aglit.ai users', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-620',
+      JSON.stringify({
+        id: 'google_google-620',
+        userId: 'public-google-620',
+        email: 'admin@aglit.ai',
+        firstName: 'Admin',
+        lastName: 'Aglit',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('admin@aglit.ai', 'google_google-620');
+    await env.USER_REGISTRY.put(
+      'user:google_google-621',
+      JSON.stringify({
+        id: 'google_google-621',
+        userId: 'public-google-621',
+        email: 'allen@aglit.ai',
+        firstName: 'Target',
+        lastName: 'User',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('allen@aglit.ai', 'google_google-621');
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-620',
+      email: 'admin@aglit.ai',
+      given_name: 'Admin',
+      family_name: 'Aglit',
+    };
+
+    const response = await app.request(
+      '/me?asUserEmail=allen@aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      user?: { email?: string; company?: { companyId?: string } };
+    };
+    expect(payload.user?.email).toBe('allen@aglit.ai');
+    expect(payload.user?.company?.companyId).toBe('meridian.ai');
+  });
+
   it('rejects bearer tokens that fail validation', async () => {
     const response = await app.request(
       '/me',

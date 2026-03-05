@@ -79,6 +79,7 @@ import { SessionManager } from '../../../../core/session-manager';
 import { PendingUserMessageService } from '../../../../chat/pending-user-message-service';
 import {
   ChatOrchestratorService,
+  getActiveProviderInvocations,
   isSessionActive,
   invokeSession,
   subscribeToGlobalSessionEvents,
@@ -1119,6 +1120,19 @@ export class ChatTool extends ChatInvocationTool {
     return 5 * 60 * 1000;
   }
 
+  private shouldDeferAwaitFinalTimeoutForPendingApproval(sessionId: string): boolean {
+    try {
+      return getActiveProviderInvocations(true).some(
+        invocation =>
+          invocation.sessionId === sessionId &&
+          invocation.status === 'active' &&
+          invocation.hasPendingApproval === true
+      );
+    } catch {
+      return false;
+    }
+  }
+
   private async awaitFinalizedMessage(options: {
     sessionId: string;
     agentId: string;
@@ -1202,29 +1216,45 @@ export class ChatTool extends ChatInvocationTool {
 
     subscribeToGlobalSessionEvents(subscriber);
 
-    const timeoutId = setTimeout(() => {
-      timedOut = true;
-      resolveFinal?.();
-    }, options.timeoutMs);
+    let timeoutId: NodeJS.Timeout | null = null;
+    const armTimeout = () => {
+      timeoutId = setTimeout(() => {
+        // When a run is paused waiting on tool approval, keep waiting instead of
+        // timing out the await_final_message flow.
+        if (this.shouldDeferAwaitFinalTimeoutForPendingApproval(options.sessionId)) {
+          armTimeout();
+          return;
+        }
+        timedOut = true;
+        resolveFinal?.();
+      }, options.timeoutMs);
+    };
+    armTimeout();
 
     let started = false;
     try {
       started = await Promise.resolve(options.start());
     } catch (error) {
-      clearTimeout(timeoutId);
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
       unsubscribeFromGlobalSessionEvents(subscriber);
       throw error;
     }
 
     if (!started) {
-      clearTimeout(timeoutId);
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
       unsubscribeFromGlobalSessionEvents(subscriber);
       return { finalMessage, lastAssistantMessage, partials, timedOut: true };
     }
 
     await finalPromise;
 
-    clearTimeout(timeoutId);
+    if (timeoutId) {
+      clearTimeout(timeoutId);
+    }
     unsubscribeFromGlobalSessionEvents(subscriber);
 
     return {
