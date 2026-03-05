@@ -15,6 +15,7 @@ routes = [
 ENVIRONMENT = "production"
 CLOUDFLARE_ACCOUNT_ID = "8ccd8a0c0c37fbe50594937c55680004"
 DOMAIN_NAME = "aglit.ai"
+REMOTE_DEMO_DOMAIN_ROOT = "demo.aglit.ai"
 
 # KV namespaces for subdomain proxy worker
 [[kv_namespaces]]

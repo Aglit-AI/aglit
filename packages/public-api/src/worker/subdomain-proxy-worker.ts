@@ -17,6 +17,7 @@ interface Env {
   SUBDOMAIN_REGISTRY: KVNamespace;
   ENVIRONMENT: string;
   CLOUDFLARE_ACCOUNT_ID: string;
+  REMOTE_DEMO_DOMAIN_ROOT?: string;
   DEBUG?: string;
   SUBDOMAIN_ANALYTICS?: AnalyticsEngineDataset;
 }
@@ -32,6 +33,162 @@ const ALWAYS_LOG_EVENT_TYPES = new Set([
   'SUBDOMAIN_NOT_ACTIVE',
   'NO_TUNNEL_URL',
 ]);
+
+const DEMO_HASH_QUERY_PARAM = 'hash';
+const DEMO_HASH_COOKIE_NAME = 'aglit_demo_hash';
+const DEMO_HASH_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 24;
+const SUBDOMAIN_HASH_PATTERN = /^[a-z0-9][a-z0-9-]{0,63}$/i;
+
+const getDemoDomainRoot = (env: Env): string =>
+  (env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
+
+const normalizeSubdomainHash = (value: string | null | undefined): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (!normalized || !SUBDOMAIN_HASH_PATTERN.test(normalized)) {
+    return null;
+  }
+  return normalized;
+};
+
+const parseCookie = (cookieHeader: string | null, cookieName: string): string | null => {
+  if (!cookieHeader || !cookieName) {
+    return null;
+  }
+  const pairs = cookieHeader
+    .split(';')
+    .map(part => part.trim())
+    .filter(Boolean);
+  for (const pair of pairs) {
+    const separatorIndex = pair.indexOf('=');
+    if (separatorIndex <= 0) {
+      continue;
+    }
+    const name = pair.slice(0, separatorIndex).trim();
+    if (name !== cookieName) {
+      continue;
+    }
+    const rawValue = pair.slice(separatorIndex + 1).trim();
+    if (!rawValue) {
+      return null;
+    }
+    try {
+      return decodeURIComponent(rawValue);
+    } catch {
+      return rawValue;
+    }
+  }
+  return null;
+};
+
+const stripCookie = (cookieHeader: string, cookieName: string): string | null => {
+  const filtered = cookieHeader
+    .split(';')
+    .map(part => part.trim())
+    .filter(Boolean)
+    .filter(part => {
+      const separatorIndex = part.indexOf('=');
+      if (separatorIndex <= 0) {
+        return true;
+      }
+      const name = part.slice(0, separatorIndex).trim();
+      return name !== cookieName;
+    });
+  if (filtered.length === 0) {
+    return null;
+  }
+  return filtered.join('; ');
+};
+
+type SubdomainResolutionResult = {
+  subdomainHash: string | null;
+  source: 'demo-query' | 'demo-referer' | 'demo-cookie' | 'hostname';
+  reason?: string;
+};
+
+const resolveSubdomainHash = (
+  hostname: string,
+  url: URL,
+  headers: Headers,
+  env: Env
+): SubdomainResolutionResult => {
+  const demoDomainRoot = getDemoDomainRoot(env);
+  const normalizedHost = hostname.trim().toLowerCase();
+  const demoHostSuffix = `.${demoDomainRoot}`;
+
+  if (normalizedHost === demoDomainRoot) {
+    const queryHash = normalizeSubdomainHash(url.searchParams.get(DEMO_HASH_QUERY_PARAM));
+    if (queryHash) {
+      return {
+        subdomainHash: queryHash,
+        source: 'demo-query',
+      };
+    }
+
+    const referer = headers.get('referer');
+    if (referer) {
+      try {
+        const parsedReferer = new URL(referer);
+        if (parsedReferer.hostname.trim().toLowerCase() === demoDomainRoot) {
+          const refererHash = normalizeSubdomainHash(
+            parsedReferer.searchParams.get(DEMO_HASH_QUERY_PARAM)
+          );
+          if (refererHash) {
+            return {
+              subdomainHash: refererHash,
+              source: 'demo-referer',
+            };
+          }
+        }
+      } catch {
+        // Ignore invalid referer URL.
+      }
+    }
+
+    const cookieHash = normalizeSubdomainHash(
+      parseCookie(headers.get('cookie'), DEMO_HASH_COOKIE_NAME)
+    );
+    if (cookieHash) {
+      return {
+        subdomainHash: cookieHash,
+        source: 'demo-cookie',
+      };
+    }
+
+    return {
+      subdomainHash: null,
+      source: 'demo-query',
+      reason: 'missing_demo_hash',
+    };
+  }
+
+  if (normalizedHost.endsWith(demoHostSuffix)) {
+    const extracted = normalizedHost.slice(0, -demoHostSuffix.length);
+    const normalized = normalizeSubdomainHash(extracted);
+    return normalized
+      ? { subdomainHash: normalized, source: 'hostname' }
+      : { subdomainHash: null, source: 'hostname', reason: 'invalid_subdomain_hash' };
+  }
+
+  if (normalizedHost.endsWith('.aglit.ai')) {
+    const extracted = normalizedHost.replace('.aglit.ai', '');
+    const normalized = normalizeSubdomainHash(extracted);
+    return normalized
+      ? { subdomainHash: normalized, source: 'hostname' }
+      : { subdomainHash: null, source: 'hostname', reason: 'invalid_subdomain_hash' };
+  }
+
+  return {
+    subdomainHash: null,
+    source: 'hostname',
+    reason: 'invalid_domain',
+  };
+};
+
+const buildDemoHashCookie = (subdomainHash: string): string =>
+  `${DEMO_HASH_COOKIE_NAME}=${encodeURIComponent(subdomainHash)}; Path=/; Max-Age=${DEMO_HASH_COOKIE_MAX_AGE_SECONDS}; Secure; HttpOnly; SameSite=Lax`;
 
 // Logging utility function
 function logEvent(c: any, eventType: string, data: any) {
@@ -95,6 +252,7 @@ app.all('*', async c => {
   const startTime = Date.now();
   const url = new URL(c.req.url);
   const hostname = url.hostname;
+  const demoDomainRoot = getDemoDomainRoot(c.env as Env);
 
   // Exclude app.aglit.ai - let Cloudflare Pages handle it
   if (hostname === 'app.aglit.ai') {
@@ -126,16 +284,25 @@ app.all('*', async c => {
     ip: c.req.header('cf-connecting-ip'),
   });
 
-  // Extract subdomain hash from hostname
-  let subdomainHash: string;
-  if (hostname.endsWith('.aglit.ai')) {
-    subdomainHash = hostname.replace('.aglit.ai', '');
-  } else {
+  const resolved = resolveSubdomainHash(hostname, url, c.req.raw.headers, c.env as Env);
+  const subdomainHash = resolved.subdomainHash;
+  if (!subdomainHash) {
+    const reason = resolved.reason || 'invalid_domain';
     logEvent(c, 'REQUEST_BLOCKED', {
       hostname,
-      reason: 'invalid_domain',
+      reason,
       responseTime: Date.now() - startTime,
     });
+    if (reason === 'missing_demo_hash') {
+      return c.json(
+        {
+          error: 'Missing demo hash',
+          hostname,
+          message: `Use ${DEMO_HASH_QUERY_PARAM}=<subdomain hash> on https://${demoDomainRoot}`,
+        },
+        400
+      );
+    }
     return c.json(
       {
         error: 'Invalid domain',
@@ -149,6 +316,7 @@ app.all('*', async c => {
   logEvent(c, 'SUBDOMAIN_EXTRACTED', {
     hostname,
     subdomainHash,
+    source: resolved.source,
   });
 
   // Look up subdomain registration
@@ -255,6 +423,13 @@ app.all('*', async c => {
           key.toLowerCase()
         )
       ) {
+        if (key.toLowerCase() === 'cookie') {
+          const strippedCookie = stripCookie(value, DEMO_HASH_COOKIE_NAME);
+          if (strippedCookie) {
+            headers.set(key, strippedCookie);
+          }
+          return;
+        }
         headers.set(key, value);
       }
     });
@@ -333,10 +508,16 @@ app.all('*', async c => {
           });
         } else {
           // This is an internal redirect - rewrite to use subdomain
-          const rewrittenLocation = locationHeader.replace(
-            new URL(proxyUrl).origin,
-            `https://${hostname}`
-          );
+          const rewrittenLocationUrl = new URL(locationHeader, proxyUrl);
+          rewrittenLocationUrl.protocol = 'https:';
+          rewrittenLocationUrl.host = hostname;
+          if (
+            hostname === demoDomainRoot &&
+            !rewrittenLocationUrl.searchParams.has(DEMO_HASH_QUERY_PARAM)
+          ) {
+            rewrittenLocationUrl.searchParams.set(DEMO_HASH_QUERY_PARAM, subdomainHash);
+          }
+          const rewrittenLocation = rewrittenLocationUrl.toString();
           responseHeaders.set('location', rewrittenLocation);
 
           logEvent(c, 'INTERNAL_REDIRECT_REWRITTEN', {
@@ -347,6 +528,10 @@ app.all('*', async c => {
           });
         }
       }
+    }
+
+    if (hostname === demoDomainRoot && resolved.source === 'demo-query') {
+      responseHeaders.append('set-cookie', buildDemoHashCookie(subdomainHash));
     }
 
     logEvent(c, 'REQUEST_COMPLETE', {
