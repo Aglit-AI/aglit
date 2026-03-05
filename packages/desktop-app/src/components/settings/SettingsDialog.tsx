@@ -583,7 +583,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       if (chatProvider) {
         setProvider(chatProvider);
       }
-    } catch (_error) {
+    } catch (error) {
       console.error('Failed to refresh setup status:', error);
     }
   }, []);
