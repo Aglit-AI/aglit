@@ -458,7 +458,6 @@ export function UnifiedSetupWizard({
       checkGeminiReady(),
       refreshChromeExtensionStatus(),
       fetchProviderSetupStatus(),
-      isMac ? refreshDesktopPermissionsStatus() : Promise.resolve(DEFAULT_MACOS_PERMISSIONS_STATUS),
     ]);
     const nextChromeJs = showChromeJsFallbackStep ? await checkChromeJsStatus() : chromeJsStatus;
     const nextProviderConfigured = Boolean(nextProviderSetupStatus.providerSettings?.chatProvider);
@@ -476,8 +475,6 @@ export function UnifiedSetupWizard({
     checkChromeJsStatus,
     checkGeminiReady,
     chromeJsStatus,
-    isMac,
-    refreshDesktopPermissionsStatus,
     refreshChromeExtensionStatus,
     shouldShowChromeExtensionSetup,
     showChromeJsFallbackStep,

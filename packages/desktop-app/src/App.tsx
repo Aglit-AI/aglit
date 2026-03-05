@@ -57,7 +57,6 @@ import { View, usePageStore } from './stores/pageStore';
 import { useProfileNavigationStore } from './stores/profileNavigationStore';
 import { useProviderSettingsStore as providerSettingsStore } from './stores/providerSettingsStore';
 import { useSettingsStore } from './stores/settingsStore';
-import { useTvStore } from './stores/tvStore';
 import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { getAssetPath } from './utils/assets';
@@ -180,7 +179,6 @@ export default function App() {
   const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const trafficLightRef = useRef<HTMLDivElement>(null);
-  const loadTvs = useTvStore(state => state.loadTvs);
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -335,10 +333,6 @@ export default function App() {
       }
     }
   }, [isBootstrapping]);
-
-  useEffect(() => {
-    void loadTvs({ includePackages: false, includeMdns: true, mdnsTimeoutMs: 600 });
-  }, [loadTvs]);
 
   // Console error toast notifications
   const { errors, removeError } = useConsoleErrorToast();
