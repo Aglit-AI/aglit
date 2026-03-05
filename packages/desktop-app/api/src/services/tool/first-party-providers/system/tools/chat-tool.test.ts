@@ -383,6 +383,7 @@ describe('ChatTool', () => {
           agentId: 'test-agent',
           query: 'What is the weather?',
           model: 'gemini-2.0-flash',
+          disableTools: true,
         })
       );
 
@@ -476,6 +477,68 @@ describe('ChatTool', () => {
       // Verify the sessionId passed to invokeSessionHidden is 'hidden'
       const call = mockInvokeSessionHidden.mock.calls[0][0] as { sessionId: string };
       expect(call.sessionId).toBe('hidden');
+    });
+
+    it('should disable tools for codex hidden invocations', async () => {
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        providerSettings: {
+          chatProvider: 'codex',
+          chatModel: 'gpt-5',
+        },
+      });
+      mockInvokeSessionHidden.mockResolvedValue({
+        success: true,
+        response: 'OK',
+      });
+
+      await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'summarize this',
+          session_id: 'hidden',
+          agent_id: 'test-agent',
+        },
+        { agentId: 'root-agent' }
+      );
+
+      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'codex',
+          disableTools: true,
+        })
+      );
+    });
+
+    it('should disable tools for claude hidden invocations', async () => {
+      mockAgentService.getAgent.mockResolvedValueOnce({
+        ...mockAgentConfig,
+        providerSettings: {
+          chatProvider: 'claude',
+          chatModel: 'claude-sonnet-4-20250514',
+        },
+      });
+      mockInvokeSessionHidden.mockResolvedValue({
+        success: true,
+        response: 'OK',
+      });
+
+      await chatTool.execute(
+        {
+          action: 'send_message',
+          message: 'summarize this',
+          session_id: 'hidden',
+          agent_id: 'test-agent',
+        },
+        { agentId: 'root-agent' }
+      );
+
+      expect(mockInvokeSessionHidden).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: 'claude',
+          disableTools: true,
+        })
+      );
     });
   });
 
@@ -852,9 +915,8 @@ describe('ChatTool', () => {
     it('should defer timeout while pending tool approval is active', async () => {
       jest.useFakeTimers();
       try {
-        const { getActiveProviderInvocations } = await import(
-          '../../../../chat/chat-orchestrator-service'
-        );
+        const { getActiveProviderInvocations } =
+          await import('../../../../chat/chat-orchestrator-service');
         const getActiveInvocationsMock = getActiveProviderInvocations as jest.Mock;
         const sessionId = 'pending-approval-session';
         getActiveInvocationsMock.mockImplementation(() => [

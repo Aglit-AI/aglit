@@ -2440,9 +2440,8 @@ export function useChatDialogController({
     'append'
   );
   const proactivePhraseSessionsRequestedRef = useRef<Set<string>>(new Set());
-  const proactivePhraseCacheRef = useRef<Map<string, CachedProactivePhraseEntry>>(
-    proactivePhraseAppCache
-  );
+  const proactivePhraseCacheRef =
+    useRef<Map<string, CachedProactivePhraseEntry>>(proactivePhraseAppCache);
   const proactivePhraseSessionRef = useRef<string | null>(null);
   const sessionEndedRef = useRef(false);
   const endedSessionIdRef = useRef<string | null>(null);
@@ -5512,7 +5511,8 @@ export function useChatDialogController({
 
   // When session changes, reset session-scoped proactive phrase cache.
   useEffect(() => {
-    const targetSessionId = sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey;
+    const targetSessionId =
+      sessionIdRef.current ?? sessionId ?? currentSession?.id ?? storeSessionKey;
     if (targetSessionId === proactivePhraseSessionRef.current) {
       return;
     }
@@ -5642,19 +5642,6 @@ export function useChatDialogController({
       return;
     }
 
-    const hasVisibleUserMessage = Boolean(
-      currentSession?.messages?.some(
-        entry =>
-          entry?.role === 'user' &&
-          entry?.hidden !== true &&
-          typeof entry?.content === 'string' &&
-          entry.content.trim().length > 0
-      )
-    );
-    if (hasVisibleUserMessage) {
-      return;
-    }
-
     const proactivePhraseTags = Array.from(
       new Set(
         ['suggested', 'proactive', ...rawFilterTags]
@@ -5688,7 +5675,7 @@ export function useChatDialogController({
           if (generatedEntries.length === 0) {
             if (fallbackCachedPhrases && fallbackCachedPhrases.length > 0) {
               setProactiveExamplePhrases(fallbackCachedPhrases);
-              setProactivePhraseOrderMode('append');
+              setProactivePhraseOrderMode('prioritize');
               proactivePhraseCacheRef.current.set(requestKey, {
                 updatedAt: Date.now(),
                 phrases: fallbackCachedPhrases,
@@ -5701,7 +5688,7 @@ export function useChatDialogController({
             return;
           }
           setProactiveExamplePhrases(generatedEntries);
-          setProactivePhraseOrderMode('append');
+          setProactivePhraseOrderMode('prioritize');
           proactivePhraseCacheRef.current.set(requestKey, {
             updatedAt: Date.now(),
             phrases: generatedEntries,
@@ -5715,7 +5702,7 @@ export function useChatDialogController({
           console.warn('[ChatDialogController] Failed to fetch proactive example phrases:', error);
           if (fallbackCachedPhrases && fallbackCachedPhrases.length > 0) {
             setProactiveExamplePhrases(fallbackCachedPhrases);
-            setProactivePhraseOrderMode('append');
+            setProactivePhraseOrderMode('prioritize');
             proactivePhraseCacheRef.current.set(requestKey, {
               updatedAt: Date.now(),
               phrases: fallbackCachedPhrases,
@@ -5732,10 +5719,13 @@ export function useChatDialogController({
         | ((cb: () => void, options?: { timeout?: number }) => number)
         | undefined;
       if (typeof requestIdle === 'function') {
-        idleCallbackId = requestIdle(() => {
-          idleCallbackId = null;
-          runProactivePhraseFetch();
-        }, { timeout: 600 });
+        idleCallbackId = requestIdle(
+          () => {
+            idleCallbackId = null;
+            runProactivePhraseFetch();
+          },
+          { timeout: 600 }
+        );
         return;
       }
       runProactivePhraseFetch();
@@ -5744,9 +5734,7 @@ export function useChatDialogController({
     return () => {
       window.clearTimeout(timerId);
       if (idleCallbackId != null) {
-        const cancelIdle = (window as any).cancelIdleCallback as
-          | ((id: number) => void)
-          | undefined;
+        const cancelIdle = (window as any).cancelIdleCallback as ((id: number) => void) | undefined;
         cancelIdle?.(idleCallbackId);
       }
       if (!requestStarted) {
@@ -5758,7 +5746,6 @@ export function useChatDialogController({
     agentId,
     currentSession?.agentId,
     currentSession?.id,
-    currentSession?.messages,
     examplePhraseTagFilter,
     isOpen,
     proactiveAgentModeEnabled,
@@ -5861,16 +5848,19 @@ export function useChatDialogController({
   const examplePhrases = useMemo(() => {
     const seen = new Set<string>();
     const selected: ExamplePhraseWithTags[] = [];
-    const proactive = filteredExamplePhrases.filter(phrase =>
-      Array.isArray(phrase.tags) &&
-      phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
+    const proactive = filteredExamplePhrases.filter(
+      phrase =>
+        Array.isArray(phrase.tags) &&
+        phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
     );
     const nonProactive = filteredExamplePhrases.filter(phrase => !proactive.includes(phrase));
     const unfilteredNonProactive = normalizedExamplePhrases.filter(
       phrase =>
         !(
           Array.isArray(phrase.tags) &&
-          phrase.tags.some(tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive')
+          phrase.tags.some(
+            tag => typeof tag === 'string' && tag.trim().toLowerCase() === 'proactive'
+          )
         )
     );
 

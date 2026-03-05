@@ -2329,6 +2329,8 @@ export interface InvokeSessionOptions {
   model?: string | null;
   /** Provider override (e.g., 'gemini', 'claude'). If not set, uses agent's default. */
   provider?: string;
+  /** When true, request text-only output with all tools disabled for this invocation. */
+  disableTools?: boolean;
   suppressUserMessageLog?: boolean;
   recordUserMessage?: boolean;
   prewarm?: boolean;
@@ -2363,6 +2365,7 @@ export async function invokeSessionHidden(
     query,
     model = null,
     provider,
+    disableTools = true,
     suppressUserMessageLog = true,
     isSubInvocation = true,
   } = options;
@@ -2383,6 +2386,7 @@ export async function invokeSessionHidden(
           sessionId,
           model,
           provider,
+          disableTools,
           suppressUserMessageLog,
           recordUserMessage: false,
           isSubInvocation,

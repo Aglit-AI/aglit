@@ -1946,14 +1946,25 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     setCarouselAutoSwipeDisabled(true);
   }, []);
 
+  const enableCarouselAutoSwipe = useCallback(() => {
+    if (!carouselAutoSwipeDisabledRef.current) {
+      return;
+    }
+    carouselAutoSwipeDisabledRef.current = false;
+    setCarouselAutoSwipeDisabled(false);
+  }, []);
+
   useEffect(() => {
     compactCarouselPageIndexRef.current = compactCarouselPageIndex;
   }, [compactCarouselPageIndex]);
 
   useEffect(() => {
+    if (!isDialogOpen) {
+      return;
+    }
     carouselAutoSwipeDisabledRef.current = false;
     setCarouselAutoSwipeDisabled(false);
-  }, [session.id, trimmedExamplePhrases]);
+  }, [isDialogOpen, session.id, trimmedExamplePhrases]);
 
   // Calculate number of pages (groups of 3)
   const swipeablePageCount = Math.ceil(trimmedExamplePhrases.length / 3);
@@ -2005,12 +2016,17 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       const handleUserInteraction = () => {
         disableCarouselAutoSwipe();
       };
+      const handleMouseResume = () => {
+        enableCarouselAutoSwipe();
+      };
 
       // Set up scroll listener
       node.addEventListener('scroll', handleScroll, { passive: true });
       node.addEventListener('wheel', handleUserInteraction, { passive: true });
       node.addEventListener('touchstart', handleUserInteraction, { passive: true });
       node.addEventListener('pointerdown', handleUserInteraction, { passive: true });
+      node.addEventListener('mouseenter', handleMouseResume, { passive: true });
+      node.addEventListener('mousemove', handleMouseResume, { passive: true });
 
       // Store cleanup function
       carouselCleanupRef.current = () => {
@@ -2018,9 +2034,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         node.removeEventListener('wheel', handleUserInteraction);
         node.removeEventListener('touchstart', handleUserInteraction);
         node.removeEventListener('pointerdown', handleUserInteraction);
+        node.removeEventListener('mouseenter', handleMouseResume);
+        node.removeEventListener('mousemove', handleMouseResume);
       };
     },
-    [disableCarouselAutoSwipe, trimmedExamplePhrases.length]
+    [disableCarouselAutoSwipe, enableCarouselAutoSwipe, trimmedExamplePhrases.length]
   );
 
   useEffect(() => {
@@ -2743,20 +2761,20 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                               onClick={() => handlePhraseSelect(phrase)}
                               className="w-full rounded-lg border border-sky-400/40 bg-slate-900/80 px-4 py-2 text-sm font-medium text-sky-200 hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words text-left"
                             >
-                              "{phrase}"
+                              <span className="block overflow-hidden [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
+                                "{phrase}"
+                              </span>
                             </button>
                           ))}
                         </div>
                       );
                     })}
                   </div>
-
-                  {/* Dot indicators and swipe hint - only show when more than 3 phrases (more than 1 page) */}
-                  {swipeablePageCount > 1 ? (
-                    <div className="flex flex-col items-center gap-0.5 mt-1">
-                      <span className="text-[10px] text-slate-500">
-                        {t('chat.timeline.swipeToViewMore')}
-                      </span>
+                  <div className="mt-1 sticky bottom-0 z-10 flex flex-col items-center gap-0.5 bg-slate-950/50 py-0.5">
+                    <span className="text-[10px] text-slate-500">
+                      {t('chat.timeline.swipeToViewMore')}
+                    </span>
+                    {swipeablePageCount > 1 ? (
                       <div
                         className="flex items-center gap-1.5"
                         role="tablist"
@@ -2775,8 +2793,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           />
                         ))}
                       </div>
-                    </div>
-                  ) : null}
+                    ) : null}
+                  </div>
                 </>
               ) : (
                 /* Default vertical layout with arrow buttons - used when wide enough */
@@ -2803,7 +2821,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
                           onClick={() => handlePhraseSelect(phrase)}
                           className="w-full rounded-lg border border-sky-400/40 bg-slate-900/70 px-4 py-2 text-sm font-medium text-sky-200 transition-colors hover:border-sky-300 hover:bg-slate-800/80 whitespace-normal break-words"
                         >
-                          "{phrase}"
+                          <span className="block overflow-hidden text-left [display:-webkit-box] [-webkit-line-clamp:3] [-webkit-box-orient:vertical]">
+                            "{phrase}"
+                          </span>
                         </button>
                       ) : (
                         <span

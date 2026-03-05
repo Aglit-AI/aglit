@@ -2,6 +2,10 @@ import { ROOT_AGENT_ID, type AgentConfig, type CallToolResult } from '@aglit-ai/
 import { delay, inject, singleton } from 'tsyringe';
 
 import { AgentManagementService } from '../agent/agent-management-service';
+import {
+  readSuggestedPhrases,
+  writeSuggestedPhrases,
+} from '../agent/agent-suggested-phrases-storage';
 import { ToolExecutionContext } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { SystemSettingsService } from '../system-settings-service';
@@ -14,13 +18,75 @@ const MAX_TABS_TO_INCLUDE = 40;
 const MAX_WINDOWS_TO_INCLUDE = 20;
 const MAX_APPS_TO_INCLUDE = 24;
 const MAX_HISTORY_TO_INCLUDE = 20;
-const MAX_TAB_SNIPPETS_TO_INCLUDE = 6;
+const MAX_TAB_SNIPPETS_TO_INCLUDE = 8;
 const MAX_TAB_SNIPPET_LENGTH = 240;
 const MAX_CONTEXT_HIGHLIGHTS = 24;
-const TAB_SNIPPET_TOTAL_BUDGET_MS = 1200;
 const TAB_SNIPPET_PER_TAB_TIMEOUT_MS = 220;
 const GENERATOR_AGENT_TTL_MS = 2 * 60 * 1000;
+const MAX_GENERATION_ATTEMPTS = 2;
+const MAX_TASK_CANDIDATES = 20;
+const MAX_PERSISTED_SUGGESTED_PHRASES = 6;
 const HIDDEN_SESSION_ID = 'hidden';
+const COMMAND_START_VERBS = new Set([
+  'finish',
+  'implement',
+  'fix',
+  'test',
+  'review',
+  'deploy',
+  'send',
+  'reply',
+  'draft',
+  'compare',
+  'check',
+  'resume',
+  'run',
+  'capture',
+  'extract',
+  'complete',
+  'verify',
+  'prepare',
+  'execute',
+  'address',
+  'validate',
+  'update',
+  'merge',
+  'ship',
+  'close',
+  'create',
+  'post',
+  'publish',
+]);
+const VAGUE_PHRASE_PATTERNS = [
+  /\bseems off\b/i,
+  /\bnot sure\b/i,
+  /\bsomething\b/i,
+  /\bstuff\b/i,
+  /\bthings\b/i,
+  /\bwork on this\b/i,
+  /\bhandle this\b/i,
+  /\breview active tabs?\b/i,
+  /\bprioriti[sz]e\b.*\btask\b/i,
+  /\bmost urgent unresolved\b/i,
+  /\bexecute the most urgent\b/i,
+  /\blook into this\b/i,
+  /\bcheck this\b/i,
+  /\bdo this\b/i,
+  /\bfrom context\b/i,
+  /\bcurrent context\b/i,
+  /\bactive context\b/i,
+  /\bwhatever\b/i,
+];
+const GENERIC_COMMAND_PATTERNS = [
+  /\bactive tabs?\b/i,
+  /\bcurrent workflow\b/i,
+  /\bcurrent context\b/i,
+  /\bnext steps\b/i,
+  /\bunresolved task\b/i,
+  /\bin progress\b/i,
+];
+const TASK_SIGNAL_PATTERN =
+  /\b(fix|implement|reply|send|review|merge|deploy|test|permission|api key|token|oauth|auth|bug|error|failed|todo|blocked|follow up|deadline|regression|automation)\b/i;
 const CONTEXT_TOKEN_STOPWORDS = new Set([
   'the',
   'and',
@@ -46,23 +112,6 @@ const CONTEXT_TOKEN_STOPWORDS = new Set([
   'open',
   'new',
 ]);
-const GENERIC_PERSON_STOPWORDS = new Set([
-  'The',
-  'This',
-  'That',
-  'These',
-  'Those',
-  'Today',
-  'Tomorrow',
-  'Yesterday',
-  'Please',
-  'Thanks',
-  'Team',
-  'Codex',
-  'API',
-  'Auth',
-]);
-
 interface RunningApplicationEntry {
   appId?: string;
   appName?: string;
@@ -111,6 +160,7 @@ interface TabContentSnippet {
   title?: string;
   url?: string;
   snippet: string;
+  highlights?: string[];
 }
 
 interface GenerateParams {
@@ -118,6 +168,8 @@ interface GenerateParams {
   agentId: string;
   limit?: number;
 }
+
+type ProviderSettings = NonNullable<AgentConfig['providerSettings']>;
 
 interface ProactiveContextPayload {
   agentId: string;
@@ -155,6 +207,7 @@ export class ProactiveExamplePhrasesService {
 
   async generateForSession(params: GenerateParams): Promise<ProactiveExamplePhraseResult> {
     const limit = this.normalizeLimit(params.limit);
+    const normalizedAgentId = this.normalizeAgentId(params.agentId);
     const generatedAt = new Date().toISOString();
     const sessionId =
       typeof params.sessionId === 'string' && params.sessionId.trim().length > 0
@@ -180,25 +233,25 @@ export class ProactiveExamplePhrasesService {
 
     const toolContext: ToolExecutionContext = {
       id: `proactive-phrases:${sessionId}:${Date.now()}`,
-      agentId: params.agentId,
+      agentId: normalizedAgentId,
       sessionId,
     };
 
     const [applications, windows, browsers, browserProfileId] = await Promise.all([
       this.fetchRunningApplications(toolContext),
       this.fetchWindows(toolContext),
-      this.fetchBrowserSessions(params.agentId, toolContext),
-      this.fetchBrowserProfileId(sessionId, params.agentId),
+      this.fetchBrowserSessions(normalizedAgentId, toolContext),
+      this.fetchBrowserProfileId(sessionId, normalizedAgentId),
     ]);
 
-    const tabs = await this.fetchOpenTabs(params.agentId, browsers, toolContext);
+    const tabs = await this.fetchOpenTabs(normalizedAgentId, browsers, toolContext);
     const [tabContentSnippets, historyEntries] = await Promise.all([
-      this.fetchTabContentSnippets(params.agentId, tabs, toolContext),
-      this.fetchHistoryEntries(params.agentId, browserProfileId, toolContext),
+      this.fetchTabContentSnippets(normalizedAgentId, tabs, toolContext),
+      this.fetchHistoryEntries(normalizedAgentId, browserProfileId, toolContext),
     ]);
 
     const contextPayload: ProactiveContextPayload = {
-      agentId: params.agentId,
+      agentId: normalizedAgentId,
       sessionId,
       runningApplications: applications,
       openWindows: windows,
@@ -207,18 +260,23 @@ export class ProactiveExamplePhrasesService {
       tabContentSnippets,
     };
 
-    let generatedPhrases: string[] = [];
-    try {
-      generatedPhrases = await this.generateWithHiddenAgent(contextPayload, limit);
-    } catch (error) {
-      console.warn('[ProactiveExamplePhrasesService] Hidden phrase generation failed:', {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    const contextAnchoredPhrases = this.filterContextAnchoredPhrases(generatedPhrases, contextPayload);
-    const fallbackPhrases = this.buildFallbackPhrases(contextPayload, limit);
-    const normalized = this.normalizePhrases([...contextAnchoredPhrases, ...fallbackPhrases], limit);
-    const phrases = this.ensurePhraseCount(normalized, contextPayload, limit);
+    const preferredProviderSettings = await this.resolveProviderSettings(normalizedAgentId);
+    const generatedPhrases = await this.generateWithRetries(
+      contextPayload,
+      limit,
+      preferredProviderSettings
+    );
+    const contextAnchoredPhrases = this.filterContextAnchoredPhrases(
+      generatedPhrases,
+      contextPayload
+    );
+    const normalized = this.normalizePhrases(
+      contextAnchoredPhrases.length > 0 ? contextAnchoredPhrases : generatedPhrases,
+      limit
+    );
+    const phrases = normalized.slice(0, limit);
+
+    await this.persistSuggestedPhrases(normalizedAgentId, sessionId, phrases);
 
     return {
       phrases,
@@ -353,60 +411,78 @@ export class ProactiveExamplePhrasesService {
       })
       .slice(0, MAX_TAB_SNIPPETS_TO_INCLUDE);
 
-    const snippets: TabContentSnippet[] = [];
-    const deduped = new Set<string>();
-    const startedAt = Date.now();
-
-    for (const tab of prioritizedTabs) {
-      if (Date.now() - startedAt >= TAB_SNIPPET_TOTAL_BUDGET_MS) {
-        break;
-      }
-      if (!tab.windowId || typeof tab.tabId !== 'number') {
-        continue;
-      }
-      const result = await this.executeToolWithTimeout(
-        'p1_browser',
-        {
-          action: 'execute_javascript',
-          agentId,
+    const snippetResults = await Promise.all(
+      prioritizedTabs.map(async tab => {
+        if (!tab.windowId || typeof tab.tabId !== 'number') {
+          return null;
+        }
+        const result = await this.executeToolWithTimeout(
+          'p1_browser',
+          {
+            action: 'execute_javascript',
+            agentId,
+            windowId: tab.windowId,
+            tabId: tab.tabId,
+            auto_download_data_url: false,
+            code: this.buildTabSnippetScript(),
+          },
+          context,
+          TAB_SNIPPET_PER_TAB_TIMEOUT_MS
+        );
+        const payload = this.extractTabSnippetPayload(result);
+        if (!payload?.snippet) {
+          return null;
+        }
+        return {
           windowId: tab.windowId,
           tabId: tab.tabId,
-          auto_download_data_url: false,
-          code: this.buildTabSnippetScript(),
-        },
-        context,
-        TAB_SNIPPET_PER_TAB_TIMEOUT_MS
-      );
-      const snippet = this.extractTabSnippet(result);
+          title: tab.title,
+          url: tab.url,
+          snippet: this.compactLabel(payload.snippet, MAX_TAB_SNIPPET_LENGTH),
+          highlights: (payload.highlights ?? [])
+            .map(value => this.compactLabel(value, 140))
+            .filter(Boolean)
+            .slice(0, 6),
+        } as TabContentSnippet;
+      })
+    );
+
+    const snippets: TabContentSnippet[] = [];
+    const deduped = new Set<string>();
+    for (const snippet of snippetResults) {
       if (!snippet) {
         continue;
       }
-
-      const key = snippet.toLowerCase();
-      if (deduped.has(key)) {
+      const base = [snippet.title ?? '', snippet.snippet, ...(snippet.highlights ?? [])]
+        .join(' | ')
+        .toLowerCase();
+      if (!base.trim() || deduped.has(base)) {
         continue;
       }
-      deduped.add(key);
-      snippets.push({
-        windowId: tab.windowId,
-        tabId: tab.tabId,
-        title: tab.title,
-        url: tab.url,
-        snippet: this.compactLabel(snippet, MAX_TAB_SNIPPET_LENGTH),
-      });
+      deduped.add(base);
+      snippets.push(snippet);
     }
 
-    return snippets;
+    return snippets.slice(0, MAX_TAB_SNIPPETS_TO_INCLUDE);
   }
 
   private buildTabSnippetScript(): string {
     return `(() => {
       const normalize = value => (typeof value === 'string' ? value.replace(/\\s+/g, ' ').trim() : '');
+      const isVisible = el => {
+        if (!el) return false;
+        const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+        if (!rect || rect.width < 2 || rect.height < 2) return false;
+        const style = window.getComputedStyle(el);
+        const opacity = style ? Number.parseFloat(style.opacity || '1') : 1;
+        return style && style.display !== 'none' && style.visibility !== 'hidden' && opacity > 0.01;
+      };
       const pickTexts = (selectors, maxItems = 6, maxLength = 120) => {
         const out = [];
         for (const selector of selectors) {
           for (const el of Array.from(document.querySelectorAll(selector))) {
             if (out.length >= maxItems) break;
+            if (!isVisible(el)) continue;
             const text = normalize(el.textContent || el.innerText || '');
             if (!text) continue;
             const clipped = text.length > maxLength ? text.slice(0, maxLength) + '...' : text;
@@ -416,41 +492,80 @@ export class ProactiveExamplePhrasesService {
         }
         return out;
       };
+      const scoreLine = line => {
+        let score = 0;
+        if (/(fix|implement|reply|send|review|merge|deploy|test|permission|api key|token|oauth|auth|bug|error|failed|todo|blocked|follow up|deadline|regression|automation)/i.test(line)) score += 5;
+        if (/[A-Z][a-z]+\\s+[A-Z][a-z]+/.test(line)) score += 3;
+        if (/:/.test(line)) score += 2;
+        if (/\\d/.test(line)) score += 1;
+        if (line.length >= 24 && line.length <= 120) score += 1;
+        return score;
+      };
+      const pickTaskLines = (text, maxItems = 8) => {
+        const lines = String(text || '')
+          .split(/\\n+/g)
+          .map(line => normalize(line))
+          .filter(line => line.length >= 14 && line.length <= 160);
+        const seen = new Set();
+        const ranked = [];
+        for (const line of lines) {
+          const key = line.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
+          ranked.push({ line, score: scoreLine(line) });
+        }
+        ranked.sort((a, b) => b.score - a.score || b.line.length - a.line.length);
+        return ranked.filter(item => item.score >= 3).slice(0, maxItems).map(item => item.line);
+      };
       const headings = pickTexts(['main h1', 'h1', 'main h2', 'h2', '[role="heading"]'], 5, 110);
       const actionText = pickTexts(['button', '[role="button"]', 'a[aria-label]', 'input[placeholder]'], 5, 80);
-      const bodyText = normalize(document.querySelector('main')?.innerText || document.body?.innerText || '');
-      const joined = [...headings, ...actionText].filter(Boolean).join(' | ');
-      const snippet = joined || bodyText.slice(0, 320);
+      const bodyText = (document.querySelector('main')?.innerText || document.body?.innerText || '').slice(0, 12000);
+      const taskLines = pickTaskLines(bodyText, 8);
+      const highlightLines = [...taskLines, ...headings, ...actionText].filter(Boolean);
+      const joined = highlightLines.slice(0, 8).join(' | ');
+      const snippet = joined || normalize(bodyText).slice(0, 320);
       return {
         title: normalize(document.title || ''),
         url: normalize(String(window.location?.href || '')),
         snippet: normalize(snippet),
+        highlights: highlightLines.slice(0, 10),
       };
     })()`;
   }
 
-  private extractTabSnippet(result: CallToolResult | null): string | null {
+  private extractTabSnippetPayload(
+    result: CallToolResult | null
+  ): { snippet: string; highlights?: string[] } | null {
     if (!result || result.isError) {
       return null;
     }
     const meta = (result._meta ?? {}) as Record<string, unknown>;
     const structured = this.asRecord(meta.structuredResponse);
     const fromStructured = this.asRecord(structured?.result);
+    const fromStructuredNested = this.asRecord(fromStructured?.result);
     const fromReturn = this.asRecord(meta.returnValue);
     const fromContent = this.asRecord(this.tryParseJsonRecord(this.extractText(result)));
-    const candidates = [fromStructured, fromReturn, fromContent];
+    const candidates = [fromStructured, fromStructuredNested, fromReturn, fromContent];
 
     for (const candidate of candidates) {
       if (!candidate) {
         continue;
       }
-      const snippet = this.toTrimmedString(candidate.snippet);
+      const snippet =
+        this.toTrimmedString(candidate.snippet) ??
+        this.toTrimmedString(candidate.summary) ??
+        this.toTrimmedString(candidate.text);
+      const highlights = Array.isArray(candidate.highlights)
+        ? candidate.highlights
+            .map(value => this.toTrimmedString(value))
+            .filter((value): value is string => Boolean(value))
+        : [];
       if (snippet) {
-        return snippet;
+        return { snippet, highlights };
       }
       const title = this.toTrimmedString(candidate.title);
       if (title) {
-        return title;
+        return { snippet: title, highlights };
       }
     }
     return null;
@@ -507,9 +622,54 @@ export class ProactiveExamplePhrasesService {
     }
   }
 
-  private async generateWithHiddenAgent(contextPayload: ProactiveContextPayload, limit: number): Promise<string[]> {
-    const generatorAgent = await this.createGeneratorAgent();
-    const prompt = this.buildPrompt(contextPayload, limit);
+  private async generateWithRetries(
+    contextPayload: ProactiveContextPayload,
+    limit: number,
+    preferredProviderSettings?: ProviderSettings
+  ): Promise<string[]> {
+    const generatorLimit = Math.max(limit, 12);
+    const aggregated: string[] = [];
+
+    for (let attempt = 0; attempt < MAX_GENERATION_ATTEMPTS; attempt += 1) {
+      try {
+        const generated = await this.generateWithHiddenAgent(
+          contextPayload,
+          generatorLimit,
+          attempt,
+          aggregated,
+          preferredProviderSettings
+        );
+        aggregated.push(...generated);
+      } catch (error) {
+        console.warn('[ProactiveExamplePhrasesService] Hidden phrase generation failed:', {
+          attempt: attempt + 1,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
+      const anchored = this.filterContextAnchoredPhrases(aggregated, contextPayload);
+      const normalized = this.normalizePhrases(
+        anchored.length > 0 ? anchored : aggregated,
+        Math.max(limit, 12)
+      );
+      if (normalized.length >= limit) {
+        return normalized;
+      }
+    }
+
+    return this.normalizePhrases(aggregated, Math.max(limit, 12));
+  }
+
+  private async generateWithHiddenAgent(
+    contextPayload: ProactiveContextPayload,
+    limit: number,
+    attempt: number,
+    existing: string[],
+    preferredProviderSettings?: ProviderSettings
+  ): Promise<string[]> {
+    const generatorAgent = await this.createGeneratorAgent(preferredProviderSettings);
+    const prompt = this.buildPrompt(contextPayload, limit, attempt, existing);
+    const preferredProvider = this.toTrimmedString(preferredProviderSettings?.chatProvider);
 
     const response = await this.executeTool(
       'p1_chat',
@@ -520,6 +680,7 @@ export class ProactiveExamplePhrasesService {
         session_id: 'hidden',
         await_response: true,
         focus: false,
+        ...(preferredProvider ? { provider: preferredProvider } : {}),
       },
       {
         id: `proactive-phrases-hidden:${Date.now()}`,
@@ -532,10 +693,10 @@ export class ProactiveExamplePhrasesService {
     return this.parsePhraseList(responseText, limit);
   }
 
-  private async createGeneratorAgent(): Promise<AgentConfig> {
+  private async createGeneratorAgent(
+    preferredProviderSettings?: ProviderSettings
+  ): Promise<AgentConfig> {
     const id = `proactive-phrase-generator-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
-
-    const preferredProviderSettings = await this.resolveProviderSettings();
 
     return this.agentManagementService.registerEphemeralAgent(
       {
@@ -551,17 +712,85 @@ export class ProactiveExamplePhrasesService {
     );
   }
 
-  private async resolveProviderSettings(): Promise<AgentConfig['providerSettings'] | undefined> {
+  private async resolveProviderSettings(agentId: string): Promise<ProviderSettings | undefined> {
+    const normalizeProvider = (value: string | undefined): ProviderSettings['chatProvider'] => {
+      if (!value) {
+        return undefined;
+      }
+      const normalized = value.trim().toLowerCase();
+      if (normalized === 'claude' || normalized === 'anthropic') {
+        return 'claude';
+      }
+      if (normalized === 'codex' || normalized === 'openai') {
+        return 'codex';
+      }
+      if (normalized === 'gemini' || normalized === 'google') {
+        return 'gemini';
+      }
+      if (normalized === 'qwen' || normalized === 'alibaba') {
+        return 'qwen';
+      }
+      if (normalized === 'mock') {
+        return 'mock';
+      }
+      return undefined;
+    };
+    const sanitize = (
+      settings: AgentConfig['providerSettings'] | undefined
+    ): ProviderSettings | null => {
+      const provider = normalizeProvider(
+        typeof settings?.chatProvider === 'string' ? settings.chatProvider : undefined
+      );
+      if (!provider) {
+        return null;
+      }
+      const model =
+        typeof settings?.chatModel === 'string' && settings.chatModel.trim().length > 0
+          ? settings.chatModel.trim()
+          : undefined;
+      return model ? { chatProvider: provider, chatModel: model } : { chatProvider: provider };
+    };
+
     try {
-      const rootAgent = await this.agentManagementService.getAgent(ROOT_AGENT_ID);
-      return rootAgent?.providerSettings;
+      const [agentConfig, systemSettings] = await Promise.all([
+        this.agentManagementService.getAgent(agentId).catch(() => null),
+        this.systemSettingsService.getSettings().catch(() => null),
+      ]);
+
+      const fromAgent = sanitize(agentConfig?.providerSettings);
+      if (fromAgent) {
+        return fromAgent;
+      }
+
+      const fromSystem = sanitize(systemSettings?.providerSettings);
+      if (fromSystem) {
+        return fromSystem;
+      }
+
+      const rootAgent = await this.agentManagementService.getAgent(ROOT_AGENT_ID).catch(() => null);
+      return sanitize(rootAgent?.providerSettings) ?? undefined;
     } catch {
       return undefined;
     }
   }
 
-  private buildPrompt(contextPayload: ProactiveContextPayload, limit: number): string {
+  private buildPrompt(
+    contextPayload: ProactiveContextPayload,
+    limit: number,
+    attempt: number,
+    existing: string[]
+  ): string {
     const contextHighlights = this.buildContextHighlights(contextPayload);
+    const taskCandidates = this.buildTaskCandidates(contextPayload);
+    const retrySection =
+      attempt > 0 && existing.length > 0
+        ? [
+            '',
+            'Previous outputs to avoid repeating:',
+            ...existing.slice(0, 16).map(line => `- ${line}`),
+          ]
+        : [];
+
     return [
       'Generate concise command phrases for an AI computer agent UI.',
       `Return exactly ${limit} phrases sorted by highest likely click probability first.`,
@@ -571,21 +800,30 @@ export class ProactiveExamplePhrasesService {
       '',
       'Hard rules:',
       '- Imperative command style only (no questions).',
-      '- 5 to 20 words each.',
+      '- 7 to 20 words each.',
       '- Every phrase must include a concrete target (person, page title, feature, PR, or topic).',
+      '- Every phrase must include both WHAT to do and WHERE to do it.',
+      '- Mention a concrete app/tab/window/person in each phrase.',
+      '- Reuse at least one exact 2+ word fragment from taskCandidates or tabContentSnippets in every phrase.',
       '- Personalize using concrete app/tab/window titles from context when available.',
-      '- Use tabContentSnippets to reference specific in-page work when possible.',
-      '- If a person name appears (for example Danny), include it directly in at least one phrase.',
-      '- Prefer detailed commands like "Send a reply to Danny with implementation status".',
-      '- Prefer detailed commands like "Test automation permissions implemented by Codex".',
+      '- Continue specific work that appears unresolved in context.',
+      '- If a person name appears, include it directly in at least one phrase.',
+      '- If messaging context appears, include the recipient and a short message intent.',
+      '- If coding context appears, include the feature/bug name and artifact to verify.',
       '- Do not output misspellings, malformed words, or broken spacing.',
+      '- Never output vague wording like "seems off", "check this", or "look into this".',
       '- Avoid generic filler like "current workflow", "current context", or "next steps".',
       '- Prefer action verbs like finish, implement, fix, test, review, deploy.',
       '- Keep commands executable and specific.',
+      '- No placeholders like <name>, [task], or "the task".',
       '- No markdown, no commentary, no extra keys.',
+      '',
+      'Task candidates from visible content:',
+      ...(taskCandidates.length > 0 ? taskCandidates.map(line => `- ${line}`) : ['- none']),
       '',
       'Context highlights (highest priority):',
       ...(contextHighlights.length > 0 ? contextHighlights.map(line => `- ${line}`) : ['- none']),
+      ...retrySection,
       '',
       'Context JSON:',
       JSON.stringify(contextPayload),
@@ -634,10 +872,14 @@ export class ProactiveExamplePhrasesService {
     for (const snippet of contextPayload.tabContentSnippets.slice(0, 10)) {
       const title = this.toTrimmedString(snippet.title);
       const text = this.toTrimmedString(snippet.snippet);
+      const snippetHighlights = Array.isArray(snippet.highlights) ? snippet.highlights : [];
       if (text && title) {
         push(`SNIPPET: ${title} -> ${text}`);
       } else if (text) {
         push(`SNIPPET: ${text}`);
+      }
+      for (const highlight of snippetHighlights.slice(0, 4)) {
+        push(`SNIPPET HIGHLIGHT: ${highlight}`);
       }
     }
     for (const item of contextPayload.recentBrowserHistory.slice(0, 6)) {
@@ -666,6 +908,70 @@ export class ProactiveExamplePhrasesService {
     return deduped;
   }
 
+  private buildTaskCandidates(contextPayload: ProactiveContextPayload): string[] {
+    const candidates: string[] = [];
+    const push = (value: string | undefined) => {
+      if (!value) {
+        return;
+      }
+      const compact = this.compactLabel(value, 120);
+      if (!compact || !this.isLikelyTaskCandidate(compact)) {
+        return;
+      }
+      candidates.push(compact);
+    };
+
+    for (const tab of contextPayload.openTabs.slice(0, 14)) {
+      const title = this.toTrimmedString(tab.title);
+      if (title) {
+        const splitTitle = title
+          .split(/\s(?:-|·|•|:|\|)\s/g)
+          .map(chunk => chunk.trim())
+          .filter(Boolean);
+        for (const part of splitTitle.slice(0, 2)) {
+          push(part);
+        }
+      }
+    }
+    for (const snippet of contextPayload.tabContentSnippets.slice(0, 10)) {
+      const snippetText = this.toTrimmedString(snippet.snippet);
+      if (snippetText) {
+        const segments = snippetText
+          .split(/\s\|\s|\. /g)
+          .map(chunk => chunk.trim())
+          .filter(Boolean);
+        for (const segment of segments.slice(0, 4)) {
+          push(segment);
+        }
+      }
+      const highlights = Array.isArray(snippet.highlights) ? snippet.highlights : [];
+      for (const highlight of highlights.slice(0, 6)) {
+        push(this.toTrimmedString(highlight));
+      }
+    }
+    for (const win of contextPayload.openWindows.slice(0, 10)) {
+      const windowName = this.toTrimmedString(win.windowName);
+      if (windowName) {
+        push(windowName);
+      }
+    }
+
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const candidate of candidates) {
+      const key = candidate.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      deduped.push(candidate);
+      if (deduped.length >= MAX_TASK_CANDIDATES) {
+        break;
+      }
+    }
+    return deduped;
+  }
+
   private filterContextAnchoredPhrases(
     phrases: string[],
     contextPayload: ProactiveContextPayload
@@ -673,14 +979,19 @@ export class ProactiveExamplePhrasesService {
     if (phrases.length === 0) {
       return [];
     }
+    const taskCandidates = this.buildTaskCandidates(contextPayload);
     const tokenSources = [
       ...contextPayload.runningApplications.map(app => this.toTrimmedString(app.appName) ?? ''),
       ...contextPayload.openWindows.map(win => this.toTrimmedString(win.windowName) ?? ''),
       ...contextPayload.openTabs.map(tab => this.toTrimmedString(tab.title) ?? ''),
-      ...contextPayload.tabContentSnippets.map(snippet => this.toTrimmedString(snippet.snippet) ?? ''),
+      ...contextPayload.tabContentSnippets.map(
+        snippet => this.toTrimmedString(snippet.snippet) ?? ''
+      ),
+      ...taskCandidates,
     ].filter(Boolean);
 
     const anchors = new Set<string>();
+    const phraseAnchors = new Set<string>();
     for (const source of tokenSources) {
       const tokens = source
         .toLowerCase()
@@ -690,6 +1001,14 @@ export class ProactiveExamplePhrasesService {
       for (const token of tokens) {
         anchors.add(token);
       }
+
+      const compactSource = source.replace(/\s+/g, ' ').trim().toLowerCase();
+      const words = compactSource
+        .split(/\s+/g)
+        .filter(word => word.length >= 3 && !CONTEXT_TOKEN_STOPWORDS.has(word));
+      if (words.length >= 2 && words.length <= 8) {
+        phraseAnchors.add(words.join(' '));
+      }
     }
 
     if (anchors.size === 0) {
@@ -697,74 +1016,179 @@ export class ProactiveExamplePhrasesService {
     }
 
     const phraseHasStrongSignal = (value: string): boolean =>
-      /\b(api key|auth|token|oauth|permission|permissions|codex|reply|message|pull request|pr|test|deploy|bug|error)\b/i.test(
+      /\b(api key|auth|token|oauth|permission|permissions|reply|message|pull request|pr|test|deploy|bug|error)\b/i.test(
         value
       );
 
     const filtered = phrases.filter(phrase => {
+      if (!this.isConcreteCommandPhrase(phrase)) {
+        return false;
+      }
       const lower = phrase.toLowerCase();
+      if (GENERIC_COMMAND_PATTERNS.some(pattern => pattern.test(lower))) {
+        return false;
+      }
       if (phraseHasStrongSignal(lower)) {
-        return true;
+        return this.hasAnchorMatch(lower, anchors, phraseAnchors, taskCandidates);
       }
-      for (const anchor of anchors) {
-        if (lower.includes(anchor)) {
-          return true;
-        }
-      }
-      return false;
+      return this.hasAnchorMatch(lower, anchors, phraseAnchors, taskCandidates);
     });
 
-    return filtered.length > 0 ? filtered : phrases.slice(0, 2);
+    if (filtered.length > 0) {
+      return filtered;
+    }
+    return phrases.filter(phrase => this.isConcreteCommandPhrase(phrase)).slice(0, 3);
   }
 
-  private ensurePhraseCount(
-    phrases: string[],
-    contextPayload: ProactiveContextPayload,
-    limit: number
-  ): string[] {
-    if (phrases.length >= limit) {
-      return phrases.slice(0, limit);
+  private hasAnchorMatch(
+    phraseLower: string,
+    anchors: Set<string>,
+    phraseAnchors: Set<string>,
+    taskCandidates: string[]
+  ): boolean {
+    for (const anchor of phraseAnchors) {
+      if (anchor.length >= 8 && phraseLower.includes(anchor)) {
+        return true;
+      }
     }
+    let tokenMatches = 0;
+    for (const anchor of anchors) {
+      if (phraseLower.includes(anchor)) {
+        tokenMatches += 1;
+      }
+      if (tokenMatches >= 2) {
+        return true;
+      }
+    }
+    for (const candidate of taskCandidates) {
+      const compact = candidate.toLowerCase();
+      if (compact.length >= 8 && phraseLower.includes(compact)) {
+        return true;
+      }
+    }
+    return false;
+  }
 
-    const topTabs = contextPayload.openTabs
-      .map(tab => this.toTrimmedString(tab.title))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 6)
-      .map(title => this.compactLabel(title, 54));
-    const topApps = contextPayload.runningApplications
-      .map(app => this.toTrimmedString(app.appName))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 4)
-      .map(name => this.compactLabel(name, 30));
-    const snippets = contextPayload.tabContentSnippets
-      .map(entry => this.toTrimmedString(entry.snippet))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 4)
-      .map(text => this.compactLabel(text, 56));
+  private isLikelyTaskCandidate(value: string): boolean {
+    const compact = value.replace(/\s+/g, ' ').trim();
+    if (!compact) {
+      return false;
+    }
+    const words = compact.split(/\s+/).filter(Boolean);
+    if (words.length < 2 || words.length > 12) {
+      return false;
+    }
+    const lower = compact.toLowerCase();
+    if (GENERIC_COMMAND_PATTERNS.some(pattern => pattern.test(lower))) {
+      return false;
+    }
+    if (TASK_SIGNAL_PATTERN.test(compact)) {
+      return true;
+    }
+    const hasName = /\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?\b/.test(compact);
+    const hasDigits = /\d/.test(compact);
+    return hasName || hasDigits;
+  }
 
-    const recovery: string[] = [];
-    for (const title of topTabs) {
-      recovery.push(`Finish pending work in "${title}" and verify changes`);
-      recovery.push(`Test the implementation shown in "${title}" and fix failures`);
+  private async persistSuggestedPhrases(
+    agentId: string,
+    sessionId: string,
+    phrases: string[]
+  ): Promise<void> {
+    if (!agentId || phrases.length === 0) {
+      return;
     }
-    for (const app of topApps) {
-      recovery.push(`Complete the active ${app} task and capture final status`);
-    }
-    for (const text of snippets) {
-      recovery.push(`Execute "${text}" and confirm the expected output`);
-    }
+    try {
+      const existing = await readSuggestedPhrases(agentId).catch(() => null);
+      const existingEntries = Array.isArray(existing?.examplePhrases)
+        ? existing.examplePhrases
+        : [];
+      const merged: Array<{ phrase: string; tags?: string[] }> = [];
+      const seen = new Set<string>();
 
-    const emergency = this.normalizePhrases(
-      [
-        ...phrases,
-        ...recovery,
-        'Finish the top implementation task from your open tabs',
-        'Run focused validation on the feature currently being built',
-        'Send a concrete status reply with completed and pending items',
-      ],
-      limit
-    );
-    return emergency.slice(0, limit);
+      const push = (entry: { phrase?: unknown; tags?: unknown }) => {
+        const phrase = typeof entry?.phrase === 'string' ? entry.phrase.trim() : '';
+        if (!phrase) {
+          return;
+        }
+        const key = phrase.toLowerCase();
+        if (seen.has(key)) {
+          return;
+        }
+        seen.add(key);
+        const tags = Array.isArray(entry?.tags)
+          ? entry.tags
+              .filter(tag => typeof tag === 'string')
+              .map(tag => tag.trim())
+              .filter(Boolean)
+          : [];
+        merged.push(tags.length > 0 ? { phrase, tags } : { phrase });
+      };
+
+      for (const phrase of phrases) {
+        push({
+          phrase,
+          tags: ['suggested', 'proactive'],
+        });
+      }
+      for (const entry of existingEntries) {
+        if (merged.length >= MAX_PERSISTED_SUGGESTED_PHRASES) {
+          break;
+        }
+        push(entry);
+      }
+
+      if (merged.length === 0) {
+        return;
+      }
+
+      await writeSuggestedPhrases(agentId, {
+        introductionPhrase: existing?.introductionPhrase,
+        examplePhrases: merged.slice(0, MAX_PERSISTED_SUGGESTED_PHRASES),
+        sessionId: sessionId !== HIDDEN_SESSION_ID ? sessionId : existing?.sessionId,
+      });
+    } catch (error) {
+      console.warn('[ProactiveExamplePhrasesService] Failed to persist suggested phrases:', {
+        agentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private isConcreteCommandPhrase(value: string): boolean {
+    const phrase = value.trim();
+    if (!phrase) {
+      return false;
+    }
+    for (const pattern of VAGUE_PHRASE_PATTERNS) {
+      if (pattern.test(phrase)) {
+        return false;
+      }
+    }
+    for (const pattern of GENERIC_COMMAND_PATTERNS) {
+      if (pattern.test(phrase)) {
+        return false;
+      }
+    }
+    const words = phrase.split(/\s+/).filter(Boolean);
+    if (words.length < 7) {
+      return false;
+    }
+    const firstWord = words[0]?.toLowerCase() ?? '';
+    if (!COMMAND_START_VERBS.has(firstWord)) {
+      return false;
+    }
+    const hasExecutionDetail = /\b(on|in|for|to|from|with|within|against|under)\b/i.test(phrase);
+    if (!hasExecutionDetail) {
+      return false;
+    }
+    const hasConcreteTarget =
+      /"[^"]{4,}"/.test(phrase) ||
+      /\b(api key|oauth|token|permission|pull request|pr|regression|auth|deployment|reply)\b/i.test(
+        phrase
+      ) ||
+      /\b[A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?\b/.test(phrase);
+    return hasConcreteTarget;
   }
 
   private parsePhraseList(raw: string, limit: number): string[] {
@@ -862,185 +1286,6 @@ export class ProactiveExamplePhrasesService {
     return phrases;
   }
 
-  private buildFallbackPhrases(contextPayload: ProactiveContextPayload, limit: number): string[] {
-    const intentPhrases = this.deriveIntentPhrasesFromContent(contextPayload);
-    const recipientName = this.extractLikelyPersonName(contextPayload);
-    const topTabTitles = contextPayload.openTabs
-      .map(tab => this.toTrimmedString(tab.title))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 3)
-      .map(title => this.compactLabel(title));
-
-    const topWindowNames = contextPayload.openWindows
-      .map(windowEntry => this.toTrimmedString(windowEntry.windowName))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 2)
-      .map(title => this.compactLabel(title));
-
-    const topApps = contextPayload.runningApplications
-      .map(app => this.toTrimmedString(app.appName))
-      .filter((value): value is string => Boolean(value))
-      .slice(0, 2)
-      .map(name => this.compactLabel(name, 30));
-
-    const historyTarget = contextPayload.recentBrowserHistory
-      .map(entry => this.toTrimmedString(entry.title) ?? this.toTrimmedString(entry.currentUrl))
-      .find((value): value is string => Boolean(value));
-    const topContentSnippet = contextPayload.tabContentSnippets
-      .map(entry => this.toTrimmedString(entry.snippet))
-      .find((value): value is string => Boolean(value));
-
-    const fallback: string[] = [];
-    fallback.push(...intentPhrases);
-
-    if (recipientName && topContentSnippet) {
-      fallback.push(
-        `Send a reply to ${recipientName} about "${this.compactLabel(topContentSnippet, 42)}"`
-      );
-    } else if (recipientName) {
-      fallback.push(`Send a reply to ${recipientName} with implementation status`);
-    }
-    if (topTabTitles[0]) {
-      fallback.push(`Finish the implementation work in "${topTabTitles[0]}"`);
-    }
-    if (topTabTitles[0] && topTabTitles[1]) {
-      fallback.push(`Compare "${topTabTitles[0]}" and "${topTabTitles[1]}" for blocking gaps`);
-    }
-    if (topWindowNames[0]) {
-      fallback.push(`Capture action items from "${topWindowNames[0]}" and execute first one`);
-    }
-    if (topApps[0]) {
-      fallback.push(`Complete pending work in ${topApps[0]} and verify output`);
-    }
-    if (historyTarget) {
-      fallback.push(`Resume "${this.compactLabel(historyTarget)}" and finish pending implementation`);
-    }
-    if (topContentSnippet) {
-      fallback.push(this.buildSnippetDrivenFallback(topContentSnippet));
-    }
-
-    if (topTabTitles[2]) {
-      fallback.push(`Run validation for changes related to "${topTabTitles[2]}"`);
-    }
-    if (topApps[1]) {
-      fallback.push(`Check ${topApps[1]} for pending errors and resolve them`);
-    }
-    if (topWindowNames[1]) {
-      fallback.push(`Extract unfinished actions from "${topWindowNames[1]}" and complete them`);
-    }
-
-    return this.normalizePhrases(fallback, limit);
-  }
-
-  private deriveIntentPhrasesFromContent(contextPayload: ProactiveContextPayload): string[] {
-    const signalText = [
-      ...contextPayload.openTabs.map(entry => this.toTrimmedString(entry.title) ?? ''),
-      ...contextPayload.openWindows.map(entry => this.toTrimmedString(entry.windowName) ?? ''),
-      ...contextPayload.tabContentSnippets.map(entry => this.toTrimmedString(entry.snippet) ?? ''),
-    ]
-      .filter(Boolean)
-      .join(' \n ')
-      .toLowerCase();
-
-    const phrases: string[] = [];
-    const recipientName = this.extractLikelyPersonName(contextPayload);
-
-    if (/\b(api key|apikey|token|oauth|authentication|auth)\b/.test(signalText)) {
-      if (/\b(implement|implementation|finish|todo|wip|in progress)\b/.test(signalText)) {
-        phrases.push('Finish API key implementation and run auth regression tests');
-      } else {
-        phrases.push('Implement API key validation and harden token handling');
-      }
-    }
-    if (/\b(bug|error|failing|exception|stack trace|regression)\b/.test(signalText)) {
-      phrases.push('Fix the failing flow and add a targeted regression test');
-    }
-    if (/\b(test|unit test|integration test|e2e|coverage)\b/.test(signalText)) {
-      phrases.push('Add focused tests for the implementation currently in progress');
-    }
-    if (/\b(pull request|pr review|code review)\b/.test(signalText)) {
-      phrases.push('Review the open pull request and apply requested code changes');
-    }
-    if (/\b(release|deploy|deployment|production)\b/.test(signalText)) {
-      phrases.push('Prepare deployment steps and validate production safeguards');
-    }
-    if (/\b(automation)\b/.test(signalText) && /\b(permission|permissions)\b/.test(signalText)) {
-      if (/\bcodex\b/.test(signalText)) {
-        phrases.push('Test automation permissions implemented by Codex across key workflows');
-      } else {
-        phrases.push('Test automation permissions across the current critical workflows');
-      }
-    }
-    if (/\b(reply|message|email|dm|chat)\b/.test(signalText)) {
-      if (recipientName) {
-        phrases.push(`Send a reply to ${recipientName} with implementation status`);
-      } else {
-        phrases.push('Send a detailed status reply in the active conversation thread');
-      }
-    }
-
-    return this.normalizePhrases(phrases, MAX_LIMIT);
-  }
-
-  private extractLikelyPersonName(contextPayload: ProactiveContextPayload): string | null {
-    const signals = [
-      ...contextPayload.openTabs.map(entry => this.toTrimmedString(entry.title) ?? ''),
-      ...contextPayload.openWindows.map(entry => this.toTrimmedString(entry.windowName) ?? ''),
-      ...contextPayload.tabContentSnippets.map(entry => this.toTrimmedString(entry.snippet) ?? ''),
-    ].filter(Boolean);
-
-    const contextualPattern =
-      /\b(?:reply|message|email|dm|chat|send)\s+(?:to|for)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\b/;
-    for (const signal of signals) {
-      const contextualMatch = signal.match(contextualPattern);
-      const contextualCandidate = contextualMatch?.[1]?.trim();
-      if (
-        contextualCandidate &&
-        !GENERIC_PERSON_STOPWORDS.has(contextualCandidate.split(/\s+/)[0] ?? '')
-      ) {
-        return contextualCandidate;
-      }
-    }
-
-    const broadPattern = /\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,})?)\b/g;
-    for (const signal of signals) {
-      const matches = signal.matchAll(broadPattern);
-      for (const match of matches) {
-        const candidate = match[1]?.trim();
-        if (!candidate) {
-          continue;
-        }
-        const first = candidate.split(/\s+/)[0] ?? '';
-        if (GENERIC_PERSON_STOPWORDS.has(first)) {
-          continue;
-        }
-        return candidate;
-      }
-    }
-
-    return null;
-  }
-
-  private buildSnippetDrivenFallback(snippet: string): string {
-    const lower = snippet.toLowerCase();
-    if (/\b(api key|apikey|token|oauth|auth)\b/.test(lower)) {
-      return 'Finish API key implementation and verify authentication end to end';
-    }
-    if (/\b(automation)\b/.test(lower) && /\b(permission|permissions)\b/.test(lower)) {
-      if (/\bcodex\b/.test(lower)) {
-        return 'Test automation permissions implemented by Codex across critical flows';
-      }
-      return 'Test automation permissions across critical product workflows';
-    }
-    if (/\b(reply|message|email|dm|chat)\b/.test(lower)) {
-      return 'Draft and send the pending reply with concrete implementation details';
-    }
-    if (/\b(pr|pull request|review)\b/.test(lower)) {
-      return 'Review the open pull request and address requested fixes';
-    }
-    return `Execute "${this.compactLabel(snippet, 56)}" and validate the result`;
-  }
-
   private compactLabel(value: string, maxLength: number = 56): string {
     const compact = value.replace(/\s+/g, ' ').trim();
     if (compact.length <= maxLength) {
@@ -1051,7 +1296,10 @@ export class ProactiveExamplePhrasesService {
 
   private isAcceptablePhrase(value: string): boolean {
     const words = value.split(/\s+/).filter(Boolean);
-    if (words.length < 5 || words.length > 20) {
+    if (words.length < 7 || words.length > 20) {
+      return false;
+    }
+    if (!this.isConcreteCommandPhrase(value)) {
       return false;
     }
     const singleLetterWords = words.filter(word => word.length === 1).length;
@@ -1059,6 +1307,11 @@ export class ProactiveExamplePhrasesService {
       return false;
     }
     const lower = value.toLowerCase();
+    for (const pattern of GENERIC_COMMAND_PATTERNS) {
+      if (pattern.test(lower)) {
+        return false;
+      }
+    }
     if (
       /\b(current workflow|browser workflow|current context|visible context|next steps|right now|highest-impact|top six actions|active tabs|unresolved task|currently in progress|most urgent)\b/.test(
         lower
@@ -1074,6 +1327,18 @@ export class ProactiveExamplePhrasesService {
       return false;
     }
     return true;
+  }
+
+  private normalizeAgentId(value: string): string {
+    if (typeof value !== 'string') {
+      return ROOT_AGENT_ID;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return ROOT_AGENT_ID;
+    }
+    const normalized = trimmed.replace(/^agent:/i, '').trim();
+    return normalized.length > 0 ? normalized : ROOT_AGENT_ID;
   }
 
   private asRecord(value: unknown): Record<string, unknown> | null {
@@ -1101,7 +1366,11 @@ export class ProactiveExamplePhrasesService {
     context: ToolExecutionContext
   ): Promise<CallToolResult | null> {
     try {
-      return await this.toolsProviderService.executeTool(toolId, args as Record<string, any>, context);
+      return await this.toolsProviderService.executeTool(
+        toolId,
+        args as Record<string, any>,
+        context
+      );
     } catch (error) {
       console.warn('[ProactiveExamplePhrasesService] Tool execution failed:', {
         toolId,

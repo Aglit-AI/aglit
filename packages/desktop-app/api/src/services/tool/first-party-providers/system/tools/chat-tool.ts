@@ -1290,6 +1290,7 @@ export class ChatTool extends ChatInvocationTool {
         query: message,
         provider,
         model: agentConfig.providerSettings?.chatModel ?? null,
+        disableTools: true,
       });
 
       if (!result.success) {
