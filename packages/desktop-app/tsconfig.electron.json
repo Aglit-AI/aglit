@@ -28,6 +28,6 @@
       ]
     }
   },
-  "include": ["electron", "shared/**/*.ts"],
+  "include": ["electron", "shared/**/*.ts", "api/src/types/**/*.d.ts"],
   "exclude": ["dist-electron", "**/*.test.ts", "**/*.spec.ts"]
 }
