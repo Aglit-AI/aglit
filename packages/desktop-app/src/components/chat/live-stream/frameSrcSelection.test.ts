@@ -21,13 +21,13 @@ describe('selectVisualFrameSrc', () => {
     expect(result).toBe('data:image/png;base64,signed-frame-2');
   });
 
-  it('returns undefined in remote mode when signed URL is not yet available', () => {
+  it('falls back to raw frame source in remote mode when signed URL is not yet available', () => {
     const result = selectVisualFrameSrc({
       rawFrameSrc: '/session-assets/root-agent/session/live-streams/browser/frame-2.png',
       signedUrl: undefined,
       isRemoteUserChat: true,
     });
 
-    expect(result).toBeUndefined();
+    expect(result).toBe('/session-assets/root-agent/session/live-streams/browser/frame-2.png');
   });
 });

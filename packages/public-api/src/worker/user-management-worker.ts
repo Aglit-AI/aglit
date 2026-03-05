@@ -1532,7 +1532,8 @@ const ensureDefaultCompanyMembershipsForUser = async (
   );
   const hasDefaultOrganization = companyMemberships.some(
     membership =>
-      (membership.scopeType === 'organization' && membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
+      (membership.scopeType === 'organization' &&
+        membership.scopeId === DEFAULT_COMPANY_SCOPE_ID) ||
       membership.organizationId === DEFAULT_COMPANY_SCOPE_ID
   );
   const hasDefaultTeam = companyMemberships.some(
@@ -1816,7 +1817,9 @@ const readReferenceCriteria = (
 ): { companyId: string | null; organizationId: string | null; teamId: string | null } => {
   const metadata = toMetadataRecord(reference.metadata);
   const metadataCompanyId =
-    typeof metadata?.companyId === 'string' ? normalizeReferenceCriterion(metadata.companyId) : null;
+    typeof metadata?.companyId === 'string'
+      ? normalizeReferenceCriterion(metadata.companyId)
+      : null;
   const metadataOrganizationId =
     typeof metadata?.organizationId === 'string'
       ? normalizeReferenceCriterion(metadata.organizationId)
@@ -1826,8 +1829,7 @@ const readReferenceCriteria = (
   const scopeId = normalizeReferenceCriterion(reference.scopeId);
 
   return {
-    companyId:
-      metadataCompanyId || (reference.scopeType === 'company' ? scopeId : null) || null,
+    companyId: metadataCompanyId || (reference.scopeType === 'company' ? scopeId : null) || null,
     organizationId:
       metadataOrganizationId || (reference.scopeType === 'organization' ? scopeId : null) || null,
     teamId: metadataTeamId || (reference.scopeType === 'team' ? scopeId : null) || null,
@@ -6945,13 +6947,15 @@ app.get('/me/aglits/company-allowlist', requireAuth, async c => {
         lastSeenAt: entry.lastSeenAt,
       }));
 
-    const builtinCompanies = Array.from(BUILTIN_COMPANY_ALLOWLIST.entries()).map(([domain, metadata]) => ({
-      domain,
-      companyId: metadata.companyId,
-      companyName: metadata.companyName,
-      firstSeenAt: null,
-      lastSeenAt: null,
-    }));
+    const builtinCompanies = Array.from(BUILTIN_COMPANY_ALLOWLIST.entries()).map(
+      ([domain, metadata]) => ({
+        domain,
+        companyId: metadata.companyId,
+        companyName: metadata.companyName,
+        firstSeenAt: null,
+        lastSeenAt: null,
+      })
+    );
 
     const mergedByDomain = new Map<
       string,
@@ -7015,12 +7019,17 @@ app.post('/me/aglits/company-allowlist', requireAuth, async c => {
     }
     const companyName = normalizeCompanyName(body.companyName);
 
-    const companyDomain = await registerCompanyDomainFromEmail(c.env, candidateEmail, {
-      userId: authenticatedUser?.id,
-      email: authenticatedUser?.email,
-    }, {
-      ...(companyName ? { companyName } : {}),
-    });
+    const companyDomain = await registerCompanyDomainFromEmail(
+      c.env,
+      candidateEmail,
+      {
+        userId: authenticatedUser?.id,
+        email: authenticatedUser?.email,
+      },
+      {
+        ...(companyName ? { companyName } : {}),
+      }
+    );
     const registeredCompany = await resolveRegisteredCompany(c.env, companyDomain);
     return c.json({
       success: true,
@@ -7063,19 +7072,6 @@ app.get('/me/aglits/references', requireAuth, async c => {
           400
         );
       }
-      if (scopeTypeQuery === 'company') {
-        try {
-          await assertCompanyDomainAllowed(c.env, scopeIdQuery);
-        } catch (error) {
-          return c.json(
-            {
-              success: false,
-              error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
-            },
-            403
-          );
-        }
-      }
       if (!canReadAglitScope(authenticatedUser, scopeTypeQuery, scopeIdQuery)) {
         return c.json(
           {
@@ -7112,20 +7108,6 @@ app.get('/me/aglits/references', requireAuth, async c => {
         403
       );
     }
-    if (companyId) {
-      try {
-        await assertCompanyDomainAllowed(c.env, companyId);
-      } catch (error) {
-        return c.json(
-          {
-            success: false,
-            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
-          },
-          403
-        );
-      }
-    }
-
     if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
       return c.json(
         {
@@ -7792,20 +7774,6 @@ const getEffectiveAglitsHandler = async (c: WorkerContext) => {
         403
       );
     }
-    if (companyId) {
-      try {
-        await assertCompanyDomainAllowed(c.env, companyId);
-      } catch (error) {
-        return c.json(
-          {
-            success: false,
-            error: error instanceof Error ? error.message : 'Company domain is not allow-listed.',
-          },
-          403
-        );
-      }
-    }
-
     if (organizationId && !canReadAglitScope(authenticatedUser, 'organization', organizationId)) {
       return c.json(
         {

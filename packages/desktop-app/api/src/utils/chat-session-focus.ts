@@ -84,6 +84,14 @@ export const openChatSessionDeepLink = async ({
       error: 'DesktopService unavailable',
     };
   }
+  if (typeof desktopService.openUrl !== 'function') {
+    return {
+      requested: true,
+      deepLinkUrl: null,
+      opened: false,
+      error: 'DesktopService openUrl unavailable',
+    };
+  }
 
   const deepLinkUrl = buildChatSessionDeepLink({
     agentId,

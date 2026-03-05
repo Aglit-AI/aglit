@@ -65,6 +65,7 @@ function createProviderWithStubs(options?: {
     {} as any, // AudioRecordingService
     {} as any, // DesktopAppProfileService
     { stopAllStreamsForSession: noop } as any, // WindowRecordingService
+    {} as any, // ComputerMetricsService
     pausedToolService as any, // PausedToolService
     (options?.systemSettingsService ?? {}) as any // SystemSettingsService
   );

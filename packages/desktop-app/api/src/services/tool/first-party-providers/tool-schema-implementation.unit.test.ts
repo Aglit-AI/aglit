@@ -27,6 +27,7 @@ const EXPECTED_TOOL_IDS = [
   'p1_model', // consolidated model + provider management
 
   // System tools (19)
+  'p1_aglit', // package resources and publishing operations
   'p1_approvals', // approval requests
   'p1_agent', // agent management
   'p1_music', // music create/edit jobs with background auto-install
@@ -53,6 +54,9 @@ const EXPECTED_TOOL_IDS = [
 ] as const;
 
 describe('First-party tool schema coverage', () => {
+  const isConsolidatedBrowserActionImplementation = (id: string): boolean =>
+    id.startsWith('p1_browser_') && id !== 'p1_browser';
+
   it('ensures every schema tool id has an implementation', () => {
     const schemaIds = getAllToolIds();
     const implementationIds = collectFirstPartyToolIds();
@@ -63,13 +67,13 @@ describe('First-party tool schema coverage', () => {
     expect(missingImplementations).toEqual([]);
   });
 
-  it('verifies the schema has exactly 27 first-party tools', () => {
+  it('verifies the schema has exactly 28 first-party tools', () => {
     const schemaIds = getAllToolIds();
 
     // Filter to only p1_ (first-party) tools
     const firstPartyIds = schemaIds.filter(id => id.startsWith('p1_'));
 
-    expect(firstPartyIds.length).toBe(27);
+    expect(firstPartyIds.length).toBe(28);
     expect(firstPartyIds.sort()).toEqual([...EXPECTED_TOOL_IDS].sort());
   });
 
@@ -110,22 +114,6 @@ describe('First-party tool schema coverage', () => {
 
       // Legacy asset tool - replaced by p1_file_session with action: annotate
       'p1_asset_annotate_asset',
-
-      // Legacy individual browser tools - replaced by p1_browser_action/p1_browser_session
-      'p1_browser_check_download_progress',
-      'p1_browser_close_tab',
-      'p1_browser_download_file',
-      'p1_browser_execute_javascript',
-      'p1_browser_add_script',
-      'p1_browser_list_browsers',
-      'p1_browser_list_tabs',
-      'p1_browser_navigate',
-      'p1_browser_navigate_with_debugger',
-      'p1_browser_navigate_with_network_logs',
-      'p1_browser_open_tab',
-      'p1_browser_select_file',
-      'p1_browser_switch_tab',
-      'p1_browser',
 
       // Legacy individual desktop tools - replaced by p1_desktop_app/p1_desktop_input/p1_desktop
       'p1_desktop_click',
@@ -234,6 +222,9 @@ describe('First-party tool schema coverage', () => {
 
     const unexpectedNonSchemaTools = implementationIds
       .filter(id => !schemaIds.has(id))
+      // Browser is now consolidated under p1_browser actions; individual p1_browser_* ids
+      // are implementation details and should not be treated as standalone tools.
+      .filter(id => !isConsolidatedBrowserActionImplementation(id))
       .filter(id => !KNOWN_NON_SCHEMA_TOOLS.has(id))
       .sort();
 

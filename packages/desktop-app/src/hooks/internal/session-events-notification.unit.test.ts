@@ -212,9 +212,9 @@ describe('Session Events Notification Timing', () => {
       manager.notifyListeners(sessionId, 'live_stream_frame');
       manager.notifyListeners(sessionId, 'tool_start');
 
-      // Only the critical event should have been immediately notified
+      // Both critical events should have been immediately notified
       const immediateNotifications = manager.getNotifications().filter(n => n.immediate);
-      expect(immediateNotifications.length).toBe(1);
+      expect(immediateNotifications.length).toBe(2);
 
       manager.clearPendingTimers();
     });

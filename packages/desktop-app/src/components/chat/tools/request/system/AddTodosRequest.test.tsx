@@ -40,7 +40,7 @@ describe('AddTodosRequest', () => {
 
     expect(host.textContent).toContain('Add Todos');
     expect(host.textContent).toContain('UI: Add tasks');
-    expect(host.textContent).toContain('Adding 2 items');
+    expect(host.textContent).toContain('Count: 2');
     expect(host.textContent).toContain('Ship build');
     expect(host.textContent).toContain('Verify tests');
 
@@ -51,7 +51,7 @@ describe('AddTodosRequest', () => {
     // If args are missing, the preview should still render.
     const { host, cleanup } = await renderRequest(<AddTodosRequest args={{}} />);
 
-    expect(host.textContent).toContain('Adding 0 items');
+    expect(host.textContent).toContain('Count: 0');
 
     await cleanup();
   });

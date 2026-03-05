@@ -8,8 +8,7 @@ const CREDENTIAL_PATTERN =
   /\b(api[_-]?key|token|secret|password|authorization|cookie)\b\s*[:=]\s*[^\s,;]+/gi;
 
 const SENSITIVE_KEY_PATTERN = /(email|path|file|filename|token|secret|password|api.?key|cookie)/i;
-// Temporary debugging override: disable telemetry redaction.
-const LOG_REDACTION_ENABLED = false;
+const LOG_REDACTION_ENABLED = true;
 
 const MAX_DEPTH = 4;
 const KNOWN_FILE_TYPES = new Set([
