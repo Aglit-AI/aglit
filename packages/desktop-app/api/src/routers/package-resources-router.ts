@@ -698,6 +698,49 @@ async function readVersionFromPackageJson(packageRoot: string): Promise<string |
   }
 }
 
+async function readPackageNameFromPackageJson(packageRoot: string): Promise<string | undefined> {
+  const packageJsonPath = path.join(packageRoot, 'package.json');
+  if (!(await pathExists(packageJsonPath))) {
+    return undefined;
+  }
+
+  try {
+    const raw = await fs.readFile(packageJsonPath, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return typeof parsed.name === 'string' && parsed.name.trim().length > 0
+      ? parsed.name.trim()
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isLikelyFilesystemPath(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return path.isAbsolute(trimmed) || /^[a-zA-Z]:[\\/]/.test(trimmed) || trimmed.startsWith('\\\\');
+}
+
+async function resolvePublishablePackageSourceFromPath(
+  requestedPath: string,
+  fallbackSlug?: string
+): Promise<string | null> {
+  const context = await loadPackageContext(requestedPath);
+  if (!context) {
+    return null;
+  }
+
+  const packageName = await readPackageNameFromPackageJson(context.packageRoot);
+  if (packageName) {
+    return `package:${packageName}`;
+  }
+
+  const normalizedSlug = toOptionalTrimmedString(fallbackSlug) || context.manifest.slug;
+  return normalizedSlug ? `package:@aglit-ai/${normalizedSlug}` : null;
+}
+
 function ensureManifestHasCompanyScope(
   manifest: PackageResourceManifest,
   sourceLabel: string
@@ -1495,17 +1538,6 @@ function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
     return [`${normalizedBase}/users/me/aglits/references`];
   }
   return [`${normalizedBase}/api/users/me/aglits/references`];
-}
-
-function buildCompanyAllowlistEndpointCandidates(baseUrl: string): string[] {
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-  if (normalizedBase.endsWith('/users')) {
-    return [`${normalizedBase}/me/aglits/company-allowlist`];
-  }
-  if (normalizedBase.endsWith('/api')) {
-    return [`${normalizedBase}/users/me/aglits/company-allowlist`];
-  }
-  return [`${normalizedBase}/api/users/me/aglits/company-allowlist`];
 }
 
 function normalizeSourceReferenceForComparison(value: string): string {
@@ -3557,7 +3589,6 @@ async function publishReferenceToServer(
     displayName?: string;
     version?: string;
     slug?: string;
-    allowlistEmail?: string;
   }
 ): Promise<{
   publishedReference: ScopedReferencePayload;
@@ -3578,7 +3609,7 @@ async function publishReferenceToServer(
     payload?.sourceType === 'package'
       ? payload.sourceType
       : undefined;
-  const sourceType = requestedSourceType || reference.sourceType;
+  let sourceType = requestedSourceType || reference.sourceType;
   const resolvedSource =
     toOptionalTrimmedString(payload?.source) ||
     toOptionalTrimmedString(reference.sourceReference) ||
@@ -3587,14 +3618,30 @@ async function publishReferenceToServer(
   if (!resolvedSource) {
     throw new Error('Could not determine package source for publishing.');
   }
-  const source =
-    sourceType === 'package' && !resolvedSource.startsWith('package:')
-      ? `package:${resolvedSource}`
-      : resolvedSource;
-  if (sourceType === 'local_path') {
-    throw new Error(
-      'Publishing local_path sources is disabled for security. Use package:... or an https ZIP URL.'
+  let source = resolvedSource;
+  if (
+    sourceType === 'local_path' ||
+    (sourceType === 'package' && !source.startsWith('package:') && isLikelyFilesystemPath(source))
+  ) {
+    const normalizedPath =
+      toOptionalTrimmedString(payload?.source) ||
+      toOptionalTrimmedString(reference.sourcePath) ||
+      toOptionalTrimmedString(reference.packageRoot) ||
+      toOptionalTrimmedString(reference.sourceReference);
+    if (!normalizedPath) {
+      throw new Error('A local package path is required to publish this reference.');
+    }
+    const resolvedPackageSource = await resolvePublishablePackageSourceFromPath(
+      normalizedPath,
+      toOptionalTrimmedString(payload?.slug) || toOptionalTrimmedString(reference.slug)
     );
+    if (!resolvedPackageSource) {
+      throw new Error(`Could not resolve package metadata from local path: ${normalizedPath}`);
+    }
+    sourceType = 'package';
+    source = resolvedPackageSource;
+  } else if (sourceType === 'package' && !source.startsWith('package:')) {
+    source = `package:${source}`;
   }
   if (sourceType === 'zip_url' && !/^https:\/\//i.test(source)) {
     throw new Error('ZIP source URLs must use https://');
@@ -3615,53 +3662,6 @@ async function publishReferenceToServer(
     toOptionalTrimmedString(payload?.teamId),
     toOptionalTrimmedString(reference.teamId)
   );
-
-  const allowlistEmail = toOptionalTrimmedString(payload?.allowlistEmail);
-  if (allowlistEmail) {
-    const allowlistDomain = inferDefaultCompanyIdFromEmail(allowlistEmail);
-    const normalizedCompanyId = toOptionalTrimmedString(companyId)?.toLowerCase();
-    if (normalizedCompanyId && allowlistDomain !== normalizedCompanyId) {
-      throw new Error(
-        `Allow-list email domain (${allowlistDomain || 'unknown'}) must match companyId ${normalizedCompanyId}.`
-      );
-    }
-    const allowlistEndpointCandidates =
-      buildCompanyAllowlistEndpointCandidates(resolvePublicApiBaseUrl());
-    let allowlistRegistered = false;
-    for (let index = 0; index < allowlistEndpointCandidates.length; index += 1) {
-      const endpoint = allowlistEndpointCandidates[index];
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${session.accessToken}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: allowlistEmail,
-        }),
-      });
-      if (!response.ok) {
-        const bodyText = await response.text();
-        const isNotFound = response.status === 404;
-        const hasAnotherCandidate = index < allowlistEndpointCandidates.length - 1;
-        if (isNotFound && hasAnotherCandidate) {
-          continue;
-        }
-        throw new Error(
-          bodyText || `Failed to register company allow-list entry (${response.status}).`
-        );
-      }
-      const responseJson = (await response.json()) as { success?: boolean; error?: string };
-      if (!responseJson?.success) {
-        throw new Error(responseJson?.error || 'Failed to register company allow-list entry.');
-      }
-      allowlistRegistered = true;
-      break;
-    }
-    if (!allowlistRegistered) {
-      throw new Error('Failed to register company allow-list entry.');
-    }
-  }
 
   const scopeType: 'company' | 'organization' | 'team' =
     payload?.scopeType ||
@@ -4585,7 +4585,6 @@ export function createPackageResourcesRouter(
             displayName: toOptionalTrimmedString(body.displayName),
             version: toOptionalTrimmedString(body.version),
             slug: toOptionalTrimmedString(body.slug),
-            allowlistEmail: toOptionalTrimmedString(body.allowlistEmail),
           });
 
           res.json({
@@ -4599,7 +4598,7 @@ export function createPackageResourcesRouter(
           const lower = message.toLowerCase();
           const status = lower.includes('sign in is required')
             ? 401
-            : lower.includes('restricted to @aglit.ai') || lower.includes('allow-list')
+            : lower.includes('restricted to @aglit.ai')
               ? 403
               : 400;
           res.status(status).json({

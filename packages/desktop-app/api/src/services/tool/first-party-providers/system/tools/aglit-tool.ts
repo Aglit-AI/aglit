@@ -41,7 +41,6 @@ type AglitToolInput = {
   displayName?: string;
   version?: string;
   slug?: string;
-  allowlistEmail?: string;
   applyUpdates?: boolean;
   all?: boolean;
   resourceSelection?: Record<string, string[]>;
@@ -260,7 +259,6 @@ export class AglitTool extends BaseTool {
             displayName: trimToUndefined(args.displayName),
             version: trimToUndefined(args.version),
             slug: trimToUndefined(args.slug),
-            allowlistEmail: trimToUndefined(args.allowlistEmail),
           })
         );
       }

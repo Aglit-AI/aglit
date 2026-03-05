@@ -1604,6 +1604,93 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('publishes local path sources by resolving package name from package.json', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage();
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+    });
+    expect(importResponse.status).toBe(200);
+    const referenceId = importResponse.body?.reference?.id as string;
+    expect(referenceId).toBeTruthy();
+
+    await storage.put('oauth', 'sessions', {
+      userSessions: {
+        active: {
+          session: { isActive: true },
+          tokens: { accessToken: 'test-token' },
+          user: { email: 'allen@aglit.ai' },
+        },
+      },
+    });
+
+    const originalFetch = global.fetch;
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => '',
+      json: async () => ({
+        success: true,
+        reference: {
+          id: referenceId,
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          sourceType: 'package',
+          source: 'package:@aglit-ai/fixture-aglit',
+          slug: 'fixture-aglit',
+          displayName: 'Fixture Aglit',
+        },
+      }),
+    });
+    (global as any).fetch = fetchMock;
+
+    try {
+      const publishResponse = await request(app)
+        .post(`/system/package-resources/references/${encodeURIComponent(referenceId)}/publish`)
+        .send({
+          scopeType: 'company',
+          scopeId: 'aglit.ai',
+          companyId: 'aglit.ai',
+          sourceType: 'local_path',
+          source: packagePath,
+        });
+
+      expect(publishResponse.status).toBe(200);
+      expect(publishResponse.body?.success).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      const [endpoint, options] = fetchMock.mock.calls[0];
+      expect(String(endpoint)).toContain('/users/me/aglits/references');
+      const publishPayload = JSON.parse(String((options as RequestInit).body || '{}')) as Record<
+        string,
+        unknown
+      >;
+      expect(publishPayload.sourceType).toBe('package');
+      expect(publishPayload.source).toBe('package:@aglit-ai/fixture-aglit');
+    } finally {
+      (global as any).fetch = originalFetch;
+    }
+  });
+
   it('does not require managed-reference auth for local path refs with scope metadata', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

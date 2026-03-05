@@ -902,6 +902,12 @@ const isZipSourceInput = (value: string): boolean => /^https:\/\//i.test(value);
 const isPackageSourceInput = (value: string): boolean =>
   value.startsWith('package:') && value.trim().length > 'package:'.length;
 
+const isLikelyLocalPathInput = (value: string): boolean =>
+  value.startsWith('/') ||
+  value.startsWith('~/') ||
+  /^[a-zA-Z]:[\\/]/.test(value) ||
+  value.startsWith('\\\\');
+
 const getEmailDomain = (email: string | undefined): string => {
   if (!email) {
     return '';
@@ -954,7 +960,6 @@ export function AglitsPage() {
   const [publishScopeType, setPublishScopeType] = useState<PublishScopeType>('company');
   const [publishScopeId, setPublishScopeId] = useState('');
   const [publishSourceInput, setPublishSourceInput] = useState('');
-  const [publishAllowlistEmail, setPublishAllowlistEmail] = useState('');
   const [publishingReferenceId, setPublishingReferenceId] = useState<string | null>(null);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
   const [isRefreshingState, setIsRefreshingState] = useState(false);
@@ -1932,8 +1937,13 @@ export function AglitsPage() {
             ? defaultOrganizationId
             : defaultCompanyId;
 
-      let defaultSource = (reference.sourceReference || reference.sourcePath || '').trim();
-      if (!defaultSource || reference.sourceType === 'local_path') {
+      let defaultSource = (
+        reference.sourceReference ||
+        reference.sourcePath ||
+        reference.packageRoot ||
+        ''
+      ).trim();
+      if (!defaultSource) {
         defaultSource = `package:@aglit-ai/${reference.slug || 'aglit-aglit'}`;
       } else if (reference.sourceType === 'package' && !defaultSource.startsWith('package:')) {
         defaultSource = `package:${defaultSource}`;
@@ -1946,7 +1956,6 @@ export function AglitsPage() {
       setPublishScopeType(defaultScopeType);
       setPublishScopeId(defaultScopeId);
       setPublishSourceInput(defaultSource);
-      setPublishAllowlistEmail(defaultCompanyId ? `admin@${defaultCompanyId}` : '');
       setShowPublishDialog(true);
     },
     [isAglitEmployee, toast, userCompanyDomain]
@@ -1983,14 +1992,18 @@ export function AglitsPage() {
       return;
     }
 
-    let publishSourceType: 'package' | 'zip_url';
+    let publishSourceType: 'package' | 'zip_url' | 'local_path';
     let publishSource = normalizedSource;
     if (isPackageSourceInput(normalizedSource)) {
       publishSourceType = 'package';
     } else if (/^https:\/\//i.test(normalizedSource)) {
       publishSourceType = 'zip_url';
+    } else if (isLikelyLocalPathInput(normalizedSource)) {
+      publishSourceType = 'local_path';
     } else {
-      toast.error('Publish source must be package:... or an https:// ZIP URL.');
+      toast.error(
+        'Publish source must be an absolute package path, package:..., or https:// ZIP URL.'
+      );
       return;
     }
 
@@ -2019,7 +2032,6 @@ export function AglitsPage() {
           ...(reference.organizationName ? { organizationName: reference.organizationName } : {}),
           ...(reference.teamName ? { teamName: reference.teamName } : {}),
           ...(reference.companyLogoUrl ? { companyLogoUrl: reference.companyLogoUrl } : {}),
-          ...(publishAllowlistEmail.trim() ? { allowlistEmail: publishAllowlistEmail.trim() } : {}),
         },
         `UI: Publish Aglit reference ${publishReferenceId}`
       );
@@ -2042,7 +2054,6 @@ export function AglitsPage() {
   }, [
     executeAglitTool,
     loadReferences,
-    publishAllowlistEmail,
     publishCompanyId,
     publishOrganizationId,
     publishReferenceId,
@@ -2308,27 +2319,10 @@ export function AglitsPage() {
               type="text"
               value={publishSourceInput}
               onChange={event => setPublishSourceInput(event.target.value)}
-              placeholder="package:@scope/name or https://...zip"
+              placeholder="/absolute/path/to/package, package:@scope/name, or https://...zip"
               disabled={!!publishingReferenceId}
               className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
             />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
-              Allowlist Email (optional)
-            </label>
-            <input
-              type="email"
-              value={publishAllowlistEmail}
-              onChange={event => setPublishAllowlistEmail(event.target.value)}
-              placeholder="allen@aglit.ai"
-              disabled={!!publishingReferenceId}
-              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
-            />
-            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
-              Use this when publishing to a new allow-listed company domain.
-            </p>
           </div>
 
           <div className="flex justify-end gap-3 pt-2">

@@ -86,8 +86,6 @@ p1_aglit:
         type: string
       slug:
         type: string
-      allowlistEmail:
-        type: string
       applyUpdates:
         type: boolean
       all:
