@@ -255,7 +255,7 @@ export class PermissionManager {
   // =========================================================================
 
   /**
-   * Check if accessibility permissions are granted by testing System Events access.
+   * Check if accessibility permissions are granted via AXIsProcessTrusted.
    * @returns 'granted', 'denied', or 'unknown'
    */
   static async checkAccessibilityStatus(): Promise<'granted' | 'denied' | 'unknown'> {
@@ -264,11 +264,15 @@ export class PermissionManager {
     }
 
     try {
-      // Method 1: Try to access System Events - this is the most reliable test
-      const testScript = `tell application "System Events" to return "ok"`;
-      const { stdout } = await execAsync(`osascript -e '${testScript}'`, { timeout: 5000 });
+      // Use AX trust check instead of System Events so status checks do not
+      // trigger Apple Events automation prompts.
+      const testScript = `ObjC.import("ApplicationServices"); $.AXIsProcessTrusted() ? "granted" : "denied"`;
+      const { stdout } = await execAsync(
+        `osascript -l JavaScript -e '${testScript.replace(/'/g, "'\"'\"'")}'`,
+        { timeout: 5000 }
+      );
 
-      if (stdout.trim() === 'ok') {
+      if (stdout.trim() === 'granted') {
         console.log('✅ [PermissionManager] Accessibility check passed');
         return 'granted';
       }
@@ -524,9 +528,12 @@ export class PermissionManager {
       `;
 
       try {
-        const { stdout } = await execAsync(`osascript -e '${testScript.replace(/'/g, "'\"'\"'")}'`, {
-          timeout: 10000,
-        });
+        const { stdout } = await execAsync(
+          `osascript -e '${testScript.replace(/'/g, "'\"'\"'")}'`,
+          {
+            timeout: 10000,
+          }
+        );
 
         if (stdout.trim() === '2') {
           console.log('✅ [PermissionManager] Chrome JavaScript access is enabled');
@@ -543,7 +550,10 @@ export class PermissionManager {
         }
 
         // Chrome might not have any windows open - try creating one
-        if (errorMessage.includes("Can't get window") || errorMessage.includes('get front window')) {
+        if (
+          errorMessage.includes("Can't get window") ||
+          errorMessage.includes('get front window')
+        ) {
           console.log('ℹ️ [PermissionManager] Chrome has no windows, creating one...');
           await execAsync(`osascript -e 'tell application "Google Chrome" to make new window'`, {
             timeout: 5000,
@@ -709,7 +719,9 @@ export class PermissionManager {
     }
 
     // Prompt the user
-    console.log('🔔 [PermissionManager] Chrome JavaScript from Apple Events is disabled, prompting user...');
+    console.log(
+      '🔔 [PermissionManager] Chrome JavaScript from Apple Events is disabled, prompting user...'
+    );
     const prompted = await this.promptEnableChromeJavaScriptAccess();
 
     if (prompted) {

@@ -3,6 +3,8 @@ import generatedBrowserProfiles from './generated/browser-profiles.generated.jso
 export const DEFAULT_BROWSER_PROFILE_IDS = {
   LOCALHOST: 'browser-profile-localhost',
   NO_SANDBOX: 'browser-profile-no-sandbox',
+  AGLIT_CLOUDFLARE_RESTRICTED: 'browser-profile-aglit-cloudflare-restricted',
+  AGLIT_REDDIT_RESTRICTED: 'browser-profile-aglit-reddit-restricted',
 } as const;
 
 export type DefaultBrowserProfileId =
@@ -86,6 +88,47 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
         categories: ['System'],
       },
       sessionOptions: {},
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.AGLIT_CLOUDFLARE_RESTRICTED,
+    slug: 'aglit-cloudflare-restricted',
+    name: 'Aglit Cloudflare + Linear Only',
+    description:
+      'Restrict browser access for Cloudflare security workflows to Cloudflare and Linear only.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://dash.cloudflare.com/*',
+          'https://www.cloudflare.com/*',
+          'https://linear.app/*',
+        ],
+      },
+      metadata: {
+        managed: true,
+        categories: ['Aglit', 'Security', 'Operations'],
+      },
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.AGLIT_REDDIT_RESTRICTED,
+    slug: 'aglit-reddit-only',
+    name: 'Aglit Reddit Only',
+    description: 'Restrict browser access for moderation workflows to Reddit only.',
+    version: 1,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://reddit.com/*',
+          'https://www.reddit.com/*',
+          'https://*.reddit.com/*',
+        ],
+      },
+      metadata: {
+        managed: true,
+        categories: ['Aglit', 'Security', 'Moderation'],
+      },
     },
   },
 ] as const;

@@ -568,9 +568,7 @@ return (activeIndex as string) & valueDelimiter & tabUrl & valueDelimiter & tabT
   private async isBrowserRunning(browserType: OSABrowserType): Promise<boolean> {
     try {
       const appName = BROWSER_APP_NAMES[browserType];
-      const result = await this.runAppleScript(
-        `tell application "System Events" to (name of processes) contains "${appName}"`
-      );
+      const result = await this.runAppleScript(`return application "${appName}" is running`);
       return result.toLowerCase() === 'true';
     } catch {
       return false;
@@ -1811,22 +1809,11 @@ for _ in 1...${clickCount} {
    */
   private async detectRunningBrowser(): Promise<SupportedBrowserType> {
     try {
-      const processes = await this.runAppleScript(`
-        tell application "System Events"
-          get name of every process
-        end tell
-      `);
-
-      const processNames = processes.toLowerCase();
-
-      if (processNames.includes('google chrome')) {
-        return 'chrome';
-      } else if (processNames.includes('microsoft edge')) {
-        return 'edge';
-      } else if (processNames.includes('firefox')) {
-        return 'firefox';
-      } else if (processNames.includes('safari')) {
-        return 'safari';
+      const preferredOrder: SupportedBrowserType[] = ['chrome', 'edge', 'firefox', 'safari'];
+      for (const browserType of preferredOrder) {
+        if (await this.isBrowserRunning(browserType)) {
+          return browserType;
+        }
       }
 
       return 'chrome';

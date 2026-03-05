@@ -3217,7 +3217,10 @@ export class PlaywrightBrowserProvider {
       }
       return Array.from(pids).sort((left, right) => left - right);
     } catch (error) {
-      console.warn('⚠️ [BrowserService] Failed to list process table for executable lookup:', error);
+      console.warn(
+        '⚠️ [BrowserService] Failed to list process table for executable lookup:',
+        error
+      );
       return [];
     }
   }
@@ -3251,7 +3254,9 @@ export class PlaywrightBrowserProvider {
     return !this.isProcessAlive(pid);
   }
 
-  private async restartElectronAutomationTargetExecutable(executablePath: string): Promise<boolean> {
+  private async restartElectronAutomationTargetExecutable(
+    executablePath: string
+  ): Promise<boolean> {
     const targetPids = await this.listPidsForExecutablePath(executablePath);
     if (targetPids.length === 0) {
       return false;
@@ -6866,12 +6871,42 @@ Remember: This data persists until the browser session is closed. Use it to unde
   /**
    * Set up network blocking based on allowed origins
    */
+  private expandKnownAllowedOrigins(allowedOrigins: string[]): string[] {
+    const normalized = allowedOrigins
+      .filter((origin): origin is string => typeof origin === 'string')
+      .map(origin => origin.trim())
+      .filter(origin => origin.length > 0);
+    const lowerOrigins = new Set(normalized.map(origin => origin.toLowerCase()));
+    const hasRedditScope = Array.from(lowerOrigins).some(origin =>
+      /^https:\/\/(?:\*\.)?(?:www\.)?reddit\.com\/\*/.test(origin)
+    );
+    if (hasRedditScope) {
+      const redditDependencies = [
+        'https://*.reddit.com/*',
+        'https://redditstatic.com/*',
+        'https://*.redditstatic.com/*',
+        'https://redd.it/*',
+        'https://*.redd.it/*',
+        'https://redditmedia.com/*',
+        'https://*.redditmedia.com/*',
+      ];
+      for (const dependency of redditDependencies) {
+        const lowered = dependency.toLowerCase();
+        if (!lowerOrigins.has(lowered)) {
+          normalized.push(dependency);
+          lowerOrigins.add(lowered);
+        }
+      }
+    }
+    return Array.from(new Set(normalized));
+  }
+
   private async resolveAllowedOriginsForSession(
     options: BrowserSecurityOptions,
     fallbackProfileId?: string
   ): Promise<string[] | null> {
     if (Array.isArray(options.allowedOrigins) && options.allowedOrigins.length > 0) {
-      return [...options.allowedOrigins];
+      return this.expandKnownAllowedOrigins(options.allowedOrigins);
     }
 
     const profileId = options.browserProfileId ?? fallbackProfileId;
@@ -6891,7 +6926,7 @@ Remember: This data persists until the browser session is closed. Use it to unde
       console.log(
         `📋 [BrowserService] Using allowed origins from profile ${profileId}: ${origins.join(', ')}`
       );
-      return [...origins];
+      return this.expandKnownAllowedOrigins(origins);
     } catch (error) {
       console.warn(
         `⚠️ [BrowserService] Failed to resolve allowed origins for profile ${profileId}:`,

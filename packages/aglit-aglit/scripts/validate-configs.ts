@@ -28,7 +28,10 @@ function run(): void {
     'Cloudflare security agent should use human name Ethan.'
   );
   assert(redditAgent.name === 'Maya', 'Reddit moderation agent should use human name Maya.');
-  assert(lucasAgent.name === 'Lucas', 'Lucas engineering agent should use human name Lucas.');
+  assert(
+    lucasAgent.name === 'Lucas (Aglit)',
+    'Lucas engineering agent should use branded name Lucas (Aglit).'
+  );
   assert(
     /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
     'Lucas engineering agent should describe the aglit-ai codebase location.'
@@ -54,15 +57,19 @@ function run(): void {
     'Reddit moderation agent must use the Reddit restricted browser profile.'
   );
   assert(
-    lucasAgent.securityConfig?.terminalProfileId === AGLIT_PROFILE_IDS.sharedContainer,
-    'Lucas engineering agent must use the shared terminal container profile.'
+    !lucasAgent.securityConfig,
+    'Lucas engineering agent should not enforce profile constraints.'
   );
 
   for (const agent of resources.agents) {
     const security = agent.securityConfig;
-    assert(security?.browserProfileId, `Agent ${agent.id} missing browserProfileId.`);
-    assert(security?.terminalProfileId, `Agent ${agent.id} missing terminalProfileId.`);
-    assert(security?.desktopAppProfileId, `Agent ${agent.id} missing desktopAppProfileId.`);
+    if (!security) {
+      continue;
+    }
+
+    assert(security.browserProfileId, `Agent ${agent.id} missing browserProfileId.`);
+    assert(security.terminalProfileId, `Agent ${agent.id} missing terminalProfileId.`);
+    assert(security.desktopAppProfileId, `Agent ${agent.id} missing desktopAppProfileId.`);
 
     assert(
       browserIds.has(security.browserProfileId),
@@ -113,6 +120,11 @@ function run(): void {
       `Task ${taskTemplate.id} should have empty trigger for on-demand.`
     );
     const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
+    const taskExecutionMetadata = (
+      taskTemplate.task.sequence.tool.config.metadata as
+        | { taskExecution?: { openWindowedChat?: boolean; autoApproveTools?: boolean } }
+        | undefined
+    )?.taskExecution;
     const message = String(args?.message || '');
     const enableAutopilot = args?.enable_autopilot;
     const awaitFinalMessage = args?.await_final_message;
@@ -120,6 +132,17 @@ function run(): void {
       args?.agent_id === expectedTaskAgentById[taskTemplate.id],
       `Task ${taskTemplate.id} should target ${expectedTaskAgentById[taskTemplate.id]}.`
     );
+
+    if (taskTemplate.id !== 'aglit-designer-on-demand') {
+      assert(
+        args?.focus === undefined || args?.focus === true,
+        `Task ${taskTemplate.id} should keep focus enabled when explicitly set.`
+      );
+      assert(
+        taskExecutionMetadata?.openWindowedChat === true,
+        `Task ${taskTemplate.id} should keep openWindowedChat enabled.`
+      );
+    }
 
     if (taskTemplate.id === 'aglit-designer-on-demand') {
       assert(/design/i.test(message), 'Designer task should mention design output.');

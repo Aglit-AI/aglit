@@ -1235,6 +1235,21 @@ try {
       await this.migrateLegacyScenarioTasksIfNeeded();
 
       const agentsArray = (await this.storageManager.get<AgentConfig[]>('agents', 'list')) || [];
+      const normalizeLegacyImportedName = (name: unknown): string | null => {
+        if (typeof name !== 'string') {
+          return null;
+        }
+        const trimmed = name.trim();
+        if (!trimmed) {
+          return null;
+        }
+        const withoutLegacyPrefix = trimmed.replace(/^\[Imported\]\s*/i, '').trim();
+        if (!withoutLegacyPrefix || withoutLegacyPrefix === trimmed) {
+          return null;
+        }
+        return withoutLegacyPrefix;
+      };
+      let migratedLegacyImportedAgentNames = 0;
 
       verboseLog(`📂 [AgentManagement] Loading ${agentsArray.length} agents from storage...`);
       if (agentsArray.length > 0) {
@@ -1253,6 +1268,11 @@ try {
           toolIdToAgentSpecificToolContext: agent.toolIdToAgentSpecificToolContext || {},
           assets: this.normalizeAgentAssets(agent.assets),
         };
+        const normalizedName = normalizeLegacyImportedName(agentWithContext.name);
+        if (normalizedName) {
+          agentWithContext.name = normalizedName;
+          migratedLegacyImportedAgentNames += 1;
+        }
         const legacyScenarios = (agentWithContext as any).scenarios as any[] | undefined;
         if (Array.isArray(legacyScenarios)) {
           delete (agentWithContext as any).scenarios;
@@ -1303,6 +1323,12 @@ try {
         `✅ [AgentManagement] Loaded ${agentsArray.length} agents from storage (including system agent overrides)`
       );
       verboseLog(`✅ [AgentManagement] userCreatedAgents Map size: ${this.userCreatedAgents.size}`);
+      if (migratedLegacyImportedAgentNames > 0) {
+        await this.saveAgentsToDisk();
+        console.log(
+          `🧹 [AgentManagement] Removed legacy "[Imported]" prefixes from ${migratedLegacyImportedAgentNames} agent name(s)`
+        );
+      }
 
       await this.storageManager.delete('agents', 'deleted-defaults').catch(() => {
         /* Backwards compatibility cleanup */

@@ -5,10 +5,11 @@
 import { useEffect, useState } from 'react';
 
 import { HelpCircle, Terminal } from 'lucide-react';
+
+import { sanitizeDisplayText } from '../../utils/sanitize';
+import { getDirectoryTooltip } from '../../utils/tool-utils';
 import { SecuritySectionCard } from './SecuritySectionCard';
 import { StringListEditor } from './StringListEditor';
-import { getDirectoryTooltip } from '../../utils/tool-utils';
-import { sanitizeDisplayText } from '../../utils/sanitize';
 
 export interface TerminalSecurityCardProps {
   /** Profile name (optional, for display) */
@@ -54,9 +55,9 @@ export interface TerminalSecurityCardProps {
 export function TerminalSecurityCard({
   name,
   description,
-  allowedCommands = [],
-  allowedReadDirectories = [],
-  allowedWriteDirectories = [],
+  allowedCommands,
+  allowedReadDirectories,
+  allowedWriteDirectories,
   // These props are reserved for future editable mode support
   containerRuntime: _containerRuntime,
   networkAccess: _networkAccess,
@@ -73,13 +74,20 @@ export function TerminalSecurityCard({
   showProfileTypePrefix = true,
   className = '',
 }: TerminalSecurityCardProps) {
+  const hasCommandsData = Array.isArray(allowedCommands);
+  const hasReadDirsData = Array.isArray(allowedReadDirectories);
+  const hasWriteDirsData = Array.isArray(allowedWriteDirectories);
+  const hasAnyRestrictionsData = hasCommandsData || hasReadDirsData || hasWriteDirsData;
+  const normalizedCommands = hasCommandsData ? allowedCommands : [];
+  const normalizedReadDirs = hasReadDirsData ? allowedReadDirectories : [];
+  const normalizedWriteDirs = hasWriteDirsData ? allowedWriteDirectories : [];
 
   // Sanitize user-controlled content for XSS prevention
   const safeName = sanitizeDisplayText(name, 128);
   const safeDescription = sanitizeDisplayText(description, 500);
-  const safeCommands = allowedCommands.map(c => sanitizeDisplayText(c, 256));
-  const safeReadDirs = allowedReadDirectories.map(d => sanitizeDisplayText(d, 512));
-  const safeWriteDirs = allowedWriteDirectories.map(d => sanitizeDisplayText(d, 512));
+  const safeCommands = normalizedCommands.map(c => sanitizeDisplayText(c, 256));
+  const safeReadDirs = normalizedReadDirs.map(d => sanitizeDisplayText(d, 512));
+  const safeWriteDirs = normalizedWriteDirs.map(d => sanitizeDisplayText(d, 512));
 
   const COMMANDS_PAGE_SIZE = 5;
   const [commandPage, setCommandPage] = useState(0);
@@ -95,9 +103,9 @@ export function TerminalSecurityCard({
   const showCommandPagination = safeCommands.length > COMMANDS_PAGE_SIZE;
 
   const icon = (
-    <Terminal className={`h-5 w-5 ${
-      variant === 'preview' ? 'text-green-400' : 'text-green-500'
-    }`} />
+    <Terminal
+      className={`h-5 w-5 ${variant === 'preview' ? 'text-green-400' : 'text-green-500'}`}
+    />
   );
 
   // Build title based on whether to show profile type prefix
@@ -122,9 +130,7 @@ export function TerminalSecurityCard({
           {/* Allowed Commands */}
           {safeCommands.length > 0 && (
             <div>
-              <span className="text-xs text-blue-300/60 block mb-1">
-                Allowed Commands
-              </span>
+              <span className="text-xs text-blue-300/60 block mb-1">Allowed Commands</span>
               <div className="flex flex-wrap gap-1.5">
                 {paginatedCommands.map((cmd, idx) => (
                   <span
@@ -156,9 +162,7 @@ export function TerminalSecurityCard({
                       type="button"
                       className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
                       onClick={() =>
-                        setCommandPage(prev =>
-                          Math.min(prev + 1, totalCommandPages - 1)
-                        )
+                        setCommandPage(prev => Math.min(prev + 1, totalCommandPages - 1))
                       }
                       disabled={commandPage >= totalCommandPages - 1}
                     >
@@ -173,9 +177,7 @@ export function TerminalSecurityCard({
           {/* Read Directories */}
           {safeReadDirs.length > 0 && (
             <div>
-              <span className="text-xs text-blue-300/60 block mb-1">
-                Read Access
-              </span>
+              <span className="text-xs text-blue-300/60 block mb-1">Read Access</span>
               <div className="flex flex-wrap gap-1.5">
                 {safeReadDirs.map((dir, idx) => {
                   const tooltip = getDirectoryTooltip(dir);
@@ -203,9 +205,7 @@ export function TerminalSecurityCard({
           {/* Write Directories */}
           {safeWriteDirs.length > 0 && (
             <div>
-              <span className="text-xs text-blue-300/60 block mb-1">
-                Write Access
-              </span>
+              <span className="text-xs text-blue-300/60 block mb-1">Write Access</span>
               <div className="flex flex-wrap gap-1.5">
                 {safeWriteDirs.map((dir, idx) => {
                   const tooltip = getDirectoryTooltip(dir);
@@ -232,12 +232,21 @@ export function TerminalSecurityCard({
 
           {/* Show empty state if no settings */}
           {safeCommands.length === 0 &&
-           safeReadDirs.length === 0 &&
-           safeWriteDirs.length === 0 && (
-            <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
-              No restrictions configured
-            </span>
-          )}
+            safeReadDirs.length === 0 &&
+            safeWriteDirs.length === 0 &&
+            hasAnyRestrictionsData && (
+              <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
+                No terminal restrictions configured
+              </span>
+            )}
+          {safeCommands.length === 0 &&
+            safeReadDirs.length === 0 &&
+            safeWriteDirs.length === 0 &&
+            !hasAnyRestrictionsData && (
+              <span className="px-2 py-1 rounded bg-slate-700/40 border border-slate-600/60 text-xs text-slate-300">
+                Terminal restrictions unavailable for this session
+              </span>
+            )}
         </div>
       </SecuritySectionCard>
     );
@@ -253,7 +262,7 @@ export function TerminalSecurityCard({
       {/* Commands */}
       <StringListEditor
         label="Allowed Commands"
-        values={allowedCommands}
+        values={normalizedCommands}
         onChange={onCommandsChange}
         placeholder="ls"
         addPlaceholder="git, npm, python"
@@ -269,7 +278,7 @@ export function TerminalSecurityCard({
       {/* Read Directories */}
       <StringListEditor
         label="Read Access"
-        values={allowedReadDirectories}
+        values={normalizedReadDirs}
         onChange={onReadDirectoriesChange}
         placeholder="${session}"
         addPlaceholder="/path/to/directory"
@@ -285,7 +294,7 @@ export function TerminalSecurityCard({
       {/* Write Directories */}
       <StringListEditor
         label="Write Access"
-        values={allowedWriteDirectories}
+        values={normalizedWriteDirs}
         onChange={onWriteDirectoriesChange}
         placeholder="${session}"
         addPlaceholder="/path/to/directory"

@@ -182,4 +182,108 @@ describe('ProactiveExamplePhrasesService', () => {
       })
     );
   });
+
+  it('buildPrompt includes agent details and explicit purpose-only scope constraints', () => {
+    const { service } = createService();
+    const prompt = (service as any).buildPrompt(
+      {
+        agentId: 'calendar-agent',
+        sessionId: 'hidden',
+        runningApplications: [],
+        openWindows: [],
+        openTabs: [],
+        recentBrowserHistory: [],
+        tabContentSnippets: [],
+      },
+      3,
+      0,
+      [],
+      {
+        agentId: 'calendar-agent',
+        agentName: 'Calendar Assistant',
+        agentDescription: 'Manage events and scheduling workflows in Google Calendar.',
+        systemPromptScope: 'Focus on calendar scheduling, event edits, and reminder workflows.',
+        purposeHighlights: [
+          'Description: Manage events and scheduling workflows in Google Calendar.',
+        ],
+        purposeTokens: ['calendar', 'events', 'scheduling'],
+        purposePhrases: ['google calendar', 'event edits'],
+        examplePhraseHints: ['Schedule a project kickoff event in Google Calendar for Friday'],
+      }
+    );
+
+    expect(prompt).toContain('Target agent scope (hard constraint):');
+    expect(prompt).toContain('Agent identity: name="Calendar Assistant", id="calendar-agent"');
+    expect(prompt).toContain(
+      'Every phrase must align with the target agent purpose and system prompt scope.'
+    );
+    expect(prompt).toContain('Do not suggest functionality outside the target agent scope');
+    expect(prompt).toContain(
+      'System prompt scope: Focus on calendar scheduling, event edits, and reminder workflows.'
+    );
+  });
+
+  it('filterPurposeAlignedPhrases rejects phrases unrelated to agent purpose', () => {
+    const { service } = createService();
+
+    const filtered = (service as any).filterPurposeAlignedPhrases(
+      [
+        'Fix OAuth callback bug in Slack workspace authentication settings',
+        'Schedule the project kickoff meeting in Google Calendar for Friday afternoon',
+        'Reschedule the onboarding event in Google Calendar and notify attendees',
+      ],
+      {
+        agentId: 'calendar-agent',
+        purposeHighlights: [
+          'Description: Manage events and scheduling workflows in Google Calendar.',
+        ],
+        purposeTokens: ['calendar', 'meeting', 'event', 'scheduling'],
+        purposePhrases: ['google calendar', 'project kickoff'],
+        examplePhraseHints: [],
+      }
+    );
+
+    expect(filtered).toEqual([
+      'Schedule the project kickoff meeting in Google Calendar for Friday afternoon',
+      'Reschedule the onboarding event in Google Calendar and notify attendees',
+    ]);
+  });
+
+  it('deduplicates in-flight proactive generation requests and reuses short-lived cache', async () => {
+    const { service } = createService();
+    const uncachedSpy = jest.spyOn(service as any, 'generateForSessionUncached').mockResolvedValue({
+      phrases: ['Finish OAuth callback fix in API router for Slack login flow'],
+      generatedAt: '2026-03-05T10:00:00.000Z',
+      contextSummary: {
+        applications: 1,
+        windows: 1,
+        tabs: 1,
+        historyEntries: 1,
+      },
+    });
+
+    const [first, second] = await Promise.all([
+      (service as any).generateForSession({
+        sessionId: 'session-a',
+        agentId: ROOT_AGENT_ID,
+        limit: 3,
+      }),
+      (service as any).generateForSession({
+        sessionId: 'session-b',
+        agentId: ROOT_AGENT_ID,
+        limit: 3,
+      }),
+    ]);
+
+    expect(first).toEqual(second);
+    expect(uncachedSpy).toHaveBeenCalledTimes(1);
+
+    const third = await (service as any).generateForSession({
+      sessionId: 'session-c',
+      agentId: ROOT_AGENT_ID,
+      limit: 3,
+    });
+    expect(third).toEqual(first);
+    expect(uncachedSpy).toHaveBeenCalledTimes(1);
+  });
 });

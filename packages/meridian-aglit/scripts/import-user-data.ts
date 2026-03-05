@@ -24,10 +24,11 @@ function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function prefixName(name: string | undefined): string {
-  if (!name) return '[Imported] Unnamed';
-  if (name.startsWith('[Imported]')) return name;
-  return `[Imported] ${name}`;
+function normalizeName(name: string | undefined): string {
+  const trimmed = typeof name === 'string' ? name.trim() : '';
+  if (!trimmed) return 'Unnamed';
+  const withoutLegacyPrefix = trimmed.replace(/^\[Imported\]\s*/i, '').trim();
+  return withoutLegacyPrefix || 'Unnamed';
 }
 
 function generateImportPrefix(seed: string): string {
@@ -84,7 +85,7 @@ async function run(): Promise<void> {
     const originalId = String(clone.id || '');
     const newId = `${importPrefix}${originalId}`;
     clone.id = newId;
-    clone.name = prefixName(typeof clone.name === 'string' ? clone.name : undefined);
+    clone.name = normalizeName(typeof clone.name === 'string' ? clone.name : undefined);
     clone.remoteMcpEnabled = false;
     clone.remotePublicChatEnabled = false;
     clone.importSource = {
@@ -93,7 +94,10 @@ async function run(): Promise<void> {
       sourceUrl,
     };
 
-    const security = (clone.securityConfig || {}) as Record<string, unknown>;
+    const security =
+      clone.securityConfig && typeof clone.securityConfig === 'object'
+        ? (clone.securityConfig as Record<string, unknown>)
+        : null;
     if (security) {
       const browserProfileId = prefixedProfileId(
         typeof security.browserProfileId === 'string' ? security.browserProfileId : undefined
@@ -110,6 +114,8 @@ async function run(): Promise<void> {
         ...(terminalProfileId ? { terminalProfileId } : {}),
         ...(desktopAppProfileId ? { desktopAppProfileId } : {}),
       };
+    } else {
+      delete clone.securityConfig;
     }
 
     agentsJson.list = agentsJson.list.filter(existing => {
@@ -126,7 +132,7 @@ async function run(): Promise<void> {
     const originalId = String(clone.id || '');
     const newId = `${importPrefix}${originalId}`;
     clone.id = newId;
-    clone.name = prefixName(typeof clone.name === 'string' ? clone.name : undefined);
+    clone.name = normalizeName(typeof clone.name === 'string' ? clone.name : undefined);
     clone.createdAt = clone.createdAt || now;
     clone.updatedAt = now;
     clone.version = typeof clone.version === 'number' ? clone.version : 1;
@@ -142,7 +148,7 @@ async function run(): Promise<void> {
     const originalId = String(clone.id || '');
     const newId = `${importPrefix}${originalId}`;
     clone.id = newId;
-    clone.name = prefixName(typeof clone.name === 'string' ? clone.name : undefined);
+    clone.name = normalizeName(typeof clone.name === 'string' ? clone.name : undefined);
     clone.createdAt = clone.createdAt || now;
     clone.updatedAt = now;
     clone.version = typeof clone.version === 'number' ? clone.version : 1;
@@ -158,7 +164,7 @@ async function run(): Promise<void> {
     const originalId = String(clone.id || '');
     const newId = `${importPrefix}${originalId}`;
     clone.id = newId;
-    clone.name = prefixName(typeof clone.name === 'string' ? clone.name : undefined);
+    clone.name = normalizeName(typeof clone.name === 'string' ? clone.name : undefined);
     clone.createdAt = clone.createdAt || now;
     clone.updatedAt = now;
     clone.version = typeof clone.version === 'number' ? clone.version : 1;

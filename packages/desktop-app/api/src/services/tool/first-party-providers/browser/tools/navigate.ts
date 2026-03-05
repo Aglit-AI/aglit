@@ -25,6 +25,15 @@ const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set([
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
+const isRedditHost = (value: string): boolean => {
+  try {
+    const hostname = new URL(value).hostname.trim().toLowerCase();
+    return hostname === 'reddit.com' || hostname.endsWith('.reddit.com');
+  } catch {
+    return false;
+  }
+};
+
 export const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
   if (typeof value !== 'string') {
     return false;
@@ -216,6 +225,7 @@ export class NavigateTool extends BaseBrowserTool {
         : true;
     const runtime = resolveNavigateRuntime(args, windowId);
     const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
+    const forcePlaywrightForDomain = hasNonEmptyString(args.url) && isRedditHost(args.url);
 
     const navigationOptions: BrowserSecurityOptions = {
       browserProfileId: args.browserProfileId,
@@ -230,9 +240,11 @@ export class NavigateTool extends BaseBrowserTool {
       forcePlaywright:
         runtime === 'electron-automation'
           ? true
-          : isTaskSession
-            ? false
-            : Boolean(args.forcePlaywright),
+          : forcePlaywrightForDomain
+            ? true
+            : isTaskSession
+              ? false
+              : Boolean(args.forcePlaywright),
       electronAutomationAppId,
       tabId,
       openInNewTab:

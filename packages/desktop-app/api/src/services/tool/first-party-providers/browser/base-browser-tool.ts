@@ -433,9 +433,18 @@ export abstract class BaseBrowserTool extends BaseTool {
       originalContent,
       runResult.sessionId
     );
+    const actionType =
+      typeof (resultWithCapture._meta as Record<string, unknown> | undefined)?.action === 'string'
+        ? ((resultWithCapture._meta as Record<string, unknown>).action as string).trim()
+        : '';
+    const isHistoryOnlyAction = actionType === 'list_history';
+    if (isHistoryOnlyAction) {
+      // History listing is profile-scoped read-only metadata; never open/annotate live streams for it.
+      return this.stripScreenshotMetadata(resultWithCapture);
+    }
 
     // Start browser stream BEFORE annotation so the stream exists when we try to annotate
-    await this.ensureBrowserStreamStarted(resultWithCapture, args, context);
+    await this.ensureBrowserStreamStarted(resultWithCapture, runResult.sessionId, args, context);
 
     const annotatedResult = await this.annotateBrowserAction(
       resultWithCapture,
@@ -704,20 +713,22 @@ export abstract class BaseBrowserTool extends BaseTool {
    */
   private async ensureBrowserStreamStarted(
     result: CallToolResult,
+    sessionIdentifier: string | string[] | undefined,
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<void> {
     try {
       const agentId = (args?.agentId as string | undefined) ?? context?.agentId;
-      const sessionId = context?.sessionId;
+      const browserSessionId = Array.isArray(sessionIdentifier)
+        ? sessionIdentifier.find(Boolean)
+        : sessionIdentifier;
 
-      if (!agentId || !sessionId) {
+      if (!agentId || !browserSessionId) {
         return;
       }
 
-      // Get appId and windowId from result _meta only (not metadata)
+      // Get windowId from result _meta/args for stream identity.
       const meta = result._meta as Record<string, unknown> | undefined;
-      let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       const rawMetaWindowId = meta?.windowId;
       const rawArgsWindowId = args?.windowId;
       const windowId =
@@ -737,22 +748,42 @@ export abstract class BaseBrowserTool extends BaseTool {
         return;
       }
       if (isElectronAutomationWindowId(windowId)) {
-        // Logical CDP targets (electron-automation:*) are not OS window IDs and cannot
-        // produce desktop app streams directly.
+        // Logical CDP targets (electron-automation:*) are not browser windows.
         return;
       }
 
-      if (this.browserService.isExtensionSession(sessionId, agentId)) {
+      const isOsaSession =
+        typeof (this.browserService as { isOSASession?: unknown }).isOSASession === 'function'
+          ? this.browserService.isOSASession(browserSessionId, agentId, windowId)
+          : false;
+      if (!isOsaSession) {
+        if (
+          typeof (this.browserService as { captureBrowserLiveFrameNow?: unknown })
+            .captureBrowserLiveFrameNow === 'function'
+        ) {
+          await this.browserService.captureBrowserLiveFrameNow(
+            browserSessionId,
+            agentId,
+            windowId,
+            this.id
+          );
+        } else {
+          await this.browserService.captureExtensionLiveFrameNow(
+            browserSessionId,
+            agentId,
+            windowId,
+            this.id
+          );
+        }
         return;
       }
 
-      // If appId is missing but we have windowId, look it up from window management service
+      let appId = meta && typeof meta.appId === 'string' ? meta.appId : undefined;
       if (!appId) {
         try {
           const windowInfo = await getWindowById(windowId);
           if (windowInfo?.appId) {
             appId = windowInfo.appId;
-            console.log(`[BaseBrowserTool] Looked up appId from windowId: ${windowId} -> ${appId}`);
           }
         } catch (lookupError) {
           console.warn(
@@ -761,34 +792,17 @@ export abstract class BaseBrowserTool extends BaseTool {
           );
         }
       }
-
       if (!appId) {
-        console.log(
-          `[BaseBrowserTool] Cannot start stream - missing appId and could not look it up from windowId (${windowId})`
-        );
         return;
       }
 
-      const streamId = windowId;
-
-      console.log(`[BaseBrowserTool] Ensuring browser stream started:`, {
-        agentId,
-        sessionId,
-        appId,
-        windowId,
-        streamId,
-      });
-
-      // Start the stream via DesktopService
       const desktopService = container.resolve(DesktopService);
       await desktopService.ensureDesktopStreamStarted({
         agentId,
-        sessionId,
-        streamId,
+        sessionId: context?.sessionId ?? browserSessionId,
+        streamId: windowId,
         streamType: 'app',
         label: appId,
-        // Browser sessions can sit on long waits (generation/download polling) and should
-        // not be auto-stopped by short inactivity timers.
         alwaysOn: true,
         captureTarget: {
           type: 'app',
@@ -796,8 +810,6 @@ export abstract class BaseBrowserTool extends BaseTool {
           windowId,
         },
       });
-
-      console.log(`[BaseBrowserTool] Browser stream started: ${streamId}`);
     } catch (error) {
       console.warn('[BaseBrowserTool] Failed to start browser stream:', error);
     }
@@ -1484,20 +1496,11 @@ export abstract class BaseBrowserTool extends BaseTool {
       if (!normalizedBrowserSessionId) {
         return;
       }
-
-      const isExtensionSession = this.browserService.isExtensionSession(
-        normalizedBrowserSessionId,
-        agentId,
-        windowId
-      );
-      if (isExtensionSession) {
-        await this.browserService.captureExtensionLiveFrameNow(
-          normalizedBrowserSessionId,
-          agentId,
-          windowId,
-          this.id
-        );
-      } else if (appId && windowId) {
+      const isOsaSession =
+        !!windowId &&
+        typeof (this.browserService as { isOSASession?: unknown }).isOSASession === 'function' &&
+        this.browserService.isOSASession(normalizedBrowserSessionId, agentId, windowId);
+      if (isOsaSession && appId && windowId) {
         await desktopService.captureAppFrame({
           agentId,
           sessionId,
@@ -1505,6 +1508,25 @@ export abstract class BaseBrowserTool extends BaseTool {
           appId,
           windowId,
         });
+        return;
+      }
+      if (
+        typeof (this.browserService as { captureBrowserLiveFrameNow?: unknown })
+          .captureBrowserLiveFrameNow === 'function'
+      ) {
+        await this.browserService.captureBrowserLiveFrameNow(
+          normalizedBrowserSessionId,
+          agentId,
+          windowId,
+          this.id
+        );
+      } else {
+        await this.browserService.captureExtensionLiveFrameNow(
+          normalizedBrowserSessionId,
+          agentId,
+          windowId,
+          this.id
+        );
       }
     };
 

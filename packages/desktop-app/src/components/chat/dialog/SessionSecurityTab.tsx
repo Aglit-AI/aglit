@@ -97,25 +97,37 @@ export const SessionSecurityTab = memo(function SessionSecurityTab({
   const terminalProfileDef = getTerminalProfileSettings(sessionProfiles.terminalProfileId);
   const desktopAppProfileDef = getDesktopAppProfileSettings(sessionProfiles.desktopAppProfileId);
 
-  // Merge full profile data with managed profile definitions (full data takes precedence)
-  const browserData = sessionProfiles.browserProfile ?? {
-    name: browserProfileDef?.name,
-    description: browserProfileDef?.description,
-    allowedOrigins: browserProfileDef?.settings.securitySettings?.allowedOrigins,
+  // Merge field-by-field so partial snapshots still inherit managed restrictions by profile id.
+  const browserData = {
+    id: sessionProfiles.browserProfile?.id ?? browserProfileDef?.id,
+    name: sessionProfiles.browserProfile?.name ?? browserProfileDef?.name,
+    description: sessionProfiles.browserProfile?.description ?? browserProfileDef?.description,
+    allowedOrigins:
+      sessionProfiles.browserProfile?.allowedOrigins ??
+      browserProfileDef?.settings.securitySettings?.allowedOrigins,
   };
-  const terminalData = sessionProfiles.terminalProfile ?? {
-    name: terminalProfileDef?.name,
-    description: terminalProfileDef?.description,
-    allowedCommands: (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
-    allowedReadDirectories: (terminalProfileDef?.settings.securitySettings as any)
-      ?.allowedReadDirectories,
-    allowedWriteDirectories: (terminalProfileDef?.settings.securitySettings as any)
-      ?.allowedWriteDirectories,
+  const terminalData = {
+    id: sessionProfiles.terminalProfile?.id ?? terminalProfileDef?.id,
+    name: sessionProfiles.terminalProfile?.name ?? terminalProfileDef?.name,
+    description: sessionProfiles.terminalProfile?.description ?? terminalProfileDef?.description,
+    allowedCommands:
+      sessionProfiles.terminalProfile?.allowedCommands ??
+      (terminalProfileDef?.settings.securitySettings as any)?.allowedCommands,
+    allowedReadDirectories:
+      sessionProfiles.terminalProfile?.allowedReadDirectories ??
+      (terminalProfileDef?.settings.securitySettings as any)?.allowedReadDirectories,
+    allowedWriteDirectories:
+      sessionProfiles.terminalProfile?.allowedWriteDirectories ??
+      (terminalProfileDef?.settings.securitySettings as any)?.allowedWriteDirectories,
   };
-  const desktopAppData = sessionProfiles.desktopAppProfile ?? {
-    name: desktopAppProfileDef?.name,
-    description: desktopAppProfileDef?.description,
-    allowedAppIds: desktopAppProfileDef?.settings.securitySettings.allowedAppIds,
+  const desktopAppData = {
+    id: sessionProfiles.desktopAppProfile?.id ?? desktopAppProfileDef?.id,
+    name: sessionProfiles.desktopAppProfile?.name ?? desktopAppProfileDef?.name,
+    description:
+      sessionProfiles.desktopAppProfile?.description ?? desktopAppProfileDef?.description,
+    allowedAppIds:
+      sessionProfiles.desktopAppProfile?.allowedAppIds ??
+      desktopAppProfileDef?.settings.securitySettings.allowedAppIds,
   };
 
   return (

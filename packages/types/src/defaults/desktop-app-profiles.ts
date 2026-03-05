@@ -1,6 +1,7 @@
 export const DEFAULT_DESKTOP_APP_PROFILE_IDS = {
   ALL_APPS_AND_DESKTOP: 'desktop-app-profile-all-access',
   BROWSER_ONLY: 'desktop-app-profile-browser-only',
+  AGLIT_BROWSER_ONLY: 'desktop-app-profile-aglit-browser-only',
 } as const;
 
 export type DefaultDesktopAppProfileId =
@@ -79,6 +80,23 @@ export const MANAGED_DESKTOP_APP_PROFILE_DEFINITIONS: ReadonlyArray<ManagedDeskt
         metadata: {
           managed: true,
           categories: ['System'],
+        },
+      },
+    },
+    {
+      id: DEFAULT_DESKTOP_APP_PROFILE_IDS.AGLIT_BROWSER_ONLY,
+      slug: 'aglit-browser-only',
+      name: 'Aglit Browser-Only Desktop Access',
+      description:
+        'Restrict desktop automation to browser applications for internal web workflows.',
+      version: 1,
+      settings: {
+        securitySettings: {
+          allowedAppIds: [...DEFAULT_BROWSER_APP_BUNDLE_IDS],
+        },
+        metadata: {
+          managed: true,
+          categories: ['Aglit'],
         },
       },
     },

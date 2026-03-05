@@ -31,6 +31,8 @@ interface StreamingTarget {
   streamId?: string;
   /** True when request is explicitly user-initiated (allows interactive streaming) */
   userInitiated?: boolean;
+  /** Browser automation stream (extension or Playwright screenshot capture path) */
+  browserAutomation?: boolean;
 }
 
 /**
@@ -155,6 +157,16 @@ export class ToolExecutionStreamingInterceptor {
       normalizedWindowId.startsWith('electron-automation:') ||
       normalizedWindowId.startsWith('aglit-self:')
     );
+  }
+
+  private isBrowserAutomationTarget(target: StreamingTarget): boolean {
+    if (target.browserAutomation === true) {
+      return true;
+    }
+
+    const appId = target.appId?.trim().toLowerCase() ?? '';
+    const streamId = target.streamId?.trim().toLowerCase() ?? '';
+    return appId === 'browser' || streamId.startsWith('browser-tab:');
   }
 
   private isUserInitiatedToolAction(source?: Record<string, unknown> | null): boolean {
@@ -402,6 +414,7 @@ export class ToolExecutionStreamingInterceptor {
           appId: this.browserService.getExtensionAppId(),
           windowId: extensionStreamWindowId,
           streamId: this.browserService.getExtensionStreamId(extensionStreamWindowId),
+          browserAutomation: true,
         };
       }
 
@@ -592,7 +605,7 @@ export class ToolExecutionStreamingInterceptor {
   private extractStreamingTarget(
     toolId: string,
     result: CallToolResult,
-    _context?: ToolExecutionContext
+    context?: ToolExecutionContext
   ): StreamingTarget | null {
     const meta = (result as any)?._meta as Record<string, unknown> | undefined;
     if (this.shouldSkipBrowserNavigateStream(toolId, meta)) {
@@ -611,6 +624,7 @@ export class ToolExecutionStreamingInterceptor {
           this.browserService.getExtensionAppId(),
         windowId: this.normalizeStreamWindowId(metaStreamId, 'browser'),
         streamId: metaStreamId,
+        browserAutomation: true,
       };
     }
 
@@ -638,7 +652,21 @@ export class ToolExecutionStreamingInterceptor {
         // Browser tool didn't provide required metadata - skip streaming
         return null;
       }
-      return { appId, windowId };
+      const normalizedWindowId = this.normalizeStreamWindowId(windowId, 'browser') ?? windowId;
+      const hasOsaResolver =
+        typeof (this.browserService as { isOSASession?: unknown }).isOSASession === 'function';
+      const isOsaBrowserSession = Boolean(
+        context?.sessionId &&
+        context?.agentId &&
+        normalizedWindowId &&
+        hasOsaResolver &&
+        this.browserService.isOSASession(context.sessionId, context.agentId, normalizedWindowId)
+      );
+      return {
+        appId,
+        windowId: normalizedWindowId,
+        browserAutomation: !isOsaBrowserSession,
+      };
     }
 
     // Terminal tools: use 'terminal' as appId, terminalId as windowId
@@ -686,6 +714,10 @@ export class ToolExecutionStreamingInterceptor {
     if (normalizedAppId === 'terminal') {
       // Terminal streams are managed by the terminal automation service
       // No action needed here - they're already streaming
+      this.activeStreamKeys.add(streamKey);
+    } else if (this.isBrowserAutomationTarget(target)) {
+      // Browser streams are screenshot-driven via BrowserAutomationService
+      // and should never flow through desktop app window capture.
       this.activeStreamKeys.add(streamKey);
     } else if (normalizedAppId === 'browser' || streamKey.startsWith('browser-tab:')) {
       this.activeStreamKeys.add(streamKey);
@@ -829,22 +861,25 @@ export class ToolExecutionStreamingInterceptor {
       this.lastCaptureTime.set(streamKey, now);
     }
 
-    if (target.appId && target.appId.toLowerCase() === 'browser') {
-      await this.browserService.captureExtensionLiveFrameNow(
-        sessionId,
-        agentId,
-        target.windowId,
-        'ToolExecutionStreamingInterceptor'
-      );
-      return;
-    }
-    if (streamKey.startsWith('browser-tab:')) {
-      await this.browserService.captureExtensionLiveFrameNow(
-        sessionId,
-        agentId,
-        target.windowId,
-        'ToolExecutionStreamingInterceptor'
-      );
+    if (this.isBrowserAutomationTarget(target)) {
+      if (
+        typeof (this.browserService as { captureBrowserLiveFrameNow?: unknown })
+          .captureBrowserLiveFrameNow === 'function'
+      ) {
+        await this.browserService.captureBrowserLiveFrameNow(
+          sessionId,
+          agentId,
+          target.windowId,
+          'ToolExecutionStreamingInterceptor'
+        );
+      } else {
+        await this.browserService.captureExtensionLiveFrameNow(
+          sessionId,
+          agentId,
+          target.windowId,
+          'ToolExecutionStreamingInterceptor'
+        );
+      }
       return;
     }
 

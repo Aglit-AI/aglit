@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PACKAGE_MANIFEST } from '../dist/src/manifest.js';
+import { assertExportSanity } from './export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +19,12 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = PACKAGE_MANIFEST;
+  await assertExportSanity({
+    packageRoot: path.resolve(__dirname, '..'),
+    packageName: PACKAGE_MANIFEST.slug,
+    companyLogoUrl: PACKAGE_MANIFEST.companyLogoUrl,
+    resources,
+  });
 
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),

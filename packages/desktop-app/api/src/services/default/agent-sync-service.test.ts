@@ -55,7 +55,7 @@ describe('AgentSyncService import prefixing', () => {
     });
 
     expect(sanitized.id).toBe(`${prefix}${sourceAgent.id}`);
-    expect(sanitized.name).toBe('[Imported] Ethan');
+    expect(sanitized.name).toBe('Ethan');
     expect(sanitized.securityConfig?.browserProfileId).toBe(
       `${prefix}${sourceAgent.securityConfig?.browserProfileId}`
     );

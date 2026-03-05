@@ -26,6 +26,7 @@ function run(): void {
   const agent = resources.agents[0];
   assert(agent?.id === MERIDIAN_LUCAS_AGENT_ID, 'Expected Meridian Lucas agent id.');
   assert(agent?.name === 'Lucas (Meridian)', 'Expected Meridian Lucas agent name.');
+  assert(!agent?.securityConfig, 'Meridian Lucas should not enforce profile constraints.');
   assert(Array.isArray(agent?.toolIds), 'Expected Meridian Lucas toolIds to be configured.');
   const requiredTools = [
     'p1_chat',

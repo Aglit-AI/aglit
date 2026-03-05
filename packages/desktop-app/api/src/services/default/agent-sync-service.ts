@@ -628,12 +628,13 @@ export class AgentSyncService {
   }
 
   /**
-   * Adds [Imported] prefix to a name, preserving original if already prefixed.
+   * Normalizes imported resource names and strips legacy "[Imported]" prefixes.
    */
-  private prefixResourceName(name: string | undefined): string {
-    if (!name) return '[Imported] Unnamed';
-    if (name.startsWith('[Imported]')) return name;
-    return `[Imported] ${name}`;
+  private normalizeResourceName(name: string | undefined): string {
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) return 'Unnamed';
+    const withoutLegacyPrefix = trimmed.replace(/^\[Imported\]\s*/i, '').trim();
+    return withoutLegacyPrefix || 'Unnamed';
   }
 
   private sanitizeAgentForImport(
@@ -654,8 +655,7 @@ export class AgentSyncService {
       clone.id = `${importPrefix}${originalId}`;
     }
 
-    // Add [Imported] prefix to name
-    clone.name = this.prefixResourceName(clone.name);
+    clone.name = this.normalizeResourceName(clone.name);
 
     // Update security config with prefixed profile IDs
     if (clone.securityConfig) {
@@ -761,7 +761,7 @@ export class AgentSyncService {
 
   /**
    * Import browser profiles, terminal profiles, and desktop app profiles from archive
-   * with prefixed IDs, [Imported] names, and import source tracking.
+   * with prefixed IDs and import source tracking.
    */
   private async importProfilesFromArchive(
     zip: AdmZip,
@@ -780,7 +780,7 @@ export class AgentSyncService {
           for (const profile of profiles) {
             if (!profile?.id) continue;
             const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.prefixResourceName(profile.name);
+            const prefixedName = this.normalizeResourceName(profile.name);
 
             await this.browserProfileService.upsertImportedProfile(profile, {
               targetId: prefixedId,
@@ -805,7 +805,7 @@ export class AgentSyncService {
           for (const profile of profiles) {
             if (!profile?.id) continue;
             const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.prefixResourceName(profile.name);
+            const prefixedName = this.normalizeResourceName(profile.name);
 
             // Store terminal profile with prefixed ID, name, and import source
             await this.storageManager.put('terminal-profiles', prefixedId, {
@@ -830,7 +830,7 @@ export class AgentSyncService {
           for (const profile of profiles) {
             if (!profile?.id) continue;
             const prefixedId = `${importPrefix}${profile.id}`;
-            const prefixedName = this.prefixResourceName(profile.name);
+            const prefixedName = this.normalizeResourceName(profile.name);
 
             // Store desktop app profile with prefixed ID, name, and import source
             await this.storageManager.put('desktop-app-profiles', prefixedId, {

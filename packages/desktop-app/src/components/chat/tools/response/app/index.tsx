@@ -185,14 +185,20 @@ export const NotesResponse = memo(({ args, isError, _meta }: ToolResponseProps) 
           {previewNotes.map((note, index) => (
             <div
               key={`${note.id || note.title || index}`}
-              className="rounded border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
+              className="overflow-hidden rounded border border-yellow-400/20 bg-slate-900/70 p-2 text-xs text-slate-300"
             >
-              <div className="border-l-4 border-yellow-400/70 pl-2">
-                <div className="font-semibold text-slate-100">
+              <div className="min-w-0 border-l-2 border-yellow-400/70 pl-2.5">
+                <div className="break-words text-[11px] font-semibold leading-snug text-slate-100">
                   {note.title || t('toolResponse.untitled')}
                 </div>
-                {note.folder && <div className="text-[11px] text-yellow-200">{note.folder}</div>}
-                {note.body && <div className="mt-1 line-clamp-3 text-slate-300">{note.body}</div>}
+                {note.folder && (
+                  <div className="break-words text-[11px] text-yellow-200">{note.folder}</div>
+                )}
+                {note.body && (
+                  <div className="mt-1 line-clamp-3 break-words text-slate-300 leading-relaxed">
+                    {note.body}
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -419,4 +425,3 @@ export const PhotosResponse = memo(({ args, isError, _meta }: ToolResponseProps)
   );
 });
 PhotosResponse.displayName = 'PhotosResponse';
-

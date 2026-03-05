@@ -536,8 +536,7 @@ export class TerminalProfileService extends BaseProfileService<TerminalProfileRe
 
     const profile: TerminalProfile = {
       id: targetId,
-      name:
-        options.nameOverride ?? definition.name ?? existing?.name ?? '[Imported] Terminal Profile',
+      name: options.nameOverride ?? definition.name ?? existing?.name ?? 'Terminal Profile',
       description: definition.description ?? existing?.description ?? '',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,

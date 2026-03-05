@@ -313,9 +313,20 @@ export class QueryDomTool extends BaseBrowserTool {
       }
     }
 
-    if (args.tabId !== undefined && this.getTabId(args) === undefined) {
+    if (args.tabId !== undefined && this.getTabId({ tabId: args.tabId }) === undefined) {
       throw new Error('tabId must be a number');
     }
+    if (args.tabIndex !== undefined && this.getTabId({ tabId: args.tabIndex }) === undefined) {
+      throw new Error('tabIndex must be a number');
+    }
+  }
+
+  private resolveRequestedTabIdentifier(args: Record<string, any>): number | undefined {
+    const tabId = this.getTabId({ tabId: args?.tabId });
+    if (typeof tabId === 'number') {
+      return tabId;
+    }
+    return this.getTabId({ tabId: args?.tabIndex });
   }
 
   private buildQueryScript(params: {
@@ -473,7 +484,39 @@ export class QueryDomTool extends BaseBrowserTool {
       browserProfileId: args?.browserProfileId,
     });
     const resolvedWindowId = ensured.windowId ?? windowId;
-    const resolvedTabId = this.getTabId(args);
+    const requestedTabId = this.resolveRequestedTabIdentifier(args);
+    let resolvedTabId = requestedTabId;
+    if (
+      ensured.runtime === 'extension' &&
+      args?.tabId === undefined &&
+      typeof args?.tabIndex === 'number' &&
+      Number.isFinite(args.tabIndex)
+    ) {
+      const normalizedIndex = Math.trunc(args.tabIndex);
+      const tabs = await this.browserService.getAllPages(sessionId);
+      const tabFromIndex = tabs.find(tab => tab.index === normalizedIndex);
+      if (typeof tabFromIndex?.tabId === 'number') {
+        resolvedTabId = tabFromIndex.tabId;
+      } else {
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text: `DOM query failed: tabIndex ${normalizedIndex} did not resolve to an extension tab id.`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            action: 'query_dom',
+            agentId,
+            windowId: resolvedWindowId,
+            tabId: normalizedIndex,
+            selector: String(args.selector ?? ''),
+          },
+        };
+        return { result, sessionId, skipAutomaticCapture: true };
+      }
+    }
 
     const selector = String(args.selector).trim();
     const requestedLimit = Number.isInteger(args.limit) ? args.limit : DEFAULT_LIMIT;

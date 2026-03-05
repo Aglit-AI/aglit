@@ -3,10 +3,12 @@
  * Displays and optionally allows editing of allowed origins for browser profiles.
  */
 import { useEffect, useMemo, useState } from 'react';
+
 import { Globe, Shield } from 'lucide-react';
+
+import { sanitizeDisplayText } from '../../utils/sanitize';
 import { SecuritySectionCard } from './SecuritySectionCard';
 import { StringListEditor } from './StringListEditor';
-import { sanitizeDisplayText } from '../../utils/sanitize';
 
 export interface BrowserSecurityCardProps {
   /** Profile name (optional, for display) */
@@ -42,7 +44,7 @@ export interface BrowserSecurityCardProps {
 export function BrowserSecurityCard({
   name,
   description,
-  allowedOrigins = [],
+  allowedOrigins,
   onOriginsChange,
   disabled = false,
   disabledTooltip,
@@ -56,25 +58,28 @@ export function BrowserSecurityCard({
   className = '',
 }: BrowserSecurityCardProps) {
   const isReadOnly = !onOriginsChange;
+  const hasOriginData = Array.isArray(allowedOrigins);
+  const normalizedOrigins = hasOriginData ? allowedOrigins : [];
 
   // Sanitize user-controlled content for XSS prevention
   const safeName = sanitizeDisplayText(name, 128);
   const safeDescription = sanitizeDisplayText(description, 500);
-  const safeOrigins = allowedOrigins.map(o => sanitizeDisplayText(o, 256));
+  const safeOrigins = normalizedOrigins.map(o => sanitizeDisplayText(o, 256));
 
   const hasRestrictions = safeOrigins.length > 0;
 
   const statusText = useMemo(() => {
+    if (!hasOriginData) {
+      return 'Website restrictions unavailable';
+    }
     if (!hasRestrictions) {
-      return 'No restrictions (full internet access)';
+      return 'No website restrictions configured';
     }
     return `Restricted to ${safeOrigins.length} origin${safeOrigins.length === 1 ? '' : 's'}`;
-  }, [safeOrigins.length, hasRestrictions]);
+  }, [safeOrigins.length, hasOriginData, hasRestrictions]);
 
   const icon = (
-    <Globe className={`h-5 w-5 ${
-      variant === 'preview' ? 'text-blue-400' : 'text-sky-500'
-    }`} />
+    <Globe className={`h-5 w-5 ${variant === 'preview' ? 'text-blue-400' : 'text-sky-500'}`} />
   );
 
   // Build title based on whether to show profile type prefix
@@ -111,16 +116,14 @@ export function BrowserSecurityCard({
         className={className}
       >
         <div>
-          <span className="text-xs text-blue-300/60 block mb-2">
-            Allowed Origins:
-          </span>
+          <span className="text-xs text-blue-300/60 block mb-2">Allowed Origins:</span>
           {hasRestrictions ? (
             <>
               <div className="flex flex-wrap gap-1.5">
                 {paginatedOrigins.map((origin, idx) => (
                   <span
                     key={`${origin}-${idx}`}
-                    className="px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
+                    className="break-all px-2 py-1 rounded bg-slate-700/50 text-xs text-blue-200/70 font-mono"
                   >
                     {origin}
                   </span>
@@ -147,9 +150,7 @@ export function BrowserSecurityCard({
                       type="button"
                       className="rounded border border-slate-700/70 px-2 py-0.5 text-[11px] text-slate-200 hover:border-slate-500 disabled:opacity-40 disabled:hover:border-slate-700"
                       onClick={() =>
-                        setOriginPage(prev =>
-                          Math.min(prev + 1, totalOriginPages - 1)
-                        )
+                        setOriginPage(prev => Math.min(prev + 1, totalOriginPages - 1))
                       }
                       disabled={originPage >= totalOriginPages - 1}
                     >
@@ -159,9 +160,13 @@ export function BrowserSecurityCard({
                 </div>
               )}
             </>
-          ) : (
+          ) : hasOriginData ? (
             <span className="px-2 py-1 rounded bg-yellow-500/20 border border-yellow-400/30 text-xs text-yellow-200/80">
-              Has access to all websites (no restrictions)
+              No website restrictions configured (full internet access)
+            </span>
+          ) : (
+            <span className="px-2 py-1 rounded bg-slate-700/40 border border-slate-600/60 text-xs text-slate-300">
+              Website restrictions unavailable for this session
             </span>
           )}
         </div>
@@ -178,7 +183,7 @@ export function BrowserSecurityCard({
       </div>
 
       <StringListEditor
-        values={allowedOrigins}
+        values={normalizedOrigins}
         onChange={onOriginsChange}
         placeholder={placeholder}
         addPlaceholder={addPlaceholder}

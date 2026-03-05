@@ -275,11 +275,7 @@ export class DesktopAppProfileService extends BaseProfileService<DesktopAppProfi
 
     const profile: DesktopAppProfile = {
       id: targetId,
-      name:
-        options.nameOverride ??
-        definition.name ??
-        existing?.name ??
-        '[Imported] Desktop App Profile',
+      name: options.nameOverride ?? definition.name ?? existing?.name ?? 'Desktop App Profile',
       description: definition.description ?? existing?.description ?? '',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,

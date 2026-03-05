@@ -37,6 +37,7 @@ describe('QueryDomTool', () => {
     const browserService = {
       ensureSessionForAgent: jest.fn().mockResolvedValue({ windowId: 'window-123' }),
       executeJavaScript: jest.fn(),
+      getAllPages: jest.fn().mockResolvedValue([]),
     };
 
     return {
@@ -189,6 +190,91 @@ describe('QueryDomTool', () => {
     expect(meta.queryDom.matches[0].bounds.width).toBe(80);
     expect((runResult.result.content as Array<{ text: string }>)[0]?.text).toContain(
       '@ (120.457, 451.235)'
+    );
+  });
+
+  it('forwards tabIndex to Playwright-backed query execution', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.ensureSessionForAgent.mockResolvedValue({
+      windowId: 'window-123',
+      runtime: 'playwright',
+    });
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        url: 'https://www.reddit.com/search/?q=browser+automation&sort=new',
+        title: 'browser automation - Reddit Search!',
+        totalMatched: 0,
+        returnedCount: 0,
+        truncated: false,
+        matches: [],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'a[href*="/comments/"]',
+        tabIndex: 1,
+        windowId: 'window-123',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+      'window-123',
+      expect.any(String),
+      { tabId: 1 }
+    );
+  });
+
+  it('maps extension tabIndex to extension tabId', async () => {
+    const { tool, browserService } = buildTool();
+    browserService.ensureSessionForAgent.mockResolvedValue({
+      windowId: 'browser-tab:999',
+      runtime: 'extension',
+    });
+    browserService.getAllPages.mockResolvedValue([
+      { index: 0, tabId: 101, url: 'about:blank', title: '', isActive: true },
+      {
+        index: 1,
+        tabId: 202,
+        url: 'https://www.reddit.com/search/?q=browser+automation&sort=new',
+        title: 'browser automation - Reddit Search!',
+        isActive: false,
+      },
+    ]);
+    browserService.executeJavaScript.mockResolvedValue({
+      success: true,
+      returnValue: {
+        ok: true,
+        url: 'https://www.reddit.com/search/?q=browser+automation&sort=new',
+        title: 'browser automation - Reddit Search!',
+        totalMatched: 0,
+        returnedCount: 0,
+        truncated: false,
+        matches: [],
+      },
+    });
+
+    const runResult = await (tool as any).executeWithBrowser(
+      {
+        selector: 'a[href*="/comments/"]',
+        tabIndex: 1,
+        windowId: 'browser-tab:999',
+        agentId: 'agent-1',
+      },
+      { sessionId: 'session-1', agentId: 'agent-1' } as ToolExecutionContext
+    );
+
+    expect(runResult.result.isError).toBe(false);
+    expect(browserService.getAllPages).toHaveBeenCalledWith('session-1');
+    expect(browserService.executeJavaScript).toHaveBeenCalledWith(
+      'browser-tab:999',
+      expect.any(String),
+      { tabId: 202 }
     );
   });
 

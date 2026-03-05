@@ -80,6 +80,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private static readonly EXTENSION_STREAM_PREFIX = 'browser-tab:';
   private static readonly EXTENSION_APP_ID = 'com.google.Chrome';
   private static readonly EXTENSION_APP_NAME = 'Google Chrome';
+  private static readonly PLAYWRIGHT_CAPTURE_COOLDOWN_MS = 900;
   private readonly storageManagerRef: FileStorageManager;
   private readonly desktopProvider: DesktopAutomationBrowserProvider;
   private readonly browserProfileServiceRef: BrowserProfileService;
@@ -92,6 +93,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   private extensionAppIconCache?: string | null;
   private readonly extensionCaptureInFlight = new Map<string, Promise<void>>();
   private readonly extensionLastCaptureAt = new Map<string, number>();
+  private readonly playwrightCaptureInFlight = new Map<string, Promise<void>>();
+  private readonly playwrightLastCaptureAt = new Map<string, number>();
   private static readonly EXTENSION_CAPTURE_COOLDOWN_MS = 1200;
 
   constructor(
@@ -155,11 +158,16 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     const normalized = url.trim().toLowerCase();
+    const isWebStoreUrl =
+      normalized.startsWith('https://chromewebstore.google.com/') ||
+      normalized.startsWith('https://chrome.google.com/webstore') ||
+      normalized.startsWith('https://microsoftedge.microsoft.com/addons');
     return (
       normalized.length === 0 ||
       normalized.startsWith('chrome://') ||
       normalized.startsWith('edge://') ||
       normalized.startsWith('chrome-extension://') ||
+      isWebStoreUrl ||
       normalized === 'about:blank'
     );
   }
@@ -170,6 +178,19 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     const normalized = error.toLowerCase();
     return normalized.includes('not allowed') || normalized.includes('cdp_set_file_input_failed');
+  }
+
+  private isExtensionUnscriptableExecutionError(error: string | undefined): boolean {
+    if (!error || typeof error !== 'string') {
+      return false;
+    }
+    const normalized = error.toLowerCase();
+    return (
+      normalized.includes('cannot access contents of the page') ||
+      normalized.includes('extension manifest must request permission') ||
+      normalized.includes('frame with id 0 is showing error page') ||
+      normalized.includes('extensions gallery cannot be scripted')
+    );
   }
 
   getExtensionStreamId(windowId: string): string {
@@ -362,6 +383,23 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
 
+    // Enforce profile security policy for all browser actions:
+    // if a session/window is tied to a restricted profile (allowedOrigins), never use extension.
+    const extensionSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    const extensionProfilePreference = await this.resolveDesktopPreferenceFromProfile(
+      extensionSession?.browserProfileId
+    );
+    if (extensionProfilePreference === false) {
+      return false;
+    }
+    const playwrightSession = windowId ? this.getSessionByWindowIdentifier(windowId) : null;
+    const playwrightProfilePreference = await this.resolveDesktopPreferenceFromProfile(
+      playwrightSession?.browserProfileId
+    );
+    if (playwrightProfilePreference === false) {
+      return false;
+    }
+
     if (!windowId) {
       return true;
     }
@@ -422,17 +460,48 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
           : windowIdTabId;
 
     let resolvedTabId = targetTabId;
+    const explicitTabRequested = typeof tabId === 'number';
+    let cachedTabs: Awaited<ReturnType<typeof this.chromeExtensionService.listTabs>> | null = null;
+    const getTabs = async () => {
+      if (cachedTabs) return cachedTabs;
+      cachedTabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+      return cachedTabs;
+    };
+
+    // Validate inferred target tab ids so stale session/window ids do not force unscriptable execution.
+    if (typeof resolvedTabId === 'number' && !explicitTabRequested) {
+      try {
+        const tabs = await getTabs();
+        const matchingTab = tabs.find(
+          tab =>
+            typeof tab.id === 'number' &&
+            tab.id === resolvedTabId &&
+            !this.isExtensionRestrictedUrl(tab.url)
+        );
+        if (!matchingTab) {
+          resolvedTabId = undefined;
+        }
+      } catch {
+        // Best-effort only; concrete extension error below will include details.
+      }
+    }
+
     if (typeof resolvedTabId !== 'number') {
       let activeTabId: number | undefined;
       try {
-        const tabs = await this.chromeExtensionService.listTabs(this.withExtensionAvailability());
+        const tabs = await getTabs();
         activeTabId = tabs.find(tab => tab.active && typeof tab.id === 'number')?.id;
-        const preferredTab = tabs.find(
+        const activeScriptableTab = tabs.find(
+          tab =>
+            tab.active === true &&
+            typeof tab.id === 'number' &&
+            !this.isExtensionRestrictedUrl(tab.url)
+        );
+        const firstScriptableTab = tabs.find(
           tab => typeof tab.id === 'number' && !this.isExtensionRestrictedUrl(tab.url)
         );
-        if (preferredTab?.id) {
-          resolvedTabId = preferredTab.id;
-        } else {
+        resolvedTabId = activeScriptableTab?.id ?? firstScriptableTab?.id;
+        if (typeof resolvedTabId !== 'number') {
           // No scriptable tab exists; create a blank scriptable tab without relying on extension fallback.
           const opened = await this.chromeExtensionService.openTab(
             'data:text/html;charset=utf-8,<title>Aglit Blank Tab</title>',
@@ -443,9 +512,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
             if (typeof activeTabId === 'number' && activeTabId !== opened.tabId) {
               let activeAfterOpenTabId: number | undefined;
               try {
-                const afterTabs = await this.chromeExtensionService.listTabs(
-                  this.withExtensionAvailability()
-                );
+                cachedTabs = null;
+                const afterTabs = await getTabs();
                 activeAfterOpenTabId = afterTabs.find(
                   tab => tab.active && typeof tab.id === 'number'
                 )?.id;
@@ -466,12 +534,41 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       }
     }
 
-    const extensionResult = await this.chromeExtensionService.executeJavaScript(
+    let extensionResult = await this.chromeExtensionService.executeJavaScript(
       executableCode,
       this.withExtensionAvailability({
         tabId: resolvedTabId,
       })
     );
+    if (
+      !extensionResult.success &&
+      !explicitTabRequested &&
+      this.isExtensionUnscriptableExecutionError(extensionResult.error)
+    ) {
+      try {
+        cachedTabs = null;
+        const tabs = await getTabs();
+        const fallbackTab = tabs.find(
+          tab =>
+            typeof tab.id === 'number' &&
+            tab.id !== resolvedTabId &&
+            !this.isExtensionRestrictedUrl(tab.url)
+        );
+        if (fallbackTab?.id !== undefined) {
+          const retryResult = await this.chromeExtensionService.executeJavaScript(
+            executableCode,
+            this.withExtensionAvailability({ tabId: fallbackTab.id })
+          );
+          if (retryResult.success) {
+            extensionResult = retryResult;
+            resolvedTabId = fallbackTab.id;
+          }
+        }
+      } catch {
+        // Best-effort only; keep original extensionResult.
+      }
+    }
+
     if (extensionResult.success) {
       if (extensionSession) {
         const updatedTabId =
@@ -1694,30 +1791,56 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (!sessionId) {
       return { sessionId: options.sessionId, windowId: options.windowId };
     }
+    const requestedWindowId = typeof options.windowId === 'string' ? options.windowId.trim() : '';
+    const extensionAllowed = await this.shouldUseExtensionAutomation({
+      browserProfileId: options.browserProfileId,
+    });
+    if (!extensionAllowed) {
+      this.untrackExtensionSession(sessionId);
+    }
     if (this.hasSession(sessionId)) {
       const trackedSessionInfo = this.getSessionInfo(sessionId);
       const trackedWindowId =
         typeof trackedSessionInfo?.windowId === 'string'
           ? trackedSessionInfo.windowId.trim()
           : undefined;
-      const requestedWindowId =
-        typeof options.windowId === 'string' ? options.windowId.trim() : undefined;
+      const normalizedRequestedWindowId = requestedWindowId || undefined;
 
       if (
         trackedWindowId &&
-        requestedWindowId &&
-        trackedWindowId !== requestedWindowId &&
-        requestedWindowId.length > 0
+        normalizedRequestedWindowId &&
+        trackedWindowId !== normalizedRequestedWindowId &&
+        normalizedRequestedWindowId.length > 0
       ) {
         console.warn(
-          `⚠️ [BrowserAutomationService] ensureSessionForAgent windowId mismatch for session ${sessionId}; using tracked windowId ${trackedWindowId} instead of requested ${requestedWindowId}`
+          `⚠️ [BrowserAutomationService] ensureSessionForAgent windowId mismatch for session ${sessionId}; using tracked windowId ${trackedWindowId} instead of requested ${normalizedRequestedWindowId}`
         );
       }
 
-      return { sessionId, windowId: trackedWindowId || requestedWindowId || options.windowId };
+      return {
+        sessionId,
+        windowId: trackedWindowId || normalizedRequestedWindowId || options.windowId,
+      };
     }
 
-    const windowId = typeof options.windowId === 'string' ? options.windowId.trim() : '';
+    if (!extensionAllowed) {
+      const playwrightSession = await super.getOrCreateSession(
+        sessionId,
+        {
+          browserProfileId: options.browserProfileId,
+          forcePlaywright: true,
+        },
+        options.agentId,
+        requestedWindowId || undefined
+      );
+      return {
+        sessionId,
+        windowId: playwrightSession.windowId,
+        runtime: 'playwright',
+      };
+    }
+
+    const windowId = requestedWindowId;
     if (this.isElectronAutomationWindowTarget(windowId)) {
       this.untrackExtensionSession(sessionId);
       return { sessionId, windowId, runtime: 'playwright' };
@@ -2108,6 +2231,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               };
             }
             targetPage = pages[resolvedIndex];
+          }
+
+          if (targetPage !== playwrightSession.page) {
+            // Keep the session pointer aligned with the explicitly targeted tab so
+            // downstream frame capture follows the same page context.
+            playwrightSession.page = targetPage;
           }
 
           const returnValue = await targetPage.evaluate(
@@ -2611,7 +2740,28 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       });
       return;
     }
+    if (agentId) {
+      void this.capturePlaywrightLiveFrame(sessionId, agentId, windowId, toolName).catch(() => {
+        // Best-effort; errors are logged inside capturePlaywrightLiveFrame.
+      });
+    }
     super.triggerBackgroundCapture(sessionId, url, toolName, agentId, windowId);
+  }
+
+  async captureBrowserLiveFrameNow(
+    sessionId: string,
+    agentId?: string,
+    windowId?: string,
+    toolName?: string
+  ): Promise<void> {
+    if (this.isDesktopAutomationSession(sessionId, agentId, windowId)) {
+      return;
+    }
+    if (this.isExtensionAutomationSession(sessionId, agentId, windowId)) {
+      await this.captureExtensionLiveFrame(sessionId, agentId, windowId, toolName);
+      return;
+    }
+    await this.capturePlaywrightLiveFrame(sessionId, agentId, windowId, toolName);
   }
 
   async captureExtensionLiveFrameNow(
@@ -2806,6 +2956,157 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       await capturePromise;
     } finally {
       this.extensionCaptureInFlight.delete(captureKey);
+    }
+  }
+
+  private async capturePlaywrightLiveFrame(
+    sessionId: string,
+    agentId?: string,
+    windowId?: string,
+    toolName?: string
+  ): Promise<void> {
+    if (!agentId || !sessionId) {
+      return;
+    }
+
+    const sessionInfo = this.getSessionInfo(sessionId);
+    if (!sessionInfo) {
+      return;
+    }
+
+    const resolvedWindowId = (windowId ?? sessionInfo.windowId ?? '').trim();
+    if (!resolvedWindowId || this.isElectronAutomationWindowTarget(resolvedWindowId)) {
+      return;
+    }
+
+    const streamId = resolvedWindowId;
+    const captureKey = `${sessionId}:${streamId}`;
+    const lastCaptureAt = this.playwrightLastCaptureAt.get(captureKey);
+    const now = Date.now();
+    if (
+      lastCaptureAt &&
+      now - lastCaptureAt < BrowserAutomationService.PLAYWRIGHT_CAPTURE_COOLDOWN_MS
+    ) {
+      return;
+    }
+    const existingCapture = this.playwrightCaptureInFlight.get(captureKey);
+    if (existingCapture) {
+      return await existingCapture;
+    }
+    this.playwrightLastCaptureAt.set(captureKey, now);
+
+    const capturePromise = (async () => {
+      const sanitizedStreamId = this.sanitizeWindowIdForPath(streamId);
+      const framesDir = this.storageManagerRef.getFullFilePath(
+        [
+          'agents',
+          agentId,
+          'sessions',
+          sessionId,
+          'browsers',
+          sanitizedStreamId,
+          'live-stream',
+          'browser',
+          sanitizedStreamId,
+        ],
+        { ensureDirectory: true }
+      );
+
+      const timestamp = Date.now();
+      const filename = `frame-${timestamp}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const hostPath = path.join(framesDir, filename);
+      const screenshot = await this.screenshot(sessionId, hostPath, {
+        allowFocus: false,
+      });
+      if (!screenshot.success || !screenshot.screenshotPath) {
+        console.warn(
+          `⚠️ [BrowserAutomationService] Playwright live frame capture failed: ${
+            screenshot.error || 'unknown error'
+          }`
+        );
+        return;
+      }
+
+      const framePath =
+        this.toSessionAssetUri(screenshot.screenshotPath) ?? screenshot.screenshotPath;
+      const frameEntry: VisualFrame = {
+        type: 'visual',
+        path: framePath,
+        timestamp,
+      };
+
+      let pageTitle = '';
+      let pageUrl = '';
+      try {
+        const pageInfo = await this.getPageInfo(sessionId);
+        pageTitle = pageInfo.title ?? '';
+        pageUrl = pageInfo.url ?? '';
+      } catch {
+        // Ignore lookup errors; we'll still publish the frame.
+      }
+
+      const appId = this.getExtensionAppId();
+      const appName = this.getExtensionAppName();
+      if (typeof this.extensionAppIconCache === 'undefined') {
+        try {
+          this.extensionAppIconCache =
+            await this.windowManagementServiceRef.getAppIconBase64(appId);
+        } catch {
+          this.extensionAppIconCache = null;
+        }
+      }
+      const appIcon = this.extensionAppIconCache ?? undefined;
+      const windowName = pageTitle || pageUrl || appName;
+
+      const liveStreamController = container.resolve<LiveStreamControllerService>(
+        LiveStreamControllerService
+      );
+      await liveStreamController.publishEvent(agentId, sessionId, {
+        streamId,
+        sessionId,
+        agentId,
+        appId,
+        appName,
+        appIcon,
+        windowId: streamId,
+        windowName,
+        timestamp,
+        frames: [frameEntry],
+      });
+
+      await liveStreamController.persistStreamSnapshot({
+        agentId,
+        sessionId,
+        streamId,
+        streamType: 'browser',
+        snapshot: {
+          streamId,
+          sessionId,
+          agentId,
+          appId,
+          appName,
+          appIcon,
+          windowId: streamId,
+          windowName,
+          timestamp,
+          updatedAt: timestamp,
+          status: 'running',
+          frames: [frameEntry],
+        },
+      });
+
+      console.log(
+        `✅ [BrowserAutomationService] Captured Playwright live frame for ${streamId}${
+          toolName ? ` (${toolName})` : ''
+        }`
+      );
+    })();
+
+    this.playwrightCaptureInFlight.set(captureKey, capturePromise);
+    try {
+      await capturePromise;
+    } finally {
+      this.playwrightCaptureInFlight.delete(captureKey);
     }
   }
 

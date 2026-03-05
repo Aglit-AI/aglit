@@ -47,7 +47,11 @@ export const AGLIT_BROWSER_PROFILES: BrowserProfile[] = [
     version: 1,
     settings: {
       securitySettings: {
-        allowedOrigins: ['https://www.reddit.com/*', 'https://reddit.com/*'],
+        allowedOrigins: [
+          'https://reddit.com/*',
+          'https://www.reddit.com/*',
+          'https://*.reddit.com/*',
+        ],
       },
       metadata: {
         managed: false,

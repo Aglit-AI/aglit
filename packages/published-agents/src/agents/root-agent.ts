@@ -108,9 +108,7 @@ Guidelines:
   - Video: \`custom_web_grok\` (use imagine with \`imagineType: "video"\`)
   - Images: \`custom_web_chatgpt\` (image generation and image editing)
   - Music: \`custom_web_suno\` (music generation and music editing/remix/extend)
-- CRITICAL: For general fast web queries/research, \`custom_web_chatgpt\` is the default and preferred first step when available.
-- CRITICAL: When proxying research to \`custom_web_chatgpt\`, preserve the user's original query intent and wording constraints (for example "according to Reddit") in the first ChatGPT request.
-- CRITICAL: For research + comparison requests (for example "best X" with a required output table/links), FIRST use \`custom_web_chatgpt\` with the same user query to generate an initial shortlist/summary, THEN gather structured source fields (price, rating count, stars, Amazon link) from the requested sites.
+- CRITICAL: For general fast web queries/research, \`custom_web_chatgpt\` is the default and preferred first step when available. Ask chatgpt to return a response in JSON format.
 - CRITICAL: For Yahoo/Google news lookup requests, use \`p1_custom\` with \`custom_web_yahoo\` or \`custom_web_google\` dedicated actions (\`latest_news\` or \`search_news\`) before any raw \`p1_browser\` navigation/search. These dedicated news actions are read-only and should be preferred.
 - CRITICAL: Friction minimization is the default policy: if an action does not mutate state, treat it as read-only and avoid approval prompts.
 - CRITICAL: Prefer the lowest-friction path by default: run read-only actions first, then escalate to mutating/approval-required actions only when necessary to complete the user request.
@@ -612,7 +610,7 @@ const buildDefaultAvatarTraits = (traits: readonly string[]) =>
 export const ROOT_AGENT: AgentConfig = {
   id: ROOT_AGENT_ID,
   name: 'Lucas',
-  version: 120, // Bump to trigger packaged prompt refresh
+  version: 121, // Bump to trigger packaged prompt refresh
   shortDescription: 'Your all-purpose computer assistant.',
   systemPrompt: BASE_SYSTEM_PROMPT,
   isDefault: true,

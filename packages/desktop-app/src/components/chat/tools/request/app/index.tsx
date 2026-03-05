@@ -188,15 +188,15 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
         title={t('toolRequest.notesAction', { action: action || 'View' })}
         reason={reason}
       />
-      <div className="rounded border border-yellow-400/20 bg-[linear-gradient(180deg,rgba(15,23,42,0.9)_0%,rgba(15,23,42,0.9)_20%,rgba(30,41,59,0.85)_100%)] p-2">
-        <div className="border-l-4 border-yellow-400/70 pl-3">
+      <div className="overflow-hidden rounded border border-yellow-400/20 bg-[linear-gradient(180deg,rgba(15,23,42,0.9)_0%,rgba(15,23,42,0.9)_20%,rgba(30,41,59,0.85)_100%)] p-2">
+        <div className="min-w-0 border-l-2 border-yellow-400/70 pl-2.5">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-            <div className="text-xs font-semibold text-slate-100">
+            <div className="min-w-0 break-words text-[11px] font-semibold leading-snug text-slate-100">
               {title || noteName || query || t('toolRequest.untitledNote')}
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-300">
               {folder && (
-                <span className="rounded-full bg-yellow-400/10 px-2 py-0.5 text-yellow-200">
+                <span className="max-w-full break-words rounded-full bg-yellow-400/10 px-2 py-0.5 text-yellow-200">
                   {folder}
                 </span>
               )}
@@ -208,12 +208,12 @@ export const NotesRequest = memo(({ args }: ToolRequestProps) => {
             </div>
           </div>
           <div className="mt-2 space-y-1 text-[10px] text-slate-300">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-start gap-1.5">
               <span className="text-slate-500">{t('toolRequest.labels.action')}</span>
-              <span>{action || 'view'}</span>
+              <span className="break-words">{action || 'view'}</span>
             </div>
             {content && (
-              <div className="rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] text-slate-300">
+              <div className="break-words whitespace-pre-wrap rounded border border-slate-800 bg-slate-950/60 p-2 text-[10px] leading-relaxed text-slate-300">
                 {content}
               </div>
             )}

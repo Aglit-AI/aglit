@@ -26,6 +26,12 @@ const GENERATOR_AGENT_TTL_MS = 2 * 60 * 1000;
 const MAX_GENERATION_ATTEMPTS = 2;
 const MAX_TASK_CANDIDATES = 20;
 const MAX_PERSISTED_SUGGESTED_PHRASES = 6;
+const MAX_AGENT_PURPOSE_HIGHLIGHTS = 12;
+const MAX_AGENT_PURPOSE_TOKENS = 40;
+const MAX_AGENT_PURPOSE_PHRASES = 20;
+const MAX_AGENT_DESCRIPTION_LENGTH = 420;
+const MAX_SYSTEM_PROMPT_SCOPE_LENGTH = 1600;
+const PROACTIVE_GENERATION_CACHE_TTL_MS = 20_000;
 const HIDDEN_SESSION_ID = 'hidden';
 const COMMAND_START_VERBS = new Set([
   'finish',
@@ -112,6 +118,32 @@ const CONTEXT_TOKEN_STOPWORDS = new Set([
   'open',
   'new',
 ]);
+const PURPOSE_TOKEN_STOPWORDS = new Set([
+  ...CONTEXT_TOKEN_STOPWORDS,
+  'agent',
+  'assistant',
+  'user',
+  'users',
+  'help',
+  'using',
+  'mode',
+  'tools',
+  'function',
+  'functions',
+  'system',
+  'prompt',
+  'must',
+  'should',
+  'always',
+  'never',
+  'only',
+  'task',
+  'tasks',
+  'actions',
+  'action',
+  'requests',
+  'request',
+]);
 interface RunningApplicationEntry {
   appId?: string;
   appName?: string;
@@ -181,6 +213,17 @@ interface ProactiveContextPayload {
   tabContentSnippets: TabContentSnippet[];
 }
 
+interface AgentPurposeContext {
+  agentId: string;
+  agentName?: string;
+  agentDescription?: string;
+  systemPromptScope?: string;
+  purposeHighlights: string[];
+  purposeTokens: string[];
+  purposePhrases: string[];
+  examplePhraseHints: string[];
+}
+
 export interface ProactiveExamplePhraseResult {
   phrases: string[];
   generatedAt: string;
@@ -194,6 +237,16 @@ export interface ProactiveExamplePhraseResult {
 
 @singleton()
 export class ProactiveExamplePhrasesService {
+  private readonly inFlightGenerationByKey = new Map<
+    string,
+    Promise<ProactiveExamplePhraseResult>
+  >();
+
+  private readonly recentGenerationByKey = new Map<
+    string,
+    { expiresAt: number; result: ProactiveExamplePhraseResult }
+  >();
+
   constructor(
     @inject(delay(() => ToolsProviderService))
     private readonly toolsProviderService: ToolsProviderService,
@@ -208,6 +261,39 @@ export class ProactiveExamplePhrasesService {
   async generateForSession(params: GenerateParams): Promise<ProactiveExamplePhraseResult> {
     const limit = this.normalizeLimit(params.limit);
     const normalizedAgentId = this.normalizeAgentId(params.agentId);
+    const cacheKey = `${normalizedAgentId}::${limit}`;
+    const cached = this.recentGenerationByKey.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.result;
+    }
+
+    const inFlight = this.inFlightGenerationByKey.get(cacheKey);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const generationPromise = this.generateForSessionUncached(params, normalizedAgentId, limit)
+      .then(result => {
+        this.recentGenerationByKey.set(cacheKey, {
+          expiresAt: Date.now() + PROACTIVE_GENERATION_CACHE_TTL_MS,
+          result,
+        });
+        this.purgeExpiredGenerationCache();
+        return result;
+      })
+      .finally(() => {
+        this.inFlightGenerationByKey.delete(cacheKey);
+      });
+
+    this.inFlightGenerationByKey.set(cacheKey, generationPromise);
+    return generationPromise;
+  }
+
+  private async generateForSessionUncached(
+    params: GenerateParams,
+    normalizedAgentId: string,
+    limit: number
+  ): Promise<ProactiveExamplePhraseResult> {
     const generatedAt = new Date().toISOString();
     const sessionId =
       typeof params.sessionId === 'string' && params.sessionId.trim().length > 0
@@ -237,12 +323,14 @@ export class ProactiveExamplePhrasesService {
       sessionId,
     };
 
-    const [applications, windows, browsers, browserProfileId] = await Promise.all([
-      this.fetchRunningApplications(toolContext),
-      this.fetchWindows(toolContext),
-      this.fetchBrowserSessions(normalizedAgentId, toolContext),
-      this.fetchBrowserProfileId(sessionId, normalizedAgentId),
-    ]);
+    const [applications, windows, browsers, browserProfileId, agentPurposeContext] =
+      await Promise.all([
+        this.fetchRunningApplications(toolContext),
+        this.fetchWindows(toolContext),
+        this.fetchBrowserSessions(normalizedAgentId, toolContext),
+        this.fetchBrowserProfileId(sessionId, normalizedAgentId),
+        this.buildAgentPurposeContext(normalizedAgentId),
+      ]);
 
     const tabs = await this.fetchOpenTabs(normalizedAgentId, browsers, toolContext);
     const [tabContentSnippets, historyEntries] = await Promise.all([
@@ -264,14 +352,23 @@ export class ProactiveExamplePhrasesService {
     const generatedPhrases = await this.generateWithRetries(
       contextPayload,
       limit,
-      preferredProviderSettings
+      preferredProviderSettings,
+      agentPurposeContext
+    );
+    const purposeAlignedPhrases = this.filterPurposeAlignedPhrases(
+      generatedPhrases,
+      agentPurposeContext
     );
     const contextAnchoredPhrases = this.filterContextAnchoredPhrases(
-      generatedPhrases,
+      purposeAlignedPhrases.length > 0 ? purposeAlignedPhrases : generatedPhrases,
       contextPayload
     );
     const normalized = this.normalizePhrases(
-      contextAnchoredPhrases.length > 0 ? contextAnchoredPhrases : generatedPhrases,
+      contextAnchoredPhrases.length > 0
+        ? contextAnchoredPhrases
+        : purposeAlignedPhrases.length > 0
+          ? purposeAlignedPhrases
+          : generatedPhrases,
       limit
     );
     const phrases = normalized.slice(0, limit);
@@ -288,6 +385,15 @@ export class ProactiveExamplePhrasesService {
         historyEntries: historyEntries.length,
       },
     };
+  }
+
+  private purgeExpiredGenerationCache(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.recentGenerationByKey) {
+      if (entry.expiresAt <= now) {
+        this.recentGenerationByKey.delete(key);
+      }
+    }
   }
 
   private normalizeLimit(value: number | undefined): number {
@@ -625,7 +731,8 @@ export class ProactiveExamplePhrasesService {
   private async generateWithRetries(
     contextPayload: ProactiveContextPayload,
     limit: number,
-    preferredProviderSettings?: ProviderSettings
+    preferredProviderSettings?: ProviderSettings,
+    agentPurposeContext?: AgentPurposeContext
   ): Promise<string[]> {
     const generatorLimit = Math.max(limit, 12);
     const aggregated: string[] = [];
@@ -637,7 +744,8 @@ export class ProactiveExamplePhrasesService {
           generatorLimit,
           attempt,
           aggregated,
-          preferredProviderSettings
+          preferredProviderSettings,
+          agentPurposeContext
         );
         aggregated.push(...generated);
       } catch (error) {
@@ -647,9 +755,13 @@ export class ProactiveExamplePhrasesService {
         });
       }
 
-      const anchored = this.filterContextAnchoredPhrases(aggregated, contextPayload);
+      const purposeAligned = this.filterPurposeAlignedPhrases(aggregated, agentPurposeContext);
+      const anchored = this.filterContextAnchoredPhrases(
+        purposeAligned.length > 0 ? purposeAligned : aggregated,
+        contextPayload
+      );
       const normalized = this.normalizePhrases(
-        anchored.length > 0 ? anchored : aggregated,
+        anchored.length > 0 ? anchored : purposeAligned.length > 0 ? purposeAligned : aggregated,
         Math.max(limit, 12)
       );
       if (normalized.length >= limit) {
@@ -665,10 +777,11 @@ export class ProactiveExamplePhrasesService {
     limit: number,
     attempt: number,
     existing: string[],
-    preferredProviderSettings?: ProviderSettings
+    preferredProviderSettings?: ProviderSettings,
+    agentPurposeContext?: AgentPurposeContext
   ): Promise<string[]> {
     const generatorAgent = await this.createGeneratorAgent(preferredProviderSettings);
-    const prompt = this.buildPrompt(contextPayload, limit, attempt, existing);
+    const prompt = this.buildPrompt(contextPayload, limit, attempt, existing, agentPurposeContext);
     const preferredProvider = this.toTrimmedString(preferredProviderSettings?.chatProvider);
 
     const response = await this.executeTool(
@@ -781,10 +894,19 @@ export class ProactiveExamplePhrasesService {
     contextPayload: ProactiveContextPayload,
     limit: number,
     attempt: number,
-    existing: string[]
+    existing: string[],
+    agentPurposeContext?: AgentPurposeContext
   ): string {
     const contextHighlights = this.buildContextHighlights(contextPayload);
     const taskCandidates = this.buildTaskCandidates(contextPayload);
+    const purposeHighlights = agentPurposeContext?.purposeHighlights ?? [];
+    const examplePhraseHints = agentPurposeContext?.examplePhraseHints ?? [];
+    const agentIdentityLine = [
+      agentPurposeContext?.agentName ? `name="${agentPurposeContext.agentName}"` : null,
+      `id="${contextPayload.agentId}"`,
+    ]
+      .filter(Boolean)
+      .join(', ');
     const retrySection =
       attempt > 0 && existing.length > 0
         ? [
@@ -808,6 +930,8 @@ export class ProactiveExamplePhrasesService {
       '- Every phrase must include both WHAT to do and WHERE to do it.',
       '- Mention a concrete app/tab/window/person in each phrase.',
       '- Reuse at least one exact 2+ word fragment from taskCandidates or tabContentSnippets in every phrase.',
+      '- Every phrase must align with the target agent purpose and system prompt scope.',
+      '- Do not suggest functionality outside the target agent scope, even if present in context.',
       '- Personalize using concrete app/tab/window titles from context when available.',
       '- Continue specific work that appears unresolved in context.',
       '- If a person name appears, include it directly in at least one phrase.',
@@ -821,6 +945,15 @@ export class ProactiveExamplePhrasesService {
       '- No placeholders like <name>, [task], or "the task".',
       '- No markdown, no commentary, no extra keys.',
       '',
+      'Target agent scope (hard constraint):',
+      `- Agent identity: ${agentIdentityLine}`,
+      `- Description: ${agentPurposeContext?.agentDescription ?? 'none'}`,
+      `- System prompt scope: ${agentPurposeContext?.systemPromptScope ?? 'none'}`,
+      'Purpose highlights:',
+      ...(purposeHighlights.length > 0 ? purposeHighlights.map(line => `- ${line}`) : ['- none']),
+      'Existing example phrase hints:',
+      ...(examplePhraseHints.length > 0 ? examplePhraseHints.map(line => `- ${line}`) : ['- none']),
+      '',
       'Task candidates from visible content:',
       ...(taskCandidates.length > 0 ? taskCandidates.map(line => `- ${line}`) : ['- none']),
       '',
@@ -831,6 +964,199 @@ export class ProactiveExamplePhrasesService {
       'Context JSON:',
       JSON.stringify(contextPayload),
     ].join('\n');
+  }
+
+  private async buildAgentPurposeContext(agentId: string): Promise<AgentPurposeContext> {
+    try {
+      const config = await this.agentManagementService.getAgent(agentId).catch(() => null);
+      const agentName = this.toTrimmedString(config?.name);
+      const agentDescription = this.compactLabel(
+        this.toTrimmedString(config?.description) ?? '',
+        MAX_AGENT_DESCRIPTION_LENGTH
+      );
+      const systemPromptScope = this.extractSystemPromptScope(
+        this.toTrimmedString(config?.systemPrompt)
+      );
+      const examplePhraseHints = Array.isArray(config?.examplePhrases)
+        ? config.examplePhrases
+            .map(entry => this.toTrimmedString(typeof entry === 'string' ? entry : entry?.phrase))
+            .filter((value): value is string => Boolean(value))
+            .map(value => this.compactLabel(value, 120))
+            .slice(0, 8)
+        : [];
+
+      const purposeHighlights = this.buildPurposeHighlights({
+        agentName,
+        agentDescription: agentDescription || undefined,
+        systemPromptScope,
+        examplePhraseHints,
+      });
+      const { purposeTokens, purposePhrases } = this.buildPurposeAnchors({
+        agentName,
+        agentDescription: agentDescription || undefined,
+        systemPromptScope,
+        purposeHighlights,
+        examplePhraseHints,
+      });
+
+      return {
+        agentId,
+        agentName,
+        agentDescription: agentDescription || undefined,
+        systemPromptScope,
+        purposeHighlights,
+        purposeTokens,
+        purposePhrases,
+        examplePhraseHints,
+      };
+    } catch {
+      return {
+        agentId,
+        purposeHighlights: [],
+        purposeTokens: [],
+        purposePhrases: [],
+        examplePhraseHints: [],
+      };
+    }
+  }
+
+  private extractSystemPromptScope(systemPrompt: string | undefined): string | undefined {
+    if (!systemPrompt) {
+      return undefined;
+    }
+    const cleanLines = systemPrompt
+      .split('\n')
+      .map(line =>
+        line
+          .replace(/^\s*[-*#>\d.)]+\s*/, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+      )
+      .filter(line => line.length >= 12 && !/^IMPORTANT\b/i.test(line))
+      .slice(0, 12);
+    if (cleanLines.length === 0) {
+      return undefined;
+    }
+    return this.compactLabel(cleanLines.join(' | '), MAX_SYSTEM_PROMPT_SCOPE_LENGTH);
+  }
+
+  private buildPurposeHighlights(source: {
+    agentName?: string;
+    agentDescription?: string;
+    systemPromptScope?: string;
+    examplePhraseHints: string[];
+  }): string[] {
+    const lines: string[] = [];
+    const push = (value: string | undefined) => {
+      if (!value) {
+        return;
+      }
+      const compact = this.compactLabel(value, 160);
+      if (!compact) {
+        return;
+      }
+      lines.push(compact);
+    };
+
+    if (source.agentName) {
+      push(`Agent Name: ${source.agentName}`);
+    }
+    if (source.agentDescription) {
+      push(`Description: ${source.agentDescription}`);
+    }
+    if (source.systemPromptScope) {
+      const fragments = source.systemPromptScope
+        .split(/\s\|\s|\. /g)
+        .map(fragment => fragment.trim())
+        .filter(fragment => fragment.length >= 18);
+      for (const fragment of fragments.slice(0, 8)) {
+        push(`System Prompt: ${fragment}`);
+      }
+    }
+    for (const hint of source.examplePhraseHints.slice(0, 4)) {
+      push(`Example: ${hint}`);
+    }
+
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+    for (const line of lines) {
+      const key = line.toLowerCase();
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      deduped.push(line);
+      if (deduped.length >= MAX_AGENT_PURPOSE_HIGHLIGHTS) {
+        break;
+      }
+    }
+    return deduped;
+  }
+
+  private buildPurposeAnchors(source: {
+    agentName?: string;
+    agentDescription?: string;
+    systemPromptScope?: string;
+    purposeHighlights: string[];
+    examplePhraseHints: string[];
+  }): { purposeTokens: string[]; purposePhrases: string[] } {
+    const seedText = [
+      source.agentName ?? '',
+      source.agentDescription ?? '',
+      source.systemPromptScope ?? '',
+      ...source.purposeHighlights,
+      ...source.examplePhraseHints,
+    ]
+      .filter(Boolean)
+      .join(' \n ');
+    if (!seedText) {
+      return { purposeTokens: [], purposePhrases: [] };
+    }
+
+    const tokens = seedText
+      .toLowerCase()
+      .split(/[^a-z0-9]+/g)
+      .map(token => token.trim())
+      .filter(token => token.length >= 4 && !PURPOSE_TOKEN_STOPWORDS.has(token));
+
+    const purposeTokens: string[] = [];
+    const seenTokens = new Set<string>();
+    for (const token of tokens) {
+      if (seenTokens.has(token)) {
+        continue;
+      }
+      seenTokens.add(token);
+      purposeTokens.push(token);
+      if (purposeTokens.length >= MAX_AGENT_PURPOSE_TOKENS) {
+        break;
+      }
+    }
+
+    const normalizedLines = seedText
+      .split('\n')
+      .map(line => line.replace(/\s+/g, ' ').trim().toLowerCase())
+      .filter(line => line.length >= 8);
+    const purposePhrases: string[] = [];
+    const seenPhrases = new Set<string>();
+    for (const line of normalizedLines) {
+      const words = line
+        .split(/\s+/g)
+        .map(word => word.replace(/[^a-z0-9]/g, '').trim())
+        .filter(word => word.length >= 3 && !PURPOSE_TOKEN_STOPWORDS.has(word));
+      for (let i = 0; i < words.length - 1; i += 1) {
+        const twoWord = `${words[i]} ${words[i + 1]}`;
+        if (twoWord.length < 8 || seenPhrases.has(twoWord)) {
+          continue;
+        }
+        seenPhrases.add(twoWord);
+        purposePhrases.push(twoWord);
+        if (purposePhrases.length >= MAX_AGENT_PURPOSE_PHRASES) {
+          return { purposeTokens, purposePhrases };
+        }
+      }
+    }
+
+    return { purposeTokens, purposePhrases };
   }
 
   private buildContextHighlights(contextPayload: ProactiveContextPayload): string[] {
@@ -1041,6 +1367,43 @@ export class ProactiveExamplePhrasesService {
       return filtered;
     }
     return phrases.filter(phrase => this.isConcreteCommandPhrase(phrase)).slice(0, 3);
+  }
+
+  private filterPurposeAlignedPhrases(
+    phrases: string[],
+    agentPurposeContext?: AgentPurposeContext
+  ): string[] {
+    if (phrases.length === 0) {
+      return [];
+    }
+    const purposeTokens = agentPurposeContext?.purposeTokens ?? [];
+    const purposePhrases = agentPurposeContext?.purposePhrases ?? [];
+    if (purposeTokens.length === 0 && purposePhrases.length === 0) {
+      return phrases;
+    }
+
+    const filtered = phrases.filter(phrase => {
+      const lower = phrase.toLowerCase();
+      for (const purposePhrase of purposePhrases) {
+        if (purposePhrase.length >= 8 && lower.includes(purposePhrase)) {
+          return true;
+        }
+      }
+
+      let tokenMatches = 0;
+      for (const token of purposeTokens) {
+        if (lower.includes(token)) {
+          tokenMatches += 1;
+        }
+        if (tokenMatches >= 2) {
+          return true;
+        }
+      }
+
+      return false;
+    });
+
+    return filtered.length > 0 ? filtered : phrases;
   }
 
   private hasAnchorMatch(

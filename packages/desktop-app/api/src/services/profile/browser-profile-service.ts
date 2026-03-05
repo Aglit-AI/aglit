@@ -163,6 +163,39 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     if (normalized.securitySettings && !Array.isArray(normalized.securitySettings.allowedOrigins)) {
       delete normalized.securitySettings.allowedOrigins;
     }
+    if (Array.isArray(normalized.securitySettings?.allowedOrigins)) {
+      const allowedOrigins = normalized.securitySettings.allowedOrigins
+        .filter((origin): origin is string => typeof origin === 'string')
+        .map(origin => origin.trim())
+        .filter(origin => origin.length > 0);
+
+      const lowerAllowedOrigins = new Set(allowedOrigins.map(origin => origin.toLowerCase()));
+      const hasRedditScope = Array.from(lowerAllowedOrigins).some(origin =>
+        /^https:\/\/(?:\*\.)?(?:www\.)?reddit\.com\/\*/.test(origin)
+      );
+      if (hasRedditScope) {
+        const redditDependencies = [
+          'https://*.reddit.com/*',
+          'https://redditstatic.com/*',
+          'https://*.redditstatic.com/*',
+          'https://redd.it/*',
+          'https://*.redd.it/*',
+          'https://redditmedia.com/*',
+          'https://*.redditmedia.com/*',
+        ];
+        for (const origin of redditDependencies) {
+          if (!lowerAllowedOrigins.has(origin.toLowerCase())) {
+            allowedOrigins.push(origin);
+            lowerAllowedOrigins.add(origin.toLowerCase());
+          }
+        }
+      }
+
+      normalized.securitySettings = {
+        ...(normalized.securitySettings || {}),
+        allowedOrigins: Array.from(new Set(allowedOrigins)),
+      };
+    }
 
     // Normalize categories: strip reserved categories for non-managed profiles, always lowercase
     if (normalized.metadata?.categories) {
@@ -467,8 +500,7 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
 
     const profile: BrowserProfile = {
       id: targetId,
-      name:
-        options.nameOverride ?? definition.name ?? existing?.name ?? '[Imported] Browser Profile',
+      name: options.nameOverride ?? definition.name ?? existing?.name ?? 'Browser Profile',
       description: definition.description ?? existing?.description ?? '',
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,

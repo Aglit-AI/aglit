@@ -445,6 +445,7 @@ export class BrowserProvider {
         sessionOperation === 'attach_debugger' ||
         sessionOperation === 'navigate_with_debugger' ||
         sessionOperation === 'navigate_with_network_logs';
+      const shouldResolveImplicitBrowserId = requestedAction !== 'list_history';
       const desktopToolAllowsImplicitBrowserId =
         isBrowserSessionTool && isSessionNavigationOperation;
 
@@ -476,6 +477,9 @@ export class BrowserProvider {
         if (conversationKey) {
           this.defaultBrowserIds.set(conversationKey, canonicalId);
         }
+      } else if (!shouldResolveImplicitBrowserId) {
+        // list_history is profile-scoped and should not latch onto an implicit active tab/window.
+        resolvedBrowserId = undefined;
       } else if (prefersDesktop && desktopToolAllowsImplicitBrowserId) {
         // Defer assigning a windowId until the desktop provider returns the real window identity
         resolvedBrowserId = undefined;
@@ -504,7 +508,8 @@ export class BrowserProvider {
           ? toolArgs.sessionId.trim()
           : context.sessionId;
       const shouldEnsureSession =
-        Boolean(resolvedSessionId) && (requestedAction ? requestedAction !== 'list' : true);
+        Boolean(resolvedSessionId) &&
+        (requestedAction ? requestedAction !== 'list' && requestedAction !== 'list_history' : true);
       const shouldSkipEnsureForElectronAutomation =
         this.isElectronAutomationWindowId(resolvedBrowserId) &&
         (toolArgs.runtime === 'electron-automation' ||

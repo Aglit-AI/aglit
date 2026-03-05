@@ -45,7 +45,7 @@ interface UseSessionProfilesParams {
 export function useSessionProfiles({
   currentSession,
   agentSecurityConfig,
-  availableToolsById,
+  availableToolsById: _availableToolsById,
   isPublicLayout,
 }: UseSessionProfilesParams) {
   const sessionSecuritySnapshot = currentSession?.sessionContext?.securitySnapshot;
@@ -85,54 +85,58 @@ export function useSessionProfiles({
       return;
     }
 
-    if (sessionSecuritySnapshot) {
-      const browserSnap = sessionSecuritySnapshot.browserProfile;
-      const terminalSnap = sessionSecuritySnapshot.terminalProfile;
-      const desktopSnap = sessionSecuritySnapshot.desktopAppProfile;
+    const browserSnap = sessionSecuritySnapshot?.browserProfile;
+    const terminalSnap = sessionSecuritySnapshot?.terminalProfile;
+    const desktopSnap = sessionSecuritySnapshot?.desktopAppProfile;
+    const snapshotSeedProfiles: FetchedProfiles = {
+      browserProfile: browserSnap?.id
+        ? {
+            id: browserSnap.id,
+            name: browserSnap.name,
+            description: browserSnap.description,
+            allowedOrigins: browserSnap.allowedOrigins,
+          }
+        : undefined,
+      terminalProfile: terminalSnap?.id
+        ? {
+            id: terminalSnap.id,
+            name: terminalSnap.name,
+            description: terminalSnap.description,
+            allowedCommands: (terminalSnap as any)?.allowedCommands,
+            allowedReadDirectories: (terminalSnap as any)?.allowedReadDirectories,
+            allowedWriteDirectories: (terminalSnap as any)?.allowedWriteDirectories,
+          }
+        : undefined,
+      desktopAppProfile: desktopSnap?.id
+        ? {
+            id: desktopSnap.id,
+            name: desktopSnap.name,
+            description: desktopSnap.description,
+            allowedAppIds: desktopSnap.allowedAppIds,
+          }
+        : undefined,
+    };
 
-      setFetchedProfiles({
-        browserProfile: browserSnap?.id
-          ? {
-              id: browserSnap.id,
-              name: browserSnap.name,
-              description: browserSnap.description,
-              allowedOrigins: browserSnap.allowedOrigins,
-            }
-          : undefined,
-        terminalProfile: terminalSnap?.id
-          ? {
-              id: terminalSnap.id,
-              name: terminalSnap.name,
-              description: terminalSnap.description,
-              allowedCommands: (terminalSnap as any)?.allowedCommands,
-              allowedReadDirectories: (terminalSnap as any)?.allowedReadDirectories,
-              allowedWriteDirectories: (terminalSnap as any)?.allowedWriteDirectories,
-            }
-          : undefined,
-        desktopAppProfile: desktopSnap?.id
-          ? {
-              id: desktopSnap.id,
-              name: desktopSnap.name,
-              description: desktopSnap.description,
-              allowedAppIds: desktopSnap.allowedAppIds,
-            }
-          : undefined,
-      });
-      return;
+    if (sessionSecuritySnapshot) {
+      // Show snapshot data immediately, then upgrade with fetched profile details if needed.
+      setFetchedProfiles(snapshotSeedProfiles);
     }
 
-    const canFetchBrowserProfile = availableToolsById.has('p1_profile');
-    const canFetchTerminalProfile = availableToolsById.has('p1_profile');
-    const canFetchDesktopProfile = availableToolsById.has('p1_profile');
-
-    if (!canFetchBrowserProfile && !canFetchTerminalProfile && !canFetchDesktopProfile) {
+    if (
+      !sessionProfileIds.browserProfileId &&
+      !sessionProfileIds.terminalProfileId &&
+      !sessionProfileIds.desktopAppProfileId
+    ) {
+      if (!sessionSecuritySnapshot) {
+        setFetchedProfiles({});
+      }
       return;
     }
 
     const fetchProfiles = async () => {
-      const newProfiles: FetchedProfiles = {};
+      const newProfiles: FetchedProfiles = { ...snapshotSeedProfiles };
 
-      if (canFetchBrowserProfile && sessionProfileIds.browserProfileId) {
+      if (sessionProfileIds.browserProfileId) {
         try {
           const result = await p1_profileTools.profile(
             {
@@ -156,7 +160,7 @@ export function useSessionProfiles({
         }
       }
 
-      if (canFetchTerminalProfile && sessionProfileIds.terminalProfileId) {
+      if (sessionProfileIds.terminalProfileId) {
         try {
           const result = await p1_profileTools.profile(
             {
@@ -182,7 +186,7 @@ export function useSessionProfiles({
         }
       }
 
-      if (canFetchDesktopProfile && sessionProfileIds.desktopAppProfileId) {
+      if (sessionProfileIds.desktopAppProfileId) {
         try {
           const result = await p1_profileTools.profile(
             {
@@ -211,7 +215,6 @@ export function useSessionProfiles({
 
     fetchProfiles();
   }, [
-    availableToolsById,
     isPublicLayout,
     sessionProfileIds.browserProfileId,
     sessionProfileIds.terminalProfileId,

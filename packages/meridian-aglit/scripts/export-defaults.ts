@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MERIDIAN_AGLIT_PACKAGE } from '../dist/src/manifest.js';
 import { MERIDIAN_SKILLS } from '../dist/src/skills/index.js';
+import { assertExportSanity } from '../../template-aglit/scripts/export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +20,12 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = MERIDIAN_AGLIT_PACKAGE;
+  await assertExportSanity({
+    packageRoot: path.resolve(__dirname, '..'),
+    packageName: MERIDIAN_AGLIT_PACKAGE.slug,
+    companyLogoUrl: MERIDIAN_AGLIT_PACKAGE.companyLogoUrl,
+    resources,
+  });
 
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),

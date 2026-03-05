@@ -1,23 +1,16 @@
 import type { AgentConfig, ToolId } from '@aglit-ai/types';
-import { AGLIT_PROFILE_IDS } from '../profiles/aglit-profiles.js';
 
 const LUCAS_TOOL_IDS: ToolId[] = ['p1_terminal', 'p1_file', 'p1_browser'];
 
 export const AGLIT_LUCAS_AGENT: AgentConfig = {
   id: 'aglit-lucas-agent',
-  name: 'Lucas',
+  name: 'Lucas (Aglit)',
   shortDescription:
     'Aglit internal software engineering agent for implementing and validating product changes.',
   description:
     'Use this agent for Aglit engineering tasks in the main codebase at ~/Projects/aglit-ai.',
   categories: ['Aglit', 'Engineering', 'Development'],
   toolIds: LUCAS_TOOL_IDS,
-  securityConfig: {
-    mode: 'real-machine',
-    browserProfileId: AGLIT_PROFILE_IDS.cloudflareBrowser,
-    terminalProfileId: AGLIT_PROFILE_IDS.sharedContainer,
-    desktopAppProfileId: AGLIT_PROFILE_IDS.browserOnlyDesktop,
-  },
   providerModelSettings: {
     chatProvider: 'gemini',
     chatModel: 'default',

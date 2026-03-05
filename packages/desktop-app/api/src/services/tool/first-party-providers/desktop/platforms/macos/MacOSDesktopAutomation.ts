@@ -33,7 +33,6 @@ type SwiftStatement = string;
  */
 export class MacOSDesktopAutomation implements IDesktopAutomation {
   private prewarmPromise: Promise<void> | null = null;
-  private systemEventsReady = false;
   private displayCache: { timestamp: number; displays: DisplayInfo[] } | null = null;
   private displayRefreshPromise: Promise<DisplayInfo[]> | null = null;
   private static readonly DISPLAY_CACHE_TTL = 30_000;
@@ -68,8 +67,6 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
         throw new Error(errorMessage);
       }
       this.accessibilityGranted = true;
-
-      await this.ensureSystemEventsActive();
     };
 
     this.prewarmPromise = task().finally(() => {
@@ -289,47 +286,22 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
     }
 
     try {
-      // Method 1: Try to actually use accessibility APIs
-      // This is the most reliable test - if we can access System Events, we have permissions
-      const testScript = `tell application "System Events"
-try
-set frontApp to first application process whose frontmost is true
-set appName to name of frontApp
-return "granted:" & appName
-on error errMsg
-return "denied:" & errMsg
-end try
-end tell`;
+      // Use native AX trust check via JXA/ObjC bridge so we do not trigger
+      // Apple Events automation prompts just to read accessibility status.
+      const testScript = `
+        ObjC.import("ApplicationServices");
+        $.AXIsProcessTrusted() ? "granted" : "denied";
+      `;
+      const result = await this.executeJXA(testScript, 3000);
 
-      const result = await this.executeAppleScript(testScript, 5000).catch(err => {
-        console.warn('⚠️ [MacOSDesktopAutomation] AppleScript accessibility test failed:', err);
-        return 'error:' + (err instanceof Error ? err.message : String(err));
-      });
-
-      if (result.startsWith('granted:')) {
+      if (result.trim() === 'granted') {
         console.log(
-          '✅ [MacOSDesktopAutomation] Accessibility check passed - can access System Events'
+          '✅ [MacOSDesktopAutomation] Accessibility check passed via AXIsProcessTrusted'
         );
         this.accessibilityGranted = true;
         this.accessibilityCheckTime = now;
         return 'granted';
       }
-
-      // If we got an error or denied response, try one more method
-      // Some errors from System Events can occur even with permissions granted
-      // Try a simpler check that just verifies System Events is accessible
-      const fallbackScript = `tell application "System Events" to return "ok"`;
-      const fallbackResult = await this.executeAppleScript(fallbackScript, 3000).catch(
-        () => 'failed'
-      );
-
-      if (fallbackResult === 'ok') {
-        console.log('✅ [MacOSDesktopAutomation] Accessibility check passed via fallback');
-        this.accessibilityGranted = true;
-        this.accessibilityCheckTime = now;
-        return 'granted';
-      }
-
       console.log('❌ [MacOSDesktopAutomation] Accessibility check failed:', result);
       this.accessibilityGranted = false;
       this.accessibilityCheckTime = now;
@@ -1204,26 +1176,6 @@ JSON.stringify(result);
   private ensureMacPlatform(): void {
     if (process.platform !== 'darwin') {
       throw new Error(ERROR_MESSAGES.NOT_MACOS);
-    }
-  }
-
-  private async ensureSystemEventsActive(): Promise<void> {
-    if (this.systemEventsReady) {
-      return;
-    }
-
-    const script = [
-      'tell application "System Events"',
-      '  count of processes',
-      'end tell',
-      'return "ok"',
-    ].join('\n');
-
-    try {
-      await this.executeAppleScript(script, 3000);
-      this.systemEventsReady = true;
-    } catch (error) {
-      console.warn('⚠️  [MacOSAutomation] Unable to prewarm System Events:', error);
     }
   }
 

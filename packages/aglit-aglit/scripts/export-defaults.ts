@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGLIT_AGLIT_PACKAGE } from '../dist/src/manifest.js';
 import { AGLIT_SKILLS } from '../dist/src/skills/index.js';
+import { assertExportSanity } from '../../template-aglit/scripts/export-sanity-checks.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,6 +33,12 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = AGLIT_AGLIT_PACKAGE;
+  await assertExportSanity({
+    packageRoot: path.resolve(__dirname, '..'),
+    packageName: AGLIT_AGLIT_PACKAGE.slug,
+    companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl,
+    resources,
+  });
 
   await writeJson(path.join(outputRoot, 'metadata.json'), {
     generatedAt: new Date().toISOString(),
