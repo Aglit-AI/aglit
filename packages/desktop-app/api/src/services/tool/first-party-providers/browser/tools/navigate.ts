@@ -6,6 +6,7 @@ import {
   BrowserService,
 } from '../../../../core/browser/browser-automation-service';
 import * as websiteMemoryService from '../../../../memory/website-memory-service';
+import { BrowserProfileService } from '../../../../profile/browser-profile-service';
 import {
   getBrowserBundleId,
   type SupportedBrowserType,
@@ -25,14 +26,9 @@ const ELECTRON_AUTOMATION_RUNTIME_ALIASES = new Set([
 const hasNonEmptyString = (value: unknown): value is string =>
   typeof value === 'string' && value.trim().length > 0;
 
-const isRedditHost = (value: string): boolean => {
-  try {
-    const hostname = new URL(value).hostname.trim().toLowerCase();
-    return hostname === 'reddit.com' || hostname.endsWith('.reddit.com');
-  } catch {
-    return false;
-  }
-};
+const hasProfileOriginRestrictions = (allowedOrigins: unknown): boolean =>
+  Array.isArray(allowedOrigins) &&
+  allowedOrigins.some(origin => typeof origin === 'string' && origin.trim().length > 0);
 
 export const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
   if (typeof value !== 'string') {
@@ -121,7 +117,10 @@ export const resolveElectronAutomationAppId = (
  */
 @singleton()
 export class NavigateTool extends BaseBrowserTool {
-  constructor(@inject('BrowserService') browserService: BrowserService) {
+  constructor(
+    @inject('BrowserService') browserService: BrowserService,
+    @inject('BrowserProfileService') private readonly browserProfileService: BrowserProfileService
+  ) {
     super(browserService);
   }
 
@@ -225,10 +224,44 @@ export class NavigateTool extends BaseBrowserTool {
         : true;
     const runtime = resolveNavigateRuntime(args, windowId);
     const electronAutomationAppId = resolveElectronAutomationAppId(args, windowId);
-    const forcePlaywrightForDomain = hasNonEmptyString(args.url) && isRedditHost(args.url);
+    const runtimeExplicitlyRequested = hasNonEmptyString(args.runtime);
+    const browserProfileId =
+      typeof args.browserProfileId === 'string' && args.browserProfileId.trim().length > 0
+        ? args.browserProfileId.trim()
+        : undefined;
+
+    if (runtimeExplicitlyRequested && runtime === 'chrome' && browserProfileId) {
+      const browserProfile = await this.browserProfileService.getProfile(browserProfileId);
+      const hasRestrictions = hasProfileOriginRestrictions(
+        browserProfile?.settings?.securitySettings?.allowedOrigins
+      );
+      if (hasRestrictions) {
+        const result: CallToolResult = {
+          content: [
+            {
+              type: 'text',
+              text:
+                `Navigation rejected: runtime "chrome" is broader than browser profile ` +
+                `"${browserProfileId}" restrictions. Remove the runtime override or use the profile default runtime.`,
+            },
+          ],
+          isError: true,
+          _meta: {
+            action: 'navigate',
+            sessionId,
+            windowId,
+            agentId,
+            browserProfileId,
+            runtime,
+            reason: 'runtime_permission_escalation',
+          },
+        };
+        return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
+      }
+    }
 
     const navigationOptions: BrowserSecurityOptions = {
-      browserProfileId: args.browserProfileId,
+      browserProfileId,
       displayNumber: args.displayNumber,
       timeoutMs,
       runtime,
@@ -240,11 +273,9 @@ export class NavigateTool extends BaseBrowserTool {
       forcePlaywright:
         runtime === 'electron-automation'
           ? true
-          : forcePlaywrightForDomain
-            ? true
-            : isTaskSession
-              ? false
-              : Boolean(args.forcePlaywright),
+          : isTaskSession
+            ? false
+            : Boolean(args.forcePlaywright),
       electronAutomationAppId,
       tabId,
       openInNewTab:
