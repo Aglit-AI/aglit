@@ -5314,12 +5314,13 @@ export const en = {
           },
         },
         desktopPermissions: {
-          title: 'Desktop permissions (macOS)',
-          subtitle: 'Grant these once so Aglit can automate desktop workflows reliably.',
+          title: 'Desktop permissions (macOS, optional)',
+          subtitle:
+            "Optional. Grant these to enable high-level app control, richer screen context, and more reliable desktop automation. Aglit AI will request these permissions when it's needed if you don't grant them now.",
           completion: {
-            ready: 'All required desktop permissions are granted.',
+            ready: 'Desktop permissions are enabled.',
             incomplete:
-              'Setup is incomplete until Accessibility and Screen Recording are both granted.',
+              'Optional step. Accessibility and Screen Recording unlock full desktop app control and screen understanding.',
           },
           status: {
             granted: 'Granted',
@@ -5333,14 +5334,14 @@ export const en = {
             description: 'Needed to click, type, and inspect native app UI.',
             detail:
               'Open System Settings > Privacy & Security > Accessibility and enable "Aglit AI".',
-            requestLabel: 'Open accessibility settings',
+            requestLabel: 'Request accessibility access',
           },
           screenRecording: {
             title: 'Screen Recording',
             description:
               'Needed to read the screen for screenshots, context, and visual validation.',
             detail: 'Grant "Aglit AI" in System Settings > Privacy & Security > Screen Recording.',
-            requestLabel: 'Request screen recording',
+            requestLabel: 'Request screen recording access',
           },
           actions: {
             working: 'Working...',

@@ -238,8 +238,9 @@ export class MacOSDesktopAutomation implements IDesktopAutomation {
 
   async getWindows(appId?: string): Promise<DesktopWindow[]> {
     this.ensureMacPlatform();
-    await this.prewarm();
     try {
+      // Read-only window enumeration is backed by CGWindowList/JXA and does not
+      // require Accessibility/System Events permissions.
       const windows = await enumerateWindows({ appId });
       // Map first to preserve z-order index from CGWindowListCopyWindowInfo
       // (windows are returned front-to-back by the OS)

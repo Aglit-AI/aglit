@@ -59,7 +59,7 @@ export function SetupWizardDialog({
     () =>
       steps.map((step, index) => ({
         key: step.key,
-        label: `${index + 1}. ${step.label}`,
+        label: `${index + 1}. ${step.label}${step.optional ? ' (Optional)' : ''}`,
         clickable: true,
       })),
     [steps]
@@ -72,31 +72,10 @@ export function SetupWizardDialog({
       title={t('setupWizard.dialog.title')}
       maxWidth="3xl"
       contentClassName="p-0"
-    >
-      <div className="flex max-h-[80vh] min-h-[440px] flex-col sm:min-h-[520px]">
-        <div className="border-b border-slate-700/60 px-4 py-2.5">
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1 overflow-x-auto py-1">
-              <Stepper
-                steps={stepperSteps}
-                currentStepKey={currentStepKey}
-                onStepClick={stepKey => onSelectStep(stepKey as UnifiedSetupStepKey)}
-                stepStatuses={stepStatuses}
-                orientation="horizontal"
-                size="sm"
-                className="justify-start"
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="min-h-0 flex-1 p-4">
-          <div className="h-full overflow-y-auto rounded-lg border border-slate-700/70 bg-slate-950/55 p-4">
-            {children}
-          </div>
-        </div>
-
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-slate-700/70 bg-slate-900/95 px-4 py-3">
+      contentScrollable={false}
+      footerClassName="relative z-10 border-t border-slate-700/70 bg-slate-900/95 px-4 py-3"
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onBack}
@@ -124,6 +103,30 @@ export function SetupWizardDialog({
                 ? t('setupWizard.dialog.finishSetup')
                 : t('setupWizard.dialog.continue')}
           </button>
+        </div>
+      }
+    >
+      <div className="flex max-h-[80vh] min-h-[440px] flex-col sm:min-h-[520px]">
+        <div className="border-b border-slate-700/60 px-4 py-2.5">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1 overflow-x-auto py-1">
+              <Stepper
+                steps={stepperSteps}
+                currentStepKey={currentStepKey}
+                onStepClick={stepKey => onSelectStep(stepKey as UnifiedSetupStepKey)}
+                stepStatuses={stepStatuses}
+                orientation="horizontal"
+                size="sm"
+                className="justify-start"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+          <div className="rounded-lg border border-slate-700/70 bg-slate-950/55 p-4">
+            {children}
+          </div>
         </div>
       </div>
     </Dialog>

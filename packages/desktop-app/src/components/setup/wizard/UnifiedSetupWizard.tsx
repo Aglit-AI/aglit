@@ -504,7 +504,7 @@ export function UnifiedSetupWizard({
           'Core desktop automation permission. If skipped now, it will be requested only when a desktop tool needs it.',
         status: desktopPermissionsStatus.accessibility,
         pending: desktopPermissionPending.accessibility,
-        requestLabel: 'Open accessibility settings',
+        requestLabel: 'Request accessibility access',
         onRequest: () => {
           void requestDesktopPermission('accessibility');
         },
@@ -518,7 +518,7 @@ export function UnifiedSetupWizard({
           'Core desktop automation permission. If skipped now, it will be requested only when a capture tool needs it.',
         status: desktopPermissionsStatus.screenRecording,
         pending: desktopPermissionPending['screen-recording'],
-        requestLabel: 'Request screen recording',
+        requestLabel: 'Request screen recording access',
         onRequest: () => {
           void requestDesktopPermission('screen-recording');
         },
@@ -555,7 +555,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested by app-control tools when needed.',
         status: desktopPermissionsStatus.appleEvents,
         pending: desktopPermissionPending['apple-events'],
-        requestLabel: 'Open automation settings',
+        requestLabel: 'Request automation access',
         onRequest: () => {
           void requestDesktopPermission('apple-events');
         },
@@ -567,7 +567,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested by network-device tools when needed.',
         status: desktopPermissionsStatus.localNetwork,
         pending: desktopPermissionPending['local-network'],
-        requestLabel: 'Open local network settings',
+        requestLabel: 'Request local network access',
         onRequest: () => {
           void requestDesktopPermission('local-network');
         },
@@ -579,7 +579,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested by Bluetooth device tools when needed.',
         status: desktopPermissionsStatus.bluetooth,
         pending: desktopPermissionPending.bluetooth,
-        requestLabel: 'Open Bluetooth settings',
+        requestLabel: 'Request Bluetooth access',
         onRequest: () => {
           void requestDesktopPermission('bluetooth');
         },
@@ -591,7 +591,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested when tools access protected folders.',
         status: desktopPermissionsStatus.filesAndFolders,
         pending: desktopPermissionPending['files-and-folders'],
-        requestLabel: 'Open files & folders settings',
+        requestLabel: 'Request files & folders access',
         onRequest: () => {
           void requestDesktopPermission('files-and-folders');
         },
@@ -603,7 +603,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested only when network volume access is needed.',
         status: desktopPermissionsStatus.networkVolumes,
         pending: desktopPermissionPending['network-volumes'],
-        requestLabel: 'Open network volumes settings',
+        requestLabel: 'Request network volumes access',
         onRequest: () => {
           void requestDesktopPermission('network-volumes');
         },
@@ -615,7 +615,7 @@ export function UnifiedSetupWizard({
         detail: 'Optional. Requested only when removable volume access is needed.',
         status: desktopPermissionsStatus.removableVolumes,
         pending: desktopPermissionPending['removable-volumes'],
-        requestLabel: 'Open removable volumes settings',
+        requestLabel: 'Request removable volumes access',
         onRequest: () => {
           void requestDesktopPermission('removable-volumes');
         },
@@ -631,21 +631,22 @@ export function UnifiedSetupWizard({
         label: 'LLM provider',
         description: `Choose and connect your primary chat provider (${selectedProviderLabel}).`,
       },
+      {
+        key: 'chrome-extension',
+        label: 'Browser extension',
+        description: 'Install and enable user scripts.',
+      },
     ];
 
     if (isMac) {
       result.push({
         key: 'desktop-permissions',
         label: 'Desktop permissions',
-        description: 'Review and pre-grant macOS automation permissions.',
+        description:
+          'Optional. Enables high-level app control, richer screen context, and more reliable desktop automation.',
+        optional: true,
       });
     }
-
-    result.push({
-      key: 'chrome-extension',
-      label: 'Browser extension',
-      description: 'Install and enable user scripts.',
-    });
 
     if (!isWindows && showChromeJsFallbackStep) {
       result.push({
