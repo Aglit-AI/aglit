@@ -1466,17 +1466,22 @@ export class AgentLearningService {
       return null;
     }
 
+    return this.sanitizeLearningProviderSettings(providerSettings);
+  }
+
+  private sanitizeLearningProviderSettings(
+    settings: ProviderModelSettings | null | undefined
+  ): ProviderModelSettings | null {
+    if (!settings || typeof settings !== 'object') {
+      return null;
+    }
+
     const normalized: ProviderModelSettings = {};
     const chatProvider =
-      typeof providerSettings.chatProvider === 'string' ? providerSettings.chatProvider.trim() : '';
-    const chatModel =
-      typeof providerSettings.chatModel === 'string' ? providerSettings.chatModel.trim() : '';
-    const visionProvider =
-      typeof providerSettings.visionProvider === 'string'
-        ? providerSettings.visionProvider.trim()
-        : '';
-    const visionModel =
-      typeof providerSettings.visionModel === 'string' ? providerSettings.visionModel.trim() : '';
+      typeof settings.chatProvider === 'string' ? settings.chatProvider.trim() : '';
+    const chatModel = typeof settings.chatModel === 'string' ? settings.chatModel.trim() : '';
+    const chatEndpointId =
+      typeof settings.chatEndpointId === 'string' ? settings.chatEndpointId.trim() : '';
 
     if (chatProvider) {
       normalized.chatProvider = chatProvider as ProviderModelSettings['chatProvider'];
@@ -1484,11 +1489,8 @@ export class AgentLearningService {
     if (chatModel) {
       normalized.chatModel = chatModel;
     }
-    if (visionProvider) {
-      normalized.visionProvider = visionProvider as ProviderModelSettings['visionProvider'];
-    }
-    if (visionModel) {
-      normalized.visionModel = visionModel;
+    if (chatEndpointId) {
+      normalized.chatEndpointId = chatEndpointId;
     }
 
     return Object.keys(normalized).length > 0 ? normalized : null;
@@ -1498,16 +1500,17 @@ export class AgentLearningService {
     agentProviderSettings: ProviderModelSettings | undefined,
     sessionProviderSettings?: ProviderModelSettings | null
   ): ProviderModelSettings {
-    const base = agentProviderSettings ?? {};
+    const base = this.sanitizeLearningProviderSettings(agentProviderSettings) ?? {};
     if (!sessionProviderSettings) {
       return base;
     }
+    const sessionResolved = this.sanitizeLearningProviderSettings(sessionProviderSettings) ?? {};
 
     // Prefer provider/model used by the originating user session to avoid learning calls
     // silently drifting to stale defaults from the source agent.
     return {
       ...base,
-      ...sessionProviderSettings,
+      ...sessionResolved,
     };
   }
 

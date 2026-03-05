@@ -697,6 +697,8 @@ export class ProactiveExamplePhrasesService {
     preferredProviderSettings?: ProviderSettings
   ): Promise<AgentConfig> {
     const id = `proactive-phrase-generator-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    const sanitizedProviderSettings =
+      this.sanitizeGeneratorProviderSettings(preferredProviderSettings) ?? undefined;
 
     return this.agentManagementService.registerEphemeralAgent(
       {
@@ -704,7 +706,7 @@ export class ProactiveExamplePhrasesService {
         name: 'Proactive Phrase Generator',
         hidden: true,
         toolIds: [],
-        providerSettings: preferredProviderSettings,
+        providerSettings: sanitizedProviderSettings,
         systemPrompt:
           'You are a ranking engine. Output strict JSON only. Never use markdown. Never ask questions.',
       },
@@ -712,7 +714,9 @@ export class ProactiveExamplePhrasesService {
     );
   }
 
-  private async resolveProviderSettings(agentId: string): Promise<ProviderSettings | undefined> {
+  private sanitizeGeneratorProviderSettings(
+    settings: AgentConfig['providerSettings'] | undefined
+  ): ProviderSettings | null {
     const normalizeProvider = (value: string | undefined): ProviderSettings['chatProvider'] => {
       if (!value) {
         return undefined;
@@ -735,40 +739,39 @@ export class ProactiveExamplePhrasesService {
       }
       return undefined;
     };
-    const sanitize = (
-      settings: AgentConfig['providerSettings'] | undefined
-    ): ProviderSettings | null => {
-      const provider = normalizeProvider(
-        typeof settings?.chatProvider === 'string' ? settings.chatProvider : undefined
-      );
-      if (!provider) {
-        return null;
-      }
-      const model =
-        typeof settings?.chatModel === 'string' && settings.chatModel.trim().length > 0
-          ? settings.chatModel.trim()
-          : undefined;
-      return model ? { chatProvider: provider, chatModel: model } : { chatProvider: provider };
-    };
 
+    const provider = normalizeProvider(
+      typeof settings?.chatProvider === 'string' ? settings.chatProvider : undefined
+    );
+    if (!provider) {
+      return null;
+    }
+    const model =
+      typeof settings?.chatModel === 'string' && settings.chatModel.trim().length > 0
+        ? settings.chatModel.trim()
+        : undefined;
+    return model ? { chatProvider: provider, chatModel: model } : { chatProvider: provider };
+  }
+
+  private async resolveProviderSettings(agentId: string): Promise<ProviderSettings | undefined> {
     try {
       const [agentConfig, systemSettings] = await Promise.all([
         this.agentManagementService.getAgent(agentId).catch(() => null),
         this.systemSettingsService.getSettings().catch(() => null),
       ]);
 
-      const fromAgent = sanitize(agentConfig?.providerSettings);
+      const fromAgent = this.sanitizeGeneratorProviderSettings(agentConfig?.providerSettings);
       if (fromAgent) {
         return fromAgent;
       }
 
-      const fromSystem = sanitize(systemSettings?.providerSettings);
+      const fromSystem = this.sanitizeGeneratorProviderSettings(systemSettings?.providerSettings);
       if (fromSystem) {
         return fromSystem;
       }
 
       const rootAgent = await this.agentManagementService.getAgent(ROOT_AGENT_ID).catch(() => null);
-      return sanitize(rootAgent?.providerSettings) ?? undefined;
+      return this.sanitizeGeneratorProviderSettings(rootAgent?.providerSettings) ?? undefined;
     } catch {
       return undefined;
     }

@@ -196,3 +196,36 @@ describe('GeminiAdapter account verification recovery', () => {
     expect(writeToProcess).toHaveBeenCalledWith('\n');
   });
 });
+
+describe('GeminiAdapter no-tool hardening', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('disables read_file core tool when AGLIT_GEMINI_DISABLE_TOOLS=1', () => {
+    const adapter = new GeminiAdapter() as any;
+    const configDir = makeTempDir('gemini-adapter-disable-tools-');
+    const sessionPath = makeTempDir('gemini-adapter-disable-tools-session-');
+
+    adapter.ensureMcpServerRegistration(configDir, 'aglit-test', {
+      agentId: 'agent-test',
+      sessionId: 'session-test',
+      sessionPath,
+      mcpStandalonePath: '/tmp/mcp-stdio-server.js',
+      appPath: '/tmp/aglit-app',
+      hostHomeDir: configDir,
+      env: {
+        AGLIT_GEMINI_DISABLE_TOOLS: '1',
+      },
+    });
+
+    const settingsPath = path.join(configDir, 'settings.json');
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    expect(settings?.tools?.core ?? []).toEqual([]);
+    expect(Array.isArray(settings?.tools?.disabled)).toBe(true);
+    expect(settings.tools.disabled).toContain('read_file');
+
+    fs.rmSync(sessionPath, { recursive: true, force: true });
+    fs.rmSync(configDir, { recursive: true, force: true });
+  });
+});

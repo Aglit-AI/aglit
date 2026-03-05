@@ -101,6 +101,7 @@ export class CodexAdapter implements ProviderAdapter {
     options?: SanitizeArgsOptions
   ): SanitizedArgs {
     const sanitizedProviderArgs: string[] = [];
+    let disableAllTools = false;
     const sessionArgumentPrefixes = ['--session', '--session-id'];
     const sessionArgMatches = providerArgs.filter(arg =>
       sessionArgumentPrefixes.some(prefix => arg === prefix || arg.startsWith(`${prefix}=`))
@@ -121,6 +122,10 @@ export class CodexAdapter implements ProviderAdapter {
 
     for (let i = 0; i < providerArgs.length; i++) {
       const current = providerArgs[i];
+      if (current === '--aglit-disable-tools') {
+        disableAllTools = true;
+        continue;
+      }
       if (current === bypassFlag) {
         console.warn('[CodexAdapter] Removing dangerous bypass flag from provider args');
         continue;
@@ -172,14 +177,21 @@ export class CodexAdapter implements ProviderAdapter {
 
     sanitizedProviderArgs.push('-c', 'features.shell_tool=false');
     // Codex tool calling (including MCP servers + view_image) is gated behind unified_exec.
-    // Keep it enabled, but explicitly disable any shell/exec tools below.
-    sanitizedProviderArgs.push('-c', 'features.unified_exec=true');
+    // For strict no-tool invocations, force unified_exec off.
+    sanitizedProviderArgs.push(
+      '-c',
+      disableAllTools ? 'features.unified_exec=false' : 'features.unified_exec=true'
+    );
     sanitizedProviderArgs.push('-c', 'experimental_use_exec_command_tool=false');
     sanitizedProviderArgs.push('-c', 'experimental_use_unified_exec_tool=false');
     sanitizedProviderArgs.push('-c', 'tools.command=false');
     sanitizedProviderArgs.push('-c', 'tools.exec=false');
     sanitizedProviderArgs.push('-c', 'tools.bash=false');
     sanitizedProviderArgs.push('-c', 'tools.web_search=false');
+    if (disableAllTools) {
+      sanitizedProviderArgs.push('-c', 'features.view_image_tool=false');
+      sanitizedProviderArgs.push('-c', 'tools.view_image=false');
+    }
     sanitizedProviderArgs.push('-c', 'exec_command.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell.enabled=false');
     sanitizedProviderArgs.push('-c', 'shell_environment_policy.inherit="none"');

@@ -153,4 +153,33 @@ describe('ProactiveExamplePhrasesService', () => {
     );
     expect(phrases).toEqual(['Finish OAuth callback fix in API router for Slack login flow']);
   });
+
+  it('createGeneratorAgent enforces toolIds=[] and chat-only provider settings', async () => {
+    const registerEphemeralAgent = jest.fn().mockResolvedValue({
+      id: 'generated-agent',
+    });
+    const { service } = createService({ registerEphemeralAgent });
+
+    await (service as any).createGeneratorAgent({
+      chatProvider: 'codex',
+      chatModel: 'gpt-5',
+      visionProvider: 'gemini',
+      visionModel: 'gemini-2.5-pro',
+      customEndpoints: [{ id: 'endpoint-1' }],
+    });
+
+    expect(registerEphemeralAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        hidden: true,
+        toolIds: [],
+        providerSettings: {
+          chatProvider: 'codex',
+          chatModel: 'gpt-5',
+        },
+      }),
+      expect.objectContaining({
+        ttlMs: expect.any(Number),
+      })
+    );
+  });
 });

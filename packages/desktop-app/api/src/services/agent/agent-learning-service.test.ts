@@ -178,6 +178,17 @@ describe('AgentLearningService', () => {
             providerSettings: {
               chatProvider: 'claude',
               chatModel: 'claude-sonnet-4-5',
+              visionProvider: 'gemini',
+              visionModel: 'gemini-2.5-pro',
+              customEndpoints: [
+                {
+                  id: 'endpoint-1',
+                  providerType: 'chat',
+                  displayName: 'Custom',
+                  transport: { type: 'http', baseUrl: 'https://example.com' },
+                  auth: { type: 'none' },
+                },
+              ],
             },
           }) as AgentConfig,
         registerEphemeralAgent,
@@ -188,6 +199,8 @@ describe('AgentLearningService', () => {
             providerSettings: {
               chatProvider: 'codex',
               chatModel: 'gpt-5',
+              visionProvider: 'qwen',
+              visionModel: 'vision-model',
             },
           },
         }),
@@ -219,6 +232,10 @@ describe('AgentLearningService', () => {
       | undefined;
     expect(hiddenAgentConfig?.providerSettings?.chatProvider).toBe('codex');
     expect(hiddenAgentConfig?.providerSettings?.chatModel).toBe('gpt-5');
+    expect(hiddenAgentConfig?.providerSettings?.visionProvider).toBeUndefined();
+    expect(hiddenAgentConfig?.providerSettings?.visionModel).toBeUndefined();
+    expect(hiddenAgentConfig?.providerSettings?.customEndpoints).toBeUndefined();
+    expect(hiddenAgentConfig?.toolIds).toEqual([]);
     expect(executeTool).toHaveBeenCalledTimes(1);
   });
 });

@@ -127,7 +127,11 @@ type CompanyUserRow = {
   userId: string;
   userEmail: string;
   roles: string[];
-  scopes: Array<{ scopeType: 'company' | 'organization' | 'team'; scopeId: string; roleLabel: string }>;
+  scopes: Array<{
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    roleLabel: string;
+  }>;
 };
 
 type CompanyMembershipRow = {
@@ -161,7 +165,12 @@ type CompanyJoinOptionsResponse = {
   myRoles?: string[];
   myMemberships?: CompanyMembershipRow[];
   organizations?: Array<{ organizationId: string; memberCount: number; isMember: boolean }>;
-  teams?: Array<{ teamId: string; organizationId?: string; memberCount: number; isMember: boolean }>;
+  teams?: Array<{
+    teamId: string;
+    organizationId?: string;
+    memberCount: number;
+    isMember: boolean;
+  }>;
 };
 
 type CompanyOverviewResponse = {
@@ -225,7 +234,9 @@ const buildFallbackJoinOptions = (companyId: string): CompanyJoinOptionsResponse
     },
   ],
   organizations: [{ organizationId: DEFAULT_SCOPE_ID, memberCount: 1, isMember: true }],
-  teams: [{ teamId: DEFAULT_SCOPE_ID, organizationId: DEFAULT_SCOPE_ID, memberCount: 1, isMember: true }],
+  teams: [
+    { teamId: DEFAULT_SCOPE_ID, organizationId: DEFAULT_SCOPE_ID, memberCount: 1, isMember: true },
+  ],
 });
 
 const readPersistedCompanySelection = (): PersistedCompanySelection => {
@@ -242,7 +253,9 @@ const readPersistedCompanySelection = (): PersistedCompanySelection => {
       parsed.lastTeamByCompany && typeof parsed.lastTeamByCompany === 'object'
         ? Object.fromEntries(
             Object.entries(parsed.lastTeamByCompany)
-              .filter(([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0)
+              .filter(
+                ([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0
+              )
               .map(([key, value]) => [key.toLowerCase(), value])
           )
         : undefined;
@@ -250,7 +263,9 @@ const readPersistedCompanySelection = (): PersistedCompanySelection => {
       parsed.lastOrganizationByCompany && typeof parsed.lastOrganizationByCompany === 'object'
         ? Object.fromEntries(
             Object.entries(parsed.lastOrganizationByCompany)
-              .filter(([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0)
+              .filter(
+                ([key, value]) => key.length > 0 && typeof value === 'string' && value.length > 0
+              )
               .map(([key, value]) => [key.toLowerCase(), value])
           )
         : undefined;
@@ -351,9 +366,13 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [companyError, setCompanyError] = useState<string | null>(null);
   const [companyUsers, setCompanyUsers] = useState<CompanyUserRow[]>([]);
   const [companyRoles, setCompanyRoles] = useState<CompanyMembershipRow[]>([]);
-  const [companyJoinOptions, setCompanyJoinOptions] = useState<CompanyJoinOptionsResponse | null>(null);
+  const [companyJoinOptions, setCompanyJoinOptions] = useState<CompanyJoinOptionsResponse | null>(
+    null
+  );
   const [companyJoinRequests, setCompanyJoinRequests] = useState<CompanyJoinRequestRow[]>([]);
-  const [companyAdminJoinRequests, setCompanyAdminJoinRequests] = useState<CompanyJoinRequestRow[]>([]);
+  const [companyAdminJoinRequests, setCompanyAdminJoinRequests] = useState<CompanyJoinRequestRow[]>(
+    []
+  );
   const [canReviewJoinRequests, setCanReviewJoinRequests] = useState(false);
   const [joinRequestBusyId, setJoinRequestBusyId] = useState<string | null>(null);
   const [joinApprovalBusyId, setJoinApprovalBusyId] = useState<string | null>(null);
@@ -366,9 +385,9 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [selectedTeamByCompany, setSelectedTeamByCompany] = useState<Record<string, string>>(
     persistedCompanySelection.lastTeamByCompany || {}
   );
-  const [companyHierarchyStep, setCompanyHierarchyStep] = useState<'company' | 'organization' | 'team'>(
-    'company'
-  );
+  const [companyHierarchyStep, setCompanyHierarchyStep] = useState<
+    'company' | 'organization' | 'team'
+  >('company');
   const [spoofStatusLoading, setSpoofStatusLoading] = useState(false);
   const [spoofActive, setSpoofActive] = useState(false);
   const [spoofTargetEmail, setSpoofTargetEmail] = useState<string | null>(null);
@@ -398,7 +417,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       label: string;
     }> = [
       { id: 'account', label: t('common.nav.profile') },
-      ...((associatedCompany || companyRoles.length > 0)
+      ...(associatedCompany || companyRoles.length > 0
         ? [{ id: 'company' as const, label: 'Companies' }]
         : []),
       { id: 'ai', label: t('settings.aiProviders') },
@@ -564,7 +583,7 @@ export const SettingsDialog = memo(function SettingsDialog({
       if (chatProvider) {
         setProvider(chatProvider);
       }
-    } catch (error) {
+    } catch (_error) {
       console.error('Failed to refresh setup status:', error);
     }
   }, []);
@@ -859,7 +878,9 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   const isAglitEmployee = useMemo(() => {
     const email = user?.email?.toLowerCase() || '';
-    return email.endsWith('@aglit.ai') || (spoofActorEmail || '').toLowerCase().endsWith('@aglit.ai');
+    return (
+      email.endsWith('@aglit.ai') || (spoofActorEmail || '').toLowerCase().endsWith('@aglit.ai')
+    );
   }, [spoofActorEmail, user?.email]);
 
   const organizationList = useMemo(() => {
@@ -869,7 +890,12 @@ export const SettingsDialog = memo(function SettingsDialog({
       string,
       {
         organization: { organizationId: string; memberCount: number; isMember: boolean };
-        teams: Array<{ teamId: string; organizationId?: string; memberCount: number; isMember: boolean }>;
+        teams: Array<{
+          teamId: string;
+          organizationId?: string;
+          memberCount: number;
+          isMember: boolean;
+        }>;
       }
     >();
 
@@ -919,7 +945,8 @@ export const SettingsDialog = memo(function SettingsDialog({
         continue;
       }
       const organizationId =
-        membership.organizationId || (membership.scopeType === 'organization' ? membership.scopeId : '');
+        membership.organizationId ||
+        (membership.scopeType === 'organization' ? membership.scopeId : '');
       if (!organizationId) {
         continue;
       }
@@ -997,8 +1024,8 @@ export const SettingsDialog = memo(function SettingsDialog({
     : 'Default Company';
   const allTeamsForSelectedOrganization = useMemo(
     () =>
-      organizationList.find(entry => entry.organization.organizationId === selectedOrganizationId)?.teams ||
-      [],
+      organizationList.find(entry => entry.organization.organizationId === selectedOrganizationId)
+        ?.teams || [],
     [organizationList, selectedOrganizationId]
   );
   const selectedTeamEntry = useMemo(
@@ -1006,13 +1033,12 @@ export const SettingsDialog = memo(function SettingsDialog({
     [allTeamsForSelectedOrganization, selectedTeamId]
   );
   const isSelectedTeamMember = Boolean(selectedTeamEntry?.isMember);
-  const selectedOrganizationLabel =
-    formatOrganizationLabel(
-      selectedOrganizationId ||
-        associatedCompany?.organizationId ||
-        organizationList[0]?.organization.organizationId ||
-        DEFAULT_SCOPE_ID
-    );
+  const selectedOrganizationLabel = formatOrganizationLabel(
+    selectedOrganizationId ||
+      associatedCompany?.organizationId ||
+      organizationList[0]?.organization.organizationId ||
+      DEFAULT_SCOPE_ID
+  );
   const selectedTeamLabel = selectedTeamId ? formatTeamLabel(selectedTeamId) : 'Select Team';
   const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
   const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
@@ -1054,11 +1080,12 @@ export const SettingsDialog = memo(function SettingsDialog({
           : `self:${currentUserEmail}`,
       userEmail: user?.email || currentUserEmail,
       roles: fallbackRoles,
-      scopes: [{ scopeType: 'team', scopeId: selectedTeamId, roleLabel: fallbackRoles[0] || 'Member' }],
+      scopes: [
+        { scopeType: 'team', scopeId: selectedTeamId, roleLabel: fallbackRoles[0] || 'Member' },
+      ],
     };
     return [...members, fallbackUser];
   }, [companyJoinOptions?.myMemberships, companyUsers, memberTeamRolesById, selectedTeamId, user]);
-
 
   const requestableTeamsByOrganization = useMemo(
     () =>
@@ -1072,8 +1099,8 @@ export const SettingsDialog = memo(function SettingsDialog({
   );
   const requestableTeamsForSelectedOrganization = useMemo(
     () =>
-      requestableTeamsByOrganization.find(entry => entry.organizationId === selectedOrganizationId)?.teams ||
-      [],
+      requestableTeamsByOrganization.find(entry => entry.organizationId === selectedOrganizationId)
+        ?.teams || [],
     [requestableTeamsByOrganization, selectedOrganizationId]
   );
   const pendingTeamJoinRequestIds = useMemo(
@@ -1085,7 +1112,9 @@ export const SettingsDialog = memo(function SettingsDialog({
       ),
     [companyJoinRequests]
   );
-  const selectedTeamJoinPending = selectedTeamId ? pendingTeamJoinRequestIds.has(selectedTeamId) : false;
+  const selectedTeamJoinPending = selectedTeamId
+    ? pendingTeamJoinRequestIds.has(selectedTeamId)
+    : false;
   const canRequestSelectedTeam =
     Boolean(selectedTeamId) &&
     !isSelectedTeamMember &&
@@ -1232,92 +1261,95 @@ export const SettingsDialog = memo(function SettingsDialog({
     void refreshSpoofStatus();
   }, [isOpen, refreshSpoofStatus, user]);
 
-  const fetchCompanyOverview = useCallback(async (companyId: string) => {
-    if (!companyId) {
-      return;
-    }
-    setCompanyLoading(true);
-    setCompanyError(null);
-    try {
-      const query: URLSearchParams = new URLSearchParams({
-        companyId,
-        limit: '100',
-      });
-      const response: CompanyOverviewResponse = await typedApi.call<CompanyOverviewResponse>({
-        method: 'GET',
-        path: `/oauth/company/overview?${query.toString()}`,
-      });
-      if (!response?.success) {
-        throw new Error('Failed to load company data');
+  const fetchCompanyOverview = useCallback(
+    async (companyId: string) => {
+      if (!companyId) {
+        return;
       }
-
-      const aggregatedUsers = Array.isArray(response.users) ? response.users : [];
-      const nextJoinOptions = response.joinOptions ?? buildFallbackJoinOptions(companyId);
-      const nextJoinRequests = Array.isArray(response.joinRequests) ? response.joinRequests : [];
-      const nextAdminJoinRequests = Array.isArray(response.adminJoinRequests)
-        ? response.adminJoinRequests
-        : [];
-      const nextCanReviewJoinRequests = Boolean(response.canReviewJoinRequests);
-      const nextRoles = Array.isArray(response.roles) ? response.roles : [];
-
-      const uniqueUsersById = new Map<string, CompanyUserRow>();
-      for (const row of aggregatedUsers) {
-        uniqueUsersById.set(row.userId, row);
-      }
-      const currentUserEmail = user?.email?.trim() || '';
-      if (currentUserEmail.length > 0) {
-        const hasCurrentUser = Array.from(uniqueUsersById.values()).some(
-          row => row.userEmail.trim().toLowerCase() === currentUserEmail.toLowerCase()
-        );
-        if (!hasCurrentUser) {
-          uniqueUsersById.set(`self:${currentUserEmail.toLowerCase()}`, {
-            userId:
-              typeof (user as { id?: unknown })?.id === 'string'
-                ? ((user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`)
-                : `self:${currentUserEmail.toLowerCase()}`,
-            userEmail: currentUserEmail,
-            roles: ['Member'],
-            scopes: [
-              { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
-              { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
-            ],
-          });
+      setCompanyLoading(true);
+      setCompanyError(null);
+      try {
+        const query: URLSearchParams = new URLSearchParams({
+          companyId,
+          limit: '100',
+        });
+        const response: CompanyOverviewResponse = await typedApi.call<CompanyOverviewResponse>({
+          method: 'GET',
+          path: `/oauth/company/overview?${query.toString()}`,
+        });
+        if (!response?.success) {
+          throw new Error('Failed to load company data');
         }
+
+        const aggregatedUsers = Array.isArray(response.users) ? response.users : [];
+        const nextJoinOptions = response.joinOptions ?? buildFallbackJoinOptions(companyId);
+        const nextJoinRequests = Array.isArray(response.joinRequests) ? response.joinRequests : [];
+        const nextAdminJoinRequests = Array.isArray(response.adminJoinRequests)
+          ? response.adminJoinRequests
+          : [];
+        const nextCanReviewJoinRequests = Boolean(response.canReviewJoinRequests);
+        const nextRoles = Array.isArray(response.roles) ? response.roles : [];
+
+        const uniqueUsersById = new Map<string, CompanyUserRow>();
+        for (const row of aggregatedUsers) {
+          uniqueUsersById.set(row.userId, row);
+        }
+        const currentUserEmail = user?.email?.trim() || '';
+        if (currentUserEmail.length > 0) {
+          const hasCurrentUser = Array.from(uniqueUsersById.values()).some(
+            row => row.userEmail.trim().toLowerCase() === currentUserEmail.toLowerCase()
+          );
+          if (!hasCurrentUser) {
+            uniqueUsersById.set(`self:${currentUserEmail.toLowerCase()}`, {
+              userId:
+                typeof (user as { id?: unknown })?.id === 'string'
+                  ? (user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`
+                  : `self:${currentUserEmail.toLowerCase()}`,
+              userEmail: currentUserEmail,
+              roles: ['Member'],
+              scopes: [
+                { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+                { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+              ],
+            });
+          }
+        }
+        setCompanyUsers(Array.from(uniqueUsersById.values()));
+        setCompanyJoinOptions(nextJoinOptions);
+        setCompanyJoinRequests(nextJoinRequests);
+        setCompanyAdminJoinRequests(nextAdminJoinRequests);
+        setCanReviewJoinRequests(nextCanReviewJoinRequests);
+        setCompanyRoles(nextRoles);
+      } catch (_error) {
+        const currentUserEmail = user?.email?.trim() || '';
+        setCompanyJoinOptions(buildFallbackJoinOptions(companyId));
+        setCompanyUsers(
+          currentUserEmail.length > 0
+            ? [
+                {
+                  userId:
+                    typeof (user as { id?: unknown })?.id === 'string'
+                      ? (user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`
+                      : `self:${currentUserEmail.toLowerCase()}`,
+                  userEmail: currentUserEmail,
+                  roles: ['Member'],
+                  scopes: [
+                    { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+                    { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
+                  ],
+                },
+              ]
+            : []
+        );
+        setCompanyAdminJoinRequests([]);
+        setCanReviewJoinRequests(false);
+        setCompanyError('Company data is temporarily unavailable. Showing defaults.');
+      } finally {
+        setCompanyLoading(false);
       }
-      setCompanyUsers(Array.from(uniqueUsersById.values()));
-      setCompanyJoinOptions(nextJoinOptions);
-      setCompanyJoinRequests(nextJoinRequests);
-      setCompanyAdminJoinRequests(nextAdminJoinRequests);
-      setCanReviewJoinRequests(nextCanReviewJoinRequests);
-      setCompanyRoles(nextRoles);
-    } catch (error) {
-      const currentUserEmail = user?.email?.trim() || '';
-      setCompanyJoinOptions(buildFallbackJoinOptions(companyId));
-      setCompanyUsers(
-        currentUserEmail.length > 0
-          ? [
-              {
-                userId:
-                  typeof (user as { id?: unknown })?.id === 'string'
-                    ? ((user as { id: string }).id || `self:${currentUserEmail.toLowerCase()}`)
-                    : `self:${currentUserEmail.toLowerCase()}`,
-                userEmail: currentUserEmail,
-                roles: ['Member'],
-                scopes: [
-                  { scopeType: 'organization', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
-                  { scopeType: 'team', scopeId: DEFAULT_SCOPE_ID, roleLabel: 'Member' },
-                ],
-              },
-            ]
-          : []
-      );
-      setCompanyAdminJoinRequests([]);
-      setCanReviewJoinRequests(false);
-      setCompanyError('Company data is temporarily unavailable. Showing defaults.');
-    } finally {
-      setCompanyLoading(false);
-    }
-  }, [user]);
+    },
+    [user]
+  );
 
   const startSpoof = useCallback(async () => {
     if (!spoofInputEmail.trim()) {
@@ -1379,7 +1411,11 @@ export const SettingsDialog = memo(function SettingsDialog({
   }, [checkAuth, fetchCompanyOverview, refreshSpoofStatus, selectedCompanyId, settingsTab]);
 
   const submitJoinRequest = useCallback(
-    async (params: { scopeType: 'organization' | 'team'; scopeId: string; organizationId?: string }) => {
+    async (params: {
+      scopeType: 'organization' | 'team';
+      scopeId: string;
+      organizationId?: string;
+    }) => {
       if (!selectedCompanyId) {
         return;
       }
@@ -1817,7 +1853,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                               setCompanyHierarchyStep('organization');
                             }}
                             className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 disabled:cursor-default disabled:text-slate-500 disabled:hover:bg-transparent ${
-                              organizationCrumbActive ? 'bg-cyan-500/20 text-cyan-100' : 'text-slate-100'
+                              organizationCrumbActive
+                                ? 'bg-cyan-500/20 text-cyan-100'
+                                : 'text-slate-100'
                             }`}
                           >
                             {selectedOrganizationLabel}
@@ -1870,7 +1908,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                             </button>
                           ))}
                           {organizationList.length === 0 && !companyLoading && (
-                            <p className="text-[11px] text-slate-400">No organizations in this company.</p>
+                            <p className="text-[11px] text-slate-400">
+                              No organizations in this company.
+                            </p>
                           )}
                         </div>
                       </>
@@ -1920,7 +1960,8 @@ export const SettingsDialog = memo(function SettingsDialog({
                                       void submitJoinRequest({
                                         scopeType: 'team',
                                         scopeId: team.teamId,
-                                        organizationId: team.organizationId || selectedOrganizationId,
+                                        organizationId:
+                                          team.organizationId || selectedOrganizationId,
                                       })
                                     }
                                     className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
@@ -1932,7 +1973,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                             );
                           })}
                           {allTeamsForSelectedOrganization.length === 0 && (
-                            <p className="text-[11px] text-slate-400">No teams in selected organization.</p>
+                            <p className="text-[11px] text-slate-400">
+                              No teams in selected organization.
+                            </p>
                           )}
                         </div>
                       </>
@@ -1946,10 +1989,14 @@ export const SettingsDialog = memo(function SettingsDialog({
                           </p>
                           {selectedTeamId && !isSelectedTeamMember && (
                             <div className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
-                              <p className="text-[10px] text-amber-200">You are not a member of this team.</p>
+                              <p className="text-[10px] text-amber-200">
+                                You are not a member of this team.
+                              </p>
                               <div className="mt-1.5">
                                 {selectedTeamJoinPending ? (
-                                  <span className="text-[10px] text-amber-300">Join request pending</span>
+                                  <span className="text-[10px] text-amber-300">
+                                    Join request pending
+                                  </span>
                                 ) : canRequestSelectedTeam ? (
                                   <button
                                     type="button"
@@ -1985,16 +2032,22 @@ export const SettingsDialog = memo(function SettingsDialog({
                                 </div>
                               ))}
                               {selectedTeamUsers.length === 0 && (
-                                <p className="text-[11px] text-slate-400">No users loaded for this team yet.</p>
+                                <p className="text-[11px] text-slate-400">
+                                  No users loaded for this team yet.
+                                </p>
                               )}
                             </div>
                           ) : (
-                            <p className="text-[11px] text-slate-400">Select a team to view members.</p>
+                            <p className="text-[11px] text-slate-400">
+                              Select a team to view members.
+                            </p>
                           )}
                         </div>
                         {canReviewJoinRequests && (
                           <div>
-                            <p className="mb-2 text-xs font-medium text-slate-200">Pending Join Requests</p>
+                            <p className="mb-2 text-xs font-medium text-slate-200">
+                              Pending Join Requests
+                            </p>
                             <div className="space-y-1.5">
                               {visibleAdminJoinRequests.map(request => (
                                 <div
@@ -2046,7 +2099,9 @@ export const SettingsDialog = memo(function SettingsDialog({
                   </div>
                 </div>
 
-                {companyLoading && <p className="text-[11px] text-slate-400">Loading company data...</p>}
+                {companyLoading && (
+                  <p className="text-[11px] text-slate-400">Loading company data...</p>
+                )}
                 {companyError && <p className="text-[11px] text-red-300">{companyError}</p>}
               </div>
             )}

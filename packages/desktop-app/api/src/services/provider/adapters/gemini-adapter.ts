@@ -958,6 +958,9 @@ export class GeminiAdapter implements ProviderAdapter {
 
   buildConfig(params: ConfigParams): object {
     const serverName = this.generateServerName(params.agentId, params.env);
+    const disableAllTools =
+      params.env?.AGLIT_GEMINI_DISABLE_TOOLS === '1' ||
+      params.env?.AGLIT_GEMINI_DISABLE_TOOLS === 'true';
     const configDir = this.resolveHostConfigDir(params.env?.GEMINI_CONFIG_DIR);
     const existingConfig = this.readExistingConfig(configDir);
     const projects = existingConfig.projects ?? {};
@@ -976,6 +979,9 @@ export class GeminiAdapter implements ProviderAdapter {
       disabledMcpServers: [],
       disabledMcpjsonServers: [],
     };
+    if (disableAllTools) {
+      projectEntry.bypassPermissionsModeAccepted = false;
+    }
 
     const env = this.buildServerEnvironment(normalizedProjectPath, params.env);
 
@@ -1028,10 +1034,15 @@ export class GeminiAdapter implements ProviderAdapter {
       projectEntry[key] = next;
     };
 
-    enable('enabledMcpServers');
-    enable('enabledMcpjsonServers');
-    disable('disabledMcpServers');
-    disable('disabledMcpjsonServers');
+    if (disableAllTools) {
+      disable('enabledMcpServers');
+      disable('enabledMcpjsonServers');
+    } else {
+      enable('enabledMcpServers');
+      enable('enabledMcpjsonServers');
+      disable('disabledMcpServers');
+      disable('disabledMcpjsonServers');
+    }
 
     projects[normalizedProjectPath] = projectEntry;
 
@@ -1153,6 +1164,9 @@ export class GeminiAdapter implements ProviderAdapter {
           `serverName=${serverName}, sessionId=${params.sessionId}`
       );
       const env = this.buildServerEnvironment(params.sessionPath, params.env);
+      const disableAllTools =
+        params.env?.AGLIT_GEMINI_DISABLE_TOOLS === '1' ||
+        params.env?.AGLIT_GEMINI_DISABLE_TOOLS === 'true';
       // Note: Gemini CLI infers stdio transport from command/args fields
       // It does NOT accept a 'type' field like Claude's config does
       const serverConfig = {
@@ -1213,7 +1227,7 @@ export class GeminiAdapter implements ProviderAdapter {
       const toolsConfig =
         settings.tools && typeof settings.tools === 'object' ? { ...settings.tools } : {};
       const coreTools = Array.isArray(toolsConfig.core) ? toolsConfig.core : null;
-      const allowedCoreTools = ['read_file'];
+      const allowedCoreTools = disableAllTools ? [] : ['read_file'];
       const disabledTools = Array.isArray(toolsConfig.disabled) ? toolsConfig.disabled : [];
       const allowedTools = Array.isArray(toolsConfig.allowed) ? toolsConfig.allowed : [];
       const blockedTools = [
@@ -1239,6 +1253,7 @@ export class GeminiAdapter implements ProviderAdapter {
         'file_search',
         'grep',
         'grep_search',
+        ...(disableAllTools ? ['read_file'] : []),
       ];
       const requiresCoreRestriction =
         !Array.isArray(coreTools) ||

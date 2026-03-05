@@ -3222,30 +3222,10 @@ export class ChatOrchestratorService {
           finalProviderArgs.push('--allowed-tools=');
           break;
         case 'codex':
-          // Codex uses --full-auto but we want to disable tools
-          // Remove tool-related flags carefully, preserving -c flag pairs
-          // The issue: args like ['-c', 'tools.X=false'] where we filter the value but keep the '-c'
-          {
-            const filtered: string[] = [];
-            for (let i = 0; i < finalProviderArgs.length; i++) {
-              const arg = finalProviderArgs[i];
-              // If this is a -c/--config flag, check if its VALUE contains 'tool'
-              if (arg === '-c' || arg === '--config') {
-                const nextArg = finalProviderArgs[i + 1];
-                if (nextArg && nextArg.includes('tool')) {
-                  // Skip both the flag and its value
-                  i++;
-                  continue;
-                }
-              }
-              // Skip standalone args containing 'tool' (like --full-auto isn't one, but just in case)
-              if (arg.includes('tool')) {
-                continue;
-              }
-              filtered.push(arg);
-            }
-            finalProviderArgs = filtered;
-          }
+          // Internal marker consumed by CodexAdapter.sanitizeArgs to force
+          // unified_exec/view_image off for strict no-tool hidden invocations.
+          finalProviderArgs = finalProviderArgs.filter(arg => arg !== '--aglit-disable-tools');
+          finalProviderArgs.push('--aglit-disable-tools');
           break;
         // Gemini is handled separately below with --allowed-mcp-server-names
         default:
@@ -3396,6 +3376,9 @@ export class ChatOrchestratorService {
     }
     if (terminalProfileSummary) {
       configEnv.AGLIT_TERMINAL_PROFILE_SUMMARY = terminalProfileSummary;
+    }
+    if (request.disableTools && provider === 'gemini') {
+      configEnv.AGLIT_GEMINI_DISABLE_TOOLS = '1';
     }
     // Pass agent config to MCP server to skip ~1 second SDK fetch
     // Use file-based approach to avoid Windows ENAMETOOLONG error with large env vars

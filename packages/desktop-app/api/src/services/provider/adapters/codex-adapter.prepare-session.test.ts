@@ -58,4 +58,14 @@ describe('CodexAdapter prepareSession', () => {
     expect(fs.existsSync(sessionXdgConfigPath)).toBe(true);
     expect(fs.readFileSync(sessionXdgConfigPath, 'utf8')).toContain('app-xdg');
   });
+
+  it('forces unified_exec and view_image off when --aglit-disable-tools is set', () => {
+    const adapter = new CodexAdapter();
+    const sanitized = adapter.sanitizeArgs(['--aglit-disable-tools'], 'hello');
+
+    expect(sanitized.cliArgs).toContain('features.unified_exec=false');
+    expect(sanitized.cliArgs).toContain('features.view_image_tool=false');
+    expect(sanitized.cliArgs).toContain('tools.view_image=false');
+    expect(sanitized.cliArgs).not.toContain('--aglit-disable-tools');
+  });
 });
