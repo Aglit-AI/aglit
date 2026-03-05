@@ -779,7 +779,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const [waveSignal, setWaveSignal] = useState(0);
   const [isWaveActive, setIsWaveActive] = useState(false);
   const { tools: allTools, getAllTools } = useAllTools();
-  const sessionTitle = useMemo(() => {
+  const baseSessionTitle = useMemo(() => {
     const rawTitle = currentSession?.title ?? initialSession?.title;
     return normalizeHeaderSubtitleText(rawTitle);
   }, [currentSession?.title, initialSession?.title]);
@@ -790,25 +790,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const agentDescriptionFallback = useMemo(
     () => normalizeHeaderSubtitleText(agent?.shortDescription ?? agent?.description),
     [agent?.shortDescription, agent?.description]
-  );
-  const headerSubtitle = useMemo(() => {
-    if (sessionTitle.length > 0) {
-      return sessionTitle;
-    }
-    if (firstActualUserMessage.length > 0) {
-      return firstActualUserMessage;
-    }
-    if (agentDescriptionFallback.length > 0) {
-      return agentDescriptionFallback;
-    }
-    return t('chatHeader.interactiveSession');
-  }, [agentDescriptionFallback, firstActualUserMessage, sessionTitle, t]);
-  const settingsLabel = useMemo(
-    () =>
-      sessionTitle
-        ? t('chatHeader.settingsForChat', { chatTitle: sessionTitle })
-        : t('chatHeader.settings'),
-    [sessionTitle, t]
   );
   const providerUpgradeUrl = useMemo(() => {
     return getProviderUpgradeUrl(providerQuotaDialog?.provider ?? null);
@@ -925,10 +906,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     renameDialogProps,
     handleSaveChatTitle,
     renameSubmitting: renameInProgress,
+    displaySessionTitle,
   } = useChatTitleRename({
     agentId,
     sessionId: effectiveSessionIdForRename,
-    sessionTitle,
+    sessionTitle: baseSessionTitle,
     reconnectSession,
     showError,
     canRename,
@@ -939,6 +921,29 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     renameSubmitting,
     setRenameSubmitting,
   });
+  const sessionTitle = useMemo(
+    () => normalizeHeaderSubtitleText(displaySessionTitle),
+    [displaySessionTitle]
+  );
+  const headerSubtitle = useMemo(() => {
+    if (sessionTitle.length > 0) {
+      return sessionTitle;
+    }
+    if (firstActualUserMessage.length > 0) {
+      return firstActualUserMessage;
+    }
+    if (agentDescriptionFallback.length > 0) {
+      return agentDescriptionFallback;
+    }
+    return t('chatHeader.interactiveSession');
+  }, [agentDescriptionFallback, firstActualUserMessage, sessionTitle, t]);
+  const settingsLabel = useMemo(
+    () =>
+      sessionTitle
+        ? t('chatHeader.settingsForChat', { chatTitle: sessionTitle })
+        : t('chatHeader.settings'),
+    [sessionTitle, t]
+  );
 
   useEffect(() => {
     if (waveSignal === 0) {

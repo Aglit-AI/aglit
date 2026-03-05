@@ -56,7 +56,7 @@ export const useTvStore = create<TvStoreState>((set, get) => ({
           args: {
             includeOffline: true,
             includePackages: Boolean(options.includePackages),
-            includeMdns: options.includeMdns !== undefined ? Boolean(options.includeMdns) : true,
+            includeMdns: options.includeMdns !== undefined ? Boolean(options.includeMdns) : false,
             mdnsTimeoutMs: options.mdnsTimeoutMs,
           },
         },

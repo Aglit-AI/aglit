@@ -8,7 +8,7 @@
  *
  * Extracted from ChatDialog.tsx to reduce component complexity.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { executeTool } from '../../../hooks/useToolsAPI';
 import { useSessionHistoryStore } from '../../../stores/sessionHistoryStore';
@@ -50,6 +50,8 @@ interface UseChatTitleRenameResult {
   handleSaveChatTitle: (newTitle: string) => Promise<void>;
   /** Whether rename is currently in progress */
   renameSubmitting: boolean;
+  /** Title to display while rename is in-flight (prevents transient fallback flicker) */
+  displaySessionTitle: string;
 }
 
 export function useChatTitleRename({
@@ -67,13 +69,30 @@ export function useChatTitleRename({
   setRenameSubmitting,
 }: UseChatTitleRenameOptions): UseChatTitleRenameResult {
   const refreshSessionHistory = useSessionHistoryStore(state => state.loadRecentConversations);
+  const [optimisticSessionTitle, setOptimisticSessionTitle] = useState<string | null>(null);
+  const displaySessionTitle = optimisticSessionTitle ?? sessionTitle;
 
   // Sync rename value when dialog opens
   useEffect(() => {
     if (renameDialogOpen) {
-      setRenameValue(stripPastedTags(sessionTitle));
+      setRenameValue(stripPastedTags(displaySessionTitle));
     }
-  }, [renameDialogOpen, sessionTitle, setRenameValue]);
+  }, [displaySessionTitle, renameDialogOpen, setRenameValue]);
+
+  // Clear optimistic title once server/session state catches up.
+  useEffect(() => {
+    if (!optimisticSessionTitle) {
+      return;
+    }
+    if (stripPastedTags(sessionTitle).trim() === optimisticSessionTitle) {
+      setOptimisticSessionTitle(null);
+    }
+  }, [optimisticSessionTitle, sessionTitle]);
+
+  // Session switched; discard prior optimistic rename state.
+  useEffect(() => {
+    setOptimisticSessionTitle(null);
+  }, [sessionId]);
 
   // Core rename handler
   const handleSaveChatTitle = useCallback(
@@ -93,6 +112,7 @@ export function useChatTitleRename({
 
       try {
         setRenameSubmitting(true);
+        setOptimisticSessionTitle(trimmedTitle);
         const result = await executeTool({
           toolName: 'p1_chat',
           args: {
@@ -111,6 +131,7 @@ export function useChatTitleRename({
         await refreshSessionHistory(undefined, agentId ?? undefined).catch(() => {});
       } catch (error) {
         console.error('[useChatTitleRename] Failed to rename chat:', error);
+        setOptimisticSessionTitle(null);
         showError('Failed to rename chat.');
       } finally {
         setRenameSubmitting(false);
@@ -145,5 +166,6 @@ export function useChatTitleRename({
     },
     handleSaveChatTitle,
     renameSubmitting,
+    displaySessionTitle,
   };
 }

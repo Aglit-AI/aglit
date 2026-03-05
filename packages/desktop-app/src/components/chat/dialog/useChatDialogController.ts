@@ -8866,12 +8866,15 @@ export function useChatDialogController({
         shouldRecordUser && userMessageRecord ? [...baseMessages, userMessageRecord] : baseMessages;
 
       const fallbackTitle = trimmed.substring(0, 60);
+      const hasExistingTitle = Boolean(
+        typeof sourceSession?.title === 'string' && sourceSession.title.trim().length > 0
+      );
       const baseSession: SessionConversation = sourceSession
         ? {
             ...sourceSession,
             messages: nextMessages,
             lastActivity: new Date(),
-            title: shouldRecordUser ? fallbackTitle : sourceSession.title,
+            title: shouldRecordUser && !hasExistingTitle ? fallbackTitle : sourceSession.title,
           }
         : {
             id: resolvedSessionId,

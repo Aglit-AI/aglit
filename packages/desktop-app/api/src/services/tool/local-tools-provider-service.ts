@@ -111,6 +111,8 @@ const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 // Some action tools can install their backing app, or run useful headless actions even when the
 // GUI app is not installed yet. These should remain discoverable in p1_custom.
 const ACTION_TOOLS_ALLOW_MISSING_APP = new Set<string>(['custom_kdenlive', 'custom_musescore']);
+const ENABLE_BACKGROUND_APP_INSTALL_DETECTION =
+  process.env.AGLIT_ENABLE_BACKGROUND_APP_INSTALL_DETECTION === '1';
 
 const MAX_CHARACTERS = 4000;
 
@@ -343,8 +345,11 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     this.ensureDirectory(this.editableActionToolsRoot);
     this.initializeActionToolsPath();
     this.startActionToolsWatcher();
-    // Start background app cache refresh (fire and forget)
-    this.startAppCacheRefresh();
+    // App install probing uses Spotlight (mdfind) which can trigger macOS privacy prompts.
+    // Keep it opt-in so startup/chat flows do not request unrelated permissions.
+    if (ENABLE_BACKGROUND_APP_INSTALL_DETECTION) {
+      this.startAppCacheRefresh();
+    }
   }
 
   /**
@@ -961,6 +966,10 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private isAppInstalled(appId: string): boolean {
     if (process.platform !== 'darwin') {
       return true; // Can't check on non-macOS, assume installed
+    }
+
+    if (!ENABLE_BACKGROUND_APP_INSTALL_DETECTION) {
+      return true;
     }
 
     // Return from cache, or false if not yet cached (conservative)
