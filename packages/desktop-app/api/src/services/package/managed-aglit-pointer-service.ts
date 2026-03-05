@@ -16,6 +16,16 @@ type UpdatePreference = 'manual' | 'latest';
 type ManagedScopeType = 'company' | 'organization' | 'team';
 type ManagedResourceType = 'agent' | 'task' | 'custom_tool' | 'skill' | 'widget';
 type ReferenceSourceType = 'local_path' | 'zip_url' | 'package';
+type ReferenceResourceSelectionKind =
+  | 'agents'
+  | 'tasks'
+  | 'customTools'
+  | 'skills'
+  | 'widgets'
+  | 'browserProfiles'
+  | 'containerProfiles'
+  | 'desktopAppProfiles';
+type ReferenceResourceSelection = Partial<Record<ReferenceResourceSelectionKind, string[]>>;
 
 interface PackageResourceManifest {
   slug: string;
@@ -75,6 +85,7 @@ export interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  resourceSelection?: ReferenceResourceSelection;
 }
 
 export interface ManagedSourceDescriptor {
@@ -158,6 +169,16 @@ type SnapshotCacheEntry = {
 };
 
 const snapshotCache = new WeakMap<FileStorageManager, SnapshotCacheEntry>();
+const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
+  'agents',
+  'tasks',
+  'customTools',
+  'skills',
+  'widgets',
+  'browserProfiles',
+  'containerProfiles',
+  'desktopAppProfiles',
+];
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -174,6 +195,42 @@ function normalizeResourceId(raw: string | undefined, fallback: string): string 
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
   return normalized || fallback;
+}
+
+function normalizeSelectionIds(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const normalized = value
+    .map(entry => (typeof entry === 'string' ? normalizeResourceId(entry, '') : ''))
+    .filter(Boolean);
+  return Array.from(new Set(normalized)).sort((left, right) => left.localeCompare(right));
+}
+
+function normalizeReferenceResourceSelection(
+  value: unknown
+): ReferenceResourceSelection | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const normalized: ReferenceResourceSelection = {};
+  for (const kind of RESOURCE_SELECTION_KINDS) {
+    if (kind in record) {
+      normalized[kind] = normalizeSelectionIds(record[kind]);
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+function getSelectionSet(
+  selection: ReferenceResourceSelection | undefined,
+  kind: ReferenceResourceSelectionKind
+): Set<string> | null {
+  if (!selection || !(kind in selection)) {
+    return null;
+  }
+  return new Set(selection[kind] || []);
 }
 
 function prefixResourceId(importPrefix: string, originalId: string, fallback: string): string {
@@ -875,6 +932,7 @@ function toManagedTaskResource(
   source: ManagedSourceDescriptor,
   importPrefix: string,
   managedCustomToolIds: Set<string>,
+  managedAgentIdsByOriginal: Map<string, string>,
   fallbackIndex: number
 ): ManagedTaskResource {
   const originalId = normalizeResourceId(
@@ -892,6 +950,7 @@ function toManagedTaskResource(
     managedCustomToolIds,
     importPrefix
   );
+  remapTaskAgentReferences(taskRecord, managedAgentIdsByOriginal);
 
   const sourceUrl = buildManagedSourceUrl(source, 'task', originalId, prefixedId);
   (taskRecord as Record<string, unknown>).managedSource = buildManagedSourceMetadata(
@@ -904,7 +963,11 @@ function toManagedTaskResource(
   const normalizedStatus =
     typeof taskRecord.status === 'string' ? taskRecord.status.trim().toLowerCase() : '';
   if (
-    (source.scopeType || source.scopeId || source.companyId || source.organizationId || source.teamId) &&
+    (source.scopeType ||
+      source.scopeId ||
+      source.companyId ||
+      source.organizationId ||
+      source.teamId) &&
     normalizedStatus === 'active'
   ) {
     // Security default for scoped package imports: require explicit user enablement.
@@ -923,6 +986,36 @@ function toManagedTaskResource(
     task: taskRecord as unknown as Task,
     source,
   };
+}
+
+function remapTaskAgentReferences(
+  value: unknown,
+  managedAgentIdsByOriginal: Map<string, string>
+): unknown {
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      remapTaskAgentReferences(entry, managedAgentIdsByOriginal);
+    }
+    return value;
+  }
+
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+
+  const record = value as Record<string, unknown>;
+  for (const [key, entry] of Object.entries(record)) {
+    if ((key === 'agent_id' || key === 'agentId') && typeof entry === 'string') {
+      const mappedAgentId = managedAgentIdsByOriginal.get(entry.trim());
+      if (mappedAgentId) {
+        record[key] = mappedAgentId;
+      }
+      continue;
+    }
+    remapTaskAgentReferences(entry, managedAgentIdsByOriginal);
+  }
+
+  return value;
 }
 
 function toManagedSkillResource(
@@ -1142,11 +1235,22 @@ export async function getManagedResourcesSnapshot(
     }
     effectiveReferences.push(reference);
 
+    const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
+    const selectedAgents = getSelectionSet(selection, 'agents');
+    const selectedTasks = getSelectionSet(selection, 'tasks');
+    const selectedCustomTools = getSelectionSet(selection, 'customTools');
+    const selectedSkills = getSelectionSet(selection, 'skills');
+    const selectedWidgets = getSelectionSet(selection, 'widgets');
+
     const managedCustomToolOriginalIds = new Set<string>();
+    const managedAgentIdsByOriginal = new Map<string, string>();
     const referenceCustomTools: ManagedCustomToolResource[] = [];
     context.manifest.resources.customTools.forEach((rawTool, index) => {
       const managedTool = toManagedCustomToolRecord(rawTool, source, reference.importPrefix, index);
       if (!managedTool) {
+        return;
+      }
+      if (selectedCustomTools && !selectedCustomTools.has(managedTool.originalId)) {
         return;
       }
       managedCustomToolOriginalIds.add(managedTool.originalId);
@@ -1161,6 +1265,10 @@ export async function getManagedResourcesSnapshot(
         managedCustomToolOriginalIds,
         index
       );
+      if (selectedAgents && !selectedAgents.has(managedAgent.originalId)) {
+        return;
+      }
+      managedAgentIdsByOriginal.set(managedAgent.originalId, managedAgent.id);
       const existing = seenAgentIds.get(managedAgent.id);
       if (existing) {
         conflicts.push({
@@ -1181,8 +1289,12 @@ export async function getManagedResourcesSnapshot(
         source,
         reference.importPrefix,
         managedCustomToolOriginalIds,
+        managedAgentIdsByOriginal,
         index
       );
+      if (selectedTasks && !selectedTasks.has(managedTask.originalId)) {
+        return;
+      }
       const existing = seenTaskIds.get(managedTask.id);
       if (existing) {
         conflicts.push({
@@ -1214,6 +1326,9 @@ export async function getManagedResourcesSnapshot(
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
       const managedSkill = toManagedSkillResource(rawSkill, source, reference.importPrefix, index);
+      if (selectedSkills && !selectedSkills.has(managedSkill.originalId)) {
+        return;
+      }
       const existing = seenSkillIds.get(managedSkill.id);
       if (existing) {
         conflicts.push({
@@ -1236,6 +1351,9 @@ export async function getManagedResourcesSnapshot(
         index
       );
       if (!managedWidget) {
+        return;
+      }
+      if (selectedWidgets && !selectedWidgets.has(managedWidget.originalId)) {
         return;
       }
       const existing = seenWidgetIds.get(managedWidget.id);

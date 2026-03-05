@@ -47,10 +47,6 @@ import {
 import { getFrontmostAppsContext } from '../agent/frontmost-window-context-service';
 import type { PausedToolService } from '../agent/paused-tool-service';
 import type { ApiKeyService } from '../auth/api-key-service';
-import {
-  applyReferenceAgentOverride,
-  getReferenceAgentOverrideForAgent,
-} from '../package/reference-agent-overrides-service';
 import { ConversationSearchService } from '../chat/conversation-search-service';
 import { ChatContextBuilder } from '../chat/chat-context-builder';
 import {
@@ -1324,12 +1320,15 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         isRecoverySession,
         voiceMode,
         hidden, // Hidden mode: skip all file I/O (for ephemeral invocations like intent classification)
+        disableTools, // When true, force provider tool use off (Gemini/Codex/Claude no-tool mode)
         autoApproveTools, // Test mode: bypass tool approvals for this session
         provider: requestBodyProvider, // Provider override from request body (e.g., for priming)
         model: requestBodyModel, // Model override from request body
         prewarm, // Prewarm mode: use minimal prompt and tools for faster greeting generation
         attachments: requestAttachments,
       } = req.body ?? {};
+      const hiddenInvocation = hidden === true || hidden === 'true';
+      const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
 
       const consumePrewarmMessage = async (
@@ -2541,27 +2540,6 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         }
       }
 
-      if (agentConfig && sessionAglitReferenceId) {
-        try {
-          const referenceOverride = await getReferenceAgentOverrideForAgent(
-            storageManager,
-            sessionAglitReferenceId,
-            agentId
-          );
-          if (referenceOverride) {
-            agentConfig = applyReferenceAgentOverride(agentConfig, referenceOverride);
-            verboseLog(
-              `🧩 [ProviderInvocationRouter] Applied aglit agent override: ref=${sessionAglitReferenceId} agent=${agentId}`
-            );
-          }
-        } catch (overrideError) {
-          console.warn(
-            '⚠️ [ProviderInvocationRouter] Failed to apply aglit agent override:',
-            overrideError
-          );
-        }
-      }
-
       const effectiveAgentProviderSettings =
         agentConfig?.providerSettings ?? persistedProviderSettings ?? undefined;
       endAgentFetch();
@@ -2584,22 +2562,34 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         ? normalizeProvider(requestBodyProvider as string)
         : undefined;
       const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-      const sessionHasHistory = (() => {
-        try {
-          return fs.existsSync(conversationLogPath) && fs.statSync(conversationLogPath).size > 0;
-        } catch {
-          return false;
-        }
-      })();
+      const sessionHasHistory = hiddenInvocation
+        ? false
+        : (() => {
+            try {
+              return (
+                fs.existsSync(conversationLogPath) && fs.statSync(conversationLogPath).size > 0
+              );
+            } catch {
+              return false;
+            }
+          })();
       const sessionProviderFromHistory = sessionHasHistory
         ? readSessionProviderLockFromConversation(conversationLogPath)
         : undefined;
       const lockedSessionProvider = sessionProviderFromHistory ?? sessionPersistedProvider;
       const shouldLockSessionProvider =
         !!lockedSessionProvider && (sessionHasHistory || isRecoverySession === true);
+      const shouldForceRequestProviderForHidden =
+        hiddenInvocation && Boolean(normalizedRequestBodyProvider);
 
       let providerSource: 'request' | 'session' | 'agent' | 'system' | null = null;
-      if (shouldLockSessionProvider && lockedSessionProvider) {
+      if (shouldForceRequestProviderForHidden && normalizedRequestBodyProvider) {
+        effectiveProviderForAgent = normalizedRequestBodyProvider;
+        providerSource = 'request';
+        verboseLog(
+          `ℹ️ [ProviderInvocationRouter] Hidden invocation forcing request provider: ${effectiveProviderForAgent}`
+        );
+      } else if (shouldLockSessionProvider && lockedSessionProvider) {
         effectiveProviderForAgent = lockedSessionProvider;
         providerSource = 'session';
         if (
@@ -3529,6 +3519,7 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
               workingDirectory: invocationWorkingDirectory,
               toolCatalogSection,
               imageAttachment: requestImageAttachment,
+              disableTools: disableToolsRequested,
             })
             .then((invocationHandle: ProviderInvocationHandle) => {
               const adapter = sessionOrchestratorService.getAdapter(effectiveProviderForAgent);

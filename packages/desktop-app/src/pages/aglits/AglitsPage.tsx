@@ -15,15 +15,17 @@ import {
   History as HistoryIcon,
   Loader2,
   Monitor,
+  RefreshCw,
   Terminal,
   Trash2,
   Upload,
   Wrench,
 } from 'lucide-react';
 
-import { typedApi } from '../../api/desktop-api';
+import { Dialog } from '../../components/Dialog';
 import { DetailView, SearchList, SearchListLayout } from '../../components/layouts';
 import type { ActionConfig, BaseListItem, TabConfig } from '../../components/layouts';
+import { p1_aglitTools } from '../../generated/tool-client';
 import { agentKeys } from '../../hooks/useAgents';
 import { useAuth } from '../../hooks/useAuth';
 import { useToast } from '../../hooks/useToast';
@@ -32,12 +34,9 @@ import { useAgentStore } from '../../stores/agentStore';
 import { usePageStore } from '../../stores/pageStore';
 import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
 import { ApiKeyGenerator } from '../agent/components/shared/ApiKeyGenerator';
-import {
-  type ReferenceAgentOverrideSummary,
-  ReferenceAgentOverridesSection,
-} from './components/ReferenceAgentOverridesSection';
 
 type UpdatePreference = 'manual' | 'latest';
+type PublishScopeType = 'company' | 'organization' | 'team';
 
 type TrackedReference = {
   id: string;
@@ -197,17 +196,6 @@ type DetailsTabProps = {
   apiKeys: ReferenceApiKeySummary[];
   apiKeysLoading: boolean;
   apiKeysError?: string | null;
-  agentOverrides: ReferenceAgentOverrideSummary[];
-  agentOverridesLoading: boolean;
-  agentOverridesError?: string | null;
-  agentOverrideBusy: boolean;
-  availableAgentIds: string[];
-  onSaveAgentOverride: (
-    referenceId: string,
-    agentId: string,
-    systemPromptAppend: string
-  ) => Promise<void>;
-  onDeleteAgentOverride: (referenceId: string, agentId: string) => Promise<void>;
 };
 
 type ResourcesTabProps = {
@@ -495,13 +483,6 @@ function DetailsTab({
   apiKeys,
   apiKeysLoading,
   apiKeysError,
-  agentOverrides,
-  agentOverridesLoading,
-  agentOverridesError,
-  agentOverrideBusy,
-  availableAgentIds,
-  onSaveAgentOverride,
-  onDeleteAgentOverride,
 }: DetailsTabProps) {
   const { t } = useTypedTranslation();
   const [demoFor, setDemoFor] = useState('');
@@ -741,17 +722,6 @@ function DetailsTab({
           )}
         </div>
       </div>
-
-      <ReferenceAgentOverridesSection
-        referenceId={reference.id}
-        overrides={agentOverrides}
-        loading={agentOverridesLoading}
-        error={agentOverridesError}
-        busy={agentOverrideBusy}
-        availableAgentIds={availableAgentIds}
-        onSave={onSaveAgentOverride}
-        onDelete={onDeleteAgentOverride}
-      />
     </div>
   );
 }
@@ -949,7 +919,10 @@ export function AglitsPage() {
   const { user } = useAuth();
   const normalizedUserEmail =
     typeof user?.email === 'string' ? user.email.trim().toLowerCase() : '';
-  const userCompanyDomain = useMemo(() => getEmailDomain(normalizedUserEmail), [normalizedUserEmail]);
+  const userCompanyDomain = useMemo(
+    () => getEmailDomain(normalizedUserEmail),
+    [normalizedUserEmail]
+  );
   const isAglitEmployee = normalizedUserEmail.endsWith('@aglit.ai');
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -970,8 +943,21 @@ export function AglitsPage() {
 
   const [packagePath, setPackagePath] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [showImportDialog, setShowImportDialog] = useState(false);
+  const [importSourceInput, setImportSourceInput] = useState('');
+  const [importScopeCompanyId, setImportScopeCompanyId] = useState('');
+  const [showPublishDialog, setShowPublishDialog] = useState(false);
+  const [publishReferenceId, setPublishReferenceId] = useState<string | null>(null);
+  const [publishCompanyId, setPublishCompanyId] = useState('');
+  const [publishOrganizationId, setPublishOrganizationId] = useState('');
+  const [publishTeamId, setPublishTeamId] = useState('');
+  const [publishScopeType, setPublishScopeType] = useState<PublishScopeType>('company');
+  const [publishScopeId, setPublishScopeId] = useState('');
+  const [publishSourceInput, setPublishSourceInput] = useState('');
+  const [publishAllowlistEmail, setPublishAllowlistEmail] = useState('');
   const [publishingReferenceId, setPublishingReferenceId] = useState<string | null>(null);
   const [refreshMessage, setRefreshMessage] = useState<string | null>(null);
+  const [isRefreshingState, setIsRefreshingState] = useState(false);
 
   const [resourcesByReference, setResourcesByReference] = useState<
     Record<string, ReferenceResources>
@@ -996,18 +982,6 @@ export function AglitsPage() {
     Record<string, string | null>
   >({});
   const [apiKeysLoadingReferenceId, setApiKeysLoadingReferenceId] = useState<string | null>(null);
-  const [agentOverridesByReference, setAgentOverridesByReference] = useState<
-    Record<string, ReferenceAgentOverrideSummary[]>
-  >({});
-  const [agentOverridesLoadErrorByReference, setAgentOverridesLoadErrorByReference] = useState<
-    Record<string, string | null>
-  >({});
-  const [agentOverridesLoadingReferenceId, setAgentOverridesLoadingReferenceId] = useState<
-    string | null
-  >(null);
-  const [agentOverrideBusyReferenceKey, setAgentOverrideBusyReferenceKey] = useState<string | null>(
-    null
-  );
 
   const demoAccountHash = useMemo(() => {
     const accountSeed =
@@ -1044,7 +1018,7 @@ export function AglitsPage() {
       runtimeUrl?.hostname === '::1';
 
     if (isProductionBuild) {
-      return demoAccountHash ? `https://${demoAccountHash}.demo.aglit.ai` : 'https://demo.aglit.ai';
+      return 'https://demo.aglit.ai';
     }
 
     if (
@@ -1069,6 +1043,9 @@ export function AglitsPage() {
     (referenceId: string, options?: { apiKey?: string; demoFor?: string }) => {
       const params = new URLSearchParams();
       params.set('aglitReferenceId', referenceId);
+      if (demoAccountHash) {
+        params.set('hash', demoAccountHash);
+      }
       if (options?.apiKey?.trim()) {
         params.set('apiKey', options.apiKey.trim());
       }
@@ -1077,7 +1054,29 @@ export function AglitsPage() {
       }
       return `${demoOrigin.replace(/\/$/, '')}/remote-access/public?${params.toString()}`;
     },
-    [demoOrigin]
+    [demoAccountHash, demoOrigin]
+  );
+
+  const executeAglitTool = useCallback(
+    async <TData extends Record<string, unknown>>(
+      args: Record<string, unknown>,
+      reason: string
+    ): Promise<TData> => {
+      const result = await p1_aglitTools.aglit(args as any, reason, {
+        userHidden: true,
+        hiddenFromConversation: true,
+      });
+      if (!result.success || !result.data) {
+        throw new Error(result.error || 'Aglit tool call failed.');
+      }
+      const payload = result.data as unknown as Record<string, unknown>;
+      if (payload.success === false) {
+        const error = typeof payload.error === 'string' ? payload.error : 'Aglit tool call failed.';
+        throw new Error(error);
+      }
+      return payload as TData;
+    },
+    []
   );
 
   const loadReferences = useCallback(async () => {
@@ -1085,10 +1084,12 @@ export function AglitsPage() {
     setError(null);
 
     try {
-      const response = await typedApi.call<ReferencesListResponse>({
-        method: 'GET',
-        path: '/system/package-resources/references',
-      });
+      const response = await executeAglitTool<ReferencesListResponse>(
+        {
+          action: 'list_references',
+        },
+        'UI: List Aglit references'
+      );
 
       if (!response?.success) {
         throw new Error(t('aglitsPage.errors.loadReferencesFailed'));
@@ -1107,7 +1108,7 @@ export function AglitsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [toast, t]);
+  }, [executeAglitTool, toast, t]);
 
   const loadReferenceResources = useCallback(
     async (referenceId: string) => {
@@ -1118,10 +1119,13 @@ export function AglitsPage() {
       }));
 
       try {
-        const response = await typedApi.call<ReferenceResourcesResponse>({
-          method: 'GET',
-          path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/resources`,
-        });
+        const response = await executeAglitTool<ReferenceResourcesResponse>(
+          {
+            action: 'get_resources',
+            referenceId,
+          },
+          `UI: Load Aglit reference resources ${referenceId}`
+        );
 
         if (!response?.success) {
           throw new Error(t('aglitsPage.errors.loadResourcesFailed'));
@@ -1144,127 +1148,141 @@ export function AglitsPage() {
         setResourceLoadingReferenceId(null);
       }
     },
-    [t]
+    [executeAglitTool, t]
   );
 
-  const loadReferenceHistory = useCallback(async (referenceId: string) => {
-    setHistoryLoadingReferenceId(referenceId);
-    setHistoryLoadErrorByReference(prev => ({
-      ...prev,
-      [referenceId]: null,
-    }));
-
-    try {
-      const response = await typedApi.call<ReferenceHistoryResponse>({
-        method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/history`,
-      });
-
-      if (!response?.success) {
-        throw new Error('Failed to load reference history.');
-      }
-
-      const historyEntries = Array.isArray(response.history) ? response.history : [];
-      setHistoryByReference(prev => ({
-        ...prev,
-        [referenceId]: historyEntries,
-      }));
-    } catch (loadHistoryError) {
-      const message =
-        loadHistoryError instanceof Error
-          ? loadHistoryError.message
-          : 'Failed to load reference history.';
+  const loadReferenceHistory = useCallback(
+    async (referenceId: string) => {
+      setHistoryLoadingReferenceId(referenceId);
       setHistoryLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: message,
+        [referenceId]: null,
       }));
-    } finally {
-      setHistoryLoadingReferenceId(null);
-    }
-  }, []);
 
-  const loadReferenceApiKeys = useCallback(async (referenceId: string) => {
-    setApiKeysLoadingReferenceId(referenceId);
-    setApiKeysLoadErrorByReference(prev => ({
-      ...prev,
-      [referenceId]: null,
-    }));
+      try {
+        const response = await executeAglitTool<ReferenceHistoryResponse>(
+          {
+            action: 'get_history',
+            referenceId,
+          },
+          `UI: Load Aglit reference history ${referenceId}`
+        );
 
-    try {
-      const response = await typedApi.call<{
-        success: boolean;
-        error?: string;
-        apiKeys?: ReferenceApiKeySummary[];
-      }>({
-        method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
-      });
+        if (!response?.success) {
+          throw new Error('Failed to load reference history.');
+        }
 
-      if (!response?.success) {
-        throw new Error(response?.error || 'Failed to load API keys');
+        const historyEntries = Array.isArray(response.history) ? response.history : [];
+        setHistoryByReference(prev => ({
+          ...prev,
+          [referenceId]: historyEntries,
+        }));
+      } catch (loadHistoryError) {
+        const message =
+          loadHistoryError instanceof Error
+            ? loadHistoryError.message
+            : 'Failed to load reference history.';
+        setHistoryLoadErrorByReference(prev => ({
+          ...prev,
+          [referenceId]: message,
+        }));
+      } finally {
+        setHistoryLoadingReferenceId(null);
       }
+    },
+    [executeAglitTool]
+  );
 
-      setApiKeysByReference(prev => ({
-        ...prev,
-        [referenceId]: Array.isArray(response.apiKeys) ? response.apiKeys : [],
-      }));
-    } catch (loadKeysError) {
-      const message =
-        loadKeysError instanceof Error ? loadKeysError.message : 'Failed to load API keys';
+  const loadReferenceApiKeys = useCallback(
+    async (referenceId: string) => {
+      setApiKeysLoadingReferenceId(referenceId);
       setApiKeysLoadErrorByReference(prev => ({
         ...prev,
-        [referenceId]: message,
+        [referenceId]: null,
       }));
-    } finally {
-      setApiKeysLoadingReferenceId(current => (current === referenceId ? null : current));
-    }
-  }, []);
 
-  const loadReferenceAgentOverrides = useCallback(async (referenceId: string) => {
-    setAgentOverridesLoadingReferenceId(referenceId);
-    setAgentOverridesLoadErrorByReference(prev => ({
-      ...prev,
-      [referenceId]: null,
-    }));
+      try {
+        const response = await executeAglitTool<{
+          success: boolean;
+          error?: string;
+          apiKeys?: ReferenceApiKeySummary[];
+        }>(
+          {
+            action: 'list_api_keys',
+            referenceId,
+          },
+          `UI: List Aglit API keys ${referenceId}`
+        );
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to load API keys');
+        }
+
+        setApiKeysByReference(prev => ({
+          ...prev,
+          [referenceId]: Array.isArray(response.apiKeys) ? response.apiKeys : [],
+        }));
+      } catch (loadKeysError) {
+        const message =
+          loadKeysError instanceof Error ? loadKeysError.message : 'Failed to load API keys';
+        setApiKeysLoadErrorByReference(prev => ({
+          ...prev,
+          [referenceId]: message,
+        }));
+      } finally {
+        setApiKeysLoadingReferenceId(current => (current === referenceId ? null : current));
+      }
+    },
+    [executeAglitTool]
+  );
+
+  const refreshState = useCallback(async () => {
+    if (isRefreshingState) {
+      return;
+    }
+    setIsRefreshingState(true);
+    setRefreshMessage(null);
 
     try {
-      const response = await typedApi.call<{
-        success: boolean;
-        error?: string;
-        overrides?: ReferenceAgentOverrideSummary[];
-      }>({
-        method: 'GET',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/agent-overrides`,
-      });
-
-      if (!response?.success) {
-        throw new Error(response?.error || 'Failed to load agent overrides');
+      await loadReferences();
+      const referenceId = typeof selectedItemId === 'string' ? selectedItemId.trim() : '';
+      const hasReference =
+        referenceId.length > 0 && references.some(entry => entry.id === referenceId);
+      if (hasReference) {
+        await loadReferenceResources(referenceId);
+        if (activeTabId === 'history') {
+          await loadReferenceHistory(referenceId);
+        }
+        if (activeTabId === 'details') {
+          await loadReferenceApiKeys(referenceId);
+        }
       }
-
-      setAgentOverridesByReference(prev => ({
-        ...prev,
-        [referenceId]: Array.isArray(response.overrides) ? response.overrides : [],
-      }));
-    } catch (loadOverridesError) {
+      toast.success('Aglits refreshed.');
+    } catch (refreshError) {
       const message =
-        loadOverridesError instanceof Error
-          ? loadOverridesError.message
-          : 'Failed to load agent overrides';
-      setAgentOverridesLoadErrorByReference(prev => ({
-        ...prev,
-        [referenceId]: message,
-      }));
+        refreshError instanceof Error ? refreshError.message : 'Failed to refresh Aglits.';
+      toast.error(message);
     } finally {
-      setAgentOverridesLoadingReferenceId(current => (current === referenceId ? null : current));
+      setIsRefreshingState(false);
     }
-  }, []);
+  }, [
+    activeTabId,
+    isRefreshingState,
+    loadReferenceApiKeys,
+    loadReferenceHistory,
+    loadReferenceResources,
+    loadReferences,
+    references,
+    selectedItemId,
+    toast,
+  ]);
 
   const createDemo = useCallback(
     async (referenceId: string, demoFor?: string) => {
       setApiKeysBusyReferenceId(referenceId);
       try {
         const normalizedDemoFor = (demoFor || '').trim();
-        const response = await typedApi.call<{
+        const response = await executeAglitTool<{
           success: boolean;
           error?: string;
           apiKey?: {
@@ -1274,13 +1292,14 @@ export function AglitsPage() {
             createdAt: string;
             lastUsed?: string;
           };
-        }>({
-          method: 'POST',
-          path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
-          body: {
+        }>(
+          {
+            action: 'create_api_key',
+            referenceId,
             name: `Demo Key${normalizedDemoFor ? ` for ${normalizedDemoFor}` : ''} ${new Date().toISOString().replace(/[:.]/g, '-')}`,
           },
-        });
+          `UI: Create Aglit demo API key ${referenceId}`
+        );
 
         if (!response?.success || !response.apiKey?.key) {
           throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
@@ -1307,7 +1326,7 @@ export function AglitsPage() {
         setApiKeysBusyReferenceId(null);
       }
     },
-    [buildDemoUrlForReference, loadReferenceApiKeys, t, toast]
+    [buildDemoUrlForReference, executeAglitTool, loadReferenceApiKeys, t, toast]
   );
 
   const deleteDemoLink = useCallback(
@@ -1319,13 +1338,17 @@ export function AglitsPage() {
       }
 
       try {
-        const response = await typedApi.call<{
+        const response = await executeAglitTool<{
           success: boolean;
           error?: string;
-        }>({
-          method: 'DELETE',
-          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/api-keys/${encodeURIComponent(normalizedApiKeyId)}`,
-        });
+        }>(
+          {
+            action: 'delete_api_key',
+            referenceId: normalizedReferenceId,
+            keyId: normalizedApiKeyId,
+          },
+          `UI: Delete Aglit demo API key ${normalizedReferenceId}`
+        );
 
         if (!response?.success) {
           throw new Error(response?.error || 'Failed to delete demo link');
@@ -1339,7 +1362,7 @@ export function AglitsPage() {
         toast.error(message);
       }
     },
-    [loadReferenceApiKeys, toast]
+    [executeAglitTool, loadReferenceApiKeys, toast]
   );
 
   const generateReferenceApiKey = useCallback(
@@ -1353,7 +1376,7 @@ export function AglitsPage() {
       createdAt: string;
       lastUsed?: string;
     }> => {
-      const response = await typedApi.call<{
+      const response = await executeAglitTool<{
         success: boolean;
         error?: string;
         apiKey?: {
@@ -1363,13 +1386,14 @@ export function AglitsPage() {
           createdAt: string;
           lastUsed?: string;
         };
-      }>({
-        method: 'POST',
-        path: `/system/package-resources/references/${encodeURIComponent(referenceId)}/api-keys`,
-        body: {
+      }>(
+        {
+          action: 'create_api_key',
+          referenceId,
           name: apiKeyName,
         },
-      });
+        `UI: Create Aglit API key ${referenceId}`
+      );
 
       if (!response?.success || !response.apiKey?.key) {
         throw new Error(response?.error || t('aglitsPage.errors.createApiKeyFailed'));
@@ -1385,114 +1409,18 @@ export function AglitsPage() {
         lastUsed: response.apiKey.lastUsed,
       };
     },
-    [loadReferenceApiKeys, t]
-  );
-
-  const saveReferenceAgentOverride = useCallback(
-    async (referenceId: string, agentId: string, systemPromptAppend: string) => {
-      const normalizedReferenceId = referenceId.trim();
-      const normalizedAgentId = agentId.trim();
-      const normalizedPrompt = systemPromptAppend.trim();
-      if (!normalizedReferenceId || !normalizedAgentId || !normalizedPrompt) {
-        return;
-      }
-
-      const busyKey = `${normalizedReferenceId}:${normalizedAgentId}`;
-      setAgentOverrideBusyReferenceKey(busyKey);
-      try {
-        const response = await typedApi.call<{
-          success: boolean;
-          error?: string;
-          overrides?: ReferenceAgentOverrideSummary[];
-        }>({
-          method: 'PUT',
-          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/agent-overrides/${encodeURIComponent(normalizedAgentId)}`,
-          body: {
-            systemPromptAppend: normalizedPrompt,
-          },
-        });
-
-        if (!response?.success) {
-          throw new Error(response?.error || 'Failed to save agent override');
-        }
-
-        setAgentOverridesByReference(prev => ({
-          ...prev,
-          [normalizedReferenceId]: Array.isArray(response.overrides) ? response.overrides : [],
-        }));
-        setAgentOverridesLoadErrorByReference(prev => ({
-          ...prev,
-          [normalizedReferenceId]: null,
-        }));
-        toast.success('Agent override saved.');
-      } catch (saveOverrideError) {
-        const message =
-          saveOverrideError instanceof Error
-            ? saveOverrideError.message
-            : 'Failed to save agent override';
-        toast.error(message);
-      } finally {
-        setAgentOverrideBusyReferenceKey(current => (current === busyKey ? null : current));
-      }
-    },
-    [toast]
-  );
-
-  const deleteReferenceAgentOverride = useCallback(
-    async (referenceId: string, agentId: string) => {
-      const normalizedReferenceId = referenceId.trim();
-      const normalizedAgentId = agentId.trim();
-      if (!normalizedReferenceId || !normalizedAgentId) {
-        return;
-      }
-
-      const busyKey = `${normalizedReferenceId}:${normalizedAgentId}`;
-      setAgentOverrideBusyReferenceKey(busyKey);
-      try {
-        const response = await typedApi.call<{
-          success: boolean;
-          error?: string;
-          overrides?: ReferenceAgentOverrideSummary[];
-        }>({
-          method: 'DELETE',
-          path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/agent-overrides/${encodeURIComponent(normalizedAgentId)}`,
-        });
-
-        if (!response?.success) {
-          throw new Error(response?.error || 'Failed to delete agent override');
-        }
-
-        setAgentOverridesByReference(prev => ({
-          ...prev,
-          [normalizedReferenceId]: Array.isArray(response.overrides) ? response.overrides : [],
-        }));
-        setAgentOverridesLoadErrorByReference(prev => ({
-          ...prev,
-          [normalizedReferenceId]: null,
-        }));
-        toast.success('Agent override removed.');
-      } catch (deleteOverrideError) {
-        const message =
-          deleteOverrideError instanceof Error
-            ? deleteOverrideError.message
-            : 'Failed to delete agent override';
-        toast.error(message);
-      } finally {
-        setAgentOverrideBusyReferenceKey(current => (current === busyKey ? null : current));
-      }
-    },
-    [toast]
+    [executeAglitTool, loadReferenceApiKeys, t]
   );
 
   const importPackage = useCallback(
     async (
       overridePath?: string,
       options?: { sourceType?: 'zip_url' | 'package'; scopeCompanyId?: string }
-    ) => {
+    ): Promise<boolean> => {
       const normalizedPath = normalizeImportInput(overridePath || packagePath);
       if (!normalizedPath) {
         toast.error(t('aglitsPage.errors.importPathRequired'));
-        return;
+        return false;
       }
 
       setIsImporting(true);
@@ -1500,14 +1428,13 @@ export function AglitsPage() {
 
       try {
         const response = options?.sourceType
-          ? await typedApi.call<{
+          ? await executeAglitTool<{
               success: boolean;
               error?: string;
               reference?: TrackedReference;
-            }>({
-              method: 'POST',
-              path: '/system/package-resources/references',
-              body: {
+            }>(
+              {
+                action: 'register_reference',
                 sourceType: options.sourceType,
                 source: normalizedPath,
                 scopeType: 'company',
@@ -1515,15 +1442,16 @@ export function AglitsPage() {
                 companyId: options.scopeCompanyId,
                 updatePreference: 'latest',
               },
-            })
-          : await typedApi.call<ImportPackageResponse>({
-              method: 'POST',
-              path: '/system/package-resources/import',
-              body: {
+              'UI: Register Aglit package reference'
+            )
+          : await executeAglitTool<ImportPackageResponse>(
+              {
+                action: 'import_local',
                 packagePath: normalizedPath,
                 updatePreference: 'latest',
               },
-            });
+              'UI: Import local Aglit package'
+            );
 
         if (!response?.success || !response.reference) {
           throw new Error(t('aglitsPage.errors.registerPointerFailed'));
@@ -1546,6 +1474,7 @@ export function AglitsPage() {
             name: response.reference.displayName || response.reference.slug,
           })
         );
+        return true;
       } catch (importError) {
         const message =
           importError instanceof Error
@@ -1553,11 +1482,12 @@ export function AglitsPage() {
             : t('aglitsPage.errors.registerPointerFailed');
         toast.error(message);
         setError(message);
+        return false;
       } finally {
         setIsImporting(false);
       }
     },
-    [loadReferenceResources, loadReferences, packagePath, queryClient, t, toast]
+    [executeAglitTool, loadReferenceResources, loadReferences, packagePath, queryClient, t, toast]
   );
 
   const openResource = useCallback(
@@ -1718,14 +1648,6 @@ export function AglitsPage() {
     return apiKeysByReference[referenceId] || [];
   }, [apiKeysByReference, selectedItem?.reference?.id]);
 
-  const selectedAgentOverrides = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
-      return [];
-    }
-    return agentOverridesByReference[referenceId] || [];
-  }, [agentOverridesByReference, selectedItem?.reference?.id]);
-
   const selectedApiKeysError = useMemo(() => {
     const referenceId = selectedItem?.reference?.id;
     if (!referenceId) {
@@ -1733,35 +1655,6 @@ export function AglitsPage() {
     }
     return apiKeysLoadErrorByReference[referenceId] || null;
   }, [apiKeysLoadErrorByReference, selectedItem?.reference?.id]);
-
-  const selectedAgentOverridesError = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId) {
-      return null;
-    }
-    return agentOverridesLoadErrorByReference[referenceId] || null;
-  }, [agentOverridesLoadErrorByReference, selectedItem?.reference?.id]);
-
-  const selectedOverrideAgentIds = useMemo(() => {
-    const ids = new Set<string>(['root-agent']);
-    for (const resource of selectedResources.agents) {
-      if (resource.id?.trim()) {
-        ids.add(resource.id.trim());
-      }
-      if (resource.originalId?.trim()) {
-        ids.add(resource.originalId.trim());
-      }
-    }
-    return Array.from(ids).sort((left, right) => left.localeCompare(right));
-  }, [selectedResources.agents]);
-
-  const selectedOverrideBusy = useMemo(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId || !agentOverrideBusyReferenceKey) {
-      return false;
-    }
-    return agentOverrideBusyReferenceKey.startsWith(`${referenceId}:`);
-  }, [agentOverrideBusyReferenceKey, selectedItem?.reference?.id]);
 
   const copySourcePointer = useCallback(
     async (pointer: string) => {
@@ -1782,17 +1675,35 @@ export function AglitsPage() {
     [t, toast]
   );
 
-  const downloadZipSource = useCallback((referenceId: string) => {
-    const path = `/system/package-resources/references/${encodeURIComponent(referenceId)}/source-zip`;
-    const origin =
-      typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
-    const href = `${origin}${path}`;
-    const anchor = document.createElement('a');
-    anchor.href = href;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    anchor.click();
-  }, []);
+  const downloadZipSource = useCallback(
+    (referenceId: string) => {
+      void (async () => {
+        try {
+          const response = await executeAglitTool<{ success: boolean; sourceZipUrl?: string }>(
+            {
+              action: 'get_source_zip_url',
+              referenceId,
+            },
+            `UI: Get Aglit source ZIP URL ${referenceId}`
+          );
+          const href = typeof response.sourceZipUrl === 'string' ? response.sourceZipUrl : '';
+          if (!href) {
+            throw new Error('Source ZIP URL is unavailable.');
+          }
+
+          const anchor = document.createElement('a');
+          anchor.href = href;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.click();
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Failed to download source ZIP.';
+          toast.error(message);
+        }
+      })();
+    },
+    [executeAglitTool, toast]
+  );
 
   const detailTabs = useMemo<TabConfig[]>(() => {
     return [
@@ -1816,15 +1727,6 @@ export function AglitsPage() {
             !!selectedItem?.reference?.id &&
             apiKeysLoadingReferenceId === selectedItem.reference.id,
           apiKeysError: selectedApiKeysError,
-          agentOverrides: selectedAgentOverrides,
-          agentOverridesLoading:
-            !!selectedItem?.reference?.id &&
-            agentOverridesLoadingReferenceId === selectedItem.reference.id,
-          agentOverridesError: selectedAgentOverridesError,
-          agentOverrideBusy: selectedOverrideBusy,
-          availableAgentIds: selectedOverrideAgentIds,
-          onSaveAgentOverride: saveReferenceAgentOverride,
-          onDeleteAgentOverride: deleteReferenceAgentOverride,
         },
       },
       {
@@ -1860,14 +1762,11 @@ export function AglitsPage() {
     copySourcePointer,
     createDemo,
     deleteDemoLink,
-    deleteReferenceAgentOverride,
     buildDemoUrlForReference,
     downloadZipSource,
     generateReferenceApiKey,
-    saveReferenceAgentOverride,
     historyLoadingReferenceId,
     highlightedResourceId,
-    agentOverridesLoadingReferenceId,
     apiKeysBusyReferenceId,
     apiKeysLoadingReferenceId,
     openResource,
@@ -1875,10 +1774,6 @@ export function AglitsPage() {
     resourceLoadingReferenceId,
     selectedApiKeys,
     selectedApiKeysError,
-    selectedAgentOverrides,
-    selectedAgentOverridesError,
-    selectedOverrideAgentIds,
-    selectedOverrideBusy,
     selectedHistory,
     selectedHistoryError,
     selectedItem?.reference?.id,
@@ -1897,14 +1792,16 @@ export function AglitsPage() {
     let cancelled = false;
     void (async () => {
       try {
-        const response = await typedApi.call<{
+        const response = await executeAglitTool<{
           success: boolean;
           available?: boolean;
           packageRoot?: string;
-        }>({
-          method: 'GET',
-          path: '/system/package-resources/status',
-        });
+        }>(
+          {
+            action: 'status',
+          },
+          'UI: Load Aglit package status'
+        );
         if (cancelled) {
           return;
         }
@@ -1922,7 +1819,7 @@ export function AglitsPage() {
     return () => {
       cancelled = true;
     };
-  }, [packagePath]);
+  }, [executeAglitTool, packagePath]);
 
   useEffect(() => {
     const referenceId = selectedItem?.reference?.id;
@@ -1980,28 +1877,6 @@ export function AglitsPage() {
   ]);
 
   useEffect(() => {
-    const referenceId = selectedItem?.reference?.id;
-    if (!referenceId || activeTabId !== 'details') {
-      return;
-    }
-
-    if (
-      !agentOverridesByReference[referenceId] &&
-      !agentOverridesLoadErrorByReference[referenceId] &&
-      agentOverridesLoadingReferenceId !== referenceId
-    ) {
-      void loadReferenceAgentOverrides(referenceId);
-    }
-  }, [
-    activeTabId,
-    agentOverridesByReference,
-    agentOverridesLoadErrorByReference,
-    agentOverridesLoadingReferenceId,
-    loadReferenceAgentOverrides,
-    selectedItem?.reference?.id,
-  ]);
-
-  useEffect(() => {
     if (!pendingAglitNavigation) {
       return;
     }
@@ -2027,8 +1902,8 @@ export function AglitsPage() {
     consumeAglitNavigation();
   }, [consumeAglitNavigation, loadReferenceResources, pendingAglitNavigation]);
 
-  const publishReference = useCallback(
-    async (reference: TrackedReference) => {
+  const openPublishDialog = useCallback(
+    (reference: TrackedReference) => {
       if (!isAglitEmployee) {
         toast.error('Publishing is restricted to @aglit.ai users.');
         return;
@@ -2040,196 +1915,199 @@ export function AglitsPage() {
         return;
       }
 
-      const defaultCompanyId = reference.companyId || userCompanyDomain;
-      const companyIdPrompt = window.prompt('Company ID (required)', defaultCompanyId || '');
-      if (companyIdPrompt === null) {
-        return;
-      }
-      const companyId = companyIdPrompt.trim().toLowerCase();
-      if (!companyId) {
-        toast.error('Company ID is required.');
-        return;
-      }
-
-      const organizationIdPrompt = window.prompt(
-        'Organization ID (optional)',
-        reference.organizationId || ''
-      );
-      if (organizationIdPrompt === null) {
-        return;
-      }
-      const organizationId = organizationIdPrompt.trim();
-
-      const teamIdPrompt = window.prompt('Team ID (optional)', reference.teamId || '');
-      if (teamIdPrompt === null) {
-        return;
-      }
-      const teamId = teamIdPrompt.trim();
-
-      const defaultScopeType = teamId ? 'team' : organizationId ? 'organization' : 'company';
-      const scopeTypePrompt = window.prompt(
-        'Scope type (company, organization, team)',
-        defaultScopeType
-      );
-      if (scopeTypePrompt === null) {
-        return;
-      }
-      const scopeType = scopeTypePrompt.trim().toLowerCase();
-      if (scopeType !== 'company' && scopeType !== 'organization' && scopeType !== 'team') {
-        toast.error('Scope type must be one of: company, organization, team.');
-        return;
-      }
-
+      const defaultCompanyId = (reference.companyId || userCompanyDomain || '')
+        .trim()
+        .toLowerCase();
+      const defaultOrganizationId = (reference.organizationId || '').trim();
+      const defaultTeamId = (reference.teamId || '').trim();
+      const defaultScopeType: PublishScopeType = defaultTeamId
+        ? 'team'
+        : defaultOrganizationId
+          ? 'organization'
+          : 'company';
       const defaultScopeId =
-        scopeType === 'team' ? teamId : scopeType === 'organization' ? organizationId : companyId;
-      const scopeIdPrompt = window.prompt(`Scope ID for ${scopeType} (required)`, defaultScopeId);
-      if (scopeIdPrompt === null) {
-        return;
-      }
-      const scopeId = scopeIdPrompt.trim();
-      if (!scopeId) {
-        toast.error('Scope ID is required.');
-        return;
-      }
+        defaultScopeType === 'team'
+          ? defaultTeamId
+          : defaultScopeType === 'organization'
+            ? defaultOrganizationId
+            : defaultCompanyId;
 
-      let publishSourceType: 'package' | 'zip_url' | 'local_path' = reference.sourceType;
-      let publishSource = (reference.sourceReference || reference.sourcePath || '').trim();
-      if (!publishSource || publishSourceType === 'local_path') {
-        const sourcePrompt = window.prompt(
-          'Publish source (required): package:@scope/name or https://...zip',
-          publishSource || `package:@aglit-ai/${reference.slug || 'aglit-aglit'}`
-        );
-        if (sourcePrompt === null) {
-          return;
-        }
-        const normalizedSource = normalizeImportInput(sourcePrompt);
-        if (!normalizedSource) {
-          toast.error('A publish source is required.');
-          return;
-        }
-        if (isPackageSourceInput(normalizedSource)) {
-          publishSourceType = 'package';
-          publishSource = normalizedSource;
-        } else if (/^https:\/\//i.test(normalizedSource)) {
-          publishSourceType = 'zip_url';
-          publishSource = normalizedSource;
-        } else {
-          toast.error('Publish source must be package:... or an https:// ZIP URL.');
-          return;
-        }
-      } else if (publishSourceType === 'zip_url' && !/^https:\/\//i.test(publishSource)) {
-        toast.error('ZIP source must use https://');
-        return;
-      } else if (publishSourceType === 'package' && !publishSource.startsWith('package:')) {
-        publishSource = `package:${publishSource}`;
+      let defaultSource = (reference.sourceReference || reference.sourcePath || '').trim();
+      if (!defaultSource || reference.sourceType === 'local_path') {
+        defaultSource = `package:@aglit-ai/${reference.slug || 'aglit-aglit'}`;
+      } else if (reference.sourceType === 'package' && !defaultSource.startsWith('package:')) {
+        defaultSource = `package:${defaultSource}`;
       }
 
-      setPublishingReferenceId(normalizedReferenceId);
-      try {
-        const callPublish = async (allowlistEmail?: string) =>
-          typedApi.call<{
-            success: boolean;
-            error?: string;
-            reference?: TrackedReference;
-          }>({
-            method: 'POST',
-            path: `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/publish`,
-            body: {
-              scopeType,
-              scopeId,
-              companyId,
-              sourceType: publishSourceType,
-              source: publishSource,
-              ...(organizationId ? { organizationId } : {}),
-              ...(teamId ? { teamId } : {}),
-              ...(reference.companyName ? { companyName: reference.companyName } : {}),
-              ...(reference.organizationName ? { organizationName: reference.organizationName } : {}),
-              ...(reference.teamName ? { teamName: reference.teamName } : {}),
-              ...(reference.companyLogoUrl ? { companyLogoUrl: reference.companyLogoUrl } : {}),
-              ...(allowlistEmail ? { allowlistEmail } : {}),
-            },
-          });
-
-        let response = await callPublish();
-        if (!response?.success || !response.reference) {
-          const initialMessage = response?.error || 'Failed to publish package pointer.';
-          if (/not allow-listed/i.test(initialMessage)) {
-            const allowlistEmailPrompt = window.prompt(
-              `Company ${companyId} is not allow-listed. Enter a company email to allow-list this domain:`,
-              `admin@${companyId}`
-            );
-            if (allowlistEmailPrompt === null) {
-              throw new Error(initialMessage);
-            }
-            const allowlistEmail = allowlistEmailPrompt.trim();
-            if (!allowlistEmail) {
-              throw new Error(initialMessage);
-            }
-            response = await callPublish(allowlistEmail);
-          }
-        }
-
-        if (!response?.success || !response.reference) {
-          throw new Error(response?.error || 'Failed to publish package pointer.');
-        }
-
-        await loadReferences();
-        setSelectedItemId(response.reference.id);
-        toast.success(`Published to ${scopeType}:${scopeId}`);
-      } catch (publishError) {
-        const message =
-          publishError instanceof Error ? publishError.message : 'Failed to publish package pointer.';
-        toast.error(message);
-      } finally {
-        setPublishingReferenceId(current => (current === normalizedReferenceId ? null : current));
-      }
+      setPublishReferenceId(normalizedReferenceId);
+      setPublishCompanyId(defaultCompanyId);
+      setPublishOrganizationId(defaultOrganizationId);
+      setPublishTeamId(defaultTeamId);
+      setPublishScopeType(defaultScopeType);
+      setPublishScopeId(defaultScopeId);
+      setPublishSourceInput(defaultSource);
+      setPublishAllowlistEmail(defaultCompanyId ? `admin@${defaultCompanyId}` : '');
+      setShowPublishDialog(true);
     },
-    [isAglitEmployee, loadReferences, toast, userCompanyDomain]
+    [isAglitEmployee, toast, userCompanyDomain]
   );
+
+  const submitPublishFromDialog = useCallback(async () => {
+    if (!publishReferenceId || publishingReferenceId) {
+      return;
+    }
+
+    const reference = references.find(entry => entry.id === publishReferenceId);
+    if (!reference) {
+      toast.error('Selected reference no longer exists.');
+      return;
+    }
+
+    const companyId = publishCompanyId.trim().toLowerCase();
+    if (!companyId) {
+      toast.error('Company ID is required.');
+      return;
+    }
+
+    const organizationId = publishOrganizationId.trim();
+    const teamId = publishTeamId.trim();
+    const scopeId = publishScopeId.trim();
+    if (!scopeId) {
+      toast.error('Scope ID is required.');
+      return;
+    }
+
+    const normalizedSource = normalizeImportInput(publishSourceInput);
+    if (!normalizedSource) {
+      toast.error('A publish source is required.');
+      return;
+    }
+
+    let publishSourceType: 'package' | 'zip_url';
+    let publishSource = normalizedSource;
+    if (isPackageSourceInput(normalizedSource)) {
+      publishSourceType = 'package';
+    } else if (/^https:\/\//i.test(normalizedSource)) {
+      publishSourceType = 'zip_url';
+    } else {
+      toast.error('Publish source must be package:... or an https:// ZIP URL.');
+      return;
+    }
+
+    if (publishSourceType === 'package' && !publishSource.startsWith('package:')) {
+      publishSource = `package:${publishSource}`;
+    }
+
+    setPublishingReferenceId(publishReferenceId);
+    try {
+      const response = await executeAglitTool<{
+        success: boolean;
+        error?: string;
+        reference?: TrackedReference;
+      }>(
+        {
+          action: 'publish',
+          referenceId: publishReferenceId,
+          scopeType: publishScopeType,
+          scopeId,
+          companyId,
+          sourceType: publishSourceType,
+          source: publishSource,
+          ...(organizationId ? { organizationId } : {}),
+          ...(teamId ? { teamId } : {}),
+          ...(reference.companyName ? { companyName: reference.companyName } : {}),
+          ...(reference.organizationName ? { organizationName: reference.organizationName } : {}),
+          ...(reference.teamName ? { teamName: reference.teamName } : {}),
+          ...(reference.companyLogoUrl ? { companyLogoUrl: reference.companyLogoUrl } : {}),
+          ...(publishAllowlistEmail.trim() ? { allowlistEmail: publishAllowlistEmail.trim() } : {}),
+        },
+        `UI: Publish Aglit reference ${publishReferenceId}`
+      );
+
+      if (!response?.success || !response.reference) {
+        throw new Error(response?.error || 'Failed to publish package pointer.');
+      }
+
+      await loadReferences();
+      setSelectedItemId(response.reference.id);
+      setShowPublishDialog(false);
+      toast.success(`Published to ${publishScopeType}:${scopeId}`);
+    } catch (publishError) {
+      const message =
+        publishError instanceof Error ? publishError.message : 'Failed to publish package pointer.';
+      toast.error(message);
+    } finally {
+      setPublishingReferenceId(current => (current === publishReferenceId ? null : current));
+    }
+  }, [
+    executeAglitTool,
+    loadReferences,
+    publishAllowlistEmail,
+    publishCompanyId,
+    publishOrganizationId,
+    publishReferenceId,
+    publishScopeId,
+    publishScopeType,
+    publishSourceInput,
+    publishTeamId,
+    publishingReferenceId,
+    references,
+    toast,
+  ]);
 
   const promptImportPackage = useCallback(() => {
     if (isImporting) {
       return;
     }
     const suggestedPath = packagePath.trim();
-    const importPath = window.prompt(
-      'Import package source: local path, package:@scope/name, or https://...zip',
+    const defaultScopeCompanyId = userCompanyDomain || selectedItem?.reference?.companyId || '';
+    setImportSourceInput(
       suggestedPath.length > 0 ? suggestedPath : t('aglitsPage.create.pathPlaceholder')
     );
-    if (importPath === null) {
+    setImportScopeCompanyId(defaultScopeCompanyId.trim().toLowerCase());
+    setShowImportDialog(true);
+  }, [isImporting, packagePath, selectedItem?.reference?.companyId, t, userCompanyDomain]);
+
+  const submitImportFromDialog = useCallback(async () => {
+    if (isImporting) {
       return;
     }
-    const normalizedInput = normalizeImportInput(importPath);
+
+    const normalizedInput = normalizeImportInput(importSourceInput);
     if (!normalizedInput) {
       toast.error(t('aglitsPage.errors.importPathRequired'));
       return;
     }
 
-    if (isZipSourceInput(normalizedInput) || isPackageSourceInput(normalizedInput)) {
-      const defaultScopeCompanyId = userCompanyDomain || selectedItem?.reference?.companyId || '';
-      const scopeCompanyIdPrompt = window.prompt(
-        'Company scope ID for this pointer (required)',
-        defaultScopeCompanyId
-      );
-      if (scopeCompanyIdPrompt === null) {
-        return;
-      }
-      const scopeCompanyId = scopeCompanyIdPrompt.trim().toLowerCase();
+    const needsCompanyScope =
+      isZipSourceInput(normalizedInput) || isPackageSourceInput(normalizedInput);
+    if (needsCompanyScope) {
+      const scopeCompanyId = importScopeCompanyId.trim().toLowerCase();
       if (!scopeCompanyId) {
         toast.error('Company scope ID is required for package/zip pointers.');
         return;
       }
-      void importPackage(normalizedInput, {
+      const didImport = await importPackage(normalizedInput, {
         sourceType: isZipSourceInput(normalizedInput) ? 'zip_url' : 'package',
         scopeCompanyId,
       });
+      if (didImport) {
+        setShowImportDialog(false);
+      }
       return;
     }
 
-    void importPackage(normalizedInput);
-  }, [importPackage, isImporting, packagePath, selectedItem?.reference?.companyId, t, toast, userCompanyDomain]);
+    const didImport = await importPackage(normalizedInput);
+    if (didImport) {
+      setShowImportDialog(false);
+    }
+  }, [importPackage, importScopeCompanyId, importSourceInput, isImporting, t, toast]);
 
   const selectedReferenceId = selectedItem?.reference?.id ?? null;
+  const publishReferenceRecord = useMemo(
+    () => references.find(reference => reference.id === publishReferenceId) || null,
+    [publishReferenceId, references]
+  );
   const isCreatingDemo = !!selectedReferenceId && apiKeysBusyReferenceId === selectedReferenceId;
   const isPublishingSelectedReference =
     !!selectedReferenceId && publishingReferenceId === selectedReferenceId;
@@ -2265,7 +2143,7 @@ export function AglitsPage() {
           if (!selectedItem?.reference || disablePublish) {
             return;
           }
-          void publishReference(selectedItem.reference);
+          openPublishDialog(selectedItem.reference);
         },
       });
     }
@@ -2278,7 +2156,7 @@ export function AglitsPage() {
     isAglitEmployee,
     isCreatingDemo,
     isPublishingSelectedReference,
-    publishReference,
+    openPublishDialog,
     selectedItem?.reference,
     selectedReferenceId,
     t,
@@ -2297,6 +2175,21 @@ export function AglitsPage() {
           onSearchChange={setSearchQuery}
           searchPlaceholder={t('aglitsPage.search.placeholder')}
           pageTitle={t('aglitsPage.pageTitle')}
+          titleAction={
+            <button
+              type="button"
+              onClick={() => void refreshState()}
+              disabled={isLoading || isRefreshingState}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700/60 bg-slate-900/70 px-2 py-1 text-xs font-medium text-slate-300 transition hover:border-slate-500/70 hover:bg-slate-800/80 hover:text-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+              title="Refresh Aglits"
+              aria-label="Refresh Aglits"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${isLoading || isRefreshingState ? 'animate-spin' : ''}`}
+              />
+              Refresh
+            </button>
+          }
           pageDescription={t('aglitsPage.pageDescription')}
           onCreateAction={promptImportPackage}
           createButtonText={
@@ -2321,6 +2214,209 @@ export function AglitsPage() {
           onBack={() => setSelectedItemId(null)}
         />
       </SearchListLayout>
+
+      <Dialog
+        isOpen={showPublishDialog}
+        onClose={() => {
+          if (!publishingReferenceId) {
+            setShowPublishDialog(false);
+          }
+        }}
+        title={`Publish ${publishReferenceRecord?.displayName || publishReferenceRecord?.slug || 'Reference'}`}
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Company ID
+            </label>
+            <input
+              type="text"
+              value={publishCompanyId}
+              onChange={event => setPublishCompanyId(event.target.value)}
+              placeholder="company domain (e.g. meridian.ai)"
+              disabled={!!publishingReferenceId}
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Organization ID
+              </label>
+              <input
+                type="text"
+                value={publishOrganizationId}
+                onChange={event => setPublishOrganizationId(event.target.value)}
+                placeholder="optional"
+                disabled={!!publishingReferenceId}
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Team ID
+              </label>
+              <input
+                type="text"
+                value={publishTeamId}
+                onChange={event => setPublishTeamId(event.target.value)}
+                placeholder="optional"
+                disabled={!!publishingReferenceId}
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Scope Type
+              </label>
+              <select
+                value={publishScopeType}
+                onChange={event => setPublishScopeType(event.target.value as PublishScopeType)}
+                disabled={!!publishingReferenceId}
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+              >
+                <option value="company">company</option>
+                <option value="organization">organization</option>
+                <option value="team">team</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Scope ID
+              </label>
+              <input
+                type="text"
+                value={publishScopeId}
+                onChange={event => setPublishScopeId(event.target.value)}
+                placeholder="required"
+                disabled={!!publishingReferenceId}
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Publish Source
+            </label>
+            <input
+              type="text"
+              value={publishSourceInput}
+              onChange={event => setPublishSourceInput(event.target.value)}
+              placeholder="package:@scope/name or https://...zip"
+              disabled={!!publishingReferenceId}
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Allowlist Email (optional)
+            </label>
+            <input
+              type="email"
+              value={publishAllowlistEmail}
+              onChange={event => setPublishAllowlistEmail(event.target.value)}
+              placeholder="allen@aglit.ai"
+              disabled={!!publishingReferenceId}
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+            />
+            <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+              Use this when publishing to a new allow-listed company domain.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowPublishDialog(false)}
+              disabled={!!publishingReferenceId}
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 transition-colors duration-200 hover:bg-neutral-100 disabled:opacity-60 dark:border-slate-600 dark:text-neutral-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void submitPublishFromDialog()}
+              disabled={!!publishingReferenceId}
+              className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500 disabled:opacity-60"
+            >
+              {publishingReferenceId ? 'Publishing...' : 'Publish'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        isOpen={showImportDialog}
+        onClose={() => {
+          if (!isImporting) {
+            setShowImportDialog(false);
+          }
+        }}
+        title="Import Package"
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+              Source
+            </label>
+            <input
+              type="text"
+              value={importSourceInput}
+              onChange={event => setImportSourceInput(event.target.value)}
+              placeholder="local path, package:@scope/name, or https://...zip"
+              disabled={isImporting}
+              className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+            />
+          </div>
+
+          {(isZipSourceInput(normalizeImportInput(importSourceInput)) ||
+            isPackageSourceInput(normalizeImportInput(importSourceInput))) && (
+            <div>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                Company Scope ID
+              </label>
+              <input
+                type="text"
+                value={importScopeCompanyId}
+                onChange={event => setImportScopeCompanyId(event.target.value)}
+                placeholder="example.com"
+                disabled={isImporting}
+                className="w-full rounded-xl border border-neutral-200 bg-white px-3 py-2 text-sm shadow-inner focus:border-sky-400 focus:outline-none disabled:opacity-60 dark:border-slate-700/60 dark:bg-slate-950/80 dark:text-slate-100"
+              />
+              <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                Required for `package:` and `https://...zip` imports.
+              </p>
+            </div>
+          )}
+
+          <div className="flex justify-end gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => setShowImportDialog(false)}
+              disabled={isImporting}
+              className="rounded-xl border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-600 transition-colors duration-200 hover:bg-neutral-100 disabled:opacity-60 dark:border-slate-600 dark:text-neutral-200 dark:hover:bg-slate-700"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void submitImportFromDialog()}
+              disabled={isImporting}
+              className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white transition-colors duration-200 hover:bg-sky-500 disabled:opacity-60"
+            >
+              {isImporting ? 'Importing...' : 'Import'}
+            </button>
+          </div>
+        </div>
+      </Dialog>
     </div>
   );
 }

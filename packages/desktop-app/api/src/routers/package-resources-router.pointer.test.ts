@@ -70,6 +70,7 @@ const { TaskService } = require('../services/task/task-service') as {
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
   includeWidgets?: boolean;
+  taskUsesManagedAgent?: boolean;
 }): string => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-pointer-fixture-'));
   const defaultsRoot = path.join(root, 'dist', 'defaults');
@@ -132,8 +133,14 @@ const createFixturePackage = (options?: {
         id: 'task-node-1',
         type: 'call-tool',
         config: {
-          toolId: 'tool-a',
-          arguments: {},
+          toolId: options?.taskUsesManagedAgent ? 'p1_chat' : 'tool-a',
+          arguments: options?.taskUsesManagedAgent
+            ? {
+                action: 'send_message',
+                agent_id: 'assistant',
+                message: 'hello from fixture task',
+              }
+            : {},
         },
       },
     },
@@ -544,6 +551,50 @@ describe('package-resources router pointer mode', () => {
     expect(storage.getDatabaseKeys('tasks')).not.toContain(`task:${legacyTaskId}`);
     expect(storage.getDatabaseKeys('managed-task-runtime')).toContain(`runtime:${managedTaskId}`);
     expect(storage.getDatabaseKeys('managed-task-runtime')).not.toContain('runtime:orphan-task-id');
+  });
+
+  it('remaps managed task agent_id references to prefixed managed agent ids', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const packagePath = createFixturePackage({ plainTasks: true, taskUsesManagedAgent: true });
+    const importResponse = await request(app).post('/system/package-resources/import').send({
+      packagePath,
+      updatePreference: 'latest',
+    });
+    expect(importResponse.status).toBe(200);
+    expect(importResponse.body.success).toBe(true);
+
+    const importPrefix = importResponse.body?.reference?.importPrefix as string;
+    expect(typeof importPrefix).toBe('string');
+    expect(importPrefix.startsWith('import')).toBe(true);
+
+    const taskService = new TaskService(storage as any);
+    const tasks = await taskService.listTasks();
+    const managedTask = tasks.find(
+      (task: any) =>
+        task.id === `${importPrefix}daily-summary` ||
+        task?.managedSource?.originalId === 'daily-summary'
+    ) as any;
+
+    expect(managedTask).toBeTruthy();
+    expect(managedTask.sequence?.tool?.config?.toolId).toBe('p1_chat');
+    expect(managedTask.sequence?.tool?.config?.arguments?.agent_id).toBe(
+      `${importPrefix}assistant`
+    );
   });
 
   it('serves a reference icon from a relative package path after validating image bytes', async () => {

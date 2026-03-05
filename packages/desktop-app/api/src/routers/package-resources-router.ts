@@ -11,11 +11,6 @@ import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/t
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-pointer-service';
-import {
-  deleteReferenceAgentOverride,
-  listReferenceAgentOverrides,
-  upsertReferenceAgentOverride,
-} from '../services/package/reference-agent-overrides-service';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
@@ -36,6 +31,16 @@ const MAX_WIDGET_DATA_BYTES = 2 * 1024 * 1024;
 const MAX_WIDGET_MEDIA_BYTES = 25 * 1024 * 1024;
 const HTTP_URL_PATTERN = /^https?:\/\//i;
 const UNSAFE_URL_SCHEME_PATTERN = /^(?:data|javascript|vbscript|file):/i;
+const RESOURCE_SELECTION_KINDS: ReferenceResourceSelectionKind[] = [
+  'agents',
+  'tasks',
+  'customTools',
+  'skills',
+  'widgets',
+  'browserProfiles',
+  'containerProfiles',
+  'desktopAppProfiles',
+];
 
 type SourceMode = 'manifest' | 'defaults';
 type UpdatePreference = 'manual' | 'latest';
@@ -56,18 +61,12 @@ interface PackageResourceManifest {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
     customTools: Array<Record<string, unknown>>;
-    agentOverrides?: PackageManifestAgentOverride[];
     skills: Array<Record<string, unknown>>;
     widgets: AglitWidgetDefinition[];
     browserProfiles: Array<Record<string, unknown>>;
     containerProfiles: Array<Record<string, unknown>>;
     desktopAppProfiles: Array<Record<string, unknown>>;
   };
-}
-
-interface PackageManifestAgentOverride {
-  agentId: string;
-  systemPromptAppend: string;
 }
 
 interface LoadedPackageContext {
@@ -116,6 +115,10 @@ interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  resourceSelection?: ReferenceResourceSelection;
+  lastPublishedAt?: string;
+  lastPublishedContentHash?: string;
+  lastPublishedResourceDigest?: ReferenceResourceDigest;
   changeHistory?: ReferenceChangeEntry[];
 }
 
@@ -204,6 +207,7 @@ interface ReferenceResourceSummary {
   description?: string;
   icon?: string;
   readOnly: true;
+  selected: boolean;
 }
 
 interface ReferenceResourceGroups {
@@ -215,6 +219,31 @@ interface ReferenceResourceGroups {
   browserProfiles: ReferenceResourceSummary[];
   containerProfiles: ReferenceResourceSummary[];
   desktopAppProfiles: ReferenceResourceSummary[];
+}
+
+type ReferenceResourceSelectionKind =
+  | 'agents'
+  | 'tasks'
+  | 'customTools'
+  | 'skills'
+  | 'widgets'
+  | 'browserProfiles'
+  | 'containerProfiles'
+  | 'desktopAppProfiles';
+
+type ReferenceResourceSelection = Partial<Record<ReferenceResourceSelectionKind, string[]>>;
+
+interface ReferenceDigestResourceEntry {
+  id: string;
+  name?: string;
+  hash: string;
+}
+
+interface ReferenceResourceDigest {
+  hash: string;
+  generatedAt: string;
+  selectionHash: string;
+  resources: Record<ReferenceResourceSelectionKind, ReferenceDigestResourceEntry[]>;
 }
 
 interface HomeWidgetItem {
@@ -267,6 +296,74 @@ function normalizeResourceId(raw: string | undefined, fallback: string): string 
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
   return normalized || fallback;
+}
+
+function normalizeSelectionIds(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const normalized = value
+    .map(entry => (typeof entry === 'string' ? normalizeResourceId(entry, '') : ''))
+    .filter(Boolean);
+  return Array.from(new Set(normalized)).sort((left, right) => left.localeCompare(right));
+}
+
+function normalizeReferenceResourceSelection(
+  value: unknown
+): ReferenceResourceSelection | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const record = value as Record<string, unknown>;
+  const normalized: ReferenceResourceSelection = {};
+  for (const kind of RESOURCE_SELECTION_KINDS) {
+    if (kind in record) {
+      normalized[kind] = normalizeSelectionIds(record[kind]);
+    }
+  }
+  return Object.keys(normalized).length > 0 ? normalized : undefined;
+}
+
+function getSelectionSet(
+  selection: ReferenceResourceSelection | undefined,
+  kind: ReferenceResourceSelectionKind
+): Set<string> | null {
+  if (!selection || !(kind in selection)) {
+    return null;
+  }
+  const ids = Array.isArray(selection[kind]) ? selection[kind] : [];
+  return new Set(ids);
+}
+
+function stableSerialize(value: unknown): string {
+  const seen = new WeakSet<object>();
+  const normalize = (entry: unknown): unknown => {
+    if (Array.isArray(entry)) {
+      return entry.map(item => normalize(item));
+    }
+    if (!entry || typeof entry !== 'object') {
+      return entry;
+    }
+    if (seen.has(entry as object)) {
+      return null;
+    }
+    seen.add(entry as object);
+    const record = entry as Record<string, unknown>;
+    const output: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort((left, right) => left.localeCompare(right))) {
+      output[key] = normalize(record[key]);
+    }
+    return output;
+  };
+  return JSON.stringify(normalize(value));
+}
+
+function hashSerialized(value: unknown): string {
+  return createHash('sha256').update(stableSerialize(value)).digest('hex');
+}
+
+function computeSelectionHash(selection: ReferenceResourceSelection | undefined): string {
+  return hashSerialized(selection || {});
 }
 
 function deriveTaskTemplateId(taskRecord: Record<string, unknown>, index: number): string {
@@ -615,93 +712,6 @@ function ensureManifestHasCompanyScope(
   }
 }
 
-function normalizeManifestAgentOverrides(value: unknown): PackageManifestAgentOverride[] {
-  if (!Array.isArray(value)) {
-    return [];
-  }
-  const normalized = value
-    .map(entry => {
-      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-        return null;
-      }
-      const record = entry as Record<string, unknown>;
-      const agentId =
-        typeof record.agentId === 'string' && record.agentId.trim().length > 0
-          ? record.agentId.trim()
-          : '';
-      const systemPromptAppend =
-        typeof record.systemPromptAppend === 'string' && record.systemPromptAppend.trim().length > 0
-          ? record.systemPromptAppend.trim()
-          : '';
-      if (!agentId || !systemPromptAppend) {
-        return null;
-      }
-      return {
-        agentId,
-        systemPromptAppend,
-      } satisfies PackageManifestAgentOverride;
-    })
-    .filter((entry): entry is PackageManifestAgentOverride => entry !== null);
-
-  const deduped = new Map<string, PackageManifestAgentOverride>();
-  for (const entry of normalized) {
-    deduped.set(entry.agentId, entry);
-  }
-  return Array.from(deduped.values());
-}
-
-async function syncReferenceAgentOverridesFromManifest(
-  storageManager: FileStorageManager,
-  referenceId: string,
-  manifest: PackageResourceManifest
-): Promise<void> {
-  const normalizedReferenceId = referenceId.trim();
-  if (!normalizedReferenceId) {
-    return;
-  }
-
-  const desiredOverrides = normalizeManifestAgentOverrides(manifest.resources.agentOverrides);
-  if (desiredOverrides.length === 0) {
-    return;
-  }
-
-  const packageActor = `package:${manifest.slug}`;
-  const existingOverrides = await listReferenceAgentOverrides(
-    storageManager,
-    normalizedReferenceId
-  );
-  const existingByAgentId = new Map(existingOverrides.map(entry => [entry.agentId, entry]));
-
-  for (const desired of desiredOverrides) {
-    const existing = existingByAgentId.get(desired.agentId);
-    if (!existing) {
-      await upsertReferenceAgentOverride(storageManager, {
-        referenceId: normalizedReferenceId,
-        agentId: desired.agentId,
-        systemPromptAppend: desired.systemPromptAppend,
-        updatedBy: packageActor,
-      });
-      continue;
-    }
-
-    const existingOwner = (existing.updatedBy || '').trim();
-    const existingPrompt = existing.systemPromptAppend.trim();
-    if (existingOwner !== packageActor) {
-      continue;
-    }
-    if (existingPrompt === desired.systemPromptAppend) {
-      continue;
-    }
-
-    await upsertReferenceAgentOverride(storageManager, {
-      referenceId: normalizedReferenceId,
-      agentId: desired.agentId,
-      systemPromptAppend: desired.systemPromptAppend,
-      updatedBy: packageActor,
-    });
-  }
-}
-
 async function loadManifestFromDefaults(
   defaultsRoot: string,
   options?: { requireCompany?: boolean }
@@ -728,10 +738,6 @@ async function loadManifestFromDefaults(
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
   const teamName = toOptionalTrimmedString(metadata.teamName);
   const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
-  const metadataResources = toRecord(metadata.resources) || {};
-  const agentOverrides = normalizeManifestAgentOverrides(
-    metadataResources.agentOverrides ?? metadata.agentOverrides
-  );
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -772,7 +778,6 @@ async function loadManifestFromDefaults(
       agents: Array.isArray(agents) ? agents : [],
       tasks,
       customTools: Array.isArray(customTools) ? customTools : [],
-      ...(agentOverrides.length > 0 ? { agentOverrides } : {}),
       skills,
       widgets,
       browserProfiles: Array.isArray(browserProfiles) ? browserProfiles : [],
@@ -813,12 +818,6 @@ async function loadPackageManifest(
       });
       const fallbackSkills = defaultsManifest.resources.skills;
       const fallbackWidgets = defaultsManifest.resources.widgets;
-      const fallbackAgentOverrides = normalizeManifestAgentOverrides(
-        defaultsManifest.resources.agentOverrides
-      );
-      const manifestAgentOverrides = normalizeManifestAgentOverrides(
-        resources.agentOverrides ?? rawManifest?.agentOverrides
-      );
 
       const manifest: PackageResourceManifest = {
         slug,
@@ -874,15 +873,6 @@ async function loadPackageManifest(
           customTools: Array.isArray(resources.customTools)
             ? (resources.customTools as Array<Record<string, unknown>>)
             : [],
-          ...((manifestAgentOverrides.length > 0 ? manifestAgentOverrides : fallbackAgentOverrides)
-            .length > 0
-            ? {
-                agentOverrides:
-                  manifestAgentOverrides.length > 0
-                    ? manifestAgentOverrides
-                    : fallbackAgentOverrides,
-              }
-            : {}),
           skills: Array.isArray(resources.skills)
             ? normalizeSkills(resources.skills)
             : fallbackSkills,
@@ -1021,11 +1011,6 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(context.manifest.organizationName || '');
   hash.update(context.manifest.teamName || '');
   hash.update(context.manifest.companyLogoUrl || '');
-  hash.update(String((context.manifest.resources.agentOverrides || []).length));
-  for (const override of context.manifest.resources.agentOverrides || []) {
-    hash.update(override.agentId);
-    hash.update(override.systemPromptAppend);
-  }
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
@@ -2315,13 +2300,23 @@ function buildReferenceResourceGroups(
   context: LoadedPackageContext
 ): ReferenceResourceGroups {
   const importPrefix = buildReferenceImportPrefix(reference, context);
+  const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
+  const selectedAgents = getSelectionSet(selection, 'agents');
+  const selectedTasks = getSelectionSet(selection, 'tasks');
+  const selectedCustomTools = getSelectionSet(selection, 'customTools');
+  const selectedSkills = getSelectionSet(selection, 'skills');
+  const selectedWidgets = getSelectionSet(selection, 'widgets');
+  const selectedBrowserProfiles = getSelectionSet(selection, 'browserProfiles');
+  const selectedContainerProfiles = getSelectionSet(selection, 'containerProfiles');
+  const selectedDesktopAppProfiles = getSelectionSet(selection, 'desktopAppProfiles');
 
   const mapPrefixedSummary = (
     rawOriginalId: string | undefined,
     fallbackId: string,
     name: string | undefined,
     description?: string,
-    icon?: string
+    icon?: string,
+    selected: boolean = true
   ): ReferenceResourceSummary => {
     const originalId = normalizeResourceId(rawOriginalId, fallbackId);
     return {
@@ -2331,17 +2326,21 @@ function buildReferenceResourceGroups(
       description,
       icon,
       readOnly: true,
+      selected,
     };
   };
 
   const agents = dedupeReferenceResources(
     context.manifest.resources.agents.map((rawAgent, index) => {
       const record = toRecord(rawAgent) || {};
+      const originalId = normalizeResourceId(toTrimmedString(record.id), `agent-${index + 1}`);
       return mapPrefixedSummary(
-        toTrimmedString(record.id),
-        `agent-${index + 1}`,
+        originalId,
+        originalId,
         toTrimmedString(record.name),
-        toTrimmedString(record.shortDescription) || toTrimmedString(record.description)
+        toTrimmedString(record.shortDescription) || toTrimmedString(record.description),
+        undefined,
+        !selectedAgents || selectedAgents.has(originalId)
       );
     })
   );
@@ -2349,11 +2348,14 @@ function buildReferenceResourceGroups(
   const tasks = dedupeReferenceResources(
     context.manifest.resources.tasks.map((rawTask, index) => {
       const taskRecord = toRecord(rawTask) || {};
+      const originalId = normalizeResourceId(toTrimmedString(taskRecord.id), `task-${index + 1}`);
       return mapPrefixedSummary(
-        toTrimmedString(taskRecord.id),
-        `task-${index + 1}`,
+        originalId,
+        originalId,
         toTrimmedString(taskRecord.name),
-        toTrimmedString(taskRecord.description)
+        toTrimmedString(taskRecord.description),
+        undefined,
+        !selectedTasks || selectedTasks.has(originalId)
       );
     })
   );
@@ -2361,11 +2363,17 @@ function buildReferenceResourceGroups(
   const customTools = dedupeReferenceResources(
     context.manifest.resources.customTools.map((rawTool, index) => {
       const toolRecord = toRecord(rawTool.tool) || rawTool;
-      return mapPrefixedSummary(
+      const originalId = normalizeResourceId(
         toTrimmedString(toolRecord.id) || toTrimmedString(rawTool.id),
-        `tool-${index + 1}`,
+        `tool-${index + 1}`
+      );
+      return mapPrefixedSummary(
+        originalId,
+        originalId,
         toTrimmedString(toolRecord.displayName) || toTrimmedString(toolRecord.name),
-        toTrimmedString(toolRecord.description)
+        toTrimmedString(toolRecord.description),
+        undefined,
+        !selectedCustomTools || selectedCustomTools.has(originalId)
       );
     })
   );
@@ -2373,11 +2381,14 @@ function buildReferenceResourceGroups(
   const skills = dedupeReferenceResources(
     context.manifest.resources.skills.map((rawSkill, index) => {
       const skillRecord = toRecord(rawSkill) || {};
+      const originalId = normalizeResourceId(toTrimmedString(skillRecord.id), `skill-${index + 1}`);
       return mapPrefixedSummary(
-        toTrimmedString(skillRecord.id),
-        `skill-${index + 1}`,
+        originalId,
+        originalId,
         toTrimmedString(skillRecord.name),
-        toTrimmedString(skillRecord.description)
+        toTrimmedString(skillRecord.description),
+        undefined,
+        !selectedSkills || selectedSkills.has(originalId)
       );
     })
   );
@@ -2399,39 +2410,58 @@ function buildReferenceResourceGroups(
           ? `/system/package-resources/references/${encodeURIComponent(reference.id)}/widgets/${encodeURIComponent(prefixedId)}/icon`
           : undefined,
         readOnly: true,
+        selected: !selectedWidgets || selectedWidgets.has(originalId),
       };
     })
   );
 
   const browserProfiles = dedupeReferenceResources(
     context.manifest.resources.browserProfiles.map((rawProfile, index) => {
-      return mapPrefixedSummary(
+      const originalId = normalizeResourceId(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
-        `browser-profile-${index + 1}`,
+        `browser-profile-${index + 1}`
+      );
+      return mapPrefixedSummary(
+        originalId,
+        originalId,
         toTrimmedString(rawProfile.name),
-        toTrimmedString(rawProfile.description)
+        toTrimmedString(rawProfile.description),
+        undefined,
+        !selectedBrowserProfiles || selectedBrowserProfiles.has(originalId)
       );
     })
   );
 
   const containerProfiles = dedupeReferenceResources(
     context.manifest.resources.containerProfiles.map((rawProfile, index) => {
-      return mapPrefixedSummary(
+      const originalId = normalizeResourceId(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
-        `container-profile-${index + 1}`,
+        `container-profile-${index + 1}`
+      );
+      return mapPrefixedSummary(
+        originalId,
+        originalId,
         toTrimmedString(rawProfile.name),
-        toTrimmedString(rawProfile.description)
+        toTrimmedString(rawProfile.description),
+        undefined,
+        !selectedContainerProfiles || selectedContainerProfiles.has(originalId)
       );
     })
   );
 
   const desktopAppProfiles = dedupeReferenceResources(
     context.manifest.resources.desktopAppProfiles.map((rawProfile, index) => {
-      return mapPrefixedSummary(
+      const originalId = normalizeResourceId(
         toTrimmedString(rawProfile.id) || toTrimmedString(rawProfile.name),
-        `desktop-app-profile-${index + 1}`,
+        `desktop-app-profile-${index + 1}`
+      );
+      return mapPrefixedSummary(
+        originalId,
+        originalId,
         toTrimmedString(rawProfile.name),
-        toTrimmedString(rawProfile.description)
+        toTrimmedString(rawProfile.description),
+        undefined,
+        !selectedDesktopAppProfiles || selectedDesktopAppProfiles.has(originalId)
       );
     })
   );
@@ -2446,6 +2476,212 @@ function buildReferenceResourceGroups(
     containerProfiles,
     desktopAppProfiles,
   };
+}
+
+function stripVolatileDigestFields(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(entry => stripVolatileDigestFields(entry));
+  }
+  if (!value || typeof value !== 'object') {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const volatileKeys = new Set([
+    'createdAt',
+    'updatedAt',
+    'lastUsed',
+    'lastRunAt',
+    'nextRunAt',
+    'managedSourceUrl',
+    'generatedAt',
+  ]);
+  const normalized: Record<string, unknown> = {};
+  for (const key of Object.keys(record)) {
+    if (volatileKeys.has(key)) {
+      continue;
+    }
+    normalized[key] = stripVolatileDigestFields(record[key]);
+  }
+  return normalized;
+}
+
+function buildReferenceDigestResourceEntry(
+  id: string,
+  name: string | undefined,
+  payload: unknown
+): ReferenceDigestResourceEntry {
+  return {
+    id,
+    ...(name ? { name } : {}),
+    hash: hashSerialized(stripVolatileDigestFields(payload)),
+  };
+}
+
+async function buildReferenceResourceDigest(
+  storageManager: FileStorageManager,
+  reference: PackageReferenceRecord
+): Promise<ReferenceResourceDigest> {
+  const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
+  const selectionHash = computeSelectionHash(selection);
+  const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
+  const context = await loadPackageContextFromReference(reference);
+  const groups = context
+    ? buildReferenceResourceGroups(reference, context)
+    : EMPTY_REFERENCE_RESOURCE_GROUPS;
+
+  const agents = snapshot.agents
+    .filter(entry => entry.source.referenceId === reference.id)
+    .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.agent.name, entry.agent))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const tasks = snapshot.tasks
+    .filter(entry => entry.source.referenceId === reference.id)
+    .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.task.name, entry.task))
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const customTools = snapshot.customTools
+    .filter(entry => entry.source.referenceId === reference.id)
+    .map(entry => {
+      const toolRecord = toRecord(entry.record?.tool);
+      const toolName = toTrimmedString(toolRecord?.name);
+      return buildReferenceDigestResourceEntry(entry.id, toolName, entry.record);
+    })
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const skills = snapshot.skills
+    .filter(entry => entry.source.referenceId === reference.id)
+    .map(entry =>
+      buildReferenceDigestResourceEntry(
+        entry.id,
+        typeof entry.skill?.name === 'string' ? (entry.skill.name as string) : undefined,
+        entry.skill
+      )
+    )
+    .sort((left, right) => left.id.localeCompare(right.id));
+  const widgets = snapshot.widgets
+    .filter(entry => entry.source.referenceId === reference.id)
+    .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.widget.name, entry.widget))
+    .sort((left, right) => left.id.localeCompare(right.id));
+
+  const mapGroup = (values: ReferenceResourceSummary[]): ReferenceDigestResourceEntry[] =>
+    values
+      .filter(entry => entry.selected)
+      .map(entry => buildReferenceDigestResourceEntry(entry.id, entry.name, entry))
+      .sort((left, right) => left.id.localeCompare(right.id));
+
+  const browserProfiles = mapGroup(groups.browserProfiles);
+  const containerProfiles = mapGroup(groups.containerProfiles);
+  const desktopAppProfiles = mapGroup(groups.desktopAppProfiles);
+
+  const resources: Record<ReferenceResourceSelectionKind, ReferenceDigestResourceEntry[]> = {
+    agents,
+    tasks,
+    customTools,
+    skills,
+    widgets,
+    browserProfiles,
+    containerProfiles,
+    desktopAppProfiles,
+  };
+
+  const digestHash = createHash('sha256');
+  digestHash.update(selectionHash);
+  for (const kind of RESOURCE_SELECTION_KINDS) {
+    digestHash.update(kind);
+    for (const entry of resources[kind]) {
+      digestHash.update(entry.id);
+      digestHash.update(entry.hash);
+    }
+  }
+
+  return {
+    hash: digestHash.digest('hex'),
+    generatedAt: new Date().toISOString(),
+    selectionHash,
+    resources,
+  };
+}
+
+function getReferencePublishStatus(
+  reference: PackageReferenceRecord,
+  digest: ReferenceResourceDigest
+): {
+  hasUnpublishedChanges: boolean;
+  lastPublishedAt?: string;
+} {
+  const lastPublishedDigestHash = reference.lastPublishedResourceDigest?.hash;
+  const hasDigestChanges = !lastPublishedDigestHash || lastPublishedDigestHash !== digest.hash;
+  const hasContentHashChanges =
+    !reference.lastPublishedContentHash ||
+    reference.lastPublishedContentHash !== reference.contentHash;
+  return {
+    hasUnpublishedChanges: hasDigestChanges || hasContentHashChanges,
+    ...(reference.lastPublishedAt ? { lastPublishedAt: reference.lastPublishedAt } : {}),
+  };
+}
+
+type ReferenceDigestChange = {
+  kind: ReferenceResourceSelectionKind;
+  changeType: 'added' | 'removed' | 'updated';
+  id: string;
+  name?: string;
+};
+
+function diffReferenceResourceDigests(
+  previous: ReferenceResourceDigest | undefined,
+  current: ReferenceResourceDigest
+): ReferenceDigestChange[] {
+  if (!previous) {
+    const initial: ReferenceDigestChange[] = [];
+    for (const kind of RESOURCE_SELECTION_KINDS) {
+      for (const entry of current.resources[kind]) {
+        initial.push({
+          kind,
+          changeType: 'added',
+          id: entry.id,
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+      }
+    }
+    return initial;
+  }
+
+  const changes: ReferenceDigestChange[] = [];
+  for (const kind of RESOURCE_SELECTION_KINDS) {
+    const previousById = new Map((previous.resources[kind] || []).map(entry => [entry.id, entry]));
+    const currentById = new Map((current.resources[kind] || []).map(entry => [entry.id, entry]));
+
+    for (const [id, entry] of currentById.entries()) {
+      const prior = previousById.get(id);
+      if (!prior) {
+        changes.push({
+          kind,
+          changeType: 'added',
+          id,
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+        continue;
+      }
+      if (prior.hash !== entry.hash) {
+        changes.push({
+          kind,
+          changeType: 'updated',
+          id,
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+      }
+    }
+
+    for (const [id, entry] of previousById.entries()) {
+      if (!currentById.has(id)) {
+        changes.push({
+          kind,
+          changeType: 'removed',
+          id,
+          ...(entry.name ? { name: entry.name } : {}),
+        });
+      }
+    }
+  }
+
+  return changes;
 }
 
 function buildReferenceApiKeyScopeId(referenceId: string): string {
@@ -2596,6 +2832,7 @@ async function listReferences(
       companyId,
       organizationId,
       teamId,
+      resourceSelection: normalizeReferenceResourceSelection(record.resourceSelection),
       companyName: firstNonEmptyString(
         record.companyName,
         companyId === AGLIT_COMPANY_DOMAIN ? AGLIT_COMPANY_NAME : undefined
@@ -2802,6 +3039,10 @@ async function buildReferenceRecordFromContext(
     ),
     teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
     companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
+    resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
+    lastPublishedAt: existing?.lastPublishedAt,
+    lastPublishedContentHash: existing?.lastPublishedContentHash,
+    lastPublishedResourceDigest: existing?.lastPublishedResourceDigest,
     changeHistory: existing?.changeHistory || [],
   };
 }
@@ -2906,11 +3147,6 @@ async function refreshReference(
       `${REFERENCE_KEY_PREFIX}${record.id}`,
       updatedRecord
     );
-    await syncReferenceAgentOverridesFromManifest(
-      storageManager,
-      updatedRecord.id,
-      context.manifest
-    );
 
     return {
       referenceId: updatedRecord.id,
@@ -2945,13 +3181,6 @@ async function refreshReference(
       `${REFERENCE_KEY_PREFIX}${record.id}`,
       updatedRecord
     );
-    if (applyUpdates) {
-      await syncReferenceAgentOverridesFromManifest(
-        storageManager,
-        updatedRecord.id,
-        context.manifest
-      );
-    }
   }
 
   return {
@@ -3117,6 +3346,10 @@ async function buildServerReferenceRecord(
     organizationName: scopedNames.organizationName || existing?.organizationName,
     teamName: scopedNames.teamName || existing?.teamName,
     companyLogoUrl,
+    resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
+    lastPublishedAt: existing?.lastPublishedAt,
+    lastPublishedContentHash: existing?.lastPublishedContentHash,
+    lastPublishedResourceDigest: existing?.lastPublishedResourceDigest,
     changeHistory: existing?.changeHistory || [],
   };
 }
@@ -3392,9 +3625,8 @@ async function publishReferenceToServer(
         `Allow-list email domain (${allowlistDomain || 'unknown'}) must match companyId ${normalizedCompanyId}.`
       );
     }
-    const allowlistEndpointCandidates = buildCompanyAllowlistEndpointCandidates(
-      resolvePublicApiBaseUrl()
-    );
+    const allowlistEndpointCandidates =
+      buildCompanyAllowlistEndpointCandidates(resolvePublicApiBaseUrl());
     let allowlistRegistered = false;
     for (let index = 0; index < allowlistEndpointCandidates.length; index += 1) {
       const endpoint = allowlistEndpointCandidates[index];
@@ -3541,7 +3773,8 @@ async function publishReferenceToServer(
     if (!response.ok) {
       const bodyText = await response.text();
       lastErrorMessage =
-        bodyText || `Failed to publish package pointer (${response.status} ${response.statusText}).`;
+        bodyText ||
+        `Failed to publish package pointer (${response.status} ${response.statusText}).`;
       const isNotFound = response.status === 404;
       const hasAnotherCandidate = index < endpointCandidates.length - 1;
       if (isNotFound && hasAnotherCandidate) {
@@ -3566,6 +3799,7 @@ async function publishReferenceToServer(
     throw new Error(lastErrorMessage || 'Failed to publish package pointer.');
   }
 
+  const publishedResourceDigest = await buildReferenceResourceDigest(storageManager, reference);
   const actor = userEmail;
   const updatedReference = appendReferenceHistory(
     {
@@ -3597,6 +3831,9 @@ async function publishReferenceToServer(
       version: firstNonEmptyString(toOptionalTrimmedString(payload?.version), reference.version),
       lastSyncedAt: new Date().toISOString(),
       lastError: undefined,
+      lastPublishedAt: new Date().toISOString(),
+      lastPublishedContentHash: reference.contentHash,
+      lastPublishedResourceDigest: publishedResourceDigest,
     },
     createHistoryEntry({
       actor,
@@ -4061,11 +4298,6 @@ export function createPackageResourcesRouter(
           context.packageRoot,
           actor
         );
-        await syncReferenceAgentOverridesFromManifest(
-          storageManager,
-          scopedRecord.id,
-          context.manifest
-        );
 
         res.json({
           success: true,
@@ -4292,11 +4524,6 @@ export function createPackageResourcesRouter(
           scopedRecord,
           context.packageRoot,
           actor
-        );
-        await syncReferenceAgentOverridesFromManifest(
-          storageManager,
-          scopedRecord.id,
-          context.manifest
         );
 
         res.status(existing ? 200 : 201).json({
@@ -4681,11 +4908,16 @@ export function createPackageResourcesRouter(
         }
 
         const context = await loadPackageContextFromReference(existing);
+        const digest = await buildReferenceResourceDigest(storageManager, existing);
+        const publishStatus = getReferencePublishStatus(existing, digest);
         if (!context) {
           res.json({
             success: true,
             referenceId,
             resources: EMPTY_REFERENCE_RESOURCE_GROUPS,
+            resourceSelection:
+              normalizeReferenceResourceSelection(existing.resourceSelection) || {},
+            publishStatus,
             warning:
               existing.sourceType === 'zip_url'
                 ? 'This reference points to a remote zip and is not available locally yet.'
@@ -4698,6 +4930,131 @@ export function createPackageResourcesRouter(
           success: true,
           referenceId,
           resources: buildReferenceResourceGroups(existing, context),
+          resourceSelection: normalizeReferenceResourceSelection(existing.resourceSelection) || {},
+          publishStatus,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/resource-selection',
+      method: 'PUT',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        const requestBody = (req.body ?? {}) as Record<string, unknown>;
+        const nextSelection =
+          normalizeReferenceResourceSelection(requestBody.resourceSelection) || undefined;
+        const actor = await getActorIdentity(storageManager);
+        const nextRecord = appendReferenceHistory(
+          {
+            ...existing,
+            resourceSelection: nextSelection,
+          },
+          createHistoryEntry({
+            actor,
+            action: 'resource_selection_updated',
+            summary: 'Updated selected resources for this package pointer.',
+            changedFields: ['resourceSelection'],
+          })
+        );
+
+        await storageManager.put(PACKAGE_TRACKING_DATABASE, key, nextRecord);
+        const digest = await buildReferenceResourceDigest(storageManager, nextRecord);
+        const publishStatus = getReferencePublishStatus(nextRecord, digest);
+
+        res.json({
+          success: true,
+          referenceId,
+          resourceSelection: nextSelection || {},
+          publishStatus,
+        });
+      },
+    },
+    {
+      path: '/references/:referenceId/publish-status',
+      method: 'GET',
+      handler: async (req: Request, res: Response) => {
+        const referenceId = (req.params.referenceId || '').trim();
+        if (!referenceId) {
+          res.status(400).json({
+            success: false,
+            error: 'referenceId is required.',
+          });
+          return;
+        }
+
+        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
+        const existing = await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          key
+        );
+        if (!existing) {
+          res.status(404).json({
+            success: false,
+            error: `Reference not found: ${referenceId}`,
+          });
+          return;
+        }
+
+        try {
+          await authorizeManagedReferenceAccess(storageManager, existing);
+        } catch (error) {
+          const message =
+            error instanceof Error ? error.message : 'Managed reference access denied.';
+          const isAuthError = /sign in is required/i.test(message);
+          res.status(isAuthError ? 401 : 403).json({
+            success: false,
+            error: message,
+          });
+          return;
+        }
+
+        const digest = await buildReferenceResourceDigest(storageManager, existing);
+        const publishStatus = getReferencePublishStatus(existing, digest);
+        const digestChanges = diffReferenceResourceDigests(
+          existing.lastPublishedResourceDigest,
+          digest
+        );
+
+        res.json({
+          success: true,
+          referenceId,
+          ...publishStatus,
+          currentDigest: digest,
+          digestChanges,
         });
       },
     },
@@ -5292,177 +5649,6 @@ export function createPackageResourcesRouter(
           removed: true,
           referenceId,
           keyId,
-        });
-      },
-    },
-    {
-      path: '/references/:referenceId/agent-overrides',
-      method: 'GET',
-      handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        if (!referenceId) {
-          res.status(400).json({
-            success: false,
-            error: 'referenceId is required.',
-          });
-          return;
-        }
-
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
-        const existing = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          key
-        );
-        if (!existing) {
-          res.status(404).json({
-            success: false,
-            error: `Reference not found: ${referenceId}`,
-          });
-          return;
-        }
-
-        try {
-          await authorizeManagedReferenceAccess(storageManager, existing);
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : 'Managed reference access denied.';
-          const isAuthError = /sign in is required/i.test(message);
-          res.status(isAuthError ? 401 : 403).json({
-            success: false,
-            error: message,
-          });
-          return;
-        }
-
-        const overrides = await listReferenceAgentOverrides(storageManager, referenceId);
-        res.json({
-          success: true,
-          referenceId,
-          overrides,
-        });
-      },
-    },
-    {
-      path: '/references/:referenceId/agent-overrides/:agentId',
-      method: 'PUT',
-      handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        const agentId = (req.params.agentId || '').trim();
-        if (!referenceId || !agentId) {
-          res.status(400).json({
-            success: false,
-            error: 'referenceId and agentId are required.',
-          });
-          return;
-        }
-
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
-        const existing = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          key
-        );
-        if (!existing) {
-          res.status(404).json({
-            success: false,
-            error: `Reference not found: ${referenceId}`,
-          });
-          return;
-        }
-
-        try {
-          await authorizeManagedReferenceAccess(storageManager, existing);
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : 'Managed reference access denied.';
-          const isAuthError = /sign in is required/i.test(message);
-          res.status(isAuthError ? 401 : 403).json({
-            success: false,
-            error: message,
-          });
-          return;
-        }
-
-        const requestBody = (req.body ?? {}) as Record<string, unknown>;
-        const systemPromptAppend =
-          typeof requestBody.systemPromptAppend === 'string'
-            ? requestBody.systemPromptAppend.trim()
-            : '';
-
-        if (!systemPromptAppend) {
-          const removed = await deleteReferenceAgentOverride(storageManager, referenceId, agentId);
-          res.json({
-            success: true,
-            referenceId,
-            agentId,
-            removed: removed.removed,
-            overrides: removed.overrides,
-          });
-          return;
-        }
-
-        const actor = await getActorIdentity(storageManager);
-        const overrides = await upsertReferenceAgentOverride(storageManager, {
-          referenceId,
-          agentId,
-          systemPromptAppend,
-          updatedBy: actor,
-        });
-
-        res.json({
-          success: true,
-          referenceId,
-          agentId,
-          overrides,
-        });
-      },
-    },
-    {
-      path: '/references/:referenceId/agent-overrides/:agentId',
-      method: 'DELETE',
-      handler: async (req: Request, res: Response) => {
-        const referenceId = (req.params.referenceId || '').trim();
-        const agentId = (req.params.agentId || '').trim();
-        if (!referenceId || !agentId) {
-          res.status(400).json({
-            success: false,
-            error: 'referenceId and agentId are required.',
-          });
-          return;
-        }
-
-        const key = `${REFERENCE_KEY_PREFIX}${referenceId}`;
-        const existing = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          key
-        );
-        if (!existing) {
-          res.status(404).json({
-            success: false,
-            error: `Reference not found: ${referenceId}`,
-          });
-          return;
-        }
-
-        try {
-          await authorizeManagedReferenceAccess(storageManager, existing);
-        } catch (error) {
-          const message =
-            error instanceof Error ? error.message : 'Managed reference access denied.';
-          const isAuthError = /sign in is required/i.test(message);
-          res.status(isAuthError ? 401 : 403).json({
-            success: false,
-            error: message,
-          });
-          return;
-        }
-
-        const removed = await deleteReferenceAgentOverride(storageManager, referenceId, agentId);
-        res.json({
-          success: true,
-          referenceId,
-          agentId,
-          removed: removed.removed,
-          overrides: removed.overrides,
         });
       },
     },

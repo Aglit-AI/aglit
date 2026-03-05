@@ -1,5 +1,4 @@
 import analyticsService from '@/analytics';
-import { typedApi } from '@/api/desktop-api';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
@@ -477,10 +476,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     let cancelled = false;
     const loadAglitReferences = async () => {
       try {
-        const response = await typedApi.call<HomeReferencesResponse>({
-          method: 'GET',
-          path: '/system/package-resources/references',
+        const toolResult = await executeTool({
+          toolName: 'p1_aglit',
+          args: {
+            action: 'list_references',
+          },
+          x_aglit_ai_tool_reason: 'UI: Load Aglit references for Home widgets',
+          userHidden: true,
+          hiddenFromConversation: true,
         });
+        const response = toolResult.success
+          ? (toolResult.data as unknown as HomeReferencesResponse)
+          : null;
         if (!response?.success || !Array.isArray(response.references)) {
           if (!cancelled) {
             setAvailableAglitReferences([]);
