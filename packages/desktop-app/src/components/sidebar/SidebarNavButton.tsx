@@ -35,7 +35,7 @@ export const SidebarNavButton = memo(function SidebarNavButton({
 }: SidebarNavButtonProps) {
   const typographyClass = nested ? 'text-[13px]' : 'text-sm';
   const spacingClass = collapsed
-    ? 'justify-center px-2 py-2.5'
+    ? 'mx-auto h-9 w-9 justify-center p-0'
     : nested
       ? 'gap-2 pl-7 pr-2 py-2'
       : 'gap-2 px-1.5 py-2.5';
@@ -50,14 +50,10 @@ export const SidebarNavButton = memo(function SidebarNavButton({
     .join(' ');
 
   const iconSize = nested ? 14 : 16;
-
   return (
     <button className={classes} title={title} onClick={onClick}>
       <span className="relative">
-        <Icon
-          size={iconSize}
-          className="transition-transform duration-300 group-hover:scale-110"
-        />
+        <Icon size={iconSize} className="transition-transform duration-300 group-hover:scale-110" />
         {badge}
       </span>
       {!collapsed && label && (

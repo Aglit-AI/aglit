@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 export type View =
+  | 'new-chat'
   | 'home'
   | 'aglits'
   | 'agents'
@@ -61,7 +62,7 @@ interface PageState {
 }
 
 export const usePageStore = create<PageState>((set, get) => ({
-  currentView: 'home',
+  currentView: 'new-chat',
   setCurrentView: (view: View) => set({ currentView: view }),
   pendingAgentImport: null,
   setPendingAgentImport: (data: PendingAgentImport | null) => set({ pendingAgentImport: data }),

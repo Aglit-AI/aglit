@@ -13,7 +13,7 @@ import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { AppPickerDialog, type CapturedScreenshot } from '../AppPickerDialog';
 import { AudioCaptureDialog, type CapturedAudioClip } from '../AudioCaptureDialog';
 import { CameraCaptureDialog, type CapturedCameraPhoto } from '../CameraCaptureDialog';
-import { VideoCaptureDialog, type CapturedVideoClip } from '../VideoCaptureDialog';
+import { type CapturedVideoClip, VideoCaptureDialog } from '../VideoCaptureDialog';
 import {
   SKETCH_APP_ID,
   SKETCH_APP_NAME,
@@ -47,6 +47,9 @@ interface ChatAttachmentControlsProps {
   isInlineLayout: boolean;
   isSending: boolean;
   isStreaming: boolean;
+  buttonVariant?: 'icon' | 'pill';
+  buttonTone?: 'default' | 'light';
+  buttonLabel?: string;
   attachmentOverride?: AttachmentProps;
   allowAppCapture?: boolean;
   allowCameraCapture?: boolean;
@@ -78,6 +81,9 @@ export function ChatAttachmentControls({
   isInlineLayout,
   isSending,
   isStreaming,
+  buttonVariant = 'icon',
+  buttonTone = 'default',
+  buttonLabel,
   attachmentOverride,
   allowAppCapture = true,
   allowCameraCapture = true,
@@ -365,6 +371,23 @@ export function ChatAttachmentControls({
     hasAudioCaptureOption ||
     hasVideoCaptureOption ||
     hasSketchCaptureOption;
+  const isPillVariant = buttonVariant === 'pill';
+  const isLightTone = buttonTone === 'light';
+  const attachmentButtonClasses = isPillVariant
+    ? `relative inline-flex h-10 items-center gap-2 rounded-full border px-3 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+        hasAttachment || attachmentMenuOpen
+          ? 'border-sky-400/70 bg-sky-500/15 text-sky-700 shadow-[0_0_14px_rgba(56,189,248,0.18)] hover:bg-sky-500/20 dark:text-sky-100 dark:hover:text-white'
+          : 'border-slate-300/80 bg-white/90 text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
+      }`
+    : `relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+        hasAttachment || attachmentMenuOpen
+          ? isLightTone
+            ? 'border-sky-300/70 bg-sky-50 text-sky-600 shadow-[0_0_14px_rgba(56,189,248,0.18)] hover:bg-sky-100 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-200 dark:hover:bg-sky-500/20'
+            : 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
+          : isLightTone
+            ? 'border-slate-300/80 bg-white text-slate-700 hover:bg-slate-100 dark:border-white/10 dark:bg-slate-900/80 dark:text-slate-200 dark:hover:bg-slate-800'
+            : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
+      }`;
 
   const handleAttachmentButtonClick = () => {
     if (hasAttachmentMenuOptions) {
@@ -487,16 +510,13 @@ export function ChatAttachmentControls({
           <button
             onClick={handleAttachmentButtonClick}
             disabled={isSending || isStreaming}
-            className={`relative inline-flex h-8 w-8 items-center justify-center rounded-full border transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
-              hasAttachment || attachmentMenuOpen
-                ? 'border-sky-400/70 bg-sky-500/20 text-sky-100 shadow-[0_0_14px_rgba(56,189,248,0.35)] hover:bg-sky-500/30 hover:text-white'
-                : 'border-slate-600/60 bg-slate-800/60 text-slate-200 hover:bg-slate-700/80 hover:text-white'
-            }`}
+            className={attachmentButtonClasses}
             type="button"
             aria-label={t('chat.attachContent')}
             title={t('chat.attachContent')}
           >
             <Paperclip size={14} />
+            {isPillVariant ? <span>{buttonLabel ?? t('chat.attachContent')}</span> : null}
             {hasAttachment ? (
               <span className="absolute -right-1 -top-1 inline-flex h-2 w-2 rounded-full bg-sky-400 shadow-[0_0_10px_rgba(56,189,248,0.55)]" />
             ) : null}

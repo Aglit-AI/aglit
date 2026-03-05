@@ -57,6 +57,9 @@ interface PackageResourceManifest {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -115,6 +118,9 @@ interface PackageReferenceRecord {
   organizationName?: string;
   teamName?: string;
   companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
   resourceSelection?: ReferenceResourceSelection;
   lastPublishedAt?: string;
   lastPublishedContentHash?: string;
@@ -781,6 +787,11 @@ async function loadManifestFromDefaults(
   const organizationName = toOptionalTrimmedString(metadata.organizationName);
   const teamName = toOptionalTrimmedString(metadata.teamName);
   const companyLogoUrl = toOptionalTrimmedString(metadata.companyLogoUrl);
+  const primaryAssistantAgentId = toOptionalTrimmedString(metadata.primaryAssistantAgentId);
+  const primaryAssistantName = toOptionalTrimmedString(metadata.primaryAssistantName);
+  const primaryAssistantShortDescription = toOptionalTrimmedString(
+    metadata.primaryAssistantShortDescription
+  );
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -817,6 +828,9 @@ async function loadManifestFromDefaults(
     ...(organizationName ? { organizationName } : {}),
     ...(teamName ? { teamName } : {}),
     ...(companyLogoUrl ? { companyLogoUrl } : {}),
+    ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
+    ...(primaryAssistantName ? { primaryAssistantName } : {}),
+    ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -907,6 +921,28 @@ async function loadPackageManifest(
           ? { companyLogoUrl: rawManifest.companyLogoUrl.trim() }
           : defaultsManifest.companyLogoUrl
             ? { companyLogoUrl: defaultsManifest.companyLogoUrl }
+            : {}),
+        ...(typeof rawManifest?.primaryAssistantAgentId === 'string' &&
+        rawManifest.primaryAssistantAgentId.trim().length > 0
+          ? { primaryAssistantAgentId: rawManifest.primaryAssistantAgentId.trim() }
+          : defaultsManifest.primaryAssistantAgentId
+            ? { primaryAssistantAgentId: defaultsManifest.primaryAssistantAgentId }
+            : {}),
+        ...(typeof rawManifest?.primaryAssistantName === 'string' &&
+        rawManifest.primaryAssistantName.trim().length > 0
+          ? { primaryAssistantName: rawManifest.primaryAssistantName.trim() }
+          : defaultsManifest.primaryAssistantName
+            ? { primaryAssistantName: defaultsManifest.primaryAssistantName }
+            : {}),
+        ...(typeof rawManifest?.primaryAssistantShortDescription === 'string' &&
+        rawManifest.primaryAssistantShortDescription.trim().length > 0
+          ? {
+              primaryAssistantShortDescription: rawManifest.primaryAssistantShortDescription.trim(),
+            }
+          : defaultsManifest.primaryAssistantShortDescription
+            ? {
+                primaryAssistantShortDescription: defaultsManifest.primaryAssistantShortDescription,
+              }
             : {}),
         resources: {
           agents: Array.isArray(resources.agents)
@@ -1054,6 +1090,9 @@ async function collectFingerprint(context: LoadedPackageContext): Promise<{
   hash.update(context.manifest.organizationName || '');
   hash.update(context.manifest.teamName || '');
   hash.update(context.manifest.companyLogoUrl || '');
+  hash.update(context.manifest.primaryAssistantAgentId || '');
+  hash.update(context.manifest.primaryAssistantName || '');
+  hash.update(context.manifest.primaryAssistantShortDescription || '');
   hash.update(String(context.manifest.resources.agents.length));
   hash.update(String(context.manifest.resources.tasks.length));
   hash.update(String(context.manifest.resources.customTools.length));
@@ -2283,6 +2322,9 @@ function extractChangedFields(
     'organizationName',
     'teamName',
     'companyLogoUrl',
+    'primaryAssistantAgentId',
+    'primaryAssistantName',
+    'primaryAssistantShortDescription',
   ];
   const changed: string[] = [];
   for (const field of trackedFields) {
@@ -2838,6 +2880,18 @@ async function listReferences(
         ),
         teamName: firstNonEmptyString(context.manifest.teamName, record.teamName),
         companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, record.companyLogoUrl),
+        primaryAssistantAgentId: firstNonEmptyString(
+          context.manifest.primaryAssistantAgentId,
+          record.primaryAssistantAgentId
+        ),
+        primaryAssistantName: firstNonEmptyString(
+          context.manifest.primaryAssistantName,
+          record.primaryAssistantName
+        ),
+        primaryAssistantShortDescription: firstNonEmptyString(
+          context.manifest.primaryAssistantShortDescription,
+          record.primaryAssistantShortDescription
+        ),
       };
     })
   );
@@ -2872,6 +2926,11 @@ async function listReferences(
       organizationName: firstNonEmptyString(record.organizationName),
       teamName: firstNonEmptyString(record.teamName),
       companyLogoUrl: firstNonEmptyString(record.companyLogoUrl),
+      primaryAssistantAgentId: firstNonEmptyString(record.primaryAssistantAgentId),
+      primaryAssistantName: firstNonEmptyString(record.primaryAssistantName),
+      primaryAssistantShortDescription: firstNonEmptyString(
+        record.primaryAssistantShortDescription
+      ),
     };
   });
 

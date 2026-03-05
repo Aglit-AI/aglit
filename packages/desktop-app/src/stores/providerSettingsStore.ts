@@ -39,6 +39,9 @@ interface ProviderSettingsState {
   // Default tool approval mode for new sessions
   toolApprovalMode: ToolApprovalMode;
 
+  // Show advanced workspace navigation and builder surfaces
+  developerModeEnabled: boolean;
+
   // Proactive agent mode (share frontmost app context)
   proactiveAgentModeEnabled: boolean;
   // Proactive UI learning (capture desktop actions for tool building)
@@ -88,6 +91,8 @@ interface ProviderSettingsState {
 
   /** Update default tool approval mode */
   setToolApprovalMode: (mode: ToolApprovalMode) => Promise<void>;
+  /** Update developer mode setting */
+  setDeveloperModeEnabled: (enabled: boolean) => Promise<void>;
 
   /** Update proactive agent mode setting */
   setProactiveAgentModeEnabled: (enabled: boolean) => Promise<void>;
@@ -129,6 +134,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
       'getEndpoint',
       'getEndpointsForCapability',
       'setToolApprovalMode',
+      'setDeveloperModeEnabled',
       'setProactiveAgentModeEnabled',
       'setProactiveUILearningEnabled',
       'setWakeWordSummonEnabled',
@@ -176,6 +182,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     // Default tool approval mode
     toolApprovalMode: 'all',
+    developerModeEnabled: false,
 
     // Proactive agent mode - default on
     proactiveAgentModeEnabled: true,
@@ -242,6 +249,7 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
           customEndpoints: (settings as any).customEndpoints ?? [],
           // Tool approval mode
           toolApprovalMode: (settings as any).toolApprovalMode ?? 'all',
+          developerModeEnabled: (settings as any).developerModeEnabled === true,
           // Proactive agent mode setting
           proactiveAgentModeEnabled: (settings as any).proactiveAgentModeEnabled ?? true,
           proactiveUILearningEnabled: (settings as any).proactiveUILearningEnabled ?? false,
@@ -302,6 +310,22 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
         console.error('[ProviderSettingsStore] Failed to update tool approval mode:', err);
         // Revert on failure
         set({ toolApprovalMode: previous });
+      }
+    },
+
+    setDeveloperModeEnabled: async (enabled: boolean) => {
+      const previous = get().developerModeEnabled;
+      try {
+        set({ developerModeEnabled: enabled });
+        const response = await typedApi.put('/system/user-settings', {
+          developerModeEnabled: enabled,
+        });
+        if (!response.success) {
+          throw new Error('Failed to save developer mode setting');
+        }
+      } catch (err) {
+        console.error('[ProviderSettingsStore] Failed to update developer mode setting:', err);
+        set({ developerModeEnabled: previous });
       }
     },
 

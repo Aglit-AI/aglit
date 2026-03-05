@@ -76,7 +76,7 @@ type HomeWidgetsResponse = {
 };
 
 type HomeWidgetsScopeFilter = {
-  kind: 'all' | 'reference' | 'team' | 'company' | 'organization';
+  kind: 'all' | 'default' | 'reference' | 'team' | 'company' | 'organization';
   scopeId?: string;
 };
 
@@ -464,6 +464,11 @@ const widgetMatchesScope = (
   }
 
   const managedSource = asRecord(widget.managedSource);
+  if (kind === 'default') {
+    const referenceId =
+      typeof managedSource?.referenceId === 'string' ? managedSource.referenceId.trim() : '';
+    return referenceId.length === 0;
+  }
   if (!managedSource) {
     return false;
   }

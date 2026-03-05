@@ -17,6 +17,7 @@ type ProviderSettings = ProviderModelSettings & {
   visionProvider: Provider;
   visionModel?: string;
   avatarScene?: string;
+  developerModeEnabled?: boolean;
   toolApprovalMode?: 'all' | 'read_only' | 'none';
   proactiveAgentModeEnabled?: boolean;
   wakeWordSummonEnabled?: boolean;
@@ -188,6 +189,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         response.settings.toolApprovalMode === 'none'
           ? response.settings.toolApprovalMode
           : 'all';
+      const developerModeEnabled = (response.settings as any).developerModeEnabled === true;
       const proactiveAgentModeEnabled = response.settings.proactiveAgentModeEnabled === true;
       const wakeWordSummonEnabled = response.settings.wakeWordSummonEnabled === true;
       const interactiveLearningEnabled = response.settings.interactiveLearningEnabled === true;
@@ -207,6 +209,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
         visionModel: resolvedVisionModel ?? undefined,
         avatarModel: avatarModel ?? undefined,
         avatarScene: avatarScene ?? undefined,
+        developerModeEnabled,
         toolApprovalMode,
         proactiveAgentModeEnabled,
         wakeWordSummonEnabled,
@@ -229,6 +232,7 @@ export async function fetchProviderSettings(): Promise<ProviderSettings> {
     chatModel: DEFAULT_MODEL_SELECTION,
     visionProvider: DEFAULT_PROVIDER,
     visionModel: DEFAULT_MODEL_SELECTION,
+    developerModeEnabled: false,
     toolApprovalMode: 'all',
     proactiveAgentModeEnabled: false,
     wakeWordSummonEnabled: false,

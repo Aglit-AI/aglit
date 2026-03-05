@@ -37,6 +37,7 @@ import { useToastStore } from './hooks/useToast';
 import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
+import { NewChatPage } from './pages/NewChatPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { AglitsPage } from './pages/aglits/AglitsPage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -169,6 +170,29 @@ const resolveAglitLogoSrc = (referenceId?: string, companyLogoUrl?: string): str
   return `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/icon`;
 };
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
+
+const DEVELOPER_ONLY_VIEWS: View[] = [
+  'aglits',
+  'agents',
+  'tasks',
+  'tools-builtin',
+  'tools-custom',
+  'tools-mcp',
+  'skills',
+  'devices',
+  'devices-tv',
+  'devices-smart-home',
+  'devices-printers',
+  'security-sessions',
+  'widgets',
+  'apps',
+  'browser',
+  'container',
+];
+
+const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
+
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
 export default function App() {
@@ -177,7 +201,17 @@ export default function App() {
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const clearActiveAglitAccess = useAglitAccessStore(state => state.clearActiveAccess);
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    if (typeof window === 'undefined') {
+      return true;
+    }
+    try {
+      const storedValue = window.localStorage?.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY);
+      return storedValue === null ? true : storedValue === 'true';
+    } catch {
+      return true;
+    }
+  });
   const trafficLightRef = useRef<HTMLDivElement>(null);
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
@@ -364,6 +398,7 @@ export default function App() {
   const interactiveLearningEnabled = providerSettingsStore(
     state => state.interactiveLearningEnabled
   );
+  const developerModeEnabled = providerSettingsStore(state => state.developerModeEnabled);
   const proactiveUILearningEnabled = providerSettingsStore(
     state => state.proactiveUILearningEnabled
   );
@@ -1886,6 +1921,10 @@ export default function App() {
   // Handle sidebar navigation
   const handleSidebarClick = useCallback(
     (view: View) => {
+      if (!developerModeEnabled && isDeveloperOnlyView(view)) {
+        setCurrentView('new-chat');
+        return;
+      }
       if (view === currentView) {
         return;
       }
@@ -1900,11 +1939,17 @@ export default function App() {
       }
       setCurrentView(view);
     },
-    [currentView, hasUnsavedChanges, setCurrentView]
+    [currentView, developerModeEnabled, hasUnsavedChanges, setCurrentView]
   );
 
   const handleConfirmNavigation = useCallback(() => {
     if (!pendingNavigationView) {
+      return;
+    }
+
+    if (!developerModeEnabled && isDeveloperOnlyView(pendingNavigationView)) {
+      setCurrentView('new-chat');
+      setPendingNavigationView(null);
       return;
     }
 
@@ -1913,12 +1958,32 @@ export default function App() {
     }
     setCurrentView(pendingNavigationView);
     setPendingNavigationView(null);
-  }, [pendingNavigationView, setCurrentView]);
+  }, [developerModeEnabled, pendingNavigationView, setCurrentView]);
+
+  useEffect(() => {
+    if (!developerModeEnabled && isDeveloperOnlyView(currentView)) {
+      setCurrentView('new-chat');
+    }
+  }, [currentView, developerModeEnabled, setCurrentView]);
 
   // Memoized callbacks to prevent unnecessary re-renders
   const handleToggleSidebarCollapse = useCallback(() => {
     setSidebarCollapsed(prev => !prev);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    try {
+      window.localStorage?.setItem(
+        SIDEBAR_COLLAPSED_STORAGE_KEY,
+        sidebarCollapsed ? 'true' : 'false'
+      );
+    } catch {
+      // Ignore localStorage failures.
+    }
+  }, [sidebarCollapsed]);
   const activeAglitBannerText = useMemo(() => {
     if (!activeAglitAccess) {
       return null;
@@ -2061,6 +2126,15 @@ export default function App() {
                         </button>
                       </div>
                     ) : null}
+                    {currentView === 'new-chat' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
+                        <NewChatPage />
+                      </div>
+                    )}
                     {currentView === 'home' && (
                       <div
                         className={`absolute inset-0 animate-page-transition ${

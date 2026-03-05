@@ -20,7 +20,6 @@ import {
   Plug,
   Search,
   Sparkles,
-  User,
   X,
 } from 'lucide-react';
 
@@ -654,6 +653,7 @@ interface RecentConversationsPanelProps {
   includeRecentHistory?: boolean;
   includeActiveSessions?: boolean;
   hideHeader?: boolean;
+  compact?: boolean;
 }
 
 type ConversationSearchDeepLinkEventDetail = {
@@ -669,6 +669,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   includeRecentHistory = true,
   includeActiveSessions = true,
   hideHeader = false,
+  compact = false,
 }: RecentConversationsPanelProps) {
   const { t } = useTypedTranslation();
   const resolvedTitle = title ?? t('chat.chats');
@@ -754,7 +755,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
   const [approvalPage, setApprovalPage] = React.useState(0);
   */
   const [isLoadingMoreHistory, setIsLoadingMoreHistory] = React.useState(false);
-  const [historyCanScrollDown, setHistoryCanScrollDown] = React.useState(false);
 
   // Search state
   const [searchQuery, setSearchQuery] = React.useState('');
@@ -1110,26 +1110,14 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     hasMore,
   ]);
 
-  const updateHistoryScrollHint = React.useCallback(() => {
-    const element = conversationListRef.current;
-    if (!element || showSearchResults) {
-      setHistoryCanScrollDown(false);
-      return;
-    }
-    const remaining = element.scrollHeight - element.scrollTop - element.clientHeight;
-    setHistoryCanScrollDown(remaining > 8);
-  }, [showSearchResults]);
-
   const runHistoryScrollChecks = React.useCallback(() => {
     const element = conversationListRef.current;
     if (!element || showSearchResults) {
-      setHistoryCanScrollDown(false);
       return;
     }
 
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
-    setHistoryCanScrollDown(remaining > 8);
 
     if (import.meta.env.DEV) {
       console.log('🧭 [RecentConversationsPanel] scroll', {
@@ -1170,16 +1158,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       element.removeEventListener('scroll', onScroll);
     };
   }, [runHistoryScrollChecks]);
-
-  React.useEffect(() => {
-    updateHistoryScrollHint();
-    const frame = window.requestAnimationFrame(updateHistoryScrollHint);
-    window.addEventListener('resize', updateHistoryScrollHint);
-    return () => {
-      window.cancelAnimationFrame(frame);
-      window.removeEventListener('resize', updateHistoryScrollHint);
-    };
-  }, [displaySummaries.length, showSearchResults, isLoadingMoreHistory, updateHistoryScrollHint]);
 
   React.useEffect(() => {
     if (!includeRecentHistory) {
@@ -1431,6 +1409,130 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     }
   };
 
+  if (compact) {
+    return (
+      <div className="relative flex flex-1 flex-col overflow-hidden px-1 pb-2">
+        <div ref={conversationListRef} className="flex-1 overflow-y-auto scrollbar-hide">
+          {loading && displaySummaries.length === 0 ? (
+            <div className="flex justify-center py-2">
+              <div className="h-4 w-4 rounded-full border border-slate-500 border-t-transparent animate-spin" />
+            </div>
+          ) : displaySummaries.length === 0 ? (
+            <div className="flex justify-center py-2">
+              <div
+                className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/10 bg-slate-900/60 text-slate-500"
+                title={resolvedEmptyStateMessage}
+              >
+                <MessageCircle size={14} />
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              {displaySummaries.map(entry => {
+                const {
+                  summary,
+                  isActive,
+                  isSynthetic,
+                  activeEntry,
+                  source,
+                  customTag,
+                  metadata,
+                  disabled,
+                } = entry;
+                const context: RecentConversationContext = {
+                  isActive,
+                  isSynthetic,
+                  activeEntry,
+                  source,
+                  customTag,
+                  metadata,
+                  disabled,
+                };
+                const channelType = resolveConversationChannel(
+                  summary.sessionContext as SessionContext | undefined,
+                  activeEntry
+                );
+                const defaultIcon = renderChannelIcon(channelType, 'text-slate-400');
+                const displayTitle = sanitizeTitle(
+                  summary.title,
+                  isActive
+                    ? t('common.sessionHistory.activeSession')
+                    : t('common.sessionHistory.session')
+                );
+                const previewFrameSrc = previewFrameSrcBySessionId.get(summary.id);
+                const sessionConversation = conversations[summary.id];
+                const previewParts = resolveRecentConversationPreviewParts(
+                  summary,
+                  sessionConversation
+                );
+                const assistantPreviewText =
+                  previewParts.latestMessage ?? previewParts.fallbackText;
+                const tooltipParts = [displayTitle];
+                if (assistantPreviewText) {
+                  tooltipParts.push(stripPastedTags(assistantPreviewText));
+                }
+                const tooltip = tooltipParts.join('\n');
+
+                return (
+                  <button
+                    key={summary.id}
+                    onClick={() => handleConversationClick(summary, context)}
+                    className={`group flex w-full justify-center rounded-xl p-0.5 transition-all hover:bg-slate-900/50 ${
+                      disabled ? 'cursor-not-allowed opacity-60 hover:bg-transparent' : ''
+                    }`}
+                    disabled={disabled}
+                    title={tooltip}
+                    aria-label={displayTitle}
+                  >
+                    <div className="relative h-9 w-9 overflow-hidden rounded-xl border border-white/10 bg-slate-900/70 shadow-[0_4px_14px_rgba(15,23,42,0.3)]">
+                      {previewFrameSrc ? (
+                        <SecureImage
+                          src={previewFrameSrc}
+                          alt={t('common.sessionHistory.previewAlt', { title: displayTitle })}
+                          className="h-full w-full object-cover object-center"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top,rgba(51,65,85,0.8),rgba(15,23,42,0.98))]">
+                          {summary.hasPendingApproval &&
+                          !summary.sessionContext?.autoApproveTools ? (
+                            <AlertTriangle size={13} className="text-amber-300" />
+                          ) : customTag === 'agent-test' ? (
+                            <Bot size={13} className="text-emerald-300" />
+                          ) : customTag === 'tool-test' ? (
+                            <FlaskConical size={13} className="text-sky-300" />
+                          ) : customTag === 'delegation-child' ||
+                            customTag === 'delegation-parent' ? (
+                            <GitBranch size={13} className="text-blue-300" />
+                          ) : (
+                            defaultIcon
+                          )}
+                        </div>
+                      )}
+                      {isActive ? (
+                        <span className="absolute bottom-1 right-1 h-2.5 w-2.5 rounded-full border border-slate-950/80 bg-emerald-400 shadow-[0_0_8px_rgba(74,222,128,0.8)]" />
+                      ) : null}
+                    </div>
+                  </button>
+                );
+              })}
+              {isLoadingMoreHistory ? (
+                <div className="flex justify-center py-1">
+                  <div className="h-3.5 w-3.5 rounded-full border border-slate-500 border-t-transparent animate-spin" />
+                </div>
+              ) : null}
+            </div>
+          )}
+        </div>
+
+        {displaySummaries.length > 0 ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-10 bg-gradient-to-t from-slate-950 via-slate-950/72 to-transparent" />
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col flex-1 overflow-hidden relative rounded-b-[18px]">
       {!hideHeader && (
@@ -1625,13 +1727,9 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                   summary,
                   sessionConversation
                 );
-                const hasPreviewText = Boolean(
-                  previewParts.firstMessage ||
-                  previewParts.latestMessage ||
-                  previewParts.fallbackText
-                );
-                const userPreviewText = previewParts.firstMessage ?? previewParts.fallbackText;
-                const assistantPreviewText = previewParts.latestMessage;
+                const assistantPreviewText =
+                  previewParts.latestMessage ?? previewParts.fallbackText;
+                const hasPreviewText = Boolean(assistantPreviewText);
                 const agentMetaLabel = sanitizeTitle(
                   summary.agentName,
                   t('common.sessionHistory.assistant')
@@ -1707,17 +1805,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                         </div>
                         {hasPreviewText ? (
                           <div className="mt-0.5 space-y-0.5">
-                            {userPreviewText ? (
-                              <div className="flex items-start gap-1 text-[10px] text-slate-500">
-                                <User
-                                  size={11}
-                                  className="mt-[1px] flex-shrink-0 text-slate-500/90"
-                                />
-                                <span className="line-clamp-1">
-                                  {stripPastedTags(userPreviewText)}
-                                </span>
-                              </div>
-                            ) : null}
                             {assistantPreviewText ? (
                               <div
                                 className={`flex items-start gap-1 text-[10px] text-slate-300/90 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
@@ -1726,13 +1813,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
                                 <span className="line-clamp-1">
                                   {stripPastedTags(assistantPreviewText)}
                                 </span>
-                              </div>
-                            ) : null}
-                            {!userPreviewText && !assistantPreviewText ? (
-                              <div
-                                className={`text-[10px] text-slate-400/80 line-clamp-1 ${previewParts.latestIsReasoning ? 'italic' : ''}`}
-                              >
-                                {stripPastedTags(previewParts.fallbackText ?? '')}
                               </div>
                             ) : null}
                           </div>
@@ -1769,13 +1849,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       {!showSearchResults && displaySummaries.length > 0 && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 rounded-b-[18px] bg-gradient-to-t from-slate-900/40 via-slate-900/10 to-transparent dark:from-slate-900/45 dark:via-slate-900/18" />
       )}
-      {!showSearchResults && displaySummaries.length > 0 && historyCanScrollDown ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-1 z-10 flex justify-center">
-          <span className="rounded-full border border-slate-700/80 bg-slate-900/85 px-2 py-0.5 text-[10px] text-slate-300 shadow-sm">
-            {t('chat.timeline.swipeToViewMore')}
-          </span>
-        </div>
-      ) : null}
 
       {/*
       <Dialog

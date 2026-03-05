@@ -326,6 +326,8 @@ export const SettingsDialog = memo(function SettingsDialog({
   const {
     toolApprovalMode,
     setToolApprovalMode,
+    developerModeEnabled,
+    setDeveloperModeEnabled,
     proactiveAgentModeEnabled,
     setProactiveAgentModeEnabled,
     wakeWordSummonEnabled,
@@ -408,9 +410,8 @@ export const SettingsDialog = memo(function SettingsDialog({
       ? defaultTab
       : 'account'
   );
-  const [developerUnlockKeypressCount, setDeveloperUnlockKeypressCount] = useState(0);
   const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | 'avatar' | null>(null);
-  const developerTabUnlocked = developerUnlockKeypressCount >= 7;
+  const developerTabVisible = developerModeEnabled;
   const settingsTabs = useMemo(() => {
     const tabs: Array<{
       id: 'account' | 'company' | 'preferences' | 'accessibility' | 'ai' | 'system' | 'developer';
@@ -426,12 +427,12 @@ export const SettingsDialog = memo(function SettingsDialog({
       { id: 'system', label: t('settingsDialog.tabs.system') },
     ];
 
-    if (developerTabUnlocked) {
+    if (developerTabVisible) {
       tabs.push({ id: 'developer', label: t('settingsDialog.tabs.developer') });
     }
 
     return tabs;
-  }, [associatedCompany, companyRoles.length, developerTabUnlocked, t]);
+  }, [associatedCompany, companyRoles.length, developerTabVisible, t]);
 
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
@@ -468,49 +469,19 @@ export const SettingsDialog = memo(function SettingsDialog({
         defaultTab === 'system'
       ) {
         setSettingsTab(defaultTab);
-      } else if (defaultTab === 'developer' && developerTabUnlocked) {
+      } else if (defaultTab === 'developer' && developerTabVisible) {
         setSettingsTab('developer');
       } else {
         setSettingsTab('account');
       }
     }
-  }, [isOpen, defaultTab, developerTabUnlocked]);
+  }, [isOpen, defaultTab, developerTabVisible]);
 
   useEffect(() => {
-    if (!isOpen) {
-      setDeveloperUnlockKeypressCount(0);
-      return;
-    }
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        event.repeat
-      ) {
-        return;
-      }
-
-      if (event.key.toLowerCase() !== 'd') {
-        return;
-      }
-
-      setDeveloperUnlockKeypressCount(previous => Math.min(previous + 1, 7));
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!developerTabUnlocked && settingsTab === 'developer') {
+    if (!developerTabVisible && settingsTab === 'developer') {
       setSettingsTab('account');
     }
-  }, [developerTabUnlocked, settingsTab]);
+  }, [developerTabVisible, settingsTab]);
 
   useEffect(() => {
     if (!associatedCompany && companyRoles.length === 0 && settingsTab === 'company') {
@@ -1581,51 +1552,75 @@ export const SettingsDialog = memo(function SettingsDialog({
       >
         <div className="flex flex-col gap-4">
           {/* User Profile Section */}
-          <div className="flex items-center gap-3">
-            {user && (
-              <div className="relative">
-                {profilePicture ? (
-                  <img
-                    src={profilePicture}
-                    alt={t('common.nav.profile')}
-                    className="w-10 h-10 rounded-full object-cover border-2 border-blue-400/50"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-full bg-blue-500 flex items-center justify-center border-2 border-blue-400/50">
-                    <span className="text-white font-semibold text-sm">
-                      {user.firstName?.[0] || user.email?.[0] || '?'}
-                    </span>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              {user && (
+                <div className="relative">
+                  {profilePicture ? (
+                    <img
+                      src={profilePicture}
+                      alt={t('common.nav.profile')}
+                      className="w-10 h-10 rounded-full object-cover border-2 border-blue-400/50"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-full bg-blue-500 flex items-center justify-center border-2 border-blue-400/50">
+                      <span className="text-white font-semibold text-sm">
+                        {user.firstName?.[0] || user.email?.[0] || '?'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="min-w-0">
+                {user ? (
+                  <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-100 truncate">
+                        {user.firstName && user.lastName
+                          ? `${user.firstName} ${user.lastName}`
+                          : user.email}
+                      </p>
+                      {user.firstName && user.lastName && (
+                        <p className="text-xs text-slate-400 truncate">{user.email}</p>
+                      )}
+                    </div>
+                    <button
+                      onClick={handleSignOut}
+                      className="px-3 py-1.5 text-xs font-medium text-blue-100 bg-slate-700/50 hover:bg-slate-600/70 border border-slate-500/50 rounded-lg transition-colors shrink-0"
+                    >
+                      {t('common.auth.signOut')}
+                    </button>
                   </div>
+                ) : (
+                  <AuthProviderButtons
+                    isSigningIn={isSigningIn}
+                    onGoogleSignIn={handleGoogleSignIn}
+                    onAppleSignIn={handleAppleSignIn}
+                  />
                 )}
               </div>
-            )}
-            <div className="min-w-0">
-              {user ? (
-                <div className="flex items-center gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-slate-100 truncate">
-                      {user.firstName && user.lastName
-                        ? `${user.firstName} ${user.lastName}`
-                        : user.email}
-                    </p>
-                    {user.firstName && user.lastName && (
-                      <p className="text-xs text-slate-400 truncate">{user.email}</p>
-                    )}
-                  </div>
-                  <button
-                    onClick={handleSignOut}
-                    className="px-3 py-1.5 text-xs font-medium text-blue-100 bg-slate-700/50 hover:bg-slate-600/70 border border-slate-500/50 rounded-lg transition-colors shrink-0"
-                  >
-                    {t('common.auth.signOut')}
-                  </button>
-                </div>
-              ) : (
-                <AuthProviderButtons
-                  isSigningIn={isSigningIn}
-                  onGoogleSignIn={handleGoogleSignIn}
-                  onAppleSignIn={handleAppleSignIn}
+            </div>
+            <div className="mr-10 flex items-center gap-2 self-end text-xs text-slate-300 sm:mr-12 sm:self-start">
+              <span className="whitespace-nowrap">{t('settings.developerMode')}</span>
+              <button
+                type="button"
+                aria-pressed={developerModeEnabled}
+                title={t('settings.developerModeDescription')}
+                onClick={() => {
+                  const nextValue = !developerModeEnabled;
+                  void setDeveloperModeEnabled(nextValue);
+                  setSettingsTab(nextValue ? 'developer' : 'account');
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
                 />
-              )}
+              </button>
             </div>
           </div>
 
@@ -2788,7 +2783,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             )}
 
             {/* Developer Tab */}
-            {developerTabUnlocked && settingsTab === 'developer' && (
+            {developerTabVisible && settingsTab === 'developer' && (
               <div className="grid grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
                   <div className="flex items-center gap-2.5 mb-3">

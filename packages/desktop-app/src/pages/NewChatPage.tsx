@@ -1,0 +1,535 @@
+import { AglitCardRail } from '@/components/aglit/AglitCardRail';
+import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
+import { useRunTask, useTasks } from '@/hooks/useTasks';
+import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
+
+import React from 'react';
+
+import type { SessionTodoItem } from '@aglit-ai/types';
+import { ListTodo, MessageSquare } from 'lucide-react';
+
+import { chatAPI } from '../api/chat-api';
+import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
+import {
+  PENDING_NEW_CHAT_SESSION_KEY,
+  fallbackExamplePhrases,
+  mergeExamplePhrases,
+  normalizeExamplePhrases,
+  normalizeTodos,
+} from '../components/chat/new-chat/newChatUtils';
+import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
+import { p1_todoTools } from '../generated/tool-client';
+import { useToast } from '../hooks/useToast';
+import { useAgentStore } from '../stores/agentStore';
+import { useAttachmentStore } from '../stores/attachmentStore';
+
+export const NewChatPage = React.memo(function NewChatPage() {
+  const { error: showError, success: showSuccess } = useToast();
+  const agents = useAgentStore(state => state.agents);
+  const { data: tasks = [] } = useTasks();
+  const runTaskMutation = useRunTask();
+  const { workspaces, selectedWorkspace, setSelectedWorkspaceId } = useAglitWorkspace();
+  const selectedAssistant = React.useMemo(
+    () =>
+      agents.find(agent => agent.id === selectedWorkspace.primaryAssistantAgentId) ||
+      agents.find(agent => agent.id === ROOT_AGENT_ID) ||
+      null,
+    [agents, selectedWorkspace.primaryAssistantAgentId]
+  );
+  const agentId = selectedAssistant?.id || ROOT_AGENT_ID;
+  const agentDisplayName = selectedWorkspace.primaryAssistantName;
+  const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
+  const showWorkspaceSuffix = React.useMemo(() => {
+    const hasAnyNamedWorkspace = workspaces.some(workspace => workspace.kind === 'reference');
+    if (!hasAnyNamedWorkspace && selectedWorkspace.kind === 'default') {
+      return false;
+    }
+    return true;
+  }, [selectedWorkspace.kind, workspaces]);
+  const chatTitle = showWorkspaceSuffix
+    ? `Chat with ${agentDisplayName} (${selectedWorkspace.label})`
+    : `Chat with ${agentDisplayName}`;
+  const configuredExamplePhrases = React.useMemo(() => {
+    const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
+    return normalized.length > 0 ? normalized : fallbackExamplePhrases;
+  }, [selectedAssistant?.examplePhrases]);
+  const scopedTasks = React.useMemo(
+    () => tasks.filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)),
+    [selectedWorkspace, tasks]
+  );
+
+  const [draft, setDraft] = React.useState('');
+  const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
+  const [initializingSession, setInitializingSession] = React.useState(false);
+  const [launchingText, setLaunchingText] = React.useState(false);
+  const [launchingVoice, setLaunchingVoice] = React.useState(false);
+  const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
+  const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
+  const [proactiveExamplePhrases, setProactiveExamplePhrases] = React.useState<string[]>([]);
+  const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+
+  const attachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
+  const pendingAttachment = useAttachmentStore(
+    state => state.attachments[attachmentSessionId] ?? null
+  );
+  const examplePhrases = React.useMemo(
+    () => mergeExamplePhrases(proactiveExamplePhrases, configuredExamplePhrases),
+    [configuredExamplePhrases, proactiveExamplePhrases]
+  );
+  const phraseRailItems = React.useMemo(
+    () =>
+      examplePhrases.slice(0, 8).map((phrase, index) => ({
+        id: `${selectedWorkspace.id}-phrase-${index}`,
+        title: `"${phrase}"`,
+        icon: MessageSquare,
+        centerContent: true,
+        compact: true,
+        italicTitle: true,
+        onClick: () => setDraft(phrase),
+      })),
+    [examplePhrases, selectedWorkspace.id]
+  );
+  const taskRailItems = React.useMemo(
+    () =>
+      scopedTasks.slice(0, 8).map(task => {
+        const taskName = task.name?.trim() || 'Untitled Task';
+        return {
+          id: `task-${task.id}`,
+          title: taskName,
+          description: task.description?.trim() || undefined,
+          icon: ListTodo,
+          centerContent: true,
+          disabled: runTaskMutation.isPending,
+          onClick: async () => {
+            try {
+              await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
+              showSuccess(`Launched ${taskName}`);
+            } catch (error) {
+              console.error('[NewChatPage] Failed to launch task:', error);
+              showError(`Failed to launch ${taskName}`);
+            }
+          },
+        };
+      }),
+    [runTaskMutation, scopedTasks, showError, showSuccess]
+  );
+
+  const createSession = React.useCallback(async (): Promise<string> => {
+    const result = await chatAPI.initSession({
+      agentId,
+      userInitiated: true,
+    });
+    if (!result.success || !result.sessionId?.trim()) {
+      throw new Error(result.error || 'Failed to initialize chat session');
+    }
+    return result.sessionId.trim();
+  }, [agentId]);
+
+  const ensureDraftSession = React.useCallback(async (): Promise<string | null> => {
+    if (draftSessionId) {
+      return draftSessionId;
+    }
+    if (draftSessionPromiseRef.current) {
+      return draftSessionPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      setInitializingSession(true);
+      try {
+        const nextSessionId = await createSession();
+        const attachmentStore = useAttachmentStore.getState();
+        const pendingAttachmentState = attachmentStore.getPendingAttachment(
+          PENDING_NEW_CHAT_SESSION_KEY
+        );
+        if (pendingAttachmentState) {
+          attachmentStore.setPendingAttachment(nextSessionId, pendingAttachmentState);
+          attachmentStore.clearPendingAttachment(PENDING_NEW_CHAT_SESSION_KEY);
+        }
+        setDraftSessionId(nextSessionId);
+        return nextSessionId;
+      } catch (error) {
+        console.error('[NewChatPage] Failed to create draft session:', error);
+        showError('Failed to start a new chat session.');
+        return null;
+      } finally {
+        setInitializingSession(false);
+        draftSessionPromiseRef.current = null;
+      }
+    })();
+
+    draftSessionPromiseRef.current = promise;
+    return promise;
+  }, [createSession, draftSessionId, showError]);
+
+  const refreshQueuedMessages = React.useCallback(
+    async (sessionIdOverride?: string | null) => {
+      const activeSessionId = sessionIdOverride ?? draftSessionId;
+      if (!activeSessionId) {
+        setQueuedMessages([]);
+        return;
+      }
+
+      try {
+        const result = await p1_todoTools.todo({ action: 'view' }, 'UI: Load session todos', {
+          agentId,
+          sessionId: activeSessionId,
+          source: 'user',
+          userInitiated: true,
+        });
+        if (!result.success || !result.data) {
+          setQueuedMessages([]);
+          return;
+        }
+        const rawTodos =
+          (result.data as { todos?: unknown[]; items?: unknown[] }).todos ??
+          (result.data as { todos?: unknown[]; items?: unknown[] }).items ??
+          [];
+        const todos = normalizeTodos(Array.isArray(rawTodos) ? rawTodos : []);
+        setQueuedMessages(todos);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to refresh todos:', error);
+      }
+    },
+    [agentId, draftSessionId]
+  );
+
+  React.useEffect(() => {
+    setDraft('');
+    setDraftSessionId(null);
+    setQueuedMessages([]);
+    setProactiveExamplePhrases([]);
+    draftSessionPromiseRef.current = null;
+  }, [selectedWorkspace.id]);
+
+  React.useEffect(() => {
+    void ensureDraftSession();
+  }, [ensureDraftSession]);
+
+  React.useEffect(() => {
+    if (!draftSessionId) {
+      return;
+    }
+    void refreshQueuedMessages(draftSessionId);
+  }, [draftSessionId, refreshQueuedMessages]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+
+    const loadProactiveExamplePhrases = async () => {
+      try {
+        const result = await chatAPI.getProactiveExamplePhrases(draftSessionId ?? null, {
+          agentId,
+          limit: 8,
+        });
+        if (!result.success || cancelled) {
+          return;
+        }
+        const normalized = normalizeExamplePhrases(result.phrases);
+        if (!cancelled) {
+          setProactiveExamplePhrases(normalized);
+        }
+      } catch (error) {
+        console.warn('[NewChatPage] Failed to load proactive example phrases:', error);
+      }
+    };
+
+    void loadProactiveExamplePhrases();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId, draftSessionId]);
+
+  const openOverlay = React.useCallback(
+    async (
+      mode: 'text' | 'voice',
+      sessionId: string,
+      options?: { message?: string }
+    ): Promise<boolean> => {
+      const trimmedMessage = typeof options?.message === 'string' ? options.message.trim() : '';
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agentId: string,
+                sessionId: string | null,
+                mode: 'text' | 'voice',
+                options?: {
+                  agentName?: string;
+                  skipIntroPhrase?: boolean;
+                  summonMessage?: string;
+                }
+              ) => Promise<{ success: boolean; error?: string }>;
+            };
+          };
+        }
+      ).electronAPI;
+
+      if (!electronAPI?.avatarMode?.enable) {
+        showError('Desktop chat overlay is unavailable.');
+        return false;
+      }
+
+      const result = await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
+        agentName: agentDisplayName,
+        skipIntroPhrase: mode === 'text' && trimmedMessage.length > 0,
+        summonMessage: mode === 'text' && trimmedMessage.length > 0 ? trimmedMessage : undefined,
+      });
+
+      if (!result?.success) {
+        console.warn('[NewChatPage] Failed to open overlay:', result?.error);
+        showError(`Failed to open ${mode === 'voice' ? 'voice' : 'chat'} session.`);
+        return false;
+      }
+
+      return true;
+    },
+    [agentDisplayName, agentId, showError]
+  );
+
+  const handleSubmit = React.useCallback(async () => {
+    const sessionId = await ensureDraftSession();
+    if (!sessionId) {
+      return;
+    }
+
+    const hasLaunchContent =
+      draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+    if (!hasLaunchContent) {
+      return;
+    }
+
+    setLaunchingText(true);
+    try {
+      const opened = await openOverlay('text', sessionId, { message: draft });
+      if (!opened) {
+        return;
+      }
+      setDraft('');
+      setQueuedMessages([]);
+      setDraftSessionId(null);
+      void ensureDraftSession();
+    } finally {
+      setLaunchingText(false);
+    }
+  }, [draft, ensureDraftSession, openOverlay, pendingAttachment, queuedMessages.length]);
+
+  const handleStartVoice = React.useCallback(async () => {
+    setLaunchingVoice(true);
+    try {
+      const voiceSessionId = await createSession();
+      if (!voiceSessionId) {
+        return;
+      }
+      await openOverlay('voice', voiceSessionId);
+    } catch (error) {
+      console.error('[NewChatPage] Failed to launch voice session:', error);
+      showError('Failed to start a new voice session.');
+    } finally {
+      setLaunchingVoice(false);
+    }
+  }, [createSession, openOverlay, showError]);
+
+  const handleAddTodo = React.useCallback(
+    async (content: string) => {
+      const sessionId = await ensureDraftSession();
+      if (!sessionId) {
+        return;
+      }
+      const trimmedContent = content.trim();
+      if (!trimmedContent) {
+        return;
+      }
+      try {
+        const result = await p1_todoTools.todo(
+          {
+            action: 'add',
+            items: [trimmedContent],
+          },
+          'User added todo item',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to add todo');
+        }
+        await refreshQueuedMessages(sessionId);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to add todo:', error);
+        showError('Failed to add todo.');
+      }
+    },
+    [agentId, ensureDraftSession, refreshQueuedMessages, showError]
+  );
+
+  const handleCancelTodo = React.useCallback(
+    async (todoId: string) => {
+      const sessionId = draftSessionId;
+      if (!sessionId) {
+        return;
+      }
+      try {
+        const result = await p1_todoTools.todo(
+          {
+            action: 'mark_done',
+            todoId,
+            cancelledType: 'other',
+            cancelledReason: 'Cancelled by user',
+          },
+          'User cancelled todo item',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to cancel todo');
+        }
+        await refreshQueuedMessages(sessionId);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to cancel todo:', error);
+        showError('Failed to cancel task.');
+      }
+    },
+    [agentId, draftSessionId, refreshQueuedMessages, showError]
+  );
+
+  const handleMarkTodoDone = React.useCallback(
+    async (todoId: string) => {
+      const sessionId = draftSessionId;
+      if (!sessionId) {
+        return;
+      }
+      try {
+        const result = await p1_todoTools.todo(
+          {
+            action: 'mark_done',
+            todoId,
+            userCompleted: true,
+          },
+          'User marked todo as done',
+          {
+            agentId,
+            sessionId,
+            source: 'user',
+            hiddenFromConversation: true,
+            userInitiated: true,
+          }
+        );
+        if (!result.success) {
+          throw new Error(result.error || 'Failed to mark todo done');
+        }
+        await refreshQueuedMessages(sessionId);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to mark todo done:', error);
+        showError('Failed to mark todo as done.');
+      }
+    },
+    [agentId, draftSessionId, refreshQueuedMessages, showError]
+  );
+
+  const canSend =
+    draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+
+  return (
+    <div className="relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950 text-slate-100">
+      <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
+      <div className="pointer-events-none fixed inset-0 overflow-hidden">
+        {[...Array(12)].map((_, i) => (
+          <div
+            key={i}
+            className="absolute rounded-full animate-pulse"
+            style={{
+              width: `${2 + Math.random() * 3}px`,
+              height: `${2 + Math.random() * 3}px`,
+              background:
+                i % 3 === 0
+                  ? 'rgba(56, 189, 248, 0.4)'
+                  : i % 3 === 1
+                    ? 'rgba(37, 99, 235, 0.4)'
+                    : 'rgba(147, 197, 253, 0.3)',
+              left: `${10 + ((i * 7) % 80)}%`,
+              top: `${5 + ((i * 11) % 40)}%`,
+              animationDelay: `${i * 0.3}s`,
+              animationDuration: `${2 + (i % 3)}s`,
+            }}
+          />
+        ))}
+      </div>
+      <div className="relative z-10 mx-auto flex w-full flex-1 items-center justify-center px-4 py-4 sm:px-6 sm:py-5">
+        <div className="w-full max-w-4xl">
+          <AglitPageHeader
+            title={chatTitle}
+            description={agentDescription}
+            workspaces={workspaces}
+            selectedWorkspaceId={selectedWorkspace.id}
+            onSelectWorkspace={setSelectedWorkspaceId}
+            iconSrc="/logo-icon.png"
+            whiteIcon={true}
+            centerText={true}
+            useCursiveTitle={true}
+            compactText={true}
+          />
+
+          {taskRailItems.length > 0 ? (
+            <section className="mb-3">
+              <AglitCardRail items={taskRailItems} animationSeconds={220} centerTrack={true} />
+            </section>
+          ) : null}
+
+          {phraseRailItems.length > 0 ? (
+            <section className="mb-3">
+              <AglitCardRail items={phraseRailItems} animationSeconds={190} centerTrack={true} />
+            </section>
+          ) : null}
+
+          <NewChatComposer
+            agentDisplayName={agentDisplayName}
+            attachmentSessionId={attachmentSessionId}
+            draft={draft}
+            onDraftChange={setDraft}
+            onSubmit={() => {
+              void handleSubmit();
+            }}
+            onStartVoice={() => {
+              void handleStartVoice();
+            }}
+            launchingText={launchingText}
+            launchingVoice={launchingVoice}
+            initializingSession={initializingSession}
+            canSend={canSend}
+          />
+        </div>
+      </div>
+
+      <TodoListDialog
+        isOpen={todoDialogOpen}
+        onClose={() => setTodoDialogOpen(false)}
+        todos={queuedMessages}
+        toolExecutions={[]}
+        liveStreams={[]}
+        sessionId={draftSessionId}
+        onAddTodo={content => {
+          void handleAddTodo(content);
+        }}
+        onCancelTodo={todoId => {
+          void handleCancelTodo(todoId);
+        }}
+        onMarkTodoDone={todoId => {
+          void handleMarkTodoDone(todoId);
+        }}
+      />
+    </div>
+  );
+});

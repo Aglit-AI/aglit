@@ -14,6 +14,7 @@ export type WakeWordSummonMode = 'voice' | 'text';
 // Request shape for /system/user-settings updates.
 export interface UpdateUserSettingsRequest {
   enableAnywhereAccess?: boolean;
+  developerModeEnabled?: boolean;
   toolApprovalMode?: ToolApprovalMode;
   proactiveAgentModeEnabled?: boolean;
   proactiveUILearningEnabled?: boolean;

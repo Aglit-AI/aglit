@@ -25,6 +25,11 @@ export interface SystemSettings {
   providerSettings?: ProviderModelSettings;
   enableAnywhereAccess?: boolean;
   requireAnywhereAccessTwoFactor?: boolean;
+  /**
+   * When enabled, show advanced workspace navigation and builder surfaces.
+   * Default: false
+   */
+  developerModeEnabled?: boolean;
   smartHomeSettings?: {
     baseUrl?: string;
     accessToken?: string;
@@ -218,6 +223,15 @@ export class SystemSettingsService {
   async isAnywhereAccessTwoFactorRequired(): Promise<boolean> {
     const setting = await this.getSetting<boolean>('requireAnywhereAccessTwoFactor');
     return setting !== false;
+  }
+
+  /**
+   * Check if developer mode is enabled.
+   * Default: false
+   */
+  async isDeveloperModeEnabled(): Promise<boolean> {
+    const setting = await this.getSetting<boolean>('developerModeEnabled');
+    return setting === true;
   }
 
   /**
@@ -513,6 +527,14 @@ export class SystemSettingsService {
         result.requireAnywhereAccessTwoFactor = result.requireAnywhereAccessTwoFactor !== false;
       } else {
         result.requireAnywhereAccessTwoFactor = undefined;
+      }
+    }
+
+    if ('developerModeEnabled' in result) {
+      if (typeof result.developerModeEnabled === 'boolean') {
+        result.developerModeEnabled = result.developerModeEnabled === true;
+      } else {
+        result.developerModeEnabled = undefined;
       }
     }
 

@@ -149,7 +149,7 @@ export const en = {
         closeNotification: 'Close notification',
       },
       nav: {
-        home: 'Home',
+        home: 'Dashboard',
         agents: 'Agents',
         aglits: 'Aglits',
         tools: 'Tools',
@@ -741,6 +741,12 @@ export const en = {
         or: 'or',
         bestExperience: 'for the best mobile experience.',
       },
+      simplifiedHome: {
+        eyebrow: 'Assistant',
+        title: 'Start with a conversation',
+        description:
+          'Keep the default workspace focused on chatting and voice. Enable Developer mode in Settings when you want the full builder and management surfaces.',
+      },
       tasks: {
         title: 'Your Tasks',
         untitledTask: 'Untitled Task',
@@ -872,6 +878,10 @@ export const en = {
         'Read-only auto-approves tools marked safe, while all tools requires confirmation.',
       toolApprovalAll: 'Require approval for all tools',
       toolApprovalReadOnly: 'Auto-approve read-only tools',
+      developerMode: 'Developer mode',
+      developerModeDescription:
+        'Show advanced workspace pages such as agents, tasks, tools, security, and builders.',
+      developerModeHint: 'Turn on advanced navigation and editing surfaces.',
       proactiveAgentMode: 'Proactive Autopilot',
       proactiveAgentModeDescription:
         'Automatically share your frontmost apps and screen context with the agent so it can offer relevant suggestions.',

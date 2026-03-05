@@ -1,0 +1,128 @@
+import { useAttachmentStore } from '@/stores/attachmentStore';
+
+import React from 'react';
+
+import { ArrowUp } from 'lucide-react';
+
+import { PastedContentInput } from '../PastedContentInput';
+import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
+import { formatFileSize } from '../shared/chatInputAttachmentUtils';
+import { VoiceWaveButton } from '../voice/VoiceWaveButton';
+import { NewChatAttachmentChip } from './NewChatAttachmentChip';
+
+interface NewChatComposerProps {
+  agentDisplayName: string;
+  attachmentSessionId: string;
+  draft: string;
+  onDraftChange: (value: string) => void;
+  onSubmit: () => void;
+  onStartVoice: () => void;
+  launchingText: boolean;
+  launchingVoice: boolean;
+  initializingSession: boolean;
+  canSend: boolean;
+}
+
+export const NewChatComposer = React.memo(function NewChatComposer({
+  agentDisplayName,
+  attachmentSessionId,
+  draft,
+  onDraftChange,
+  onSubmit,
+  onStartVoice,
+  launchingText,
+  launchingVoice,
+  initializingSession,
+  canSend,
+}: NewChatComposerProps) {
+  const inputRef = React.useRef<HTMLDivElement | null>(null);
+  const pendingAttachment = useAttachmentStore(
+    state => state.attachments[attachmentSessionId] ?? null
+  );
+  const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
+
+  const attachedInput = React.useMemo(() => {
+    if (!pendingAttachment) {
+      return null;
+    }
+
+    const rawName =
+      typeof pendingAttachment.name === 'string' && pendingAttachment.name.trim().length > 0
+        ? pendingAttachment.name.trim()
+        : null;
+    const name = rawName ?? pendingAttachment.file?.name ?? 'attachment';
+    const size = pendingAttachment.size;
+    const sizeLabel =
+      typeof size === 'number' && Number.isFinite(size) && size > 0 ? formatFileSize(size) : null;
+
+    return {
+      name: sizeLabel ? `${name} (${sizeLabel})` : name,
+      subtitle: pendingAttachment.windowName ?? pendingAttachment.appName ?? null,
+      icon: pendingAttachment.appIcon ?? null,
+    };
+  }, [pendingAttachment]);
+
+  return (
+    <div className="relative min-h-[176px] rounded-[28px] border border-slate-500/50 bg-slate-700/40 px-3 py-3 transition-colors focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/30">
+      {attachedInput ? (
+        <div className="px-2 pb-2">
+          <NewChatAttachmentChip
+            name={attachedInput.name}
+            subtitle={attachedInput.subtitle}
+            iconSrc={attachedInput.icon}
+            onRemove={() => clearPendingAttachment(attachmentSessionId)}
+          />
+        </div>
+      ) : null}
+
+      <PastedContentInput
+        value={draft}
+        onChange={onDraftChange}
+        inputRef={inputRef}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.shiftKey) {
+            event.preventDefault();
+            onSubmit();
+          }
+        }}
+        placeholder={`Message ${agentDisplayName}`}
+        className="min-h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[16px] leading-7 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
+      />
+
+      <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-3 px-1">
+        <div className="flex items-center gap-2">
+          <ChatAttachmentControls
+            sessionId={attachmentSessionId}
+            isInlineLayout={false}
+            isSending={launchingText || launchingVoice || initializingSession}
+            isStreaming={false}
+            showAttachmentSummary={false}
+          />
+
+          <VoiceWaveButton
+            onClick={onStartVoice}
+            disabled={launchingVoice || initializingSession}
+            recordingState={launchingVoice ? 'connecting' : 'idle'}
+            audioLevel={0}
+            size={32}
+            isVoiceMode={false}
+          />
+        </div>
+
+        <button
+          type="button"
+          onClick={onSubmit}
+          disabled={!canSend || launchingText || initializingSession}
+          className={`inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 text-white transition-all duration-200 ${
+            !canSend || launchingText || initializingSession
+              ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
+              : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
+          }`}
+          aria-label="Open chat"
+        >
+          <ArrowUp size={16} />
+        </button>
+      </div>
+    </div>
+  );
+});

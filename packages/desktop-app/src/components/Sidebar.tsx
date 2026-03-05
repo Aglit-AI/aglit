@@ -9,6 +9,7 @@ import {
 import React, { memo } from 'react';
 
 import {
+  P1ChatConversationSummary,
   Provider,
   SessionConversation,
   normalizeProviderInput,
@@ -19,10 +20,13 @@ import {
   Bot,
   Boxes,
   CalendarClock,
+  ChevronLeft,
+  ChevronRight,
   Container as ContainerIcon,
   Earth,
   Home,
   LayoutGrid,
+  Plus,
   Puzzle,
   Settings,
   Shield,
@@ -40,12 +44,13 @@ import { useUserContext } from '../hooks/useUser';
 import { useAgentStatusStore } from '../stores/agentStatusStore';
 import { useAgentStore } from '../stores/agentStore';
 import { View } from '../stores/pageStore';
+import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
-import { RecentConversationsPanel } from './RecentConversationsPanel';
+import { RecentConversationContext, RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
@@ -60,7 +65,7 @@ interface SidebarProps {
 
 export const Sidebar = memo(function Sidebar({
   onNavigate,
-  currentView = 'home',
+  currentView = 'new-chat',
   className = '',
   collapsed = false,
   onToggleCollapse,
@@ -78,6 +83,7 @@ export const Sidebar = memo(function Sidebar({
   const { agents } = useAgentStore();
   const { subscription } = useUserContext();
   const { user } = useAuth();
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
 
   // Use store for centralized agent status management
   // Use a proper selector that returns a primitive boolean based on statuses
@@ -209,6 +215,89 @@ export const Sidebar = memo(function Sidebar({
   const handleOpenAglitsPage = React.useCallback(() => {
     onNavigate?.('aglits');
   }, [onNavigate]);
+  const handleRecentConversationClick = React.useCallback(
+    async (summary: P1ChatConversationSummary, context: RecentConversationContext) => {
+      console.log('[Sidebar] onConversationClick:', summary.id, summary.title);
+      const { isActive, isSynthetic, activeEntry } = context;
+      const agentId = summary.agentId || 'root-agent';
+      const sessionId = summary.id;
+
+      const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
+      const sanitizedTitle =
+        stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
+        t('common.sidebar.activeSession');
+
+      const buildSyntheticConversation = (): SessionConversation => ({
+        id: sessionId,
+        agentId,
+        agentName: summary.agentName,
+        sessionPath: '',
+        startTime: new Date(summary.lastActivity),
+        lastActivity: new Date(summary.lastActivity),
+        title: sanitizedTitle,
+        messages: [],
+        toolExecutions: [],
+        sessionContext: {
+          providerSettings: {
+            chatProvider: fallbackProvider,
+            chatModel: null,
+            visionProvider: fallbackProvider,
+            visionModel: null,
+          },
+        } as any,
+      });
+
+      if (isActive && isSynthetic) {
+        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
+        return;
+      }
+
+      try {
+        console.log('[Sidebar] Loading conversation:', { sessionId, agentId });
+        const result = await p1_chatTools.chat(
+          { action: 'get', sessionId, agentId },
+          'UI: Load conversation from history'
+        );
+        console.log('[Sidebar] p1_chatTools.chat result:', {
+          success: result.success,
+          hasData: !!result.data,
+          hasConversation: result.data && 'conversation' in result.data,
+          error: result.error,
+        });
+
+        if (result.success && result.data && 'conversation' in result.data) {
+          const conversation = result.data.conversation as unknown as SessionConversation;
+          console.log('[Sidebar] Loaded conversation:', {
+            id: conversation.id,
+            title: conversation.title,
+            messageCount: conversation.messages?.length,
+            agentId: conversation.agentId,
+          });
+          const normalizedProvider = normalizeSessionProvider(
+            conversation.sessionContext?.providerSettings?.chatProvider
+          );
+          useSessionConversationStore.getState().updateConversation(sessionId, conversation);
+          await openChatDialog(
+            conversation,
+            normalizedProvider,
+            savedModel,
+            conversation.agentId || agentId
+          );
+          return;
+        }
+
+        console.warn(
+          'âš ï¸ [Sidebar] Failed to load conversation from history, falling back to synthetic session.',
+          { result }
+        );
+        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
+      } catch (error) {
+        console.error('Failed to load conversation:', error);
+        await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
+      }
+    },
+    [openChatDialog, savedModel, t]
+  );
 
   React.useEffect(() => {
     if (!pendingNavigation) {
@@ -364,7 +453,7 @@ export const Sidebar = memo(function Sidebar({
     };
   }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
-  const sidebarWidthClass = collapsed ? 'w-[40px]' : 'w-[320px]';
+  const sidebarWidthClass = collapsed ? 'w-[48px]' : 'w-[288px]';
 
   const toolsCategoryItems: Array<{
     view: View;
@@ -481,6 +570,14 @@ export const Sidebar = memo(function Sidebar({
     badge?: React.ReactNode;
   }> = [
     {
+      key: 'new-chat',
+      view: 'new-chat',
+      label: 'Chat',
+      Icon: Plus,
+      active: isActiveView('new-chat'),
+      title: 'Chat',
+    },
+    {
       key: 'home',
       view: 'home',
       label: t('common.nav.home'),
@@ -539,6 +636,9 @@ export const Sidebar = memo(function Sidebar({
       onClick: handleOpenAglitsPage,
     },
   ];
+  const visiblePrimaryPillItems = primaryPillItems.filter(
+    item => item.key === 'new-chat' || item.key === 'home' || developerModeEnabled
+  );
 
   return (
     <>
@@ -550,115 +650,77 @@ export const Sidebar = memo(function Sidebar({
           className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-slate-950/85 text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
-          {/*
           {onToggleCollapse && (
             <button
               onClick={onToggleCollapse}
               className={`${collapsed ? 'mx-auto mt-3 p-1.5' : 'ml-auto mr-2 mt-3 p-1.5'} rounded-[14px] border border-white/10 bg-slate-900/65 text-slate-200 transition-all duration-200 hover:bg-slate-800/80 hover:text-white`}
               title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {collapsed ? <ChevronRight size={14} /> : <ChevronLeft size={16} />}
             </button>
           )}
-          */}
 
-          <nav className="space-y-1 px-2 pt-5">
+          <nav className="space-y-1 px-2 pb-2 pt-5">
             {collapsed ? (
-              <div className="space-y-0.5">
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Home}
-                  label={t('common.nav.home')}
-                  title={t('common.nav.home')}
-                  active={isActiveView('home')}
-                  onClick={() => onNavigate?.('home')}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Bot}
-                  label={t('common.nav.agents')}
-                  title={t('common.nav.agents')}
-                  active={isActiveView('agents')}
-                  onClick={() => onNavigate?.('agents')}
-                  className="hover:-translate-y-[1px]"
-                  badge={publishedAgentsBadge ?? undefined}
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Boxes}
-                  label={t('common.nav.aglits')}
-                  title={t('common.sidebar.aglitsDescription')}
-                  active={isAglitsSectionActive}
-                  onClick={handleOpenAglitsPage}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={CalendarClock}
-                  label={t('common.nav.tasks')}
-                  title={t('common.nav.tasks')}
-                  active={isActiveView('tasks')}
-                  onClick={() => onNavigate?.('tasks')}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Wrench}
-                  label={toolsAndSkillsLabel}
-                  title={toolsAndSkillsLabel}
-                  active={isToolsSectionActive}
-                  onClick={() => onNavigate?.('tools-builtin')}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={LayoutGrid}
-                  label={t('home.widgets.title')}
-                  title={t('home.widgets.subtitle')}
-                  active={isActiveView('widgets')}
-                  onClick={() => onNavigate?.('widgets')}
-                  className="hover:-translate-y-[1px]"
-                />
-                <SidebarNavButton
-                  collapsed={collapsed}
-                  icon={Shield}
-                  label={t('common.nav.security')}
-                  title={t('common.nav.security')}
-                  active={isSecuritySectionActive}
-                  onClick={() => onNavigate?.('security-sessions')}
-                  className="hover:-translate-y-[1px]"
-                />
-              </div>
+              visiblePrimaryPillItems.length > 0 ? (
+                <div className="space-y-0.5">
+                  {visiblePrimaryPillItems.map(item => (
+                    <React.Fragment key={item.key}>
+                      <SidebarNavButton
+                        collapsed={collapsed}
+                        icon={item.Icon}
+                        label={item.label}
+                        title={item.title}
+                        active={item.active}
+                        onClick={() => {
+                          if (item.onClick) {
+                            item.onClick();
+                            return;
+                          }
+                          onNavigate?.(item.view);
+                        }}
+                        className="hover:-translate-y-[1px]"
+                        badge={item.badge}
+                      />
+                      {item.key === 'home' ? <div className="mx-2 my-2 h-px bg-white/10" /> : null}
+                    </React.Fragment>
+                  ))}
+                </div>
+              ) : null
             ) : (
               <>
                 <div className="space-y-0.5">
-                  {primaryPillItems.map(item => (
-                    <button
-                      key={item.key}
-                      onClick={() => {
-                        if (item.onClick) {
-                          item.onClick();
-                          return;
-                        }
-                        onNavigate?.(item.view);
-                      }}
-                      title={item.title}
-                      className={primaryNavButtonClass(item.active)}
-                    >
-                      <span className="relative inline-flex">
-                        <item.Icon
-                          size={14}
-                          className="transition-transform group-hover:scale-105"
-                        />
-                        {item.badge}
-                      </span>
-                      <span className="min-w-0 truncate text-left">{item.label}</span>
-                    </button>
+                  {visiblePrimaryPillItems.map(item => (
+                    <React.Fragment key={item.key}>
+                      <button
+                        onClick={() => {
+                          if (item.onClick) {
+                            item.onClick();
+                            return;
+                          }
+                          onNavigate?.(item.view);
+                        }}
+                        title={item.title}
+                        className={primaryNavButtonClass(item.active)}
+                      >
+                        <span className="relative inline-flex">
+                          <item.Icon
+                            size={14}
+                            className="transition-transform group-hover:scale-105"
+                          />
+                          {item.badge}
+                        </span>
+                        <span className="min-w-0 truncate text-left">{item.label}</span>
+                      </button>
+                      {item.key === 'home' ? (
+                        <div className="mx-1 my-2.5 h-px bg-white/10" />
+                      ) : null}
+                    </React.Fragment>
                   ))}
                 </div>
 
-                {isToolsSectionActive && (
+                {developerModeEnabled && isToolsSectionActive && (
                   <div className="pt-0.5">
                     <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500/90">
                       {t('common.sidebar.tools.title')}
@@ -682,7 +744,7 @@ export const Sidebar = memo(function Sidebar({
                   </div>
                 )}
 
-                {isSecuritySectionActive && (
+                {developerModeEnabled && isSecuritySectionActive && (
                   <div className="pt-0.5">
                     <div className="px-1 pb-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-slate-500/90">
                       {t('common.nav.security')}
@@ -712,116 +774,14 @@ export const Sidebar = memo(function Sidebar({
           {/* Recent Conversations Panel */}
           <div
             className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
-              collapsed ? 'mt-1.5 opacity-95' : 'mt-2 opacity-100'
+              collapsed ? 'mt-3 opacity-95' : 'mt-3.5 opacity-100'
             }`}
           >
-            {!collapsed && (
-              <RecentConversationsPanel
-                onConversationClick={async (summary, context) => {
-                  console.log('[Sidebar] onConversationClick:', summary.id, summary.title);
-                  const { isActive, isSynthetic, activeEntry } = context;
-                  // Ensure agentId always has a value - the ChatDialog won't render without it
-                  const agentId = summary.agentId || 'root-agent';
-                  const sessionId = summary.id;
-
-                  const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
-                  const sanitizedTitle =
-                    stripPastedTags(summary.title || t('common.sidebar.activeSession')).trim() ||
-                    t('common.sidebar.activeSession');
-
-                  const buildSyntheticConversation = (): SessionConversation => ({
-                    id: sessionId,
-                    agentId,
-                    agentName: summary.agentName,
-                    sessionPath: '',
-                    startTime: new Date(summary.lastActivity),
-                    lastActivity: new Date(summary.lastActivity),
-                    title: sanitizedTitle,
-                    messages: [],
-                    toolExecutions: [],
-                    sessionContext: {
-                      providerSettings: {
-                        chatProvider: fallbackProvider,
-                        chatModel: null,
-                        visionProvider: fallbackProvider,
-                        visionModel: null,
-                      },
-                    } as any,
-                  });
-
-                  if (isActive && isSynthetic) {
-                    await openChatDialog(
-                      buildSyntheticConversation(),
-                      fallbackProvider,
-                      savedModel,
-                      agentId
-                    );
-                    return;
-                  }
-
-                  try {
-                    console.log('[Sidebar] Loading conversation:', { sessionId, agentId });
-                    const result = await p1_chatTools.chat(
-                      { action: 'get', sessionId, agentId },
-                      'UI: Load conversation from history'
-                    );
-                    console.log('[Sidebar] p1_chatTools.chat result:', {
-                      success: result.success,
-                      hasData: !!result.data,
-                      hasConversation: result.data && 'conversation' in result.data,
-                      error: result.error,
-                    });
-
-                    if (result.success && result.data && 'conversation' in result.data) {
-                      const conversation = result.data
-                        .conversation as unknown as SessionConversation;
-                      console.log('[Sidebar] Loaded conversation:', {
-                        id: conversation.id,
-                        title: conversation.title,
-                        messageCount: conversation.messages?.length,
-                        agentId: conversation.agentId,
-                      });
-                      const normalizedProvider = normalizeSessionProvider(
-                        conversation.sessionContext?.providerSettings?.chatProvider
-                      );
-                      // Pre-populate the cross-window conversation store so the overlay
-                      // can use the already-loaded data instead of making another API call
-                      useSessionConversationStore
-                        .getState()
-                        .updateConversation(sessionId, conversation);
-                      await openChatDialog(
-                        conversation,
-                        normalizedProvider,
-                        savedModel,
-                        conversation.agentId || agentId
-                      );
-                      return;
-                    }
-
-                    console.warn(
-                      '⚠️ [Sidebar] Failed to load conversation from history, falling back to synthetic session.',
-                      { result }
-                    );
-                    await openChatDialog(
-                      buildSyntheticConversation(),
-                      fallbackProvider,
-                      savedModel,
-                      agentId
-                    );
-                  } catch (error) {
-                    console.error('Failed to load conversation:', error);
-                    // Always try to open the dialog, even for non-active sessions
-                    // This ensures clicking on a conversation always does something
-                    await openChatDialog(
-                      buildSyntheticConversation(),
-                      fallbackProvider,
-                      savedModel,
-                      agentId
-                    );
-                  }
-                }}
-              />
-            )}
+            <RecentConversationsPanel
+              compact={collapsed}
+              hideHeader={collapsed || !developerModeEnabled}
+              onConversationClick={handleRecentConversationClick}
+            />
           </div>
 
           <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>

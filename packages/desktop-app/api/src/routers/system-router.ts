@@ -49,6 +49,10 @@ import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { RouteRegistry } from '../utils/route-registry';
 import { createTypedHandler } from '../utils/typed-handler';
 
+type DeveloperAwareUserSettingsRequest = UpdateUserSettingsRequest & {
+  developerModeEnabled?: boolean;
+};
+
 export interface SystemRouterDependencies {
   storageManager: FileStorageManager;
 }
@@ -1736,6 +1740,7 @@ export function createSystemRouter(
 
         const systemSettings = await systemSettingsService.getSettings();
         const twoFactorRequired = await systemSettingsService.isAnywhereAccessTwoFactorRequired();
+        const developerModeEnabled = await systemSettingsService.isDeveloperModeEnabled();
         const toolApprovalMode = await systemSettingsService.getToolApprovalMode();
         const proactiveAgentModeEnabled = await systemSettingsService.isProactiveAgentModeEnabled();
         const wakeWordSummonEnabled = await systemSettingsService.isWakeWordSummonEnabled();
@@ -1785,6 +1790,7 @@ export function createSystemRouter(
               providerSettings,
               enableAnywhereAccess,
               requireTwoFactor: twoFactorRequired,
+              developerModeEnabled,
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
@@ -1806,6 +1812,7 @@ export function createSystemRouter(
             success: true,
             settings: {
               requireTwoFactor: twoFactorRequired,
+              developerModeEnabled,
               toolApprovalMode,
               proactiveAgentModeEnabled,
               wakeWordSummonEnabled,
@@ -1835,6 +1842,7 @@ export function createSystemRouter(
       try {
         const {
           enableAnywhereAccess,
+          developerModeEnabled,
           toolApprovalMode,
           proactiveAgentModeEnabled,
           wakeWordSummonEnabled,
@@ -1847,12 +1855,18 @@ export function createSystemRouter(
           speakReasoningEnabled,
           voiceBasedApprovalsEnabled,
           providerSettings,
-        } = req.body as UpdateUserSettingsRequest;
+        } = req.body as DeveloperAwareUserSettingsRequest;
 
         if (enableAnywhereAccess !== undefined && typeof enableAnywhereAccess !== 'boolean') {
           return res.status(400).json({
             success: false,
             error: 'enableAnywhereAccess must be a boolean value',
+          });
+        }
+        if (developerModeEnabled !== undefined && typeof developerModeEnabled !== 'boolean') {
+          return res.status(400).json({
+            success: false,
+            error: 'developerModeEnabled must be a boolean value',
           });
         }
 
@@ -1909,6 +1923,9 @@ export function createSystemRouter(
         const settingsUpdate: Partial<SystemSettings> = {};
         if (normalizedProviderSettings) {
           settingsUpdate.providerSettings = normalizedProviderSettings;
+        }
+        if (typeof developerModeEnabled === 'boolean') {
+          settingsUpdate.developerModeEnabled = developerModeEnabled;
         }
         if (toolApprovalMode === 'all' || toolApprovalMode === 'read_only') {
           settingsUpdate.toolApprovalMode = toolApprovalMode;
@@ -1972,6 +1989,7 @@ export function createSystemRouter(
           settings: {
             userId,
             providerSettings: systemSettings.providerSettings ?? {},
+            developerModeEnabled: systemSettings.developerModeEnabled === true,
             toolApprovalMode: systemSettings.toolApprovalMode ?? 'all',
             proactiveAgentModeEnabled: systemSettings.proactiveAgentModeEnabled ?? true,
             proactiveUILearningEnabled: systemSettings.proactiveUILearningEnabled ?? false,
