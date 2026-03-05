@@ -676,6 +676,20 @@ function getSessionIdFromToolResult(result: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function getAgentIdFromToolResult(result: unknown): string | null {
+  if (!isRecord(result)) {
+    return null;
+  }
+  const rawMeta = result['_meta'];
+  const meta = isRecord(rawMeta) ? rawMeta : null;
+  const raw = meta?.['agentId'] ?? meta?.['agent_id'];
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 function isAwaitFinalMessageTimedOut(result: unknown): boolean {
   if (!isRecord(result)) {
     return false;
@@ -1165,7 +1179,12 @@ export class TaskSchedulerService {
                 sessionId: seededSessionId,
                 autoApproveTools: taskExecution.autoApproveTools,
               },
-              { ...executionContext, id: `${executionContext.id}:seed_set_agent_mode` }
+              {
+                ...executionContext,
+                id: `${executionContext.id}:seed_set_agent_mode`,
+                agentId: seedAgentId,
+                sessionId: seededSessionId,
+              }
             );
           } catch (error) {
             this.appendLog(
@@ -1203,6 +1222,12 @@ export class TaskSchedulerService {
 
     if (!resultIsError && isChatSendMessage) {
       const sessionId = getSessionIdFromToolResult(result);
+      const chatAgentId =
+        getAgentIdFromToolResult(result) ??
+        executionContext.agentId ??
+        coerceOptionalString(toolArgs.agentId) ??
+        coerceOptionalString(toolArgs.agent_id) ??
+        'root-agent';
       autopilotSessionId = sessionId;
 
       if (!sessionId) {
@@ -1218,12 +1243,18 @@ export class TaskSchedulerService {
               sessionId,
               autoApproveTools: taskExecution.autoApproveTools,
             },
-            { ...executionContext, id: `${executionContext.id}:set_agent_mode` }
+            {
+              ...executionContext,
+              id: `${executionContext.id}:set_agent_mode`,
+              agentId: chatAgentId,
+              sessionId,
+            }
           );
           const autopilotIsError = isToolError(autopilotResult);
           if (autopilotIsError) {
             autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}.`;
             this.appendLog(context, 'error', autopilotEnforcementError, {
+              agentId: chatAgentId,
               sessionId,
               autoApproveTools: taskExecution.autoApproveTools,
               result: autopilotResult,
@@ -1233,12 +1264,13 @@ export class TaskSchedulerService {
               context,
               'info',
               `Set chat autopilot for session ${sessionId} to ${taskExecution.autoApproveTools}.`,
-              { sessionId, autoApproveTools: taskExecution.autoApproveTools }
+              { agentId: chatAgentId, sessionId, autoApproveTools: taskExecution.autoApproveTools }
             );
           }
         } catch (error) {
           autopilotEnforcementError = `Failed to set chat autopilot for session ${sessionId}: ${error instanceof Error ? error.message : String(error)}`;
           this.appendLog(context, 'error', autopilotEnforcementError, {
+            agentId: chatAgentId,
             sessionId,
             autoApproveTools: taskExecution.autoApproveTools,
           });

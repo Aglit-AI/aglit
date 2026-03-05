@@ -2271,13 +2271,20 @@ export class ChatTool extends ChatInvocationTool {
    * Set agent mode (auto-approve tools) for a session
    */
   private async setAgentMode(
-    args: { sessionId?: string; autoApproveTools?: boolean },
+    args: { sessionId?: string; autoApproveTools?: boolean; agentId?: string; agent_id?: string },
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId = this.resolveAgentId(undefined, context);
-    if (!agentId) {
+    const contextAgentId = this.resolveAgentId(undefined, context);
+    if (!contextAgentId) {
       return this.createErrorResult('Agent ID is required.');
     }
+    const requestedAgentIdRaw = args.agentId ?? args.agent_id;
+    const requestedAgentId =
+      typeof requestedAgentIdRaw === 'string' && requestedAgentIdRaw.trim().length > 0
+        ? requestedAgentIdRaw.trim()
+        : null;
+    const agentId =
+      contextAgentId === 'root-agent' && requestedAgentId ? requestedAgentId : contextAgentId;
 
     const sessionId = this.resolveSessionId(args.sessionId, context);
     if (!sessionId) {
