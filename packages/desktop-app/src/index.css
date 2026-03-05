@@ -169,10 +169,8 @@ html {
   display: flex;
   align-items: center;
   justify-content: center;
-  background:
-    radial-gradient(circle at 20% 20%, rgba(59, 130, 246, 0.28), transparent 55%),
-    radial-gradient(circle at 75% 80%, rgba(14, 165, 233, 0.24), transparent 60%), #020617;
-  color: #cdd4f7;
+  background: #071326 !important;
+  color: #dbeafe;
   overflow: hidden;
   transition:
     opacity 320ms ease-out,
@@ -187,16 +185,11 @@ html {
 }
 
 .startup-screen .startup-ambient {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
+  display: none;
 }
 
 .startup-screen .startup-ambient span {
-  position: absolute;
-  border-radius: 9999px;
-  filter: blur(120px);
+  display: none;
 }
 
 .startup-screen .startup-ambient .blob-1 {
@@ -225,62 +218,159 @@ html {
 }
 
 .startup-screen .startup-ambient .grid-overlay {
-  position: absolute;
-  inset: 0;
-  background-image:
-    linear-gradient(rgba(125, 155, 205, 0.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(125, 155, 205, 0.08) 1px, transparent 1px);
-  background-size: 120px 120px;
-  opacity: 0.6;
+  display: none;
 }
 
 .startup-screen .startup-content {
-  position: relative;
-  z-index: 10;
+  position: absolute;
+  inset: 0;
+  z-index: 14;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.5rem;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  overflow: hidden;
   text-align: center;
-  padding: 2rem;
+}
+
+.startup-screen .startup-content::before {
+  display: none;
+}
+
+.startup-screen .startup-content::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(82vw, 1160px);
+  height: min(68vh, 640px);
+  transform: translate(-50%, -53%);
+  background: url('/startup-triangle-overlay.svg');
+  background-size: 100% 100%;
+  background-position: center;
+  background-repeat: no-repeat;
+  mask-image: radial-gradient(
+    ellipse 72% 56% at 50% 50%,
+    #000 56%,
+    rgba(0, 0, 0, 0.6) 70%,
+    transparent 90%
+  );
+  -webkit-mask-image: radial-gradient(
+    ellipse 72% 56% at 50% 50%,
+    #000 56%,
+    rgba(0, 0, 0, 0.6) 70%,
+    transparent 90%
+  );
+  image-rendering: auto;
+  opacity: 1;
+  pointer-events: none;
 }
 
 .startup-screen .startup-logo {
-  width: 68px;
-  height: 68px;
-  border-radius: 22px;
-  background: linear-gradient(135deg, #3b82f6, #22d3ee);
-  box-shadow: 0 20px 60px rgba(37, 99, 235, 0.35);
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  display: none;
 }
 
 .startup-screen .startup-logo img {
-  width: 38px;
-  height: 38px;
+  display: none;
 }
 
 .startup-screen p {
   margin: 0;
   font-size: 0.95rem;
   font-weight: 600;
+  letter-spacing: 0.015em;
+  color: #dbeafe;
+}
+
+.startup-screen #initial-startup-status {
+  position: absolute;
+  right: 40px;
+  bottom: 56px;
+  margin: 0;
+  font-size: 0.72rem;
+  font-style: normal;
+  font-weight: 500;
+  font-family:
+    'Manrope',
+    'Inter Tight',
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(191, 219, 254, 0.9);
+  transition:
+    opacity 180ms ease,
+    transform 180ms ease;
+}
+
+.startup-screen #initial-startup-status.is-updating {
+  opacity: 0.55;
+  transform: translateY(1px);
+}
+
+.startup-screen #initial-startup-status,
+.startup-screen .startup-progress {
+  display: none !important;
+}
+
+.startup-screen .startup-definition {
+  position: absolute;
+  z-index: 3;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  margin: 0;
+  font-size: 0.98rem;
+  font-style: normal;
+  font-weight: 500;
+  font-family:
+    Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   letter-spacing: 0.01em;
-  color: #c7d2fe;
+  color: rgba(226, 232, 240, 0.95);
+  white-space: nowrap;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.startup-screen .startup-definition .term {
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: rgba(191, 219, 254, 0.98);
+  font-family:
+    Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+}
+
+.startup-screen .startup-definition .part {
+  opacity: 0.9;
+  margin: 0 0.18rem 0 0.12rem;
 }
 .startup-screen .startup-progress {
-  width: 200px;
-  height: 4px;
+  position: absolute;
+  right: 40px;
+  bottom: 28px;
+  width: 250px;
+  height: 6px;
   border-radius: 999px;
-  background: rgba(226, 232, 240, 0.16);
+  background: rgba(15, 23, 42, 0.7);
+  border: 1px solid rgba(125, 211, 252, 0.28);
   overflow: hidden;
+  box-shadow: inset 0 0 16px rgba(14, 165, 233, 0.25);
 }
 
 .startup-screen .startup-progress .bar {
-  width: 95%;
+  width: 100%;
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
+  background: linear-gradient(90deg, #60a5fa, #38bdf8, #22d3ee, #60a5fa);
   background-size: 200% 100%;
   transform-origin: left;
   animation:
@@ -771,6 +861,65 @@ h6 {
 
 .app-background.dark {
   background: #020617;
+}
+
+.app-cosmos-base {
+  background:
+    radial-gradient(860px 520px at 14% 12%, rgba(56, 189, 248, 0.14), transparent 62%),
+    radial-gradient(840px 560px at 86% 86%, rgba(37, 99, 235, 0.16), transparent 64%),
+    linear-gradient(165deg, #030712, #020617 58%, #0b1328);
+}
+
+.app-cosmos-grid {
+  background-image:
+    linear-gradient(rgba(125, 211, 252, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(125, 211, 252, 0.035) 1px, transparent 1px);
+  background-size: 108px 108px;
+  mask-image: radial-gradient(ellipse 82% 54% at 50% 50%, #000 72%, transparent 112%);
+}
+
+.app-cosmos-stars {
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(248, 250, 252, 0.22) 0 1.2px, transparent 1.6px),
+    radial-gradient(circle at 82% 24%, rgba(248, 250, 252, 0.16) 0 1px, transparent 1.4px),
+    radial-gradient(circle at 64% 76%, rgba(253, 230, 138, 0.12) 0 1.2px, transparent 1.6px),
+    radial-gradient(circle at 28% 70%, rgba(248, 250, 252, 0.14) 0 1px, transparent 1.4px);
+  opacity: 0.9;
+}
+
+.chat-title-script {
+  font-family: 'Snell Roundhand', 'Brush Script MT', 'Segoe Script', cursive;
+  letter-spacing: 0.01em;
+}
+
+.section-title-script {
+  font-family: 'Dancing Script', 'Segoe Script', cursive;
+  letter-spacing: 0.01em;
+}
+
+.app-cosmos-planets {
+  background-image:
+    radial-gradient(
+      circle at 86% 16%,
+      rgba(59, 130, 246, 0.2) 0 30px,
+      rgba(59, 130, 246, 0.08) 31px,
+      transparent 56px
+    ),
+    radial-gradient(
+      circle at 13% 78%,
+      rgba(56, 189, 248, 0.16) 0 22px,
+      rgba(56, 189, 248, 0.06) 23px,
+      transparent 42px
+    ),
+    radial-gradient(circle at 83% 14%, rgba(248, 250, 252, 0.2) 0 1.4px, transparent 1.8px),
+    radial-gradient(circle at 18% 80%, rgba(248, 250, 252, 0.16) 0 1.2px, transparent 1.6px);
+  opacity: 0.68;
+}
+
+.dashboard-title {
+  font-family: 'Snell Roundhand', 'Brush Script MT', 'Segoe Script', cursive;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 /* Sidebar selected item - darker slate with subtle blue accent */

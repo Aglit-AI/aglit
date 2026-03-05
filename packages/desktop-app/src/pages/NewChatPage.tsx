@@ -78,19 +78,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => mergeExamplePhrases(proactiveExamplePhrases, configuredExamplePhrases),
     [configuredExamplePhrases, proactiveExamplePhrases]
   );
-  const phraseRailItems = React.useMemo(
-    () =>
-      examplePhrases.slice(0, 8).map((phrase, index) => ({
-        id: `${selectedWorkspace.id}-phrase-${index}`,
-        title: `"${phrase}"`,
-        icon: MessageSquare,
-        centerContent: true,
-        compact: true,
-        italicTitle: true,
-        onClick: () => setDraft(phrase),
-      })),
-    [examplePhrases, selectedWorkspace.id]
-  );
   const taskRailItems = React.useMemo(
     () =>
       scopedTasks.slice(0, 8).map(task => {
@@ -290,6 +277,51 @@ export const NewChatPage = React.memo(function NewChatPage() {
     [agentDisplayName, agentId, showError]
   );
 
+  const handleExamplePhraseClick = React.useCallback(
+    async (phrase: string) => {
+      const trimmedPhrase = phrase.trim();
+      if (!trimmedPhrase) {
+        return;
+      }
+
+      const sessionId = await ensureDraftSession();
+      if (!sessionId) {
+        return;
+      }
+
+      setLaunchingText(true);
+      try {
+        const opened = await openOverlay('text', sessionId, { message: trimmedPhrase });
+        if (!opened) {
+          return;
+        }
+        setDraft('');
+        setQueuedMessages([]);
+        setDraftSessionId(null);
+        void ensureDraftSession();
+      } finally {
+        setLaunchingText(false);
+      }
+    },
+    [ensureDraftSession, openOverlay]
+  );
+
+  const phraseRailItems = React.useMemo(
+    () =>
+      examplePhrases.slice(0, 8).map((phrase, index) => ({
+        id: `${selectedWorkspace.id}-phrase-${index}`,
+        title: phrase,
+        icon: MessageSquare,
+        centerContent: false,
+        compact: true,
+        italicTitle: false,
+        onClick: () => {
+          void handleExamplePhraseClick(phrase);
+        },
+      })),
+    [examplePhrases, handleExamplePhraseClick, selectedWorkspace.id]
+  );
+
   const handleSubmit = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
     if (!sessionId) {
@@ -443,32 +475,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
 
   return (
-    <div className="relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950 text-slate-100">
-      <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        {[...Array(12)].map((_, i) => (
-          <div
-            key={i}
-            className="absolute rounded-full animate-pulse"
-            style={{
-              width: `${2 + Math.random() * 3}px`,
-              height: `${2 + Math.random() * 3}px`,
-              background:
-                i % 3 === 0
-                  ? 'rgba(56, 189, 248, 0.4)'
-                  : i % 3 === 1
-                    ? 'rgba(37, 99, 235, 0.4)'
-                    : 'rgba(147, 197, 253, 0.3)',
-              left: `${10 + ((i * 7) % 80)}%`,
-              top: `${5 + ((i * 11) % 40)}%`,
-              animationDelay: `${i * 0.3}s`,
-              animationDuration: `${2 + (i % 3)}s`,
-            }}
-          />
-        ))}
-      </div>
-      <div className="relative z-10 mx-auto flex w-full flex-1 items-center justify-center px-4 py-4 sm:px-6 sm:py-5">
-        <div className="w-full max-w-4xl">
+    <div className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100">
+      <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
+      <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
+      <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
+      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 items-center justify-center px-7 py-4 sm:px-12 sm:py-5 lg:px-16">
+        <div className="w-full">
           <AglitPageHeader
             title={chatTitle}
             description={agentDescription}
@@ -488,12 +500,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             </section>
           ) : null}
 
-          {phraseRailItems.length > 0 ? (
-            <section className="mb-3">
-              <AglitCardRail items={phraseRailItems} animationSeconds={190} centerTrack={true} />
-            </section>
-          ) : null}
-
           <NewChatComposer
             agentDisplayName={agentDisplayName}
             attachmentSessionId={attachmentSessionId}
@@ -510,6 +516,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
             initializingSession={initializingSession}
             canSend={canSend}
           />
+
+          {phraseRailItems.length > 0 ? (
+            <section className="mt-3">
+              <AglitCardRail items={phraseRailItems} animationSeconds={190} centerTrack={true} />
+            </section>
+          ) : null}
         </div>
       </div>
 

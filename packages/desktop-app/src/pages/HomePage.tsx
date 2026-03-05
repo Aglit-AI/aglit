@@ -671,36 +671,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   return (
-    <div className="relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto bg-gradient-to-br from-slate-950 via-slate-900/90 to-slate-950 text-slate-100">
-      {/* Grid overlay */}
-      <div className="pointer-events-none fixed inset-0 bg-[linear-gradient(rgba(56,189,248,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(56,189,248,0.03)_1px,transparent_1px)] bg-[size:100px_100px] [mask-image:radial-gradient(ellipse_80%_50%_at_50%_50%,#000_70%,transparent_110%)]" />
-
-      {/* Floating particles */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden">
-        {[...Array(12)].map((_, i) => (
-          <div
-            key={i}
-            className="absolute rounded-full animate-pulse"
-            style={{
-              width: `${2 + Math.random() * 3}px`,
-              height: `${2 + Math.random() * 3}px`,
-              background:
-                i % 3 === 0
-                  ? 'rgba(56, 189, 248, 0.4)'
-                  : i % 3 === 1
-                    ? 'rgba(37, 99, 235, 0.4)'
-                    : 'rgba(147, 197, 253, 0.3)',
-              left: `${10 + ((i * 7) % 80)}%`,
-              top: `${5 + ((i * 11) % 40)}%`,
-              animationDelay: `${i * 0.3}s`,
-              animationDuration: `${2 + (i % 3)}s`,
-            }}
-          />
-        ))}
-      </div>
+    <div className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100">
+      <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
+      <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
+      <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
+      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
         <div className="my-auto w-full">
           {workspaces.length > 1 ? (
             <div className="mb-3 flex items-center justify-end">
@@ -719,7 +696,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="mb-4 flex items-center gap-2">
                 <CalendarClock className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                  <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
                     {t('home.tasks.title')}
                   </h2>
                   <p className="text-xs text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
@@ -764,7 +741,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <div className="flex items-center gap-2 mb-4">
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
-                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
                   {t('home.agentsSection.title')}
                 </h2>
                 <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
@@ -816,75 +793,77 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <div className="flex items-center gap-2 mb-4">
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
-                <h2 className="text-sm font-semibold text-slate-50 sm:text-base">
+                <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
                   {t('home.buildSection.title')}
                 </h2>
                 <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
               </div>
             </div>
-            <div className="grid max-w-2xl gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {/* Build Agents Card */}
-              <button
-                type="button"
-                onClick={openBuildAgentDialog}
-                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-              >
-                <div className="flex items-center gap-2 mb-1.5">
-                  <Bot className="h-3.5 w-3.5 text-slate-50" />
-                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {t('builder.agents.title')}
-                  </span>
-                </div>
-                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {t('builder.agents.description')}
-                </p>
-                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                  <span>{t('home.build')}</span>
-                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                </div>
-              </button>
+            <div className="overflow-x-auto pb-1">
+              <div className="inline-flex min-w-max gap-3">
+                {/* Build Agents Card */}
+                <button
+                  type="button"
+                  onClick={openBuildAgentDialog}
+                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Bot className="h-3.5 w-3.5 text-slate-50" />
+                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                      {t('builder.agents.title')}
+                    </span>
+                  </div>
+                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                    {t('builder.agents.description')}
+                  </p>
+                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <span>{t('home.build')}</span>
+                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
 
-              {/* Build Tools Card */}
-              <button
-                type="button"
-                onClick={openBuildToolDialog}
-                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-              >
-                <div className="flex items-center gap-2 mb-1.5">
-                  <Wrench className="h-3.5 w-3.5 text-slate-50" />
-                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {t('builder.tools.title')}
-                  </span>
-                </div>
-                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {t('builder.tools.description')}
-                </p>
-                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                  <span>{t('home.build')}</span>
-                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                </div>
-              </button>
+                {/* Build Tools Card */}
+                <button
+                  type="button"
+                  onClick={openBuildToolDialog}
+                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <Wrench className="h-3.5 w-3.5 text-slate-50" />
+                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                      {t('builder.tools.title')}
+                    </span>
+                  </div>
+                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                    {t('builder.tools.description')}
+                  </p>
+                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <span>{t('home.build')}</span>
+                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
 
-              {/* Build Tasks Card */}
-              <button
-                type="button"
-                onClick={openBuildTaskDialog}
-                className="group flex flex-1 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:p-3"
-              >
-                <div className="flex items-center gap-2 mb-1.5">
-                  <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
-                  <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                    {t('builder.tasks.title')}
-                  </span>
-                </div>
-                <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                  {t('builder.tasks.description')}
-                </p>
-                <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                  <span>{t('home.build')}</span>
-                  <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                </div>
-              </button>
+                {/* Build Tasks Card */}
+                <button
+                  type="button"
+                  onClick={openBuildTaskDialog}
+                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                >
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
+                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                      {t('builder.tasks.title')}
+                    </span>
+                  </div>
+                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                    {t('builder.tasks.description')}
+                  </p>
+                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                    <span>{t('home.build')}</span>
+                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+              </div>
             </div>
           </section>
 

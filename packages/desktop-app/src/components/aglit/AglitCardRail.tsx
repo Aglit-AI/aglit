@@ -84,12 +84,15 @@ export const AglitCardRail = React.memo(function AglitCardRail({
           const isSimpleCenteredCard =
             shouldCenterContent && !item.eyebrow && !item.description && !item.actionLabel;
           const renderKey = `${item.id}-${index}`;
+          const baseCardClassName = isCompact
+            ? 'h-[3.25rem] w-[15.5rem] px-3 py-1.5'
+            : 'h-[5.5rem] w-[14rem] px-3 py-2.5';
           const content = isSimpleCenteredCard ? (
             <div className="flex h-full w-full items-center justify-center">
-              <div className="flex w-full max-w-[10.5rem] items-center justify-center gap-1 text-center">
-                {Icon ? <Icon className="h-3 w-3 shrink-0 text-slate-50" /> : null}
+              <div className="flex w-full max-w-[13.25rem] items-center justify-center gap-2 text-center">
+                {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-slate-300" /> : null}
                 <p
-                  className={`line-clamp-2 max-w-[9.25rem] text-center text-[12px] font-semibold leading-[1.1rem] text-slate-50 ${
+                  className={`line-clamp-2 max-w-[12rem] text-center text-[12px] font-medium leading-[1.2rem] text-slate-100 ${
                     isItalicTitle ? 'italic' : ''
                   }`}
                 >
@@ -112,12 +115,12 @@ export const AglitCardRail = React.memo(function AglitCardRail({
                     shouldCenterContent ? 'justify-center text-center' : ''
                   }`}
                 >
-                  {Icon ? <Icon className="h-3 w-3 shrink-0 text-slate-50" /> : null}
+                  {Icon ? <Icon className="h-3.5 w-3.5 shrink-0 text-slate-300" /> : null}
                   <p
-                    className={`text-[12px] font-semibold leading-[1.1rem] text-slate-50 ${
+                    className={`text-[12px] font-medium leading-[1.2rem] text-slate-100 ${
                       shouldCenterContent
-                        ? 'text-center line-clamp-2 max-w-[9.5rem]'
-                        : 'line-clamp-3'
+                        ? 'text-center line-clamp-2 max-w-[12rem]'
+                        : 'line-clamp-2'
                     } ${isItalicTitle ? 'italic' : ''}`}
                   >
                     {item.title}
@@ -135,7 +138,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
               ) : null}
               {item.description ? (
                 <p
-                  className={`mt-1 text-[9px] leading-3 text-slate-400 line-clamp-2 ${
+                  className={`mt-1 text-[10px] leading-4 text-slate-400 line-clamp-2 ${
                     shouldCenterContent ? 'text-center' : ''
                   }`}
                 >
@@ -158,7 +161,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
                 type="button"
                 onClick={item.onClick}
                 disabled={item.disabled}
-                className={`group flex ${isCompact ? 'h-[4rem]' : 'h-[5.5rem]'} w-[12.5rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 ${isCompact ? 'px-2 py-1.5' : 'px-2.5 py-2'} transition hover:border-sky-400/45 hover:bg-slate-950/85 disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`group flex ${baseCardClassName} shrink-0 flex-col rounded-2xl border border-slate-400/20 bg-slate-900/35 transition hover:border-sky-300/35 hover:bg-slate-900/55 disabled:cursor-not-allowed disabled:opacity-60 ${
                   shouldCenterContent ? 'items-center justify-center text-center' : 'text-left'
                 }`}
               >
@@ -170,7 +173,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
           return (
             <div
               key={renderKey}
-              className={`flex ${isCompact ? 'h-[4rem]' : 'h-[5.5rem]'} w-[12.5rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 ${isCompact ? 'px-2 py-1.5' : 'px-2.5 py-2'} ${
+              className={`flex ${baseCardClassName} shrink-0 flex-col rounded-2xl border border-slate-400/20 bg-slate-900/35 ${
                 shouldCenterContent ? 'items-center justify-center text-center' : 'text-left'
               }`}
             >

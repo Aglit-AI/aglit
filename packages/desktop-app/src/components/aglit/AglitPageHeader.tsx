@@ -30,10 +30,13 @@ export function AglitPageHeader({
 }: AglitPageHeaderProps) {
   const titleClassName = compactText ? 'text-[22px]' : 'text-[29px]';
   const titleTrackingClassName = useManropeTitle ? 'tracking-[-0.015em]' : 'tracking-[-0.03em]';
+  const containerClassName = centerText
+    ? 'relative mb-5 flex flex-col items-center gap-3'
+    : 'mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between';
 
   return (
-    <div className="mb-5 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-      <div className={`flex min-w-0 items-center gap-3 ${centerText ? 'sm:justify-center' : ''}`}>
+    <div className={containerClassName}>
+      <div className={`flex min-w-0 items-center gap-3 ${centerText ? 'justify-center' : ''}`}>
         {whiteIcon ? (
           <span
             aria-hidden="true"
@@ -75,11 +78,13 @@ export function AglitPageHeader({
         </div>
       </div>
 
-      <AglitSelector
-        workspaces={workspaces}
-        selectedId={selectedWorkspaceId}
-        onChange={onSelectWorkspace}
-      />
+      <div className={centerText ? 'w-full sm:absolute sm:right-0 sm:top-0 sm:w-auto' : ''}>
+        <AglitSelector
+          workspaces={workspaces}
+          selectedId={selectedWorkspaceId}
+          onChange={onSelectWorkspace}
+        />
+      </div>
     </div>
   );
 }

@@ -647,7 +647,7 @@ export const Sidebar = memo(function Sidebar({
         style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       >
         <div
-          className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-slate-950/85 text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
+          className={`relative flex h-full flex-col ${collapsed ? 'rounded-[12px]' : 'rounded-[18px]'} bg-transparent text-slate-100 shadow-none backdrop-blur-[24px] transition-all duration-300`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {onToggleCollapse && (
