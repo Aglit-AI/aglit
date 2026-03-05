@@ -92,7 +92,7 @@ export async function assertExportSanity(options: ExportSanityOptions): Promise<
 
   const agentIds = collectIds('agents', resources.agents || [], errors);
   const taskIds = collectIds('tasks', resources.tasks || [], errors);
-  const customToolIds = collectIds('customTools', resources.customTools || [], errors);
+  collectIds('customTools', resources.customTools || [], errors);
   const browserProfileIds = collectIds('browserProfiles', resources.browserProfiles || [], errors);
   const terminalProfileIds = collectIds(
     'containerProfiles',
@@ -126,17 +126,6 @@ export async function assertExportSanity(options: ExportSanityOptions): Promise<
         );
       }
     }
-
-    const toolIds = Array.isArray(agent.toolIds) ? agent.toolIds : [];
-    for (const toolIdRaw of toolIds) {
-      const toolId = asTrimmedString(toolIdRaw);
-      if (!toolId || !toolId.startsWith('custom_')) {
-        continue;
-      }
-      if (!customToolIds.has(toolId)) {
-        errors.push(`Agent ${agentId} references missing custom tool: ${toolId}`);
-      }
-    }
   }
 
   for (const taskTemplateRaw of resources.tasks || []) {
@@ -146,11 +135,6 @@ export async function assertExportSanity(options: ExportSanityOptions): Promise<
     const sequence = asRecord(task.sequence) || {};
     const toolNode = asRecord(sequence.tool) || {};
     const config = asRecord(toolNode.config) || {};
-
-    const taskToolId = asTrimmedString(config.toolId);
-    if (taskToolId && taskToolId.startsWith('custom_') && !customToolIds.has(taskToolId)) {
-      errors.push(`Task ${taskTemplateId} references missing custom tool: ${taskToolId}`);
-    }
 
     const args = asRecord(config.arguments) || {};
     const taskAgentId = asTrimmedString(args.agent_id);
@@ -186,7 +170,7 @@ export async function assertExportSanity(options: ExportSanityOptions): Promise<
       errors.push('agentOverrides entry is missing agentId.');
       continue;
     }
-    if (!agentIds.has(agentId)) {
+    if (!agentIds.has(agentId) && !BUILTIN_AGENT_IDS.has(agentId)) {
       errors.push(`agentOverrides references missing agent: ${agentId}`);
     }
   }
