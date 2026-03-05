@@ -7,8 +7,8 @@ function run(): void {
   const manifest = AGLIT_AGLIT_PACKAGE;
   const { resources } = manifest;
 
-  assert(resources.agents.length === 2, 'Expected exactly 2 isolated high-risk agents.');
-  assert(resources.tasks.length === 5, 'Expected exactly 5 low-risk root-agent tasks.');
+  assert(resources.agents.length === 3, 'Expected exactly 3 managed agents.');
+  assert(resources.tasks.length === 7, 'Expected exactly 7 managed on-demand tasks.');
 
   const browserIds = new Set(resources.browserProfiles.map(profile => profile.id));
   const terminalIds = new Set(resources.containerProfiles.map(profile => profile.id));
@@ -18,14 +18,25 @@ function run(): void {
     agent => agent.id === 'aglit-cloudflare-security-agent'
   );
   const redditAgent = resources.agents.find(agent => agent.id === 'aglit-reddit-moderation-agent');
+  const lucasAgent = resources.agents.find(agent => agent.id === 'aglit-lucas-agent');
 
   assert(cloudflareAgent, 'Cloudflare security agent is required.');
   assert(redditAgent, 'Reddit moderation agent is required.');
+  assert(lucasAgent, 'Lucas engineering agent is required.');
   assert(
     cloudflareAgent.name === 'Ethan',
     'Cloudflare security agent should use human name Ethan.'
   );
   assert(redditAgent.name === 'Maya', 'Reddit moderation agent should use human name Maya.');
+  assert(lucasAgent.name === 'Lucas', 'Lucas engineering agent should use human name Lucas.');
+  assert(
+    /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
+    'Lucas engineering agent should describe the aglit-ai codebase location.'
+  );
+  assert(
+    /worktree/i.test(lucasAgent.systemPrompt ?? ''),
+    'Lucas engineering agent should require worktree usage for PR requests.'
+  );
   assert(
     cloudflareAgent.providerSettings?.avatarModel === 'avatar-sample-c',
     'Cloudflare security agent should use default male VRM avatar.'
@@ -41,6 +52,10 @@ function run(): void {
   assert(
     redditAgent.securityConfig?.browserProfileId === AGLIT_PROFILE_IDS.redditBrowser,
     'Reddit moderation agent must use the Reddit restricted browser profile.'
+  );
+  assert(
+    lucasAgent.securityConfig?.terminalProfileId === AGLIT_PROFILE_IDS.sharedContainer,
+    'Lucas engineering agent must use the shared terminal container profile.'
   );
 
   for (const agent of resources.agents) {
@@ -71,16 +86,27 @@ function run(): void {
     );
   }
 
-  const expectedRootTaskIds = new Set([
+  const expectedTaskIds = new Set([
     'aglit-designer-on-demand',
-    'aglit-release-canary-on-demand',
+    'aglit-desktop-app-release-on-demand',
+    'aglit-implement-feature-x-on-demand',
+    'aglit-cloudflare-past-hour-fix-pr-on-demand',
     'aglit-cloudflare-error-log-breakdown-on-demand',
     'aglit-key-metrics-24h-on-demand',
     'aglit-marketing-video-on-demand',
   ]);
+  const expectedTaskAgentById: Record<string, string> = {
+    'aglit-designer-on-demand': 'root-agent',
+    'aglit-desktop-app-release-on-demand': 'root-agent',
+    'aglit-implement-feature-x-on-demand': 'aglit-lucas-agent',
+    'aglit-cloudflare-past-hour-fix-pr-on-demand': 'aglit-lucas-agent',
+    'aglit-cloudflare-error-log-breakdown-on-demand': 'root-agent',
+    'aglit-key-metrics-24h-on-demand': 'root-agent',
+    'aglit-marketing-video-on-demand': 'root-agent',
+  };
 
   for (const taskTemplate of resources.tasks) {
-    assert(expectedRootTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
+    assert(expectedTaskIds.has(taskTemplate.id), `Unexpected task found: ${taskTemplate.id}`);
     assert(taskTemplate.runMode === 'on_demand', `Task ${taskTemplate.id} must be on_demand.`);
     assert(
       taskTemplate.task.trigger.length === 0,
@@ -88,16 +114,44 @@ function run(): void {
     );
     const args = taskTemplate.task.sequence.tool.config.arguments as Record<string, unknown>;
     const message = String(args?.message || '');
-    assert(args?.agent_id === 'root-agent', `Task ${taskTemplate.id} should target root-agent.`);
+    const enableAutopilot = args?.enable_autopilot;
+    const awaitFinalMessage = args?.await_final_message;
+    assert(
+      args?.agent_id === expectedTaskAgentById[taskTemplate.id],
+      `Task ${taskTemplate.id} should target ${expectedTaskAgentById[taskTemplate.id]}.`
+    );
 
     if (taskTemplate.id === 'aglit-designer-on-demand') {
       assert(/design/i.test(message), 'Designer task should mention design output.');
     }
-    if (taskTemplate.id === 'aglit-release-canary-on-demand') {
-      assert(/release/i.test(message), 'Release canary task should mention release command.');
-      assert(/canary/i.test(message), 'Release canary task should mention canary app.');
-      assert(/Gemini OAuth/i.test(message), 'Release canary task should mention Gemini OAuth.');
-      assert(/hello/i.test(message), 'Release canary task should mention hello message.');
+    if (taskTemplate.id === 'aglit-desktop-app-release-on-demand') {
+      assert(/release/i.test(message), 'Release task should mention release command.');
+      assert(/desktop app/i.test(message), 'Release task should mention desktop app.');
+      assert(/Gemini OAuth/i.test(message), 'Release task should mention Gemini OAuth.');
+      assert(/hello/i.test(message), 'Release task should mention hello message.');
+      assert(enableAutopilot === true, 'Release task should enable autopilot.');
+      assert(awaitFinalMessage === true, 'Release task should await final message.');
+    }
+    if (taskTemplate.id === 'aglit-implement-feature-x-on-demand') {
+      assert(/feature x/i.test(message), 'Feature implementation task should mention feature x.');
+      assert(
+        /~\/Projects\/aglit-ai/.test(message),
+        'Feature implementation task should mention the aglit-ai codebase location.'
+      );
+      assert(enableAutopilot === true, 'Feature implementation task should enable autopilot.');
+      assert(awaitFinalMessage === true, 'Feature implementation task should await final message.');
+    }
+    if (taskTemplate.id === 'aglit-cloudflare-past-hour-fix-pr-on-demand') {
+      assert(/cloudflare/i.test(message), 'Cloudflare PR task should mention Cloudflare.');
+      assert(
+        /past hour|last 1 hour|last hour/i.test(message),
+        'Cloudflare PR task should mention a 1-hour window.'
+      );
+      assert(/PR/i.test(message), 'Cloudflare PR task should mention PR creation.');
+      assert(/~\/Projects\/aglit-ai/.test(message), 'Cloudflare PR task should mention aglit-ai.');
+      assert(/worktree/i.test(message), 'Cloudflare PR task should require git worktree usage.');
+      assert(enableAutopilot === true, 'Cloudflare PR task should enable autopilot.');
+      assert(awaitFinalMessage === true, 'Cloudflare PR task should await final message.');
     }
     if (taskTemplate.id === 'aglit-marketing-video-on-demand') {
       assert(/marketing/i.test(message), 'Marketing video task should mention marketing.');

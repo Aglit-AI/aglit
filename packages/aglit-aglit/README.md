@@ -6,11 +6,13 @@ Company package for Aglit's own agents, tasks, profiles, and tool references.
 
 - Low-risk workflows are root-agent tasks.
   - Designer task
-  - Canary release validation task
+  - Desktop app release task
   - Marketing video task
 - High-risk prompt-injection surfaces are isolated into dedicated agents.
   - Cloudflare security agent (`Ethan`)
   - Reddit moderation agent (`Maya`)
+- Internal engineering tasks can route to the dedicated Aglit engineering agent.
+  - Aglit engineering agent (`Lucas`) with codebase path `~/Projects/aglit-ai`
 - High-risk agents are restricted by:
   - strict browser allowlists
   - containerized terminal execution
@@ -18,8 +20,8 @@ Company package for Aglit's own agents, tasks, profiles, and tool references.
 
 ## Included resources
 
-- 3 on-demand root-agent tasks for low-risk operations and creation work
-- 2 isolated high-risk agents (Cloudflare + Reddit)
+- 7 on-demand managed tasks (root-agent + Lucas engineering workflows)
+- 3 managed agents (Cloudflare, Reddit, and Lucas engineering)
 - Browser/container/desktop profiles for high-risk agents
 - Custom tool allowlist for high-risk flows
 - Home widgets (line chart + metric tiles) backed by runtime JSON files

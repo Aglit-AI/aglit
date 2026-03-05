@@ -55,20 +55,148 @@ export const AGLIT_TASKS: AglitTaskTemplate[] = [
 2. Return a concise spec including layout notes, copy direction, and acceptance criteria.
 3. List open questions that need human decision before implementation.`,
   }),
-  createOnDemandCreateChatTask({
-    id: 'aglit-release-canary-on-demand',
-    name: 'Aglit Release Canary Validation',
-    description:
-      'Run the release flow, open the generated canary app, complete Gemini OAuth, and send hello.',
-    agentId: 'root-agent',
-    categories: ['aglit', 'release', 'canary', 'on-demand'],
-    message: `Execute this release canary checklist end-to-end:
+  {
+    id: 'aglit-desktop-app-release-on-demand',
+    runMode: 'on_demand',
+    task: {
+      name: 'Aglit Desktop App Release',
+      description:
+        'Run the desktop app release flow, open the generated app, complete Gemini OAuth, and send hello.',
+      status: 'active',
+      categories: ['aglit', 'release', 'desktop-app', 'on-demand'],
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'task-node-aglit-desktop-app-release-on-demand',
+          type: 'call-tool',
+          label: 'Create chat',
+          description: 'Launch an on-demand desktop release run.',
+          config: {
+            toolId: 'p1_chat',
+            arguments: {
+              action: 'send_message',
+              agent_id: 'root-agent',
+              enable_autopilot: true,
+              await_final_message: true,
+              focus: false,
+              message: `Execute this desktop app release checklist end-to-end:
 1. Run the desktop release/deploy command from the aglit-ai repo.
-2. Open the generated canary desktop app build.
-3. Complete Gemini OAuth inside the canary app if login is pending.
-4. Send a "hello" message using Gemini in the canary app.
+2. Open the generated desktop app build.
+3. Complete Gemini OAuth inside the desktop app if login is pending.
+4. Send a "hello" message using Gemini in the desktop app.
 5. Return a concise pass/fail report with proof notes for each step.`,
-  }),
+            },
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: true,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    id: 'aglit-implement-feature-x-on-demand',
+    runMode: 'on_demand',
+    task: {
+      name: 'Implement Feature X in Aglit AI',
+      description:
+        'Implement feature x in the Aglit AI codebase and return a tested implementation summary.',
+      status: 'active',
+      categories: ['aglit', 'engineering', 'implementation', 'on-demand'],
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'task-node-aglit-implement-feature-x-on-demand',
+          type: 'call-tool',
+          label: 'Create chat',
+          description: 'Launch an on-demand implementation run with Lucas.',
+          config: {
+            toolId: 'p1_chat',
+            arguments: {
+              action: 'send_message',
+              agent_id: 'aglit-lucas-agent',
+              enable_autopilot: true,
+              await_final_message: true,
+              focus: false,
+              message: `Implement feature x in Aglit AI.
+
+Codebase location:
+- ~/Projects/aglit-ai
+
+Execution checklist:
+1. Clarify assumptions and scope for "feature x" from the current request context.
+2. Implement the smallest complete change set needed in the repo.
+3. Run relevant validation (tests, type-check, or targeted build) for changed areas.
+4. Return:
+   - files changed
+   - behavior implemented
+   - test/validation results
+   - any follow-up work that remains.`,
+            },
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: true,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  {
+    id: 'aglit-cloudflare-past-hour-fix-pr-on-demand',
+    runMode: 'on_demand',
+    task: {
+      name: 'Cloudflare Error Triage (Past Hour) + PR Fix',
+      description:
+        'Review Cloudflare errors from the past hour, implement a fix in Aglit AI, and prepare a PR.',
+      status: 'active',
+      categories: ['aglit', 'cloudflare', 'engineering', 'incident-response', 'on-demand'],
+      trigger: [],
+      sequence: {
+        tool: {
+          id: 'task-node-aglit-cloudflare-past-hour-fix-pr-on-demand',
+          type: 'call-tool',
+          label: 'Create chat',
+          description: 'Launch an on-demand Cloudflare triage + PR run with Lucas.',
+          config: {
+            toolId: 'p1_chat',
+            arguments: {
+              action: 'send_message',
+              agent_id: 'aglit-lucas-agent',
+              enable_autopilot: true,
+              await_final_message: true,
+              focus: false,
+              message: `Look at Cloudflare logs from the past hour and cut a PR fixing the issue.
+
+Execution requirements:
+1. Inspect Cloudflare logs/events for the last 1 hour and identify the highest-impact recurring error.
+2. Create and use a dedicated git worktree from the main repository so edits do not touch the active default branch workspace used by other agents.
+3. Map the failure to code in ~/Projects/aglit-ai within that worktree and implement the fix.
+4. Run relevant validation (tests/type-check/build) covering the change.
+5. Prepare PR-ready output:
+   - branch name
+   - worktree path used
+   - commit summary
+   - PR title
+   - PR body with root cause, fix, and validation evidence
+6. Include any remaining risks or follow-up items if full closure is not possible.`,
+            },
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: true,
+              },
+            },
+          },
+        },
+      },
+    },
+  },
   {
     id: 'aglit-cloudflare-error-log-breakdown-on-demand',
     runMode: 'on_demand',

@@ -1,5 +1,9 @@
 import type { AglitRepoPackageManifest } from '@aglit-ai/template-aglit';
-import { AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT } from './agents/index.js';
+import {
+  AGLIT_CLOUDFLARE_SECURITY_AGENT,
+  AGLIT_LUCAS_AGENT,
+  AGLIT_REDDIT_MODERATION_AGENT,
+} from './agents/index.js';
 import { AGLIT_AGLIT_CONVENTIONS } from './conventions/index.js';
 import {
   AGLIT_BROWSER_PROFILES,
@@ -18,7 +22,7 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   companyName: 'Aglit AI',
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
-    agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT],
+    agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT, AGLIT_LUCAS_AGENT],
     tasks: AGLIT_TASKS,
     customTools: AGLIT_CUSTOM_TOOLS,
     agentOverrides: AGLIT_AGENT_OVERRIDES,
