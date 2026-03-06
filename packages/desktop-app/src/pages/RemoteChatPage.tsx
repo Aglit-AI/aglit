@@ -10,7 +10,7 @@ import {
   SessionConversation,
   normalizeChatModeParam,
 } from '@aglit-ai/types';
-import { Loader2, ShieldCheck } from 'lucide-react';
+import { ExternalLink, Loader2, Monitor, ShieldCheck } from 'lucide-react';
 
 import analyticsService from '../analytics';
 import { getChatAPI } from '../api/chat-api';
@@ -657,6 +657,7 @@ export function RemoteChatPage() {
   const fetchedAgentIdsRef = useRef<Set<string>>(new Set());
   const encryptionRepairAttemptedRef = useRef(false);
   const publicCryptoUpgradeAttemptedRef = useRef(false);
+  const missingDeviceVerificationRecoveryRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
     null
   );
@@ -879,6 +880,24 @@ export function RemoteChatPage() {
       trackRemoteEvent('remote_chat_two_factor_required', {
         has_challenge: twoFactorChallenge ? 1 : 0,
       });
+
+      if (detectMobileEmbed()) {
+        try {
+          const bridge = (window as any).ReactNativeWebView;
+          if (bridge && typeof bridge.postMessage === 'function') {
+            bridge.postMessage(
+              JSON.stringify({
+                type: 'openAnywhereAccessDialog',
+                source: 'remote_chat',
+                reason: 'challenge_required',
+                hasChallenge: Boolean(twoFactorChallenge),
+              })
+            );
+          }
+        } catch (error) {
+          console.warn('[RemoteChatPage] Failed to request native Anywhere Access dialog', error);
+        }
+      }
     }
     previousTwoFactorRef.current = requiresTwoFactor;
   }, [requiresTwoFactor, twoFactorChallenge, trackRemoteEvent]);
@@ -1948,13 +1967,46 @@ export function RemoteChatPage() {
 
         if (payload?.authenticated) {
           reconnectableAuthRetryRef.current = 0;
-          if (typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0) {
-            setRemoteSessionToken(payload.sessionToken.trim());
-          }
+          const sessionTokenFromPayload =
+            typeof payload.sessionToken === 'string' && payload.sessionToken.trim().length > 0
+              ? payload.sessionToken.trim()
+              : getRemoteSessionToken();
           const sessionIdFromPayload =
             typeof payload.sessionId === 'string' && payload.sessionId.trim().length > 0
               ? payload.sessionId.trim()
               : getRemoteSessionId();
+
+          if (!isPublicChat && (!sessionTokenFromPayload || !sessionIdFromPayload)) {
+            clearRetryState();
+            clearRemoteSessionToken();
+            setRemoteSessionId(null);
+
+            if (!missingDeviceVerificationRecoveryRef.current) {
+              missingDeviceVerificationRecoveryRef.current = true;
+              await runSessionValidation({
+                silent: true,
+                forceChallengeReset: true,
+                bypassInFlightGuard: true,
+              });
+              return;
+            }
+
+            setError(null);
+            setConnectionNotice(null);
+            setRequiresTwoFactor(true);
+            setIsAuthenticated(false);
+            setShowLoginDialog(false);
+            setTwoFactorCode('');
+            setTwoFactorChallenge(null);
+            setTwoFactorError(t('webApp.sidebar.finishVerification'));
+            return;
+          }
+
+          missingDeviceVerificationRecoveryRef.current = false;
+
+          if (sessionTokenFromPayload) {
+            setRemoteSessionToken(sessionTokenFromPayload);
+          }
           if (sessionIdFromPayload) {
             setRemoteSessionId(sessionIdFromPayload);
           }
@@ -2057,6 +2109,7 @@ export function RemoteChatPage() {
           setConnectionNotice(null);
           clearRetryState();
           encryptionRepairAttemptedRef.current = false;
+          missingDeviceVerificationRecoveryRef.current = false;
           setIsAuthenticated(true);
           setShowLoginDialog(false);
           setRequiresTwoFactor(false);
@@ -2383,7 +2436,7 @@ export function RemoteChatPage() {
         }
       }
     },
-    [remoteChatAuthPath, isPublicChat]
+    [remoteChatAuthPath, isPublicChat, t]
   );
 
   useEffect(() => {
@@ -3675,6 +3728,7 @@ export function RemoteChatPage() {
   }, [activeSessions, getLatestVisualFrameUrl]);
 
   if (requiresTwoFactor) {
+    const hasPendingChallenge = Boolean(twoFactorChallenge);
     return (
       <div className="safe-area-container flex min-h-screen w-full items-center justify-center bg-gradient-to-br from-slate-950 via-slate-900 to-black py-8 text-blue-100">
         <div className="w-full max-w-md space-y-6 rounded-3xl border border-blue-500/30 bg-slate-900/75 p-8 shadow-xl backdrop-blur-2xl">
@@ -3684,12 +3738,52 @@ export function RemoteChatPage() {
             </span>
             <div className="space-y-1">
               <h1 className="text-xl font-semibold text-blue-50">
-                {t('security.twoFactor.verifyDevice')}
+                {t('webApp.setupInstructions.verifyDevice')}
               </h1>
               <p className="text-xs text-blue-200/70">
-                {t('security.twoFactor.enterCodeDescription')}
+                {hasPendingChallenge
+                  ? t('webApp.setupInstructions.enterOneTimeCode')
+                  : t('webApp.sidebar.finishVerification')}
               </p>
             </div>
+          </div>
+
+          <div className="space-y-3 rounded-2xl border border-slate-800/70 bg-slate-950/55 p-4">
+            <div className="flex items-center gap-2 text-slate-200">
+              <Monitor className="h-4 w-4 text-sky-300" />
+              <p className="text-xs font-semibold uppercase tracking-[0.15em] text-slate-400">
+                Anywhere Access setup
+              </p>
+            </div>
+            <ol className="space-y-2 text-sm text-slate-300">
+              <li className="flex items-start gap-2">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                  1
+                </span>
+                <span>{t('webApp.setupInstructions.openDesktopApp')}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                  2
+                </span>
+                <span>{t('webApp.setupInstructions.goToSettings')}</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-800 text-xs font-semibold text-slate-400">
+                  3
+                </span>
+                <span>{t('webApp.setupInstructions.enableAnywhereAccess')}</span>
+              </li>
+            </ol>
+            <a
+              href="https://aglit.ai/download"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 text-xs font-semibold text-sky-200 underline underline-offset-4 transition hover:text-sky-100"
+            >
+              Download the desktop app
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
           </div>
 
           <form className="space-y-6" onSubmit={handleSubmitTwoFactor}>
@@ -3722,7 +3816,7 @@ export function RemoteChatPage() {
                 value={twoFactorCode}
                 onChange={event => handleTwoFactorCodeChange(event.target.value)}
                 maxLength={TWO_FACTOR_CODE_LENGTH}
-                disabled={verifyingTwoFactor}
+                disabled={verifyingTwoFactor || !hasPendingChallenge}
                 className="w-full rounded-2xl border border-blue-400/40 bg-slate-950/80 px-4 py-3 text-center text-2xl font-semibold tracking-[0.4em] text-blue-50 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/40 disabled:opacity-60"
               />
             </div>
@@ -3736,13 +3830,19 @@ export function RemoteChatPage() {
                 placeholder={t('security.twoFactor.deviceNamePlaceholder')}
                 value={twoFactorDeviceLabel}
                 onChange={event => handleTwoFactorDeviceLabelChange(event.target.value)}
-                disabled={verifyingTwoFactor}
+                disabled={verifyingTwoFactor || !hasPendingChallenge}
                 className="w-full rounded-2xl border border-blue-400/30 bg-slate-950/60 px-4 py-2.5 text-sm text-blue-100 shadow-inner focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60"
               />
               <p className="text-[11px] text-blue-200/60">
                 {t('security.twoFactor.deviceNameHelp')}
               </p>
             </div>
+
+            {!hasPendingChallenge ? (
+              <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+                {t('webApp.sidebar.finishVerification')}
+              </div>
+            ) : null}
 
             {twoFactorError ? (
               <div className="rounded-2xl border border-red-500/40 bg-red-500/10 px-4 py-2 text-xs text-red-200">
@@ -3752,7 +3852,7 @@ export function RemoteChatPage() {
 
             <button
               type="submit"
-              disabled={verifyingTwoFactor}
+              disabled={verifyingTwoFactor || !hasPendingChallenge}
               className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-blue-600 via-sky-500 to-cyan-500 px-4 py-3 text-sm font-semibold text-white shadow-[0_0_40px_rgba(59,130,246,0.4)] transition hover:shadow-[0_0_60px_rgba(59,130,246,0.7)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               {verifyingTwoFactor ? (

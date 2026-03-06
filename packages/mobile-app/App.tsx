@@ -5855,6 +5855,21 @@ true;
         return;
       }
 
+      if (parsed.type === 'openAnywhereAccessDialog') {
+        console.log('[2FA] Opening native Anywhere Access dialog from WebView');
+        if (!showAnywhereAccessDialog) {
+          allowAnyDeviceForTwoFactorRef.current = true;
+          twoFactorFlowRef.current = 'connect';
+          setTwoFactorChallenge(null);
+          setTwoFactorCode('');
+          setTwoFactorError(null);
+          autoTwoFactorRequestedRef.current = false;
+          openedAnywhereAccessDialogRef.current = true;
+          setShowAnywhereAccessDialog(true);
+        }
+        return;
+      }
+
       if (parsed.type === 'remoteChatSessionChanged') {
         const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
         const nextAgentId = normalizeAgentIdForMatch(
@@ -6246,8 +6261,13 @@ true;
       closeChatModal,
       logAppEvent,
       notificationsEnabled,
+      setShowAnywhereAccessDialog,
       setNotificationsEnabled,
       setChatReady,
+      showAnywhereAccessDialog,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
       syncRemoteSessionMapForActiveDevice,
     ]
   );
