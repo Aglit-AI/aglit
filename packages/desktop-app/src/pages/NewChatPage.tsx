@@ -1,13 +1,21 @@
 import { AglitCardRail } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
+import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
+import {
+  SKETCH_APP_ID,
+  SKETCH_APP_NAME,
+  SKETCH_WINDOW_NAME,
+  createSketchCanvasId,
+} from '@/components/chat/sketch/sketchConstants';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
 
 import React from 'react';
 
-import type { SessionTodoItem } from '@aglit-ai/types';
+import type { LiveStream, SessionTodoItem } from '@aglit-ai/types';
 import { ListTodo, MessageSquare } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
@@ -24,13 +32,15 @@ import { p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
 import { useAttachmentStore } from '../stores/attachmentStore';
+import { useLiveStreamStore } from '../stores/liveStreamStore';
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
   const agents = useAgentStore(state => state.agents);
   const { data: tasks = [] } = useTasks();
   const runTaskMutation = useRunTask();
-  const { workspaces, selectedWorkspace, setSelectedWorkspaceId } = useAglitWorkspace();
+  const { canShowWorkspaceSelector, workspaces, selectedWorkspace, setSelectedWorkspaceId } =
+    useAglitWorkspace();
   const selectedAssistant = React.useMemo(
     () =>
       agents.find(agent => agent.id === selectedWorkspace.primaryAssistantAgentId) ||
@@ -41,16 +51,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agentId = selectedAssistant?.id || ROOT_AGENT_ID;
   const agentDisplayName = selectedWorkspace.primaryAssistantName;
   const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
-  const showWorkspaceSuffix = React.useMemo(() => {
-    const hasAnyNamedWorkspace = workspaces.some(workspace => workspace.kind === 'reference');
-    if (!hasAnyNamedWorkspace && selectedWorkspace.kind === 'default') {
-      return false;
-    }
-    return true;
-  }, [selectedWorkspace.kind, workspaces]);
-  const chatTitle = showWorkspaceSuffix
-    ? `Chat with ${agentDisplayName} (${selectedWorkspace.label})`
-    : `Chat with ${agentDisplayName}`;
+  const chatTitle =
+    selectedWorkspace.kind === 'reference'
+      ? `Chat with ${agentDisplayName} (${selectedWorkspace.label})`
+      : `Chat with ${agentDisplayName}`;
   const configuredExamplePhrases = React.useMemo(() => {
     const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
     return normalized.length > 0 ? normalized : fallbackExamplePhrases;
@@ -68,11 +72,23 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
   const [proactiveExamplePhrases, setProactiveExamplePhrases] = React.useState<string[]>([]);
+  const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
 
   const attachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
+  );
+  const liveStreamMap = useLiveStreamStore(state =>
+    draftSessionId ? (state.streams[draftSessionId] ?? null) : null
+  );
+  const liveStreams = React.useMemo<LiveStream[]>(
+    () => (liveStreamMap ? Object.values(liveStreamMap) : []),
+    [liveStreamMap]
+  );
+  const activeLiveStream = React.useMemo(
+    () => liveStreams.find(stream => stream.streamId === activeLiveStreamId) ?? null,
+    [activeLiveStreamId, liveStreams]
   );
   const examplePhrases = React.useMemo(
     () => mergeExamplePhrases(proactiveExamplePhrases, configuredExamplePhrases),
@@ -85,9 +101,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         return {
           id: `task-${task.id}`,
           title: taskName,
-          description: task.description?.trim() || undefined,
           icon: ListTodo,
           centerContent: true,
+          compact: true,
           disabled: runTaskMutation.isPending,
           onClick: async () => {
             try {
@@ -321,6 +337,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       })),
     [examplePhrases, handleExamplePhraseClick, selectedWorkspace.id]
   );
+  const suggestionRailItems = React.useMemo(
+    () => [...taskRailItems, ...phraseRailItems].slice(0, 8),
+    [phraseRailItems, taskRailItems]
+  );
 
   const handleSubmit = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
@@ -364,6 +384,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setLaunchingVoice(false);
     }
   }, [createSession, openOverlay, showError]);
+
+  const handleOpenSketch = React.useCallback(async () => {
+    const sessionId = await ensureDraftSession();
+    if (!sessionId) {
+      return;
+    }
+
+    const canvasId = createSketchCanvasId();
+    const streamId = canvasId;
+    const now = Date.now();
+    const displayCanvasSuffix = canvasId.slice(-8);
+
+    useLiveStreamStore.getState().updateStream(sessionId, {
+      streamId,
+      appId: SKETCH_APP_ID,
+      appName: SKETCH_APP_NAME,
+      windowId: streamId,
+      windowName: `${SKETCH_WINDOW_NAME} (${displayCanvasSuffix})`,
+      sessionId,
+      agentId: 'local',
+      timestamp: now,
+      createdAt: now,
+      updatedAt: now,
+      status: 'running',
+      frames: [],
+      annotations: [],
+    });
+
+    setActiveLiveStreamId(streamId);
+  }, [ensureDraftSession]);
 
   const handleAddTodo = React.useCallback(
     async (content: string) => {
@@ -475,30 +525,39 @@ export const NewChatPage = React.memo(function NewChatPage() {
     draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
 
   return (
-    <div className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100">
+    <div
+      className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
+      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+    >
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
-      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 items-center justify-center px-7 py-4 sm:px-12 sm:py-5 lg:px-16">
-        <div className="w-full">
+      <div className="relative z-10 mx-auto flex w-full max-w-[760px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
+        {canShowWorkspaceSelector ? (
+          <div className="mb-3 flex items-center justify-end">
+            <AglitSelector
+              workspaces={workspaces}
+              selectedId={selectedWorkspace.id}
+              onChange={setSelectedWorkspaceId}
+            />
+          </div>
+        ) : null}
+
+        <div className="my-auto mx-auto w-full max-w-[640px]">
           <AglitPageHeader
             title={chatTitle}
             description={agentDescription}
             workspaces={workspaces}
             selectedWorkspaceId={selectedWorkspace.id}
             onSelectWorkspace={setSelectedWorkspaceId}
+            showWorkspaceSelector={false}
+            showIcon={false}
             iconSrc="/logo-icon.png"
             whiteIcon={true}
             centerText={true}
             useCursiveTitle={true}
             compactText={true}
           />
-
-          {taskRailItems.length > 0 ? (
-            <section className="mb-3">
-              <AglitCardRail items={taskRailItems} animationSeconds={220} centerTrack={true} />
-            </section>
-          ) : null}
 
           <NewChatComposer
             agentDisplayName={agentDisplayName}
@@ -511,19 +570,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
             onStartVoice={() => {
               void handleStartVoice();
             }}
+            onOpenSketch={() => {
+              void handleOpenSketch();
+            }}
             launchingText={launchingText}
             launchingVoice={launchingVoice}
             initializingSession={initializingSession}
             canSend={canSend}
           />
 
-          {phraseRailItems.length > 0 ? (
+          {suggestionRailItems.length > 0 ? (
             <section className="mt-3">
-              <AglitCardRail items={phraseRailItems} animationSeconds={190} centerTrack={true} />
+              <AglitCardRail
+                items={suggestionRailItems}
+                animationSeconds={190}
+                centerTrack={true}
+              />
             </section>
           ) : null}
         </div>
       </div>
+
+      {activeLiveStream ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div className="h-[min(78vh,720px)] w-[min(92vw,1040px)] overflow-hidden rounded-2xl border border-slate-700/70 bg-slate-950 shadow-[0_30px_120px_rgba(2,6,23,0.65)]">
+            <LiveStreamWindow
+              event={activeLiveStream}
+              attachmentSessionId={draftSessionId ?? undefined}
+              variant="full"
+              onClose={() => setActiveLiveStreamId(null)}
+              className="h-full"
+            />
+          </div>
+        </div>
+      ) : null}
 
       <TodoListDialog
         isOpen={todoDialogOpen}

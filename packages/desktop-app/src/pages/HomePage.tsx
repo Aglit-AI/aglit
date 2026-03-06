@@ -27,7 +27,7 @@ import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type {
@@ -181,6 +181,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return null;
   }, []);
   const {
+    canShowWorkspaceSelector,
     references: availableAglitReferences,
     workspaces,
     selectedWorkspace,
@@ -671,15 +672,18 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
 
   return (
-    <div className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100">
+    <div
+      className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
+      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
+    >
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
 
       {/* Content Container - centered vertically */}
-      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-3 pb-4 pt-3 sm:px-5 sm:pb-6 sm:pt-5">
+      <div className="relative z-10 mx-auto flex w-full max-w-[980px] flex-1 flex-col px-6 pb-4 pt-3 sm:px-10 sm:pb-6 sm:pt-5 lg:px-12">
         <div className="my-auto w-full">
-          {workspaces.length > 1 ? (
+          {canShowWorkspaceSelector ? (
             <div className="mb-3 flex items-center justify-end">
               <AglitSelector
                 workspaces={workspaces}

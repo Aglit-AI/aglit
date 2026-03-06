@@ -1,7 +1,6 @@
-import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ActiveAglitAccess } from '@/stores/aglitAccessStore';
 import type { Agent } from '@/stores/agentStore';
-import { DEFAULT_AGLIT_WORKSPACE_ID } from '@/stores/selectedAglitStore';
+import type { AglitReferenceSummary, AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
 
 export type ManagedSource = {
   referenceId?: string;
@@ -18,39 +17,6 @@ export type ManagedSource = {
   sourceUrl?: string;
 };
 
-export type AglitReferenceSummary = {
-  id: string;
-  slug: string;
-  displayName?: string;
-  scopeType?: 'company' | 'organization' | 'team';
-  scopeId?: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-  companyName?: string;
-  organizationName?: string;
-  teamName?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId?: string;
-  primaryAssistantName?: string;
-  primaryAssistantShortDescription?: string;
-};
-
-export type AglitWorkspace = {
-  id: string;
-  kind: 'default' | 'reference';
-  label: string;
-  referenceId?: string;
-  slug?: string;
-  companyLogoUrl?: string;
-  primaryAssistantAgentId: string;
-  primaryAssistantName: string;
-  primaryAssistantShortDescription: string;
-};
-
-const DEFAULT_ASSISTANT_DESCRIPTION =
-  'Your desktop AI assistant for work across apps, files, and the web.';
-
 const parsePackageSlug = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -58,19 +24,6 @@ const parsePackageSlug = (value: unknown): string | null => {
   const trimmed = value.trim();
   const match = trimmed.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
   return match?.[1]?.toLowerCase() ?? null;
-};
-
-const firstNonEmptyString = (...values: Array<string | null | undefined>): string | undefined => {
-  for (const value of values) {
-    if (typeof value !== 'string') {
-      continue;
-    }
-    const normalized = value.trim();
-    if (normalized.length > 0) {
-      return normalized;
-    }
-  }
-  return undefined;
 };
 
 const buildReferencesBySlug = (
@@ -284,122 +237,5 @@ export const matchesWorkspace = (
     sourceReferenceId && workspaceReferenceId && sourceReferenceId === workspaceReferenceId
   );
 };
-
-export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace => {
-  const primaryAssistantName = rootAgent?.name?.trim() || 'Lucas';
-  const primaryAssistantShortDescription =
-    rootAgent?.shortDescription?.trim() ||
-    rootAgent?.description?.trim() ||
-    DEFAULT_ASSISTANT_DESCRIPTION;
-
-  return {
-    id: DEFAULT_AGLIT_WORKSPACE_ID,
-    kind: 'default',
-    label: 'Default',
-    primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
-    primaryAssistantName,
-    primaryAssistantShortDescription,
-  };
-};
-
-const resolvePrimaryAssistant = (
-  reference: AglitReferenceSummary,
-  agents: readonly Agent[],
-  rootAgent: Agent | null,
-  options?: {
-    activeAccess?: ActiveAglitAccess | null;
-    referencesBySlug?: Map<string, AglitReferenceSummary>;
-  }
-): Pick<
-  AglitWorkspace,
-  'primaryAssistantAgentId' | 'primaryAssistantName' | 'primaryAssistantShortDescription'
-> => {
-  const explicitAgentId = reference.primaryAssistantAgentId?.trim();
-  const scopedAgents = agents.filter(agent =>
-    matchesWorkspace(resolveManagedAgentSource(agent, options), {
-      id: reference.id,
-      kind: 'reference',
-      label: reference.displayName?.trim() || reference.companyName?.trim() || reference.slug,
-      referenceId: reference.id,
-      slug: reference.slug,
-      primaryAssistantAgentId: ROOT_AGENT_ID,
-      primaryAssistantName: 'Lucas',
-      primaryAssistantShortDescription: DEFAULT_ASSISTANT_DESCRIPTION,
-    })
-  );
-
-  const assistantAgent =
-    (explicitAgentId
-      ? scopedAgents.find(agent => agent.id === explicitAgentId) ||
-        agents.find(agent => agent.id === explicitAgentId)
-      : null) ||
-    scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
-    scopedAgents[0] ||
-    rootAgent;
-
-  return {
-    primaryAssistantAgentId:
-      assistantAgent?.id || explicitAgentId || rootAgent?.id || ROOT_AGENT_ID,
-    primaryAssistantName:
-      firstNonEmptyString(
-        assistantAgent?.name,
-        reference.primaryAssistantName,
-        rootAgent?.name,
-        'Lucas'
-      ) || 'Lucas',
-    primaryAssistantShortDescription:
-      firstNonEmptyString(
-        assistantAgent?.shortDescription,
-        assistantAgent?.description,
-        reference.primaryAssistantShortDescription,
-        rootAgent?.shortDescription,
-        rootAgent?.description,
-        DEFAULT_ASSISTANT_DESCRIPTION
-      ) || DEFAULT_ASSISTANT_DESCRIPTION,
-  };
-};
-
-export const createReferenceWorkspaces = (
-  references: readonly AglitReferenceSummary[],
-  agents: readonly Agent[],
-  rootAgent: Agent | null,
-  options?: {
-    activeAccess?: ActiveAglitAccess | null;
-  }
-): AglitWorkspace[] => {
-  const referencesBySlug = buildReferencesBySlug(references);
-  return references
-    .filter(reference => reference.id.trim().length > 0 && reference.slug.trim().length > 0)
-    .map(reference => {
-      const assistant = resolvePrimaryAssistant(reference, agents, rootAgent, {
-        activeAccess: options?.activeAccess,
-        referencesBySlug,
-      });
-      return {
-        id: reference.id,
-        kind: 'reference' as const,
-        label:
-          firstNonEmptyString(reference.displayName, reference.companyName, reference.slug) ||
-          reference.slug,
-        referenceId: reference.id,
-        slug: reference.slug,
-        companyLogoUrl: reference.companyLogoUrl,
-        ...assistant,
-      };
-    })
-    .sort((left, right) => left.label.localeCompare(right.label));
-};
-
-export const buildAglitWorkspaces = (
-  references: readonly AglitReferenceSummary[],
-  agents: readonly Agent[],
-  rootAgent: Agent | null,
-  options?: {
-    activeAccess?: ActiveAglitAccess | null;
-  }
-): AglitWorkspace[] => [
-  createDefaultWorkspace(rootAgent),
-  ...createReferenceWorkspaces(references, agents, rootAgent, options),
-];
 
 export const createReferencesBySlug = buildReferencesBySlug;

@@ -2,7 +2,7 @@ import { useAttachmentStore } from '@/stores/attachmentStore';
 
 import React from 'react';
 
-import { ArrowUp } from 'lucide-react';
+import { Send } from 'lucide-react';
 
 import { PastedContentInput } from '../PastedContentInput';
 import { ChatAttachmentControls } from '../shared/ChatAttachmentControls';
@@ -17,6 +17,7 @@ interface NewChatComposerProps {
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
   onStartVoice: () => void;
+  onOpenSketch: () => void;
   launchingText: boolean;
   launchingVoice: boolean;
   initializingSession: boolean;
@@ -30,6 +31,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   onDraftChange,
   onSubmit,
   onStartVoice,
+  onOpenSketch,
   launchingText,
   launchingVoice,
   initializingSession,
@@ -63,7 +65,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
   }, [pendingAttachment]);
 
   return (
-    <div className="relative min-h-[176px] rounded-[28px] border border-slate-500/50 bg-slate-700/40 px-3 py-3 transition-colors focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/30">
+    <div className="relative min-h-[142px] rounded-[28px] border border-slate-500/50 bg-slate-700/40 px-3 py-3 transition-colors focus-within:border-sky-400/70 focus-within:ring-2 focus-within:ring-sky-500/30">
       {attachedInput ? (
         <div className="px-2 pb-2">
           <NewChatAttachmentChip
@@ -86,7 +88,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
           }
         }}
         placeholder={`Message ${agentDisplayName}`}
-        className="min-h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[16px] leading-7 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
+        className="min-h-[64px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[16px] leading-7 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
       />
 
       <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 px-1">
@@ -98,6 +100,7 @@ export const NewChatComposer = React.memo(function NewChatComposer({
               isSending={launchingText || launchingVoice || initializingSession}
               isStreaming={false}
               showAttachmentSummary={false}
+              onSelectSketchClick={onOpenSketch}
             />
 
             <VoiceWaveButton
@@ -120,9 +123,9 @@ export const NewChatComposer = React.memo(function NewChatComposer({
               ? 'cursor-not-allowed shadow-[0_0_14px_rgba(59,130,246,0.35)]'
               : 'shadow-[0_0_28px_rgba(59,130,246,0.55)] hover:shadow-[0_0_45px_rgba(59,130,246,0.8)] ring-2 ring-offset-2 ring-offset-slate-950 ring-sky-300/60 animate-pulse-glow'
           }`}
-          aria-label="Open chat"
+          aria-label="Send message"
         >
-          <ArrowUp size={16} />
+          <Send size={14} />
         </button>
       </div>
     </div>

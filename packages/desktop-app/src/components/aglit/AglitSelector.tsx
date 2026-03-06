@@ -1,4 +1,9 @@
-import type { AglitWorkspace } from '@/utils/aglitWorkspace';
+import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { useEscapeToClose } from '@/hooks/useEscapeToClose';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { Check, ChevronDown } from 'lucide-react';
 
 interface AglitSelectorProps {
   workspaces: readonly AglitWorkspace[];
@@ -6,23 +11,184 @@ interface AglitSelectorProps {
   onChange: (workspaceId: string) => void;
 }
 
+type WorkspaceSectionKey = 'user' | 'team' | 'organization' | 'company';
+
+type WorkspaceSection = {
+  key: WorkspaceSectionKey;
+  label: string;
+  options: readonly AglitWorkspace[];
+};
+
+const formatWorkspaceOptionLabel = (workspace: AglitWorkspace): string => {
+  if (workspace.kind === 'default') {
+    return workspace.label;
+  }
+
+  const scopeParts = [
+    workspace.companyName || workspace.companyId,
+    workspace.organizationName || workspace.organizationId,
+    workspace.teamName || workspace.teamId,
+  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+
+  if (scopeParts.length === 0) {
+    return workspace.label;
+  }
+
+  return `${workspace.label} - ${scopeParts.join(' / ')}`;
+};
+
+const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
+  if (workspace.kind === 'default') {
+    return 'user';
+  }
+  if (workspace.teamName || workspace.teamId || workspace.scopeType === 'team') {
+    return 'team';
+  }
+  if (
+    workspace.organizationName ||
+    workspace.organizationId ||
+    workspace.scopeType === 'organization'
+  ) {
+    return 'organization';
+  }
+  return 'company';
+};
+
 export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelectorProps) {
   if (workspaces.length <= 1) {
     return null;
   }
 
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEscapeToClose(isOpen, () => setIsOpen(false), 1000);
+
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) {
+        return;
+      }
+      if (containerRef.current?.contains(target)) {
+        return;
+      }
+      setIsOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [isOpen]);
+
+  const sections = useMemo<WorkspaceSection[]>(() => {
+    const definitions: Array<Pick<WorkspaceSection, 'key' | 'label'>> = [
+      { key: 'user', label: 'User' },
+      { key: 'team', label: 'Team' },
+      { key: 'organization', label: 'Organization' },
+      { key: 'company', label: 'Company' },
+    ];
+
+    return definitions
+      .map(definition => ({
+        ...definition,
+        options: workspaces.filter(
+          workspace => getWorkspaceSectionKey(workspace) === definition.key
+        ),
+      }))
+      .filter(section => section.options.length > 0);
+  }, [workspaces]);
+
+  const selectedWorkspace =
+    workspaces.find(workspace => workspace.id === selectedId) ?? workspaces[0];
+
   return (
-    <select
-      value={selectedId}
-      onChange={event => onChange(event.target.value)}
-      className="max-w-[16rem] rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none transition hover:border-slate-600 focus:border-sky-400/70"
-      aria-label="Select Aglit workspace"
-    >
-      {workspaces.map((workspace, index) => (
-        <option key={`${workspace.kind}-${workspace.id}-${index}`} value={workspace.id}>
-          {workspace.label}
-        </option>
-      ))}
-    </select>
+    <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
+      <button
+        type="button"
+        onClick={() => setIsOpen(current => !current)}
+        className="flex w-full items-center gap-2 rounded-[18px] border border-sky-500/18 bg-[linear-gradient(180deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98))] px-2.5 py-1.5 text-left shadow-[0_12px_30px_-22px_rgba(37,99,235,0.65)] transition hover:border-sky-400/28 hover:bg-[linear-gradient(180deg,rgba(15,23,42,0.98),rgba(3,7,18,1))] focus:outline-none focus:ring-2 focus:ring-sky-500/28"
+        aria-haspopup="dialog"
+        aria-expanded={isOpen}
+        aria-label="Select Aglit workspace"
+      >
+        <span
+          aria-hidden="true"
+          className="h-[18px] w-[18px] shrink-0 bg-sky-400"
+          style={{
+            WebkitMaskImage: 'url(/logo-icon.png)',
+            maskImage: 'url(/logo-icon.png)',
+            WebkitMaskRepeat: 'no-repeat',
+            maskRepeat: 'no-repeat',
+            WebkitMaskPosition: 'center',
+            maskPosition: 'center',
+            WebkitMaskSize: 'contain',
+            maskSize: 'contain',
+          }}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
+            Aglit AI
+          </span>
+          <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
+            {formatWorkspaceOptionLabel(selectedWorkspace)}
+          </span>
+        </span>
+        <ChevronDown
+          size={15}
+          className={`shrink-0 text-sky-300 transition ${isOpen ? 'rotate-180' : ''}`}
+        />
+      </button>
+
+      {isOpen ? (
+        <div className="absolute right-0 top-[calc(100%+0.55rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-sky-500/16 bg-[linear-gradient(180deg,rgba(15,23,42,0.985),rgba(2,6,23,0.99))] p-2 shadow-[0_30px_80px_-28px_rgba(15,23,42,0.92)] backdrop-blur-xl">
+          <p className="px-2 pb-2 pt-1 text-[11px] leading-4 text-slate-400">
+            Choose an Aglit workspace. Chat still opens with its primary assistant.
+          </p>
+          <div className="max-h-[24rem] overflow-y-auto pr-1">
+            {sections.map(section => (
+              <section key={section.key} className="pb-2 last:pb-0">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                  {section.label}
+                </div>
+                <div className="space-y-1">
+                  {section.options.map(workspace => {
+                    const isSelected = workspace.id === selectedWorkspace.id;
+                    return (
+                      <button
+                        key={`${workspace.kind}-${workspace.id}`}
+                        type="button"
+                        onClick={() => {
+                          onChange(workspace.id);
+                          setIsOpen(false);
+                        }}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                          isSelected
+                            ? 'bg-blue-500/10 ring-1 ring-inset ring-sky-500/22'
+                            : 'hover:bg-slate-900/88'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-[13px] font-semibold text-slate-100">
+                            {formatWorkspaceOptionLabel(workspace)}
+                          </span>
+                          <span className="block truncate text-[11px] font-medium text-slate-400">
+                            {workspace.primaryAssistantName}
+                          </span>
+                        </span>
+                        {isSelected ? <Check size={16} className="shrink-0 text-sky-400" /> : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

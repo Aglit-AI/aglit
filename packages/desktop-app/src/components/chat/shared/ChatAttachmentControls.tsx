@@ -56,6 +56,7 @@ interface ChatAttachmentControlsProps {
   allowAudioCapture?: boolean;
   allowVideoCapture?: boolean;
   allowSketchCapture?: boolean;
+  onSelectSketchClick?: () => void;
   showAttachmentSummary?: boolean;
   renderTrailing?: ReactNode;
 }
@@ -90,6 +91,7 @@ export function ChatAttachmentControls({
   allowAudioCapture = true,
   allowVideoCapture = true,
   allowSketchCapture = true,
+  onSelectSketchClick,
   showAttachmentSummary = true,
   renderTrailing,
 }: ChatAttachmentControlsProps) {
@@ -462,6 +464,10 @@ export function ChatAttachmentControls({
   const handleSelectSketchClick = () => {
     setAttachmentMenuOpen(false);
     trackAttachmentEvent('chat_sketch_opened', { source: 'attachment_menu' });
+    if (onSelectSketchClick) {
+      onSelectSketchClick();
+      return;
+    }
     if (resolvedAttachment?.onSelectSketchClick) {
       resolvedAttachment.onSelectSketchClick();
       return;

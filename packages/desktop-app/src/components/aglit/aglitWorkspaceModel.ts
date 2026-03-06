@@ -1,0 +1,242 @@
+import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
+import type { ActiveAglitAccess } from '@/stores/aglitAccessStore';
+import type { Agent } from '@/stores/agentStore';
+import { DEFAULT_AGLIT_WORKSPACE_ID } from '@/stores/selectedAglitStore';
+import { matchesWorkspace, resolveManagedAgentSource } from '@/utils/aglitWorkspace';
+
+export type AglitReferenceSummary = {
+  id: string;
+  slug: string;
+  displayName?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+};
+
+export type AglitWorkspace = {
+  id: string;
+  kind: 'default' | 'reference';
+  label: string;
+  referenceId?: string;
+  slug?: string;
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
+  primaryAssistantShortDescription: string;
+};
+
+const DEFAULT_ASSISTANT_DESCRIPTION =
+  'Your desktop AI assistant for work across apps, files, and the web.';
+
+const firstNonEmptyString = (...values: Array<string | null | undefined>): string | undefined => {
+  for (const value of values) {
+    if (typeof value !== 'string') {
+      continue;
+    }
+    const normalized = value.trim();
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+  return undefined;
+};
+
+const buildReferencesBySlug = (
+  references: readonly AglitReferenceSummary[]
+): Map<string, AglitReferenceSummary> => {
+  const bySlug = new Map<string, AglitReferenceSummary>();
+  for (const reference of references) {
+    const slug = reference.slug?.trim().toLowerCase();
+    if (!slug || bySlug.has(slug)) {
+      continue;
+    }
+    bySlug.set(slug, reference);
+  }
+  return bySlug;
+};
+
+export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace => {
+  const primaryAssistantName = rootAgent?.name?.trim() || 'Lucas';
+  const primaryAssistantShortDescription =
+    rootAgent?.shortDescription?.trim() ||
+    rootAgent?.description?.trim() ||
+    DEFAULT_ASSISTANT_DESCRIPTION;
+
+  return {
+    id: DEFAULT_AGLIT_WORKSPACE_ID,
+    kind: 'default',
+    label: 'User (Default)',
+    primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
+    primaryAssistantName,
+    primaryAssistantShortDescription,
+  };
+};
+
+const getWorkspaceScopeRank = (scope: {
+  scopeType?: 'company' | 'organization' | 'team';
+  teamName?: string;
+  teamId?: string;
+  organizationName?: string;
+  organizationId?: string;
+}): number => {
+  if (scope.teamName || scope.teamId || scope.scopeType === 'team') {
+    return 0;
+  }
+  if (scope.organizationName || scope.organizationId || scope.scopeType === 'organization') {
+    return 1;
+  }
+  return 2;
+};
+
+const resolvePrimaryAssistant = (
+  reference: AglitReferenceSummary,
+  agents: readonly Agent[],
+  rootAgent: Agent | null,
+  options?: {
+    activeAccess?: ActiveAglitAccess | null;
+    referencesBySlug?: Map<string, AglitReferenceSummary>;
+  }
+): Pick<
+  AglitWorkspace,
+  'primaryAssistantAgentId' | 'primaryAssistantName' | 'primaryAssistantShortDescription'
+> => {
+  const explicitAgentId = reference.primaryAssistantAgentId?.trim();
+  const scopedAgents = agents.filter(agent =>
+    matchesWorkspace(resolveManagedAgentSource(agent, options), {
+      id: reference.id,
+      kind: 'reference',
+      label: reference.displayName?.trim() || reference.companyName?.trim() || reference.slug,
+      referenceId: reference.id,
+      slug: reference.slug,
+      primaryAssistantAgentId: ROOT_AGENT_ID,
+      primaryAssistantName: 'Lucas',
+      primaryAssistantShortDescription: DEFAULT_ASSISTANT_DESCRIPTION,
+    })
+  );
+
+  const assistantAgent =
+    (explicitAgentId
+      ? scopedAgents.find(agent => agent.id === explicitAgentId) ||
+        agents.find(agent => agent.id === explicitAgentId)
+      : null) ||
+    scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
+    scopedAgents[0] ||
+    rootAgent;
+
+  return {
+    primaryAssistantAgentId:
+      assistantAgent?.id || explicitAgentId || rootAgent?.id || ROOT_AGENT_ID,
+    primaryAssistantName:
+      firstNonEmptyString(
+        assistantAgent?.name,
+        reference.primaryAssistantName,
+        rootAgent?.name,
+        'Lucas'
+      ) || 'Lucas',
+    primaryAssistantShortDescription:
+      firstNonEmptyString(
+        assistantAgent?.shortDescription,
+        assistantAgent?.description,
+        reference.primaryAssistantShortDescription,
+        rootAgent?.shortDescription,
+        rootAgent?.description,
+        DEFAULT_ASSISTANT_DESCRIPTION
+      ) || DEFAULT_ASSISTANT_DESCRIPTION,
+  };
+};
+
+export const createReferenceWorkspaces = (
+  references: readonly AglitReferenceSummary[],
+  agents: readonly Agent[],
+  rootAgent: Agent | null,
+  options?: {
+    activeAccess?: ActiveAglitAccess | null;
+  }
+): AglitWorkspace[] => {
+  const referencesBySlug = buildReferencesBySlug(references);
+  return references
+    .filter(reference => reference.id.trim().length > 0 && reference.slug.trim().length > 0)
+    .map(reference => {
+      const assistant = resolvePrimaryAssistant(reference, agents, rootAgent, {
+        activeAccess: options?.activeAccess,
+        referencesBySlug,
+      });
+      return {
+        id: reference.id,
+        kind: 'reference' as const,
+        label:
+          firstNonEmptyString(reference.displayName, reference.companyName, reference.slug) ||
+          reference.slug,
+        referenceId: reference.id,
+        slug: reference.slug,
+        scopeType: reference.scopeType,
+        scopeId: reference.scopeId,
+        companyId: reference.companyId,
+        organizationId: reference.organizationId,
+        teamId: reference.teamId,
+        companyName: reference.companyName,
+        organizationName: reference.organizationName,
+        teamName: reference.teamName,
+        companyLogoUrl: reference.companyLogoUrl,
+        ...assistant,
+      };
+    })
+    .sort((left, right) => {
+      const scopeRankDiff = getWorkspaceScopeRank(left) - getWorkspaceScopeRank(right);
+      if (scopeRankDiff !== 0) {
+        return scopeRankDiff;
+      }
+
+      const companyDiff = (left.companyName || left.companyId || '').localeCompare(
+        right.companyName || right.companyId || ''
+      );
+      if (companyDiff !== 0) {
+        return companyDiff;
+      }
+
+      const organizationDiff = (left.organizationName || left.organizationId || '').localeCompare(
+        right.organizationName || right.organizationId || ''
+      );
+      if (organizationDiff !== 0) {
+        return organizationDiff;
+      }
+
+      const teamDiff = (left.teamName || left.teamId || '').localeCompare(
+        right.teamName || right.teamId || ''
+      );
+      if (teamDiff !== 0) {
+        return teamDiff;
+      }
+
+      return left.label.localeCompare(right.label);
+    });
+};
+
+export const buildAglitWorkspaces = (
+  references: readonly AglitReferenceSummary[],
+  agents: readonly Agent[],
+  rootAgent: Agent | null,
+  options?: {
+    activeAccess?: ActiveAglitAccess | null;
+  }
+): AglitWorkspace[] => [
+  createDefaultWorkspace(rootAgent),
+  ...createReferenceWorkspaces(references, agents, rootAgent, options),
+];

@@ -1,6 +1,6 @@
 {
   "name": "@aglit-ai/desktop-app",
-  "version": "4.1.38",
+  "version": "4.1.39",
   "description": "Aglit AI Desktop - Intelligent Development Assistant",
   "author": "Aglit AI <support@aglit.ai>",
   "private": true,
@@ -111,6 +111,10 @@
     "@dimforge/rapier3d-compat": "^0.12.0",
     "@electron/asar": "^3.2.0",
     "@excalidraw/excalidraw": "^0.18.0",
+    "@fontsource/dancing-script": "^5.2.8",
+    "@fontsource/manrope": "^5.2.8",
+    "@fontsource/parisienne": "^5.2.8",
+    "@fontsource/sora": "^5.2.8",
     "@google/gemini-cli": "^0.29.5",
     "@google/gemini-cli-core": "^0.29.5",
     "@headlessui/react": "^2.2.9",

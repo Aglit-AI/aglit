@@ -1,12 +1,13 @@
 import { typedApi } from '@/api/desktop-api';
-import { useAglitAccessStore } from '@/stores/aglitAccessStore';
-import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
-import { useAgentStore } from '@/stores/agentStore';
 import {
   buildAglitWorkspaces,
   type AglitReferenceSummary,
   type AglitWorkspace,
-} from '@/utils/aglitWorkspace';
+} from '@/components/aglit/aglitWorkspaceModel';
+import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
+import { useAglitAccessStore } from '@/stores/aglitAccessStore';
+import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
+import { useAgentStore } from '@/stores/agentStore';
 
 import { useEffect, useMemo, useState } from 'react';
 
@@ -15,6 +16,130 @@ import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 type AglitReferencesResponse = {
   success: boolean;
   references?: AglitReferenceSummary[];
+};
+
+const toTrimmedString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
+  if (!Array.isArray(references)) {
+    return [];
+  }
+
+  const normalized: AglitReferenceSummary[] = [];
+  for (const reference of references) {
+    if (!reference || typeof reference !== 'object') {
+      continue;
+    }
+
+    const value = reference as AglitReferenceSummary;
+    const scopeType =
+      value.scopeType === 'company' ||
+      value.scopeType === 'organization' ||
+      value.scopeType === 'team'
+        ? value.scopeType
+        : undefined;
+    const scopeId = toTrimmedString(value.scopeId);
+    const normalizedReference: AglitReferenceSummary = {
+      ...value,
+      id: typeof value.id === 'string' ? value.id.trim() : '',
+      slug: typeof value.slug === 'string' ? value.slug.trim() : '',
+      scopeType,
+      scopeId,
+      displayName: toTrimmedString(value.displayName),
+      companyId:
+        toTrimmedString(value.companyId) || (scopeType === 'company' ? scopeId : undefined),
+      organizationId:
+        toTrimmedString(value.organizationId) ||
+        (scopeType === 'organization' ? scopeId : undefined),
+      teamId: toTrimmedString(value.teamId) || (scopeType === 'team' ? scopeId : undefined),
+      companyName: toTrimmedString(value.companyName) || toTrimmedString(value.displayName),
+      organizationName: toTrimmedString(value.organizationName),
+      teamName: toTrimmedString(value.teamName),
+      companyLogoUrl: toTrimmedString(value.companyLogoUrl),
+      primaryAssistantAgentId: toTrimmedString(value.primaryAssistantAgentId),
+      primaryAssistantName: toTrimmedString(value.primaryAssistantName),
+      primaryAssistantShortDescription: toTrimmedString(value.primaryAssistantShortDescription),
+    };
+
+    if (normalizedReference.id.length === 0 || normalizedReference.slug.length === 0) {
+      continue;
+    }
+    normalized.push(normalizedReference);
+  }
+
+  return normalized;
+};
+
+const shouldUseDirectRemoteReferenceFetch = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+
+  const chatMode = (window as any).__CHAT_MODE__;
+  if (chatMode === 'public') {
+    return false;
+  }
+  if (chatMode === 'user' || chatMode === 'two-factor') {
+    return true;
+  }
+
+  const remoteApiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+  if (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) {
+    return true;
+  }
+
+  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
+  if (typeof remoteBasePath === 'string' && remoteBasePath.trim().length > 0) {
+    return true;
+  }
+
+  return window.location.pathname.includes('/remote-access/');
+};
+
+const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | null> => {
+  if (!shouldUseDirectRemoteReferenceFetch()) {
+    return null;
+  }
+
+  const candidateBases = Array.from(
+    new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
+  );
+  if (candidateBases.length === 0) {
+    return [];
+  }
+
+  for (const baseUrl of candidateBases) {
+    try {
+      const response = await fetch(
+        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references`,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            ...getRemoteUserAuthHeaders(),
+          },
+          credentials: 'include',
+        }
+      );
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const payload = (await response.json().catch(() => null)) as AglitReferencesResponse | null;
+      return normalizeReferences(payload?.references);
+    } catch {
+      continue;
+    }
+  }
+
+  return [];
 };
 
 export function useAglitWorkspace(options?: { forcedReferenceId?: string | null }) {
@@ -31,49 +156,17 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     const loadReferences = async () => {
       setLoading(true);
       try {
-        const response = await typedApi.call<AglitReferencesResponse>({
-          method: 'GET',
-          path: '/system/package-resources/references',
-        });
-        const normalized = Array.isArray(response?.references)
-          ? response.references
-              .map(reference => ({
-                ...reference,
-                id: typeof reference.id === 'string' ? reference.id.trim() : '',
-                slug: typeof reference.slug === 'string' ? reference.slug.trim() : '',
-                displayName:
-                  typeof reference.displayName === 'string' &&
-                  reference.displayName.trim().length > 0
-                    ? reference.displayName.trim()
-                    : undefined,
-                companyName:
-                  typeof reference.companyName === 'string' &&
-                  reference.companyName.trim().length > 0
-                    ? reference.companyName.trim()
-                    : undefined,
-                companyLogoUrl:
-                  typeof reference.companyLogoUrl === 'string' &&
-                  reference.companyLogoUrl.trim().length > 0
-                    ? reference.companyLogoUrl.trim()
-                    : undefined,
-                primaryAssistantAgentId:
-                  typeof reference.primaryAssistantAgentId === 'string' &&
-                  reference.primaryAssistantAgentId.trim().length > 0
-                    ? reference.primaryAssistantAgentId.trim()
-                    : undefined,
-                primaryAssistantName:
-                  typeof reference.primaryAssistantName === 'string' &&
-                  reference.primaryAssistantName.trim().length > 0
-                    ? reference.primaryAssistantName.trim()
-                    : undefined,
-                primaryAssistantShortDescription:
-                  typeof reference.primaryAssistantShortDescription === 'string' &&
-                  reference.primaryAssistantShortDescription.trim().length > 0
-                    ? reference.primaryAssistantShortDescription.trim()
-                    : undefined,
-              }))
-              .filter(reference => reference.id.length > 0 && reference.slug.length > 0)
-          : [];
+        const remoteReferences = await loadDirectRemoteReferences();
+        const normalized =
+          remoteReferences ??
+          normalizeReferences(
+            (
+              await typedApi.call<AglitReferencesResponse>({
+                method: 'GET',
+                path: '/system/package-resources/references',
+              })
+            )?.references
+          );
 
         if (!cancelled) {
           const dedupedById = new Map<string, AglitReferenceSummary>();
@@ -113,6 +206,12 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   );
 
   const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
+  const canShowWorkspaceSelector = useMemo(() => {
+    if (forcedReferenceId) {
+      return workspaces.filter(workspace => workspace.kind === 'reference').length > 1;
+    }
+    return workspaces.length > 1;
+  }, [forcedReferenceId, workspaces]);
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
     if (forcedReferenceId) {
@@ -147,6 +246,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   }, [forcedReferenceId, selectedAglitId, setSelectedAglitId, workspaces]);
 
   return {
+    canShowWorkspaceSelector,
     loading,
     references,
     workspaces,
