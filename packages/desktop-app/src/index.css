@@ -325,16 +325,18 @@ html {
   bottom: 32px;
   transform: translateX(-50%);
   margin: 0;
-  font-size: 0.98rem;
+  font-size: 16px;
+  line-height: 16px;
   font-style: normal;
   font-weight: 500;
-  font-family:
-    Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-family: Georgia, serif;
   letter-spacing: 0.01em;
   color: rgba(226, 232, 240, 0.95);
   white-space: nowrap;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
   pointer-events: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
 .startup-screen .startup-definition .term {
@@ -342,8 +344,7 @@ html {
   font-weight: 700;
   letter-spacing: 0.02em;
   color: rgba(191, 219, 254, 0.98);
-  font-family:
-    Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+  font-family: Georgia, serif;
 }
 
 .startup-screen .startup-definition .part {
@@ -379,6 +380,11 @@ html {
   animation:
     startup-progress-final 5s ease-out forwards,
     startup-shimmer 1.5s ease-in-out infinite;
+}
+
+html.remote-chat-mode .startup-screen .startup-definition,
+body.remote-chat-mode .startup-screen .startup-definition {
+  bottom: 48px;
 }
 
 @keyframes startup-progress-initial {
@@ -885,14 +891,16 @@ h6 {
 }
 
 .chat-title-script {
-  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
   font-weight: 600;
+  font-style: normal;
   letter-spacing: -0.02em;
 }
 
 .section-title-script {
-  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
   font-weight: 600;
+  font-style: normal;
   letter-spacing: -0.02em;
 }
 
@@ -916,8 +924,9 @@ h6 {
 }
 
 .dashboard-title {
-  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
   font-weight: 600;
+  font-style: normal;
   letter-spacing: -0.02em;
 }
 

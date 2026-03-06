@@ -5879,7 +5879,9 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
           onOpenSettings={handleOpenSettings}
-          onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
+          onOpenComputer={
+            isPublicLayout && headerVariant !== 'publicChat' ? handleOpenComputer : undefined
+          }
           computerDisabled={!desktopStream && !allowSessionActions}
           onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
           terminalDisabled={!allowSessionActions}

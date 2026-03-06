@@ -6512,7 +6512,7 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
         }
       : {
           titleBarStyle: 'hiddenInset' as const,
-          trafficLightPosition: { x: 4, y: 4 } as any,
+          trafficLightPosition: { x: 10, y: 4 } as any,
         }),
     resizable: true,
     minimizable: true,

@@ -3849,6 +3849,28 @@ export function RemoteChatPage() {
     !error &&
     (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
   );
+  const shouldUseStartupSplashLoader =
+    typeof document !== 'undefined' && Boolean(document.getElementById('initial-startup-screen'));
+
+  useEffect(() => {
+    const splash = document.getElementById('initial-startup-screen');
+    if (!splash) {
+      return;
+    }
+
+    if (showSessionLoading || showBootstrapLoading) {
+      return;
+    }
+
+    splash.classList.add('startup-hidden');
+    const removeTimer = window.setTimeout(() => {
+      splash.remove();
+    }, 600);
+
+    return () => {
+      window.clearTimeout(removeTimer);
+    };
+  }, [showBootstrapLoading, showSessionLoading]);
 
   return (
     <div
@@ -3856,12 +3878,16 @@ export function RemoteChatPage() {
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
       {showSessionLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <div className="flex flex-col items-center gap-3">
-            <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-            <p className="text-sm text-slate-400">{t('webApp.loadingConversations')}</p>
+        shouldUseStartupSplashLoader ? (
+          <div className="flex flex-1" aria-hidden="true" />
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <div className="flex flex-col items-center gap-3">
+              <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
+              <p className="text-sm text-slate-400">{t('webApp.loadingConversations')}</p>
+            </div>
           </div>
-        </div>
+        )
       ) : hasMainContent ? (
         <main className="flex flex-1 min-h-0 max-h-full flex-col overflow-hidden">
           <ChatDialog
@@ -3898,16 +3924,20 @@ export function RemoteChatPage() {
           />
         </main>
       ) : showBootstrapLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <div className="flex flex-col items-center gap-3 text-center">
-            <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
-            <p className="text-sm text-slate-300">
-              {isInitializing || !isAuthenticated
-                ? t('common.status.loading')
-                : t('webApp.loadingConversations')}
-            </p>
+        shouldUseStartupSplashLoader ? (
+          <div className="flex flex-1" aria-hidden="true" />
+        ) : (
+          <div className="flex flex-1 items-center justify-center">
+            <div className="flex flex-col items-center gap-3 text-center">
+              <Loader2 className="h-8 w-8 animate-spin text-blue-400" />
+              <p className="text-sm text-slate-300">
+                {isInitializing || !isAuthenticated
+                  ? t('common.status.loading')
+                  : t('webApp.loadingConversations')}
+              </p>
+            </div>
           </div>
-        </div>
+        )
       ) : null}
     </div>
   );

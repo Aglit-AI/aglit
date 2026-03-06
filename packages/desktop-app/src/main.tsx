@@ -1,9 +1,6 @@
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 
-import '@fontsource/dancing-script/500.css';
-import '@fontsource/dancing-script/600.css';
-import '@fontsource/dancing-script/700.css';
 import '@fontsource/manrope/300.css';
 import '@fontsource/manrope/400.css';
 import '@fontsource/manrope/500.css';
@@ -177,10 +174,10 @@ root.render(
   </QueryClientProvider>
 );
 
-// For remote chat mode, hide splash immediately after React mounts
-// For desktop app, App.tsx controls when splash hides (after APIs load)
+// For remote chat, RemoteChatPage now controls when splash hides so there is no
+// handoff to a second loading surface. Desktop app still hides after APIs load.
 scheduleDependencyStatusMessage();
-if (isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode) {
+if (isRemoteAglitMode || isAvatarTestMode) {
   window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
       scheduleInitialSplashHide();

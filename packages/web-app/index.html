@@ -109,10 +109,11 @@
         window.__AGLIT_SHOW_STARTUP_SPLASH__ = shouldShowSplash;
       })();
     </script>
+    <link rel="preload" href="/startup-triangle-overlay.svg" as="image" />
     <!-- Inline critical styles to prevent white flash before CSS loads -->
     <style>
       :root {
-        font-family: 'Inter Tight', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
       html,
       body {
@@ -133,8 +134,8 @@
         display: none;
         align-items: center;
         justify-content: center;
-        background: #020617;
-        color: #cdd4f7;
+        background: #071326 !important;
+        color: #dbeafe;
         overflow: hidden;
         transition: opacity 320ms ease-out, visibility 320ms ease-out;
       }
@@ -146,78 +147,115 @@
         visibility: hidden;
         pointer-events: none;
       }
-      .startup-screen .startup-grid {
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
-        background-size: 120px 120px;
-        opacity: 0.8;
+      .startup-screen .startup-ambient {
+        display: none;
+      }
+      .startup-screen .startup-ambient span {
+        display: none;
       }
       .startup-screen .startup-content {
-        position: relative;
-        z-index: 10;
+        position: absolute;
+        inset: 0;
+        z-index: 14;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 20px;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        border-radius: 0;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+        overflow: hidden;
         text-align: center;
-        padding: 2rem;
+      }
+      .startup-screen .startup-content::before {
+        display: none;
+      }
+      .startup-screen .startup-content::after {
+        content: '';
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(82vw, 1160px);
+        height: min(68vh, 640px);
+        transform: translate(-50%, -53%);
+        background: url('/startup-triangle-overlay.svg');
+        background-size: 100% 100%;
+        background-position: center;
+        background-repeat: no-repeat;
+        mask-image: radial-gradient(
+          ellipse 72% 56% at 50% 50%,
+          #000 56%,
+          rgba(0, 0, 0, 0.6) 70%,
+          transparent 90%
+        );
+        -webkit-mask-image: radial-gradient(
+          ellipse 72% 56% at 50% 50%,
+          #000 56%,
+          rgba(0, 0, 0, 0.6) 70%,
+          transparent 90%
+        );
+        image-rendering: auto;
+        opacity: 1;
+        pointer-events: none;
       }
       .startup-screen .startup-logo {
-        width: 64px;
-        height: 64px;
-        border-radius: 16px;
-        background: linear-gradient(135deg, #3b82f6, #22d3ee);
-        box-shadow: 0 10px 25px rgba(59, 130, 246, 0.3);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        display: none;
       }
       .startup-screen .startup-logo img {
-        width: 36px;
-        height: 36px;
-        filter: brightness(0) invert(1);
+        display: none;
+      }
+      .startup-screen p {
+        margin: 0;
+        font-size: 0.95rem;
+        font-weight: 600;
+        letter-spacing: 0.015em;
+        color: #dbeafe;
+      }
+      .startup-screen #initial-startup-status {
+        display: none !important;
       }
       .startup-screen .startup-progress {
-        width: 200px;
-        height: 4px;
-        border-radius: 999px;
-        background: rgba(226, 232, 240, 0.16);
-        overflow: hidden;
+        display: none !important;
       }
-      .startup-screen .startup-progress .bar {
-        width: 95%;
-        height: 100%;
-        background: linear-gradient(90deg, #3b82f6, #2dd4bf, #3b82f6);
-        background-size: 200% 100%;
-        transform-origin: left;
-        animation: startup-progress-initial 5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
+      .startup-screen .startup-definition {
+        position: absolute;
+        z-index: 3;
+        left: 50%;
+        bottom: 32px;
+        transform: translateX(-50%);
+        margin: 0;
+        font-size: 16px;
+        line-height: 16px;
+        font-style: normal;
+        font-weight: 500;
+        font-family: Georgia, serif;
+        letter-spacing: 0.01em;
+        color: rgba(226, 232, 240, 0.95);
+        white-space: nowrap;
+        text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
+        pointer-events: none;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
       }
-      @keyframes startup-progress-initial {
-        0% {
-          transform: scaleX(0.5);
-          transform-origin: left;
-        }
-        100% {
-          transform: scaleX(1);
-        }
+      .startup-screen .startup-definition .term {
+        font-style: italic;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: rgba(191, 219, 254, 0.98);
+        font-family: Georgia, serif;
       }
-      @keyframes startup-shimmer {
-        0%,
-        100% {
-          background-position: 200% 0;
-        }
-        50% {
-          background-position: -200% 0;
-        }
+      .startup-screen .startup-definition .part {
+        opacity: 0.9;
+        margin: 0 0.18rem 0 0.12rem;
       }
     </style>
   </head>
   <body>
     <div id="initial-startup-screen" class="startup-screen">
-      <div class="startup-grid"></div>
+      <div class="startup-ambient"></div>
       <div class="startup-content">
         <div class="startup-logo">
           <img src="/logo-icon.png" alt="Aglit AI logo" />
@@ -225,6 +263,10 @@
         <div class="startup-progress">
           <div class="bar"></div>
         </div>
+        <p id="initial-startup-status">Starting Aglit AI...</p>
+        <p class="startup-definition">
+          <span class="term">aglit</span><span class="part">(n.)</span>a little agent that runs on your computer
+        </p>
       </div>
     </div>
     <div id="root"></div>

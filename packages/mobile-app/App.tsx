@@ -111,6 +111,7 @@ import {
 } from 'lucide-react-native';
 
 import { type MobileAnalyticsParams, initMobileAnalytics, trackMobileEvent } from './analytics';
+import { StartupSplash } from './components/StartupSplash';
 import {
   type MobileHomeWidgetItem,
   MobileHomeWidgetsSection,
@@ -1094,7 +1095,6 @@ const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;
 const CHAT_LANDING_SUGGESTION_CARD_WIDTH = 232;
 const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
-const HOME_WIDGET_REFRESH_INTERVAL_MS = 5_000;
 
 type AuthPayload = {
   accessToken?: string | null;
@@ -1652,26 +1652,30 @@ const getChatLandingPrimaryWorkspaceName = (option: ChatLandingAglitOption): str
   );
 };
 
+const getChatLandingWorkspaceHierarchyLine = (option: ChatLandingAglitOption): string | null => {
+  if (option.kind === 'default') {
+    return 'User';
+  }
+
+  const organizationLabel = firstNonEmptyString(option.organizationName, option.organizationId);
+  const teamLabel = firstNonEmptyString(option.teamName, option.teamId);
+  const hierarchyParts = [organizationLabel, teamLabel].filter(
+    (part): part is string => typeof part === 'string' && part.trim().length > 0
+  );
+
+  if (hierarchyParts.length === 0) {
+    return null;
+  }
+
+  return hierarchyParts.join(' > ');
+};
+
 const getChatLandingWorkspaceScopeLine = (option: ChatLandingAglitOption): string | null => {
   if (option.kind === 'default') {
     return 'Aglit AI';
   }
 
-  const scopeParts = [option.companyName || option.companyId];
-  if (option.organizationName || option.organizationId) {
-    scopeParts.push(option.organizationName || option.organizationId);
-  }
-
-  const normalizedScopeParts = scopeParts.filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-
-  if (normalizedScopeParts.length === 0) {
-    return null;
-  }
-
-  const scopeLine = normalizedScopeParts.join(' > ');
-  return scopeLine !== getChatLandingPrimaryWorkspaceName(option) ? scopeLine : null;
+  return getChatLandingWorkspaceHierarchyLine(option);
 };
 
 const getChatLandingAglitSectionKey = (
@@ -1701,35 +1705,23 @@ const getPreferredChatLandingAglitId = (options: readonly ChatLandingAglitOption
 
 const getChatLandingBadgeTitle = (option: ChatLandingAglitOption): string => {
   if (option.kind === 'default') {
-    return 'Aglit AI';
+    return 'Default';
   }
 
-  return (
-    firstNonEmptyString(option.companyName, option.companyId, option.label, 'Aglit AI') ||
-    'Aglit AI'
-  );
+  return getChatLandingPrimaryWorkspaceName(option);
 };
 
 const getChatLandingBadgeSubtitle = (option: ChatLandingAglitOption): string => {
   if (option.kind === 'default') {
-    return 'User';
+    return 'Default';
   }
 
-  const organizationLabel = firstNonEmptyString(option.organizationName, option.organizationId);
-  const teamLabel = firstNonEmptyString(option.teamName, option.teamId);
-  const scopeParts = [
-    organizationLabel ? `Org ${organizationLabel}` : null,
-    teamLabel ? `Team ${teamLabel}` : null,
-  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
-
-  if (scopeParts.length > 0) {
-    return scopeParts.join(' / ');
-  }
-
-  return (
-    firstNonEmptyString(option.label, option.companyName, option.companyId, 'Workspace') ||
-    'Workspace'
+  const companyLabel = firstNonEmptyString(option.companyName, option.companyId);
+  const hierarchyLine = getChatLandingWorkspaceHierarchyLine(option);
+  const parts = [companyLabel, hierarchyLine].filter(
+    (part): part is string => typeof part === 'string' && part.trim().length > 0
   );
+  return parts.join(' > ') || 'Workspace';
 };
 
 const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
@@ -2084,6 +2076,9 @@ function AppContent(): React.JSX.Element {
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [agentsLoading, setAgentsLoading] = useState(false);
   const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [agentExamplePhrasesById, setAgentExamplePhrasesById] = useState<Record<string, string[]>>(
+    {}
+  );
   const [availableHomeReferences, setAvailableHomeReferences] = useState<HomeTrackedReference[]>(
     []
   );
@@ -2103,6 +2098,8 @@ function AppContent(): React.JSX.Element {
   const [chatPreviewImageBySessionId, setChatPreviewImageBySessionId] = useState<
     Record<string, string>
   >({});
+  const [mainScrollEnabled, setMainScrollEnabled] = useState(true);
+  const ignoreSuggestionPressUntilRef = useRef(0);
   const chatPreviewImageCacheRef = useRef<Record<string, string>>({});
   const [tasks, setTasks] = useState<TaskSummary[]>([]);
   const [tasksLoading, setTasksLoading] = useState(false);
@@ -2233,7 +2230,6 @@ function AppContent(): React.JSX.Element {
   const hasUserSelectedChatLandingAglitRef = useRef(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
-  const [chatLandingVisibleStart, setChatLandingVisibleStart] = useState(0);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
@@ -2257,12 +2253,7 @@ function AppContent(): React.JSX.Element {
   const derivedAesKeyRef = useRef<Uint8Array | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const loaderGridPatternId = useMemo(
-    () => `chatLoaderGrid-${Math.random().toString(36).slice(2)}`,
-    []
-  );
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
-  const loaderProgress = useRef(new Animated.Value(0)).current;
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
   const logAppEvent = useCallback(
@@ -2317,73 +2308,7 @@ function AppContent(): React.JSX.Element {
     } catch {}
   }, [activeChat?.agentId, activeChat?.sessionId, windowWidth, windowHeight]);
 
-  useEffect(() => {
-    loaderProgress.setValue(0);
-    Animated.timing(loaderProgress, {
-      toValue: 1,
-      duration: 2500,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [loaderProgress, activeChat?.agentId, activeChat?.sessionId]);
-
-  const renderChatLoadingScreen = useCallback(() => {
-    // Mobile loader goes 0-50%, RemoteChatPage continues 50-100%
-    const progressWidth = loaderProgress.interpolate({
-      inputRange: [0, 1],
-      outputRange: [0, 96],
-    });
-    return (
-      <View style={styles.chatLoader}>
-        <View style={styles.loaderBackground} />
-        <Svg width={windowWidth} height={windowHeight} style={styles.loaderGrid}>
-          <Defs>
-            <Pattern
-              id={loaderGridPatternId}
-              width="120"
-              height="120"
-              patternUnits="userSpaceOnUse"
-            >
-              <Line x1="0" y1="0" x2="0" y2="120" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
-              <Line x1="0" y1="0" x2="120" y2="0" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
-            </Pattern>
-          </Defs>
-          <Rect
-            width={windowWidth}
-            height={windowHeight}
-            fill={`url(#${loaderGridPatternId})`}
-            opacity={0.8}
-          />
-        </Svg>
-
-        <View style={styles.loaderContent}>
-          <LinearGradient
-            colors={['#3b82f6', '#22d3ee']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.loaderLogoBox}
-          >
-            <Image
-              source={require('./assets/icon-trimmed.png')}
-              style={styles.loaderLogo}
-              resizeMode="contain"
-            />
-          </LinearGradient>
-
-          <View style={styles.loaderProgressTrack}>
-            <Animated.View style={[styles.loaderProgressAnimated, { width: progressWidth }]}>
-              <LinearGradient
-                colors={['#3b82f6', '#22d3ee', '#3b82f6']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.loaderProgressBar}
-              />
-            </Animated.View>
-          </View>
-        </View>
-      </View>
-    );
-  }, [loaderGridPatternId, windowHeight, windowWidth, loaderProgress]);
+  const renderChatLoadingScreen = useCallback(() => <StartupSplash />, []);
 
   const clearBiometricTimer = useCallback(() => {
     if (biometricTimerRef.current) {
@@ -8368,6 +8293,101 @@ true;
     ]
   );
 
+  const executeAgentTool = useCallback(
+    async (args: Record<string, unknown>, reason: string): Promise<Record<string, unknown>> => {
+      if (!hasSession) {
+        throw new Error('Sign in to load agent details.');
+      }
+
+      const getBearerToken = async (): Promise<string> => {
+        let token = accessTokenRef.current;
+        if (!token) {
+          await refreshAccessTokenSafely();
+          token = accessTokenRef.current;
+        }
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      };
+
+      const executeOnce = async (): Promise<Response> => {
+        const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+        const agentToolUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+            resolvedAgent.baseAgentId
+          )}/tools/execute`,
+          resolvedAgent.deviceId
+        );
+        const requestPayload = {
+          params: {
+            name: 'p1_agent',
+            arguments: {
+              ...args,
+              x_aglit_ai_tool_reason: reason,
+            },
+          },
+        };
+        const signedRequest = buildSignedRequest('POST', requestPayload, {
+          encrypt: true,
+        });
+        const bearerToken = await getBearerToken();
+        const headers = {
+          ...signedRequest.headers,
+          Authorization: signedRequest.headers.Authorization || bearerToken,
+          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
+        };
+        return fetch(agentToolUrl, {
+          method: 'POST',
+          headers,
+          body: signedRequest.body,
+        });
+      };
+
+      let response = await executeOnce();
+      if (response.status === 401) {
+        await refreshAccessTokenSafely();
+        response = await executeOnce();
+      }
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        if (response.status === 403) {
+          await handleAccountDeleted();
+        }
+        const error = new Error(
+          errorPayload?.message ||
+            errorPayload?.error ||
+            `Agent request failed (${response.status})`
+        ) as Error & { status?: number; body?: unknown };
+        error.status = response.status;
+        error.body = errorPayload;
+        throw error;
+      }
+
+      const rawData = await response.json();
+      const decryptedData = decryptResponseData<unknown>(rawData);
+      const parsedResult = parseToolExecutionResult(decryptedData);
+      if (!parsedResult) {
+        throw new Error('Invalid agent tool response');
+      }
+      if (parsedResult.success === false) {
+        const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
+        throw new Error(detail || 'Agent action failed');
+      }
+      return parsedResult;
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildSignedRequest,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      parseToolExecutionResult,
+      refreshAccessTokenSafely,
+    ]
+  );
+
   const loadTasks = useCallback(async () => {
     if (!hasSession) {
       setTasks([]);
@@ -8604,32 +8624,6 @@ true;
       resetRemoteAccessCredentials,
     ]
   );
-
-  useEffect(() => {
-    if (!hasSession) {
-      return undefined;
-    }
-
-    const refreshWidgets = () => {
-      if (AppState.currentState !== 'active') {
-        return;
-      }
-      void loadHomeWidgets({ silent: true });
-    };
-
-    const appStateSubscription = AppState.addEventListener('change', nextState => {
-      if (nextState === 'active') {
-        void loadHomeWidgets({ silent: true });
-      }
-    });
-
-    const refreshInterval = setInterval(refreshWidgets, HOME_WIDGET_REFRESH_INTERVAL_MS);
-
-    return () => {
-      clearInterval(refreshInterval);
-      appStateSubscription.remove();
-    };
-  }, [hasSession, loadHomeWidgets]);
 
   useEffect(() => {
     let cancelled = false;
@@ -9777,8 +9771,8 @@ true;
         primaryAssistantAgentId: resolvedAssistant.id || ROOT_AGENT_ID,
         primaryAssistantName:
           firstNonEmptyString(
-            explicitAssistant?.name,
             reference.primaryAssistantName,
+            explicitAssistant?.name,
             resolvedAssistant.name,
             ROOT_AGENT_NAME
           ) ?? ROOT_AGENT_NAME,
@@ -9885,18 +9879,15 @@ true;
   const selectedChatLandingAgentName = useMemo(
     () =>
       firstNonEmptyString(
-        selectedChatLandingAgentSummary?.name,
         selectedChatLandingAglit.primaryAssistantName,
+        selectedChatLandingAgentSummary?.name,
         ROOT_AGENT_NAME
       ) ?? ROOT_AGENT_NAME,
     [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantName]
   );
   const chatLandingTitleLabel = useMemo(
-    () =>
-      selectedChatLandingAglit.kind === 'reference'
-        ? selectedChatLandingAglit.label
-        : selectedChatLandingAgentName,
-    [selectedChatLandingAgentName, selectedChatLandingAglit]
+    () => selectedChatLandingAgentName,
+    [selectedChatLandingAgentName]
   );
   const chatLandingBadgeTitle = useMemo(
     () => getChatLandingBadgeTitle(selectedChatLandingAglit),
@@ -9917,6 +9908,11 @@ true;
     [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantShortDescription]
   );
   const chatLandingExamplePhrases = useMemo(() => {
+    const cachedPhrases = agentExamplePhrasesById[selectedChatLandingAgentId];
+    if (Array.isArray(cachedPhrases) && cachedPhrases.length > 0) {
+      return cachedPhrases.slice(0, 4);
+    }
+
     const agentRecord = selectedChatLandingAgentSummary as
       | ({ examplePhrases?: unknown } & AgentSummary)
       | null;
@@ -9937,7 +9933,75 @@ true;
       })
       .filter(Boolean)
       .slice(0, 4);
-  }, [selectedChatLandingAgentSummary]);
+  }, [agentExamplePhrasesById, selectedChatLandingAgentId, selectedChatLandingAgentSummary]);
+
+  useEffect(() => {
+    if (
+      !hasSession ||
+      !selectedChatLandingAgentId ||
+      agentExamplePhrasesById[selectedChatLandingAgentId]
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async () => {
+      try {
+        const result = await executeAgentTool(
+          {
+            action: 'get',
+            agentId: selectedChatLandingAgentId,
+          },
+          'UI: Load mobile chat landing example phrases'
+        );
+        if (cancelled) {
+          return;
+        }
+
+        const agentRecord =
+          result.agent && typeof result.agent === 'object'
+            ? (result.agent as Record<string, unknown>)
+            : null;
+        const rawPhrases = Array.isArray(agentRecord?.examplePhrases)
+          ? agentRecord.examplePhrases
+          : [];
+        const normalizedPhrases = rawPhrases
+          .map((phrase: unknown) => {
+            if (typeof phrase === 'string') {
+              return phrase.trim();
+            }
+            if (
+              phrase &&
+              typeof phrase === 'object' &&
+              typeof (phrase as { phrase?: unknown }).phrase === 'string'
+            ) {
+              return (phrase as { phrase: string }).phrase.trim();
+            }
+            return '';
+          })
+          .filter(Boolean)
+          .slice(0, 8);
+
+        setAgentExamplePhrasesById(prev => ({
+          ...prev,
+          [selectedChatLandingAgentId]: normalizedPhrases,
+        }));
+      } catch (error) {
+        if (!cancelled) {
+          console.warn('[mobile-chat-home] Failed to load agent example phrases', error);
+          setAgentExamplePhrasesById(prev => ({
+            ...prev,
+            [selectedChatLandingAgentId]: [],
+          }));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [agentExamplePhrasesById, executeAgentTool, hasSession, selectedChatLandingAgentId]);
 
   const scopedTasks = useMemo<TaskSummary[]>(() => {
     if (selectedHomeScope.kind === 'all') {
@@ -11832,17 +11896,19 @@ true;
     () => [
       ...homeTasks.slice(0, 4).map(task => ({
         id: `task-${task.id}`,
+        kind: 'task' as const,
         title:
           typeof task.name === 'string' && task.name.trim().length > 0
             ? task.name.trim()
             : t('mobileApp.tasks.untitledTask'),
-        icon: CalendarClock as LucideIcon,
+        icon: Play as LucideIcon,
         onPress: () => void runTaskFromHome(task),
       })),
       ...chatLandingExamplePhrases.map((phrase: string, index: number) => ({
         id: `phrase-${index}`,
+        kind: 'phrase' as const,
         title: phrase,
-        icon: CalendarClock as LucideIcon,
+        icon: SparklesIcon as LucideIcon,
         onPress: () => {
           void handleSubmitChatLanding(phrase);
         },
@@ -11850,17 +11916,6 @@ true;
     ],
     [chatLandingExamplePhrases, handleSubmitChatLanding, homeTasks, runTaskFromHome, t]
   );
-  const chatLandingVisibleSuggestions = useMemo(() => {
-    if (chatLandingSuggestionItems.length <= 3) {
-      return chatLandingSuggestionItems;
-    }
-
-    return Array.from({ length: 3 }, (_, index) => {
-      const itemIndex = (chatLandingVisibleStart + index) % chatLandingSuggestionItems.length;
-      return chatLandingSuggestionItems[itemIndex];
-    });
-  }, [chatLandingSuggestionItems, chatLandingVisibleStart]);
-
   useEffect(() => {
     const hasSelectedOption = chatLandingAglitOptions.some(
       option => option.id === selectedChatLandingAglitId
@@ -11933,13 +11988,13 @@ true;
                             >
                               <View style={styles.chatLandingPickerOptionText}>
                                 <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
-                                  {getChatLandingPrimaryWorkspaceName(option)}
+                                  {getChatLandingBadgeTitle(option)}
                                 </Text>
                                 <Text
                                   style={styles.chatLandingPickerOptionSubtitle}
                                   numberOfLines={1}
                                 >
-                                  {getChatLandingWorkspaceScopeLine(option) ?? 'Aglit AI'}
+                                  {getChatLandingBadgeSubtitle(option)}
                                 </Text>
                               </View>
                               {isSelected ? (
@@ -12249,12 +12304,10 @@ true;
                 const previewImageDataUrl = chatPreviewImageBySessionId[conversation.id];
                 const previewParts = resolveConversationPreviewParts(conversation);
                 const hasPreviewText = Boolean(
-                  previewParts.firstMessage ||
-                  previewParts.latestMessage ||
-                  previewParts.fallbackText
+                  previewParts.latestMessage || previewParts.fallbackText
                 );
-                const userPreviewText = previewParts.firstMessage || previewParts.fallbackText;
-                const assistantPreviewText = previewParts.latestMessage;
+                const assistantPreviewText =
+                  previewParts.latestMessage || previewParts.fallbackText;
                 const agentMetaLabel =
                   stripPastedTags(
                     firstNonEmptyString(
@@ -12308,19 +12361,6 @@ true;
                       </View>
                       {hasPreviewText ? (
                         <View style={styles.menuItemPreviewTextGroup}>
-                          {userPreviewText ? (
-                            <View style={styles.menuItemPreviewLine}>
-                              <User
-                                size={11}
-                                color="#94a3b8"
-                                strokeWidth={2.1}
-                                style={styles.menuItemPreviewLineIcon}
-                              />
-                              <Text style={styles.menuItemPreviewUserText} numberOfLines={1}>
-                                {stripPastedTags(userPreviewText)}
-                              </Text>
-                            </View>
-                          ) : null}
                           {assistantPreviewText ? (
                             <View style={styles.menuItemPreviewLine}>
                               <Bot
@@ -12341,19 +12381,6 @@ true;
                                 {stripPastedTags(assistantPreviewText)}
                               </Text>
                             </View>
-                          ) : null}
-                          {!userPreviewText && !assistantPreviewText ? (
-                            <Text
-                              style={[
-                                styles.menuItemSubtitle,
-                                previewParts.latestIsReasoning
-                                  ? styles.menuItemSubtitleItalic
-                                  : undefined,
-                              ]}
-                              numberOfLines={2}
-                            >
-                              {stripPastedTags(previewParts.fallbackText ?? '')}
-                            </Text>
                           ) : null}
                         </View>
                       ) : null}
@@ -13094,19 +13121,6 @@ true;
     return () => clearTimeout(timer);
   }, [chatReady]);
 
-  useEffect(() => {
-    if (selectedMainSection !== 'chat' || chatLandingSuggestionItems.length <= 3) {
-      setChatLandingVisibleStart(0);
-      return;
-    }
-
-    const timer = setInterval(() => {
-      setChatLandingVisibleStart(prev => (prev + 1) % chatLandingSuggestionItems.length);
-    }, 3200);
-
-    return () => clearInterval(timer);
-  }, [chatLandingSuggestionItems.length, selectedMainSection]);
-
   const statusBarColor = '#020617';
 
   const appContent = (
@@ -13227,6 +13241,7 @@ true;
         <ScrollView
           ref={mainScrollViewRef}
           style={styles.mainScrollView}
+          scrollEnabled={mainScrollEnabled}
           contentContainerStyle={styles.content}
           refreshControl={
             hasSession ? (
@@ -13371,15 +13386,40 @@ true;
                 </View>
 
                 <View style={styles.chatLandingBottomSection}>
-                  {chatLandingVisibleSuggestions.length > 0 ? (
-                    <View style={styles.chatLandingSuggestionColumn}>
-                      {chatLandingVisibleSuggestions.map(item => {
+                  {chatLandingSuggestionItems.length > 0 ? (
+                    <ScrollView
+                      style={styles.chatLandingSuggestionScrollView}
+                      contentContainerStyle={styles.chatLandingSuggestionColumn}
+                      showsVerticalScrollIndicator={false}
+                      nestedScrollEnabled
+                      onTouchStart={() => setMainScrollEnabled(false)}
+                      onTouchEnd={() => setMainScrollEnabled(true)}
+                      onScrollBeginDrag={() => {
+                        ignoreSuggestionPressUntilRef.current = Date.now() + 250;
+                      }}
+                      onScrollEndDrag={() => {
+                        setMainScrollEnabled(true);
+                        ignoreSuggestionPressUntilRef.current = Date.now() + 180;
+                      }}
+                      onMomentumScrollEnd={() => {
+                        setMainScrollEnabled(true);
+                        ignoreSuggestionPressUntilRef.current = Date.now() + 120;
+                      }}
+                      keyboardShouldPersistTaps="handled"
+                    >
+                      {chatLandingSuggestionItems.map(item => {
                         const Icon = item.icon;
                         return (
                           <TouchableOpacity
                             key={item.id}
                             style={styles.chatLandingSuggestionCard}
-                            onPress={item.onPress}
+                            onPress={() => {
+                              setMainScrollEnabled(true);
+                              if (Date.now() < ignoreSuggestionPressUntilRef.current) {
+                                return;
+                              }
+                              item.onPress();
+                            }}
                             activeOpacity={0.88}
                           >
                             {Icon ? <Icon size={14} color="#7dd3fc" strokeWidth={2.2} /> : null}
@@ -13389,7 +13429,7 @@ true;
                           </TouchableOpacity>
                         );
                       })}
-                    </View>
+                    </ScrollView>
                   ) : null}
 
                   <View style={styles.chatLandingComposerCard}>
@@ -14753,8 +14793,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  chatLandingSuggestionScrollView: {
+    height: 170,
+  },
   chatLandingSuggestionColumn: {
     gap: 8,
+    paddingRight: 2,
   },
   chatLandingPickerOverlay: {
     flex: 1,

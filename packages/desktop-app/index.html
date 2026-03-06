@@ -5,17 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' blob: http://localhost:* https://static.cloudflareinsights.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https: http://localhost:* aglit-ai: https://www.google-analytics.com; media-src 'self' data: blob: http://localhost:* https: aglit-ai:; connect-src 'self' blob: http://localhost:* ws://localhost:* https://api.anthropic.com https://*.googleapis.com https://accounts.google.com https://cloudflareinsights.com https://www.google-analytics.com https://region1.google-analytics.com https://analytics.google.com https://region1.analytics.google.com https://www.googletagmanager.com https://*.aglit.ai wss://*.aglit.ai https://*.trycloudflare.com wss://*.trycloudflare.com; worker-src 'self' blob:; frame-src 'self' http://localhost:* https://drive.google.com https://*.googleapis.com https://accounts.google.com https://*.aglit.ai https://*.trycloudflare.com; form-action 'self' 'unsafe-inline' https://*.aglit.ai https://54742686000f9a2d5423f70e6b01761ebb160ce5.aglit.ai https://*.trycloudflare.com https://claude.ai https://chatgpt.com https://playground.ai.cloudflare.com https://claude.ai;">
     <title>Aglit AI</title>
+    <script>
+      (function() {
+        var path = window.location.pathname || '';
+        var search = window.location.search || '';
+        var isRemoteChat =
+          path.indexOf('/remote-access') !== -1 ||
+          path.indexOf('/public-') !== -1 ||
+          search.indexOf('agentId=') !== -1 ||
+          /^\/agents\/[^/]+\/chats/.test(path) ||
+          window.__CHAT_MODE__ === 'public' ||
+          window.__CHAT_MODE__ === 'user';
+        if (isRemoteChat) {
+          document.documentElement.classList.add('remote-chat-mode');
+        }
+      })();
+    </script>
     <link rel="icon" type="image/png" href="/favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter+Tight:ital,wght@0,300..900;1,300..900&family=Manrope:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    >
+    <link rel="preload" href="/startup-triangle-overlay.svg" as="image" />
+    <link rel="preload" href="/startup-triangle-overlay-vertical.svg" as="image" />
     <!-- Inline critical styles to prevent white flash before CSS loads -->
     <style>
       :root {
-        font-family: 'Inter Tight', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
       }
       html,
       body {
@@ -163,22 +175,25 @@
         bottom: 32px;
         transform: translateX(-50%);
         margin: 0;
-        font-size: 0.98rem;
+        font-size: 16px;
+        line-height: 16px;
         font-style: normal;
         font-weight: 500;
-        font-family: Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+        font-family: Georgia, serif;
         letter-spacing: 0.01em;
         color: rgba(226, 232, 240, 0.95);
         white-space: nowrap;
         text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
         pointer-events: none;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
       }
       .startup-screen .startup-definition .term {
         font-style: italic;
         font-weight: 700;
         letter-spacing: 0.02em;
         color: rgba(191, 219, 254, 0.98);
-        font-family: Garamond, 'Baskerville Old Face', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+        font-family: Georgia, serif;
       }
       .startup-screen .startup-definition .part {
         opacity: 0.9;
@@ -230,40 +245,38 @@
         }
       }
 
-      /* Remote chat mode styles - match mobile loading screen */
+      /* Remote chat mode uses the same splash art, but with a vertical triangle composition */
+      html.remote-chat-mode .startup-screen,
       body.remote-chat-mode .startup-screen {
-        background: #020617;
+        background: #071326 !important;
       }
+      html.remote-chat-mode .startup-screen .startup-ambient,
       body.remote-chat-mode .startup-screen .startup-ambient {
         display: none;
       }
+      html.remote-chat-mode .startup-screen::before,
       body.remote-chat-mode .startup-screen::before {
-        content: '';
-        position: absolute;
-        inset: 0;
-        background-image:
-          linear-gradient(to bottom, rgba(56, 189, 248, 0.06) 1px, transparent 1px),
-          linear-gradient(to right, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
-        background-size: 120px 120px;
-        opacity: 0.8;
+        display: none;
       }
+      html.remote-chat-mode .startup-screen .startup-content,
       body.remote-chat-mode .startup-screen .startup-content {
-        gap: 20px;
+        gap: 0;
       }
-      body.remote-chat-mode .startup-screen .startup-progress {
-        width: 192px;
+      html.remote-chat-mode .startup-screen .startup-content::after,
+      body.remote-chat-mode .startup-screen .startup-content::after {
+        width: min(56vw, 560px);
+        height: min(84vh, 1040px);
+        transform: translate(-50%, -53%);
+        background: url('/startup-triangle-overlay-vertical.svg');
+        background-size: 100% 100%;
+        background-position: center;
+        background-repeat: no-repeat;
+        mask-image: none;
+        -webkit-mask-image: none;
       }
-      body.remote-chat-mode .startup-screen .startup-progress .bar {
-        animation: startup-progress-remote 2.5s ease-out forwards, startup-shimmer 1.8s ease-in-out infinite;
-      }
-      @keyframes startup-progress-remote {
-        0% {
-          transform: scaleX(0.5);
-          transform-origin: left;
-        }
-        100% {
-          transform: scaleX(1);
-        }
+      html.remote-chat-mode .startup-screen .startup-definition,
+      body.remote-chat-mode .startup-screen .startup-definition {
+        bottom: 48px;
       }
       @keyframes startup-shimmer {
         0%,
@@ -308,6 +321,7 @@
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
         if (isRemoteChat) {
+          document.documentElement.classList.add('remote-chat-mode');
           document.body.classList.add('remote-chat-mode');
         }
       })();
