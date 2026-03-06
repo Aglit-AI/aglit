@@ -163,6 +163,7 @@
     "opensheetmusicdisplay": "^1.9.5",
     "osmd-audio-player": "^0.7.0",
     "path-to-regexp": "^8.3.0",
+    "pdf-parse": "1.1.1",
     "playwright": "^1.55.0",
     "playwright-core": "^1.55.0",
     "playwright-extra": "^4.3.6",

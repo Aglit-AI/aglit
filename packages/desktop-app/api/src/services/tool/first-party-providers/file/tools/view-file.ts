@@ -29,6 +29,11 @@ interface ViewFileArgs {
   open_in_ide?: boolean;
 }
 
+interface PdfExtractionResult {
+  text: string;
+  pageCount: number;
+}
+
 const VISION_CAPABLE_PROVIDERS = new Set(['codex', 'claude', 'gemini', 'qwen']);
 // Providers with a known built-in image viewer tool (view_image).
 // For these, prefer view_image over inlining base64 into tool results.
@@ -51,6 +56,19 @@ export class ViewFileTool {
 
   get id(): string {
     return 'p1_file_view';
+  }
+
+  private async extractPdfText(filePath: string): Promise<PdfExtractionResult> {
+    const pdfParse: (dataBuffer: Buffer) => Promise<any> = require('pdf-parse');
+    const fileBuffer = fs.readFileSync(filePath);
+    const parsed = await pdfParse(fileBuffer);
+    const extractedText =
+      typeof parsed?.text === 'string' ? parsed.text.replace(/\u0000/g, '').trim() : '';
+
+    return {
+      text: extractedText,
+      pageCount: typeof parsed?.numpages === 'number' ? parsed.numpages : 0,
+    };
   }
 
   private validateArgs(args: any): asserts args is ViewFileArgs {
@@ -144,6 +162,109 @@ export class ViewFileTool {
       const mimeType = inferMimeTypeFromPath(absolutePath);
       const isImage = mimeType.startsWith('image/');
       const is3DModel = is3DModelMimeType(mimeType);
+      const isPdf = mimeType === 'application/pdf' || absolutePath.toLowerCase().endsWith('.pdf');
+
+      if (isPdf) {
+        const extraction = await this.extractPdfText(absolutePath);
+        const extractedText = extraction.text;
+
+        if (!extractedText) {
+          return {
+            content: [
+              {
+                type: 'text',
+                text:
+                  `PDF file: ${absolutePath} (${formatFileSize(stats.size)}). ` +
+                  'No embedded text was extracted (likely a scanned/image-only PDF). ' +
+                  'Use OCR on rendered pages if you need text from this document.',
+              },
+            ],
+            isError: false,
+            _meta: {
+              sessionId,
+              windowId,
+              filePath: absolutePath,
+              action: 'file_view',
+              isBinary: true,
+              mimeType,
+              fileSize: stats.size,
+              isPdf: true,
+              pageCount: extraction.pageCount,
+              sessionReadPath,
+              sessionReadLinkType,
+              assetEvent: createTextAssetEventMetadata({
+                filePath: absolutePath,
+                message: `PDF file (${formatFileSize(stats.size)})`,
+                content: `[PDF file without embedded text: ${absolutePath}]`,
+                format: 'plain',
+                metadata: {
+                  operation: 'file_view',
+                  isPdf: true,
+                  pageCount: extraction.pageCount,
+                  fileSize: stats.size,
+                  sessionReadPath,
+                  sessionReadLinkType,
+                },
+              }),
+            },
+          };
+        }
+
+        const maxContentLength =
+          context?.maxToolResponseSize === null
+            ? Infinity
+            : (context?.maxToolResponseSize ?? DEFAULT_MAX_TOOL_RESPONSE_SIZE);
+        const contentLength = extractedText.length;
+        const isTruncated = contentLength > maxContentLength;
+        let finalDisplayContent = isTruncated
+          ? extractedText.substring(0, maxContentLength)
+          : extractedText;
+
+        if (isTruncated) {
+          finalDisplayContent += `\n\n[TRUNCATED: Showing ${finalDisplayContent.length.toLocaleString()} of ${contentLength.toLocaleString()} characters from extracted PDF text.]`;
+        }
+
+        return {
+          content: [
+            {
+              type: 'text',
+              text: finalDisplayContent,
+            },
+          ],
+          isError: false,
+          _meta: {
+            sessionId,
+            windowId,
+            filePath: absolutePath,
+            action: 'file_view',
+            isPdf: true,
+            pageCount: extraction.pageCount,
+            isTruncated,
+            contentLength,
+            mimeType,
+            sessionReadPath,
+            sessionReadLinkType,
+            assetEvent: createTextAssetEventMetadata({
+              filePath: absolutePath,
+              message: `PDF: ${absolutePath}`,
+              content: extractedText,
+              format: 'plain',
+              metadata: {
+                operation: 'file_view',
+                isPdf: true,
+                pageCount: extraction.pageCount,
+                fileSize: stats.size,
+                contentLength,
+                isTruncated,
+                displayLength: finalDisplayContent.length,
+                sessionReadPath,
+                sessionReadLinkType,
+              },
+            }),
+          },
+        };
+      }
+
       if (isBinaryFilePath(absolutePath)) {
         const fileSize = formatFileSize(stats.size);
         const isUserInitiated = (args as any)?.__userInitiated === true;
