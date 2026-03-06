@@ -1,6 +1,6 @@
 import { AglitCardRail } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
-import { AglitSelector } from '@/components/aglit/AglitSelector';
+import { AglitSelector, toPrimaryWorkspaceName } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import { LiveStreamWindow } from '@/components/chat/live-stream/LiveStreamWindow';
 import {
@@ -51,9 +51,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const agentId = selectedAssistant?.id || ROOT_AGENT_ID;
   const agentDisplayName = selectedWorkspace.primaryAssistantName;
   const agentDescription = selectedWorkspace.primaryAssistantShortDescription;
+  const workspaceDisplayName = React.useMemo(
+    () => toPrimaryWorkspaceName(selectedWorkspace),
+    [selectedWorkspace]
+  );
   const chatTitle =
     selectedWorkspace.kind === 'reference'
-      ? `Chat with ${agentDisplayName} (${selectedWorkspace.label})`
+      ? workspaceDisplayName.toLowerCase() === agentDisplayName.toLowerCase()
+        ? `Chat with ${agentDisplayName}`
+        : `Chat with ${agentDisplayName} (${workspaceDisplayName})`
       : `Chat with ${agentDisplayName}`;
   const configuredExamplePhrases = React.useMemo(() => {
     const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
@@ -555,7 +561,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
             iconSrc="/logo-icon.png"
             whiteIcon={true}
             centerText={true}
-            useCursiveTitle={true}
             compactText={true}
           />
 

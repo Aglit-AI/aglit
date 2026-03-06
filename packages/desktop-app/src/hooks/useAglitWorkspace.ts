@@ -1,6 +1,7 @@
 import { typedApi } from '@/api/desktop-api';
 import {
   buildAglitWorkspaces,
+  getPreferredInitialAglitWorkspaceId,
   type AglitReferenceSummary,
   type AglitWorkspace,
 } from '@/components/aglit/aglitWorkspaceModel';
@@ -111,7 +112,7 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
     new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
   );
   if (candidateBases.length === 0) {
-    return [];
+    return null;
   }
 
   for (const baseUrl of candidateBases) {
@@ -139,13 +140,16 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
     }
   }
 
-  return [];
+  return null;
 };
 
 export function useAglitWorkspace(options?: { forcedReferenceId?: string | null }) {
   const agents = useAgentStore(state => state.agents);
   const activeAccess = useAglitAccessStore(state => state.activeAccess);
   const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
+  const hasPersistedSelectedAglitId = useSelectedAglitStore(
+    state => state.hasPersistedSelectedAglitId
+  );
   const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -212,6 +216,10 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     }
     return workspaces.length > 1;
   }, [forcedReferenceId, workspaces]);
+  const preferredWorkspaceId = useMemo(
+    () => getPreferredInitialAglitWorkspaceId(workspaces),
+    [workspaces]
+  );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
     if (forcedReferenceId) {
@@ -223,6 +231,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     }
     return (
       workspaces.find(workspace => workspace.id === selectedAglitId) ||
+      workspaces.find(workspace => workspace.id === preferredWorkspaceId) ||
       workspaces[0] || {
         id: DEFAULT_AGLIT_WORKSPACE_ID,
         kind: 'default',
@@ -233,17 +242,33 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
           'Your desktop AI assistant for work across apps, files, and the web.',
       }
     );
-  }, [forcedReferenceId, selectedAglitId, workspaces]);
+  }, [forcedReferenceId, preferredWorkspaceId, selectedAglitId, workspaces]);
 
   useEffect(() => {
     if (forcedReferenceId) {
       return;
     }
-    if (workspaces.some(workspace => workspace.id === selectedAglitId)) {
+    const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedAglitId);
+    if (!hasSelectedWorkspace) {
+      setSelectedAglitId(preferredWorkspaceId);
       return;
     }
-    setSelectedAglitId(DEFAULT_AGLIT_WORKSPACE_ID);
-  }, [forcedReferenceId, selectedAglitId, setSelectedAglitId, workspaces]);
+
+    if (
+      !hasPersistedSelectedAglitId &&
+      selectedAglitId === DEFAULT_AGLIT_WORKSPACE_ID &&
+      preferredWorkspaceId !== DEFAULT_AGLIT_WORKSPACE_ID
+    ) {
+      setSelectedAglitId(preferredWorkspaceId);
+    }
+  }, [
+    forcedReferenceId,
+    hasPersistedSelectedAglitId,
+    preferredWorkspaceId,
+    selectedAglitId,
+    setSelectedAglitId,
+    workspaces,
+  ]);
 
   return {
     canShowWorkspaceSelector,

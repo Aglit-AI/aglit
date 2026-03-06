@@ -19,22 +19,36 @@ type WorkspaceSection = {
   options: readonly AglitWorkspace[];
 };
 
-const formatWorkspaceOptionLabel = (workspace: AglitWorkspace): string => {
+const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
   if (workspace.kind === 'default') {
     return workspace.label;
   }
 
-  const scopeParts = [
-    workspace.companyName || workspace.companyId,
-    workspace.organizationName || workspace.organizationId,
-    workspace.teamName || workspace.teamId,
-  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+  return (
+    workspace.teamName || workspace.organizationName || workspace.companyName || workspace.label
+  );
+};
 
-  if (scopeParts.length === 0) {
-    return workspace.label;
+const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
+  if (workspace.kind === 'default') {
+    return 'Aglit AI';
   }
 
-  return `${workspace.label} - ${scopeParts.join(' / ')}`;
+  const scopeParts = [workspace.companyName || workspace.companyId];
+  if (workspace.organizationName || workspace.organizationId) {
+    scopeParts.push(workspace.organizationName || workspace.organizationId);
+  }
+
+  const normalizedScopeParts = scopeParts.filter(
+    (part): part is string => typeof part === 'string' && part.trim().length > 0
+  );
+
+  if (normalizedScopeParts.length === 0) {
+    return null;
+  }
+
+  const scopeLine = normalizedScopeParts.join(' > ');
+  return scopeLine !== toPrimaryWorkspaceName(workspace) ? scopeLine : null;
 };
 
 const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
@@ -110,7 +124,7 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
       <button
         type="button"
         onClick={() => setIsOpen(current => !current)}
-        className="flex w-full items-center gap-2 rounded-[18px] border border-sky-500/18 bg-[linear-gradient(180deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98))] px-2.5 py-1.5 text-left shadow-[0_12px_30px_-22px_rgba(37,99,235,0.65)] transition hover:border-sky-400/28 hover:bg-[linear-gradient(180deg,rgba(15,23,42,0.98),rgba(3,7,18,1))] focus:outline-none focus:ring-2 focus:ring-sky-500/28"
+        className="flex w-full items-center gap-2 rounded-[18px] border border-slate-800/90 bg-[linear-gradient(180deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98))] px-2.5 py-1.5 text-left shadow-[0_12px_30px_-22px_rgba(37,99,235,0.45)] transition hover:border-sky-900/60 hover:bg-[linear-gradient(180deg,rgba(15,23,42,0.98),rgba(3,7,18,1))] focus:outline-none focus-visible:border-sky-800/70 focus-visible:ring-1 focus-visible:ring-sky-900/45"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label="Select Aglit workspace"
@@ -131,10 +145,10 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
-            Aglit AI
+            {toWorkspaceScopeLine(selectedWorkspace) ?? 'Aglit AI'}
           </span>
           <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
-            {formatWorkspaceOptionLabel(selectedWorkspace)}
+            {toPrimaryWorkspaceName(selectedWorkspace)}
           </span>
         </span>
         <ChevronDown
@@ -144,7 +158,7 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
       </button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-[calc(100%+0.55rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-sky-500/16 bg-[linear-gradient(180deg,rgba(15,23,42,0.985),rgba(2,6,23,0.99))] p-2 shadow-[0_30px_80px_-28px_rgba(15,23,42,0.92)] backdrop-blur-xl">
+        <div className="absolute right-0 top-[calc(100%+0.55rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-slate-800/90 bg-[linear-gradient(180deg,rgba(15,23,42,0.985),rgba(2,6,23,0.99))] p-2 shadow-[0_30px_80px_-28px_rgba(15,23,42,0.92)] backdrop-blur-xl">
           <p className="px-2 pb-2 pt-1 text-[11px] leading-4 text-slate-400">
             Choose an Aglit workspace. Chat still opens with its primary assistant.
           </p>
@@ -167,16 +181,16 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
                         }}
                         className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
                           isSelected
-                            ? 'bg-blue-500/10 ring-1 ring-inset ring-sky-500/22'
+                            ? 'border border-sky-900/40 bg-blue-500/10'
                             : 'hover:bg-slate-900/88'
                         }`}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13px] font-semibold text-slate-100">
-                            {formatWorkspaceOptionLabel(workspace)}
+                          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-500/85">
+                            {toWorkspaceScopeLine(workspace) ?? 'Aglit AI'}
                           </span>
-                          <span className="block truncate text-[11px] font-medium text-slate-400">
-                            {workspace.primaryAssistantName}
+                          <span className="block truncate text-[13px] font-semibold text-slate-100">
+                            {toPrimaryWorkspaceName(workspace)}
                           </span>
                         </span>
                         {isSelected ? <Check size={16} className="shrink-0 text-sky-400" /> : null}
@@ -192,3 +206,5 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
     </div>
   );
 }
+
+export { toPrimaryWorkspaceName, toWorkspaceScopeLine };

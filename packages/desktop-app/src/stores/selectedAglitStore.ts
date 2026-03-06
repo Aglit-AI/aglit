@@ -5,22 +5,38 @@ export const DEFAULT_AGLIT_WORKSPACE_ID = 'default';
 
 interface SelectedAglitState {
   selectedAglitId: string;
+  hasPersistedSelectedAglitId: boolean;
   setSelectedAglitId: (aglitId: string) => void;
 }
 
-const readInitialSelectedAglitId = (): string => {
+const readInitialSelectedAglitState = (): {
+  selectedAglitId: string;
+  hasPersistedSelectedAglitId: boolean;
+} => {
   if (typeof window === 'undefined') {
-    return DEFAULT_AGLIT_WORKSPACE_ID;
+    return {
+      selectedAglitId: DEFAULT_AGLIT_WORKSPACE_ID,
+      hasPersistedSelectedAglitId: false,
+    };
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (typeof raw !== 'string') {
-      return DEFAULT_AGLIT_WORKSPACE_ID;
+      return {
+        selectedAglitId: DEFAULT_AGLIT_WORKSPACE_ID,
+        hasPersistedSelectedAglitId: false,
+      };
     }
     const normalized = raw.trim();
-    return normalized.length > 0 ? normalized : DEFAULT_AGLIT_WORKSPACE_ID;
+    return {
+      selectedAglitId: normalized.length > 0 ? normalized : DEFAULT_AGLIT_WORKSPACE_ID,
+      hasPersistedSelectedAglitId: normalized.length > 0,
+    };
   } catch {
-    return DEFAULT_AGLIT_WORKSPACE_ID;
+    return {
+      selectedAglitId: DEFAULT_AGLIT_WORKSPACE_ID,
+      hasPersistedSelectedAglitId: false,
+    };
   }
 };
 
@@ -36,11 +52,14 @@ const persistSelectedAglitId = (aglitId: string) => {
 };
 
 export const useSelectedAglitStore = create<SelectedAglitState>(set => ({
-  selectedAglitId: readInitialSelectedAglitId(),
+  ...readInitialSelectedAglitState(),
   setSelectedAglitId: aglitId =>
     set(() => {
       const normalized = aglitId.trim() || DEFAULT_AGLIT_WORKSPACE_ID;
       persistSelectedAglitId(normalized);
-      return { selectedAglitId: normalized };
+      return {
+        selectedAglitId: normalized,
+        hasPersistedSelectedAglitId: true,
+      };
     }),
 }));

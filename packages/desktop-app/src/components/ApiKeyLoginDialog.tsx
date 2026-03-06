@@ -10,6 +10,7 @@ import {
   clearPublicChatApiKey,
   getPublicChatApiKey,
   getRemoteUserAuthHeaders,
+  setDesktopDirectUrl,
   setPublicChatApiKey,
   setPublicChatAuthSessionId,
 } from '../config/api';
@@ -231,6 +232,7 @@ export const ApiKeyLoginDialog = memo(function ApiKeyLoginDialog({
           body: { apiKey: trimmedKey, cryptoEnabled: true },
           credentials: 'include',
         });
+        setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
 
         let responseBody: any = null;
         try {

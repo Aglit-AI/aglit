@@ -240,3 +240,15 @@ export const buildAglitWorkspaces = (
   createDefaultWorkspace(rootAgent),
   ...createReferenceWorkspaces(references, agents, rootAgent, options),
 ];
+
+export const getPreferredInitialAglitWorkspaceId = (
+  workspaces: readonly AglitWorkspace[]
+): string => {
+  const preferredTeamWorkspace = workspaces.find(
+    workspace =>
+      workspace.kind === 'reference' &&
+      (workspace.teamName || workspace.teamId || workspace.scopeType === 'team')
+  );
+
+  return preferredTeamWorkspace?.id || workspaces[0]?.id || DEFAULT_AGLIT_WORKSPACE_ID;
+};

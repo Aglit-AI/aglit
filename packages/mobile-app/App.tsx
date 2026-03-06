@@ -1090,7 +1090,7 @@ const ROOT_AGENT_NAME = 'Lucas';
 const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
 const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
 const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
-const DESKTOP_CHAT_TITLE_FONT_FAMILY = 'Cofenauts';
+const DESKTOP_CHAT_TITLE_FONT_FAMILY = DESKTOP_TITLE_FONT_FAMILY;
 const CHAT_LANDING_SUGGESTION_CARD_WIDTH = 232;
 const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
@@ -1634,22 +1634,44 @@ const firstNonEmptyString = (...candidates: unknown[]): string | null => {
   return null;
 };
 
-const formatChatLandingAglitOptionLabel = (option: ChatLandingAglitOption): string => {
+const getChatLandingPrimaryWorkspaceName = (option: ChatLandingAglitOption): string => {
   if (option.kind === 'default') {
     return option.label;
   }
 
-  const scopeParts = [
-    option.companyName || option.companyId,
-    option.organizationName || option.organizationId,
-    option.teamName || option.teamId,
-  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+  return (
+    firstNonEmptyString(
+      option.teamName,
+      option.teamId,
+      option.organizationName,
+      option.organizationId,
+      option.companyName,
+      option.companyId,
+      option.label
+    ) || option.label
+  );
+};
 
-  if (scopeParts.length === 0) {
-    return option.label;
+const getChatLandingWorkspaceScopeLine = (option: ChatLandingAglitOption): string | null => {
+  if (option.kind === 'default') {
+    return 'Aglit AI';
   }
 
-  return `${option.label} - ${scopeParts.join(' / ')}`;
+  const scopeParts = [option.companyName || option.companyId];
+  if (option.organizationName || option.organizationId) {
+    scopeParts.push(option.organizationName || option.organizationId);
+  }
+
+  const normalizedScopeParts = scopeParts.filter(
+    (part): part is string => typeof part === 'string' && part.trim().length > 0
+  );
+
+  if (normalizedScopeParts.length === 0) {
+    return null;
+  }
+
+  const scopeLine = normalizedScopeParts.join(' * ');
+  return scopeLine !== getChatLandingPrimaryWorkspaceName(option) ? scopeLine : null;
 };
 
 const getChatLandingAglitSectionKey = (
@@ -1665,6 +1687,49 @@ const getChatLandingAglitSectionKey = (
     return 'organization';
   }
   return 'company';
+};
+
+const getPreferredChatLandingAglitId = (options: readonly ChatLandingAglitOption[]): string => {
+  const preferredTeamOption = options.find(
+    option =>
+      option.kind === 'reference' &&
+      (option.teamName || option.teamId || option.scopeType === 'team')
+  );
+
+  return preferredTeamOption?.id || options[0]?.id || DEFAULT_CHAT_LANDING_AGLIT_ID;
+};
+
+const getChatLandingBadgeTitle = (option: ChatLandingAglitOption): string => {
+  if (option.kind === 'default') {
+    return 'Aglit AI';
+  }
+
+  return (
+    firstNonEmptyString(option.companyName, option.companyId, option.label, 'Aglit AI') ||
+    'Aglit AI'
+  );
+};
+
+const getChatLandingBadgeSubtitle = (option: ChatLandingAglitOption): string => {
+  if (option.kind === 'default') {
+    return 'User';
+  }
+
+  const organizationLabel = firstNonEmptyString(option.organizationName, option.organizationId);
+  const teamLabel = firstNonEmptyString(option.teamName, option.teamId);
+  const scopeParts = [
+    organizationLabel ? `Org ${organizationLabel}` : null,
+    teamLabel ? `Team ${teamLabel}` : null,
+  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+
+  if (scopeParts.length > 0) {
+    return scopeParts.join(' / ');
+  }
+
+  return (
+    firstNonEmptyString(option.label, option.companyName, option.companyId, 'Workspace') ||
+    'Workspace'
+  );
 };
 
 const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
@@ -2165,6 +2230,7 @@ function AppContent(): React.JSX.Element {
     DEFAULT_CHAT_LANDING_AGLIT_ID
   );
   const [showChatLandingAglitPicker, setShowChatLandingAglitPicker] = useState(false);
+  const hasUserSelectedChatLandingAglitRef = useRef(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
   const [chatLandingVisibleStart, setChatLandingVisibleStart] = useState(0);
@@ -6458,6 +6524,7 @@ true;
       setInfoModal(null);
       setSelectedMainSection('chat');
       setChatLandingDraft('');
+      hasUserSelectedChatLandingAglitRef.current = false;
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setAgentsPage(0);
@@ -6483,7 +6550,13 @@ true;
       derivedAesKeyRef.current = null;
       updateAccessToken(null);
     },
-    [cancelPendingChatSchedule, clearRefreshTimer, closeChatModal, updateAccessToken]
+    [
+      cancelPendingChatSchedule,
+      clearRefreshTimer,
+      closeChatModal,
+      hasUserSelectedChatLandingAglitRef,
+      updateAccessToken,
+    ]
   );
 
   // Global handler for when account no longer exists (triggered by 403 Forbidden)
@@ -9778,9 +9851,14 @@ true;
       }))
       .filter(section => section.options.length > 0);
   }, [chatLandingAglitOptions]);
+  const preferredChatLandingAglitId = useMemo(
+    () => getPreferredChatLandingAglitId(chatLandingAglitOptions),
+    [chatLandingAglitOptions]
+  );
   const selectedChatLandingAglit = useMemo<ChatLandingAglitOption>(
     () =>
       chatLandingAglitOptions.find(option => option.id === selectedChatLandingAglitId) ??
+      chatLandingAglitOptions.find(option => option.id === preferredChatLandingAglitId) ??
       chatLandingAglitOptions[0] ?? {
         id: DEFAULT_CHAT_LANDING_AGLIT_ID,
         label: 'Default',
@@ -9789,7 +9867,12 @@ true;
         primaryAssistantName: ROOT_AGENT_NAME,
         primaryAssistantShortDescription: ROOT_AGENT_TAGLINE,
       },
-    [chatLandingAglitOptions, rootChatLandingAssistant.id, selectedChatLandingAglitId]
+    [
+      chatLandingAglitOptions,
+      preferredChatLandingAglitId,
+      rootChatLandingAssistant.id,
+      selectedChatLandingAglitId,
+    ]
   );
   const selectedChatLandingAgentSummary = useMemo(
     () =>
@@ -9807,6 +9890,21 @@ true;
         ROOT_AGENT_NAME
       ) ?? ROOT_AGENT_NAME,
     [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantName]
+  );
+  const chatLandingTitleLabel = useMemo(
+    () =>
+      selectedChatLandingAglit.kind === 'reference'
+        ? selectedChatLandingAglit.label
+        : selectedChatLandingAgentName,
+    [selectedChatLandingAgentName, selectedChatLandingAglit]
+  );
+  const chatLandingBadgeTitle = useMemo(
+    () => getChatLandingBadgeTitle(selectedChatLandingAglit),
+    [selectedChatLandingAglit]
+  );
+  const chatLandingBadgeSubtitle = useMemo(
+    () => getChatLandingBadgeSubtitle(selectedChatLandingAglit),
+    [selectedChatLandingAglit]
   );
   const chatLandingDescription = useMemo(
     () =>
@@ -11764,11 +11862,23 @@ true;
   }, [chatLandingSuggestionItems, chatLandingVisibleStart]);
 
   useEffect(() => {
-    if (chatLandingAglitOptions.some(option => option.id === selectedChatLandingAglitId)) {
+    const hasSelectedOption = chatLandingAglitOptions.some(
+      option => option.id === selectedChatLandingAglitId
+    );
+    if (!hasSelectedOption) {
+      hasUserSelectedChatLandingAglitRef.current = false;
+      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
       return;
     }
-    setSelectedChatLandingAglitId(chatLandingAglitOptions[0]?.id ?? DEFAULT_CHAT_LANDING_AGLIT_ID);
-  }, [chatLandingAglitOptions, selectedChatLandingAglitId]);
+
+    if (
+      !hasUserSelectedChatLandingAglitRef.current &&
+      selectedChatLandingAglitId === DEFAULT_CHAT_LANDING_AGLIT_ID &&
+      preferredChatLandingAglitId !== DEFAULT_CHAT_LANDING_AGLIT_ID
+    ) {
+      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+    }
+  }, [preferredChatLandingAglitId, selectedChatLandingAglitId, chatLandingAglitOptions]);
 
   useEffect(() => {
     if (selectedMainSection === 'chat') {
@@ -11815,6 +11925,7 @@ true;
                                 isSelected && styles.chatLandingPickerOptionActive,
                               ]}
                               onPress={() => {
+                                hasUserSelectedChatLandingAglitRef.current = true;
                                 setSelectedChatLandingAglitId(option.id);
                                 setShowChatLandingAglitPicker(false);
                               }}
@@ -11822,13 +11933,13 @@ true;
                             >
                               <View style={styles.chatLandingPickerOptionText}>
                                 <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
-                                  {formatChatLandingAglitOptionLabel(option)}
+                                  {getChatLandingPrimaryWorkspaceName(option)}
                                 </Text>
                                 <Text
                                   style={styles.chatLandingPickerOptionSubtitle}
                                   numberOfLines={1}
                                 >
-                                  {option.primaryAssistantName}
+                                  {getChatLandingWorkspaceScopeLine(option) ?? 'Aglit AI'}
                                 </Text>
                               </View>
                               {isSelected ? (
@@ -13082,10 +13193,10 @@ true;
                   />
                   <View style={styles.topBarAglitSelectorText}>
                     <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
-                      Aglit AI
+                      {chatLandingBadgeTitle}
                     </Text>
                     <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
-                      {formatChatLandingAglitOptionLabel(selectedChatLandingAglit)}
+                      {chatLandingBadgeSubtitle}
                     </Text>
                   </View>
                   <ChevronDown size={15} color="#7dd3fc" strokeWidth={2.2} />
@@ -13254,7 +13365,7 @@ true;
                   <View style={styles.chatLandingHeroCard}>
                     <Text
                       style={styles.chatLandingTitle}
-                    >{`Chat with ${selectedChatLandingAgentName}`}</Text>
+                    >{`Chat with ${chatLandingTitleLabel}`}</Text>
                     <Text style={styles.chatLandingSubtitle}>{chatLandingDescription}</Text>
                   </View>
                 </View>
@@ -13790,7 +13901,6 @@ export default function App(): React.JSX.Element {
   const [fontsLoaded] = useFonts({
     [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
     [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
-    [DESKTOP_CHAT_TITLE_FONT_FAMILY]: require('./assets/fonts/Cofenauts.ttf'),
   });
 
   if (!fontsLoaded) {
@@ -13863,7 +13973,7 @@ const styles = StyleSheet.create({
   topBarAglitSelectorLogo: {
     width: 18,
     height: 18,
-    tintColor: '#f8fafc',
+    tintColor: '#38bdf8',
     opacity: 0.9,
   },
   topBarAglitSelectorText: {
@@ -13875,8 +13985,7 @@ const styles = StyleSheet.create({
     color: '#38bdf8',
     fontSize: 11,
     lineHeight: 14,
-    letterSpacing: 1.4,
-    textTransform: 'uppercase',
+    letterSpacing: -0.1,
     fontFamily: DESKTOP_TITLE_FONT_FAMILY,
     fontWeight: '700',
   },
@@ -14560,15 +14669,12 @@ const styles = StyleSheet.create({
   },
   chatLandingTitle: {
     color: '#f8fafc',
-    fontSize: 31,
-    fontWeight: '800',
-    lineHeight: 36,
-    letterSpacing: 0.2,
+    fontSize: 28,
+    fontWeight: '700',
+    lineHeight: 33,
+    letterSpacing: -0.6,
     textAlign: 'center',
     fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
-    textShadowColor: 'rgba(248,250,252,0.22)',
-    textShadowOffset: { width: 0.4, height: 0.6 },
-    textShadowRadius: 0.8,
   },
   chatLandingSubtitle: {
     color: '#94a3b8',
@@ -14679,7 +14785,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     textAlign: 'center',
     fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   chatLandingPickerSubtitle: {
     marginTop: 6,

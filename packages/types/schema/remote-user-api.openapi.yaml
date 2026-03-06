@@ -635,6 +635,60 @@ paths:
                 required:
                   - success
 
+  /system/package-resources/references:
+    get:
+      operationId: listPackageReferences
+      summary: List package-managed Aglit references
+      tags: [Management]
+      responses:
+        '200':
+          description: Package reference payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  references:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        slug:
+                          type: string
+                        displayName:
+                          type: string
+                        scopeType:
+                          type: string
+                          enum: [company, organization, team]
+                        scopeId:
+                          type: string
+                        companyId:
+                          type: string
+                        organizationId:
+                          type: string
+                        teamId:
+                          type: string
+                        companyName:
+                          type: string
+                        organizationName:
+                          type: string
+                        teamName:
+                          type: string
+                        companyLogoUrl:
+                          type: string
+                        primaryAssistantAgentId:
+                          type: string
+                        primaryAssistantName:
+                          type: string
+                        primaryAssistantShortDescription:
+                          type: string
+                required:
+                  - success
+
   # ---------------------------------------------------------------------------
   # User-Only Routes
   # ---------------------------------------------------------------------------

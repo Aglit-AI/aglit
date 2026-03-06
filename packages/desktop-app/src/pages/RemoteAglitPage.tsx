@@ -10,6 +10,7 @@ import {
   getPublicChatAuthSessionId,
   getPublicChatSessionOwnerToken,
   getRemoteUserAuthHeaders,
+  setDesktopDirectUrl,
 } from '../config/api';
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
 import {
@@ -205,6 +206,7 @@ export function RemoteAglitPage() {
         headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
         credentials: 'include',
       });
+      setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
 
       let payload: any = null;
       try {
@@ -278,6 +280,7 @@ export function RemoteAglitPage() {
         headers: isPublicChatMode ? {} : { ...getRemoteUserAuthHeaders() },
         credentials: 'include',
       });
+      setDesktopDirectUrl(response.headers.get('x-aglit-proxied-origin'));
 
       if (!response.ok) {
         if (response.status === 404) {
