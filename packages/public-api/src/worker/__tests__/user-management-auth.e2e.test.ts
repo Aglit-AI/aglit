@@ -3,6 +3,7 @@ import { webcrypto } from 'crypto';
 import type { ExecutionContext } from '@cloudflare/workers-types';
 import app from '../user-management-worker';
 import { createInMemoryKV } from './helpers/in-memory-kv';
+import { createInMemoryR2 } from './helpers/in-memory-r2';
 
 type MockSession = {
   sessionId: string;
@@ -126,6 +127,7 @@ const createEnv = () => ({
   EMAIL_TO_USER_ID: createInMemoryKV(),
   ENTERPRISE_SEATS: createInMemoryKV(),
   AGENT_STORE: createInMemoryKV(),
+  AGLIT_ARTIFACTS: createInMemoryR2(),
   ENVIRONMENT: 'test',
   GOOGLE_CLIENT_ID: 'client',
   GOOGLE_CLIENT_SECRET: 'secret',
@@ -146,6 +148,31 @@ const createEnv = () => ({
 });
 
 const sessionCookie = 'aglit_session_id=session-123; aglit_csrf_token=csrf-token';
+
+const putCompanyMembership = async (
+  env: ReturnType<typeof createEnv>,
+  membership: {
+    userId: string;
+    userEmail: string;
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+    role: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+  }
+): Promise<void> => {
+  const record = {
+    id: `membership-${membership.userId}-${membership.scopeType}-${membership.scopeId}-${membership.role}`,
+    ...membership,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  await env.USER_REGISTRY.put(
+    `company-membership-user:${membership.userId}:${membership.scopeType}:${membership.scopeId}:${membership.role}`,
+    JSON.stringify(record)
+  );
+};
 
 describe('User management auth routes', () => {
   beforeEach(() => {
@@ -592,6 +619,62 @@ describe('User management auth routes', () => {
       user?: { email?: string; company?: { companyId?: string } };
     };
     expect(payload.user?.email).toBe('allen@aglit.ai');
+    expect(payload.user?.company?.companyId).toBe('meridian.ai');
+  });
+
+  it('allows /me asUserEmail impersonation for non-existent users when the caller is @aglit.ai', async () => {
+    const env = createEnv();
+    const now = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'user:google_google-622',
+      JSON.stringify({
+        id: 'google_google-622',
+        userId: 'public-google-622',
+        email: 'admin@aglit.ai',
+        firstName: 'Admin',
+        lastName: 'Aglit',
+        createdAt: now,
+        updatedAt: now,
+        provider: 'google',
+        plan: 'Free',
+        isAutomaticRenewalDisabled: false,
+      })
+    );
+    await env.EMAIL_TO_USER_ID.put('admin@aglit.ai', 'google_google-622');
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: now,
+        lastSeenAt: now,
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-622',
+      email: 'admin@aglit.ai',
+      given_name: 'Admin',
+      family_name: 'Aglit',
+    };
+
+    const response = await app.request(
+      '/me?asUserEmail=allen@aglit.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      user?: { id?: string; userId?: string; email?: string; company?: { companyId?: string } };
+    };
+    expect(payload.user?.email).toBe('allen@aglit.ai');
+    expect(payload.user?.id).toMatch(/^spoof_[a-f0-9]{24}$/);
+    expect(payload.user?.userId).toBe(payload.user?.id);
     expect(payload.user?.company?.companyId).toBe('meridian.ai');
   });
 
@@ -1575,13 +1658,24 @@ describe('User management auth routes', () => {
     expect(await env.AGENT_STORE.get('agent-index:agent-a')).toBeNull();
   });
 
-  it('rejects aglit reference uploads for non-@aglit.ai emails', async () => {
+  it('rejects aglit reference uploads for non-admin users', async () => {
     authState.bearerUser = {
       id: 'google-300',
-      email: 'outside@example.com',
-      given_name: 'Outside',
+      email: 'member@aglit.ai',
+      given_name: 'Member',
       family_name: 'User',
     };
+
+    const env = createEnv();
+    await putCompanyMembership(env, {
+      userId: 'google_google-300',
+      userEmail: 'member@aglit.ai',
+      scopeType: 'organization',
+      scopeId: 'Default',
+      companyId: 'aglit.ai',
+      organizationId: 'Default',
+      role: 'member',
+    });
 
     const response = await app.request(
       '/me/aglits/references',
@@ -1600,16 +1694,16 @@ describe('User management auth routes', () => {
           displayName: 'Aglit Aglit',
         }),
       },
-      createEnv()
+      env
     );
 
     expect(response.status).toBe(403);
     const payload = (await response.json()) as { error?: string; success?: boolean };
     expect(payload.success).toBe(false);
-    expect(payload.error).toContain('@aglit.ai');
+    expect(payload.error).toContain('company_admin');
   });
 
-  it('allows aglit reference uploads for @aglit.ai emails', async () => {
+  it('allows aglit reference uploads for company admins', async () => {
     authState.bearerUser = {
       id: 'google-301',
       email: 'builder@aglit.ai',
@@ -1618,6 +1712,14 @@ describe('User management auth routes', () => {
     };
 
     const env = createEnv();
+    await putCompanyMembership(env, {
+      userId: 'google_google-301',
+      userEmail: 'builder@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+      role: 'company_admin',
+    });
     const createResponse = await app.request(
       '/me/aglits/references',
       {
@@ -1676,6 +1778,643 @@ describe('User management auth routes', () => {
     };
     expect(listPayload.success).toBe(true);
     expect(listPayload.references?.some(reference => reference.slug === 'aglit-aglit')).toBe(true);
+  });
+
+  it('allows artifact uploads only for admins of the matching scope', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+      })
+    );
+    const metadataHeader = Buffer.from(
+      JSON.stringify({
+        slug: 'meridian-aglit',
+        displayName: 'Meridian Aglit',
+        version: '1.0.0',
+        metadata: {
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+          teamId: 'team-meridian',
+        },
+      }),
+      'utf8'
+    ).toString('base64');
+
+    authState.bearerUser = {
+      id: 'google-311',
+      email: 'allen@aglit.ai',
+      given_name: 'Org',
+      family_name: 'Admin',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-311',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'organization',
+      scopeId: 'org-meridian',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      role: 'organization_admin',
+    });
+
+    const orgUpload = await app.request(
+      '/me/aglits/references/aglref_meridian_org/artifact?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/zip',
+          'X-Aglit-Reference-Metadata': metadataHeader,
+        },
+        body: Buffer.from('fake-zip-payload'),
+      },
+      env
+    );
+    expect(orgUpload.status).toBe(201);
+    const orgPayload = (await orgUpload.json()) as {
+      success?: boolean;
+      reference?: { sourceType?: string; source?: string };
+    };
+    expect(orgPayload.success).toBe(true);
+    expect(orgPayload.reference?.sourceType).toBe('zip_url');
+    expect(orgPayload.reference?.source).toContain(
+      '/artifact?scopeType=organization&scopeId=org-meridian'
+    );
+
+    authState.bearerUser = {
+      id: 'google-312',
+      email: 'allen@aglit.ai',
+      given_name: 'Team',
+      family_name: 'Admin',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-312',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'team',
+      scopeId: 'team-meridian',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-meridian',
+      role: 'team_admin',
+    });
+
+    const forbiddenOrgUpload = await app.request(
+      '/me/aglits/references/aglref_meridian_org_denied/artifact?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/zip',
+          'X-Aglit-Reference-Metadata': metadataHeader,
+        },
+        body: Buffer.from('fake-zip-payload'),
+      },
+      env
+    );
+    expect(forbiddenOrgUpload.status).toBe(403);
+
+    const teamUpload = await app.request(
+      '/me/aglits/references/aglref_meridian_team/artifact?scopeType=team&scopeId=team-meridian',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/zip',
+          'X-Aglit-Reference-Metadata': metadataHeader,
+        },
+        body: Buffer.from('fake-zip-payload'),
+      },
+      env
+    );
+    expect(teamUpload.status).toBe(201);
+  });
+
+  it('enforces exact company, organization, and team read scopes for references and artifacts', async () => {
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+      })
+    );
+
+    await env.USER_REGISTRY.put(
+      'aglit-reference:company:meridian.ai:aglref_company_meridian',
+      JSON.stringify({
+        id: 'aglref_company_meridian',
+        scopeType: 'company',
+        scopeId: 'meridian.ai',
+        sourceType: 'zip_url',
+        source:
+          'https://app.aglit.ai/api/users/me/aglits/references/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
+        slug: 'meridian-company',
+        displayName: 'Meridian Company',
+        enabled: true,
+        ownerUserId: 'google_owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        artifactKey: 'aglit-artifact/company/meridian.ai/company.zip',
+        artifactSha256: 'company-sha',
+        artifactSizeBytes: 12,
+        metadata: {
+          companyId: 'meridian.ai',
+        },
+      })
+    );
+    await env.AGLIT_ARTIFACTS?.put(
+      'aglit-artifact/company/meridian.ai/company.zip',
+      Uint8Array.from(Buffer.from('company-zip')).buffer,
+      {
+        httpMetadata: {
+          contentType: 'application/zip',
+        },
+      }
+    );
+
+    await env.USER_REGISTRY.put(
+      'aglit-reference:organization:org-meridian:aglref_org_meridian',
+      JSON.stringify({
+        id: 'aglref_org_meridian',
+        scopeType: 'organization',
+        scopeId: 'org-meridian',
+        sourceType: 'zip_url',
+        source:
+          'https://app.aglit.ai/api/users/me/aglits/references/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
+        slug: 'meridian-org',
+        displayName: 'Meridian Org',
+        enabled: true,
+        ownerUserId: 'google_owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        artifactKey: 'aglit-artifact/organization/org-meridian/org.zip',
+        artifactSha256: 'org-sha',
+        artifactSizeBytes: 8,
+        metadata: {
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+        },
+      })
+    );
+    await env.AGLIT_ARTIFACTS?.put(
+      'aglit-artifact/organization/org-meridian/org.zip',
+      Uint8Array.from(Buffer.from('org-zip')).buffer,
+      {
+        httpMetadata: {
+          contentType: 'application/zip',
+        },
+      }
+    );
+
+    await env.USER_REGISTRY.put(
+      'aglit-reference:team:team-alpha:aglref_team_alpha',
+      JSON.stringify({
+        id: 'aglref_team_alpha',
+        scopeType: 'team',
+        scopeId: 'team-alpha',
+        sourceType: 'zip_url',
+        source:
+          'https://app.aglit.ai/api/users/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+        slug: 'meridian-team-alpha',
+        displayName: 'Meridian Team Alpha',
+        enabled: true,
+        ownerUserId: 'google_owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        artifactKey: 'aglit-artifact/team/team-alpha/team-alpha.zip',
+        artifactSha256: 'team-alpha-sha',
+        artifactSizeBytes: 12,
+        metadata: {
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+          teamId: 'team-alpha',
+        },
+      })
+    );
+    await env.AGLIT_ARTIFACTS?.put(
+      'aglit-artifact/team/team-alpha/team-alpha.zip',
+      Uint8Array.from(Buffer.from('team-alpha')).buffer,
+      {
+        httpMetadata: {
+          contentType: 'application/zip',
+        },
+      }
+    );
+
+    await env.USER_REGISTRY.put(
+      'aglit-reference:team:team-beta:aglref_team_beta',
+      JSON.stringify({
+        id: 'aglref_team_beta',
+        scopeType: 'team',
+        scopeId: 'team-beta',
+        sourceType: 'zip_url',
+        source:
+          'https://app.aglit.ai/api/users/me/aglits/references/aglref_team_beta/artifact?scopeType=team&scopeId=team-beta',
+        slug: 'meridian-team-beta',
+        displayName: 'Meridian Team Beta',
+        enabled: true,
+        ownerUserId: 'google_owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        artifactKey: 'aglit-artifact/team/team-beta/team-beta.zip',
+        artifactSha256: 'team-beta-sha',
+        artifactSizeBytes: 11,
+        metadata: {
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+          teamId: 'team-beta',
+        },
+      })
+    );
+    await env.AGLIT_ARTIFACTS?.put(
+      'aglit-artifact/team/team-beta/team-beta.zip',
+      Uint8Array.from(Buffer.from('team-beta')).buffer,
+      {
+        httpMetadata: {
+          contentType: 'application/zip',
+        },
+      }
+    );
+
+    authState.bearerUser = {
+      id: 'google-320',
+      email: 'allen@aglit.ai',
+      given_name: 'Company',
+      family_name: 'Admin',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-320',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'meridian.ai',
+      companyId: 'meridian.ai',
+      role: 'company_admin',
+    });
+    const companyRead = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(companyRead.status).toBe(200);
+    const companyArtifactRead = await app.request(
+      '/me/aglits/references/aglref_company_meridian/artifact?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(companyArtifactRead.status).toBe(200);
+    const companyOrgDenied = await app.request(
+      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(companyOrgDenied.status).toBe(403);
+    const companyTeamDenied = await app.request(
+      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(companyTeamDenied.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'google-321',
+      email: 'allen@aglit.ai',
+      given_name: 'Org',
+      family_name: 'Member',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-321',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'organization',
+      scopeId: 'org-meridian',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      role: 'member',
+    });
+    const orgRead = await app.request(
+      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(orgRead.status).toBe(200);
+    const orgArtifactRead = await app.request(
+      '/me/aglits/references/aglref_org_meridian/artifact?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(orgArtifactRead.status).toBe(200);
+    const orgCompanyDenied = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(orgCompanyDenied.status).toBe(403);
+    const orgTeamDenied = await app.request(
+      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(orgTeamDenied.status).toBe(403);
+    const siblingOrgDenied = await app.request(
+      '/me/aglits/references?scopeType=organization&scopeId=org-other',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(siblingOrgDenied.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'google-322',
+      email: 'allen@aglit.ai',
+      given_name: 'Team',
+      family_name: 'Member',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-322',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+      role: 'member',
+    });
+    const teamRead = await app.request(
+      '/me/aglits/references?scopeType=team&scopeId=team-alpha',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(teamRead.status).toBe(200);
+    const teamArtifactRead = await app.request(
+      '/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(teamArtifactRead.status).toBe(200);
+    const siblingTeamDenied = await app.request(
+      '/me/aglits/references?scopeType=team&scopeId=team-beta',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(siblingTeamDenied.status).toBe(403);
+    const teamOrgDenied = await app.request(
+      '/me/aglits/references?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(teamOrgDenied.status).toBe(403);
+    const teamCompanyDenied = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(teamCompanyDenied.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'google-323',
+      email: 'outsider@example.com',
+      given_name: 'Outside',
+      family_name: 'User',
+    };
+    const outsiderCompanyDenied = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(outsiderCompanyDenied.status).toBe(403);
+    const outsiderArtifactDenied = await app.request(
+      '/me/aglits/references/aglref_team_alpha/artifact?scopeType=team&scopeId=team-alpha',
+      {
+        method: 'GET',
+        headers: { Authorization: 'Bearer bearer-token' },
+      },
+      env
+    );
+    expect(outsiderArtifactDenied.status).toBe(403);
+  });
+
+  it('guards scoped reference update, refresh, and delete by matching admin role', async () => {
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+      })
+    );
+    await env.USER_REGISTRY.put(
+      'aglit-reference:organization:org-meridian:aglref_mutation_guard',
+      JSON.stringify({
+        id: 'aglref_mutation_guard',
+        scopeType: 'organization',
+        scopeId: 'org-meridian',
+        sourceType: 'package',
+        source: 'package:@meridian/agent-pack',
+        slug: 'meridian-org-pack',
+        displayName: 'Meridian Org Pack',
+        enabled: true,
+        ownerUserId: 'google_owner',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        metadata: {
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+        },
+      })
+    );
+
+    authState.bearerUser = {
+      id: 'google-330',
+      email: 'allen@aglit.ai',
+      given_name: 'Team',
+      family_name: 'Admin',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-330',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+      role: 'team_admin',
+    });
+
+    const deniedUpdate = await app.request(
+      '/me/aglits/references/aglref_mutation_guard',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'organization',
+          scopeId: 'org-meridian',
+          displayName: 'Denied Update',
+          metadata: {
+            companyId: 'meridian.ai',
+            organizationId: 'org-meridian',
+          },
+        }),
+      },
+      env
+    );
+    expect(deniedUpdate.status).toBe(403);
+
+    const deniedRefresh = await app.request(
+      '/me/aglits/references/aglref_mutation_guard/refresh',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'organization',
+          scopeId: 'org-meridian',
+          metadata: {
+            companyId: 'meridian.ai',
+            organizationId: 'org-meridian',
+          },
+        }),
+      },
+      env
+    );
+    expect(deniedRefresh.status).toBe(403);
+
+    const deniedDelete = await app.request(
+      '/me/aglits/references/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(deniedDelete.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'google-331',
+      email: 'allen@aglit.ai',
+      given_name: 'Org',
+      family_name: 'Admin',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-331',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'organization',
+      scopeId: 'org-meridian',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      role: 'organization_admin',
+    });
+
+    const allowedUpdate = await app.request(
+      '/me/aglits/references/aglref_mutation_guard',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'organization',
+          scopeId: 'org-meridian',
+          displayName: 'Allowed Update',
+          metadata: {
+            companyId: 'meridian.ai',
+            organizationId: 'org-meridian',
+          },
+        }),
+      },
+      env
+    );
+    expect(allowedUpdate.status).toBe(200);
+
+    const allowedRefresh = await app.request(
+      '/me/aglits/references/aglref_mutation_guard/refresh',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          scopeType: 'organization',
+          scopeId: 'org-meridian',
+          metadata: {
+            companyId: 'meridian.ai',
+            organizationId: 'org-meridian',
+          },
+        }),
+      },
+      env
+    );
+    expect(allowedRefresh.status).toBe(200);
+
+    const allowedDelete = await app.request(
+      '/me/aglits/references/aglref_mutation_guard?scopeType=organization&scopeId=org-meridian',
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(allowedDelete.status).toBe(200);
   });
 
   it('rejects company-scoped aglit reads when the email domain does not match', async () => {
@@ -1742,7 +2481,82 @@ describe('User management auth routes', () => {
     expect(effectivePayload.error).toContain('not authorized');
   });
 
-  it('allows company-scoped aglit reads when the email domain matches companyId', async () => {
+  it('allows company-scoped aglit reads for @aglit.ai users without scoped membership', async () => {
+    authState.bearerUser = {
+      id: 'google-302b',
+      email: 'staff@aglit.ai',
+      given_name: 'Staff',
+      family_name: 'Aglit',
+    };
+
+    const env = createEnv();
+    const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+      })
+    );
+    await env.USER_REGISTRY.put(
+      'aglit-reference:company:meridian.ai:aglref_meridian_support',
+      JSON.stringify({
+        id: 'aglref_meridian_support',
+        scopeType: 'company',
+        scopeId: 'meridian.ai',
+        sourceType: 'package',
+        source: 'package:@meridian/agent-pack',
+        slug: 'meridian-agent-pack',
+        displayName: 'Meridian Agent Pack',
+        enabled: true,
+        ownerUserId: 'google_301',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        artifactKey: 'artifacts/company/meridian.ai/aglref_meridian_support.zip',
+        artifactSha256: 'abc123',
+        artifactSizeBytes: 5,
+      })
+    );
+    await env.AGLIT_ARTIFACTS.put(
+      'artifacts/company/meridian.ai/aglref_meridian_support.zip',
+      new Uint8Array([1, 2, 3, 4, 5]).buffer
+    );
+
+    const scopedListResponse = await app.request(
+      '/me/aglits/references?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(scopedListResponse.status).toBe(200);
+    const scopedListPayload = (await scopedListResponse.json()) as {
+      success?: boolean;
+      references?: Array<{ id?: string }>;
+    };
+    expect(scopedListPayload.success).toBe(true);
+    expect(
+      scopedListPayload.references?.some(reference => reference.id === 'aglref_meridian_support')
+    ).toBe(true);
+
+    const artifactResponse = await app.request(
+      '/me/aglits/references/aglref_meridian_support/artifact?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+        },
+      },
+      env
+    );
+    expect(artifactResponse.status).toBe(200);
+  });
+
+  it('allows company-scoped aglit reads for company admins', async () => {
     authState.bearerUser = {
       id: 'google-303',
       email: 'allen@aglit.ai',
@@ -1752,6 +2566,22 @@ describe('User management auth routes', () => {
 
     const env = createEnv();
     const nowIso = new Date().toISOString();
+    await env.USER_REGISTRY.put(
+      'aglit-company:acme.com',
+      JSON.stringify({
+        domain: 'acme.com',
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+      })
+    );
+    await putCompanyMembership(env, {
+      userId: 'google_google-303',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'acme.com',
+      companyId: 'acme.com',
+      role: 'company_admin',
+    });
     await env.USER_REGISTRY.put(
       'aglit-reference:company:acme.com:aglref_company_match',
       JSON.stringify({
@@ -1823,6 +2653,14 @@ describe('User management auth routes', () => {
     };
 
     const env = createEnv();
+    await putCompanyMembership(env, {
+      userId: 'google_google-304',
+      userEmail: 'builder@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'aglit.ai',
+      companyId: 'aglit.ai',
+      role: 'company_admin',
+    });
     const createResponse = await app.request(
       '/me/aglits/references',
       {

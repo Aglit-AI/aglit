@@ -65,7 +65,10 @@ const seedUser = async (
   await env.EMAIL_TO_USER_ID.put(params.email, params.id);
 };
 
-const allowlistCompany = async (env: ReturnType<typeof createEnv>, domain: string): Promise<void> => {
+const allowlistCompany = async (
+  env: ReturnType<typeof createEnv>,
+  domain: string
+): Promise<void> => {
   const nowIso = new Date().toISOString();
   await env.USER_REGISTRY.put(
     `aglit-company:${domain}`,
@@ -462,16 +465,19 @@ describe('Company management worker', () => {
     );
     expect(response.status).toBe(200);
     const payload = (await response.json()) as {
-      users?: Array<{ userEmail?: string; scopes?: Array<{ scopeType?: string; scopeId?: string }> }>;
+      users?: Array<{
+        userEmail?: string;
+        scopes?: Array<{ scopeType?: string; scopeId?: string }>;
+      }>;
     };
     expect(payload.users?.some(user => user.userEmail === 'allen@aglit.ai')).toBe(true);
     const self = payload.users?.find(user => user.userEmail === 'allen@aglit.ai');
     expect(
       self?.scopes?.some(scope => scope.scopeType === 'organization' && scope.scopeId === 'Default')
     ).toBe(true);
-    expect(self?.scopes?.some(scope => scope.scopeType === 'team' && scope.scopeId === 'Default')).toBe(
-      true
-    );
+    expect(
+      self?.scopes?.some(scope => scope.scopeType === 'team' && scope.scopeId === 'Default')
+    ).toBe(true);
   });
 
   it('repairs legacy membership rows to return user emails in members response', async () => {
@@ -656,7 +662,12 @@ describe('Company management worker', () => {
     expect(response.status).toBe(200);
     const payload = (await response.json()) as {
       canReviewJoinRequests?: boolean;
-      adminRequests?: Array<{ userEmail?: string; scopeType?: string; scopeId?: string; status?: string }>;
+      adminRequests?: Array<{
+        userEmail?: string;
+        scopeType?: string;
+        scopeId?: string;
+        status?: string;
+      }>;
     };
     expect(payload.canReviewJoinRequests).toBe(true);
     expect(
@@ -870,5 +881,37 @@ describe('Company management worker', () => {
       myMemberships?: Array<{ companyId?: string }>;
     };
     expect(payload.myMemberships?.some(m => m.companyId === 'meridian.ai')).toBe(true);
+  });
+
+  it('allows asUserEmail impersonation for non-existent users when the caller is @aglit.ai', async () => {
+    const env = createEnv();
+    await allowlistCompany(env, 'meridian.ai');
+    await seedUser(env, {
+      id: 'google-admin',
+      userId: 'admin-public',
+      email: 'admin@aglit.ai',
+    });
+
+    authState.bearerUser = {
+      id: 'admin-google-sub',
+      email: 'admin@aglit.ai',
+      given_name: 'Admin',
+      family_name: 'Aglit',
+    };
+
+    const response = await app.request(
+      '/join-options?companyId=meridian.ai&asUserEmail=allen@aglit.ai',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(response.status).toBe(200);
+    const payload = (await response.json()) as {
+      success?: boolean;
+      myRoles?: string[];
+      myMemberships?: Array<{ companyId?: string }>;
+    };
+    expect(payload.success).toBe(true);
+    expect(payload.myRoles).toEqual([]);
+    expect(payload.myMemberships).toEqual([]);
   });
 });

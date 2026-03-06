@@ -95,6 +95,11 @@ id = "53078769248548fd8b19a6412d32049d"
 binding = "AGENT_STORE"
 id = "dec161853df14bf9845976e24d824604"
 
+[[r2_buckets]]
+binding = "AGLIT_ARTIFACTS"
+bucket_name = "aglit-package-artifacts"
+preview_bucket_name = "aglit-package-artifacts-preview"
+
 # Email to User ID mapping - internal lookup for OAuth flows
 # Keys: {normalizedEmail} -> internalUserId
 [[kv_namespaces]]

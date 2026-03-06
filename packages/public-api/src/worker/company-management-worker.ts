@@ -6,25 +6,34 @@ import { Hono, type Context, type Next } from 'hono';
 
 import { UserInformationService } from '../core/services/user-information-service';
 import { AuthorizationService } from '../services/authorization-service';
+import {
+  buildEphemeralImpersonationUser,
+  canManageScopedMembership,
+  canReviewJoinRequest,
+  getEmailDomain,
+  hasCompanyScopeAccess,
+  isAglitEmail,
+  normalizeCompanyDomain,
+  normalizeCompanyScopeDescriptor,
+  normalizeEmail,
+  resolveApprovalRoleForScope,
+  resolveJoinRequestApprovalRole,
+  resolveRequiredApprovalRole,
+  type AuthenticatedScopeUser,
+  type JoinRequestScopeType,
+  type MemberRole,
+  type ScopeMembershipRecord,
+  type ScopeType,
+} from '../services/company-scope-access-service';
 
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
 import type { KVNamespace } from '@cloudflare/workers-types';
 
-type ScopeType = 'company' | 'organization' | 'team';
-type MemberRole = 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
 type ProposalStatus = 'pending' | 'approved' | 'rejected';
-type JoinRequestScopeType = 'organization' | 'team';
 type JoinRequestStatus = 'pending' | 'approved' | 'rejected';
 
-type AuthenticatedContextUser = {
-  id: string;
-  userId: string;
-  email: string;
-  firstName: string;
-  lastName: string;
-  picture?: string;
-};
+type AuthenticatedContextUser = AuthenticatedScopeUser;
 
 type Variables = {
   userService: UserInformationService;
@@ -46,16 +55,10 @@ type WorkerContext = {
   Variables: Variables;
 };
 
-type MembershipRecord = {
+type MembershipRecord = ScopeMembershipRecord & {
   id: string;
   userId: string;
   userEmail: string;
-  scopeType: ScopeType;
-  scopeId: string;
-  companyId: string;
-  organizationId?: string;
-  teamId?: string;
-  role: MemberRole;
   createdAt: string;
   updatedAt: string;
   createdByUserId: string;
@@ -126,9 +129,6 @@ const DEFAULT_SCOPE_ID = 'Default';
 
 const app = new Hono<WorkerContext>();
 
-const isAglitEmail = (email: string | null | undefined): boolean =>
-  typeof email === 'string' && email.trim().toLowerCase().endsWith('@aglit.ai');
-
 const normalizeScopeType = (value: unknown): ScopeType | null => {
   if (value === 'company' || value === 'organization' || value === 'team') {
     return value;
@@ -155,46 +155,24 @@ const trimString = (value: unknown): string => {
   return value.trim();
 };
 
-const normalizeEmail = (value: unknown): string => trimString(value).toLowerCase();
 const isLikelyEmail = (value: string | null | undefined): boolean =>
   typeof value === 'string' && value.includes('@');
-
-const getEmailDomain = (email: string | null | undefined): string | null => {
-  if (typeof email !== 'string') {
-    return null;
-  }
-  const normalized = email.trim().toLowerCase();
-  const index = normalized.lastIndexOf('@');
-  if (index <= 0 || index >= normalized.length - 1) {
-    return null;
-  }
-  return normalized.slice(index + 1);
-};
-
-const normalizeCompanyDomain = (value: string | null | undefined): string | null => {
-  if (typeof value !== 'string') {
-    return null;
-  }
-  const normalized = value.trim().toLowerCase().replace(/^@+/, '');
-  if (!normalized) {
-    return null;
-  }
-  return normalized;
-};
 
 const membershipKeyByScope = (record: {
   scopeType: ScopeType;
   scopeId: string;
   userId: string;
   role: MemberRole;
-}): string => `${MEMBERSHIP_SCOPE_PREFIX}${record.scopeType}:${record.scopeId}:${record.userId}:${record.role}`;
+}): string =>
+  `${MEMBERSHIP_SCOPE_PREFIX}${record.scopeType}:${record.scopeId}:${record.userId}:${record.role}`;
 
 const membershipKeyByUser = (record: {
   scopeType: ScopeType;
   scopeId: string;
   userId: string;
   role: MemberRole;
-}): string => `${MEMBERSHIP_USER_PREFIX}${record.userId}:${record.scopeType}:${record.scopeId}:${record.role}`;
+}): string =>
+  `${MEMBERSHIP_USER_PREFIX}${record.userId}:${record.scopeType}:${record.scopeId}:${record.role}`;
 
 const proposalKey = (proposalId: string): string => `${PROPOSAL_PREFIX}${proposalId}`;
 const joinRequestKey = (requestId: string): string => `${JOIN_REQUEST_PREFIX}${requestId}`;
@@ -236,11 +214,7 @@ const parsePositiveInt = (
   return Math.min(parsed, max);
 };
 
-const listJsonByPrefix = async <T>(
-  env: Env,
-  prefix: string,
-  limit = 1000
-): Promise<T[]> => {
+const listJsonByPrefix = async <T>(env: Env, prefix: string, limit = 1000): Promise<T[]> => {
   const listed = await env.USER_REGISTRY.list({ prefix, limit });
   const records: Array<T | null> = await Promise.all(
     listed.keys.map(async entry => {
@@ -264,7 +238,10 @@ const loadMembershipsForUser = async (env: Env, userId: string): Promise<Members
   return listJsonByPrefix<MembershipRecord>(env, prefix, 2000);
 };
 
-const listMembershipsForCompany = async (env: Env, companyId: string): Promise<MembershipRecord[]> => {
+const listMembershipsForCompany = async (
+  env: Env,
+  companyId: string
+): Promise<MembershipRecord[]> => {
   const all = await listJsonByPrefix<MembershipRecord>(env, MEMBERSHIP_SCOPE_PREFIX, 10000);
   return all.filter(
     membership => normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
@@ -285,9 +262,7 @@ const listJoinRequestsForCompany = async (
 ): Promise<MembershipJoinRequestRecord[]> => {
   const all = await listJsonByPrefix<MembershipJoinRequestRecord>(env, JOIN_REQUEST_PREFIX, 10000);
   const normalizedCompanyId = normalizeCompanyDomain(companyId);
-  return all.filter(
-    request => normalizeCompanyDomain(request.companyId) === normalizedCompanyId
-  );
+  return all.filter(request => normalizeCompanyDomain(request.companyId) === normalizedCompanyId);
 };
 
 const isAdminRole = (role: MemberRole): boolean =>
@@ -358,301 +333,27 @@ const resolveActingContext = async (
 
   const userService = c.get('userService') as UserInformationService;
   const targetUser = await userService.getUserByEmail(asUserEmail);
-  if (!targetUser) {
-    return {
-      ok: false,
-      status: 404,
-      error: 'Target user not found.',
-    };
+  const subject: AuthenticatedContextUser = targetUser
+    ? {
+        id: targetUser.id,
+        userId: targetUser.userId || targetUser.id,
+        email: targetUser.email,
+        firstName: targetUser.firstName || '',
+        lastName: targetUser.lastName || '',
+        picture: targetUser.picture,
+      }
+    : await buildEphemeralImpersonationUser(asUserEmail);
+
+  if (targetUser) {
+    await ensureDefaultMembershipsForUser(c.env, subject);
   }
-
-  const subject: AuthenticatedContextUser = {
-    id: targetUser.id,
-    userId: targetUser.userId || targetUser.id,
-    email: targetUser.email,
-    firstName: targetUser.firstName || '',
-    lastName: targetUser.lastName || '',
-    picture: targetUser.picture,
-  };
-
-  await ensureDefaultMembershipsForUser(c.env, subject);
 
   return {
     ok: true,
     actor: authenticatedUser,
     subject,
-    memberships: await loadMembershipsForUser(c.env, subject.id),
+    memberships: targetUser ? await loadMembershipsForUser(c.env, subject.id) : [],
   };
-};
-
-const normalizeScopePayload = (payload: {
-  scopeType: ScopeType;
-  scopeId: string;
-  companyId?: string;
-  organizationId?: string;
-  teamId?: string;
-}): {
-  scopeType: ScopeType;
-  scopeId: string;
-  companyId: string;
-  organizationId?: string;
-  teamId?: string;
-} | null => {
-  const scopeType = payload.scopeType;
-  const scopeId = trimString(payload.scopeId);
-  const companyId = trimString(payload.companyId).toLowerCase();
-  const organizationId = trimString(payload.organizationId);
-
-  if (!scopeId) {
-    return null;
-  }
-
-  if (scopeType === 'company') {
-    const effectiveCompanyId = companyId || scopeId.toLowerCase();
-    if (!effectiveCompanyId) {
-      return null;
-    }
-    return {
-      scopeType,
-      scopeId: effectiveCompanyId,
-      companyId: effectiveCompanyId,
-    };
-  }
-
-  if (scopeType === 'organization') {
-    if (!companyId) {
-      return null;
-    }
-    return {
-      scopeType,
-      scopeId,
-      companyId,
-      organizationId: scopeId,
-    };
-  }
-
-  if (!companyId || !organizationId) {
-    return null;
-  }
-
-  return {
-    scopeType,
-    scopeId,
-    companyId,
-    organizationId,
-    teamId: scopeId,
-  };
-};
-
-const hasScopeAccess = (
-  memberships: MembershipRecord[],
-  scope: { scopeType: ScopeType; companyId: string; organizationId?: string; teamId?: string }
-): boolean => {
-  if (memberships.length === 0) {
-    return false;
-  }
-
-  for (const membership of memberships) {
-    if (membership.companyId !== scope.companyId) {
-      continue;
-    }
-
-    if (membership.role === 'company_admin') {
-      return true;
-    }
-
-    if (scope.scopeType === 'company') {
-      if (membership.scopeType === 'company') {
-        return true;
-      }
-      continue;
-    }
-
-    if (scope.scopeType === 'organization') {
-      if (
-        membership.organizationId &&
-        membership.organizationId === scope.organizationId &&
-        (membership.scopeType === 'organization' || membership.scopeType === 'team')
-      ) {
-        return true;
-      }
-      continue;
-    }
-
-    if (
-      membership.scopeType === 'organization' &&
-      membership.role === 'organization_admin' &&
-      membership.organizationId &&
-      membership.organizationId === scope.organizationId
-    ) {
-      return true;
-    }
-    if (membership.scopeType === 'team' && membership.teamId && membership.teamId === scope.teamId) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const resolveRequiredApprovalRole = (scopeType: ScopeType): MemberRole => {
-  if (scopeType === 'team') {
-    return 'team_admin';
-  }
-  if (scopeType === 'organization') {
-    return 'organization_admin';
-  }
-  return 'company_admin';
-};
-
-const canApproveForScope = (
-  memberships: MembershipRecord[],
-  scope: { scopeType: ScopeType; companyId: string; organizationId?: string; teamId?: string },
-  requiredRole: MemberRole
-): MemberRole | null => {
-  for (const membership of memberships) {
-    if (membership.companyId !== scope.companyId) {
-      continue;
-    }
-
-    if (membership.role === 'company_admin') {
-      return 'company_admin';
-    }
-
-    if (requiredRole === 'organization_admin' || requiredRole === 'team_admin') {
-      if (
-        membership.role === 'organization_admin' &&
-        membership.organizationId &&
-        membership.organizationId === scope.organizationId
-      ) {
-        return 'organization_admin';
-      }
-    }
-
-    if (
-      requiredRole === 'team_admin' &&
-      membership.role === 'team_admin' &&
-      membership.teamId &&
-      membership.teamId === scope.teamId
-    ) {
-      return 'team_admin';
-    }
-  }
-
-  return null;
-};
-
-const canManageMembership = (
-  actor: AuthenticatedContextUser,
-  actorMemberships: MembershipRecord[],
-  target: { scopeType: ScopeType; companyId: string; organizationId?: string; teamId?: string; role: MemberRole }
-): boolean => {
-  if (isAglitEmail(actor.email)) {
-    return true;
-  }
-
-  for (const membership of actorMemberships) {
-    if (membership.companyId !== target.companyId) {
-      continue;
-    }
-
-    if (membership.role === 'company_admin') {
-      return true;
-    }
-
-    if (
-      membership.role === 'organization_admin' &&
-      (target.role === 'team_admin' || target.role === 'member') &&
-      membership.organizationId &&
-      membership.organizationId === target.organizationId
-    ) {
-      return true;
-    }
-
-    if (
-      membership.role === 'team_admin' &&
-      target.role === 'member' &&
-      membership.teamId &&
-      membership.teamId === target.teamId
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-};
-
-const canReviewJoinRequest = (
-  actor: AuthenticatedContextUser,
-  memberships: MembershipRecord[],
-  request: MembershipJoinRequestRecord
-): boolean => {
-  if (isAglitEmail(actor.email)) {
-    return true;
-  }
-
-  for (const membership of memberships) {
-    if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)) {
-      continue;
-    }
-    if (membership.role === 'company_admin') {
-      return true;
-    }
-    if (
-      membership.role === 'organization_admin' &&
-      membership.organizationId &&
-      ((request.scopeType === 'organization' && request.scopeId === membership.organizationId) ||
-        (request.scopeType === 'team' && request.organizationId === membership.organizationId))
-    ) {
-      return true;
-    }
-    if (
-      membership.role === 'team_admin' &&
-      membership.teamId &&
-      request.scopeType === 'team' &&
-      request.scopeId === membership.teamId
-    ) {
-      return true;
-    }
-  }
-  return false;
-};
-
-const resolveJoinRequestApprovalRole = (
-  actor: AuthenticatedContextUser,
-  memberships: MembershipRecord[],
-  request: MembershipJoinRequestRecord
-): MemberRole | null => {
-  if (isAglitEmail(actor.email)) {
-    return 'company_admin';
-  }
-
-  for (const membership of memberships) {
-    if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)) {
-      continue;
-    }
-    if (membership.role === 'company_admin') {
-      return 'company_admin';
-    }
-    if (
-      membership.role === 'organization_admin' &&
-      membership.organizationId &&
-      ((request.scopeType === 'organization' && request.scopeId === membership.organizationId) ||
-        (request.scopeType === 'team' && request.organizationId === membership.organizationId))
-    ) {
-      return 'organization_admin';
-    }
-    if (
-      membership.role === 'team_admin' &&
-      membership.teamId &&
-      request.scopeType === 'team' &&
-      request.scopeId === membership.teamId
-    ) {
-      return 'team_admin';
-    }
-  }
-
-  return null;
 };
 
 const ensureDefaultMembershipsForUser = async (
@@ -863,7 +564,12 @@ app.get('/members', requireAuth, async c => {
         userId: string;
         userEmail: string;
         roles: Set<string>;
-        scopes: Array<{ scopeType: ScopeType; scopeId: string; role: MemberRole; roleLabel: string }>;
+        scopes: Array<{
+          scopeType: ScopeType;
+          scopeId: string;
+          role: MemberRole;
+          roleLabel: string;
+        }>;
       }
     >();
 
@@ -951,26 +657,25 @@ app.get('/members', requireAuth, async c => {
 
     const items = users.slice(cursor, cursor + limit);
     if (cursor === 0 && !items.some(entry => entry.userId === acting.subject.id)) {
-      const selfEntry =
-        users.find(entry => entry.userId === acting.subject.id) || {
-          userId: acting.subject.id,
-          userEmail: acting.subject.email,
-          roles: [roleLabel('member')],
-          scopes: [
-            {
-              scopeType: 'organization',
-              scopeId: DEFAULT_SCOPE_ID,
-              role: 'member',
-              roleLabel: roleLabel('member'),
-            },
-            {
-              scopeType: 'team',
-              scopeId: DEFAULT_SCOPE_ID,
-              role: 'member',
-              roleLabel: roleLabel('member'),
-            },
-          ],
-        };
+      const selfEntry = users.find(entry => entry.userId === acting.subject.id) || {
+        userId: acting.subject.id,
+        userEmail: acting.subject.email,
+        roles: [roleLabel('member')],
+        scopes: [
+          {
+            scopeType: 'organization',
+            scopeId: DEFAULT_SCOPE_ID,
+            role: 'member',
+            roleLabel: roleLabel('member'),
+          },
+          {
+            scopeType: 'team',
+            scopeId: DEFAULT_SCOPE_ID,
+            role: 'member',
+            roleLabel: roleLabel('member'),
+          },
+        ],
+      };
       if (items.length >= limit && limit > 0) {
         items[items.length - 1] = selfEntry;
       } else {
@@ -1051,9 +756,12 @@ app.get('/join-options', requireAuth, async c => {
 
     const companyMemberships = await listMembershipsForCompany(c.env, companyId);
     const myMemberships = acting.memberships.filter(
-      membership => normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
+      membership =>
+        normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
     );
-    const myRoles = Array.from(new Set(myMemberships.map(membership => roleLabel(membership.role))));
+    const myRoles = Array.from(
+      new Set(myMemberships.map(membership => roleLabel(membership.role)))
+    );
 
     const orgMap = new Map<string, { organizationId: string; memberCount: number }>();
     const teamMap = new Map<
@@ -1068,7 +776,8 @@ app.get('/join-options', requireAuth, async c => {
     });
     for (const membership of companyMemberships) {
       const organizationId =
-        membership.organizationId || (membership.scopeType === 'organization' ? membership.scopeId : '');
+        membership.organizationId ||
+        (membership.scopeType === 'organization' ? membership.scopeId : '');
       if (organizationId) {
         const existing = orgMap.get(organizationId);
         orgMap.set(organizationId, {
@@ -1077,12 +786,14 @@ app.get('/join-options', requireAuth, async c => {
         });
       }
 
-      const teamId = membership.teamId || (membership.scopeType === 'team' ? membership.scopeId : '');
+      const teamId =
+        membership.teamId || (membership.scopeType === 'team' ? membership.scopeId : '');
       if (teamId) {
         const existingTeam = teamMap.get(teamId);
         teamMap.set(teamId, {
           teamId,
-          organizationId: membership.organizationId || existingTeam?.organizationId || DEFAULT_SCOPE_ID,
+          organizationId:
+            membership.organizationId || existingTeam?.organizationId || DEFAULT_SCOPE_ID,
           memberCount: (existingTeam?.memberCount ?? 0) + 1,
         });
       }
@@ -1165,7 +876,9 @@ app.get('/join-requests', requireAuth, async c => {
 
     const requests = await listJoinRequestsForUser(c.env, acting.subject.id);
     const ownRequests = requests
-      .filter(request => normalizeCompanyDomain(request.companyId) === normalizeCompanyDomain(companyId))
+      .filter(
+        request => normalizeCompanyDomain(request.companyId) === normalizeCompanyDomain(companyId)
+      )
       .sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt));
     const canReviewJoinRequests =
       isAglitEmail(acting.subject.email) ||
@@ -1175,9 +888,7 @@ app.get('/join-requests', requireAuth, async c => {
           isAdminRole(membership.role)
       );
     const adminRequests = canReviewJoinRequests
-      ? (
-          await listJoinRequestsForCompany(c.env, companyId)
-        )
+      ? (await listJoinRequestsForCompany(c.env, companyId))
           .filter(
             request =>
               request.status === 'pending' &&
@@ -1279,7 +990,10 @@ app.post('/join-requests', requireAuth, async c => {
     const scopeId = trimString(body.scopeId);
     const organizationId = trimString(body.organizationId);
     if (!companyId || !scopeType || !scopeId) {
-      return c.json({ success: false, error: 'companyId, scopeType, and scopeId are required.' }, 400);
+      return c.json(
+        { success: false, error: 'companyId, scopeType, and scopeId are required.' },
+        400
+      );
     }
     if (scopeType === 'team' && !organizationId) {
       return c.json(
@@ -1297,7 +1011,8 @@ app.post('/join-requests', requireAuth, async c => {
     }
 
     const myMemberships = acting.memberships.filter(
-      membership => normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
+      membership =>
+        normalizeCompanyDomain(membership.companyId) === normalizeCompanyDomain(companyId)
     );
     const alreadyMember =
       scopeType === 'organization'
@@ -1307,7 +1022,9 @@ app.post('/join-requests', requireAuth, async c => {
               (membership.scopeType === 'organization' && membership.scopeId === scopeId)
           )
         : myMemberships.some(
-            membership => membership.teamId === scopeId || (membership.scopeType === 'team' && membership.scopeId === scopeId)
+            membership =>
+              membership.teamId === scopeId ||
+              (membership.scopeType === 'team' && membership.scopeId === scopeId)
           );
     if (alreadyMember) {
       return c.json({ success: false, error: 'You are already a member of this scope.' }, 409);
@@ -1341,7 +1058,10 @@ app.post('/join-requests', requireAuth, async c => {
 
     await Promise.all([
       c.env.USER_REGISTRY.put(joinRequestKey(request.id), JSON.stringify(request)),
-      c.env.USER_REGISTRY.put(joinRequestUserKey(request.id, acting.subject.id), JSON.stringify(request)),
+      c.env.USER_REGISTRY.put(
+        joinRequestUserKey(request.id, acting.subject.id),
+        JSON.stringify(request)
+      ),
     ]);
 
     return c.json({ success: true, request }, 201);
@@ -1361,7 +1081,7 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
     const body = await c.req
       .json<{ asUserEmail?: string }>()
-      .catch(() => ({} as { asUserEmail?: string }));
+      .catch(() => ({}) as { asUserEmail?: string });
     const acting = await resolveActingContext(c, authenticatedUser, body.asUserEmail);
     if (!acting.ok) {
       if (acting.status === 403) {
@@ -1389,14 +1109,20 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
       return c.json({ success: false, error: 'Not authorized for this company.' }, 403);
     }
 
-    const approvalRole = resolveJoinRequestApprovalRole(acting.subject, acting.memberships, request);
+    const approvalRole = resolveJoinRequestApprovalRole(
+      acting.subject,
+      acting.memberships,
+      request
+    );
     if (!approvalRole) {
       return c.json({ success: false, error: 'Admin approval permission required.' }, 403);
     }
 
     const existingMemberships = await loadMembershipsForUser(c.env, request.userId);
     const membershipExists = existingMemberships.some(membership => {
-      if (normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)) {
+      if (
+        normalizeCompanyDomain(membership.companyId) !== normalizeCompanyDomain(request.companyId)
+      ) {
         return false;
       }
       if (request.scopeType === 'organization') {
@@ -1406,7 +1132,11 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
           membership.role === 'member'
         );
       }
-      return membership.scopeType === 'team' && membership.scopeId === request.scopeId && membership.role === 'member';
+      return (
+        membership.scopeType === 'team' &&
+        membership.scopeId === request.scopeId &&
+        membership.role === 'member'
+      );
     });
 
     const nowIso = new Date().toISOString();
@@ -1421,7 +1151,10 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
         companyId: request.companyId,
         ...(request.scopeType === 'organization'
           ? { organizationId: request.scopeId }
-          : { organizationId: request.organizationId || DEFAULT_SCOPE_ID, teamId: request.scopeId }),
+          : {
+              organizationId: request.organizationId || DEFAULT_SCOPE_ID,
+              teamId: request.scopeId,
+            }),
         role: 'member',
         createdAt: nowIso,
         updatedAt: nowIso,
@@ -1461,7 +1194,10 @@ app.post('/join-requests/:requestId/approve', requireAuth, async c => {
 
     await Promise.all([
       c.env.USER_REGISTRY.put(joinRequestKey(request.id), JSON.stringify(updatedRequest)),
-      c.env.USER_REGISTRY.put(joinRequestUserKey(request.id, request.userId), JSON.stringify(updatedRequest)),
+      c.env.USER_REGISTRY.put(
+        joinRequestUserKey(request.id, request.userId),
+        JSON.stringify(updatedRequest)
+      ),
     ]);
 
     return c.json({ success: true, request: updatedRequest, membership: grantedMembership });
@@ -1481,7 +1217,7 @@ app.post('/join-requests/:requestId/reject', requireAuth, async c => {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;
     const body = await c.req
       .json<{ reason?: string; asUserEmail?: string }>()
-      .catch(() => ({} as { reason?: string; asUserEmail?: string }));
+      .catch(() => ({}) as { reason?: string; asUserEmail?: string });
     const acting = await resolveActingContext(c, authenticatedUser, body.asUserEmail);
     if (!acting.ok) {
       if (acting.status === 403) {
@@ -1509,7 +1245,11 @@ app.post('/join-requests/:requestId/reject', requireAuth, async c => {
       return c.json({ success: false, error: 'Not authorized for this company.' }, 403);
     }
 
-    const approvalRole = resolveJoinRequestApprovalRole(acting.subject, acting.memberships, request);
+    const approvalRole = resolveJoinRequestApprovalRole(
+      acting.subject,
+      acting.memberships,
+      request
+    );
     if (!approvalRole) {
       return c.json({ success: false, error: 'Admin rejection permission required.' }, 403);
     }
@@ -1528,7 +1268,10 @@ app.post('/join-requests/:requestId/reject', requireAuth, async c => {
 
     await Promise.all([
       c.env.USER_REGISTRY.put(joinRequestKey(request.id), JSON.stringify(updatedRequest)),
-      c.env.USER_REGISTRY.put(joinRequestUserKey(request.id, request.userId), JSON.stringify(updatedRequest)),
+      c.env.USER_REGISTRY.put(
+        joinRequestUserKey(request.id, request.userId),
+        JSON.stringify(updatedRequest)
+      ),
     ]);
 
     return c.json({ success: true, request: updatedRequest });
@@ -1563,13 +1306,10 @@ app.post('/memberships', requireAuth, async c => {
     const scopeType = normalizeScopeType(body.scopeType);
 
     if (!targetEmail || !role || !scopeType) {
-      return c.json(
-        { success: false, error: 'userEmail, role, and scopeType are required.' },
-        400
-      );
+      return c.json({ success: false, error: 'userEmail, role, and scopeType are required.' }, 400);
     }
 
-    const normalizedScope = normalizeScopePayload({
+    const normalizedScope = normalizeCompanyScopeDescriptor({
       scopeType,
       scopeId: trimString(body.scopeId),
       companyId: trimString(body.companyId),
@@ -1593,7 +1333,7 @@ app.post('/memberships', requireAuth, async c => {
     }
 
     if (
-      !canManageMembership(authenticatedUser, actorMemberships, {
+      !canManageScopedMembership(authenticatedUser, actorMemberships, {
         scopeType,
         companyId: normalizedScope.companyId,
         organizationId: normalizedScope.organizationId,
@@ -1677,7 +1417,9 @@ app.post('/aglits/proposals', requireAuth, async c => {
     const scopeType = normalizeScopeType(body.scopeType);
     const summary = trimString(body.summary);
     const proposedChange =
-      body.proposedChange && typeof body.proposedChange === 'object' && !Array.isArray(body.proposedChange)
+      body.proposedChange &&
+      typeof body.proposedChange === 'object' &&
+      !Array.isArray(body.proposedChange)
         ? (body.proposedChange as Record<string, unknown>)
         : null;
 
@@ -1691,7 +1433,7 @@ app.post('/aglits/proposals', requireAuth, async c => {
       );
     }
 
-    const normalizedScope = normalizeScopePayload({
+    const normalizedScope = normalizeCompanyScopeDescriptor({
       scopeType,
       scopeId: trimString(body.scopeId),
       companyId: trimString(body.companyId),
@@ -1714,7 +1456,7 @@ app.post('/aglits/proposals', requireAuth, async c => {
       );
     }
 
-    if (!hasScopeAccess(memberships, normalizedScope)) {
+    if (!hasCompanyScopeAccess(memberships, normalizedScope)) {
       return c.json({ success: false, error: 'You are not a member of this scope.' }, 403);
     }
 
@@ -1761,17 +1503,13 @@ app.get('/aglits/proposals', requireAuth, async c => {
     const proposals = await listJsonByPrefix<AglitProposalRecord>(c.env, PROPOSAL_PREFIX, 2000);
 
     const visible = proposals.filter(proposal => {
-      if (
-        statusFilter &&
-        statusFilter !== 'all' &&
-        proposal.status !== statusFilter
-      ) {
+      if (statusFilter && statusFilter !== 'all' && proposal.status !== statusFilter) {
         return false;
       }
       if (proposal.proposedByUserId === authenticatedUser.id) {
         return true;
       }
-      return hasScopeAccess(memberships, {
+      return hasCompanyScopeAccess(memberships, {
         scopeType: proposal.scopeType,
         companyId: proposal.companyId,
         organizationId: proposal.organizationId,
@@ -1827,7 +1565,7 @@ app.post('/aglits/proposals/:proposalId/approve', requireAuth, async c => {
       return c.json({ success: false, error: 'Proposers cannot approve their own proposal.' }, 403);
     }
 
-    const roleUsed = canApproveForScope(
+    const roleUsed = resolveApprovalRoleForScope(
       memberships,
       {
         scopeType: proposal.scopeType,
@@ -1904,7 +1642,7 @@ app.post('/aglits/proposals/:proposalId/reject', requireAuth, async c => {
       );
     }
 
-    const roleUsed = canApproveForScope(
+    const roleUsed = resolveApprovalRoleForScope(
       memberships,
       {
         scopeType: proposal.scopeType,
