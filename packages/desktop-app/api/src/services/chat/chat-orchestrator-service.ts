@@ -2948,6 +2948,8 @@ export class ChatOrchestratorService {
         return this.geminiAdapter;
       case 'qwen':
         return this.qwenAdapter;
+      case 'ollama':
+        return this.ollamaAdapter;
       case 'mock':
         return this.mockAdapter;
       case 'custom':
@@ -3496,7 +3498,10 @@ export class ChatOrchestratorService {
 
     const normalizedProvider = provider.toLowerCase();
     const keepStdinOpenForProvider =
-      normalizedProvider.includes('gemini') || normalizedProvider.includes('google');
+      normalizedProvider.includes('gemini') ||
+      normalizedProvider.includes('google') ||
+      normalizedProvider.includes('ollama') ||
+      normalizedProvider.includes('custom');
     const closeStdinImmediately = keepStdinOpenForProvider ? false : !sanitized.isInteractive;
 
     const endSpawnInvocation = timeStart(`providerProcessManager.spawnInvocation (${provider})`);

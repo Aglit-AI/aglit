@@ -1,4 +1,6 @@
+import fs from 'fs';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { container } from 'tsyringe';
 import { SystemSettingsService } from '../../system-settings-service';
 import type { ProviderIdentifier } from '../provider-process-manager-service';
@@ -84,12 +86,83 @@ export class OllamaAdapter implements ProviderAdapter {
       this.modelId = settings.providerSettings.ollamaModel;
     }
 
-    const ollamaBridgeScript = path.resolve(__dirname, '../../scripts/ollama-bridge.ts');
+    const candidateJsScripts = [
+      path.resolve(__dirname, '../../../scripts/ollama-bridge.mjs'),
+      path.resolve(__dirname, '../../../scripts/ollama-bridge.js'),
+      path.resolve(__dirname, '../../../../api/dist/src/scripts/ollama-bridge.js'),
+      path.resolve(process.cwd(), 'packages/desktop-app/api/src/scripts/ollama-bridge.mjs'),
+      path.resolve(process.cwd(), 'api/src/scripts/ollama-bridge.mjs'),
+      path.resolve(process.cwd(), 'packages/desktop-app/api/dist/src/scripts/ollama-bridge.js'),
+      path.resolve(process.cwd(), 'api/dist/src/scripts/ollama-bridge.js'),
+      ...(process.resourcesPath
+        ? [
+            path.resolve(
+              process.resourcesPath,
+              'app.asar.unpacked',
+              'api',
+              'src',
+              'scripts',
+              'ollama-bridge.mjs'
+            ),
+            path.resolve(
+              process.resourcesPath,
+              'app.asar.unpacked',
+              'api',
+              'dist',
+              'src',
+              'scripts',
+              'ollama-bridge.js'
+            ),
+          ]
+        : []),
+    ];
+    const candidateTsScripts = [
+      path.resolve(__dirname, '../../../scripts/ollama-bridge.ts'),
+      path.resolve(__dirname, '../../../../api/src/scripts/ollama-bridge.ts'),
+      path.resolve(process.cwd(), 'packages/desktop-app/api/src/scripts/ollama-bridge.ts'),
+      path.resolve(process.cwd(), 'api/src/scripts/ollama-bridge.ts'),
+    ];
+    const candidateTsxLoaders = [
+      path.resolve(process.cwd(), 'node_modules/tsx/dist/loader.mjs'),
+      path.resolve(process.cwd(), 'packages/desktop-app/node_modules/tsx/dist/loader.mjs'),
+      path.resolve(process.cwd(), '../../node_modules/tsx/dist/loader.mjs'),
+      path.resolve(__dirname, '../../../../../../node_modules/tsx/dist/loader.mjs'),
+    ];
 
-    return {
-      commandExecutable: 'node',
-      commandArgs: ['--import', 'tsx', ollamaBridgeScript, this.endpointUrl, this.modelId],
-    };
+    const ollamaBridgeScriptJs = candidateJsScripts.find(candidate => fs.existsSync(candidate));
+    const ollamaBridgeScriptTs = candidateTsScripts.find(candidate => fs.existsSync(candidate));
+    const tsxLoaderPath = candidateTsxLoaders.find(candidate => fs.existsSync(candidate));
+
+    if (ollamaBridgeScriptJs) {
+      return {
+        commandExecutable: 'node',
+        commandArgs: [ollamaBridgeScriptJs, this.endpointUrl, this.modelId],
+      };
+    }
+
+    if (tsxLoaderPath && ollamaBridgeScriptTs) {
+      return {
+        commandExecutable: 'node',
+        commandArgs: [
+          '--import',
+          pathToFileURL(tsxLoaderPath).toString(),
+          ollamaBridgeScriptTs,
+          this.endpointUrl,
+          this.modelId,
+        ],
+      };
+    }
+
+    if (ollamaBridgeScriptTs) {
+      return {
+        commandExecutable: 'node',
+        commandArgs: ['--import', 'tsx', ollamaBridgeScriptTs, this.endpointUrl, this.modelId],
+      };
+    }
+
+    throw new Error(
+      `Ollama bridge script not found. Checked JS candidates: ${candidateJsScripts.join(', ')} | TS candidates: ${candidateTsScripts.join(', ')}`
+    );
   }
 
   buildConfig(_params: ConfigParams): object {
@@ -158,12 +231,59 @@ export class OllamaAdapter implements ProviderAdapter {
   }
 
   handleInvocationEvent(_event: any, _context: AdapterInvocationContext): StreamEventResult | null {
-    // The ollama-bridge.ts emits events that should be understood by the frontend
-    // without any special handling here.
-    return { handled: false };
+    const event = _event;
+    const context = _context;
+
+    if (!event || typeof event !== 'object') {
+      return null;
+    }
+
+    if (event.type === 'init' || event.type === 'warn') {
+      context.verboseLog(`[OllamaAdapter] ${event.type}: ${event.message ?? ''}`);
+      return { handled: true };
+    }
+
+    if (event.type === 'assistant_response_start') {
+      return { handled: true };
+    }
+
+    if (event.type === 'assistant_response_chunk' && typeof event.chunk === 'string') {
+      context.appendAssistantOutput(event.chunk);
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (event.type === 'assistant_response_stop') {
+      context.safeWrite({
+        type: 'message_stream_end',
+        timestamp: new Date(),
+        sessionId: context.sessionId,
+      });
+      return { handled: true };
+    }
+
+    if (event.type === 'tool_start' || event.type === 'tool_started') {
+      context.safeWrite({
+        type: 'tool_start',
+        data: event.data ?? event,
+      });
+      return { handled: true, suppressDefault: true };
+    }
+
+    if (event.type === 'error' && typeof event.message === 'string') {
+      return {
+        handled: true,
+        suppressDefault: false,
+      };
+    }
+
+    return null;
   }
 
   handleProcessExit(context: AdapterInvocationContext): ProcessExitResult | void {
     context.verboseLog('[OllamaAdapter] Process exited.');
+    const assistantResponse = context.getAssistantOutput().trim();
+    if (assistantResponse) {
+      return { assistantResponse };
+    }
   }
 }
