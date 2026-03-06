@@ -6491,8 +6491,8 @@ async function createWindow(options?: { mode?: 'local' | 'remote'; remoteUrl?: s
   });
 
   mainWindow = new BrowserWindow({
-    width: 1400,
-    height: 900,
+    width: 900,
+    height: 700,
     // Use dark background to match app theme
     backgroundColor: '#0f172a',
     title: windowTitle,

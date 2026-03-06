@@ -3849,6 +3849,32 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         `[ChatDialog] Dispatching summon: "${trimmed}", agent=${agentId}, session=${ensuredSessionId}, voiceMode=${isVoiceMode}, serverLoop=${voiceServerLoopEnabled}, wsConnected=${isWebSocketConnected}`
       );
 
+      let summonAttachments: AttachmentPayload[] | undefined;
+      const pendingSummonAttachment = getPendingAttachment(attachmentSessionId);
+      if (pendingSummonAttachment) {
+        try {
+          const base64 = await readAttachmentAsBase64(pendingSummonAttachment.file);
+          summonAttachments = [
+            {
+              ...pendingSummonAttachment,
+              name:
+                pendingSummonAttachment.name || pendingSummonAttachment.file.name || 'attachment',
+              mimeType:
+                pendingSummonAttachment.mimeType ||
+                pendingSummonAttachment.file.type ||
+                'application/octet-stream',
+              size: pendingSummonAttachment.size ?? pendingSummonAttachment.file.size,
+              base64,
+              localUri: pendingSummonAttachment.previewUrl ?? undefined,
+            },
+          ];
+        } catch (error) {
+          console.error('[ChatDialog] Failed to prepare summon attachment:', error);
+          showError(t('chat.dialogErrors.failedPrepareAttachment'));
+          return;
+        }
+      }
+
       if (isVoiceMode) {
         if (lastUserMessageTimerRef.current) {
           clearTimeout(lastUserMessageTimerRef.current);
@@ -3862,7 +3888,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         }, displayTimeMs);
       }
 
-      if (isVoiceMode && voiceServerLoopEnabled) {
+      if (isVoiceMode && voiceServerLoopEnabled && !summonAttachments?.length) {
         // Wait for WebSocket to connect (up to 2 seconds) before falling back to HTTP
         // This ensures filler phrases are spoken via startServerSideInvocation
         const waitForWsConnection = async (): Promise<boolean> => {
@@ -3891,8 +3917,18 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       {
         // HTTP path (text mode or voice server loop disabled)
         const sendFn = isVoiceMode ? sendVoiceMessageRef.current : sendTextMessageRef.current;
-        Promise.resolve(sendFn(trimmed))
-          .then(() => console.log(`[ChatDialog] sendSummonMessage via HTTP completed`))
+        Promise.resolve(
+          sendFn(
+            trimmed,
+            summonAttachments?.length ? { attachments: summonAttachments } : undefined
+          )
+        )
+          .then(() => {
+            if (summonAttachments?.length) {
+              clearPendingAttachment(attachmentSessionId);
+            }
+            console.log(`[ChatDialog] sendSummonMessage via HTTP completed`);
+          })
           .catch((err: unknown) =>
             console.error(`[ChatDialog] sendSummonMessage via HTTP failed:`, err)
           );
@@ -3910,6 +3946,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     ensureSessionForVoice,
     sendUserText,
     setLastSummonKey,
+    attachmentSessionId,
+    clearPendingAttachment,
+    getPendingAttachment,
+    readAttachmentAsBase64,
+    showError,
+    t,
   ]);
 
   const handleAvatarApproveTool = useCallback(() => {

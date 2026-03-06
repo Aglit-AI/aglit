@@ -74,6 +74,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const pendingAttachment = useAttachmentStore(
     state => state.attachments[attachmentSessionId] ?? null
   );
+  const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const examplePhrases = React.useMemo(
     () => mergeExamplePhrases(proactiveExamplePhrases, configuredExamplePhrases),
     [configuredExamplePhrases, proactiveExamplePhrases]
@@ -340,6 +341,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
       if (!opened) {
         return;
       }
+      clearPendingAttachment(sessionId);
+      clearPendingAttachment(PENDING_NEW_CHAT_SESSION_KEY);
       setDraft('');
       setQueuedMessages([]);
       setDraftSessionId(null);
@@ -347,7 +350,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     } finally {
       setLaunchingText(false);
     }
-  }, [draft, ensureDraftSession, openOverlay, pendingAttachment, queuedMessages.length]);
+  }, [
+    clearPendingAttachment,
+    draft,
+    ensureDraftSession,
+    openOverlay,
+    pendingAttachment,
+    queuedMessages.length,
+  ]);
 
   const handleStartVoice = React.useCallback(async () => {
     setLaunchingVoice(true);

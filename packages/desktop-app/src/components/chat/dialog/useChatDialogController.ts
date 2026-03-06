@@ -2053,8 +2053,14 @@ type ChatDialogController = {
     manualActionIdOverride?: string
   ) => Promise<boolean>;
   handleSendMessage: (options?: { attachments?: AttachmentPayload[] | null }) => Promise<void>;
-  sendTextMessage: (text: string) => Promise<void>;
-  sendVoiceMessage: (text: string) => Promise<void>;
+  sendTextMessage: (
+    text: string,
+    options?: { attachments?: AttachmentPayload[] | null }
+  ) => Promise<void>;
+  sendVoiceMessage: (
+    text: string,
+    options?: { attachments?: AttachmentPayload[] | null }
+  ) => Promise<void>;
   restartWithMessage: (text: string) => Promise<void>;
   handleExamplePhraseClick: (phrase: string) => void;
   resetAndClose: () => void;
@@ -9248,12 +9254,18 @@ export function useChatDialogController({
   );
 
   const sendTextMessage = useCallback(
-    async (text: string) => {
+    async (text: string, options?: { attachments?: AttachmentPayload[] | null }) => {
       const trimmed = text.trim();
       if (!trimmed) return;
 
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
+
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
+        attachments,
       });
     },
     [resolvedAgent?.name, agentId, handleStream]
@@ -9276,13 +9288,19 @@ export function useChatDialogController({
   // Send a voice transcription as a chat message (bypasses message state)
   // Passes voiceMode: true so the LLM knows to use the speak tool
   const sendVoiceMessage = useCallback(
-    async (text: string) => {
+    async (text: string, options?: { attachments?: AttachmentPayload[] | null }) => {
       const trimmed = text.trim();
       if (!trimmed) return;
+
+      const attachments =
+        Array.isArray(options?.attachments) && options.attachments.length > 0
+          ? options.attachments
+          : undefined;
 
       await handleStream({
         message: ensureAskPrefix(resolvedAgent?.name ?? agentId, trimmed),
         voiceMode: true,
+        attachments,
       });
     },
     [resolvedAgent?.name, agentId, handleStream]
