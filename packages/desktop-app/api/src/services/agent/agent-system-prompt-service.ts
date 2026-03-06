@@ -799,6 +799,8 @@ export function buildSystemPromptWithAssets(
 
   const mcpOnlyInstruction =
     'Use only Aglit MCP tools first. When you need to read a file or image, prefer built-in core file/image reader tools first. ' +
+    'If the user message includes attached files (for example PDF/DOCX/TXT/CSV/JSON/code), read the attached file content directly with p1_file action="view" before answering. ' +
+    'Only use preprocessing/OCR/fallback analysis when direct file reading is unavailable or fails. ' +
     'For visual tasks, if any tool returns screenshot/frame/capture/image paths, your very next tool call must read the latest image/frame file first using built-in core file/image reader tools. ' +
     'Hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed. ' +
     'If multiple frames are returned, read the newest frame path first (prefer latestFrameHostPath/localPath/sessionAssetUri). ' +
