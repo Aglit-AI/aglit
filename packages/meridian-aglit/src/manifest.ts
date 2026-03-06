@@ -14,7 +14,11 @@ export const MERIDIAN_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'meridian-ai-aglit',
   displayName: 'Meridian',
   companyId: 'meridian.ai',
-  companyName: 'Meridian AI',
+  companyName: 'Longitude Labs',
+  organizationId: 'meridian-ai',
+  organizationName: 'Meridian AI',
+  teamId: 'default-team',
+  teamName: 'Default Team',
   conventions: MERIDIAN_AGLIT_CONVENTIONS,
   resources: {
     agents: MERIDIAN_AGENTS,

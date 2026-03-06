@@ -1670,7 +1670,7 @@ const getChatLandingWorkspaceScopeLine = (option: ChatLandingAglitOption): strin
     return null;
   }
 
-  const scopeLine = normalizedScopeParts.join(' * ');
+  const scopeLine = normalizedScopeParts.join(' > ');
   return scopeLine !== getChatLandingPrimaryWorkspaceName(option) ? scopeLine : null;
 };
 

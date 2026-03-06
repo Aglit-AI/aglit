@@ -2,14 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-@font-face {
-  font-family: 'Cofenauts';
-  src: url('/fonts/Cofenauts.ttf') format('truetype');
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-
 /* Eliminate 300ms tap delay on mobile WebViews */
 button,
 [role='button'],
@@ -893,15 +885,15 @@ h6 {
 }
 
 .chat-title-script {
-  font-family: 'Cofenauts', cursive;
-  font-weight: 400;
-  letter-spacing: 0.01em;
+  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .section-title-script {
-  font-family: 'Cofenauts', cursive;
-  font-weight: 400;
-  letter-spacing: 0.01em;
+  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .app-cosmos-planets {
@@ -924,9 +916,9 @@ h6 {
 }
 
 .dashboard-title {
-  font-family: 'Cofenauts', cursive;
-  font-weight: 400;
-  letter-spacing: 0.01em;
+  font-family: 'Sora', 'Manrope', 'Segoe UI', sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 /* Sidebar selected item - darker slate with subtle blue accent */
