@@ -89,24 +89,26 @@ export const NewChatComposer = React.memo(function NewChatComposer({
         className="min-h-[92px] w-full resize-none bg-transparent px-3 pb-14 pt-3 text-[16px] leading-7 text-slate-50 outline-none transition-colors placeholder:text-slate-200/80"
       />
 
-      <div className="absolute inset-x-3 bottom-3 flex items-center justify-between gap-3 px-1">
-        <div className="flex items-center gap-2">
-          <ChatAttachmentControls
-            sessionId={attachmentSessionId}
-            isInlineLayout={false}
-            isSending={launchingText || launchingVoice || initializingSession}
-            isStreaming={false}
-            showAttachmentSummary={false}
-          />
+      <div className="absolute inset-x-3 bottom-3 flex items-end justify-between gap-3 px-1">
+        <div className="flex flex-col items-start gap-1">
+          <div className="flex items-center gap-2">
+            <ChatAttachmentControls
+              sessionId={attachmentSessionId}
+              isInlineLayout={false}
+              isSending={launchingText || launchingVoice || initializingSession}
+              isStreaming={false}
+              showAttachmentSummary={false}
+            />
 
-          <VoiceWaveButton
-            onClick={onStartVoice}
-            disabled={launchingVoice || initializingSession}
-            recordingState={launchingVoice ? 'connecting' : 'idle'}
-            audioLevel={0}
-            size={32}
-            isVoiceMode={false}
-          />
+            <VoiceWaveButton
+              onClick={onStartVoice}
+              disabled={launchingVoice || initializingSession}
+              recordingState={launchingVoice ? 'connecting' : 'idle'}
+              audioLevel={0}
+              size={32}
+              isVoiceMode={false}
+            />
+          </div>
         </div>
 
         <button

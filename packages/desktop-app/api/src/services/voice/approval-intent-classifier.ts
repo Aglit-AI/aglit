@@ -136,7 +136,7 @@ export class ApprovalIntentClassifier {
 
       const parsed = this.parseResponse(result);
       if (parsed) {
-        if (parsed.action === 'approve') {
+        if (parsed.action === 'approve' || parsed.action === 'unknown') {
           return parsed;
         }
         return {

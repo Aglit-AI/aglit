@@ -1627,14 +1627,26 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       }
 
       // Unified approval behavior for text chat:
-      // if a tool is pending approval, any user message rejects it unless explicitly approving.
-      // Voice mode handles this in voice-websocket-service using the same resolver method.
-      if (!voiceMode && sessionId && query) {
+      // only explicit approval/rejection intent should resolve a pending approval,
+      // and only for direct user text turns (never queued/internal invocations).
+      // Voice mode keeps its stricter fallback behavior in voice-websocket-service.
+      const shouldAttemptTextApprovalResolution =
+        !voiceMode &&
+        !!sessionId &&
+        !!query &&
+        !queuedMessageId &&
+        suppressUserMessageLog !== true &&
+        hiddenInvocation !== true &&
+        reconnect !== true &&
+        !isPrewarmInvocation;
+
+      if (shouldAttemptTextApprovalResolution) {
         const trimmedQuery = String(query).trim();
         const maybeAgentService = agentManagementService as {
           resolvePendingApprovalFromUserMessage?: (args: {
             sessionId: string;
             message: string;
+            unknownIntentBehavior?: 'reject' | 'ignore';
           }) => Promise<{
             handled: boolean;
             success: boolean;
@@ -1648,6 +1660,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
             const resolution = await maybeAgentService.resolvePendingApprovalFromUserMessage({
               sessionId,
               message: trimmedQuery,
+              unknownIntentBehavior: 'ignore',
             });
             if (resolution.handled) {
               // Ensure rejection text is always available to the model on the next tool/result turn.
@@ -3386,6 +3399,29 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
         );
       }
 
+      const attachmentPromptSection =
+        persistedRequestAttachments.length > 0
+          ? [
+              'ATTACHMENT CONTEXT:',
+              'The user attached files with this message. Use these as primary context before answering.',
+              'If needed, read them with p1_file action="view" using these session-relative paths:',
+              ...persistedRequestAttachments.map((attachment, index) => {
+                const pathHint =
+                  attachment.relativePath ??
+                  attachment.sessionAssetUri ??
+                  attachment.localUri ??
+                  'path unavailable';
+                const mime = attachment.mimeType ?? 'application/octet-stream';
+                const size = typeof attachment.size === 'number' ? attachment.size : 0;
+                const name =
+                  typeof attachment.name === 'string' && attachment.name.trim().length > 0
+                    ? attachment.name.trim()
+                    : `attachment-${index + 1}`;
+                return `- ${name} (${mime}, ${size} bytes) -> ${pathHint}`;
+              }),
+            ].join('\n')
+          : null;
+
       if (sessionId && query && !isPrewarmInvocation && !prewarmMessageConsumed) {
         try {
           await consumePrewarmMessage(sessionId, query);
@@ -3436,6 +3472,9 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
       }
       if (conversationPrefill) {
         promptParts.push(conversationPrefill);
+      }
+      if (attachmentPromptSection) {
+        promptParts.push(attachmentPromptSection);
       }
       // For voice mode, prefix with transcription notice to help with mishearing
       const userQuery = voiceMode

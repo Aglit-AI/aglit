@@ -3850,7 +3850,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       );
 
       let summonAttachments: AttachmentPayload[] | undefined;
-      const pendingSummonAttachment = getPendingAttachment(attachmentSessionId);
+      const pendingSummonAttachment =
+        getPendingAttachment(ensuredSessionId) ??
+        getPendingAttachment(sessionIdForStreams ?? '') ??
+        getPendingAttachment(attachmentSessionId);
       if (pendingSummonAttachment) {
         try {
           const base64 = await readAttachmentAsBase64(pendingSummonAttachment.file);
@@ -3925,7 +3928,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         )
           .then(() => {
             if (summonAttachments?.length) {
-              clearPendingAttachment(attachmentSessionId);
+              clearPendingAttachment(ensuredSessionId);
+              if (sessionIdForStreams && sessionIdForStreams !== ensuredSessionId) {
+                clearPendingAttachment(sessionIdForStreams);
+              }
+              if (attachmentSessionId !== ensuredSessionId) {
+                clearPendingAttachment(attachmentSessionId);
+              }
             }
             console.log(`[ChatDialog] sendSummonMessage via HTTP completed`);
           })
@@ -3950,6 +3959,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     clearPendingAttachment,
     getPendingAttachment,
     readAttachmentAsBase64,
+    sessionIdForStreams,
     showError,
     t,
   ]);

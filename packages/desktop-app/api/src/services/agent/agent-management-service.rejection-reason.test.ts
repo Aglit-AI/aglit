@@ -278,4 +278,59 @@ describe('AgentManagementService - rejection reason plumbing', () => {
       'thank you',
     ]);
   });
+
+  it('keeps pending approval unresolved when unknown intent is ignored', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const executeToolSpy = jest.spyOn(harness.toolsProviderService, 'executeTool');
+    const originalExecuteTool = harness.toolsProviderService.executeTool.bind(
+      harness.toolsProviderService
+    );
+    executeToolSpy.mockImplementation(async (toolId: string, args: any, meta: any) => {
+      if (
+        toolId === 'p1_chat' &&
+        args?.action === 'send_message' &&
+        args?.agentId === APPROVAL_INTENT_CLASSIFIER_AGENT_ID
+      ) {
+        return {
+          isError: false,
+          content: [
+            {
+              type: 'text',
+              text: '{"action":"unknown","confidence":"medium","reason":"Acknowledgement only"}',
+            },
+          ],
+        } as any;
+      }
+      return originalExecuteTool(toolId as any, args, meta);
+    });
+
+    const pausedToolService = (harness.agentManagementService as any)
+      .toolApprovalService as PausedToolService;
+    (pausedToolService as any).stopStreamsForPendingApproval = jest.fn();
+
+    pausedToolService.registerPendingApproval({
+      id: 'tool-exec-ambiguous-ignored-1',
+      agentId,
+      toolName: 'p1_custom',
+      resolvedToolId: 'p1_custom',
+      arguments: {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_meshy_ai',
+      },
+      sessionId,
+      requestedAt: new Date().toISOString(),
+      status: 'pending',
+    });
+
+    const resolution = await harness.agentManagementService.resolvePendingApprovalFromUserMessage({
+      sessionId,
+      message: 'thank you',
+      unknownIntentBehavior: 'ignore',
+    });
+
+    expect(resolution.handled).toBe(false);
+    expect(resolution.success).toBe(false);
+    expect(pausedToolService.listPendingApprovalsForSession(sessionId)).toHaveLength(1);
+    expect(container.resolve(PendingUserMessageService).consumeAll(sessionId)).toEqual([]);
+  });
 });

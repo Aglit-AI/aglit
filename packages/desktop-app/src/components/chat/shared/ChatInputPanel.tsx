@@ -308,11 +308,11 @@ export const ChatInputPanel = memo(function ChatInputPanel({
   const hasContent = followUpMessage.trim().length > 0;
   const textareaSizeClasses = hasContent
     ? isInlineLayout
-      ? 'min-h-[2.5rem] max-h-[7rem] px-3 py-2 overflow-y-auto'
-      : 'min-h-[2rem] max-h-[6rem] px-3 py-1.5 overflow-y-auto'
+      ? 'min-h-[2rem] max-h-[4rem] px-3 py-1.5 overflow-y-auto'
+      : 'min-h-[1.75rem] max-h-[3.5rem] px-3 py-1 overflow-y-auto'
     : isInlineLayout
-      ? 'h-10 px-3 py-2 overflow-hidden'
-      : 'h-8 px-3 py-1.5 overflow-hidden';
+      ? 'h-9 px-3 py-1.5 overflow-hidden'
+      : 'h-7 px-3 py-1 overflow-hidden';
   const hasAttachment = Boolean(pendingAttachment);
   const actionButtonSizeClass = isInlineLayout ? 'h-9 w-9' : 'h-8 w-8';
   const actionIconSize = isInlineLayout ? 15 : 14;
@@ -457,7 +457,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
           <div className="-mx-1 flex overflow-x-auto pb-1">
             <div className="flex flex-nowrap items-center gap-2 px-1">
               <div
-                className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-1 text-[11px] leading-none font-medium text-sky-100 ${
+                className={`inline-flex max-w-full shrink-0 items-center gap-1 rounded-full border border-sky-500/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] leading-none font-medium text-sky-100 ${
                   sketchStreamId ? 'cursor-pointer hover:bg-sky-500/20' : ''
                 }`}
                 title={
@@ -474,12 +474,12 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   <img
                     src={attachedInput.icon}
                     alt=""
-                    className="h-3 w-3 flex-shrink-0 rounded object-contain"
+                    className="h-2.5 w-2.5 flex-shrink-0 rounded object-contain"
                   />
                 ) : (
-                  <Paperclip size={10} className="flex-shrink-0 text-sky-200" />
+                  <Paperclip size={9} className="flex-shrink-0 text-sky-200" />
                 )}
-                <span className="max-w-[10rem] truncate">{attachedInput.name}</span>
+                <span className="max-w-[8.5rem] truncate">{attachedInput.name}</span>
                 <button
                   onClick={event => {
                     event.stopPropagation();
@@ -490,7 +490,7 @@ export const ChatInputPanel = memo(function ChatInputPanel({
                   aria-label={t('chat.removeAttachment')}
                   title={t('chat.removeAttachment')}
                 >
-                  <X size={9} />
+                  <X size={8} />
                 </button>
               </div>
             </div>
@@ -513,38 +513,42 @@ export const ChatInputPanel = memo(function ChatInputPanel({
         {/* Messenger-style input bar */}
         <div className={`flex items-end ${isInlineLayout ? 'gap-1' : 'gap-2'}`}>
           {/* Left buttons */}
-          <ChatAttachmentControls
-            sessionId={sessionId}
-            isInlineLayout={isInlineLayout}
-            isSending={isSending}
-            isStreaming={isStreaming}
-            attachmentOverride={attachment as AttachmentProps | undefined}
-            allowAppCapture={allowAppCapture}
-            allowCameraCapture={allowCameraCapture}
-            allowAudioCapture={allowAudioCapture}
-            allowVideoCapture={allowVideoCapture}
-            allowSketchCapture={allowSketchCapture}
-            showAttachmentSummary={false}
-            renderTrailing={
-              <VoiceWaveButton
-                onClick={handleMicrophoneClick}
-                disabled={false}
-                recordingState={recordingState}
-                audioLevel={audioLevel}
-                size={isInlineLayout ? 36 : 32}
-                isVoiceMode={isVoiceActive}
-              />
-            }
-          />
+          <div className="flex flex-col items-start gap-1">
+            <ChatAttachmentControls
+              sessionId={sessionId}
+              isInlineLayout={isInlineLayout}
+              isSending={isSending}
+              isStreaming={isStreaming}
+              attachmentOverride={attachment as AttachmentProps | undefined}
+              allowAppCapture={allowAppCapture}
+              allowCameraCapture={allowCameraCapture}
+              allowAudioCapture={allowAudioCapture}
+              allowVideoCapture={allowVideoCapture}
+              allowSketchCapture={allowSketchCapture}
+              showAttachmentSummary={false}
+              renderTrailing={
+                <VoiceWaveButton
+                  onClick={handleMicrophoneClick}
+                  disabled={false}
+                  recordingState={recordingState}
+                  audioLevel={audioLevel}
+                  size={isInlineLayout ? 36 : 32}
+                  isVoiceMode={isVoiceActive}
+                />
+              }
+            />
+          </div>
           {/* Input */}
-          <PastedContentInput
-            value={followUpMessage}
-            onChange={onMessageChange}
-            onInputLatencySample={handleInputLatencySample}
-            onKeyDown={handleKeyDown}
-            placeholder={placeholder}
-            className={`${textareaBaseClasses} ${textareaSizeClasses}`}
-          />
+          <div className="flex-1">
+            <PastedContentInput
+              value={followUpMessage}
+              onChange={onMessageChange}
+              onInputLatencySample={handleInputLatencySample}
+              onKeyDown={handleKeyDown}
+              placeholder={placeholder}
+              className={`${textareaBaseClasses} ${textareaSizeClasses}`}
+            />
+          </div>
           {/* Right buttons */}
           <div className="flex items-center gap-1">
             {/* + button to enqueue message during active session */}

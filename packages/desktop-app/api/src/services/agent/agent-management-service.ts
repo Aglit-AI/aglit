@@ -7204,6 +7204,7 @@ try {
     sessionId: string;
     message: string;
     language?: string;
+    unknownIntentBehavior?: 'reject' | 'ignore';
   }): Promise<{
     handled: boolean;
     success: boolean;
@@ -7225,6 +7226,7 @@ try {
     }
 
     const message = (options.message || '').trim();
+    const unknownIntentBehavior = options.unknownIntentBehavior ?? 'reject';
     const latest = pendingApprovals[pendingApprovals.length - 1];
     const fallbackToolName = latest.resolvedToolId || latest.toolName;
     const fallbackSessionId = latest.sessionId || sessionId;
@@ -7242,7 +7244,12 @@ try {
     });
     if (intentClassification.action === 'unknown') {
       // Voice approval flow contract: explicit approve -> approve, otherwise reject.
-      // When classifier is uncertain, default to reject so the conversation can continue.
+      // Text chat can opt into "ignore" so ambiguous follow-ups do not auto-reject
+      // pending approvals and instead remain blocked for explicit user action.
+      if (unknownIntentBehavior === 'ignore') {
+        return { handled: false, success: false };
+      }
+
       const fallbackReason = message || intentClassification.reason || 'Rejected by user message';
       try {
         await this.rejectPendingTool(latest.agentId, latest.id, fallbackReason, {

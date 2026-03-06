@@ -16,27 +16,27 @@ export const NewChatAttachmentChip = React.memo(function NewChatAttachmentChip({
   onRemove,
 }: NewChatAttachmentChipProps) {
   return (
-    <div className="inline-flex max-w-full items-center gap-2 rounded-2xl border border-sky-400/35 bg-sky-500/10 px-3 py-2 text-sm text-slate-700 dark:text-sky-100">
+    <div className="inline-flex max-w-full items-center gap-1.5 rounded-xl border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-xs text-slate-700 dark:text-sky-100">
       {iconSrc ? (
-        <img src={iconSrc} alt="" className="h-7 w-7 flex-shrink-0 rounded-lg object-contain" />
+        <img src={iconSrc} alt="" className="h-5 w-5 flex-shrink-0 rounded-md object-contain" />
       ) : (
-        <div className="flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-sky-500/15 text-sky-500 dark:text-sky-200">
-          <Paperclip size={14} />
+        <div className="flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-md bg-sky-500/15 text-sky-500 dark:text-sky-200">
+          <Paperclip size={11} />
         </div>
       )}
       <div className="min-w-0">
-        <div className="truncate font-medium">{name}</div>
+        <div className="truncate text-[11px] font-medium">{name}</div>
         {subtitle ? (
-          <div className="truncate text-xs text-slate-500 dark:text-sky-200/70">{subtitle}</div>
+          <div className="truncate text-[10px] text-slate-500 dark:text-sky-200/70">{subtitle}</div>
         ) : null}
       </div>
       <button
         type="button"
         onClick={onRemove}
-        className="rounded-full p-1 text-slate-400 transition-colors hover:bg-sky-500/15 hover:text-slate-700 dark:text-sky-200/70 dark:hover:text-white"
+        className="rounded-full p-0.5 text-slate-400 transition-colors hover:bg-sky-500/15 hover:text-slate-700 dark:text-sky-200/70 dark:hover:text-white"
         aria-label="Remove attachment"
       >
-        <X size={12} />
+        <X size={10} />
       </button>
     </div>
   );
