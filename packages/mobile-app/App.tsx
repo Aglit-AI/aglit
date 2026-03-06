@@ -33,7 +33,16 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import Svg, { Circle, Defs, Line, Path, Pattern, Rect } from 'react-native-svg';
+import Svg, {
+  Circle,
+  Defs,
+  Line,
+  Path,
+  Pattern,
+  RadialGradient,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 import type { WebViewMessageEvent } from 'react-native-webview';
 import { WebView } from 'react-native-webview';
 
@@ -61,6 +70,7 @@ import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-si
 import * as AppleAuthentication from 'expo-apple-authentication';
 import Constants from 'expo-constants';
 import * as Device from 'expo-device';
+import { useFonts } from 'expo-font';
 import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import * as LocalAuthentication from 'expo-local-authentication';
@@ -81,10 +91,15 @@ import {
   Globe,
   HardDrive,
   Hash,
+  Home,
   LogOut,
+  Menu,
   MessageSquare,
+  Paperclip,
   Play,
+  Plus,
   Search,
+  Send,
   Server,
   Settings,
   Sparkles as SparklesIcon,
@@ -1072,6 +1087,12 @@ const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
 ];
 const ROOT_AGENT_ID = 'root-agent';
 const ROOT_AGENT_NAME = 'Lucas';
+const DEFAULT_CHAT_LANDING_AGLIT_ID = '__default__';
+const DESKTOP_TITLE_FONT_FAMILY = 'Sora';
+const DESKTOP_BODY_FONT_FAMILY = 'Manrope';
+const DESKTOP_CHAT_TITLE_FONT_FAMILY = 'Cofenauts';
+const CHAT_LANDING_SUGGESTION_CARD_WIDTH = 232;
+const CHAT_LANDING_SUGGESTION_CARD_GAP = 10;
 const ROOT_AGENT_TAGLINE = 'Access every session and memory across your workspace.';
 const HOME_WIDGET_REFRESH_INTERVAL_MS = 5_000;
 
@@ -1106,6 +1127,31 @@ type HomeTrackedReference = {
   companyName?: string;
   organizationName?: string;
   teamName?: string;
+  primaryAssistantAgentId?: string;
+  primaryAssistantName?: string;
+  primaryAssistantShortDescription?: string;
+};
+
+type ChatLandingAglitOption = {
+  id: string;
+  label: string;
+  kind: 'default' | 'reference';
+  scopeType?: 'company' | 'organization' | 'team';
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
+  primaryAssistantShortDescription: string;
+};
+
+type ChatLandingAglitSection = {
+  key: 'user' | 'team' | 'organization' | 'company';
+  label: 'User' | 'Team' | 'Organization' | 'Company';
+  options: ChatLandingAglitOption[];
 };
 
 type MobileHomeReferencesResponse = {
@@ -1588,6 +1634,39 @@ const firstNonEmptyString = (...candidates: unknown[]): string | null => {
   return null;
 };
 
+const formatChatLandingAglitOptionLabel = (option: ChatLandingAglitOption): string => {
+  if (option.kind === 'default') {
+    return option.label;
+  }
+
+  const scopeParts = [
+    option.companyName || option.companyId,
+    option.organizationName || option.organizationId,
+    option.teamName || option.teamId,
+  ].filter((part): part is string => typeof part === 'string' && part.trim().length > 0);
+
+  if (scopeParts.length === 0) {
+    return option.label;
+  }
+
+  return `${option.label} - ${scopeParts.join(' / ')}`;
+};
+
+const getChatLandingAglitSectionKey = (
+  option: ChatLandingAglitOption
+): ChatLandingAglitSection['key'] => {
+  if (option.kind === 'default') {
+    return 'user';
+  }
+  if (option.teamName || option.teamId || option.scopeType === 'team') {
+    return 'team';
+  }
+  if (option.organizationName || option.organizationId || option.scopeType === 'organization') {
+    return 'organization';
+  }
+  return 'company';
+};
+
 const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -1890,7 +1969,7 @@ const LogoBadge = ({ variant = 'hero' }: { variant?: LogoBadgeVariant }) => (
   </View>
 );
 
-export default function App(): React.JSX.Element {
+function AppContent(): React.JSX.Element {
   const { t } = useTypedTranslation();
   const renderCount = useRef(0);
   const accessTokenRef = useRef<string | null>(null);
@@ -2047,8 +2126,11 @@ export default function App(): React.JSX.Element {
   const sseRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [showNavDrawer, setShowNavDrawer] = useState(false);
+  const [selectedMainSection, setSelectedMainSection] = useState<'chat' | 'dashboard'>('chat');
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [chatLandingDraft, setChatLandingDraft] = useState('');
+  const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
   const [showAccountDrawer, setShowAccountDrawer] = useState(false);
   const [showStopAllConfirm, setShowStopAllConfirm] = useState(false);
@@ -2079,8 +2161,13 @@ export default function App(): React.JSX.Element {
   const [isEmergencyKillInFlight, setIsEmergencyKillInFlight] = useState(false);
   const [languagePreference, setLanguagePref] = useState<LanguagePreference>(SYSTEM_LANGUAGE);
   const [showLanguageDropdown, setShowLanguageDropdown] = useState(false);
+  const [selectedChatLandingAglitId, setSelectedChatLandingAglitId] = useState(
+    DEFAULT_CHAT_LANDING_AGLIT_ID
+  );
+  const [showChatLandingAglitPicker, setShowChatLandingAglitPicker] = useState(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
+  const [chatLandingVisibleStart, setChatLandingVisibleStart] = useState(0);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [webViewReloadKey, setWebViewReloadKey] = useState(0);
   const [remoteSessionCookieResetKey, setRemoteSessionCookieResetKey] = useState(0);
@@ -6369,6 +6456,8 @@ true;
       setTasks([]);
       closeChatModal();
       setInfoModal(null);
+      setSelectedMainSection('chat');
+      setChatLandingDraft('');
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
       setAgentsPage(0);
@@ -8293,6 +8382,11 @@ true;
           const companyName = toTrimmedString(reference?.companyName) || displayName;
           const organizationName = toTrimmedString(reference?.organizationName);
           const teamName = toTrimmedString(reference?.teamName);
+          const primaryAssistantAgentId = toTrimmedString(reference?.primaryAssistantAgentId);
+          const primaryAssistantName = toTrimmedString(reference?.primaryAssistantName);
+          const primaryAssistantShortDescription = toTrimmedString(
+            reference?.primaryAssistantShortDescription
+          );
           return {
             ...reference,
             id,
@@ -8306,11 +8400,12 @@ true;
             companyName,
             organizationName,
             teamName,
+            primaryAssistantAgentId,
+            primaryAssistantName,
+            primaryAssistantShortDescription,
           };
         })
-        .filter(
-          reference => reference.id.length > 0 && reference.slug.length > 0 && !!reference.companyId
-        )
+        .filter(reference => reference.id.length > 0 && reference.slug.length > 0)
         .sort((left, right) =>
           (left.displayName || left.slug || left.id).localeCompare(
             right.displayName || right.slug || right.id
@@ -9025,6 +9120,14 @@ true;
     logAppEvent('chat_list_closed');
   }, [clearSearch, logAppEvent]);
 
+  const handleSelectMainSection = useCallback(
+    (section: 'chat' | 'dashboard') => {
+      setSelectedMainSection(section);
+      closeNavDrawer();
+    },
+    [closeNavDrawer]
+  );
+
   // Computed values for Stop All and Approvals (SSOT from active sessions stream)
   const hasActiveSessions = activeSessions.size > 0;
   const pendingApprovals = useMemo(() => {
@@ -9536,6 +9639,207 @@ true;
       return scopeMatchesManagedSource(toManagedScopeSource(record.managedSource));
     });
   }, [agents, scopeMatchesManagedSource, selectedHomeScope.kind]);
+  const rootAgentSummary = useMemo(
+    () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
+    [agents]
+  );
+  const rootChatLandingAssistant = useMemo(
+    () =>
+      rootAgentSummary ??
+      ({
+        id: ROOT_AGENT_ID,
+        name: ROOT_AGENT_NAME,
+        shortDescription: ROOT_AGENT_TAGLINE,
+        description: ROOT_AGENT_TAGLINE,
+      } as AgentSummary),
+    [rootAgentSummary]
+  );
+  const chatLandingAglitOptions = useMemo<ChatLandingAglitOption[]>(() => {
+    const byId = new Map<string, ChatLandingAglitOption>();
+    byId.set(DEFAULT_CHAT_LANDING_AGLIT_ID, {
+      id: DEFAULT_CHAT_LANDING_AGLIT_ID,
+      label: 'Default',
+      kind: 'default',
+      primaryAssistantAgentId: rootChatLandingAssistant.id || ROOT_AGENT_ID,
+      primaryAssistantName:
+        firstNonEmptyString(rootChatLandingAssistant.name, ROOT_AGENT_NAME) ?? ROOT_AGENT_NAME,
+      primaryAssistantShortDescription:
+        firstNonEmptyString(
+          rootChatLandingAssistant.shortDescription,
+          rootChatLandingAssistant.description,
+          ROOT_AGENT_TAGLINE
+        ) ?? ROOT_AGENT_TAGLINE,
+    });
+
+    for (const reference of availableHomeReferences) {
+      if (!reference.id || byId.has(reference.id)) {
+        continue;
+      }
+
+      const explicitAssistantId = firstNonEmptyString(reference.primaryAssistantAgentId);
+      const explicitAssistant = explicitAssistantId
+        ? (agents.find(agent => agent.id === explicitAssistantId) ?? null)
+        : null;
+      const resolvedAssistant = explicitAssistant ?? rootChatLandingAssistant;
+
+      byId.set(reference.id, {
+        id: reference.id,
+        label:
+          firstNonEmptyString(
+            reference.displayName,
+            reference.companyName,
+            reference.organizationName,
+            reference.teamName,
+            reference.slug,
+            reference.id
+          ) ?? reference.id,
+        kind: 'reference',
+        scopeType: reference.scopeType,
+        companyId: reference.companyId,
+        organizationId: reference.organizationId,
+        teamId: reference.teamId,
+        companyName: reference.companyName,
+        organizationName: reference.organizationName,
+        teamName: reference.teamName,
+        primaryAssistantAgentId: resolvedAssistant.id || ROOT_AGENT_ID,
+        primaryAssistantName:
+          firstNonEmptyString(
+            explicitAssistant?.name,
+            reference.primaryAssistantName,
+            resolvedAssistant.name,
+            ROOT_AGENT_NAME
+          ) ?? ROOT_AGENT_NAME,
+        primaryAssistantShortDescription:
+          firstNonEmptyString(
+            explicitAssistant?.shortDescription,
+            explicitAssistant?.description,
+            reference.primaryAssistantShortDescription,
+            resolvedAssistant.shortDescription,
+            resolvedAssistant.description,
+            ROOT_AGENT_TAGLINE
+          ) ?? ROOT_AGENT_TAGLINE,
+      });
+    }
+
+    return Array.from(byId.values()).sort((left, right) => {
+      if (left.id === DEFAULT_CHAT_LANDING_AGLIT_ID) {
+        return -1;
+      }
+      if (right.id === DEFAULT_CHAT_LANDING_AGLIT_ID) {
+        return 1;
+      }
+
+      const sectionRank = ['user', 'team', 'organization', 'company'];
+      const sectionDiff =
+        sectionRank.indexOf(getChatLandingAglitSectionKey(left)) -
+        sectionRank.indexOf(getChatLandingAglitSectionKey(right));
+      if (sectionDiff !== 0) {
+        return sectionDiff;
+      }
+
+      const companyDiff = (left.companyName || left.companyId || '').localeCompare(
+        right.companyName || right.companyId || ''
+      );
+      if (companyDiff !== 0) {
+        return companyDiff;
+      }
+
+      const organizationDiff = (left.organizationName || left.organizationId || '').localeCompare(
+        right.organizationName || right.organizationId || ''
+      );
+      if (organizationDiff !== 0) {
+        return organizationDiff;
+      }
+
+      const teamDiff = (left.teamName || left.teamId || '').localeCompare(
+        right.teamName || right.teamId || ''
+      );
+      if (teamDiff !== 0) {
+        return teamDiff;
+      }
+
+      return left.label.localeCompare(right.label);
+    });
+  }, [agents, availableHomeReferences, rootChatLandingAssistant]);
+  const chatLandingAglitSections = useMemo<ChatLandingAglitSection[]>(() => {
+    const definitions: Array<Pick<ChatLandingAglitSection, 'key' | 'label'>> = [
+      { key: 'user', label: 'User' },
+      { key: 'team', label: 'Team' },
+      { key: 'organization', label: 'Organization' },
+      { key: 'company', label: 'Company' },
+    ];
+
+    return definitions
+      .map(definition => ({
+        ...definition,
+        options: chatLandingAglitOptions.filter(
+          option => getChatLandingAglitSectionKey(option) === definition.key
+        ),
+      }))
+      .filter(section => section.options.length > 0);
+  }, [chatLandingAglitOptions]);
+  const selectedChatLandingAglit = useMemo<ChatLandingAglitOption>(
+    () =>
+      chatLandingAglitOptions.find(option => option.id === selectedChatLandingAglitId) ??
+      chatLandingAglitOptions[0] ?? {
+        id: DEFAULT_CHAT_LANDING_AGLIT_ID,
+        label: 'Default',
+        kind: 'default',
+        primaryAssistantAgentId: rootChatLandingAssistant.id || ROOT_AGENT_ID,
+        primaryAssistantName: ROOT_AGENT_NAME,
+        primaryAssistantShortDescription: ROOT_AGENT_TAGLINE,
+      },
+    [chatLandingAglitOptions, rootChatLandingAssistant.id, selectedChatLandingAglitId]
+  );
+  const selectedChatLandingAgentSummary = useMemo(
+    () =>
+      agents.find(agent => agent.id === selectedChatLandingAglit.primaryAssistantAgentId) ??
+      rootChatLandingAssistant,
+    [agents, rootChatLandingAssistant, selectedChatLandingAglit.primaryAssistantAgentId]
+  );
+  const selectedChatLandingAgentId =
+    selectedChatLandingAgentSummary.id || selectedChatLandingAglit.primaryAssistantAgentId;
+  const selectedChatLandingAgentName = useMemo(
+    () =>
+      firstNonEmptyString(
+        selectedChatLandingAgentSummary?.name,
+        selectedChatLandingAglit.primaryAssistantName,
+        ROOT_AGENT_NAME
+      ) ?? ROOT_AGENT_NAME,
+    [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantName]
+  );
+  const chatLandingDescription = useMemo(
+    () =>
+      firstNonEmptyString(
+        selectedChatLandingAgentSummary?.shortDescription,
+        selectedChatLandingAgentSummary?.description,
+        selectedChatLandingAglit.primaryAssistantShortDescription,
+        ROOT_AGENT_TAGLINE
+      ) ?? ROOT_AGENT_TAGLINE,
+    [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantShortDescription]
+  );
+  const chatLandingExamplePhrases = useMemo(() => {
+    const agentRecord = selectedChatLandingAgentSummary as
+      | ({ examplePhrases?: unknown } & AgentSummary)
+      | null;
+    const phrases = Array.isArray(agentRecord?.examplePhrases) ? agentRecord.examplePhrases : [];
+    return phrases
+      .map((phrase: unknown) => {
+        if (typeof phrase === 'string') {
+          return phrase.trim();
+        }
+        if (
+          phrase &&
+          typeof phrase === 'object' &&
+          typeof (phrase as { phrase?: unknown }).phrase === 'string'
+        ) {
+          return (phrase as { phrase: string }).phrase.trim();
+        }
+        return '';
+      })
+      .filter(Boolean)
+      .slice(0, 4);
+  }, [selectedChatLandingAgentSummary]);
 
   const scopedTasks = useMemo<TaskSummary[]>(() => {
     if (selectedHomeScope.kind === 'all') {
@@ -11287,18 +11591,21 @@ true;
     [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
   );
 
-  const openRootAgentChat = useCallback(
+  const openChatLandingAgent = useCallback(
     (mode: ChatUIMode = 'text') => {
-      console.log('[openRootAgentChat] opening root agent with hero filter');
-      const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+      console.log('[openChatLandingAgent] opening agent:', selectedChatLandingAgentId);
+      const resolvedAgent = resolveAgentTarget(
+        selectedChatLandingAgentId,
+        activeRemoteDeviceIdRef.current
+      );
       const analyticsMode = mode === 'voice' ? 'voice' : 'text';
       if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
         console.log(
-          '[openRootAgentChat] Missing session for device, requesting 2FA:',
+          '[openChatLandingAgent] Missing session for device, requesting 2FA:',
           resolvedAgent.deviceId
         );
         logAppEvent('chat_create_blocked', {
-          source: 'root_agent',
+          source: 'chat_home',
           chat_mode: analyticsMode,
           reason: 'missing_remote_session',
         });
@@ -11306,23 +11613,241 @@ true;
         return;
       }
       logAppEvent('chat_created', {
-        source: 'root_agent',
+        source: 'chat_home',
         chat_mode: analyticsMode,
-        agent_id: ROOT_AGENT_ID,
+        agent_id: selectedChatLandingAgentId,
       });
       logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
-        source: 'root_agent',
-        agent_id: ROOT_AGENT_ID,
+        source: 'chat_home',
+        agent_id: selectedChatLandingAgentId,
       });
       queueActiveChat({
         agentId: resolvedAgent.agentId,
-        title: ROOT_AGENT_NAME,
-        examplePhraseFilter: 'hero',
+        title: selectedChatLandingAgentName,
+        examplePhraseFilter: resolvedAgent.baseAgentId === ROOT_AGENT_ID ? 'hero' : undefined,
         mode,
       });
     },
-    [ensureRemoteSessionForDevice, logAppEvent, openTwoFactorDialogForDevice, queueActiveChat]
+    [
+      ensureRemoteSessionForDevice,
+      logAppEvent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      selectedChatLandingAgentId,
+      selectedChatLandingAgentName,
+    ]
   );
+
+  const handleSubmitChatLanding = useCallback(
+    async (messageOverride?: string) => {
+      if (chatLandingSubmitting) {
+        return;
+      }
+
+      const trimmedMessage =
+        typeof messageOverride === 'string' ? messageOverride.trim() : chatLandingDraft.trim();
+      if (!trimmedMessage) {
+        openChatLandingAgent('text');
+        return;
+      }
+
+      const resolvedAgent = resolveAgentTarget(
+        selectedChatLandingAgentId,
+        activeRemoteDeviceIdRef.current
+      );
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        logAppEvent('chat_create_blocked', {
+          source: 'chat_home',
+          chat_mode: 'text',
+          reason: 'missing_remote_session',
+        });
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
+
+      setChatLandingSubmitting(true);
+      try {
+        logAppEvent('chat_created', {
+          source: 'chat_home',
+          chat_mode: 'text',
+          agent_id: selectedChatLandingAgentId,
+        });
+        logAppEvent('text_chat_created', {
+          source: 'chat_home',
+          agent_id: selectedChatLandingAgentId,
+        });
+
+        const result = await executeChatTool(
+          {
+            action: 'send_message',
+            agent_id: selectedChatLandingAgentId,
+            message: trimmedMessage,
+            await_response: false,
+          },
+          'UI: Start chat from mobile chat home'
+        );
+        const resultMeta =
+          result._meta && typeof result._meta === 'object'
+            ? (result._meta as Record<string, unknown>)
+            : null;
+        const sessionId = firstNonEmptyString(
+          result.sessionId,
+          result.session_id,
+          resultMeta?.sessionId
+        );
+
+        if (!sessionId) {
+          throw new Error('Chat started, but no session ID was returned.');
+        }
+
+        setChatLandingDraft('');
+        queueActiveChat({
+          agentId: resolvedAgent.agentId,
+          sessionId,
+          title: trimmedMessage,
+          mode: 'chat',
+        });
+      } catch (error) {
+        console.warn('Failed to start chat from mobile chat home', error);
+        Alert.alert(
+          'Unable to start chat',
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+        );
+      } finally {
+        setChatLandingSubmitting(false);
+      }
+    },
+    [
+      chatLandingDraft,
+      chatLandingSubmitting,
+      ensureRemoteSessionForDevice,
+      executeChatTool,
+      logAppEvent,
+      openChatLandingAgent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      selectedChatLandingAgentId,
+      t,
+    ]
+  );
+  const chatLandingSuggestionItems = useMemo(
+    () => [
+      ...homeTasks.slice(0, 4).map(task => ({
+        id: `task-${task.id}`,
+        title:
+          typeof task.name === 'string' && task.name.trim().length > 0
+            ? task.name.trim()
+            : t('mobileApp.tasks.untitledTask'),
+        icon: CalendarClock as LucideIcon,
+        onPress: () => void runTaskFromHome(task),
+      })),
+      ...chatLandingExamplePhrases.map((phrase: string, index: number) => ({
+        id: `phrase-${index}`,
+        title: phrase,
+        icon: CalendarClock as LucideIcon,
+        onPress: () => {
+          void handleSubmitChatLanding(phrase);
+        },
+      })),
+    ],
+    [chatLandingExamplePhrases, handleSubmitChatLanding, homeTasks, runTaskFromHome, t]
+  );
+  const chatLandingVisibleSuggestions = useMemo(() => {
+    if (chatLandingSuggestionItems.length <= 3) {
+      return chatLandingSuggestionItems;
+    }
+
+    return Array.from({ length: 3 }, (_, index) => {
+      const itemIndex = (chatLandingVisibleStart + index) % chatLandingSuggestionItems.length;
+      return chatLandingSuggestionItems[itemIndex];
+    });
+  }, [chatLandingSuggestionItems, chatLandingVisibleStart]);
+
+  useEffect(() => {
+    if (chatLandingAglitOptions.some(option => option.id === selectedChatLandingAglitId)) {
+      return;
+    }
+    setSelectedChatLandingAglitId(chatLandingAglitOptions[0]?.id ?? DEFAULT_CHAT_LANDING_AGLIT_ID);
+  }, [chatLandingAglitOptions, selectedChatLandingAglitId]);
+
+  useEffect(() => {
+    if (selectedMainSection === 'chat') {
+      return;
+    }
+    setShowChatLandingAglitPicker(false);
+  }, [selectedMainSection]);
+
+  const renderChatLandingAglitPicker = () => {
+    if (!showChatLandingAglitPicker) {
+      return null;
+    }
+
+    return (
+      <Modal
+        transparent
+        animationType="fade"
+        visible
+        onRequestClose={() => setShowChatLandingAglitPicker(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setShowChatLandingAglitPicker(false)}>
+          <View style={styles.chatLandingPickerOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.chatLandingPickerSheet}>
+                <Text style={styles.chatLandingPickerSubtitle}>
+                  Choose an Aglit workspace. Chat still opens with its primary assistant.
+                </Text>
+                <ScrollView
+                  style={styles.chatLandingPickerList}
+                  contentContainerStyle={styles.chatLandingPickerListContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {chatLandingAglitSections.map(section => (
+                    <View key={section.key} style={styles.chatLandingPickerSection}>
+                      <Text style={styles.chatLandingPickerSectionLabel}>{section.label}</Text>
+                      <View style={styles.chatLandingPickerSectionOptions}>
+                        {section.options.map(option => {
+                          const isSelected = option.id === selectedChatLandingAglit.id;
+                          return (
+                            <TouchableOpacity
+                              key={option.id}
+                              style={[
+                                styles.chatLandingPickerOption,
+                                isSelected && styles.chatLandingPickerOptionActive,
+                              ]}
+                              onPress={() => {
+                                setSelectedChatLandingAglitId(option.id);
+                                setShowChatLandingAglitPicker(false);
+                              }}
+                              activeOpacity={0.88}
+                            >
+                              <View style={styles.chatLandingPickerOptionText}>
+                                <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
+                                  {formatChatLandingAglitOptionLabel(option)}
+                                </Text>
+                                <Text
+                                  style={styles.chatLandingPickerOptionSubtitle}
+                                  numberOfLines={1}
+                                >
+                                  {option.primaryAssistantName}
+                                </Text>
+                              </View>
+                              {isSelected ? (
+                                <Check size={16} color="#38bdf8" strokeWidth={2.2} />
+                              ) : null}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  ))}
+                </ScrollView>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+    );
+  };
 
   const openConversationChat = useCallback(
     (
@@ -11459,7 +11984,7 @@ true;
       <SlideOver visible={showNavDrawer} onClose={closeNavDrawer} side="left" width={drawerWidth}>
         <View style={[styles.drawerContainer, { width: drawerWidth, maxWidth: drawerWidth }]}>
           <View style={styles.drawerHeader}>
-            <Text style={styles.drawerTitle}>{t('common.nav.chat')}</Text>
+            <Text style={styles.drawerTitle}>Menu</Text>
             <View style={styles.drawerHeaderActions}>
               {/* TODO: Stop All and Approval buttons hidden until 2FA signing is implemented for mobile
               <TouchableOpacity
@@ -11520,6 +12045,53 @@ true;
               onEndReachedThreshold={0.3}
               ListHeaderComponent={
                 <View style={styles.drawerSection}>
+                  <View style={styles.drawerPrimaryNav}>
+                    <TouchableOpacity
+                      style={[
+                        styles.drawerPrimaryNavButton,
+                        selectedMainSection === 'chat' && styles.drawerPrimaryNavButtonActive,
+                      ]}
+                      onPress={() => handleSelectMainSection('chat')}
+                      activeOpacity={0.85}
+                    >
+                      <Plus
+                        size={16}
+                        color={selectedMainSection === 'chat' ? '#e0f2fe' : '#94a3b8'}
+                        strokeWidth={2.2}
+                      />
+                      <Text
+                        style={[
+                          styles.drawerPrimaryNavLabel,
+                          selectedMainSection === 'chat' && styles.drawerPrimaryNavLabelActive,
+                        ]}
+                      >
+                        Chat
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[
+                        styles.drawerPrimaryNavButton,
+                        selectedMainSection === 'dashboard' && styles.drawerPrimaryNavButtonActive,
+                      ]}
+                      onPress={() => handleSelectMainSection('dashboard')}
+                      activeOpacity={0.85}
+                    >
+                      <Home
+                        size={16}
+                        color={selectedMainSection === 'dashboard' ? '#e0f2fe' : '#94a3b8'}
+                        strokeWidth={2.2}
+                      />
+                      <Text
+                        style={[
+                          styles.drawerPrimaryNavLabel,
+                          selectedMainSection === 'dashboard' && styles.drawerPrimaryNavLabelActive,
+                        ]}
+                      >
+                        Dashboard
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.drawerSectionHeading}>Recent Chats</Text>
                   <View style={styles.searchContainer}>
                     <View style={styles.searchInputWrapper}>
                       <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -11718,6 +12290,53 @@ true;
               showsVerticalScrollIndicator={false}
             >
               <View style={styles.drawerSection}>
+                <View style={styles.drawerPrimaryNav}>
+                  <TouchableOpacity
+                    style={[
+                      styles.drawerPrimaryNavButton,
+                      selectedMainSection === 'chat' && styles.drawerPrimaryNavButtonActive,
+                    ]}
+                    onPress={() => handleSelectMainSection('chat')}
+                    activeOpacity={0.85}
+                  >
+                    <Plus
+                      size={16}
+                      color={selectedMainSection === 'chat' ? '#e0f2fe' : '#94a3b8'}
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.drawerPrimaryNavLabel,
+                        selectedMainSection === 'chat' && styles.drawerPrimaryNavLabelActive,
+                      ]}
+                    >
+                      Chat
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.drawerPrimaryNavButton,
+                      selectedMainSection === 'dashboard' && styles.drawerPrimaryNavButtonActive,
+                    ]}
+                    onPress={() => handleSelectMainSection('dashboard')}
+                    activeOpacity={0.85}
+                  >
+                    <Home
+                      size={16}
+                      color={selectedMainSection === 'dashboard' ? '#e0f2fe' : '#94a3b8'}
+                      strokeWidth={2.2}
+                    />
+                    <Text
+                      style={[
+                        styles.drawerPrimaryNavLabel,
+                        selectedMainSection === 'dashboard' && styles.drawerPrimaryNavLabelActive,
+                      ]}
+                    >
+                      Dashboard
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <Text style={styles.drawerSectionHeading}>Recent Chats</Text>
                 <View style={styles.searchContainer}>
                   <View style={styles.searchInputWrapper}>
                     <Search size={16} color="#64748b" style={styles.searchIcon} />
@@ -12364,13 +12983,43 @@ true;
     return () => clearTimeout(timer);
   }, [chatReady]);
 
-  const statusBarColor = activeChat ? '#0b1224' : '#020617';
+  useEffect(() => {
+    if (selectedMainSection !== 'chat' || chatLandingSuggestionItems.length <= 3) {
+      setChatLandingVisibleStart(0);
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setChatLandingVisibleStart(prev => (prev + 1) % chatLandingSuggestionItems.length);
+    }, 3200);
+
+    return () => clearInterval(timer);
+  }, [chatLandingSuggestionItems.length, selectedMainSection]);
+
+  const statusBarColor = '#020617';
 
   const appContent = (
     <>
       <StatusBar style="light" backgroundColor={statusBarColor} />
       {/* Gradient background */}
       <View style={styles.gradientBackground} />
+
+      <View pointerEvents="none" style={styles.cosmosAtmosphereLayer}>
+        <Svg width={windowWidth} height={windowHeight} style={StyleSheet.absoluteFill}>
+          <Defs>
+            <RadialGradient id="cosmosGlowLeft" cx="14%" cy="12%" rx="58%" ry="46%">
+              <Stop offset="0%" stopColor="#38bdf8" stopOpacity="0.14" />
+              <Stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
+            </RadialGradient>
+            <RadialGradient id="cosmosGlowRight" cx="86%" cy="86%" rx="56%" ry="48%">
+              <Stop offset="0%" stopColor="#2563eb" stopOpacity="0.16" />
+              <Stop offset="100%" stopColor="#2563eb" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Rect width={windowWidth} height={windowHeight} fill="url(#cosmosGlowLeft)" />
+          <Rect width={windowWidth} height={windowHeight} fill="url(#cosmosGlowRight)" />
+        </Svg>
+      </View>
 
       {/* Animated grid overlay - faint like desktop/web */}
       <View pointerEvents="none" style={styles.gridLayer}>
@@ -12379,9 +13028,25 @@ true;
             {/* Grid pattern */}
             <Pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse">
               {/* Vertical line */}
-              <Line x1="0" y1="0" x2="0" y2="100" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+              <Line
+                x1="0"
+                y1="0"
+                x2="0"
+                y2="100"
+                stroke="#7dd3fc"
+                strokeWidth="1"
+                opacity="0.035"
+              />
               {/* Horizontal line */}
-              <Line x1="0" y1="0" x2="100" y2="0" stroke="#38bdf8" strokeWidth="1" opacity="0.06" />
+              <Line
+                x1="0"
+                y1="0"
+                x2="100"
+                y2="0"
+                stroke="#7dd3fc"
+                strokeWidth="1"
+                opacity="0.035"
+              />
             </Pattern>
           </Defs>
 
@@ -12398,12 +13063,33 @@ true;
                 style={styles.menuTrigger}
                 onPress={openNavDrawer}
                 accessibilityRole="button"
-                accessibilityLabel={t('mobileApp.accessibility.openChats')}
+                accessibilityLabel="Open navigation menu"
               >
-                <MessageSquare size={22} color="#e2e8f0" strokeWidth={2.2} />
+                <Menu size={22} color="#e2e8f0" strokeWidth={2.2} />
               </TouchableOpacity>
               <View style={styles.topBarBrandWrapper}>
-                <LogoBadge variant="topbar" />
+                <TouchableOpacity
+                  style={styles.topBarAglitSelector}
+                  onPress={() => setShowChatLandingAglitPicker(true)}
+                  activeOpacity={0.88}
+                  accessibilityRole="button"
+                  accessibilityLabel="Select Aglit workspace"
+                >
+                  <Image
+                    source={require('./assets/icon-trimmed.png')}
+                    style={styles.topBarAglitSelectorLogo}
+                    resizeMode="contain"
+                  />
+                  <View style={styles.topBarAglitSelectorText}>
+                    <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
+                      Aglit AI
+                    </Text>
+                    <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
+                      {formatChatLandingAglitOptionLabel(selectedChatLandingAglit)}
+                    </Text>
+                  </View>
+                  <ChevronDown size={15} color="#7dd3fc" strokeWidth={2.2} />
+                </TouchableOpacity>
               </View>
               <TouchableOpacity
                 style={[styles.accountTrigger, isRestoringSession && styles.menuTriggerDisabled]}
@@ -12554,386 +13240,489 @@ true;
           ) : null}
 
           {hasSession ? (
-            <>
-              {homeScopeOptions.length > 1 ? (
+            selectedMainSection === 'chat' ? (
+              <View
+                style={[
+                  styles.chatLandingShell,
+                  {
+                    maxWidth: Math.min(sectionMaxWidth, 380),
+                    minHeight: Math.max(420, windowHeight - 280),
+                  },
+                ]}
+              >
+                <View style={styles.chatLandingTopSection}>
+                  <View style={styles.chatLandingHeroCard}>
+                    <Text
+                      style={styles.chatLandingTitle}
+                    >{`Chat with ${selectedChatLandingAgentName}`}</Text>
+                    <Text style={styles.chatLandingSubtitle}>{chatLandingDescription}</Text>
+                  </View>
+                </View>
+
+                <View style={styles.chatLandingBottomSection}>
+                  {chatLandingVisibleSuggestions.length > 0 ? (
+                    <View style={styles.chatLandingSuggestionColumn}>
+                      {chatLandingVisibleSuggestions.map(item => {
+                        const Icon = item.icon;
+                        return (
+                          <TouchableOpacity
+                            key={item.id}
+                            style={styles.chatLandingSuggestionCard}
+                            onPress={item.onPress}
+                            activeOpacity={0.88}
+                          >
+                            {Icon ? <Icon size={14} color="#7dd3fc" strokeWidth={2.2} /> : null}
+                            <Text style={styles.chatLandingSuggestionTitle} numberOfLines={1}>
+                              {item.title}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  ) : null}
+
+                  <View style={styles.chatLandingComposerCard}>
+                    <TextInput
+                      style={styles.chatLandingComposerInput}
+                      value={chatLandingDraft}
+                      onChangeText={setChatLandingDraft}
+                      placeholder={`Message ${selectedChatLandingAgentName}`}
+                      placeholderTextColor="#94a3b8"
+                      multiline
+                      textAlignVertical="top"
+                      editable={!chatLandingSubmitting}
+                    />
+                    <View style={styles.chatLandingComposerFooter}>
+                      <TouchableOpacity
+                        style={styles.chatLandingSecondaryButton}
+                        onPress={() => openChatLandingAgent('text')}
+                        activeOpacity={0.9}
+                        disabled={chatLandingSubmitting}
+                        accessibilityLabel="Open chat attachments"
+                      >
+                        <Paperclip size={15} color="#e2e8f0" strokeWidth={2.2} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.chatLandingSecondaryButton}
+                        onPress={() => openChatLandingAgent('voice')}
+                        activeOpacity={0.9}
+                        disabled={chatLandingSubmitting}
+                        accessibilityLabel="Open voice chat"
+                      >
+                        <VoiceBarsIcon size={15} color="#e2e8f0" strokeWidth={2.2} />
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[
+                          styles.chatLandingPrimaryButton,
+                          chatLandingSubmitting && styles.chatLandingPrimaryButtonDisabled,
+                        ]}
+                        onPress={() => {
+                          void handleSubmitChatLanding();
+                        }}
+                        activeOpacity={0.9}
+                        disabled={chatLandingSubmitting}
+                      >
+                        {chatLandingSubmitting ? (
+                          <ActivityIndicator size="small" color="#eff6ff" />
+                        ) : (
+                          <LinearGradient
+                            colors={['#2563eb', '#3b82f6', '#38bdf8']}
+                            start={{ x: 0, y: 0 }}
+                            end={{ x: 1, y: 1 }}
+                            style={styles.chatLandingPrimaryButtonGradient}
+                          >
+                            <Send size={13} color="#eff6ff" strokeWidth={2.2} />
+                          </LinearGradient>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                </View>
+              </View>
+            ) : (
+              <>
+                {homeScopeOptions.length > 1 ? (
+                  <View
+                    style={[
+                      styles.section,
+                      styles.homeResourceScopeSection,
+                      { maxWidth: sectionMaxWidth },
+                    ]}
+                  >
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.homeResourceScopeScroller}
+                      style={styles.homeResourceScopeScrollView}
+                      accessibilityRole="scrollbar"
+                      accessibilityLabel="Resource filters"
+                    >
+                      <View style={styles.homeResourceScopeRow}>
+                        {homeScopeOptions.map(option => {
+                          const isSelected = option.value === selectedHomeScope.value;
+                          return (
+                            <TouchableOpacity
+                              key={option.value}
+                              style={[
+                                styles.homeResourceScopeChip,
+                                isSelected && styles.homeResourceScopeChipActive,
+                              ]}
+                              onPress={() => handleHomeScopeChange(option.value)}
+                              accessibilityRole="button"
+                              accessibilityLabel={option.label}
+                              accessibilityState={{ selected: isSelected }}
+                              activeOpacity={0.85}
+                            >
+                              <Text
+                                style={[
+                                  styles.homeResourceScopeChipLabel,
+                                  isSelected && styles.homeResourceScopeChipLabelActive,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {option.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+                  </View>
+                ) : null}
+
+                <MobileHomeWidgetsSection
+                  widgets={scopedHomeWidgets}
+                  isLoading={homeWidgetsLoading}
+                  maxWidth={sectionMaxWidth}
+                  cardWidth={widgetCardWidth}
+                  onOpenLink={handleOpenHomeWidgetLink}
+                />
+
+                {homeTasks.length > 0 ? (
+                  <View
+                    style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}
+                  >
+                    <View style={styles.sectionHeader}>
+                      <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
+                      <View>
+                        <Text style={styles.sectionTitle}>{t('mobileApp.tasks.title')}</Text>
+                        <Text style={styles.sectionSubtitle}>{t('mobileApp.tasks.subtitle')}</Text>
+                      </View>
+                    </View>
+
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.homeTasksScroller}
+                      style={styles.homeTasksScrollView}
+                      accessibilityRole="scrollbar"
+                      accessibilityLabel={t('mobileApp.tasks.accessibilityLabel')}
+                    >
+                      <View style={styles.homeTasksRow}>
+                        {homeTasks.map(task => {
+                          const taskName =
+                            typeof task.name === 'string' && task.name.trim().length > 0
+                              ? task.name
+                              : t('mobileApp.tasks.untitledTask');
+                          const isRunning = runningTaskId === task.id;
+                          const disableLaunch =
+                            isRestoringSession || tasksLoading || Boolean(runningTaskId);
+                          return (
+                            <View
+                              key={task.id}
+                              style={[styles.homeTaskCard, { width: taskCardWidth }]}
+                            >
+                              <Text
+                                style={styles.homeTaskTitle}
+                                numberOfLines={1}
+                                ellipsizeMode="tail"
+                              >
+                                {taskName}
+                              </Text>
+                              <TouchableOpacity
+                                style={[
+                                  styles.homeTaskRunButton,
+                                  disableLaunch && styles.homeTaskRunButtonDisabled,
+                                ]}
+                                disabled={disableLaunch}
+                                onPress={() => void runTaskFromHome(task)}
+                                activeOpacity={0.85}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('mobileApp.tasks.launchTask', {
+                                  name: taskName,
+                                })}
+                                accessibilityHint={t('mobileApp.tasks.runNowHint')}
+                              >
+                                {isRunning ? (
+                                  <ActivityIndicator size="small" color="#bae6fd" />
+                                ) : (
+                                  <Play size={14} color="#bae6fd" strokeWidth={2.3} />
+                                )}
+                              </TouchableOpacity>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+                  </View>
+                ) : null}
+
                 <View
-                  style={[
-                    styles.section,
-                    styles.homeResourceScopeSection,
-                    { maxWidth: sectionMaxWidth },
-                  ]}
+                  style={[styles.section, styles.homeAgentsSection, { maxWidth: sectionMaxWidth }]}
                 >
+                  <View style={styles.sectionHeader}>
+                    <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
+                    <View>
+                      <Text style={styles.sectionTitle}>{agentsSectionTitle}</Text>
+                      <Text style={styles.sectionSubtitle}>{t('home.agentsSection.subtitle')}</Text>
+                    </View>
+                  </View>
+
+                  {isRestoringSession ? (
+                    <View style={styles.agentsMessage}>
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <Text style={styles.menuLoaderLabel}>{t('mobile.connectingToDesktop')}</Text>
+                    </View>
+                  ) : agentsLoading ? (
+                    <View style={styles.agentsMessage}>
+                      <ActivityIndicator size="small" color="#38bdf8" />
+                      <Text style={styles.menuLoaderLabel}>{t('mobile.loadingAgents')}</Text>
+                    </View>
+                  ) : agentsError ? (
+                    <TouchableOpacity
+                      style={styles.menuError}
+                      onPress={() => {
+                        if (
+                          agentsError === DEVICE_SETUP_REQUIRED ||
+                          agentsError === DESKTOP_UNREACHABLE ||
+                          agentsError === CONNECTION_LOST
+                        ) {
+                          openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+                        }
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
+                        <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
+                          {agentsError === CONNECTION_LOST
+                            ? t('mobile.connectionLostTapReconnect')
+                            : agentsError === DEVICE_SETUP_REQUIRED ||
+                                agentsError === DESKTOP_UNREACHABLE
+                              ? t('mobile.desktopUnavailableTapSetup')
+                              : agentsError}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  ) : displayedAgents.length === 0 ? (
+                    <View style={styles.menuEmpty}>
+                      <Text style={styles.menuEmptyTitle}>{t('home.emptyAgents.title')}</Text>
+                      <Text style={styles.menuEmptyBody}>{t('home.emptyAgents.description')}</Text>
+                    </View>
+                  ) : (
+                    <>
+                      <View style={styles.agentsCarouselContainer} pointerEvents="box-none">
+                        <ScrollView
+                          ref={agentsPagerRef}
+                          horizontal
+                          pagingEnabled
+                          decelerationRate="fast"
+                          snapToInterval={agentPageWidth}
+                          snapToAlignment="start"
+                          showsHorizontalScrollIndicator={false}
+                          style={styles.agentsPager}
+                          contentContainerStyle={styles.agentsPagerContent}
+                          onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
+                          scrollEventThrottle={16}
+                          accessibilityRole="scrollbar"
+                          accessibilityLabel={t('mobileApp.accessibility.publishedAgentsCarousel')}
+                        >
+                          {agentPages.map((pageAgents, pageIndex) => (
+                            <View
+                              key={`agent-page-${pageIndex}`}
+                              style={[styles.agentsPage, { width: agentPageWidth }]}
+                            >
+                              <View style={styles.agentWideCardWrapper}>
+                                {pageAgents.map(agent => {
+                                  return (
+                                    <View
+                                      key={agent.id}
+                                      style={[
+                                        styles.agentCard,
+                                        {
+                                          width: agentCardWidth,
+                                        },
+                                      ]}
+                                    >
+                                      <View
+                                        style={[styles.menuItemContent, styles.agentCardContent]}
+                                      >
+                                        <Text
+                                          style={styles.agentCardTitle}
+                                          numberOfLines={1}
+                                          ellipsizeMode="tail"
+                                        >
+                                          {agent.name}
+                                        </Text>
+                                        <Text style={styles.agentCardSubtitle} numberOfLines={3}>
+                                          {agent.shortDescription ||
+                                            agent.description ||
+                                            t('home.defaultAgentDescription')}
+                                        </Text>
+                                      </View>
+                                      <View style={styles.agentLaunchRow}>
+                                        <TouchableOpacity
+                                          style={[
+                                            styles.agentLaunchButton,
+                                            styles.agentLaunchMainButton,
+                                            isRestoringSession && styles.agentLaunchButtonDisabled,
+                                          ]}
+                                          onPress={() => openAgentChat(agent, 'chat')}
+                                          disabled={isRestoringSession}
+                                          activeOpacity={0.9}
+                                          accessibilityLabel={t('mobileApp.agents.openChatFor', {
+                                            name: agent.name,
+                                          })}
+                                          accessibilityHint={t('mobileApp.agents.chatHint')}
+                                        >
+                                          <LinearGradient
+                                            colors={
+                                              isRestoringSession
+                                                ? ['#1e3a8a', '#1d4ed8']
+                                                : ['#38bdf8', '#2563eb', '#4f46e5']
+                                            }
+                                            start={{ x: 0, y: 0 }}
+                                            end={{ x: 1, y: 1 }}
+                                            style={styles.agentLaunchGradient}
+                                          >
+                                            <View style={styles.agentLaunchIconSlot}>
+                                              <MessageSquare
+                                                size={16}
+                                                color="#f8fafc"
+                                                strokeWidth={2.2}
+                                              />
+                                            </View>
+                                            <Text style={styles.agentLaunchButtonLabel}>
+                                              {t('toolRequest.chat')}
+                                            </Text>
+                                          </LinearGradient>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity
+                                          style={[
+                                            styles.agentLaunchButton,
+                                            styles.agentLaunchMainButton,
+                                            isRestoringSession && styles.agentLaunchButtonDisabled,
+                                          ]}
+                                          onPress={() => openAgentChat(agent, 'speak')}
+                                          disabled={isRestoringSession}
+                                          activeOpacity={0.9}
+                                          accessibilityLabel={t('mobileApp.agents.openSpeakFor', {
+                                            name: agent.name,
+                                          })}
+                                          accessibilityHint={t('mobileApp.agents.speakHint')}
+                                        >
+                                          <LinearGradient
+                                            colors={
+                                              isRestoringSession
+                                                ? ['#0f172a', '#1e293b']
+                                                : ['#0f172a', '#1e293b']
+                                            }
+                                            start={{ x: 0, y: 0 }}
+                                            end={{ x: 1, y: 1 }}
+                                            style={styles.agentLaunchGradient}
+                                          >
+                                            <View style={styles.agentLaunchIconSlot}>
+                                              <VoiceBarsIcon
+                                                size={16}
+                                                color="#f8fafc"
+                                                strokeWidth={2.2}
+                                              />
+                                            </View>
+                                            <Text style={styles.agentLaunchButtonLabel}>
+                                              {t('webApp.appPortal.speak')}
+                                            </Text>
+                                          </LinearGradient>
+                                        </TouchableOpacity>
+                                      </View>
+                                    </View>
+                                  );
+                                })}
+                              </View>
+                            </View>
+                          ))}
+                        </ScrollView>
+                      </View>
+                    </>
+                  )}
+                </View>
+
+                <View
+                  style={[styles.section, styles.homeBuildSection, { maxWidth: sectionMaxWidth }]}
+                >
+                  <View style={styles.sectionHeader}>
+                    <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
+                    <View>
+                      <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
+                      <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
+                    </View>
+                  </View>
+
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.homeResourceScopeScroller}
-                    style={styles.homeResourceScopeScrollView}
+                    contentContainerStyle={styles.buildButtonsScroller}
+                    style={styles.buildButtonsScrollView}
                     accessibilityRole="scrollbar"
-                    accessibilityLabel="Resource filters"
+                    accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
                   >
-                    <View style={styles.homeResourceScopeRow}>
-                      {homeScopeOptions.map(option => {
-                        const isSelected = option.value === selectedHomeScope.value;
+                    <View style={styles.buildButtonsRow}>
+                      {homeBuildShortcuts.map(item => {
+                        const Icon = item.icon;
                         return (
                           <TouchableOpacity
-                            key={option.value}
+                            key={item.key}
                             style={[
-                              styles.homeResourceScopeChip,
-                              isSelected && styles.homeResourceScopeChipActive,
+                              styles.buildButton,
+                              {
+                                width: buildCardSize,
+                                minHeight: Math.max(90, buildCardSize * 0.5),
+                              },
+                              isRestoringSession && styles.buildButtonDisabled,
                             ]}
-                            onPress={() => handleHomeScopeChange(option.value)}
-                            accessibilityRole="button"
-                            accessibilityLabel={option.label}
-                            accessibilityState={{ selected: isSelected }}
-                            activeOpacity={0.85}
+                            onPress={item.onPress}
+                            activeOpacity={0.9}
+                            disabled={isRestoringSession}
                           >
-                            <Text
+                            <View
                               style={[
-                                styles.homeResourceScopeChipLabel,
-                                isSelected && styles.homeResourceScopeChipLabelActive,
+                                styles.buildButtonSurface,
+                                isRestoringSession && styles.buildButtonSurfaceDisabled,
                               ]}
-                              numberOfLines={1}
                             >
-                              {option.label}
-                            </Text>
+                              <View style={styles.buildButtonBody}>
+                                <View style={styles.buildButtonHeader}>
+                                  <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
+                                  <Text style={styles.buildButtonLabel}>{item.title}</Text>
+                                </View>
+                                <Text style={styles.buildButtonDescription} numberOfLines={3}>
+                                  {item.description}
+                                </Text>
+                              </View>
+                              <View style={styles.buildButtonAction}>
+                                <Text style={styles.buildButtonActionLabel}>
+                                  {t('common.action.build')}
+                                </Text>
+                                <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
+                              </View>
+                            </View>
                           </TouchableOpacity>
                         );
                       })}
                     </View>
                   </ScrollView>
                 </View>
-              ) : null}
-
-              <MobileHomeWidgetsSection
-                widgets={scopedHomeWidgets}
-                isLoading={homeWidgetsLoading}
-                maxWidth={sectionMaxWidth}
-                cardWidth={widgetCardWidth}
-                onOpenLink={handleOpenHomeWidgetLink}
-              />
-
-              {homeTasks.length > 0 ? (
-                <View
-                  style={[styles.section, styles.homeTasksSection, { maxWidth: sectionMaxWidth }]}
-                >
-                  <View style={styles.sectionHeader}>
-                    <CalendarClock size={16} color="#38bdf8" strokeWidth={2.2} />
-                    <View>
-                      <Text style={styles.sectionTitle}>{t('mobileApp.tasks.title')}</Text>
-                      <Text style={styles.sectionSubtitle}>{t('mobileApp.tasks.subtitle')}</Text>
-                    </View>
-                  </View>
-
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    contentContainerStyle={styles.homeTasksScroller}
-                    style={styles.homeTasksScrollView}
-                    accessibilityRole="scrollbar"
-                    accessibilityLabel={t('mobileApp.tasks.accessibilityLabel')}
-                  >
-                    <View style={styles.homeTasksRow}>
-                      {homeTasks.map(task => {
-                        const taskName =
-                          typeof task.name === 'string' && task.name.trim().length > 0
-                            ? task.name
-                            : t('mobileApp.tasks.untitledTask');
-                        const isRunning = runningTaskId === task.id;
-                        const disableLaunch =
-                          isRestoringSession || tasksLoading || Boolean(runningTaskId);
-                        return (
-                          <View
-                            key={task.id}
-                            style={[styles.homeTaskCard, { width: taskCardWidth }]}
-                          >
-                            <Text
-                              style={styles.homeTaskTitle}
-                              numberOfLines={1}
-                              ellipsizeMode="tail"
-                            >
-                              {taskName}
-                            </Text>
-                            <TouchableOpacity
-                              style={[
-                                styles.homeTaskRunButton,
-                                disableLaunch && styles.homeTaskRunButtonDisabled,
-                              ]}
-                              disabled={disableLaunch}
-                              onPress={() => void runTaskFromHome(task)}
-                              activeOpacity={0.85}
-                              accessibilityRole="button"
-                              accessibilityLabel={t('mobileApp.tasks.launchTask', {
-                                name: taskName,
-                              })}
-                              accessibilityHint={t('mobileApp.tasks.runNowHint')}
-                            >
-                              {isRunning ? (
-                                <ActivityIndicator size="small" color="#bae6fd" />
-                              ) : (
-                                <Play size={14} color="#bae6fd" strokeWidth={2.3} />
-                              )}
-                            </TouchableOpacity>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  </ScrollView>
-                </View>
-              ) : null}
-
-              <View
-                style={[styles.section, styles.homeAgentsSection, { maxWidth: sectionMaxWidth }]}
-              >
-                <View style={styles.sectionHeader}>
-                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
-                  <View>
-                    <Text style={styles.sectionTitle}>{agentsSectionTitle}</Text>
-                    <Text style={styles.sectionSubtitle}>{t('home.agentsSection.subtitle')}</Text>
-                  </View>
-                </View>
-
-                {isRestoringSession ? (
-                  <View style={styles.agentsMessage}>
-                    <ActivityIndicator size="small" color="#38bdf8" />
-                    <Text style={styles.menuLoaderLabel}>{t('mobile.connectingToDesktop')}</Text>
-                  </View>
-                ) : agentsLoading ? (
-                  <View style={styles.agentsMessage}>
-                    <ActivityIndicator size="small" color="#38bdf8" />
-                    <Text style={styles.menuLoaderLabel}>{t('mobile.loadingAgents')}</Text>
-                  </View>
-                ) : agentsError ? (
-                  <TouchableOpacity
-                    style={styles.menuError}
-                    onPress={() => {
-                      if (
-                        agentsError === DEVICE_SETUP_REQUIRED ||
-                        agentsError === DESKTOP_UNREACHABLE ||
-                        agentsError === CONNECTION_LOST
-                      ) {
-                        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
-                      }
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <WifiOff size={16} color="#94a3b8" strokeWidth={2.2} />
-                      <Text style={[styles.menuErrorText, { color: '#94a3b8' }]}>
-                        {agentsError === CONNECTION_LOST
-                          ? t('mobile.connectionLostTapReconnect')
-                          : agentsError === DEVICE_SETUP_REQUIRED ||
-                              agentsError === DESKTOP_UNREACHABLE
-                            ? t('mobile.desktopUnavailableTapSetup')
-                            : agentsError}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                ) : displayedAgents.length === 0 ? (
-                  <View style={styles.menuEmpty}>
-                    <Text style={styles.menuEmptyTitle}>{t('home.emptyAgents.title')}</Text>
-                    <Text style={styles.menuEmptyBody}>{t('home.emptyAgents.description')}</Text>
-                  </View>
-                ) : (
-                  <>
-                    <View style={styles.agentsCarouselContainer} pointerEvents="box-none">
-                      <ScrollView
-                        ref={agentsPagerRef}
-                        horizontal
-                        pagingEnabled
-                        decelerationRate="fast"
-                        snapToInterval={agentPageWidth}
-                        snapToAlignment="start"
-                        showsHorizontalScrollIndicator={false}
-                        style={styles.agentsPager}
-                        contentContainerStyle={styles.agentsPagerContent}
-                        onMomentumScrollEnd={handleAgentsPagerMomentumEnd}
-                        scrollEventThrottle={16}
-                        accessibilityRole="scrollbar"
-                        accessibilityLabel={t('mobileApp.accessibility.publishedAgentsCarousel')}
-                      >
-                        {agentPages.map((pageAgents, pageIndex) => (
-                          <View
-                            key={`agent-page-${pageIndex}`}
-                            style={[styles.agentsPage, { width: agentPageWidth }]}
-                          >
-                            <View style={styles.agentWideCardWrapper}>
-                              {pageAgents.map(agent => {
-                                return (
-                                  <View
-                                    key={agent.id}
-                                    style={[
-                                      styles.agentCard,
-                                      {
-                                        width: agentCardWidth,
-                                      },
-                                    ]}
-                                  >
-                                    <View style={[styles.menuItemContent, styles.agentCardContent]}>
-                                      <Text
-                                        style={styles.agentCardTitle}
-                                        numberOfLines={1}
-                                        ellipsizeMode="tail"
-                                      >
-                                        {agent.name}
-                                      </Text>
-                                      <Text style={styles.agentCardSubtitle} numberOfLines={3}>
-                                        {agent.shortDescription ||
-                                          agent.description ||
-                                          t('home.defaultAgentDescription')}
-                                      </Text>
-                                    </View>
-                                    <View style={styles.agentLaunchRow}>
-                                      <TouchableOpacity
-                                        style={[
-                                          styles.agentLaunchButton,
-                                          styles.agentLaunchMainButton,
-                                          isRestoringSession && styles.agentLaunchButtonDisabled,
-                                        ]}
-                                        onPress={() => openAgentChat(agent, 'chat')}
-                                        disabled={isRestoringSession}
-                                        activeOpacity={0.9}
-                                        accessibilityLabel={t('mobileApp.agents.openChatFor', {
-                                          name: agent.name,
-                                        })}
-                                        accessibilityHint={t('mobileApp.agents.chatHint')}
-                                      >
-                                        <LinearGradient
-                                          colors={
-                                            isRestoringSession
-                                              ? ['#1e3a8a', '#1d4ed8']
-                                              : ['#38bdf8', '#2563eb', '#4f46e5']
-                                          }
-                                          start={{ x: 0, y: 0 }}
-                                          end={{ x: 1, y: 1 }}
-                                          style={styles.agentLaunchGradient}
-                                        >
-                                          <View style={styles.agentLaunchIconSlot}>
-                                            <MessageSquare
-                                              size={16}
-                                              color="#f8fafc"
-                                              strokeWidth={2.2}
-                                            />
-                                          </View>
-                                          <Text style={styles.agentLaunchButtonLabel}>
-                                            {t('toolRequest.chat')}
-                                          </Text>
-                                        </LinearGradient>
-                                      </TouchableOpacity>
-                                      <TouchableOpacity
-                                        style={[
-                                          styles.agentLaunchButton,
-                                          styles.agentLaunchMainButton,
-                                          isRestoringSession && styles.agentLaunchButtonDisabled,
-                                        ]}
-                                        onPress={() => openAgentChat(agent, 'speak')}
-                                        disabled={isRestoringSession}
-                                        activeOpacity={0.9}
-                                        accessibilityLabel={t('mobileApp.agents.openSpeakFor', {
-                                          name: agent.name,
-                                        })}
-                                        accessibilityHint={t('mobileApp.agents.speakHint')}
-                                      >
-                                        <LinearGradient
-                                          colors={
-                                            isRestoringSession
-                                              ? ['#0f172a', '#1e293b']
-                                              : ['#0f172a', '#1e293b']
-                                          }
-                                          start={{ x: 0, y: 0 }}
-                                          end={{ x: 1, y: 1 }}
-                                          style={styles.agentLaunchGradient}
-                                        >
-                                          <View style={styles.agentLaunchIconSlot}>
-                                            <VoiceBarsIcon
-                                              size={16}
-                                              color="#f8fafc"
-                                              strokeWidth={2.2}
-                                            />
-                                          </View>
-                                          <Text style={styles.agentLaunchButtonLabel}>
-                                            {t('webApp.appPortal.speak')}
-                                          </Text>
-                                        </LinearGradient>
-                                      </TouchableOpacity>
-                                    </View>
-                                  </View>
-                                );
-                              })}
-                            </View>
-                          </View>
-                        ))}
-                      </ScrollView>
-                    </View>
-                  </>
-                )}
-              </View>
-
-              <View
-                style={[styles.section, styles.homeBuildSection, { maxWidth: sectionMaxWidth }]}
-              >
-                <View style={styles.sectionHeader}>
-                  <SparklesIcon size={18} color="#38bdf8" strokeWidth={2.2} />
-                  <View>
-                    <Text style={styles.sectionTitle}>{t('home.buildSection.title')}</Text>
-                    <Text style={styles.sectionSubtitle}>{t('home.buildSection.subtitle')}</Text>
-                  </View>
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.buildButtonsScroller}
-                  style={styles.buildButtonsScrollView}
-                  accessibilityRole="scrollbar"
-                  accessibilityLabel={t('mobileApp.accessibility.builderShortcuts')}
-                >
-                  <View style={styles.buildButtonsRow}>
-                    {homeBuildShortcuts.map(item => {
-                      const Icon = item.icon;
-                      return (
-                        <TouchableOpacity
-                          key={item.key}
-                          style={[
-                            styles.buildButton,
-                            {
-                              width: buildCardSize,
-                              minHeight: Math.max(90, buildCardSize * 0.5),
-                            },
-                            isRestoringSession && styles.buildButtonDisabled,
-                          ]}
-                          onPress={item.onPress}
-                          activeOpacity={0.9}
-                          disabled={isRestoringSession}
-                        >
-                          <View
-                            style={[
-                              styles.buildButtonSurface,
-                              isRestoringSession && styles.buildButtonSurfaceDisabled,
-                            ]}
-                          >
-                            <View style={styles.buildButtonBody}>
-                              <View style={styles.buildButtonHeader}>
-                                <Icon size={18} color="#f8fafc" strokeWidth={2.2} />
-                                <Text style={styles.buildButtonLabel}>{item.title}</Text>
-                              </View>
-                              <Text style={styles.buildButtonDescription} numberOfLines={3}>
-                                {item.description}
-                              </Text>
-                            </View>
-                            <View style={styles.buildButtonAction}>
-                              <Text style={styles.buildButtonActionLabel}>
-                                {t('common.action.build')}
-                              </Text>
-                              <ChevronRight size={14} color="#f8fafc" strokeWidth={2.2} />
-                            </View>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-                </ScrollView>
-              </View>
-            </>
+              </>
+            )
           ) : null}
         </ScrollView>
 
@@ -12966,6 +13755,7 @@ true;
       </View>
 
       {renderNavigationDrawer()}
+      {renderChatLandingAglitPicker()}
       {renderAccountDrawer()}
       {renderInfoModal()}
       {renderStopAllConfirmDialog()}
@@ -12996,29 +13786,47 @@ true;
   );
 }
 
+export default function App(): React.JSX.Element {
+  const [fontsLoaded] = useFonts({
+    [DESKTOP_TITLE_FONT_FAMILY]: require('./assets/fonts/Sora-Variable.ttf'),
+    [DESKTOP_BODY_FONT_FAMILY]: require('./assets/fonts/Manrope-Variable.ttf'),
+    [DESKTOP_CHAT_TITLE_FONT_FAMILY]: require('./assets/fonts/Cofenauts.ttf'),
+  });
+
+  if (!fontsLoaded) {
+    return <View style={styles.safeArea} />;
+  }
+
+  return <AppContent />;
+}
+
 const ANDROID_STATUS_BAR_HEIGHT = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
 const styles = StyleSheet.create({
   webViewOnlySafeArea: {
     flex: 1,
-    backgroundColor: '#0a1628',
+    backgroundColor: '#020617',
   },
   webViewOnly: {
     flex: 1,
-    backgroundColor: '#0a1628',
+    backgroundColor: '#020617',
   },
   safeArea: {
     flex: 1,
-    backgroundColor: '#0a1628',
+    backgroundColor: '#020617',
   },
   safeAreaInset: {
     flex: 1,
-    backgroundColor: '#0a1628',
+    backgroundColor: '#020617',
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
   },
   gradientBackground: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#0a1628',
+    backgroundColor: '#020617',
+  },
+  cosmosAtmosphereLayer: {
+    ...StyleSheet.absoluteFillObject,
+    pointerEvents: 'none',
   },
   container: {
     flex: 1,
@@ -13039,13 +13847,54 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
   },
+  topBarAglitSelector: {
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.22)',
+    backgroundColor: 'rgba(3,13,27,0.95)',
+    paddingVertical: 6,
+    paddingLeft: 10,
+    paddingRight: 12,
+  },
+  topBarAglitSelectorLogo: {
+    width: 18,
+    height: 18,
+    tintColor: '#f8fafc',
+    opacity: 0.9,
+  },
+  topBarAglitSelectorText: {
+    minWidth: 0,
+    flexShrink: 1,
+    alignItems: 'center',
+  },
+  topBarAglitSelectorTitle: {
+    color: '#38bdf8',
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 1.4,
+    textTransform: 'uppercase',
+    fontFamily: DESKTOP_TITLE_FONT_FAMILY,
+    fontWeight: '700',
+  },
+  topBarAglitSelectorSubtitle: {
+    marginTop: 1,
+    color: '#e2e8f0',
+    fontSize: 10,
+    lineHeight: 13,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    fontWeight: '700',
+  },
   menuTrigger: {
     width: 44,
     height: 44,
     borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.22)',
-    backgroundColor: 'rgba(3,13,27,0.95)',
+    backgroundColor: 'rgba(2,6,23,0.92)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -13058,7 +13907,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.22)',
-    backgroundColor: 'rgba(3,13,27,0.95)',
+    backgroundColor: 'rgba(2,6,23,0.92)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -13685,6 +14534,237 @@ const styles = StyleSheet.create({
     marginBottom: 14,
     gap: 12,
   },
+  chatLandingShell: {
+    width: '100%',
+    flex: 1,
+    justifyContent: 'center',
+    alignSelf: 'center',
+    gap: 14,
+    marginBottom: 10,
+  },
+  chatLandingTopSection: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  chatLandingBottomSection: {
+    width: '100%',
+    gap: 10,
+  },
+  chatLandingHeroCard: {
+    width: '100%',
+    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 2,
+    paddingHorizontal: 4,
+  },
+  chatLandingTitle: {
+    color: '#f8fafc',
+    fontSize: 31,
+    fontWeight: '800',
+    lineHeight: 36,
+    letterSpacing: 0.2,
+    textAlign: 'center',
+    fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
+    textShadowColor: 'rgba(248,250,252,0.22)',
+    textShadowOffset: { width: 0.4, height: 0.6 },
+    textShadowRadius: 0.8,
+  },
+  chatLandingSubtitle: {
+    color: '#94a3b8',
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: 'center',
+    maxWidth: 288,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingComposerCard: {
+    width: '100%',
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: 'rgba(100,116,139,0.55)',
+    backgroundColor: 'rgba(51,65,85,0.26)',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
+  },
+  chatLandingComposerInput: {
+    minHeight: 72,
+    borderRadius: 18,
+    backgroundColor: 'transparent',
+    color: '#f8fafc',
+    fontSize: 15,
+    lineHeight: 22,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingComposerFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  chatLandingSecondaryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 36,
+    height: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.7)',
+    backgroundColor: 'rgba(15,23,42,0.86)',
+  },
+  chatLandingPrimaryButton: {
+    marginLeft: 'auto',
+    width: 36,
+    height: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: 'rgba(125,211,252,0.55)',
+    backgroundColor: 'rgba(37,99,235,0.18)',
+    shadowColor: '#3b82f6',
+    shadowOpacity: 0.38,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 6,
+  },
+  chatLandingPrimaryButtonDisabled: {
+    opacity: 0.7,
+  },
+  chatLandingPrimaryButtonGradient: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatLandingSuggestionColumn: {
+    gap: 8,
+  },
+  chatLandingPickerOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(2,6,23,0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  chatLandingPickerSheet: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.16)',
+    backgroundColor: '#08111f',
+    paddingHorizontal: 16,
+    paddingTop: 18,
+    paddingBottom: 14,
+    shadowColor: '#020617',
+    shadowOpacity: 0.32,
+    shadowRadius: 26,
+    shadowOffset: { width: 0, height: 18 },
+    elevation: 12,
+  },
+  chatLandingPickerTitle: {
+    color: '#f8fafc',
+    fontSize: 18,
+    lineHeight: 22,
+    textAlign: 'center',
+    fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
+    fontWeight: '700',
+  },
+  chatLandingPickerSubtitle: {
+    marginTop: 6,
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingPickerList: {
+    maxHeight: 320,
+    marginTop: 14,
+  },
+  chatLandingPickerListContent: {
+    gap: 8,
+  },
+  chatLandingPickerSection: {
+    gap: 8,
+  },
+  chatLandingPickerSectionLabel: {
+    color: '#7dd3fc',
+    fontSize: 11,
+    lineHeight: 14,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+    fontFamily: DESKTOP_TITLE_FONT_FAMILY,
+    fontWeight: '700',
+  },
+  chatLandingPickerSectionOptions: {
+    gap: 8,
+  },
+  chatLandingPickerOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(71,85,105,0.42)',
+    backgroundColor: 'rgba(15,23,42,0.82)',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  chatLandingPickerOptionActive: {
+    borderColor: 'rgba(56,189,248,0.52)',
+    backgroundColor: 'rgba(2,132,199,0.14)',
+  },
+  chatLandingPickerOptionText: {
+    flex: 1,
+    gap: 2,
+  },
+  chatLandingPickerOptionTitle: {
+    color: '#f8fafc',
+    fontSize: 13,
+    lineHeight: 17,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+    fontWeight: '700',
+  },
+  chatLandingPickerOptionSubtitle: {
+    color: '#94a3b8',
+    fontSize: 12,
+    lineHeight: 16,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingSuggestionCard: {
+    width: '100%',
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(148,163,184,0.16)',
+    backgroundColor: 'rgba(15,23,42,0.62)',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  chatLandingSuggestionTitle: {
+    flex: 1,
+    color: '#f8fafc',
+    fontSize: 12,
+    fontWeight: '700',
+    lineHeight: 16,
+    fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
   homeResourceScopeSection: {
     marginBottom: 8,
     gap: 0,
@@ -14178,6 +15258,39 @@ const styles = StyleSheet.create({
   },
   drawerSection: {
     gap: 14,
+  },
+  drawerPrimaryNav: {
+    gap: 8,
+  },
+  drawerPrimaryNavButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    backgroundColor: 'rgba(15,23,42,0.72)',
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+  },
+  drawerPrimaryNavButtonActive: {
+    borderColor: 'rgba(56,189,248,0.55)',
+    backgroundColor: 'rgba(8,47,73,0.62)',
+  },
+  drawerPrimaryNavLabel: {
+    color: '#cbd5e1',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  drawerPrimaryNavLabelActive: {
+    color: '#e0f2fe',
+  },
+  drawerSectionHeading: {
+    color: '#94a3b8',
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1,
+    textTransform: 'uppercase',
   },
   drawerSectionHeaderRow: {
     flexDirection: 'row',
@@ -14838,18 +15951,18 @@ const styles = StyleSheet.create({
   },
   // Search styles
   searchContainer: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 0,
     paddingBottom: 12,
   },
   searchInputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: 'rgba(15,23,42,0.75)',
-    borderRadius: 12,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: 'rgba(56,189,248,0.12)',
-    paddingHorizontal: 14,
-    height: 44,
+    paddingHorizontal: 16,
+    height: 46,
   },
   searchIcon: {
     marginRight: 8,
@@ -14860,6 +15973,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 0,
     letterSpacing: 0,
+    fontWeight: '600',
   },
   searchClearButton: {
     padding: 4,
