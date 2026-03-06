@@ -382,9 +382,20 @@ html {
     startup-shimmer 1.5s ease-in-out infinite;
 }
 
+html.remote-chat-mode .startup-screen .startup-content::after,
+body.remote-chat-mode .startup-screen .startup-content::after {
+  width: min(80vw, 560px);
+  height: min(84vh, 1040px);
+}
+
 html.remote-chat-mode .startup-screen .startup-definition,
 body.remote-chat-mode .startup-screen .startup-definition {
   bottom: 48px;
+}
+
+html.mobile-embedded-mode.remote-chat-mode .startup-screen,
+body.mobile-embedded-mode.remote-chat-mode .startup-screen {
+  display: none !important;
 }
 
 @keyframes startup-progress-initial {

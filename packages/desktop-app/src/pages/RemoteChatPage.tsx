@@ -377,6 +377,17 @@ const detectMobileEmbed = (): boolean => {
   return false;
 };
 
+const readEmbeddedInitialSessionSnapshot = (): SessionConversation | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const snapshot = (window as any).__AGLIT_EMBEDDED_INITIAL_SESSION_SNAPSHOT__;
+  if (snapshot && typeof snapshot === 'object' && !Array.isArray(snapshot)) {
+    return snapshot as SessionConversation;
+  }
+  return null;
+};
+
 const decodePathToken = (value: string | null | undefined): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -659,7 +670,7 @@ export function RemoteChatPage() {
   const publicCryptoUpgradeAttemptedRef = useRef(false);
   const missingDeviceVerificationRecoveryRef = useRef(false);
   const [initialSessionSnapshot, setInitialSessionSnapshot] = useState<SessionConversation | null>(
-    null
+    () => readEmbeddedInitialSessionSnapshot()
   );
   const [isInitialSessionSnapshotLoading, setIsInitialSessionSnapshotLoading] = useState(false);
   const [isInitialSessionSnapshotReady, setIsInitialSessionSnapshotReady] = useState(true);
@@ -1201,19 +1212,43 @@ export function RemoteChatPage() {
   }, []);
 
   useEffect(() => {
+    const embeddedLoadingSuppressed = isMobileEmbed || detectMobileEmbed();
+    const hasEmbeddedInitialContent = Boolean(
+      embeddedLoadingSuppressed &&
+      isAuthenticated &&
+      signingKeysRestored &&
+      !requiresTwoFactor &&
+      !showLoginDialog &&
+      !error &&
+      agentId &&
+      initialSessionSnapshot
+    );
     // Determine if we have content ready to show the user:
     // - 2FA form (requiresTwoFactor)
     // - Login dialog (showLoginDialog)
     // - Error screen (error or missing agent after init)
     // - Chat UI (isAuthenticated && agent && agentId)
     const hasContentToShow =
-      requiresTwoFactor || showLoginDialog || error || (isAuthenticated && agent && agentId);
+      requiresTwoFactor ||
+      showLoginDialog ||
+      error ||
+      (isAuthenticated && agentId && (agent || initialSessionSnapshot));
 
-    const isReady = !isInitializing && hasContentToShow;
+    const isReady = hasContentToShow && (!isInitializing || hasEmbeddedInitialContent);
 
     if (!readyEventDispatchedRef.current && isReady) {
       readyEventDispatchedRef.current = true;
       const payload = { type: 'REMOTE_CHAT_READY' };
+      console.log('[RemoteChat] Dispatching REMOTE_CHAT_READY', {
+        agentId,
+        sessionId: sessionIdParam,
+        hasAgent: Boolean(agent),
+        hasInitialSessionSnapshot: Boolean(initialSessionSnapshot),
+        isAuthenticated,
+        requiresTwoFactor,
+        showLoginDialog,
+        hasError: Boolean(error),
+      });
       try {
         window.dispatchEvent(new CustomEvent('remoteChatReady', { detail: payload }));
       } catch (error) {
@@ -1239,7 +1274,18 @@ export function RemoteChatPage() {
     if (!isReady) {
       readyEventDispatchedRef.current = false;
     }
-  }, [isInitializing, requiresTwoFactor, showLoginDialog, error, isAuthenticated, agent, agentId]);
+  }, [
+    isInitializing,
+    requiresTwoFactor,
+    showLoginDialog,
+    error,
+    isAuthenticated,
+    isMobileEmbed,
+    signingKeysRestored,
+    agent,
+    agentId,
+    initialSessionSnapshot,
+  ]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -3924,12 +3970,12 @@ export function RemoteChatPage() {
     );
   }
 
-  // Render session dialog full screen; embedded views keep transparent background
-  const hasMainContent = isAuthenticated && agent && agentId;
-  const showBackground = true;
   const hasInitialSessionData =
     (initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+  // Render session dialog full screen; embedded views keep transparent background
+  const hasMainContent = Boolean(isAuthenticated && agentId && (agent || initialSessionSnapshot));
+  const showBackground = true;
   const isWaitingForSessionHydration = Boolean(
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
@@ -3943,18 +3989,37 @@ export function RemoteChatPage() {
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
     !hasInitialSessionData
   );
+  const suppressEmbeddedLoadingChrome = isMobileEmbed || detectMobileEmbed();
+  const canUseEmbeddedInitialContent = Boolean(
+    suppressEmbeddedLoadingChrome &&
+    isAuthenticated &&
+    signingKeysRestored &&
+    !requiresTwoFactor &&
+    !showLoginDialog &&
+    !error &&
+    agentId &&
+    initialSessionSnapshot
+  );
   const showBootstrapLoading = Boolean(
     !showLoginDialog &&
     !requiresTwoFactor &&
     !error &&
+    !canUseEmbeddedInitialContent &&
     (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
   );
   const shouldUseStartupSplashLoader =
-    typeof document !== 'undefined' && Boolean(document.getElementById('initial-startup-screen'));
+    !suppressEmbeddedLoadingChrome &&
+    typeof document !== 'undefined' &&
+    Boolean(document.getElementById('initial-startup-screen'));
 
   useEffect(() => {
     const splash = document.getElementById('initial-startup-screen');
     if (!splash) {
+      return;
+    }
+
+    if (suppressEmbeddedLoadingChrome) {
+      splash.remove();
       return;
     }
 
@@ -3970,7 +4035,7 @@ export function RemoteChatPage() {
     return () => {
       window.clearTimeout(removeTimer);
     };
-  }, [showBootstrapLoading, showSessionLoading]);
+  }, [showBootstrapLoading, showSessionLoading, suppressEmbeddedLoadingChrome]);
 
   return (
     <div
@@ -3978,7 +4043,7 @@ export function RemoteChatPage() {
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
       {showSessionLoading ? (
-        shouldUseStartupSplashLoader ? (
+        shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
           <div className="flex flex-1 items-center justify-center">
@@ -3995,7 +4060,7 @@ export function RemoteChatPage() {
             onClose={() => {
               // Remote chat is a dedicated page; closing is a no-op.
             }}
-            agentId={agentId}
+            agentId={agentId ?? ''}
             mode={chatModeParam}
             initialMessage=""
             autoLaunch={false}
@@ -4024,7 +4089,7 @@ export function RemoteChatPage() {
           />
         </main>
       ) : showBootstrapLoading ? (
-        shouldUseStartupSplashLoader ? (
+        shouldUseStartupSplashLoader || suppressEmbeddedLoadingChrome ? (
           <div className="flex flex-1" aria-hidden="true" />
         ) : (
           <div className="flex flex-1 items-center justify-center">

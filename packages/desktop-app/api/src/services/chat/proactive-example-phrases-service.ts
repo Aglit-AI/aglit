@@ -90,6 +90,11 @@ const GENERIC_COMMAND_PATTERNS = [
   /\bnext steps\b/i,
   /\bunresolved task\b/i,
   /\bin progress\b/i,
+  /^ask me\b/i,
+  /^help me\b/i,
+  /^can you\b/i,
+  /^could you\b/i,
+  /^would you\b/i,
 ];
 const TASK_SIGNAL_PATTERN =
   /\b(fix|implement|reply|send|review|merge|deploy|test|permission|api key|token|oauth|auth|bug|error|failed|todo|blocked|follow up|deadline|regression|automation)\b/i;
@@ -925,6 +930,8 @@ export class ProactiveExamplePhrasesService {
       '',
       'Hard rules:',
       '- Imperative command style only (no questions).',
+      '- Write them exactly how the user would send them in chat.',
+      '- Never start with "Ask me", "Help me", "Can you", "Could you", or "Would you".',
       '- 7 to 20 words each.',
       '- Every phrase must include a concrete target (person, page title, feature, PR, or topic).',
       '- Every phrase must include both WHAT to do and WHERE to do it.',
@@ -1635,15 +1642,24 @@ export class ProactiveExamplePhrasesService {
         .replace(/\s+/g, ' ')
         .replace(/[?]+$/g, '')
         .trim();
-      if (!cleaned || !this.isAcceptablePhrase(cleaned)) {
+      const normalized = cleaned
+        .replace(/^ask me to\s+/i, '')
+        .replace(/^ask me\s+/i, '')
+        .replace(/^help me\s+/i, '')
+        .replace(/^can you\s+/i, '')
+        .replace(/^could you\s+/i, '')
+        .replace(/^would you\s+/i, '')
+        .replace(/^please\s+/i, '')
+        .trim();
+      if (!normalized || !this.isAcceptablePhrase(normalized)) {
         continue;
       }
-      const key = cleaned.toLowerCase();
+      const key = normalized.toLowerCase();
       if (deduped.has(key)) {
         continue;
       }
       deduped.add(key);
-      phrases.push(cleaned);
+      phrases.push(normalized.charAt(0).toUpperCase() + normalized.slice(1));
       if (phrases.length >= limit) {
         break;
       }

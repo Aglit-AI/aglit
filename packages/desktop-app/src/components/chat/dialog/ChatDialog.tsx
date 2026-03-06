@@ -2676,29 +2676,39 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const sessionForTimeline = useMemo(() => {
     // Prefer the session with more messages/data to handle race conditions
-    // where store updates arrive before local state updates
+    // where store updates arrive before local state updates. Include the
+    // optimistic initial session so remote/mobile embeds can paint immediately.
     const currentMsgCount = currentSession?.messages?.length ?? 0;
     const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
+    const initialMsgCount = initialSession?.messages?.length ?? 0;
     const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
     const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
+    const initialToolCount = initialSession?.toolExecutions?.length ?? 0;
 
-    // Use store data if it has more content, otherwise prefer local state
-    if (
-      conversationFromStore &&
-      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
-    ) {
-      return conversationFromStore;
+    let bestSession = currentSession ?? conversationFromStore ?? initialSession ?? null;
+    let bestScore =
+      bestSession === currentSession
+        ? currentMsgCount + currentToolCount
+        : bestSession === conversationFromStore
+          ? storeMsgCount + storeToolCount
+          : initialMsgCount + initialToolCount;
+
+    if (conversationFromStore && storeMsgCount + storeToolCount > bestScore) {
+      bestSession = conversationFromStore;
+      bestScore = storeMsgCount + storeToolCount;
+    }
+    if (initialSession && initialMsgCount + initialToolCount > bestScore) {
+      bestSession = initialSession;
     }
 
     return (
-      currentSession ??
-      conversationFromStore ??
+      bestSession ??
       createPlaceholderSession({
         agentId,
         agentName: agent?.name ?? agentId,
       })
     );
-  }, [agent?.name, agentId, conversationFromStore, currentSession]);
+  }, [agent?.name, agentId, conversationFromStore, currentSession, initialSession]);
 
   // Keep all voiceSessionStore reads/writes on the same stable key so mic toggles
   // don't dead-end when session identifiers are still transitioning (e.g. hidden/prewarm).
@@ -3105,18 +3115,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   const sessionForReasoningItems = useMemo(() => {
     const currentMsgCount = currentSession?.messages?.length ?? 0;
     const storeMsgCount = conversationFromStore?.messages?.length ?? 0;
+    const initialMsgCount = initialSession?.messages?.length ?? 0;
     const currentToolCount = currentSession?.toolExecutions?.length ?? 0;
     const storeToolCount = conversationFromStore?.toolExecutions?.length ?? 0;
+    const initialToolCount = initialSession?.toolExecutions?.length ?? 0;
 
-    // Prefer whichever has more content (handles race conditions during voice streaming)
-    if (
-      conversationFromStore &&
-      storeMsgCount + storeToolCount > currentMsgCount + currentToolCount
-    ) {
-      return conversationFromStore;
+    let bestSession = currentSession ?? conversationFromStore ?? initialSession ?? null;
+    let bestScore =
+      bestSession === currentSession
+        ? currentMsgCount + currentToolCount
+        : bestSession === conversationFromStore
+          ? storeMsgCount + storeToolCount
+          : initialMsgCount + initialToolCount;
+
+    if (conversationFromStore && storeMsgCount + storeToolCount > bestScore) {
+      bestSession = conversationFromStore;
+      bestScore = storeMsgCount + storeToolCount;
     }
-    return currentSession ?? conversationFromStore;
-  }, [currentSession, conversationFromStore]);
+    if (initialSession && initialMsgCount + initialToolCount > bestScore) {
+      bestSession = initialSession;
+    }
+    return bestSession;
+  }, [currentSession, conversationFromStore, initialSession]);
 
   const timelineItems = useMemo(
     () =>

@@ -16,8 +16,15 @@
           /^\/agents\/[^/]+\/chats/.test(path) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
+        var isMobileEmbedded =
+          search.indexOf('client=mobile') !== -1 ||
+          search.indexOf('client%3Dmobile') !== -1 ||
+          /Aglit-Mobile/i.test(navigator.userAgent || '');
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
+        }
+        if (isMobileEmbedded) {
+          document.documentElement.classList.add('mobile-embedded-mode');
         }
       })();
     </script>
@@ -264,7 +271,7 @@
       }
       html.remote-chat-mode .startup-screen .startup-content::after,
       body.remote-chat-mode .startup-screen .startup-content::after {
-        width: min(56vw, 560px);
+        width: min(80vw, 560px);
         height: min(84vh, 1040px);
         transform: translate(-50%, -53%);
         background: url('/startup-triangle-overlay-vertical.svg');
@@ -277,6 +284,10 @@
       html.remote-chat-mode .startup-screen .startup-definition,
       body.remote-chat-mode .startup-screen .startup-definition {
         bottom: 48px;
+      }
+      html.mobile-embedded-mode.remote-chat-mode .startup-screen,
+      body.mobile-embedded-mode.remote-chat-mode .startup-screen {
+        display: none !important;
       }
       @keyframes startup-shimmer {
         0%,
@@ -320,9 +331,17 @@
           /^\/agents\/[^/]+\/chats/.test(window.location.pathname) ||
           window.__CHAT_MODE__ === 'public' ||
           window.__CHAT_MODE__ === 'user';
+        var isMobileEmbedded =
+          window.location.search.indexOf('client=mobile') !== -1 ||
+          window.location.search.indexOf('client%3Dmobile') !== -1 ||
+          /Aglit-Mobile/i.test(navigator.userAgent || '');
         if (isRemoteChat) {
           document.documentElement.classList.add('remote-chat-mode');
           document.body.classList.add('remote-chat-mode');
+        }
+        if (isMobileEmbedded) {
+          document.documentElement.classList.add('mobile-embedded-mode');
+          document.body.classList.add('mobile-embedded-mode');
         }
       })();
     </script>

@@ -61,6 +61,7 @@ import {
   type ProviderModelInfo,
   type RootAgentContextId,
   SOCIAL_LINKS,
+  type SessionConversation,
   type SocialLinkKey,
   buildRootAgentSession,
   isValidChatModeParam,
@@ -86,6 +87,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ClipboardCheck,
   Container,
   Cpu,
   Globe,
@@ -96,7 +98,6 @@ import {
   Menu,
   MessageSquare,
   Paperclip,
-  Play,
   Plus,
   Search,
   Send,
@@ -674,6 +675,84 @@ const toManagedScopeSource = (value: unknown): ManagedScopeSource | null => {
 const normalizeScopeToken = (value: string | undefined | null): string =>
   typeof value === 'string' ? value.trim().toLowerCase() : '';
 
+const buildHomeScopeValueForChatLandingAglit = (option: ChatLandingAglitOption): string => {
+  if (option.kind !== 'reference') {
+    return HOME_RESOURCE_SCOPE_ALL_VALUE;
+  }
+  if (option.scopeType === 'team' && option.teamId) {
+    return `team:${option.teamId}`;
+  }
+  if (option.scopeType === 'organization' && option.organizationId) {
+    return `organization:${option.organizationId}`;
+  }
+  if (option.scopeType === 'company' && option.companyId) {
+    return `company:${option.companyId}`;
+  }
+  return HOME_RESOURCE_SCOPE_ALL_VALUE;
+};
+
+const buildOptimisticSessionSnapshot = ({
+  agentId,
+  agentName,
+  message,
+  sessionId,
+  title,
+}: {
+  agentId: string;
+  agentName: string;
+  message: string;
+  sessionId: string;
+  title: string;
+}): SessionConversation => {
+  const now = new Date();
+  return {
+    id: sessionId,
+    agentId,
+    agentName,
+    sessionPath: '',
+    startTime: now,
+    lastActivity: now,
+    title,
+    messages: [
+      {
+        role: 'user',
+        content: message,
+        timestamp: now,
+        status: 'sent',
+      },
+    ],
+    toolExecutions: [],
+    pausedAction: null,
+    sessionContext: {},
+  };
+};
+
+const normalizeExamplePhrasePrompt = (value: string): string => {
+  const trimmed = value.replace(/\s+/g, ' ').trim();
+  if (!trimmed) {
+    return '';
+  }
+  const withoutQuestion = trimmed.replace(/\?+$/g, '').trim();
+  const rewrites: Array<[RegExp, string]> = [
+    [/^ask me to\s+/i, ''],
+    [/^ask me\s+/i, ''],
+    [/^help me\s+/i, ''],
+    [/^can you\s+/i, ''],
+    [/^could you\s+/i, ''],
+    [/^would you\s+/i, ''],
+    [/^please\s+/i, ''],
+  ];
+
+  let normalized = withoutQuestion;
+  for (const [pattern, replacement] of rewrites) {
+    normalized = normalized.replace(pattern, replacement).trim();
+  }
+  if (!normalized) {
+    return '';
+  }
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+};
+
 const formatMetricPercent = (value: number | null | undefined): string =>
   typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '--';
 
@@ -1193,6 +1272,7 @@ type ActiveChatTarget = {
   context?: string | null;
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
+  initialSessionSnapshot?: SessionConversation | null;
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -1568,7 +1648,6 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
   }
   appendContextParams(params, options);
   params.set('client', 'mobile');
-  params.set('cacheBust', Date.now().toString());
   const path = `/remote-access/user?${params.toString()}`;
   console.log('[buildRemoteChatPath] result:', path);
   return path;
@@ -1576,6 +1655,23 @@ const buildRemoteChatPath = (agentId: string, sessionIdOrOptions?: string | Chat
 
 const buildChatUrl = (agentId: string, options?: string | ChatPathOptions) => {
   return `${CHAT_HOST_URL}${buildRemoteChatPath(agentId, options)}`;
+};
+
+const buildChatTargetCacheKey = (
+  target: ActiveChatTarget | null,
+  deviceId: string | null
+): string | null => {
+  if (!target) {
+    return null;
+  }
+  return JSON.stringify({
+    agentId: target.agentId,
+    sessionId: target.sessionId ?? null,
+    context: target.context ?? null,
+    examplePhraseFilter: target.examplePhraseFilter ?? null,
+    mode: target.mode ?? null,
+    deviceId: typeof deviceId === 'string' && deviceId.trim().length > 0 ? deviceId.trim() : null,
+  });
 };
 
 const sanitizeRemoteChatHtml = (
@@ -1599,6 +1695,7 @@ const sanitizeRemoteChatHtml = (
 };
 
 const SLIDE_OVER_ANIMATION_DURATION_MS = 240;
+const CHAT_WARM_OPEN_TIMEOUT_MS = 8000;
 
 const toAbsoluteUrl = (value?: string | null): string | null => {
   if (!value || typeof value !== 'string') {
@@ -2190,7 +2287,10 @@ function AppContent(): React.JSX.Element {
   const [showNavDrawer, setShowNavDrawer] = useState(false);
   const [selectedMainSection, setSelectedMainSection] = useState<'chat' | 'dashboard'>('chat');
   const [activeChat, setActiveChat] = useState<ActiveChatTarget | null>(null);
+  const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
+  const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
   const [chatLandingDraft, setChatLandingDraft] = useState('');
   const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
   const [infoModal, setInfoModal] = useState<{ title: string; url: string } | null>(null);
@@ -2237,6 +2337,8 @@ function AppContent(): React.JSX.Element {
   const webViewAuthVersionRef = useRef(0);
   const webViewUserEmailRef = useRef<string | null>(null);
   const webViewRetryTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmChatOpenTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatTransitionStartedAtRef = useRef<number | null>(null);
   // Signing and encryption keys for request authentication (native crypto)
   // Device-based keys - one keypair per device
   const signingKeysRef = useRef<{
@@ -4167,10 +4269,6 @@ function AppContent(): React.JSX.Element {
     };
   }, []);
 
-  useEffect(() => {
-    setWebViewReloadKey(prev => prev + 1);
-  }, [activeChat?.agentId, activeChat?.sessionId, hasSession]);
-
   const scheduleWebViewReload = useCallback((delayMs = 2000) => {
     if (webViewRetryTimeoutRef.current) {
       clearTimeout(webViewRetryTimeoutRef.current);
@@ -5051,31 +5149,48 @@ function AppContent(): React.JSX.Element {
 
   // State for pre-fetched HTML content (for faster loading like web app)
   const [chatHtmlContent, setChatHtmlContent] = useState<string | null>(null);
-  const [chatHtmlLoading, setChatHtmlLoading] = useState(false);
+  const [chatHtmlTargetKey, setChatHtmlTargetKey] = useState<string | null>(null);
+  const chatHtmlInFlightKeyRef = useRef<string | null>(null);
+  const renderedChatTarget = activeChat ?? warmingChatTarget ?? mountedChatTarget;
+  const activeChatTargetKey = useMemo(
+    () => buildChatTargetCacheKey(activeChat, activeRemoteDeviceId),
+    [activeChat, activeRemoteDeviceId]
+  );
+  const renderedChatTargetKey = useMemo(
+    () => buildChatTargetCacheKey(renderedChatTarget, activeRemoteDeviceId),
+    [renderedChatTarget, activeRemoteDeviceId]
+  );
 
-  // Fetch HTML content for the chat (like web app does for faster loading)
-  useEffect(() => {
-    if (Platform.OS !== 'web') {
-      setChatHtmlContent(null);
-      return;
-    }
-    if (!activeChat || !hasSession) {
-      setChatHtmlContent(null);
-      return;
-    }
+  const prefetchChatHtml = useCallback(
+    async (target: ActiveChatTarget | null) => {
+      if (!target || !hasSession) {
+        return;
+      }
 
-    const fetchChatHtml = async () => {
-      setChatHtmlLoading(true);
+      const targetKey = buildChatTargetCacheKey(target, activeRemoteDeviceId);
+      if (!targetKey) {
+        return;
+      }
+
+      if (chatHtmlTargetKey === targetKey && chatHtmlContent) {
+        return;
+      }
+
+      if (chatHtmlInFlightKeyRef.current === targetKey) {
+        return;
+      }
+
+      chatHtmlInFlightKeyRef.current = targetKey;
       try {
-        const chatUrl = buildChatUrl(activeChat.agentId, {
-          sessionId: activeChat.sessionId,
-          context: activeChat.context,
-          examplePhraseFilter: activeChat.examplePhraseFilter,
-          mode: activeChat.mode ?? undefined,
+        const chatUrl = buildChatUrl(target.agentId, {
+          sessionId: target.sessionId,
+          context: target.context,
+          examplePhraseFilter: target.examplePhraseFilter,
+          mode: target.mode ?? undefined,
           deviceId: activeRemoteDeviceId,
         });
 
-        console.log('[chatHtml] Fetching HTML from:', chatUrl);
+        console.log('[chatHtml] Prefetching HTML from:', chatUrl);
 
         const response = await fetchWithRetry(
           chatUrl,
@@ -5105,66 +5220,109 @@ function AppContent(): React.JSX.Element {
         }
 
         const html = await response.text();
-        console.log('[chatHtml] Fetched HTML, length:', html.length);
-        const sanitized = sanitizeRemoteChatHtml(html, activeChat.agentId, {
-          sessionId: activeChat.sessionId,
-          context: activeChat.context,
-          examplePhraseFilter: activeChat.examplePhraseFilter,
-          mode: activeChat.mode ?? undefined,
+        const sanitized = sanitizeRemoteChatHtml(html, target.agentId, {
+          sessionId: target.sessionId,
+          context: target.context,
+          examplePhraseFilter: target.examplePhraseFilter,
+          mode: target.mode ?? undefined,
           deviceId: activeRemoteDeviceId,
         });
+
+        if (chatHtmlInFlightKeyRef.current !== targetKey) {
+          return;
+        }
+
+        console.log('[chatHtml] Prefetch ready:', {
+          target: target.title,
+          sessionId: target.sessionId,
+          length: html.length,
+        });
+        setChatHtmlTargetKey(targetKey);
         setChatHtmlContent(sanitized);
       } catch (error) {
-        console.error('[chatHtml] Failed to fetch HTML:', error);
-        // Fallback to URL-based loading if fetch fails
-        setChatHtmlContent(null);
+        if (chatHtmlInFlightKeyRef.current !== targetKey) {
+          return;
+        }
+        console.error('[chatHtml] Failed to prefetch HTML:', error);
       } finally {
-        setChatHtmlLoading(false);
+        if (chatHtmlInFlightKeyRef.current === targetKey) {
+          chatHtmlInFlightKeyRef.current = null;
+        }
       }
-    };
+    },
+    [
+      activeRemoteDeviceId,
+      buildAuthHeaders,
+      chatHtmlContent,
+      chatHtmlTargetKey,
+      hasSession,
+      refreshAccessTokenSafely,
+    ]
+  );
 
-    void fetchChatHtml();
-  }, [
-    activeChat,
-    hasSession,
-    buildAuthHeaders,
-    accessTokenVersion,
-    refreshAccessTokenSafely,
-    activeRemoteDeviceId,
-  ]);
+  useEffect(() => {
+    if (hasSession) {
+      return;
+    }
+    chatHtmlInFlightKeyRef.current = null;
+    setChatHtmlTargetKey(null);
+    setChatHtmlContent(null);
+    setMountedChatTarget(null);
+    setLoadedChatTargetKey(null);
+  }, [hasSession]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      return;
+    }
+    if (!activeChat) {
+      return;
+    }
+    void prefetchChatHtml(activeChat);
+  }, [activeChat, prefetchChatHtml, accessTokenVersion]);
 
   const chatSource = useMemo(() => {
-    console.log('[chatSource] computing, activeChat:', activeChat?.agentId, activeChat?.sessionId);
-    if (!activeChat || !hasSession) {
+    console.log(
+      '[chatSource] computing, renderedChat:',
+      renderedChatTarget?.agentId,
+      renderedChatTarget?.sessionId
+    );
+    if (!renderedChatTarget || !hasSession) {
       return null;
     }
 
-    // Use pre-fetched HTML if available (faster, like web app)
-    if (Platform.OS === 'web' && chatHtmlContent) {
-      console.log('[chatSource] Using pre-fetched HTML (fast mode)');
-      return {
-        html: chatHtmlContent,
-        baseUrl: `${CHAT_HOST_URL}/`, // Ensures relative asset URLs resolve correctly
-      };
-    }
-
-    // Fallback to URL-based loading if HTML not fetched yet or failed
-    const headers = buildAuthHeaders();
-    const uri = buildChatUrl(activeChat.agentId, {
-      sessionId: activeChat.sessionId,
-      context: activeChat.context,
-      examplePhraseFilter: activeChat.examplePhraseFilter,
-      mode: activeChat.mode ?? undefined,
+    // Keep WebView auth headers stable across re-renders so the warmed page
+    // is reused instead of triggering a fresh navigation with new signatures.
+    const token = accessTokenRef.current;
+    const remoteSessionToken = remoteSessionTokenRef.current;
+    const uri = buildChatUrl(renderedChatTarget.agentId, {
+      sessionId: renderedChatTarget.sessionId,
+      context: renderedChatTarget.context,
+      examplePhraseFilter: renderedChatTarget.examplePhraseFilter,
+      mode: renderedChatTarget.mode ?? undefined,
       deviceId: activeRemoteDeviceId,
     });
-    const source = headers.Authorization ? { uri, headers } : { uri };
+    let source: { uri: string; headers?: Record<string, string> } = { uri };
+    if (token && token.length > 0) {
+      const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      const headers: Record<string, string> = {
+        Authorization: bearerToken,
+        'X-Aglit-Authorization': bearerToken,
+      };
+      if (remoteSessionToken && remoteSessionToken.length > 0) {
+        headers['X-Aglit-Remote-Session'] = remoteSessionToken;
+      }
+      source = { uri, headers };
+    }
     console.log('[chatSource] Fallback to URL loading:', source.uri);
     return source;
   }, [
-    activeChat,
+    renderedChatTarget?.agentId,
+    renderedChatTarget?.context,
+    renderedChatTarget?.examplePhraseFilter,
+    renderedChatTarget?.mode,
+    renderedChatTarget?.sessionId,
     hasSession,
-    chatHtmlContent,
-    buildAuthHeaders,
     accessTokenVersion,
     activeRemoteDeviceId,
   ]);
@@ -5206,6 +5364,15 @@ function AppContent(): React.JSX.Element {
       analyticsPlatform === 'android'
         ? analyticsMeasurementIds.android
         : analyticsMeasurementIds.ios;
+    const embeddedSnapshotAgentId = renderedChatTarget
+      ? parseCompositeAgentId(renderedChatTarget.agentId).agentId
+      : null;
+    const embeddedSnapshotSessionId = renderedChatTarget?.sessionId ?? null;
+    const embeddedSnapshotChatMode =
+      renderedChatTarget?.mode === 'voice' || renderedChatTarget?.mode === 'speak'
+        ? 'voice'
+        : 'text';
+    const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
 
     return `
 (function () {
@@ -5265,6 +5432,42 @@ function AppContent(): React.JSX.Element {
       }
     } catch (error) {
       // swallow
+    }
+
+    // Seed the embedded remote chat with the first known session state so the
+    // page can render immediately instead of waiting on its initial getChat call.
+    try {
+      var embeddedSnapshotAgentId = ${JSON.stringify(embeddedSnapshotAgentId)};
+      var embeddedSnapshotSessionId = ${JSON.stringify(embeddedSnapshotSessionId)};
+      var embeddedSnapshotChatMode = ${JSON.stringify(embeddedSnapshotChatMode)};
+      var embeddedInitialSessionSnapshot = ${JSON.stringify(embeddedInitialSessionSnapshot)};
+      if (
+        embeddedSnapshotAgentId &&
+        embeddedSnapshotSessionId &&
+        embeddedInitialSessionSnapshot &&
+        window.localStorage
+      ) {
+        var remoteChatCacheKey =
+          'aglit:remote-chat-cache:v1:user:' +
+          embeddedSnapshotAgentId +
+          ':' +
+          embeddedSnapshotSessionId;
+        var remoteChatCachedState = {
+          version: 1,
+          scope: 'user',
+          savedAt: Date.now(),
+          agentId: embeddedSnapshotAgentId,
+          sessionId: embeddedSnapshotSessionId,
+          chatMode: embeddedSnapshotChatMode,
+          agent: null,
+          config: null,
+          initialSessionSnapshot: embeddedInitialSessionSnapshot,
+        };
+        window.__AGLIT_EMBEDDED_INITIAL_SESSION_SNAPSHOT__ = embeddedInitialSessionSnapshot;
+        window.localStorage.setItem(remoteChatCacheKey, JSON.stringify(remoteChatCachedState));
+      }
+    } catch (error) {
+      console.warn('aglit-mobile-bridge-initial-session-snapshot-error', error);
     }
 
     // Mobile signing bridge: allow WebView to request signatures from native keys.
@@ -5715,6 +5918,10 @@ true;
     currentAccessToken,
     userEmail,
     signingKeysToRestore,
+    renderedChatTarget?.agentId,
+    renderedChatTarget?.initialSessionSnapshot,
+    renderedChatTarget?.mode,
+    renderedChatTarget?.sessionId,
     remoteSessionIdToRestore,
     remoteSessionTokenToRestore,
     remoteSessionCookieResetKey,
@@ -5727,7 +5934,12 @@ true;
     logAppEvent('chat_overlay_closed', {
       had_active_chat: Boolean(activeChat),
     });
+    if (warmChatOpenTimeoutRef.current) {
+      clearTimeout(warmChatOpenTimeoutRef.current);
+      warmChatOpenTimeoutRef.current = null;
+    }
     setActiveChat(null);
+    setWarmingChatTarget(null);
     setChatReady(false);
     // Reset refreshing state and scroll to top to unstick RefreshControl on iPad
     refreshingRef.current = false;
@@ -5844,6 +6056,17 @@ true;
       }
 
       if (parsed.type === 'REMOTE_CHAT_READY') {
+        const transitionElapsedMs =
+          typeof chatTransitionStartedAtRef.current === 'number'
+            ? Date.now() - chatTransitionStartedAtRef.current
+            : null;
+        console.log('[chat] REMOTE_CHAT_READY received', {
+          targetKey: renderedChatTargetKey,
+          transitionElapsedMs,
+        });
+        if (renderedChatTargetKey) {
+          setLoadedChatTargetKey(renderedChatTargetKey);
+        }
         setChatReady(true);
         logAppEvent('chat_webview_ready');
         return;
@@ -6261,7 +6484,9 @@ true;
       closeChatModal,
       logAppEvent,
       notificationsEnabled,
+      renderedChatTargetKey,
       setShowAnywhereAccessDialog,
+      setLoadedChatTargetKey,
       setNotificationsEnabled,
       setChatReady,
       showAnywhereAccessDialog,
@@ -6296,17 +6521,28 @@ true;
     }
   }, []);
 
+  const cancelWarmChatOpen = useCallback(() => {
+    if (warmChatOpenTimeoutRef.current) {
+      clearTimeout(warmChatOpenTimeoutRef.current);
+      warmChatOpenTimeoutRef.current = null;
+    }
+  }, []);
+
   const openBuilderChat = useCallback(
     (target: ActiveChatTarget) => {
+      cancelWarmChatOpen();
+      chatTransitionStartedAtRef.current = Date.now();
       console.log('[chat] opening', target);
       logAppEvent('chat_overlay_opened', {
         chat_mode: target.mode ?? 'chat',
         has_session_id: Boolean(target.sessionId),
         has_context: Boolean(target.context),
       });
+      setMountedChatTarget(target);
+      setWarmingChatTarget(target);
       setActiveChat(target);
     },
-    [logAppEvent]
+    [cancelWarmChatOpen, logAppEvent]
   );
 
   const flushPendingChatTarget = useCallback(() => {
@@ -6410,8 +6646,15 @@ true;
   const queueActiveChat = useCallback(
     (target: ActiveChatTarget) => {
       const hadOverlay = showNavDrawer || showAccountDrawer;
+      const targetKey = buildChatTargetCacheKey(target, activeRemoteDeviceId);
+      const hasOptimisticSnapshot =
+        Boolean(target.initialSessionSnapshot) &&
+        ((target.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+          (target.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
       setShowNavDrawer(false);
       setShowAccountDrawer(false);
+      setMountedChatTarget(target);
+      setWarmingChatTarget(target);
       console.log('[chat] queue target', {
         agentId: target.agentId,
         sessionId: target.sessionId,
@@ -6422,14 +6665,39 @@ true;
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
-        openBuilderChat(target);
+        if (hasOptimisticSnapshot) {
+          openBuilderChat(target);
+          return;
+        }
+        if (targetKey && loadedChatTargetKey === targetKey) {
+          openBuilderChat(target);
+          return;
+        }
+        cancelWarmChatOpen();
+        setActiveChat(null);
+        warmChatOpenTimeoutRef.current = setTimeout(() => {
+          warmChatOpenTimeoutRef.current = null;
+          console.log('[chat] warm fallback opening visible overlay', {
+            agentId: target.agentId,
+            sessionId: target.sessionId,
+          });
+          openBuilderChat(target);
+        }, CHAT_WARM_OPEN_TIMEOUT_MS);
         return;
       }
 
       cancelPendingChatSchedule();
       pendingChatTargetRef.current = target;
     },
-    [openBuilderChat, cancelPendingChatSchedule, showAccountDrawer, showNavDrawer]
+    [
+      activeRemoteDeviceId,
+      loadedChatTargetKey,
+      openBuilderChat,
+      cancelPendingChatSchedule,
+      cancelWarmChatOpen,
+      showAccountDrawer,
+      showNavDrawer,
+    ]
   );
 
   useEffect(() => {
@@ -6650,8 +6918,96 @@ true;
     refreshAccessTokenRef.current = refreshAccessToken;
   }, [refreshAccessToken]);
 
+  const syncMountedWebViewBridgeState = useCallback(
+    (reason: string): boolean => {
+      if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
+        return false;
+      }
+
+      const accessToken = accessTokenRef.current || '';
+      const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : '';
+      const signingKeys = signingKeysRef.current;
+      const normalizedSigningKeys =
+        signingKeys && signingKeys.publicKeyBase64
+          ? {
+              ...signingKeys,
+              algorithm:
+                signingKeys.algorithm ?? inferSigningAlgorithm(signingKeys.publicKeyBase64),
+            }
+          : null;
+      const encryptionKeys = encryptionKeysRef.current;
+      const aesKeyBase64 = derivedAesKeyRef.current
+        ? arrayBufferToBase64(derivedAesKeyRef.current)
+        : null;
+      const runtimeUpdateScript = `
+(function () {
+  try {
+    var accessToken = ${JSON.stringify(accessToken)};
+    if (accessToken && accessToken.length > 0) {
+      var rawAccessToken = accessToken.startsWith('Bearer ') ? accessToken.slice(7) : accessToken;
+      window.__AGLIT_REMOTE_USER_TOKEN__ = rawAccessToken;
+      document.cookie =
+        'aglit_access_token=' + encodeURIComponent(rawAccessToken) + '; path=/; SameSite=Lax';
+    }
+    var userEmail = ${JSON.stringify(normalizedEmail)};
+    if (userEmail && userEmail.length > 0) {
+      window.__AGLIT_REMOTE_USER_EMAIL__ = userEmail;
+      try {
+        window.localStorage.setItem('aglit.remoteUser.email', userEmail);
+      } catch (error) {
+        // ignore storage failures
+      }
+    }
+    var remoteSessionId = ${JSON.stringify(remoteSessionIdRef.current)};
+    if (remoteSessionId) {
+      window.__AGLIT_RESTORED_REMOTE_SESSION_ID__ = remoteSessionId;
+    }
+    var remoteSessionToken = ${JSON.stringify(remoteSessionTokenRef.current)};
+    if (remoteSessionToken) {
+      window.__AGLIT_REMOTE_SESSION_TOKEN__ = remoteSessionToken;
+    }
+    var remoteClientId = ${JSON.stringify(clientInstanceIdRef.current)};
+    if (remoteClientId) {
+      window.__AGLIT_REMOTE_CLIENT_ID__ = remoteClientId;
+    }
+    var signingKeys = ${JSON.stringify(normalizedSigningKeys)};
+    if (signingKeys) {
+      window.__AGLIT_RESTORED_SIGNING_KEYS__ = signingKeys;
+    }
+    var aesKeyBase64 = ${JSON.stringify(aesKeyBase64)};
+    var encryptionKeys = ${JSON.stringify(encryptionKeys)};
+    if (aesKeyBase64) {
+      window.__AGLIT_RESTORED_ENCRYPTION_KEYS__ = {
+        aesKeyBase64: aesKeyBase64,
+        publicKeyBase64:
+          encryptionKeys && encryptionKeys.publicKeyBase64
+            ? encryptionKeys.publicKeyBase64
+            : undefined,
+      };
+    }
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
+          detail: { reason: ${JSON.stringify(reason)} },
+        })
+      );
+    }
+    console.log('[aglit-mobile] Synced runtime bridge state', ${JSON.stringify(reason)});
+  } catch (error) {
+    console.warn('aglit-mobile-runtime-sync-error', error);
+  }
+})();
+true;
+      `;
+
+      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
+      return true;
+    },
+    [mountedChatTarget, userEmail]
+  );
+
   useEffect(() => {
-    if (!activeChat) {
+    if (!mountedChatTarget) {
       return;
     }
     if (!accessTokenRef.current) {
@@ -6661,11 +7017,13 @@ true;
       return;
     }
     webViewAuthVersionRef.current = accessTokenVersion;
-    setWebViewReloadKey(prev => prev + 1);
-  }, [activeChat, accessTokenVersion]);
+    if (!syncMountedWebViewBridgeState('access-token-updated')) {
+      setWebViewReloadKey(prev => prev + 1);
+    }
+  }, [accessTokenVersion, mountedChatTarget, syncMountedWebViewBridgeState]);
 
   useEffect(() => {
-    if (!activeChat) {
+    if (!mountedChatTarget) {
       return;
     }
     const normalizedEmail = userEmail ? userEmail.trim().toLowerCase() : null;
@@ -6676,8 +7034,10 @@ true;
       return;
     }
     webViewUserEmailRef.current = normalizedEmail;
-    setWebViewReloadKey(prev => prev + 1);
-  }, [activeChat, userEmail]);
+    if (!syncMountedWebViewBridgeState('user-email-updated')) {
+      setWebViewReloadKey(prev => prev + 1);
+    }
+  }, [mountedChatTarget, syncMountedWebViewBridgeState, userEmail]);
 
   useEffect(
     () => () => {
@@ -6771,11 +7131,15 @@ true;
           remoteSessionTokenRef.current = activeSession.sessionToken;
           remoteSessionIdRef.current = activeSession.sessionId;
           console.log('[auth] Restored remote session token for active device');
-          setWebViewReloadKey(prev => prev + 1);
+          if (!syncMountedWebViewBridgeState('bootstrap-restore-active-remote-session')) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
         } else if (storedRemoteSessionToken) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           console.log('[auth] Restored remote session token from legacy storage');
-          setWebViewReloadKey(prev => prev + 1);
+          if (!syncMountedWebViewBridgeState('bootstrap-restore-legacy-remote-session')) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
         }
         if (storedClientInstanceId && storedClientInstanceId.trim().length > 0) {
           clientInstanceIdRef.current = storedClientInstanceId.trim();
@@ -6832,9 +7196,10 @@ true;
                   console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
                 );
               }
-              // Force WebView reload to pick up the restored keys
-              // This ensures the bridge script has the AES key when the WebView opens
-              setWebViewReloadKey(prev => prev + 1);
+              if (!syncMountedWebViewBridgeState('bootstrap-restore-encryption-keys')) {
+                // Force WebView reload only when there is no mounted instance to update.
+                setWebViewReloadKey(prev => prev + 1);
+              }
             }
           } catch (parseError) {
             console.warn('[auth] Failed to parse stored encryption keys:', parseError);
@@ -6857,7 +7222,9 @@ true;
             ENCRYPTION_KEYS_STORAGE_KEY,
             JSON.stringify(encryptionKeysRef.current)
           ).catch(() => {});
-          setWebViewReloadKey(prev => prev + 1);
+          if (!syncMountedWebViewBridgeState('bootstrap-refresh-server-public-key')) {
+            setWebViewReloadKey(prev => prev + 1);
+          }
         }
         if (!remoteSessionIdRef.current && storedRemoteSessionId) {
           remoteSessionIdRef.current = storedRemoteSessionId;
@@ -8063,6 +8430,16 @@ true;
       const hasMeaningfulKeys = (
         value: Record<string, unknown> | null
       ): value is Record<string, unknown> => Boolean(value && Object.keys(value).length > 0);
+      const isToolResultRecord = (
+        value: Record<string, unknown> | null
+      ): value is Record<string, unknown> =>
+        Boolean(
+          value &&
+          (typeof value.success === 'boolean' ||
+            typeof value.isError === 'boolean' ||
+            Array.isArray(value.content) ||
+            hasMeaningfulKeys(toRecord(value._meta)))
+        );
       const parseTextContent = (value: unknown): Record<string, unknown> | null => {
         if (!Array.isArray(value)) {
           return null;
@@ -8094,30 +8471,40 @@ true;
       const resultRecord = toRecord(topLevel.result);
       const metaRecord = toRecord(resultRecord?._meta);
       const metaResultRecord = toRecord(metaRecord?.result);
+      const resultContent = resultRecord ? resultRecord.content : undefined;
       if (hasMeaningfulKeys(metaResultRecord)) {
         return metaResultRecord;
+      }
+
+      if (isToolResultRecord(resultRecord)) {
+        return resultRecord;
       }
 
       if (metaRecord && typeof metaRecord.success === 'boolean') {
         return metaRecord;
       }
 
-      const contentRecord = parseTextContent(resultRecord?.content);
+      const contentRecord = parseTextContent(resultContent);
       if (contentRecord) {
         return contentRecord;
       }
 
       const topMetaRecord = toRecord(topLevel._meta);
       const topMetaResultRecord = toRecord(topMetaRecord?.result);
+      const topLevelContent = topLevel.content;
       if (hasMeaningfulKeys(topMetaResultRecord)) {
         return topMetaResultRecord;
+      }
+
+      if (isToolResultRecord(topLevel)) {
+        return topLevel;
       }
 
       if (topMetaRecord && typeof topMetaRecord.success === 'boolean') {
         return topMetaRecord;
       }
 
-      const topContentRecord = parseTextContent(topLevel.content);
+      const topContentRecord = parseTextContent(topLevelContent);
       if (topContentRecord) {
         return topContentRecord;
       }
@@ -8203,7 +8590,7 @@ true;
       if (!parsedResult) {
         throw new Error('Invalid task tool response');
       }
-      if (parsedResult.success === false) {
+      if (parsedResult.success === false || parsedResult.isError === true) {
         const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
         throw new Error(detail || 'Task action failed');
       }
@@ -8296,7 +8683,7 @@ true;
       if (!parsedResult) {
         throw new Error('Invalid chat tool response');
       }
-      if (parsedResult.success === false) {
+      if (parsedResult.success === false || parsedResult.isError === true) {
         const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
         throw new Error(detail || 'Chat action failed');
       }
@@ -8391,7 +8778,7 @@ true;
       if (!parsedResult) {
         throw new Error('Invalid agent tool response');
       }
-      if (parsedResult.success === false) {
+      if (parsedResult.success === false || parsedResult.isError === true) {
         const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
         throw new Error(detail || 'Agent action failed');
       }
@@ -9768,6 +10155,8 @@ true;
         ? (agents.find(agent => agent.id === explicitAssistantId) ?? null)
         : null;
       const resolvedAssistant = explicitAssistant ?? rootChatLandingAssistant;
+      const resolvedAssistantId =
+        explicitAssistantId ?? resolvedAssistant.id ?? rootChatLandingAssistant.id ?? ROOT_AGENT_ID;
 
       byId.set(reference.id, {
         id: reference.id,
@@ -9788,7 +10177,7 @@ true;
         companyName: reference.companyName,
         organizationName: reference.organizationName,
         teamName: reference.teamName,
-        primaryAssistantAgentId: resolvedAssistant.id || ROOT_AGENT_ID,
+        primaryAssistantAgentId: resolvedAssistantId,
         primaryAssistantName:
           firstNonEmptyString(
             reference.primaryAssistantName,
@@ -9905,6 +10294,28 @@ true;
       ) ?? ROOT_AGENT_NAME,
     [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantName]
   );
+  const landingPrewarmChatTarget = useMemo<ActiveChatTarget | null>(() => {
+    if (!hasSession) {
+      return null;
+    }
+    const resolvedAgent = resolveAgentTarget(selectedChatLandingAgentId, activeRemoteDeviceId);
+    return {
+      agentId: resolvedAgent.agentId,
+      title: selectedChatLandingAgentName,
+    };
+  }, [activeRemoteDeviceId, hasSession, selectedChatLandingAgentId, selectedChatLandingAgentName]);
+
+  useEffect(() => {
+    if (activeChat || warmingChatTarget || mountedChatTarget || !landingPrewarmChatTarget) {
+      return;
+    }
+    console.log('[chat] prewarming persistent WebView target', {
+      agentId: landingPrewarmChatTarget.agentId,
+      title: landingPrewarmChatTarget.title,
+    });
+    setMountedChatTarget(landingPrewarmChatTarget);
+  }, [activeChat, landingPrewarmChatTarget, mountedChatTarget, warmingChatTarget]);
+
   const chatLandingTitleLabel = useMemo(
     () => selectedChatLandingAgentName,
     [selectedChatLandingAgentName]
@@ -9940,14 +10351,14 @@ true;
     return phrases
       .map((phrase: unknown) => {
         if (typeof phrase === 'string') {
-          return phrase.trim();
+          return normalizeExamplePhrasePrompt(phrase);
         }
         if (
           phrase &&
           typeof phrase === 'object' &&
           typeof (phrase as { phrase?: unknown }).phrase === 'string'
         ) {
-          return (phrase as { phrase: string }).phrase.trim();
+          return normalizeExamplePhrasePrompt((phrase as { phrase: string }).phrase);
         }
         return '';
       })
@@ -9989,14 +10400,14 @@ true;
         const normalizedPhrases = rawPhrases
           .map((phrase: unknown) => {
             if (typeof phrase === 'string') {
-              return phrase.trim();
+              return normalizeExamplePhrasePrompt(phrase);
             }
             if (
               phrase &&
               typeof phrase === 'object' &&
               typeof (phrase as { phrase?: unknown }).phrase === 'string'
             ) {
-              return (phrase as { phrase: string }).phrase.trim();
+              return normalizeExamplePhrasePrompt((phrase as { phrase: string }).phrase);
             }
             return '';
           })
@@ -11515,8 +11926,8 @@ true;
   }, [windowWidth]);
 
   const taskCardWidth = useMemo(() => {
-    // Keep horizontal scroll but reveal more task title text.
-    return Math.max(172, Math.min(Math.round(buildCardSize * 1.3), 312));
+    // Keep horizontal scroll but give task cards materially more room for title text.
+    return Math.max(272, Math.min(Math.round(buildCardSize * 2.02), 420));
   }, [buildCardSize]);
 
   const widgetCardWidth = useMemo(
@@ -11882,12 +12293,20 @@ true;
           throw new Error('Chat started, but no session ID was returned.');
         }
 
+        const initialSessionSnapshot = buildOptimisticSessionSnapshot({
+          agentId: selectedChatLandingAgentId,
+          agentName: selectedChatLandingAgentName,
+          message: trimmedMessage,
+          sessionId,
+          title: trimmedMessage,
+        });
         setChatLandingDraft('');
         queueActiveChat({
           agentId: resolvedAgent.agentId,
           sessionId,
           title: trimmedMessage,
           mode: 'chat',
+          initialSessionSnapshot,
         });
       } catch (error) {
         console.warn('Failed to start chat from mobile chat home', error);
@@ -11921,7 +12340,7 @@ true;
           typeof task.name === 'string' && task.name.trim().length > 0
             ? task.name.trim()
             : t('mobileApp.tasks.untitledTask'),
-        icon: Play as LucideIcon,
+        icon: ClipboardCheck as LucideIcon,
         onPress: () => void runTaskFromHome(task),
       })),
       ...chatLandingExamplePhrases.map((phrase: string, index: number) => ({
@@ -11943,6 +12362,12 @@ true;
     if (!hasSelectedOption) {
       hasUserSelectedChatLandingAglitRef.current = false;
       setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+      const preferredOption = chatLandingAglitOptions.find(
+        option => option.id === preferredChatLandingAglitId
+      );
+      if (preferredOption) {
+        setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
+      }
       return;
     }
 
@@ -11952,6 +12377,12 @@ true;
       preferredChatLandingAglitId !== DEFAULT_CHAT_LANDING_AGLIT_ID
     ) {
       setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+      const preferredOption = chatLandingAglitOptions.find(
+        option => option.id === preferredChatLandingAglitId
+      );
+      if (preferredOption) {
+        setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
+      }
     }
   }, [preferredChatLandingAglitId, selectedChatLandingAglitId, chatLandingAglitOptions]);
 
@@ -12002,6 +12433,9 @@ true;
                               onPress={() => {
                                 hasUserSelectedChatLandingAglitRef.current = true;
                                 setSelectedChatLandingAglitId(option.id);
+                                setSelectedHomeScopeValue(
+                                  buildHomeScopeValueForChatLandingAglit(option)
+                                );
                                 setShowChatLandingAglitPicker(false);
                               }}
                               activeOpacity={0.88}
@@ -12950,19 +13384,29 @@ true;
 
   // Render chat as overlay instead of Modal to avoid iOS orientation issues
   const renderChatOverlay = () => {
-    if (!activeChat || !chatSource) {
+    if (!renderedChatTarget || !chatSource) {
       return null;
     }
+    const isVisible = Boolean(activeChat);
+    const hasInitialSessionSnapshot =
+      (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+      (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
+    const shouldShowNativeChatLoading = isVisible && !chatReady;
     // Use reactive window dimensions to update on rotation
     return (
       <View
         style={[
-          styles.chatOverlay,
-          {
-            width: windowWidth,
-            height: windowHeight,
-          },
+          isVisible
+            ? [
+                styles.chatOverlay,
+                {
+                  width: windowWidth,
+                  height: windowHeight,
+                },
+              ]
+            : styles.chatWarmupHost,
         ]}
+        pointerEvents={isVisible ? 'auto' : 'none'}
       >
         <View style={styles.chatContent}>
           {chatSource ? (
@@ -12998,6 +13442,19 @@ true;
                 textZoom={100}
                 pullToRefreshEnabled={false}
                 allowsBackForwardNavigationGestures={false}
+                onLoadStart={syntheticEvent => {
+                  const { nativeEvent } = syntheticEvent;
+                  const transitionElapsedMs =
+                    typeof chatTransitionStartedAtRef.current === 'number'
+                      ? Date.now() - chatTransitionStartedAtRef.current
+                      : null;
+                  console.log('[chat] WebView load start', {
+                    url: nativeEvent.url,
+                    targetKey: renderedChatTargetKey,
+                    hasInitialSessionSnapshot,
+                    transitionElapsedMs,
+                  });
+                }}
                 onShouldStartLoadWithRequest={request => {
                   const url = request?.url ?? '';
                   if (!url) {
@@ -13031,12 +13488,26 @@ true;
                   handleTransientWebViewError(
                     nativeEvent?.code ? Number(nativeEvent.code) : undefined
                   );
+                  if (renderedChatTargetKey) {
+                    setLoadedChatTargetKey(renderedChatTargetKey);
+                  }
+                  console.log('[chat] WebView error forcing ready state', {
+                    url: nativeEvent?.url,
+                    code: nativeEvent?.code,
+                  });
                   setChatReady(true);
                 }}
                 onHttpError={syntheticEvent => {
                   const { nativeEvent } = syntheticEvent;
                   console.error('WebView HTTP error:', nativeEvent.statusCode, nativeEvent.url);
                   handleTransientWebViewError(nativeEvent.statusCode);
+                  if (renderedChatTargetKey) {
+                    setLoadedChatTargetKey(renderedChatTargetKey);
+                  }
+                  console.log('[chat] WebView HTTP error forcing ready state', {
+                    url: nativeEvent?.url,
+                    statusCode: nativeEvent?.statusCode,
+                  });
                   setChatReady(true);
                 }}
                 onLoadEnd={syntheticEvent => {
@@ -13051,14 +13522,35 @@ true;
                     'success:',
                     nativeEvent.loading === false
                   );
-                  setChatReady(true);
+                  if (
+                    nativeEvent.loading === false &&
+                    renderedChatTargetKey &&
+                    typeof nativeEvent.url === 'string' &&
+                    nativeEvent.url.length > 0 &&
+                    !nativeEvent.url.startsWith('about:blank')
+                  ) {
+                    const transitionElapsedMs =
+                      typeof chatTransitionStartedAtRef.current === 'number'
+                        ? Date.now() - chatTransitionStartedAtRef.current
+                        : null;
+                    console.log('[chat] WebView load end', {
+                      url: nativeEvent.url,
+                      targetKey: renderedChatTargetKey,
+                      hasInitialSessionSnapshot,
+                      transitionElapsedMs,
+                    });
+                    setLoadedChatTargetKey(renderedChatTargetKey);
+                    if (!hasInitialSessionSnapshot) {
+                      setChatReady(true);
+                    }
+                  }
                 }}
               />
-              {!chatReady && renderChatLoadingScreen()}
+              {shouldShowNativeChatLoading ? renderChatLoadingScreen() : null}
             </>
-          ) : (
+          ) : shouldShowNativeChatLoading ? (
             renderChatLoadingScreen()
-          )}
+          ) : null}
         </View>
       </View>
     );
@@ -13109,10 +13601,33 @@ true;
   const [didRequestChatPermissions, setDidRequestChatPermissions] = useState(false);
 
   useEffect(() => {
-    if (activeChat) {
+    if (!activeChatTargetKey) {
       setChatReady(false);
+      return;
     }
-  }, [activeChat?.agentId, activeChat?.sessionId]);
+    const activeChatHasInitialSnapshot =
+      Boolean(activeChat?.initialSessionSnapshot) &&
+      ((activeChat?.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
+        (activeChat?.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0);
+    if (activeChatHasInitialSnapshot) {
+      if (loadedChatTargetKey !== activeChatTargetKey) {
+        setChatReady(false);
+      }
+      return;
+    }
+    setChatReady(loadedChatTargetKey === activeChatTargetKey);
+  }, [activeChat, activeChatTargetKey, loadedChatTargetKey]);
+
+  useEffect(() => {
+    if (activeChat || !warmingChatTarget) {
+      return;
+    }
+    const warmingTargetKey = buildChatTargetCacheKey(warmingChatTarget, activeRemoteDeviceId);
+    if (!warmingTargetKey || loadedChatTargetKey !== warmingTargetKey) {
+      return;
+    }
+    openBuilderChat(warmingChatTarget);
+  }, [activeChat, activeRemoteDeviceId, loadedChatTargetKey, openBuilderChat, warmingChatTarget]);
 
   useEffect(() => {
     if (!activeChat || Platform.OS !== 'android' || didRequestChatPermissions) {
@@ -13409,8 +13924,9 @@ true;
                   {chatLandingSuggestionItems.length > 0 ? (
                     <ScrollView
                       style={styles.chatLandingSuggestionScrollView}
-                      contentContainerStyle={styles.chatLandingSuggestionColumn}
-                      showsVerticalScrollIndicator={false}
+                      contentContainerStyle={styles.chatLandingSuggestionRow}
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
                       nestedScrollEnabled
                       onTouchStart={() => setMainScrollEnabled(false)}
                       onTouchEnd={() => setMainScrollEnabled(true)}
@@ -13627,7 +14143,7 @@ true;
                                 {isRunning ? (
                                   <ActivityIndicator size="small" color="#bae6fd" />
                                 ) : (
-                                  <Play size={14} color="#bae6fd" strokeWidth={2.3} />
+                                  <ClipboardCheck size={14} color="#bae6fd" strokeWidth={2.3} />
                                 )}
                               </TouchableOpacity>
                             </View>
@@ -14814,9 +15330,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chatLandingSuggestionScrollView: {
-    height: 170,
+    maxHeight: 58,
   },
-  chatLandingSuggestionColumn: {
+  chatLandingSuggestionRow: {
+    flexDirection: 'row',
     gap: 8,
     paddingRight: 2,
   },
@@ -14915,8 +15432,9 @@ const styles = StyleSheet.create({
     fontFamily: DESKTOP_BODY_FONT_FAMILY,
   },
   chatLandingSuggestionCard: {
-    width: '100%',
-    minHeight: 46,
+    minWidth: 244,
+    maxWidth: 416,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -14924,15 +15442,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'rgba(148,163,184,0.16)',
     backgroundColor: 'rgba(15,23,42,0.62)',
-    paddingVertical: 9,
-    paddingHorizontal: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
   },
   chatLandingSuggestionTitle: {
     flex: 1,
     color: '#f8fafc',
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 16,
+    lineHeight: 17,
     fontFamily: DESKTOP_BODY_FONT_FAMILY,
   },
   homeResourceScopeSection: {
@@ -15967,6 +16485,14 @@ const styles = StyleSheet.create({
     backgroundColor: '#0b1224',
     paddingTop: ANDROID_STATUS_BAR_HEIGHT,
     zIndex: 9999,
+  },
+  chatWarmupHost: {
+    position: 'absolute',
+    left: -9999,
+    top: -9999,
+    width: 1,
+    height: 1,
+    opacity: 0.01,
   },
   chatSafeArea: {
     flex: 1,
