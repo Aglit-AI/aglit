@@ -6740,11 +6740,11 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
             >
               <div
-                className="absolute inset-x-0 top-0 h-2 cursor-grab active:cursor-grabbing"
+                className="absolute inset-x-0 top-0 z-20 h-6 cursor-grab active:cursor-grabbing"
                 style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
                 aria-hidden="true"
               />
-              <div className="flex items-stretch min-w-0 self-stretch">
+              <div className="relative z-10 flex items-stretch min-w-0 self-stretch">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="text-xs font-medium text-slate-300 truncate">
