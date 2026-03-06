@@ -69,10 +69,6 @@ const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey 
 };
 
 export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelectorProps) {
-  if (workspaces.length <= 1) {
-    return null;
-  }
-
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -118,6 +114,10 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
 
   const selectedWorkspace =
     workspaces.find(workspace => workspace.id === selectedId) ?? workspaces[0];
+
+  if (workspaces.length <= 1 || !selectedWorkspace) {
+    return null;
+  }
 
   return (
     <div ref={containerRef} className="relative w-full max-w-[14rem] shrink-0">
