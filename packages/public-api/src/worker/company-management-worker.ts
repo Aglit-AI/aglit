@@ -25,6 +25,7 @@ import {
   type ScopeMembershipRecord,
   type ScopeType,
 } from '../services/company-scope-access-service';
+import { createDefaultDenyAuthMiddleware } from './middleware/default-deny-auth-policy';
 
 import type { DatadogLogsEnv } from '../core/datadog-logs';
 import type { DatadogMetricsEnv } from '../core/datadog-metrics';
@@ -483,6 +484,11 @@ app.use('*', async (c, next) => {
 });
 
 const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
+  if (c.get('authenticatedUser')) {
+    await next();
+    return;
+  }
+
   const authHeader = c.req.header('Authorization');
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     return c.json({ success: false, error: 'Unauthorized' }, 401);
@@ -516,6 +522,8 @@ const requireAuth = async (c: Context<WorkerContext>, next: Next) => {
 
   await next();
 };
+
+app.use('*', createDefaultDenyAuthMiddleware([], requireAuth));
 
 app.get('/me/roles', requireAuth, async c => {
   const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser;

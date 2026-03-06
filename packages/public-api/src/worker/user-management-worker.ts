@@ -48,6 +48,10 @@ import {
   redactDatadogText,
 } from '../core/datadog-redaction';
 import { infoLog, initializeInfoLogging } from '../core/info-logging';
+import {
+  buildRouteMatcher,
+  createDefaultDenyAuthMiddleware,
+} from './middleware/default-deny-auth-policy';
 
 // Import Cloudflare Workers types
 import type { KVNamespace, R2Bucket } from '@cloudflare/workers-types';
@@ -2410,6 +2414,11 @@ app.use('*', async (c, next) => {
 
 // Authentication middleware (for protected routes)
 const requireAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  if (c.get('authenticatedUser')) {
+    await next();
+    return;
+  }
+
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
@@ -2560,6 +2569,11 @@ const SYSTEM_OWNER_ID = '00000000-0000-0000-0000-000000000000';
 
 // Optional authentication middleware - populates user if available but doesn't fail
 const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
+  if (c.get('authenticatedUser')) {
+    await next();
+    return;
+  }
+
   const authService = c.get('authService') as AuthorizationService;
   const userService = c.get('userService') as UserInformationService;
 
@@ -2637,6 +2651,17 @@ const optionalAuth = async (c: WorkerContext, next: () => Promise<void>) => {
 
   await next();
 };
+
+const USER_WORKER_PUBLIC_ROUTES = [
+  buildRouteMatcher('POST', /^\/create-with-oauth$/),
+  buildRouteMatcher('POST', /^\/refresh-token$/),
+  buildRouteMatcher('POST', /^\/telemetry$/),
+  buildRouteMatcher('POST', /^\/me\/push\/diagnostic$/),
+  buildRouteMatcher('GET', /^\/[^/]+\/agents\/[^/]+$/),
+  buildRouteMatcher('GET', /^\/[^/]+\/agents\/[^/]+\/info$/),
+];
+
+app.use('*', createDefaultDenyAuthMiddleware(USER_WORKER_PUBLIC_ROUTES, requireAuth));
 
 const buildAgentArchiveKey = (userId: string, agentId: string): string =>
   `${AGENT_ARCHIVE_PREFIX}${userId}:${agentId}`;

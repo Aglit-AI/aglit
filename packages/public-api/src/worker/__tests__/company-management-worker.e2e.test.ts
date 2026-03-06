@@ -80,6 +80,38 @@ const allowlistCompany = async (
   );
 };
 
+const seedMembership = async (
+  env: ReturnType<typeof createEnv>,
+  membership: {
+    userId: string;
+    userEmail: string;
+    role: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    companyId: string;
+    organizationId?: string;
+    teamId?: string;
+  }
+): Promise<void> => {
+  const nowIso = new Date().toISOString();
+  const record = {
+    id: `membership-${membership.userId}-${membership.scopeType}-${membership.scopeId}-${membership.role}`,
+    ...membership,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    createdByUserId: 'seed-user',
+    createdByEmail: 'seed@aglit.ai',
+  };
+  await env.USER_REGISTRY.put(
+    `company-membership-scope:${membership.scopeType}:${membership.scopeId}:${membership.userId}:${membership.role}`,
+    JSON.stringify(record)
+  );
+  await env.USER_REGISTRY.put(
+    `company-membership-user:${membership.userId}:${membership.scopeType}:${membership.scopeId}:${membership.role}`,
+    JSON.stringify(record)
+  );
+};
+
 describe('Company management worker', () => {
   beforeEach(() => {
     authState.bearerUser = null;
@@ -913,5 +945,378 @@ describe('Company management worker', () => {
     expect(payload.success).toBe(true);
     expect(payload.myRoles).toEqual([]);
     expect(payload.myMemberships).toEqual([]);
+  });
+
+  it('limits pending join-request visibility and rejection to the exact scoped admins', async () => {
+    const env = createEnv();
+    await allowlistCompany(env, 'meridian.ai');
+    await seedUser(env, {
+      id: 'google-member',
+      userId: 'member-public',
+      email: 'allen@aglit.ai',
+    });
+    await seedUser(env, {
+      id: 'google-team-alpha-admin',
+      userId: 'team-alpha-admin-public',
+      email: 'allen@aglit.ai',
+    });
+    await seedUser(env, {
+      id: 'google-team-beta-admin',
+      userId: 'team-beta-admin-public',
+      email: 'allen@aglit.ai',
+    });
+
+    await seedMembership(env, {
+      userId: 'google-team-alpha-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+    });
+    await seedMembership(env, {
+      userId: 'google-team-beta-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-beta',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-beta',
+    });
+    await seedMembership(env, {
+      userId: 'google-member',
+      userEmail: 'allen@aglit.ai',
+      role: 'member',
+      scopeType: 'organization',
+      scopeId: 'Default',
+      companyId: 'meridian.ai',
+      organizationId: 'Default',
+    });
+
+    authState.bearerUser = {
+      id: 'member-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Member',
+      family_name: 'Meridian',
+    };
+    const requestResponse = await app.request(
+      '/join-requests',
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          companyId: 'meridian.ai',
+          scopeType: 'team',
+          scopeId: 'team-alpha',
+          organizationId: 'org-meridian',
+        }),
+      },
+      env
+    );
+    expect(requestResponse.status).toBe(201);
+    const requestPayload = (await requestResponse.json()) as { request?: { id?: string } };
+    const requestId = requestPayload.request?.id;
+    expect(requestId).toBeTruthy();
+
+    authState.bearerUser = {
+      id: 'team-beta-admin-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Lead',
+      family_name: 'Beta',
+    };
+    const pendingDeniedScope = await app.request(
+      '/join-requests/pending?companyId=meridian.ai',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(pendingDeniedScope.status).toBe(200);
+    const pendingDeniedPayload = (await pendingDeniedScope.json()) as {
+      requests?: Array<{ id?: string }>;
+    };
+    expect(pendingDeniedPayload.requests).toEqual([]);
+
+    const rejectDenied = await app.request(
+      `/join-requests/${requestId}/reject`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ reason: 'wrong team' }),
+      },
+      env
+    );
+    expect(rejectDenied.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'team-alpha-admin-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Lead',
+      family_name: 'Alpha',
+    };
+    const pendingAllowed = await app.request(
+      '/join-requests/pending?companyId=meridian.ai',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(pendingAllowed.status).toBe(200);
+    const pendingAllowedPayload = (await pendingAllowed.json()) as {
+      requests?: Array<{ id?: string; scopeId?: string }>;
+    };
+    expect(
+      pendingAllowedPayload.requests?.some(
+        request => request.id === requestId && request.scopeId === 'team-alpha'
+      )
+    ).toBe(true);
+
+    const rejectAllowed = await app.request(
+      `/join-requests/${requestId}/reject`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ reason: 'not a fit' }),
+      },
+      env
+    );
+    expect(rejectAllowed.status).toBe(200);
+    const rejectAllowedPayload = (await rejectAllowed.json()) as {
+      request?: { status?: string; reviewedByRole?: string; reviewReason?: string };
+    };
+    expect(rejectAllowedPayload.request?.status).toBe('rejected');
+    expect(rejectAllowedPayload.request?.reviewedByRole).toBe('team_admin');
+    expect(rejectAllowedPayload.request?.reviewReason).toBe('not a fit');
+  });
+
+  it('limits aglit proposal visibility and rejection to the exact scoped admins', async () => {
+    const env = createEnv();
+    await allowlistCompany(env, 'meridian.ai');
+    await seedUser(env, {
+      id: 'google-member',
+      userId: 'member-public',
+      email: 'allen@aglit.ai',
+    });
+    await seedUser(env, {
+      id: 'google-team-alpha-admin',
+      userId: 'team-alpha-admin-public',
+      email: 'allen@aglit.ai',
+    });
+    await seedUser(env, {
+      id: 'google-team-beta-admin',
+      userId: 'team-beta-admin-public',
+      email: 'allen@aglit.ai',
+    });
+
+    await seedMembership(env, {
+      userId: 'google-member',
+      userEmail: 'allen@aglit.ai',
+      role: 'member',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+    });
+    await seedMembership(env, {
+      userId: 'google-team-alpha-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+    });
+    await seedMembership(env, {
+      userId: 'google-team-beta-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-beta',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-beta',
+    });
+
+    authState.bearerUser = {
+      id: 'member-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Member',
+      family_name: 'Meridian',
+    };
+    const proposalResponse = await app.request(
+      '/aglits/proposals',
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          referenceId: 'aglref_team_alpha',
+          scopeType: 'team',
+          scopeId: 'team-alpha',
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+          summary: 'Change defaults',
+          proposedChange: { tasksEnabled: false },
+        }),
+      },
+      env
+    );
+    expect(proposalResponse.status).toBe(201);
+    const proposalPayload = (await proposalResponse.json()) as { proposal?: { id?: string } };
+    const proposalId = proposalPayload.proposal?.id;
+    expect(proposalId).toBeTruthy();
+
+    const proposerList = await app.request(
+      '/aglits/proposals?status=pending',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(proposerList.status).toBe(200);
+    const proposerListPayload = (await proposerList.json()) as {
+      proposals?: Array<{ id?: string }>;
+    };
+    expect(proposerListPayload.proposals?.some(proposal => proposal.id === proposalId)).toBe(true);
+
+    authState.bearerUser = {
+      id: 'team-beta-admin-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Lead',
+      family_name: 'Beta',
+    };
+    const siblingList = await app.request(
+      '/aglits/proposals?status=pending',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(siblingList.status).toBe(200);
+    const siblingListPayload = (await siblingList.json()) as {
+      proposals?: Array<{ id?: string }>;
+    };
+    expect(siblingListPayload.proposals).toEqual([]);
+
+    const siblingReject = await app.request(
+      `/aglits/proposals/${proposalId}/reject`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ reason: 'wrong scope' }),
+      },
+      env
+    );
+    expect(siblingReject.status).toBe(403);
+
+    authState.bearerUser = {
+      id: 'team-alpha-admin-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Lead',
+      family_name: 'Alpha',
+    };
+    const matchingList = await app.request(
+      '/aglits/proposals?status=pending',
+      { method: 'GET', headers: authHeaders() },
+      env
+    );
+    expect(matchingList.status).toBe(200);
+    const matchingListPayload = (await matchingList.json()) as {
+      proposals?: Array<{ id?: string; scopeId?: string }>;
+    };
+    expect(
+      matchingListPayload.proposals?.some(
+        proposal => proposal.id === proposalId && proposal.scopeId === 'team-alpha'
+      )
+    ).toBe(true);
+
+    const matchingReject = await app.request(
+      `/aglits/proposals/${proposalId}/reject`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ reason: 'denied by team admin' }),
+      },
+      env
+    );
+    expect(matchingReject.status).toBe(200);
+    const matchingRejectPayload = (await matchingReject.json()) as {
+      proposal?: { status?: string; rejection?: { reason?: string; rejectedByEmail?: string } };
+    };
+    expect(matchingRejectPayload.proposal?.status).toBe('rejected');
+    expect(matchingRejectPayload.proposal?.rejection?.reason).toBe('denied by team admin');
+    expect(matchingRejectPayload.proposal?.rejection?.rejectedByEmail).toBe(
+      'allen@aglit.ai'
+    );
+  });
+
+  it('denies sibling scoped admins from writing memberships outside their exact scope', async () => {
+    const env = createEnv();
+    await allowlistCompany(env, 'meridian.ai');
+    await seedUser(env, {
+      id: 'google-target',
+      userId: 'target-public',
+      email: 'allen@aglit.ai',
+    });
+    await seedUser(env, {
+      id: 'google-team-alpha-admin',
+      userId: 'team-alpha-admin-public',
+      email: 'allen@aglit.ai',
+    });
+
+    await seedMembership(env, {
+      userId: 'google-team-alpha-admin',
+      userEmail: 'allen@aglit.ai',
+      role: 'team_admin',
+      scopeType: 'team',
+      scopeId: 'team-alpha',
+      companyId: 'meridian.ai',
+      organizationId: 'org-meridian',
+      teamId: 'team-alpha',
+    });
+
+    authState.bearerUser = {
+      id: 'team-alpha-admin-google-sub',
+      email: 'allen@aglit.ai',
+      given_name: 'Lead',
+      family_name: 'Alpha',
+    };
+
+    const denied = await app.request(
+      '/memberships',
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          userEmail: 'allen@aglit.ai',
+          role: 'member',
+          scopeType: 'team',
+          scopeId: 'team-beta',
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+        }),
+      },
+      env
+    );
+    expect(denied.status).toBe(403);
+
+    const allowed = await app.request(
+      '/memberships',
+      {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({
+          userEmail: 'allen@aglit.ai',
+          role: 'member',
+          scopeType: 'team',
+          scopeId: 'team-alpha',
+          companyId: 'meridian.ai',
+          organizationId: 'org-meridian',
+        }),
+      },
+      env
+    );
+    expect(allowed.status).toBe(200);
+    const allowedPayload = (await allowed.json()) as {
+      membership?: { scopeId?: string; role?: string };
+    };
+    expect(allowedPayload.membership?.scopeId).toBe('team-alpha');
+    expect(allowedPayload.membership?.role).toBe('member');
   });
 });
