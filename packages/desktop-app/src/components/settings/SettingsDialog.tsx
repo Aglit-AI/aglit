@@ -16,7 +16,6 @@ import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   type AggregatedBugReport,
   type Provider,
-  SOCIAL_LINKS,
   getProviderLogoFile,
   normalizeProviderInput,
   providerDisplayLabel,
@@ -57,6 +56,7 @@ import { ComputerMetricsCards } from '../home/HomeComputerMetricsCard';
 import { VoiceProviderSetupDialog } from '../setup/VoiceProviderSetupDialog';
 import { AnywhereAccessUnlockDialog } from './AnywhereAccessUnlockDialog';
 import { SettingsLoginDialog } from './SettingsLoginDialog';
+import { SettingsSectionShell, type SettingsSectionShellItem } from './SettingsSectionShell';
 import { SttCorrectionsCard } from './SttCorrectionsCard';
 
 type SystemBugReportRow = AggregatedBugReport;
@@ -74,53 +74,6 @@ type SettingsSidebarTab =
   | 'ai'
   | 'system'
   | 'developer';
-
-function SocialBrandIcon({ linkKey }: { linkKey: string }) {
-  switch (linkKey) {
-    case 'discord':
-      return (
-        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-          <path d="M18.9 5.8a15.8 15.8 0 0 0-3.9-1.2l-.2.4-.4 1c-1.6-.2-3.2-.2-4.8 0l-.4-1-.2-.4A15.8 15.8 0 0 0 5.1 5.8C2.8 9.3 2.2 12.8 2.5 16.3a16 16 0 0 0 4.8 2.4l1-1.6c-.6-.2-1.2-.6-1.8-.9l.4-.3.3-.2c3.2 1.5 6.6 1.5 9.8 0l.3.3.4.2c-.6.4-1.2.7-1.8 1l1 1.5a16 16 0 0 0 4.8-2.4c.4-4-.7-7.5-3-10.5ZM9.6 14.3c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Zm4.8 0c-.9 0-1.6-.8-1.6-1.8s.7-1.8 1.6-1.8c.9 0 1.6.8 1.6 1.8s-.7 1.8-1.6 1.8Z" />
-        </svg>
-      );
-    case 'reddit':
-      return (
-        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-          <path d="M19.2 10.2a2.2 2.2 0 0 0-1.5.6 6.8 6.8 0 0 0-4.9-1.8l1-3.1 2.6.6a1.7 1.7 0 1 0 .3-1.2l-3.3-.8a.7.7 0 0 0-.9.5l-1.2 3.8a6.8 6.8 0 0 0-5 1.8 2.2 2.2 0 1 0-.8 4.3v.2c0 2.6 2.9 4.7 6.5 4.7s6.5-2.1 6.5-4.7v-.2a2.2 2.2 0 1 0 .7-4.4Zm-8.3 5.1c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Zm3.3 2c-.6.6-1.4.8-2.2.8-.9 0-1.7-.2-2.2-.8a.6.6 0 0 1 .9-.9c.3.3.8.5 1.3.5s1-.2 1.4-.5a.6.6 0 0 1 .8 0c.2.3.2.7 0 .9Zm-.1-2c-.5 0-.9-.4-.9-.9s.4-.8.9-.8.9.4.9.8-.4.9-.9.9Z" />
-        </svg>
-      );
-    case 'tiktok':
-      return (
-        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-          <path d="M14.7 3h2.4a4.6 4.6 0 0 0 3 3v2.5a6.7 6.7 0 0 1-3-.9v6.3a5.8 5.8 0 1 1-5.8-5.8l.7.1v2.4h-.7a3.3 3.3 0 1 0 3.3 3.3V3Z" />
-        </svg>
-      );
-    case 'instagram':
-      return (
-        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="none" aria-hidden="true">
-          <rect
-            x="4"
-            y="4"
-            width="16"
-            height="16"
-            rx="4.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-          />
-          <circle cx="12" cy="12" r="3.5" stroke="currentColor" strokeWidth="1.8" />
-          <circle cx="16.8" cy="7.3" r="1" fill="currentColor" />
-        </svg>
-      );
-    case 'youtube':
-      return (
-        <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true">
-          <path d="M21.3 8.5a2.7 2.7 0 0 0-1.9-1.9C17.8 6.2 12 6.2 12 6.2s-5.8 0-7.4.4a2.7 2.7 0 0 0-1.9 1.9C2.3 10.1 2.3 12 2.3 12s0 1.9.4 3.5a2.7 2.7 0 0 0 1.9 1.9c1.6.4 7.4.4 7.4.4s5.8 0 7.4-.4a2.7 2.7 0 0 0 1.9-1.9c.4-1.6.4-3.5.4-3.5s0-1.9-.4-3.5ZM10.2 14.8V9.2l4.8 2.8-4.8 2.8Z" />
-        </svg>
-      );
-    default:
-      return <span className="text-[10px] font-semibold uppercase">{linkKey.slice(0, 2)}</span>;
-  }
-}
 
 const isAnywhereAccessEntitlementError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error ?? '');
@@ -249,10 +202,8 @@ const buildFallbackJoinOptions = (companyId: string): CompanyJoinOptionsResponse
   ],
 });
 
-const settingsCardClassName =
-  'rounded-[20px] border border-slate-800 bg-slate-900 p-4 shadow-[0_18px_40px_-28px_rgba(0,0,0,0.75)]';
-const settingsWarningCardClassName =
-  'rounded-[20px] border border-amber-500/25 bg-[linear-gradient(180deg,rgba(120,53,15,0.95),rgba(17,24,39,1))] p-4';
+const settingsCardClassName = '';
+const settingsWarningCardClassName = 'rounded-xl border border-amber-500/30 bg-amber-500/8 p-5';
 
 const readPersistedCompanySelection = (): PersistedCompanySelection => {
   if (typeof window === 'undefined') {
@@ -334,7 +285,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
-  const { defaultTab } = useSettingsStore();
+  const { defaultTab, openSettings: openSettingsDialog } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
@@ -435,6 +386,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [settingsTab, setSettingsTab] = useState<SettingsSidebarTab>(() =>
     resolveSettingsTab(defaultTab)
   );
+  const [activeSettingsSectionId, setActiveSettingsSectionId] = useState<string>('');
   const [voiceSettingsMode, setVoiceSettingsMode] = useState<'tts' | 'stt' | 'avatar' | null>(null);
   const settingsTabs = useMemo(() => {
     const tabs: Array<{
@@ -884,10 +836,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     return true;
   }, []);
 
-  const profilePicture =
-    user && typeof (user as any).profilePicture === 'string'
-      ? ((user as any).profilePicture as string)
-      : undefined;
   const subscriptionTier =
     subscription.plan === 'Pro'
       ? 'pro'
@@ -898,16 +846,6 @@ export const SettingsDialog = memo(function SettingsDialog({
           : 'free';
   const selectedSettingsTabMeta =
     settingsTabs.find(tab => tab.id === settingsTab) ?? settingsTabs[0];
-  const planLabel =
-    subscription.plan === 'Free'
-      ? 'Free plan'
-      : subscription.plan === 'Pro'
-        ? 'Pro plan'
-        : subscription.plan === 'Business'
-          ? 'Business plan'
-          : subscription.plan === 'Enterprise'
-            ? 'Enterprise plan'
-            : 'Free plan';
 
   const formatBugTimestamp = (value?: string | null): string => {
     if (!value) return t('common.unknown');
@@ -1085,11 +1023,272 @@ export const SettingsDialog = memo(function SettingsDialog({
       DEFAULT_SCOPE_ID
   );
   const selectedTeamLabel = selectedTeamId ? formatTeamLabel(selectedTeamId) : 'Select Team';
+  const settingsSectionItems: SettingsSectionShellItem[] = (() => {
+    switch (settingsTab) {
+      case 'account':
+        return [
+          ...(isAglitEmployee
+            ? [
+                {
+                  id: 'account-spoof',
+                  label: 'Employee spoof',
+                  description: 'Temporarily assume another user session for support workflows.',
+                  Icon: Eye,
+                  status: spoofActive ? 'Active' : 'Off',
+                },
+              ]
+            : []),
+          {
+            id: 'account-subscription',
+            label: t('settingsDialog.subscription'),
+            description: user
+              ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
+              : t('settingsDialog.signInToManage'),
+            Icon: Crown,
+            status: subscription.plan,
+          },
+          {
+            id: 'account-anywhere-access',
+            label: 'Anywhere Access',
+            description: t('settingsDialog.anywhereAccessDescription'),
+            Icon: Earth,
+            status: builderAccessEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'account-delete',
+            label: t('settings.deleteAccount'),
+            description: t('settingsDialog.deleteAccountDescription'),
+            Icon: Trash2,
+          },
+        ];
+      case 'company':
+        return [
+          {
+            id: 'company-workspace',
+            label: associatedCompany?.companyName || selectedCompanyLabel,
+            description: 'Members, roles, organizations, teams, and join requests.',
+            Icon: Globe,
+            status: companyIds.length > 0 ? `${companyIds.length}` : undefined,
+          },
+        ];
+      case 'preferences':
+        return [
+          {
+            id: 'preferences-language',
+            label: t('settings.language'),
+            description: t('settings.languageDescription'),
+            Icon: Globe,
+            status: currentLanguageLabel,
+          },
+          {
+            id: 'preferences-tool-approval',
+            label: t('settings.toolApprovalMode'),
+            description: t('settings.toolApprovalModeDescription'),
+            Icon: Bot,
+            status:
+              toolApprovalMode === 'read_only'
+                ? t('settings.toolApprovalReadOnly')
+                : t('settings.toolApprovalAll'),
+          },
+          {
+            id: 'preferences-wake-word',
+            label: t('settings.wakeWordSummon'),
+            description: t('settings.wakeWordSummonDescription'),
+            Icon: Mic,
+            status: wakeWordSummonEnabled
+              ? wakeWordSummonMode === 'voice'
+                ? t('settingsDialog.voiceMode')
+                : t('settingsDialog.textMode')
+              : 'Off',
+          },
+          {
+            id: 'preferences-proactive',
+            label: t('settings.proactiveAgentMode'),
+            description: t('settings.proactiveAgentModeDescription'),
+            Icon: Eye,
+            status: proactiveAgentModeEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'preferences-learning',
+            label: t('settingsDialog.agentLearningTitle'),
+            description: t('settingsDialog.agentLearningDescription'),
+            Icon: BrainCircuit,
+            status: agentLearningEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'preferences-stt-corrections',
+            label: t('settings.sttCorrections.title'),
+            description: t('settings.sttCorrections.subtitle'),
+            Icon: Mic,
+          },
+        ];
+      case 'accessibility':
+        return [
+          {
+            id: 'accessibility-biometric',
+            label: t('settingsDialog.biometricAuthentication'),
+            description: t('settingsDialog.biometricRequireTouchId'),
+            Icon: Fingerprint,
+            status: biometricToolApprovalEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'accessibility-speak-reasoning',
+            label: t('settingsDialog.speakReasoningTitle'),
+            description: t('settingsDialog.speakReasoningDescription'),
+            Icon: BrainCircuit,
+            status: speakReasoningEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'accessibility-voice-approvals',
+            label: t('settingsDialog.voiceApprovalsTitle'),
+            description: t('settingsDialog.voiceApprovalsDescription'),
+            Icon: Mic,
+            status: voiceBasedApprovalsEnabled ? 'On' : 'Off',
+          },
+        ];
+      case 'ai':
+        return [
+          {
+            id: 'ai-chat',
+            label: t('settings.chatAi'),
+            description: 'Provider and default model for chat.',
+            Icon: Bot,
+            status: chatProvider ? providerDisplayLabel(chatProvider) : t('settings.notConfigured'),
+          },
+          ...(showVisionProviderCard
+            ? [
+                {
+                  id: 'ai-vision',
+                  label: t('settings.visionAi'),
+                  description: 'Provider and default model for vision.',
+                  Icon: Eye,
+                  status: visionProvider
+                    ? providerDisplayLabel(visionProvider)
+                    : t('settings.notConfigured'),
+                },
+              ]
+            : []),
+          {
+            id: 'ai-tts',
+            label: t('settings.textToSpeech'),
+            description: 'Voice provider and synthesis model.',
+            Icon: Speaker,
+            status: ttsModel || t('settings.notConfigured'),
+          },
+          {
+            id: 'ai-stt',
+            label: t('settings.speechRecognition'),
+            description: t('settingsDialog.sttModelWhisper'),
+            Icon: Mic,
+            status: 'Whisper',
+          },
+        ];
+      case 'system':
+        return [
+          {
+            id: 'system-health',
+            label: 'Desktop health',
+            description: 'Local system metrics and emergency controls.',
+            Icon: Earth,
+            status: appVersion ? `v${appVersion}` : undefined,
+          },
+          {
+            id: 'system-updates',
+            label: t('settingsDialog.appUpdates'),
+            description: 'Check for and download desktop updates.',
+            Icon: Download,
+            status: updateStatus.version
+              ? updateStatus.version
+              : updateStatus.updateDownloaded
+                ? t('setup.readyToInstall')
+                : t('settingsDialog.upToDate'),
+          },
+          {
+            id: 'system-guided-setup',
+            label: t('settingsDialog.guidedSetup'),
+            description: t('settingsDialog.guidedSetupDescription'),
+            Icon: BrainCircuit,
+          },
+          {
+            id: 'system-session-data',
+            label: t('settingsDialog.clearSessionData'),
+            description: t('settingsDialog.clearSessionDataDescription'),
+            Icon: AlertOctagon,
+          },
+          {
+            id: 'system-developer-mode',
+            label: t('settings.developerMode'),
+            description: t('settings.developerModeDescription'),
+            Icon: FlaskConical,
+            status: developerModeEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'system-bug-reports',
+            label: t('settingsDialog.bugReports'),
+            description: t('settingsDialog.bugReportsDescription'),
+            Icon: AlertOctagon,
+          },
+        ];
+      case 'developer':
+        return [
+          {
+            id: 'developer-stt-debugging',
+            label: t('settingsDialog.sttDebugging'),
+            description: t('settingsDialog.sttDebuggingDescription'),
+            Icon: FlaskConical,
+          },
+          {
+            id: 'developer-diarization',
+            label: t('settingsDialog.diarization'),
+            description: t('settingsDialog.diarizationDescription'),
+            Icon: Mic,
+            status: interactiveLearningDiarizationEnabled ? 'On' : 'Off',
+          },
+          {
+            id: 'developer-hidden-chats',
+            label: t('settingsDialog.hiddenChats'),
+            description: t('settingsDialog.hiddenChatsDescription'),
+            Icon: Bot,
+            status: showHiddenChats ? 'On' : 'Off',
+          },
+          {
+            id: 'developer-extension-setup',
+            label: t('settingsDialog.enterpriseExtensionSetup'),
+            description: t('settingsDialog.enterpriseExtensionSetupDescription'),
+            Icon: Eye,
+            status: showEnterpriseExtensionSetup ? 'On' : 'Off',
+          },
+          {
+            id: 'developer-proactive-learning',
+            label: t('settingsDialog.proactiveLearning'),
+            description: t('settingsDialog.proactiveLearningDescription'),
+            Icon: Eye,
+          },
+        ];
+      default:
+        return [];
+    }
+  })();
+  const selectedSettingsSectionMeta =
+    settingsSectionItems.find(item => item.id === activeSettingsSectionId) ??
+    settingsSectionItems[0];
   const canNavigateToOrganizationStep = Boolean(selectedCompanyId);
   const canNavigateToTeamStep = Boolean(selectedCompanyId && selectedOrganizationId);
   const companyCrumbActive = companyHierarchyStep === 'company';
   const organizationCrumbActive = companyHierarchyStep === 'organization';
   const teamCrumbActive = companyHierarchyStep === 'team';
+
+  useEffect(() => {
+    if (!isOpen || settingsSectionItems.length === 0) {
+      return;
+    }
+
+    setActiveSettingsSectionId(previous =>
+      settingsSectionItems.some(item => item.id === previous)
+        ? previous
+        : settingsSectionItems[0]?.id || ''
+    );
+  }, [isOpen, settingsSectionItems, settingsTab]);
 
   const selectedTeamUsers = useMemo(() => {
     if (!selectedTeamId) {
@@ -1549,6 +1748,23 @@ export const SettingsDialog = memo(function SettingsDialog({
     void fetchCompanyOverview(selectedCompanyId);
   }, [fetchCompanyOverview, isOpen, selectedCompanyId, settingsTab]);
 
+  // Company administration is not currently exposed from the launcher, but these
+  // values are still kept for internal routes and future reactivation.
+  void canReviewJoinRequests;
+  void joinRequestBusyId;
+  void joinApprovalBusyId;
+  void canNavigateToOrganizationStep;
+  void canNavigateToTeamStep;
+  void companyCrumbActive;
+  void organizationCrumbActive;
+  void teamCrumbActive;
+  void selectedTeamUsers;
+  void canRequestSelectedTeam;
+  void visibleAdminJoinRequests;
+  void submitJoinRequest;
+  void approveJoinRequest;
+  void rejectJoinRequest;
+
   const handleCopySubmitApiSnippet = useCallback(async () => {
     const endpoint = getApiUrl('/bug-reports');
     const displayName =
@@ -1591,14 +1807,1092 @@ export const SettingsDialog = memo(function SettingsDialog({
     }
   }, [t]);
 
-  const handleOpenSocialLink = useCallback(async (url: string) => {
-    try {
-      await typedApi.post('/system/open-external', { url });
-    } catch (error) {
-      console.warn('Failed to open social link via system bridge, using window fallback:', error);
-      window.open(url, '_blank', 'noopener,noreferrer');
+  const renderActiveSettingsContent = () => {
+    switch (activeSettingsSectionId) {
+      case 'account-spoof':
+        return (
+          <div className={settingsWarningCardClassName}>
+            <div className="mb-2 flex items-center justify-between">
+              <p className="text-sm font-medium text-amber-100">Employee Spoof User</p>
+              {spoofStatusLoading ? (
+                <span className="text-[10px] text-amber-200/70">Checking...</span>
+              ) : spoofActive ? (
+                <span className="text-[10px] text-emerald-300">Active</span>
+              ) : (
+                <span className="text-[10px] text-slate-400">Inactive</span>
+              )}
+            </div>
+            <p className="mb-3 text-[11px] text-amber-200/80">
+              Restricted: only authenticated <code>@aglit.ai</code> users can spoof.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="email"
+                value={spoofInputEmail}
+                onChange={event => setSpoofInputEmail(event.target.value)}
+                placeholder="allen@aglit.ai"
+                className="h-8 flex-1 rounded-lg border border-amber-400/30 bg-slate-900/60 px-2 text-xs text-slate-100 focus:border-amber-400/70 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={spoofBusy || !isAglitEmployee}
+                onClick={() => void startSpoof()}
+                className="rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                {spoofBusy ? 'Starting...' : 'Spoof User'}
+              </button>
+              <button
+                type="button"
+                disabled={spoofBusy || !spoofActive || !isAglitEmployee}
+                onClick={() => void stopSpoof()}
+                className="rounded-md border border-red-400/40 bg-red-500/20 px-2 py-1 text-[11px] text-red-100 hover:bg-red-500/30 disabled:opacity-50"
+              >
+                {spoofBusy ? 'Stopping...' : 'Stop'}
+              </button>
+            </div>
+            {spoofActive && spoofTargetEmail && (
+              <p className="mt-2 text-[11px] text-slate-300">
+                Spoofing as <span className="text-amber-100">{spoofTargetEmail}</span>
+                {spoofActorEmail ? (
+                  <span className="text-slate-500"> (actor: {spoofActorEmail})</span>
+                ) : null}
+              </p>
+            )}
+            {spoofError && <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>}
+          </div>
+        );
+      case 'account-subscription':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <Crown size={18} className="text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {user
+                    ? user.firstName && user.lastName
+                      ? `${user.firstName} ${user.lastName}`
+                      : user.email
+                    : t('settingsDialog.subscription')}
+                </p>
+                <p className="text-[11px] text-slate-400">
+                  {user
+                    ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
+                    : t('settingsDialog.signInToManage')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center gap-2">
+              {user && subscription.plan !== 'Enterprise' ? (
+                <UpgradePlanDialog currentTier={subscriptionTier} size="sm" />
+              ) : user ? (
+                <div className="flex items-center gap-1.5 text-xs text-emerald-400">
+                  <CheckCircle size={14} />
+                  <span>{t('common.status.active')}</span>
+                </div>
+              ) : null}
+              {user ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
+                >
+                  {t('common.auth.signOut')}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsLoginDialogOpen(true)}
+                  className="rounded-lg border border-sky-400/30 bg-sky-500/12 px-3 py-2 text-xs font-medium text-sky-100 transition hover:bg-sky-500/18"
+                >
+                  {t('common.auth.signIn')}
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      case 'account-anywhere-access':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/50">
+                <Earth size={18} className="text-slate-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">Anywhere Access</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.anywhereAccessDescription')}
+                </p>
+              </div>
+            </div>
+            {user ? (
+              <div className="mt-5 space-y-4">
+                <div
+                  className="flex items-center justify-between"
+                  title={t('settingsDialog.twoFactorTooltip')}
+                >
+                  <div>
+                    <p className="text-xs text-slate-200">
+                      {t('settingsDialog.twoFactorRequired')}
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Keep a second factor enabled before allowing remote access.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)}
+                    disabled={isSavingBuilderAccess}
+                    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                      builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
+                    } disabled:cursor-not-allowed disabled:opacity-60`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                        builderAccessTwoFactorEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                      }`}
+                    />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
+                  disabled={isSavingBuilderAccess}
+                  title={t('settingsDialog.anywhereAccessToggleTooltip')}
+                  className={`w-full rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                    builderAccessEnabled
+                      ? 'border-red-500/30 bg-red-500/10 text-red-400 hover:bg-red-500/20'
+                      : 'border-slate-600/40 bg-slate-700/50 text-slate-100 hover:bg-slate-700/70'
+                  }`}
+                >
+                  {builderAccessEnabled ? t('common.action.disable') : t('common.action.enable')}
+                </button>
+              </div>
+            ) : (
+              <p className="mt-5 text-[11px] text-slate-500">{t('settings.signInRequired')}</p>
+            )}
+          </div>
+        );
+      case 'account-delete':
+        return (
+          <div className="rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-500/10">
+                <Trash2 size={18} className="text-red-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.deleteAccount')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.deleteAccountDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleDeleteAccount}
+              disabled={isDeletingAccount}
+              className="mt-5 w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {isDeletingAccount ? t('common.status.deleting') : t('settings.deleteAccount')}
+            </button>
+          </div>
+        );
+      case 'company-workspace':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
+                <Globe size={18} className="text-sky-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{selectedCompanyLabel}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {selectedOrganizationLabel}
+                  {selectedTeamId ? ` • ${selectedTeamLabel}` : ''}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 space-y-3 text-[11px] text-slate-400">
+              <div className="rounded-lg border border-slate-700/50 bg-slate-900/40 px-3 py-2">
+                Members: {companyUsers.length} • Roles: {companyRoles.length} • Join requests:{' '}
+                {companyJoinRequests.length + companyAdminJoinRequests.length}
+              </div>
+              {companyError ? (
+                <p className="text-red-300">{companyError}</p>
+              ) : companyLoading ? (
+                <p>Loading company details…</p>
+              ) : (
+                <p>Company administration remains available for internal workflows.</p>
+              )}
+            </div>
+          </div>
+        );
+      case 'preferences-language':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
+                <Globe size={18} className="text-sky-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.language')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settings.languageDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="relative mt-5">
+              <button
+                type="button"
+                onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
+                className="flex w-full items-center justify-between rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/70"
+              >
+                <span>{currentLanguageLabel}</span>
+                <ChevronDown
+                  size={14}
+                  className={`text-slate-400 transition ${showLanguageDropdown ? 'rotate-180' : ''}`}
+                />
+              </button>
+              {showLanguageDropdown && (
+                <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-600/40 bg-slate-800 py-1 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={() => handleLanguageChange(SYSTEM_LANGUAGE)}
+                    className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                  >
+                    <span className="flex flex-col items-start">
+                      <span>{t('settings.languageSystem')}</span>
+                      <span className="text-[11px] text-slate-400">
+                        {t('settings.languageSystemDescription')}
+                      </span>
+                    </span>
+                    {languagePreference === SYSTEM_LANGUAGE && (
+                      <Check size={14} className="text-sky-400" />
+                    )}
+                  </button>
+                  <div className="my-1 border-t border-slate-700/60" />
+                  {languageOptions.map(option => (
+                    <button
+                      key={option.code}
+                      type="button"
+                      onClick={() => handleLanguageChange(option.code)}
+                      className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
+                    >
+                      <span className="flex flex-col items-start">
+                        <span>{option.nativeName}</span>
+                        <span className="text-[11px] text-slate-400">{option.englishName}</span>
+                      </span>
+                      {languagePreference === option.code && (
+                        <Check size={14} className="text-sky-400" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      case 'preferences-tool-approval':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
+                <Bot size={18} className="text-emerald-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settings.toolApprovalMode')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settings.toolApprovalModeDescription')}
+                </p>
+              </div>
+            </div>
+            <div
+              className="mt-5 flex items-center justify-between"
+              title={t('settings.toolApprovalModeHint')}
+            >
+              <span className="text-xs text-slate-400">{t('settings.toolApprovalModeLabel')}</span>
+              <select
+                value={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
+                onChange={e =>
+                  setToolApprovalMode(e.target.value === 'read_only' ? 'read_only' : 'all')
+                }
+                className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
+              >
+                <option value="all" className="bg-slate-900 text-slate-100">
+                  {t('settings.toolApprovalAll')}
+                </option>
+                <option value="read_only" className="bg-slate-900 text-slate-100">
+                  {t('settings.toolApprovalReadOnly')}
+                </option>
+              </select>
+            </div>
+          </div>
+        );
+      case 'preferences-wake-word':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/10">
+                <Mic size={18} className="text-sky-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.wakeWordSummon')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settings.wakeWordSummonDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-start justify-between gap-3">
+              <p className="flex-1 text-[11px] text-sky-300">
+                {t('settings.wakeWordSummonWarning')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setWakeWordSummonEnabled(!wakeWordSummonEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  wakeWordSummonEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
+                }`}
+                title={t('settings.wakeWordSummonDescription')}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    wakeWordSummonEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {wakeWordSummonEnabled ? (
+              <div className="mt-4 border-t border-slate-700/40 pt-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex-1">
+                    <p className="text-[11px] font-medium text-slate-300">
+                      {t('settingsDialog.openAs')}
+                    </p>
+                    <p className="text-[10px] text-slate-500">
+                      {t('settingsDialog.openAsDescription')}
+                    </p>
+                  </div>
+                  <select
+                    value={wakeWordSummonMode}
+                    onChange={e => setWakeWordSummonMode(e.target.value as 'voice' | 'text')}
+                    className="h-8 rounded-lg border border-slate-600/50 bg-slate-700/50 px-2.5 text-xs text-slate-200 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30"
+                  >
+                    <option value="voice">{t('settingsDialog.voiceMode')}</option>
+                    <option value="text">{t('settingsDialog.textMode')}</option>
+                  </select>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        );
+      case 'preferences-proactive':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10">
+                <Eye size={18} className="text-violet-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settings.proactiveAgentMode')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settings.proactiveAgentModeDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.shareFrontmostAppContext')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  proactiveAgentModeEnabled ? 'bg-violet-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'preferences-learning':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10">
+                <BrainCircuit size={18} className="text-emerald-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.agentLearningTitle')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.agentLearningDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.enableLearningProposals')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAgentLearningEnabled(!agentLearningEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  agentLearningEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    agentLearningEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'preferences-stt-corrections':
+        return <SttCorrectionsCard />;
+      case 'accessibility-biometric':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <Fingerprint size={18} className="text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.biometricAuthentication')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.biometricRequireTouchId')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.biometricVerifyIdentity')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setBiometricToolApprovalEnabled(!biometricToolApprovalEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  biometricToolApprovalEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    biometricToolApprovalEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'accessibility-speak-reasoning':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-500/10">
+                <BrainCircuit size={18} className="text-purple-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.speakReasoningTitle')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.speakReasoningDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.speakReasoningHint')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSpeakReasoningEnabled(!speakReasoningEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  speakReasoningEnabled ? 'bg-purple-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    speakReasoningEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'accessibility-voice-approvals':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10">
+                <Mic size={18} className="text-cyan-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.voiceApprovalsTitle')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.voiceApprovalsDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.voiceApprovalsHint')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setVoiceBasedApprovalsEnabled(!voiceBasedApprovalsEnabled)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  voiceBasedApprovalsEnabled ? 'bg-cyan-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    voiceBasedApprovalsEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'ai-chat':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white">
+                {chatProvider ? (
+                  <img
+                    src={getAssetPath(getProviderLogoFile(chatProvider))}
+                    alt={chatProvider}
+                    className="h-5 w-5 object-contain"
+                  />
+                ) : (
+                  <Bot size={18} className="text-blue-400" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.chatAi')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {chatProvider
+                    ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
+                    : t('settings.notConfigured')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const allowed = await requireSettingsAuth(
+                  t('settingsDialog.authReasonUpdateChatModel')
+                );
+                if (allowed) {
+                  await openSetupStepper('provider');
+                }
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
+            >
+              {chatProvider ? t('settings.configure') : t('settings.setup')}
+            </button>
+          </div>
+        );
+      case 'ai-vision':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl bg-white">
+                {visionProvider ? (
+                  <img
+                    src={getAssetPath(getProviderLogoFile(visionProvider))}
+                    alt={visionProvider}
+                    className="h-5 w-5 object-contain"
+                  />
+                ) : (
+                  <Bot size={18} className="text-purple-400" />
+                )}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.visionAi')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {visionProvider
+                    ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
+                    : t('settings.notConfigured')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const allowed = await requireSettingsAuth(
+                  t('settingsDialog.authReasonUpdateVisionModel')
+                );
+                if (allowed) {
+                  await openSetupStepper('vision-provider');
+                }
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
+            >
+              {visionProvider ? t('settings.configure') : t('settings.setup')}
+            </button>
+          </div>
+        );
+      case 'ai-tts':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-green-500/10">
+                <Speaker size={18} className="text-green-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">{t('settings.textToSpeech')}</p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {ttsModel || t('settings.notConfigured')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const allowed = await requireSettingsAuth(t('settingsDialog.authReasonUpdateTts'));
+                if (allowed) {
+                  setVoiceSettingsMode('tts');
+                }
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
+            >
+              {t('settings.configure')}
+            </button>
+          </div>
+        );
+      case 'ai-stt':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <Mic size={18} className="text-amber-400" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settings.speechRecognition')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.sttModelWhisper')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const allowed = await requireSettingsAuth(t('settingsDialog.authReasonUpdateStt'));
+                if (allowed) {
+                  setVoiceSettingsMode('stt');
+                }
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70"
+            >
+              {t('settings.configure')}
+            </button>
+          </div>
+        );
+      case 'system-health':
+        return (
+          <div className={settingsCardClassName}>
+            <ComputerMetricsCards containerClassName="mb-0" />
+            <div className="mt-4 border-t border-slate-700/40 pt-4">
+              <p className="mb-3 text-[11px] text-slate-400">
+                {t('settingsDialog.emergencyKillSwitchDescription')}
+              </p>
+              <button
+                type="button"
+                disabled={isActivatingEmergencyKillSwitch}
+                onClick={() => void activateEmergencyKillSwitch()}
+                className="w-full rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm font-medium text-red-300 transition-colors hover:bg-red-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isActivatingEmergencyKillSwitch
+                  ? t('settingsDialog.activating')
+                  : t('settingsDialog.activateEmergencyKillSwitch')}
+              </button>
+            </div>
+          </div>
+        );
+      case 'system-updates':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-700/50">
+                <Download size={18} className="text-slate-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {isElectron
+                    ? t('settingsDialog.versionLabel', { version: appVersion || '0.4.0' })
+                    : t('settingsDialog.appUpdates')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {isElectron
+                    ? updateStatus.updateDownloaded
+                      ? t('setup.readyToInstall')
+                      : updateStatus.isDownloading
+                        ? t('common.status.processing')
+                        : updateStatus.isChecking
+                          ? t('common.status.checking')
+                          : updateStatus.version
+                            ? t('settingsDialog.versionAvailable', {
+                                version: updateStatus.version,
+                              })
+                            : t('settingsDialog.upToDate')
+                    : t('settingsDialog.desktopAppRequired')}
+                </p>
+              </div>
+            </div>
+            {isElectron ? (
+              updateStatus.updateDownloaded ? (
+                <div className="mt-5 flex items-center justify-center gap-1.5 text-xs text-green-400">
+                  <CheckCircle size={14} />
+                  <span>{t('setup.readyToInstall')}</span>
+                </div>
+              ) : (
+                <button
+                  onClick={
+                    updateStatus.version
+                      ? async () => {
+                          await p1_systemTools.system(
+                            { action: 'update', updateAction: 'download' },
+                            'User clicked download update button'
+                          );
+                        }
+                      : handleCheckForUpdates
+                  }
+                  disabled={
+                    isCheckingUpdates || updateStatus.isChecking || updateStatus.isDownloading
+                  }
+                  className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-slate-700/70 disabled:opacity-50"
+                >
+                  {isCheckingUpdates || updateStatus.isChecking
+                    ? t('common.status.checking')
+                    : updateStatus.isDownloading
+                      ? t('common.status.processing')
+                      : updateStatus.version
+                        ? t('common.action.download')
+                        : t('settings.checkForUpdates')}
+                </button>
+              )
+            ) : (
+              <p className="mt-5 text-center text-[11px] text-slate-500">
+                {t('settingsDialog.desktopAppRequired')}
+              </p>
+            )}
+          </div>
+        );
+      case 'system-guided-setup':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/10">
+                <BrainCircuit size={18} className="text-cyan-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.guidedSetup')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.guidedSetupDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={openUnifiedSetup}
+              className="mt-5 w-full rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-2 text-sm font-medium text-cyan-100 transition-colors hover:bg-cyan-500/30"
+            >
+              {t('settingsDialog.systemSetup')}
+            </button>
+          </div>
+        );
+      case 'system-session-data':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <AlertOctagon size={18} className="text-amber-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.clearSessionData')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.clearSessionDataDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (window.confirm(t('settingsDialog.clearSessionDataConfirm'))) {
+                  await p1_chatTools.chat(
+                    { action: 'delete_all' },
+                    'User requested clear all sessions'
+                  );
+                  alert(t('settingsDialog.sessionDataCleared'));
+                }
+              }}
+              className="mt-5 w-full rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-medium text-amber-300 transition-colors hover:bg-amber-500/20"
+            >
+              {t('settingsDialog.clearAllSessions')}
+            </button>
+          </div>
+        );
+      case 'system-developer-mode':
+        return (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/6 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                  <FlaskConical size={18} className="text-amber-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-amber-100">
+                    {t('settings.developerMode')}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-5 text-amber-200/80">
+                    {t('settings.developerModeDescription')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-pressed={developerModeEnabled}
+                onClick={() => {
+                  const nextValue = !developerModeEnabled;
+                  void setDeveloperModeEnabled(nextValue);
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+            {developerModeEnabled ? (
+              <button
+                type="button"
+                onClick={() => openSettingsDialog('developer')}
+                className="mt-5 w-full rounded-lg border border-amber-400/35 bg-amber-500/14 px-3 py-2 text-sm font-medium text-amber-100 transition-colors hover:bg-amber-500/22"
+              >
+                Open developer settings
+              </button>
+            ) : null}
+          </div>
+        );
+      case 'system-bug-reports':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/10">
+                <AlertOctagon size={18} className="text-rose-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.bugReports')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.bugReportsDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsBugDialogOpen(true)}
+              className="mt-5 w-full rounded-lg border border-rose-500/30 bg-rose-500/20 px-3 py-2 text-sm font-medium text-rose-100 transition-colors hover:bg-rose-500/30"
+            >
+              {t('settingsDialog.viewBugReports')}
+            </button>
+          </div>
+        );
+      case 'developer-stt-debugging':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                <FlaskConical size={18} className="text-amber-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.sttDebugging')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.sttDebuggingDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (!interactiveLearningEnabled) {
+                  void setInteractiveLearningEnabled(true);
+                }
+                window.electronAPI?.invoke?.('interactive-learning:open', {});
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
+            >
+              {t('settingsDialog.openReviewWindow')}
+            </button>
+          </div>
+        );
+      case 'developer-diarization':
+        return (
+          <div className={settingsWarningCardClassName}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex-1">
+                <div className="flex items-center gap-2">
+                  <p className="text-sm font-medium text-amber-100">
+                    {t('settingsDialog.diarization')}
+                  </p>
+                  <span className="rounded-full border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
+                    {t('settingsDialog.experimental')}
+                  </span>
+                </div>
+                <p className="mt-2 text-[11px] leading-5 text-amber-200/80">
+                  {t('settingsDialog.diarizationDescription')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setInteractiveLearningDiarizationEnabled(!interactiveLearningDiarizationEnabled)
+                }
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  interactiveLearningDiarizationEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    interactiveLearningDiarizationEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'developer-hidden-chats':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-500/10">
+                <Bot size={18} className="text-slate-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.hiddenChats')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.hiddenChatsDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">{t('settingsDialog.showHiddenChats')}</span>
+              <button
+                type="button"
+                onClick={() => setShowHiddenChats(!showHiddenChats)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  showHiddenChats ? 'bg-slate-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    showHiddenChats ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'developer-extension-setup':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-500/10">
+                <Eye size={18} className="text-slate-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.enterpriseExtensionSetup')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.enterpriseExtensionSetupDescription')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-between">
+              <span className="text-xs text-slate-400">
+                {t('settingsDialog.viewEnterpriseExtensionSetup')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowEnterpriseExtensionSetup(!showEnterpriseExtensionSetup)}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  showEnterpriseExtensionSetup ? 'bg-slate-500' : 'bg-slate-600/50'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    showEnterpriseExtensionSetup ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        );
+      case 'developer-proactive-learning':
+        return (
+          <div className={settingsCardClassName}>
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/10">
+                <Eye size={18} className="text-violet-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-slate-100">
+                  {t('settingsDialog.proactiveLearning')}
+                </p>
+                <p className="mt-1 text-[11px] leading-5 text-slate-400">
+                  {t('settingsDialog.proactiveLearningDescription')}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                window.electronAPI?.invoke?.('proactive-learning:open', {});
+              }}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
+            >
+              {t('settingsDialog.openProactiveLearningWindow')}
+            </button>
+          </div>
+        );
+      default:
+        return null;
     }
-  }, []);
+  };
 
   return (
     <>
@@ -1613,1528 +2907,26 @@ export const SettingsDialog = memo(function SettingsDialog({
         contentClassName="p-0 overflow-visible"
         overlayClassName="bg-black/72 backdrop-blur-sm"
         overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
-        className="!max-w-[960px]"
+        className="!max-w-[760px]"
       >
         <AnchoredDialog
           isOpen={isOpen}
           onClose={onClose}
-          title="Settings"
-          description="Manage your account, models, preferences, and desktop controls."
+          title=""
           widthClassName="w-full"
           bodyClassName="p-0"
-          headerClassName="bg-slate-950 px-5"
-          footerClassName="bg-slate-950 px-5"
-          uniformSurface
-          footer={
-            <div className="flex items-center justify-between gap-3">
-              <div className="text-[11px] text-slate-400">
-                {associatedCompany?.companyName || 'Personal workspace'}
-                <span className="ml-2 text-slate-500">
-                  {appVersion ? `Desktop ${appVersion}` : 'Desktop app'}
-                </span>
-              </div>
-              <div className="flex items-center justify-center gap-2">
-                {SOCIAL_LINKS.map(link => (
-                  <button
-                    key={link.key}
-                    type="button"
-                    onClick={() => void handleOpenSocialLink(link.url)}
-                    aria-label={link.label}
-                    title={link.label}
-                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-600/70 bg-slate-950/75 text-slate-300 transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-500 hover:bg-slate-800/85 hover:text-slate-100"
-                  >
-                    <SocialBrandIcon linkKey={link.key} />
-                  </button>
-                ))}
-              </div>
-            </div>
-          }
+          hideHeader
           className="border-slate-800 bg-slate-950 shadow-[0_36px_100px_-36px_rgba(0,0,0,0.92)]"
         >
-          <div className="grid max-h-[78vh] overflow-hidden bg-slate-950 md:grid-cols-[252px,minmax(0,1fr)]">
-            <aside className="border-b border-slate-800 bg-slate-950 p-4 md:border-b-0 md:border-r">
-              <div className="rounded-[20px] border border-slate-800 bg-slate-900 p-4">
-                <div className="flex items-center gap-3">
-                  {user ? (
-                    <div className="relative shrink-0">
-                      {profilePicture ? (
-                        <img
-                          src={profilePicture}
-                          alt={t('common.nav.profile')}
-                          className="h-11 w-11 rounded-full border border-slate-700 object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-11 w-11 items-center justify-center rounded-full border border-slate-700 bg-slate-800">
-                          <span className="text-sm font-semibold text-white">
-                            {user.firstName?.[0] || user.email?.[0] || '?'}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-dashed border-slate-700 bg-slate-800 text-sm font-semibold text-slate-300">
-                      ?
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-slate-100">
-                      {user
-                        ? user.firstName && user.lastName
-                          ? `${user.firstName} ${user.lastName}`
-                          : user.email
-                        : 'Not signed in'}
-                    </p>
-                    <p className="mt-1 truncate text-xs text-slate-400">
-                      {user ? user.email : 'Use a dedicated login dialog to connect your account.'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="mt-4 flex items-center gap-2">
-                  <div className="rounded-full border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300">
-                    {planLabel}
-                  </div>
-                  {user ? (
-                    <button
-                      type="button"
-                      onClick={handleSignOut}
-                      className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1 text-[11px] font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-                    >
-                      {t('common.auth.signOut')}
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setIsLoginDialogOpen(true)}
-                      className="rounded-full border border-sky-400/30 bg-sky-500/12 px-3 py-1 text-[11px] font-medium text-sky-100 transition hover:bg-sky-500/18"
-                    >
-                      {t('common.auth.signIn')}
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="mt-4">
-                <div className="space-y-2">
-                  {settingsTabs.map(tab => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setSettingsTab(tab.id)}
-                      className={`flex w-full items-start gap-3 rounded-[18px] border px-3 py-3 text-left transition-colors ${
-                        settingsTab === tab.id
-                          ? 'border-slate-700 bg-slate-900 text-slate-50'
-                          : 'border-slate-800 bg-slate-900 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                      }`}
-                    >
-                      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-2xl border border-slate-700 bg-slate-800 text-slate-200">
-                        <tab.Icon className="h-4 w-4" />
-                      </span>
-                      <span className="min-w-0">
-                        <span className="block text-sm font-medium">{tab.label}</span>
-                        <span className="mt-1 block text-[11px] leading-5 opacity-70">
-                          {tab.description}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </aside>
-
-            <div className="min-h-0">
-              <div className="border-b border-slate-800 bg-slate-900 px-4 py-4 md:px-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-500">
-                      {selectedSettingsTabMeta.label}
-                    </p>
-                    <h2 className="mt-1 text-lg font-semibold text-white">
-                      {selectedSettingsTabMeta.label}
-                    </h2>
-                    <p className="mt-1 text-sm text-slate-400">
-                      {selectedSettingsTabMeta.description}
-                    </p>
-                  </div>
-                  <div className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1.5 text-[11px] text-slate-400">
-                    {associatedCompany?.companyName || 'Personal workspace'}
-                  </div>
-                </div>
-              </div>
-
-              <div className="max-h-[60vh] overflow-y-auto bg-slate-950 px-4 py-4 md:max-h-[72vh] md:px-5 md:py-5">
-                {/* Account Tab */}
-                {settingsTab === 'account' && (
-                  <div className="space-y-3">
-                    {isAglitEmployee && (
-                      <div className={settingsWarningCardClassName}>
-                        <div className="mb-2 flex items-center justify-between">
-                          <p className="text-sm font-medium text-amber-100">Employee Spoof User</p>
-                          {spoofStatusLoading ? (
-                            <span className="text-[10px] text-amber-200/70">Checking...</span>
-                          ) : spoofActive ? (
-                            <span className="text-[10px] text-emerald-300">Active</span>
-                          ) : (
-                            <span className="text-[10px] text-slate-400">Inactive</span>
-                          )}
-                        </div>
-                        <p className="mb-3 text-[11px] text-amber-200/80">
-                          Restricted: only authenticated <code>@aglit.ai</code> users can spoof.
-                        </p>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="email"
-                            value={spoofInputEmail}
-                            onChange={event => setSpoofInputEmail(event.target.value)}
-                            placeholder="allen@aglit.ai"
-                            className="h-8 flex-1 rounded-lg border border-amber-400/30 bg-slate-900/60 px-2 text-xs text-slate-100 focus:border-amber-400/70 focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            disabled={spoofBusy || !isAglitEmployee}
-                            onClick={() => void startSpoof()}
-                            className="rounded-md border border-amber-400/40 bg-amber-500/20 px-2 py-1 text-[11px] text-amber-100 hover:bg-amber-500/30 disabled:opacity-50"
-                          >
-                            {spoofBusy ? 'Starting...' : 'Spoof User'}
-                          </button>
-                          <button
-                            type="button"
-                            disabled={spoofBusy || !spoofActive || !isAglitEmployee}
-                            onClick={() => void stopSpoof()}
-                            className="rounded-md border border-red-400/40 bg-red-500/20 px-2 py-1 text-[11px] text-red-100 hover:bg-red-500/30 disabled:opacity-50"
-                          >
-                            {spoofBusy ? 'Stopping...' : 'Stop'}
-                          </button>
-                        </div>
-                        {spoofActive && spoofTargetEmail && (
-                          <p className="mt-2 text-[11px] text-slate-300">
-                            Spoofing as <span className="text-amber-100">{spoofTargetEmail}</span>
-                            {spoofActorEmail ? (
-                              <span className="text-slate-500"> (actor: {spoofActorEmail})</span>
-                            ) : null}
-                          </p>
-                        )}
-                        {spoofError && (
-                          <p className="mt-2 text-[11px] text-red-300">{spoofError}</p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Subscription Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                          <Crown size={16} className="text-amber-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.subscription')}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {user
-                              ? t('settingsDialog.subscriptionPlan', { plan: subscription.plan })
-                              : t('settingsDialog.signInToManage')}
-                          </p>
-                        </div>
-                        {user && subscription.plan !== 'Enterprise' ? (
-                          <UpgradePlanDialog currentTier={subscriptionTier} size="sm" />
-                        ) : user ? (
-                          <div className="flex items-center gap-1.5 text-xs text-emerald-400">
-                            <CheckCircle size={14} />
-                            <span>{t('common.status.active')}</span>
-                          </div>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-3">
-                      {/* Anywhere Access Card */}
-                      <div className={`flex flex-col ${settingsCardClassName}`}>
-                        <div className="flex items-center gap-2.5 mb-3">
-                          <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                            <Earth size={16} className="text-slate-300" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-slate-100">
-                              {t('mobile.twoFactorTitle')}
-                            </p>
-                            <p className="text-[11px] text-slate-400 ">
-                              {t('settingsDialog.anywhereAccessDescription')}
-                            </p>
-                          </div>
-                        </div>
-                        {user ? (
-                          <div className="flex flex-col flex-1 space-y-2">
-                            <div
-                              className="flex items-center justify-between"
-                              title={t('settingsDialog.twoFactorTooltip')}
-                            >
-                              <span className="text-xs text-slate-400 cursor-help">
-                                {t('settingsDialog.twoFactorRequired')}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleAnywhereTwoFactorToggle(!builderAccessTwoFactorEnabled)
-                                }
-                                disabled={isSavingBuilderAccess}
-                                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                              ${builderAccessTwoFactorEnabled ? 'bg-sky-500' : 'bg-slate-600/50'} disabled:cursor-not-allowed disabled:opacity-60`}
-                              >
-                                <span
-                                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                                    builderAccessTwoFactorEnabled
-                                      ? 'translate-x-4'
-                                      : 'translate-x-0.5'
-                                  }`}
-                                />
-                              </button>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleAnywhereAccessToggle(!builderAccessEnabled)}
-                              disabled={isSavingBuilderAccess}
-                              title={t('settingsDialog.anywhereAccessToggleTooltip')}
-                              className={`mt-auto w-full px-3 py-1.5 text-xs font-medium rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60
-                            ${
-                              builderAccessEnabled
-                                ? 'text-red-400 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30'
-                                : 'text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40'
-                            }`}
-                            >
-                              {builderAccessEnabled
-                                ? t('common.action.disable')
-                                : t('common.action.enable')}
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-slate-500">
-                            {t('settings.signInRequired')}
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Delete Account */}
-                      <div className="flex flex-col rounded-xl border border-red-500/20 bg-slate-800/40 p-4">
-                        <div className="flex items-center gap-2.5 mb-3">
-                          <div className="w-8 h-8 rounded-lg bg-red-500/10 flex items-center justify-center">
-                            <Trash2 size={16} className="text-red-300" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-slate-100">
-                              {t('settings.deleteAccount')}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {t('settingsDialog.deleteAccountDescription')}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleDeleteAccount}
-                          disabled={isDeletingAccount}
-                          className="mt-auto w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-                        >
-                          {isDeletingAccount
-                            ? t('common.status.deleting')
-                            : t('settings.deleteAccount')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Company Tab */}
-                {settingsTab === 'company' && (associatedCompany || companyIds.length > 0) && (
-                  <div className="space-y-3">
-                    <div className={settingsCardClassName}>
-                      <div className="mb-3 rounded-md border border-slate-700/50 bg-slate-900/50 px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-1 text-[11px] text-slate-300">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!selectedCompanyId) {
-                                setCompanyHierarchyStep('company');
-                                return;
-                              }
-                              setCompanyHierarchyStep('company');
-                            }}
-                            className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 ${
-                              companyCrumbActive ? 'bg-cyan-500/20 text-cyan-100' : 'text-slate-100'
-                            }`}
-                          >
-                            {selectedCompanyLabel}
-                          </button>
-                          {selectedOrganizationId && (
-                            <>
-                              <span className="text-slate-500">&gt;</span>
-                              <button
-                                type="button"
-                                disabled={!canNavigateToOrganizationStep}
-                                onClick={() => {
-                                  setCompanyHierarchyStep('organization');
-                                }}
-                                className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 disabled:cursor-default disabled:text-slate-500 disabled:hover:bg-transparent ${
-                                  organizationCrumbActive
-                                    ? 'bg-cyan-500/20 text-cyan-100'
-                                    : 'text-slate-100'
-                                }`}
-                              >
-                                {selectedOrganizationLabel}
-                              </button>
-                            </>
-                          )}
-                          {selectedTeamId && (
-                            <>
-                              <span className="text-slate-500">&gt;</span>
-                              <button
-                                type="button"
-                                disabled={!canNavigateToTeamStep}
-                                onClick={() => {
-                                  setCompanyHierarchyStep('team');
-                                }}
-                                className={`cursor-pointer rounded px-1 text-left hover:bg-slate-800/70 disabled:cursor-default disabled:text-slate-500 disabled:hover:bg-transparent ${
-                                  teamCrumbActive
-                                    ? 'bg-cyan-500/20 text-cyan-100'
-                                    : 'text-slate-100'
-                                }`}
-                              >
-                                {selectedTeamLabel}
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                      <div className="rounded-lg border border-slate-700/50 bg-slate-900/40 p-3">
-                        {companyHierarchyStep === 'company' && (
-                          <>
-                            <p className="mb-2 text-xs font-medium text-slate-200">Organizations</p>
-                            <div className="space-y-1.5">
-                              {organizationList.map(({ organization, teams }) => (
-                                <button
-                                  key={`org-select-${selectedCompanyId}-${organization.organizationId}`}
-                                  type="button"
-                                  onClick={() => {
-                                    setSelectedOrganizationByCompany(previous => ({
-                                      ...previous,
-                                      [selectedCompanyId]: organization.organizationId,
-                                    }));
-                                    setCompanyHierarchyStep('organization');
-                                  }}
-                                  className="w-full rounded-md border border-slate-700/60 bg-slate-800/60 px-2.5 py-2 text-left text-[11px] text-slate-200 hover:bg-slate-800/80"
-                                >
-                                  <p className="truncate font-medium">
-                                    {formatOrganizationLabel(organization.organizationId)}
-                                  </p>
-                                  <p className="text-[10px] text-slate-500">
-                                    {teams.length} teams {organization.isMember ? '• Member' : ''}
-                                  </p>
-                                </button>
-                              ))}
-                              {organizationList.length === 0 && !companyLoading && (
-                                <p className="text-[11px] text-slate-400">
-                                  No organizations in this company.
-                                </p>
-                              )}
-                            </div>
-                          </>
-                        )}
-
-                        {companyHierarchyStep === 'organization' && (
-                          <>
-                            <p className="mb-2 text-xs font-medium text-slate-200">Teams</p>
-                            <div className="space-y-1.5">
-                              {allTeamsForSelectedOrganization.map(team => {
-                                const pending = pendingTeamJoinRequestIds.has(team.teamId);
-                                const busy = joinRequestBusyId === `team:${team.teamId}`;
-                                return (
-                                  <div
-                                    key={`team-entry-${selectedCompanyId}-${selectedOrganizationId}-${team.teamId}`}
-                                    className="flex items-center justify-between gap-2 rounded-md border border-slate-700/60 bg-slate-800/60 px-2 py-1.5"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSelectedTeamByCompany(previous => ({
-                                          ...previous,
-                                          [selectedCompanyId]: team.teamId,
-                                        }));
-                                        setCompanyHierarchyStep('team');
-                                      }}
-                                      className="min-w-0 flex-1 text-left"
-                                    >
-                                      <p className="truncate text-[11px] font-medium text-slate-100">
-                                        {formatTeamLabel(team.teamId)}
-                                      </p>
-                                      <p className="text-[10px] text-slate-500">
-                                        {team.isMember
-                                          ? memberTeamRolesById.get(team.teamId)?.join(', ') ||
-                                            'Member'
-                                          : 'Not a member'}
-                                      </p>
-                                    </button>
-                                    {team.isMember ? (
-                                      <span className="text-[10px] text-emerald-300">Member</span>
-                                    ) : pending ? (
-                                      <span className="text-[10px] text-amber-300">Requested</span>
-                                    ) : (
-                                      <button
-                                        type="button"
-                                        disabled={busy}
-                                        onClick={() =>
-                                          void submitJoinRequest({
-                                            scopeType: 'team',
-                                            scopeId: team.teamId,
-                                            organizationId:
-                                              team.organizationId || selectedOrganizationId,
-                                          })
-                                        }
-                                        className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
-                                      >
-                                        {busy ? 'Requesting...' : 'Request Join'}
-                                      </button>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                              {allTeamsForSelectedOrganization.length === 0 && (
-                                <p className="text-[11px] text-slate-400">
-                                  No teams in selected organization.
-                                </p>
-                              )}
-                            </div>
-                          </>
-                        )}
-
-                        {companyHierarchyStep === 'team' && (
-                          <div className="space-y-4">
-                            <div>
-                              <p className="mb-2 text-xs font-medium text-slate-200">
-                                Members - {selectedTeamLabel}
-                              </p>
-                              {selectedTeamId && !isSelectedTeamMember && (
-                                <div className="mb-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2">
-                                  <p className="text-[10px] text-amber-200">
-                                    You are not a member of this team.
-                                  </p>
-                                  <div className="mt-1.5">
-                                    {selectedTeamJoinPending ? (
-                                      <span className="text-[10px] text-amber-300">
-                                        Join request pending
-                                      </span>
-                                    ) : canRequestSelectedTeam ? (
-                                      <button
-                                        type="button"
-                                        disabled={joinRequestBusyId === `team:${selectedTeamId}`}
-                                        onClick={() =>
-                                          void submitJoinRequest({
-                                            scopeType: 'team',
-                                            scopeId: selectedTeamId,
-                                            organizationId: selectedOrganizationId,
-                                          })
-                                        }
-                                        className="rounded-md border border-cyan-500/40 bg-cyan-500/15 px-2 py-1 text-[10px] text-cyan-100 hover:bg-cyan-500/25 disabled:opacity-50"
-                                      >
-                                        {joinRequestBusyId === `team:${selectedTeamId}`
-                                          ? 'Requesting...'
-                                          : 'Request Join'}
-                                      </button>
-                                    ) : null}
-                                  </div>
-                                </div>
-                              )}
-                              {selectedTeamId ? (
-                                <div className="space-y-1.5">
-                                  {selectedTeamUsers.map(member => (
-                                    <div
-                                      key={`selected-team-user-${selectedCompanyId}-${selectedTeamId}-${member.userId}`}
-                                      className="rounded-md border border-slate-700/60 bg-slate-800/60 px-3 py-2"
-                                    >
-                                      <p className="text-[11px] text-slate-100">
-                                        {member.userEmail}
-                                      </p>
-                                      <p className="text-[10px] text-slate-500">
-                                        {member.roles.join(', ') || 'Member'}
-                                      </p>
-                                    </div>
-                                  ))}
-                                  {selectedTeamUsers.length === 0 && (
-                                    <p className="text-[11px] text-slate-400">
-                                      No users loaded for this team yet.
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                                <p className="text-[11px] text-slate-400">
-                                  Select a team to view members.
-                                </p>
-                              )}
-                            </div>
-                            {canReviewJoinRequests && (
-                              <div>
-                                <p className="mb-2 text-xs font-medium text-slate-200">
-                                  Pending Join Requests
-                                </p>
-                                <div className="space-y-1.5">
-                                  {visibleAdminJoinRequests.map(request => (
-                                    <div
-                                      key={`admin-join-request-${request.id}`}
-                                      className="rounded-md border border-slate-700/60 bg-slate-800/60 px-2.5 py-2"
-                                    >
-                                      <p className="text-[11px] text-slate-100">
-                                        {request.userEmail || request.userId || 'Unknown user'}
-                                      </p>
-                                      <p className="text-[10px] text-slate-500">
-                                        {request.scopeType === 'team'
-                                          ? `Team: ${request.scopeId}`
-                                          : `Organization: ${request.scopeId}`}
-                                      </p>
-                                      <div className="mt-1.5 flex items-center gap-1.5">
-                                        <button
-                                          type="button"
-                                          disabled={Boolean(joinApprovalBusyId)}
-                                          onClick={() => void approveJoinRequest(request.id)}
-                                          className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[10px] text-emerald-100 hover:bg-emerald-500/25 disabled:opacity-50"
-                                        >
-                                          {joinApprovalBusyId === `approve:${request.id}`
-                                            ? 'Approving...'
-                                            : 'Approve'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          disabled={Boolean(joinApprovalBusyId)}
-                                          onClick={() => void rejectJoinRequest(request.id)}
-                                          className="rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-[10px] text-red-100 hover:bg-red-500/25 disabled:opacity-50"
-                                        >
-                                          {joinApprovalBusyId === `reject:${request.id}`
-                                            ? 'Rejecting...'
-                                            : 'Reject'}
-                                        </button>
-                                      </div>
-                                    </div>
-                                  ))}
-                                  {visibleAdminJoinRequests.length === 0 && (
-                                    <p className="text-[11px] text-slate-400">
-                                      No pending join requests for this organization.
-                                    </p>
-                                  )}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {companyLoading && (
-                      <p className="text-[11px] text-slate-400">Loading company data...</p>
-                    )}
-                    {companyError && <p className="text-[11px] text-red-300">{companyError}</p>}
-                  </div>
-                )}
-
-                {/* Preferences Tab */}
-                {settingsTab === 'preferences' && (
-                  <div className="grid grid-cols-2 gap-4">
-                    {/* Language Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-sky-500/10 flex items-center justify-center">
-                          <Globe size={16} className="text-sky-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settings.language')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settings.languageDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="relative">
-                        <button
-                          type="button"
-                          onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
-                          className="flex w-full items-center justify-between rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/70"
-                        >
-                          <span>{currentLanguageLabel}</span>
-                          <ChevronDown
-                            size={14}
-                            className={`text-slate-400 transition ${showLanguageDropdown ? 'rotate-180' : ''}`}
-                          />
-                        </button>
-                        {showLanguageDropdown && (
-                          <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-64 overflow-y-auto rounded-lg border border-slate-600/40 bg-slate-800 py-1 shadow-lg">
-                            {/* System Default Option */}
-                            <button
-                              type="button"
-                              onClick={() => handleLanguageChange(SYSTEM_LANGUAGE)}
-                              className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
-                            >
-                              <span className="flex flex-col items-start">
-                                <span>{t('settings.languageSystem')}</span>
-                                <span className="text-[11px] text-slate-400">
-                                  {t('settings.languageSystemDescription')}
-                                </span>
-                              </span>
-                              {languagePreference === SYSTEM_LANGUAGE && (
-                                <Check size={14} className="text-sky-400" />
-                              )}
-                            </button>
-                            <div className="my-1 border-t border-slate-700/60" />
-                            {/* Language Options */}
-                            {languageOptions.map(option => (
-                              <button
-                                key={option.code}
-                                type="button"
-                                onClick={() => handleLanguageChange(option.code)}
-                                className="flex w-full items-center justify-between px-3 py-2 text-sm text-slate-200 transition hover:bg-slate-700/60"
-                              >
-                                <span className="flex flex-col items-start">
-                                  <span>{option.nativeName}</span>
-                                  <span className="text-[11px] text-slate-400">
-                                    {option.englishName}
-                                  </span>
-                                </span>
-                                {languagePreference === option.code && (
-                                  <Check size={14} className="text-sky-400" />
-                                )}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Tool Approval Mode Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                          <Bot size={16} className="text-emerald-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settings.toolApprovalMode')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settings.toolApprovalModeDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div
-                        className="flex items-center justify-between"
-                        title={t('settings.toolApprovalModeHint')}
-                      >
-                        <span className="text-xs text-slate-400 cursor-help">
-                          {t('settings.toolApprovalModeLabel')}
-                        </span>
-                        <select
-                          value={toolApprovalMode === 'read_only' ? 'read_only' : 'all'}
-                          onChange={e =>
-                            setToolApprovalMode(
-                              e.target.value === 'read_only' ? 'read_only' : 'all'
-                            )
-                          }
-                          className="rounded-md border border-slate-700/70 bg-slate-900 px-2.5 py-1 text-[11px] sm:text-xs font-medium text-white focus:border-slate-600 focus:outline-none focus:ring-1 focus:ring-slate-500/50"
-                        >
-                          <option value="all" className="bg-slate-900 text-slate-100">
-                            {t('settings.toolApprovalAll')}
-                          </option>
-                          <option value="read_only" className="bg-slate-900 text-slate-100">
-                            {t('settings.toolApprovalReadOnly')}
-                          </option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Wake Word Summon Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-sky-500/10 flex items-center justify-center">
-                          <Mic size={16} className="text-sky-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settings.wakeWordSummon')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settings.wakeWordSummonDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex-1">
-                          <p className="text-[11px] text-sky-300">
-                            {t('settings.wakeWordSummonWarning')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setWakeWordSummonEnabled(!wakeWordSummonEnabled)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            wakeWordSummonEnabled ? 'bg-sky-500' : 'bg-slate-600/50'
-                          }`}
-                          title={t('settings.wakeWordSummonDescription')}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              wakeWordSummonEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      {wakeWordSummonEnabled && (
-                        <div className="mt-3 pt-3 border-t border-slate-700/40">
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex-1">
-                              <p className="text-[11px] font-medium text-slate-300">
-                                {t('settingsDialog.openAs')}
-                              </p>
-                              <p className="text-[10px] text-slate-500">
-                                {t('settingsDialog.openAsDescription')}
-                              </p>
-                            </div>
-                            <select
-                              value={wakeWordSummonMode}
-                              onChange={e =>
-                                setWakeWordSummonMode(e.target.value as 'voice' | 'text')
-                              }
-                              className="h-8 rounded-lg border border-slate-600/50 bg-slate-700/50 px-2.5 text-xs text-slate-200 focus:border-sky-500/50 focus:outline-none focus:ring-1 focus:ring-sky-500/30"
-                            >
-                              <option value="voice">{t('settingsDialog.voiceMode')}</option>
-                              <option value="text">{t('settingsDialog.textMode')}</option>
-                            </select>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Proactive Agent Mode Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                          <Eye size={16} className="text-violet-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settings.proactiveAgentMode')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settings.proactiveAgentModeDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.shareFrontmostAppContext')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setProactiveAgentModeEnabled(!proactiveAgentModeEnabled)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            proactiveAgentModeEnabled ? 'bg-violet-500' : 'bg-slate-600/50'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              proactiveAgentModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Agent Learning Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center">
-                          <BrainCircuit size={16} className="text-emerald-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.agentLearningTitle')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.agentLearningDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.enableLearningProposals')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setAgentLearningEnabled(!agentLearningEnabled)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            agentLearningEnabled ? 'bg-emerald-500' : 'bg-slate-600/50'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              agentLearningEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Speech Corrections Card */}
-                    <SttCorrectionsCard />
-                  </div>
-                )}
-
-                {/* Accessibility Tab */}
-                {settingsTab === 'accessibility' && (
-                  <div className="space-y-3">
-                    {/* Biometric Authentication Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                          <Fingerprint size={16} className="text-amber-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.biometricAuthentication')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.biometricRequireTouchId')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.biometricVerifyIdentity')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setBiometricToolApprovalEnabled(!biometricToolApprovalEnabled)
-                          }
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            biometricToolApprovalEnabled ? 'bg-amber-500' : 'bg-slate-600/50'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              biometricToolApprovalEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Speak Reasoning Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-purple-500/10 flex items-center justify-center">
-                          <BrainCircuit size={16} className="text-purple-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.speakReasoningTitle')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.speakReasoningDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.speakReasoningHint')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setSpeakReasoningEnabled(!speakReasoningEnabled)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            speakReasoningEnabled ? 'bg-purple-500' : 'bg-slate-600/50'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              speakReasoningEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Voice-Based Approvals Card */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
-                          <Mic size={16} className="text-cyan-400" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.voiceApprovalsTitle')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.voiceApprovalsDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.voiceApprovalsHint')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setVoiceBasedApprovalsEnabled(!voiceBasedApprovalsEnabled)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            voiceBasedApprovalsEnabled ? 'bg-cyan-500' : 'bg-slate-600/50'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              voiceBasedApprovalsEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* AI Providers Tab */}
-                {settingsTab === 'ai' && (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
-                      {/* Chat AI Provider Card */}
-                      <div className={settingsCardClassName}>
-                        <div className="flex items-center gap-2.5 mb-3">
-                          <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
-                            {chatProvider ? (
-                              <img
-                                src={getAssetPath(getProviderLogoFile(chatProvider))}
-                                alt={chatProvider}
-                                className="w-5 h-5 object-contain"
-                              />
-                            ) : (
-                              <Bot size={16} className="text-blue-400" />
-                            )}
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-slate-100">
-                              {t('settings.chatAi')}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {chatProvider
-                                ? `${providerDisplayLabel(chatProvider)}${chatModel ? ` (${chatModel})` : ''}`
-                                : t('settings.notConfigured')}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const allowed = await requireSettingsAuth(
-                              t('settingsDialog.authReasonUpdateChatModel')
-                            );
-                            if (allowed) {
-                              await openSetupStepper('provider');
-                            }
-                          }}
-                          className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                        >
-                          {chatProvider ? t('settings.configure') : t('settings.setup')}
-                        </button>
-                      </div>
-
-                      {showVisionProviderCard ? (
-                        <div className={settingsCardClassName}>
-                          {/* Vision AI Provider Card (hidden for now) */}
-                          <div className="flex items-center gap-2.5 mb-3">
-                            <div className="w-8 h-8 rounded-lg bg-white flex items-center justify-center overflow-hidden">
-                              {visionProvider ? (
-                                <img
-                                  src={getAssetPath(getProviderLogoFile(visionProvider))}
-                                  alt={visionProvider}
-                                  className="w-5 h-5 object-contain"
-                                />
-                              ) : (
-                                <Bot size={16} className="text-purple-400" />
-                              )}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium text-slate-100">
-                                {t('settings.visionAi')}
-                              </p>
-                              <p className="text-[11px] text-slate-400 truncate">
-                                {visionProvider
-                                  ? `${providerDisplayLabel(visionProvider)}${visionModel ? ` (${visionModel})` : ''}`
-                                  : t('settings.notConfigured')}
-                              </p>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const allowed = await requireSettingsAuth(
-                                t('settingsDialog.authReasonUpdateVisionModel')
-                              );
-                              if (allowed) {
-                                await openSetupStepper('vision-provider');
-                              }
-                            }}
-                            className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                          >
-                            {visionProvider ? t('settings.configure') : t('settings.setup')}
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-
-                    {/* Voice Settings */}
-                    <div className="grid grid-cols-2 gap-3">
-                      {/* TTS Card */}
-                      <div className={settingsCardClassName}>
-                        <div className="flex items-center gap-2.5 mb-3">
-                          <div className="w-8 h-8 rounded-lg bg-green-500/10 flex items-center justify-center">
-                            <Speaker size={16} className="text-green-400" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-slate-100">
-                              {t('settings.textToSpeech')}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {ttsModel || t('settings.notConfigured')}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const allowed = await requireSettingsAuth(
-                              t('settingsDialog.authReasonUpdateTts')
-                            );
-                            if (allowed) {
-                              setVoiceSettingsMode('tts');
-                            }
-                          }}
-                          className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                        >
-                          {t('settings.configure')}
-                        </button>
-                      </div>
-
-                      {/* STT Card */}
-                      <div className={settingsCardClassName}>
-                        <div className="flex items-center gap-2.5 mb-3">
-                          <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                            <Mic size={16} className="text-amber-400" />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-slate-100">
-                              {t('settings.speechRecognition')}
-                            </p>
-                            <p className="text-[11px] text-slate-400 truncate">
-                              {t('settingsDialog.sttModelWhisper')}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            const allowed = await requireSettingsAuth(
-                              t('settingsDialog.authReasonUpdateStt')
-                            );
-                            if (allowed) {
-                              setVoiceSettingsMode('stt');
-                            }
-                          }}
-                          className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                        >
-                          {t('settings.configure')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* System Tab */}
-                {settingsTab === 'system' && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className={`col-span-2 ${settingsCardClassName}`}>
-                      <ComputerMetricsCards containerClassName="mb-0" />
-                      <div className="mt-4 border-t border-slate-700/40 pt-4">
-                        <p className="mb-3 text-[11px] text-slate-400">
-                          {t('settingsDialog.emergencyKillSwitchDescription')}
-                        </p>
-                        <button
-                          type="button"
-                          disabled={isActivatingEmergencyKillSwitch}
-                          onClick={() => void activateEmergencyKillSwitch()}
-                          className="w-full px-3 py-1.5 text-xs font-medium text-red-300 bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {isActivatingEmergencyKillSwitch
-                            ? t('settingsDialog.activating')
-                            : t('settingsDialog.activateEmergencyKillSwitch')}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* App Version & Updates */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-slate-700/50 flex items-center justify-center">
-                          <Download size={16} className="text-slate-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {isElectron
-                              ? t('settingsDialog.versionLabel', { version: appVersion || '0.4.0' })
-                              : t('settingsDialog.appUpdates')}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {isElectron
-                              ? updateStatus.updateDownloaded
-                                ? t('setup.readyToInstall')
-                                : updateStatus.isDownloading
-                                  ? t('common.status.processing')
-                                  : updateStatus.isChecking
-                                    ? t('common.status.checking')
-                                    : updateStatus.version
-                                      ? t('settingsDialog.versionAvailable', {
-                                          version: updateStatus.version,
-                                        })
-                                      : t('settingsDialog.upToDate')
-                              : t('settingsDialog.desktopAppRequired')}
-                          </p>
-                        </div>
-                      </div>
-                      {isElectron ? (
-                        updateStatus.updateDownloaded ? (
-                          <div className="flex items-center justify-center gap-1.5 text-xs text-green-400">
-                            <CheckCircle size={14} />
-                            <span>{t('setup.readyToInstall')}</span>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={
-                              updateStatus.version
-                                ? async () => {
-                                    await p1_systemTools.system(
-                                      { action: 'update', updateAction: 'download' },
-                                      'User clicked download update button'
-                                    );
-                                  }
-                                : handleCheckForUpdates
-                            }
-                            disabled={
-                              isCheckingUpdates ||
-                              updateStatus.isChecking ||
-                              updateStatus.isDownloading
-                            }
-                            className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
-                          >
-                            {isCheckingUpdates || updateStatus.isChecking
-                              ? t('common.status.checking')
-                              : updateStatus.isDownloading
-                                ? t('common.status.processing')
-                                : updateStatus.version
-                                  ? t('common.action.download')
-                                  : t('settings.checkForUpdates')}
-                          </button>
-                        )
-                      ) : (
-                        <p className="text-[11px] text-slate-500 text-center">
-                          {t('settingsDialog.desktopAppRequired')}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Guided Setup */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-cyan-500/10 flex items-center justify-center">
-                          <BrainCircuit size={16} className="text-cyan-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.guidedSetup')}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {t('settingsDialog.guidedSetupDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={openUnifiedSetup}
-                        className="w-full px-3 py-1.5 text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-500/40 rounded-lg transition-colors"
-                      >
-                        {t('settingsDialog.systemSetup')}
-                      </button>
-                    </div>
-
-                    {/* Clear Session Data */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                          <AlertOctagon size={16} className="text-amber-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.clearSessionData')}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {t('settingsDialog.clearSessionDataDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (window.confirm(t('settingsDialog.clearSessionDataConfirm'))) {
-                            await p1_chatTools.chat(
-                              { action: 'delete_all' },
-                              'User requested clear all sessions'
-                            );
-                            alert(t('settingsDialog.sessionDataCleared'));
-                          }
-                        }}
-                        className="w-full px-3 py-1.5 text-xs font-medium text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded-lg transition-colors"
-                      >
-                        {t('settingsDialog.clearAllSessions')}
-                      </button>
-                    </div>
-
-                    <div className="rounded-xl border border-amber-500/25 bg-amber-500/6 p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-2.5">
-                          <div className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/10">
-                            <FlaskConical size={16} className="text-amber-300" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-amber-100">
-                              {t('settings.developerMode')}
-                            </p>
-                            <p className="mt-1 text-[11px] text-amber-200/80">
-                              {t('settings.developerModeDescription')}
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-pressed={developerModeEnabled}
-                          onClick={() => {
-                            const nextValue = !developerModeEnabled;
-                            void setDeveloperModeEnabled(nextValue);
-                            setSettingsTab(nextValue ? 'developer' : 'system');
-                          }}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                            developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
-                          }`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                      {developerModeEnabled ? (
-                        <button
-                          type="button"
-                          onClick={() => setSettingsTab('developer')}
-                          className="mt-4 w-full rounded-lg border border-amber-400/35 bg-amber-500/14 px-3 py-2 text-xs font-medium text-amber-100 transition-colors hover:bg-amber-500/22"
-                        >
-                          Open developer settings
-                        </button>
-                      ) : null}
-                    </div>
-
-                    {/* Bug Reports */}
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center">
-                          <AlertOctagon size={16} className="text-rose-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.bugReports')}
-                          </p>
-                          <p className="text-[11px] text-slate-400 truncate">
-                            {t('settingsDialog.bugReportsDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setIsBugDialogOpen(true)}
-                        className="w-full px-3 py-1.5 text-xs font-medium text-rose-100 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 rounded-lg transition-colors"
-                      >
-                        {t('settingsDialog.viewBugReports')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Developer Tab */}
-                {developerTabVisible && settingsTab === 'developer' && (
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-amber-500/10 flex items-center justify-center">
-                          <FlaskConical size={16} className="text-amber-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.sttDebugging')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.sttDebuggingDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!interactiveLearningEnabled) {
-                            void setInteractiveLearningEnabled(true);
-                          }
-                          window.electronAPI?.invoke?.('interactive-learning:open', {});
-                        }}
-                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                      >
-                        {t('settingsDialog.openReviewWindow')}
-                      </button>
-                    </div>
-
-                    <div className={settingsWarningCardClassName}>
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex-1">
-                          <div className="flex items-center gap-2">
-                            <p className="text-sm font-medium text-amber-100">
-                              {t('settingsDialog.diarization')}
-                            </p>
-                            <span className="rounded-full border border-amber-400/50 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold tracking-wide text-amber-200">
-                              {t('settingsDialog.experimental')}
-                            </span>
-                          </div>
-                          <p className="mt-1 text-[11px] text-amber-200/80">
-                            {t('settingsDialog.diarizationDescription')}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInteractiveLearningDiarizationEnabled(
-                              !interactiveLearningDiarizationEnabled
-                            )
-                          }
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                        ${interactiveLearningDiarizationEnabled ? 'bg-amber-500' : 'bg-slate-600/50'}`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              interactiveLearningDiarizationEnabled
-                                ? 'translate-x-4'
-                                : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-slate-500/10 flex items-center justify-center">
-                          <Bot size={16} className="text-slate-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.hiddenChats')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.hiddenChatsDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.showHiddenChats')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setShowHiddenChats(!showHiddenChats)}
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                        ${showHiddenChats ? 'bg-slate-500' : 'bg-slate-600/50'}`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              showHiddenChats ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-slate-500/10 flex items-center justify-center">
-                          <Eye size={16} className="text-slate-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.enterpriseExtensionSetup')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.enterpriseExtensionSetupDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-slate-400">
-                          {t('settingsDialog.viewEnterpriseExtensionSetup')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setShowEnterpriseExtensionSetup(!showEnterpriseExtensionSetup)
-                          }
-                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition
-                        ${showEnterpriseExtensionSetup ? 'bg-slate-500' : 'bg-slate-600/50'}`}
-                        >
-                          <span
-                            className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                              showEnterpriseExtensionSetup ? 'translate-x-4' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className={settingsCardClassName}>
-                      <div className="flex items-center gap-2.5 mb-3">
-                        <div className="w-8 h-8 rounded-lg bg-violet-500/10 flex items-center justify-center">
-                          <Eye size={16} className="text-violet-300" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-slate-100">
-                            {t('settingsDialog.proactiveLearning')}
-                          </p>
-                          <p className="text-[11px] text-slate-400">
-                            {t('settingsDialog.proactiveLearningDescription')}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          window.electronAPI?.invoke?.('proactive-learning:open', {});
-                        }}
-                        className="w-full px-3 py-1.5 text-xs font-medium text-slate-100 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
-                      >
-                        {t('settingsDialog.openProactiveLearningWindow')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
+          <SettingsSectionShell
+            sectionLabel={selectedSettingsTabMeta.label}
+            activeItemId={selectedSettingsSectionMeta?.id || ''}
+            items={settingsSectionItems}
+            onItemSelect={setActiveSettingsSectionId}
+            onClose={onClose}
+          >
+            {renderActiveSettingsContent()}
+          </SettingsSectionShell>
         </AnchoredDialog>
       </Dialog>
       <SettingsLoginDialog
