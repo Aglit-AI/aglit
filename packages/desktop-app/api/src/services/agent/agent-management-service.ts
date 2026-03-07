@@ -20,6 +20,8 @@ import {
   getToolSchema,
   isFinalizationTool,
   JSONRPCResponse,
+  normalizeProviderInput,
+  resolveProviderModelSelection,
   SessionSecuritySnapshot,
   VersionChange,
 } from '@aglit-ai/types';
@@ -718,11 +720,19 @@ export class AgentManagementService {
     if (!hasExplicitModel && this.systemSettingsService) {
       try {
         const settings = await this.systemSettingsService.getSettings();
-        const defaultModel =
+        const systemProvider = normalizeProviderInput(
+          typeof settings.providerSettings?.chatProvider === 'string'
+            ? settings.providerSettings.chatProvider
+            : typeof agent.providerSettings?.chatProvider === 'string'
+              ? agent.providerSettings.chatProvider
+              : undefined
+        );
+        const configuredModel =
           typeof settings.providerSettings?.chatModel === 'string' &&
           settings.providerSettings.chatModel.trim().length > 0
             ? settings.providerSettings.chatModel.trim()
             : null;
+        const defaultModel = resolveProviderModelSelection(systemProvider, configuredModel);
         if (defaultModel) {
           return {
             ...agent,
