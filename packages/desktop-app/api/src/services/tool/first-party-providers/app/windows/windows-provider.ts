@@ -8,36 +8,40 @@ import {
 import { singleton } from 'tsyringe';
 import { ToolExecutionContext } from '../../../tool-provider-types';
 import { BaseTool } from '../../base-tool';
-import { WindowsCalendarTool } from './tools/calendar';
-import { WindowsContactsTool } from './tools/contacts';
-import { WindowsMailTool } from './tools/mail';
-import { WindowsNotesTool } from './tools/notes';
 import { WindowsPhotosTool } from './tools/photos';
-import { WindowsRemindersTool } from './tools/reminders';
 
 type WindowsToolCtor = new () => BaseTool;
+type LazyToolSpec = {
+  modulePath: string;
+  exportName: string;
+};
 
 @singleton()
 export class WindowsProvider {
   name = 'windows';
   requiresAuth = false;
   private tools: Map<string, BaseTool> = new Map();
+  private readonly lazyToolSpecs: Record<string, LazyToolSpec> = {
+    office_app_mail: { modulePath: './tools/mail', exportName: 'WindowsMailTool' },
+    office_app_calendar: { modulePath: './tools/calendar', exportName: 'WindowsCalendarTool' },
+    office_app_contacts: { modulePath: './tools/contacts', exportName: 'WindowsContactsTool' },
+    office_app_notes: { modulePath: './tools/notes', exportName: 'WindowsNotesTool' },
+    office_app_reminders: {
+      modulePath: './tools/reminders',
+      exportName: 'WindowsRemindersTool',
+    },
+  };
 
   constructor() {
-    this.registerTools([WindowsPhotosTool, WindowsMailTool]);
-    this.registerTools([
-      WindowsCalendarTool,
-      WindowsContactsTool,
-      WindowsNotesTool,
-      WindowsRemindersTool,
-    ]);
+    // Keep Photos available even if optional tools fail to load in this environment.
+    this.registerTools([WindowsPhotosTool], true);
   }
 
   hasTool(toolId: string): boolean {
     return this.tools.has(toolId);
   }
 
-  private registerTools(toolClasses: WindowsToolCtor[]) {
+  private registerTools(toolClasses: WindowsToolCtor[], throwOnError: boolean) {
     for (const ToolClass of toolClasses) {
       try {
         const tool = new ToolClass();
@@ -48,9 +52,30 @@ export class WindowsProvider {
         }
         this.tools.set(tool.id, tool);
       } catch (error) {
-        console.error(`❌ [WindowsProvider] Failed to register tool ${ToolClass.name}:`, error);
-        throw error;
+        console.error(`[WindowsProvider] Failed to register tool ${ToolClass.name}:`, error);
+        if (throwOnError) {
+          throw error;
+        }
       }
+    }
+  }
+
+  private tryLazyLoadTool(toolName: string): void {
+    const spec = this.lazyToolSpecs[toolName];
+    if (!spec || this.tools.has(toolName)) {
+      return;
+    }
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const moduleExports = require(spec.modulePath) as Record<string, unknown>;
+      const ToolClass = moduleExports[spec.exportName] as WindowsToolCtor | undefined;
+      if (!ToolClass) {
+        throw new Error(`Missing export ${spec.exportName}`);
+      }
+      this.registerTools([ToolClass], false);
+    } catch (error) {
+      console.warn(`[WindowsProvider] Optional tool "${toolName}" unavailable:`, error);
     }
   }
 
@@ -64,11 +89,15 @@ export class WindowsProvider {
         content: [
           {
             type: 'text',
-            text: '❌ **Error**: Windows tools are only available on Windows systems.',
+            text: 'Error: Windows tools are only available on Windows systems.',
           },
         ],
         isError: true,
       };
+    }
+
+    if (!this.tools.has(toolName)) {
+      this.tryLazyLoadTool(toolName);
     }
 
     const tool = this.tools.get(toolName);
@@ -77,7 +106,7 @@ export class WindowsProvider {
         content: [
           {
             type: 'text',
-            text: `❌ **Error**: Unknown Windows tool: ${toolName}`,
+            text: `Error: Unknown Windows tool: ${toolName}`,
           },
         ],
         isError: true,

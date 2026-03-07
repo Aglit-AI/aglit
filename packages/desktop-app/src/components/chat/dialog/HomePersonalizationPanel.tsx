@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomeMusicPersonalization, HomePersonalization } from '@aglit-ai/types';
-import { ExternalLink, Pause, Play } from 'lucide-react';
+import { ExternalLink, Pause, Play, Sparkles } from 'lucide-react';
 
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
@@ -25,6 +25,7 @@ type ToolResult = {
 const WAVEFORM_BAR_COUNT = 24;
 const WAVEFORM_INTERVAL_MS = 140;
 const PLAYLIST_ROTATE_INTERVAL_MS = 26000;
+const BACKGROUND_ROTATE_INTERVAL_MS = 22000;
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {
   if (typeof raw !== 'string' || raw.trim().length === 0) {
@@ -72,8 +73,10 @@ export function HomePersonalizationPanel({
   const [loading, setLoading] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [activeMusicIndex, setActiveMusicIndex] = useState(0);
   const [isLocalPlaying, setIsLocalPlaying] = useState(false);
+  const [spotifyAlbumArtUrl, setSpotifyAlbumArtUrl] = useState<string | null>(null);
   const [waveformBars, setWaveformBars] = useState<number[]>(() => createInitialWaveform());
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -110,13 +113,15 @@ export function HomePersonalizationPanel({
           focus: false,
           message:
             `Create a Daily Glint for agent "${agentId}". ` +
+            'Make the run checklist explicit and complete all three quotas before finishing: 5 songs generated/downloaded, 5 backgrounds generated/exported, and 5 proactive tasks most likely to be clicked. ' +
             'Use p1_system action="update_home_background" with an items list. ' +
             'Use p1_system action="update_home_music" with an items list. ' +
             'For music items, set source="spotify" for Spotify tracks and source="generated" for downloaded Suno tracks. ' +
             'If no playable music was produced, explicitly call update_home_music with items: []. ' +
             'Use p1_system action="update_home_theme" for dynamic colors and fonts. ' +
             'When useful, create proactive link cards with p1_task action="create_ephemeral_native_link_task". ' +
-            'Include a good mix across news, weather, shopping, and entertainment opportunities (with imageUrl when available).',
+            'Include a good mix across news, weather, shopping, and entertainment opportunities (with imageUrl when available). ' +
+            'For weather cards, include concrete today weather values in the task title (location + temp + condition) and prefer a screenshot-style weather preview image.',
         },
         x_aglit_ai_tool_reason: `UI: Ask Myra to create Daily Glint for ${agentId}`,
       });
@@ -186,7 +191,11 @@ export function HomePersonalizationPanel({
     }
   }, [agentId, loading, onPersonalizationChange, resetting, showToast]);
 
-  const primaryBackground = personalization?.backgrounds?.[0] ?? null;
+  const backgroundItems = useMemo(() => {
+    const candidates = personalization?.backgrounds ?? [];
+    return candidates.filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)));
+  }, [personalization?.backgrounds]);
+  const activeBackground = backgroundItems[activeBackgroundIndex] ?? null;
   const musicItems = useMemo(() => {
     const candidates = personalization?.music ?? [];
     return candidates.filter(item => {
@@ -199,8 +208,8 @@ export function HomePersonalizationPanel({
   const hasMusicQueue = musicItems.length > 0;
 
   const backgroundAssetUrl = useMemo(() => {
-    return toResolvedAssetUrl(primaryBackground?.assetUrl);
-  }, [primaryBackground?.assetUrl]);
+    return toResolvedAssetUrl(activeBackground?.assetUrl);
+  }, [activeBackground?.assetUrl]);
 
   const localMusicAssetUrl = useMemo(
     () => toResolvedAssetUrl(activeMusic?.assetUrl),
@@ -214,6 +223,49 @@ export function HomePersonalizationPanel({
     () => toSpotifyTrackUrl(activeMusic?.spotifyTrackUrl),
     [activeMusic?.spotifyTrackUrl]
   );
+  useEffect(() => {
+    if (albumArtAssetUrl) {
+      setSpotifyAlbumArtUrl(albumArtAssetUrl);
+      return;
+    }
+    if (!spotifyTrackUrl) {
+      setSpotifyAlbumArtUrl(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let cancelled = false;
+    const resolveAlbumArt = async () => {
+      try {
+        const response = await fetch(
+          `https://open.spotify.com/oembed?url=${encodeURIComponent(spotifyTrackUrl)}`,
+          { signal: controller.signal }
+        );
+        if (!response.ok) {
+          if (!cancelled) {
+            setSpotifyAlbumArtUrl(null);
+          }
+          return;
+        }
+        const payload = (await response.json()) as { thumbnail_url?: string };
+        const thumbnail =
+          typeof payload.thumbnail_url === 'string' ? payload.thumbnail_url.trim() : '';
+        if (!cancelled) {
+          setSpotifyAlbumArtUrl(thumbnail.length > 0 ? thumbnail : null);
+        }
+      } catch {
+        if (!cancelled) {
+          setSpotifyAlbumArtUrl(null);
+        }
+      }
+    };
+
+    void resolveAlbumArt();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [albumArtAssetUrl, spotifyTrackUrl]);
   const isSpotifyTrack = Boolean(spotifyTrackUrl);
   const hasLocalAudio = Boolean(localMusicAssetUrl);
   const isSpotifyOnlyTrack = isSpotifyTrack && !hasLocalAudio;
@@ -225,6 +277,27 @@ export function HomePersonalizationPanel({
       activeMusic?.source === 'mixed' ||
       !isSpotifyTrack);
   const sourceLabel = isSpotifyOnlyTrack ? 'Spotify' : isSunoLikeTrack ? 'Suno' : 'Generated';
+  const effectiveAlbumArtUrl = spotifyAlbumArtUrl ?? albumArtAssetUrl;
+
+  useEffect(() => {
+    if (backgroundItems.length === 0) {
+      setActiveBackgroundIndex(0);
+      return;
+    }
+    setActiveBackgroundIndex(current => (current < backgroundItems.length ? current : 0));
+  }, [backgroundItems.length]);
+
+  useEffect(() => {
+    if (backgroundItems.length <= 1) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveBackgroundIndex(current => (current + 1) % backgroundItems.length);
+    }, BACKGROUND_ROTATE_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [backgroundItems.length]);
 
   useEffect(() => {
     if (musicItems.length === 0) {
@@ -311,7 +384,7 @@ export function HomePersonalizationPanel({
     <>
       {backgroundAssetUrl ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
-          {primaryBackground?.mediaType === 'video' ? (
+          {activeBackground?.mediaType === 'video' ? (
             <SecureVideo
               src={backgroundAssetUrl}
               className="h-full w-full object-cover opacity-25"
@@ -340,14 +413,23 @@ export function HomePersonalizationPanel({
                 : 'border border-cyan-300/40 bg-slate-950/84 shadow-[0_10px_30px_rgba(2,6,23,0.42)]'
             }`}
           >
-            {albumArtAssetUrl ? (
+            {effectiveAlbumArtUrl ? (
               <div className="pointer-events-none absolute inset-0 rounded-full opacity-40">
                 <SecureImage
-                  src={albumArtAssetUrl}
+                  src={effectiveAlbumArtUrl}
                   className="h-full w-full rounded-full object-cover blur-lg"
                   alt=""
                 />
               </div>
+            ) : null}
+            {effectiveAlbumArtUrl ? (
+              <span className="relative inline-flex h-8 w-8 shrink-0 overflow-hidden rounded-md border border-white/20 bg-slate-900/70">
+                <SecureImage
+                  src={effectiveAlbumArtUrl}
+                  className="h-full w-full object-cover"
+                  alt=""
+                />
+              </span>
             ) : null}
             <button
               type="button"
@@ -417,17 +499,23 @@ export function HomePersonalizationPanel({
         }`}
       >
         {panelOpen ? (
-          <div className="w-[320px] rounded-3xl border border-slate-700/70 bg-slate-950/92 p-4 shadow-2xl backdrop-blur">
-            <div className="mb-1 text-sm font-semibold text-slate-50">Daily Glint</div>
-            <div className="mb-3 text-xs leading-5 text-slate-300">
-              This will execute a task that will create a personalized home page by searching your
-              recent photos, browser history, and recent chats. It may send information to 3rd party
-              software like ChatGPT, Grok, or Suno to create a tailored content. Continue?
+          <div className="w-[338px] overflow-hidden rounded-[28px] border border-sky-400/20 bg-slate-950/92 shadow-[0_28px_90px_-42px_rgba(14,165,233,0.65)] backdrop-blur-xl">
+            <div className="border-b border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.22),transparent_42%),linear-gradient(135deg,rgba(15,23,42,0.96),rgba(2,6,23,0.92))] px-4 py-4">
+              <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-sky-300/20 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-100/80">
+                <Sparkles className="h-3 w-3" />
+                Home Remix
+              </div>
+              <div className="dashboard-title text-lg font-semibold text-white">Daily Glint</div>
+              <div className="mt-1 text-xs leading-5 text-slate-300">
+                Refresh the dashboard with a personalized scene built from your recent photos,
+                browser activity, and chats. It can use connected providers like ChatGPT, Grok, or
+                Suno when needed.
+              </div>
             </div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 px-4 py-3">
               <button
                 type="button"
-                className="rounded-full border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
+                className="rounded-full border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
                 onClick={() => setPanelOpen(false)}
                 disabled={loading || resetting}
               >
@@ -435,7 +523,7 @@ export function HomePersonalizationPanel({
               </button>
               <button
                 type="button"
-                className="rounded-full border border-slate-600 px-3 py-2 text-xs font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-full border border-slate-600/80 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => void handleResetDesign()}
                 disabled={loading || resetting}
               >
@@ -443,7 +531,7 @@ export function HomePersonalizationPanel({
               </button>
               <button
                 type="button"
-                className="rounded-full bg-amber-300 px-4 py-2 text-xs font-semibold text-slate-950 transition hover:bg-amber-200 disabled:cursor-not-allowed disabled:opacity-50"
+                className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => void handlePersonalize()}
                 disabled={loading || resetting}
               >
@@ -455,13 +543,24 @@ export function HomePersonalizationPanel({
 
         <button
           type="button"
-          className="group relative overflow-hidden rounded-full border border-cyan-400/35 bg-gradient-to-r from-blue-600 via-blue-500 to-sky-500 px-3.5 py-2 text-white shadow-[0_0_24px_rgba(59,130,246,0.24)] transition-all duration-300 hover:scale-[1.02] hover:shadow-[0_0_38px_rgba(59,130,246,0.42)]"
+          className="group relative isolate overflow-hidden rounded-[24px] border border-sky-300/20 bg-slate-950/88 px-3 py-3 text-left text-white shadow-[0_26px_70px_-40px_rgba(14,165,233,0.9)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:border-sky-200/35 hover:shadow-[0_34px_90px_-42px_rgba(56,189,248,0.95)]"
           onClick={() => setPanelOpen(open => !open)}
         >
-          <span className="pointer-events-none absolute inset-0 bg-[linear-gradient(120deg,transparent,rgba(255,255,255,0.2),transparent)] opacity-0 transition duration-300 group-hover:translate-x-full group-hover:opacity-100" />
-          <span className="relative flex items-center gap-2">
-            <span className="chat-title-script text-[13px] leading-[0.9] tracking-[0.01em]">
-              Daily Glint
+          <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.28),transparent_36%),linear-gradient(135deg,rgba(30,41,59,0.94),rgba(2,6,23,0.9))]" />
+          <span className="pointer-events-none absolute inset-[1px] rounded-[23px] border border-white/8 bg-[linear-gradient(180deg,rgba(15,23,42,0.2),rgba(15,23,42,0.65))]" />
+          <span className="pointer-events-none absolute -right-8 top-2 h-20 w-20 rounded-full bg-cyan-300/10 blur-2xl transition duration-300 group-hover:bg-cyan-200/20" />
+          <span className="relative flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-cyan-200/20 bg-white/8 text-cyan-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+              <Sparkles className="h-4 w-4" />
+            </span>
+            <span className="flex min-w-0 flex-col">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100/70">
+                Home Remix
+              </span>
+              <span className="dashboard-title text-[15px] font-semibold leading-tight text-white">
+                Daily Glint
+              </span>
+              <span className="text-[11px] text-slate-300">Refresh your dashboard mood</span>
             </span>
           </span>
         </button>

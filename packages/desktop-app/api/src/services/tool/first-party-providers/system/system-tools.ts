@@ -48,6 +48,7 @@ import {
 } from '../terminal/terminal-proof-image-service';
 import { AgentLearningService } from '../../../agent/agent-learning-service';
 import { AgentManagementService } from '../../../agent/agent-management-service';
+import { ROOT_AGENT_ID } from '../../../agent/system/root-agent';
 import {
   applyAgentGlobalMemoryUpdates,
   readAgentMemories,
@@ -1044,10 +1045,7 @@ export class SystemToolsProvider {
     const agentId =
       typeof args.agentId === 'string' && args.agentId.trim().length > 0
         ? args.agentId.trim()
-        : context?.agentId;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required.', { windowId: 'system' });
-    }
+        : ROOT_AGENT_ID;
     const rawItems =
       Array.isArray(args.items) || Array.isArray(args.backgrounds)
         ? Array.isArray(args.items)
@@ -1125,10 +1123,7 @@ export class SystemToolsProvider {
     const agentId =
       typeof args.agentId === 'string' && args.agentId.trim().length > 0
         ? args.agentId.trim()
-        : context?.agentId;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required.', { windowId: 'system' });
-    }
+        : ROOT_AGENT_ID;
     const rawItems =
       Array.isArray(args.items) || Array.isArray(args.music)
         ? Array.isArray(args.items)
@@ -1221,10 +1216,7 @@ export class SystemToolsProvider {
     const agentId =
       typeof args.agentId === 'string' && args.agentId.trim().length > 0
         ? args.agentId.trim()
-        : context?.agentId;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required.', { windowId: 'system' });
-    }
+        : ROOT_AGENT_ID;
 
     try {
       const rawTheme =

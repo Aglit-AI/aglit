@@ -4,6 +4,7 @@ import {
   PersonalizationService,
   type PersonalizationBackgroundInputItem,
 } from '../../../../home/personalization-service';
+import { ROOT_AGENT_ID } from '../../../../agent/system/root-agent';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -70,10 +71,7 @@ export class UpdateHomeBackgroundTool extends BaseTool {
     const agentId =
       typeof args.agentId === 'string' && args.agentId.trim().length > 0
         ? args.agentId.trim()
-        : context?.agentId;
-    if (!agentId) {
-      return this.createErrorResult('agentId is required.', { windowId: 'system' });
-    }
+        : ROOT_AGENT_ID;
     if (!Array.isArray(args.items)) {
       return this.createErrorResult('items is required and must be an array.', {
         windowId: 'system',

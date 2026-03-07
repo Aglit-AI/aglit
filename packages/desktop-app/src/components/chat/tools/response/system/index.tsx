@@ -1,5 +1,6 @@
 // Additional system response components - inline for efficiency
 import { useTypedTranslation } from '@/i18n';
+import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 
 import { memo } from 'react';
 
@@ -235,8 +236,12 @@ const extractTaskPreview = (task: Record<string, unknown>) => {
       ? (config.arguments as Record<string, unknown>)
       : null;
 
-  const imageUrl =
+  const imageUrlRaw =
     readStringField(preview, 'imageUrl') || readStringField(task, 'imageUrl') || undefined;
+  const imageUrl = imageUrlRaw
+    ? (resolveSessionAssetSrc([imageUrlRaw]) ??
+      (imageUrlRaw.startsWith('/') ? `file://${imageUrlRaw}` : imageUrlRaw))
+    : undefined;
   const previewUrl =
     readStringField(preview, 'url') || readStringField(argumentsRecord, 'url') || undefined;
   const title =

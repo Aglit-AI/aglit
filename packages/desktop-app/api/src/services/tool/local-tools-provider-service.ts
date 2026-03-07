@@ -2084,6 +2084,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       CUSTOM_TOOL_DIR: normalizedToolDir,
       CUSTOM_TOOL_SCRIPT: relativeScriptPath,
       CUSTOM_TOOL_LANGUAGE: inferredLanguage,
+      AGLIT_INTERNAL_CUSTOM_TOOL_ID: customTool.id,
       // Custom tool subprocesses need to bypass XPC since they're not code-signed.
       // Use socket-based IPC instead for nested tool calls (e.g., p1_browser from custom tools).
       AGLIT_SDK_BYPASS_XPC: '1',

@@ -96,6 +96,9 @@ const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
   return trimmed.length > 0 ? trimmed : undefined;
 };
 
+const truncateLabel = (value: string, maxLength: number): string =>
+  value.length > maxLength ? `${value.slice(0, Math.max(1, maxLength - 1)).trim()}…` : value;
+
 const applyTaskPreviewImage = (
   sequence: unknown,
   options: { imageUrl: string; titleFallback?: string; subtitleFallback?: string }
@@ -371,6 +374,24 @@ export class TaskTool extends BaseTool {
     const openNow = args.openNow === true;
     const topicRaw = typeof args.topic === 'string' ? args.topic.trim().toLowerCase() : '';
     const expiresAt = this.resolveEphemeralExpiry(args);
+    const weatherLocation =
+      parseOptionalNonEmptyString(args.weatherLocation) ??
+      parseOptionalNonEmptyString(args.location) ??
+      parseOptionalNonEmptyString(args.weatherQuery) ??
+      parseOptionalNonEmptyString(args.query);
+    const weatherCondition =
+      parseOptionalNonEmptyString(args.weatherCondition) ??
+      parseOptionalNonEmptyString(args.condition);
+    const weatherTemperature =
+      parseOptionalNonEmptyString(args.weatherTemperature) ??
+      parseOptionalNonEmptyString(args.temperature);
+    const weatherHigh = parseOptionalNonEmptyString(args.weatherHigh);
+    const weatherLow = parseOptionalNonEmptyString(args.weatherLow);
+    const weatherDate =
+      parseOptionalNonEmptyString(args.weatherDate) ??
+      parseOptionalNonEmptyString(args.dateLabel) ??
+      'Today';
+    const weatherSummary = parseOptionalNonEmptyString(args.weatherSummary);
 
     const hostname = (() => {
       try {
@@ -380,8 +401,33 @@ export class TaskTool extends BaseTool {
       }
     })();
 
-    const name = titleRaw || `Open ${hostname}`;
-    const description = descriptionRaw || `Open ${normalizedUrl}`;
+    const isWeatherTask =
+      topicRaw === 'weather' ||
+      /weather/i.test(hostname) ||
+      /weather/i.test(sourceRaw) ||
+      /weather/i.test(normalizedUrl);
+    const weatherPrimary = weatherSummary
+      ? weatherSummary
+      : [weatherTemperature, weatherCondition].filter(Boolean).join(', ');
+    const weatherRange = [
+      weatherHigh ? `H ${weatherHigh}` : '',
+      weatherLow ? `L ${weatherLow}` : '',
+    ]
+      .filter(Boolean)
+      .join(' / ');
+    const weatherDetail = [weatherPrimary, weatherRange].filter(Boolean).join(' • ');
+    const weatherLocationLabel = weatherLocation || 'Local';
+    const weatherTitleFallback = weatherDetail
+      ? `${weatherLocationLabel} ${weatherDate}: ${weatherDetail}`
+      : `${weatherLocationLabel} ${weatherDate} Weather`;
+    const weatherSubtitleFallback = weatherDetail
+      ? `${weatherDate} • ${weatherDetail}`
+      : `${weatherDate} weather details`;
+
+    const name =
+      titleRaw || (isWeatherTask ? truncateLabel(weatherTitleFallback, 96) : `Open ${hostname}`);
+    const description =
+      descriptionRaw || (isWeatherTask ? weatherSubtitleFallback : `Open ${normalizedUrl}`);
     const categories = [
       'ephemeral',
       options.openMode === 'native-browser' ? 'native-link' : 'browser-link',
@@ -439,7 +485,10 @@ export class TaskTool extends BaseTool {
               uiPreview: {
                 kind: 'article',
                 title: titleRaw || undefined,
-                subtitle: descriptionRaw || sourceRaw || undefined,
+                subtitle:
+                  descriptionRaw ||
+                  (isWeatherTask ? weatherSubtitleFallback : sourceRaw) ||
+                  undefined,
                 imageUrl: imageUrlRaw || undefined,
                 url: normalizedUrl,
                 source: sourceRaw || undefined,

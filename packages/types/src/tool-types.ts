@@ -27,6 +27,8 @@ export interface AglitToolRequestMeta extends RequestMeta {
   source?: ToolInvocationSource;
   /** Tool context containing agent-specific settings */
   toolContext?: AgentToolContext;
+  /** Parent custom tool ID for internal child-tool calls emitted by a running custom tool */
+  internalCustomToolId?: string;
   /**
    * Security settings fallback. Only used when toolContext exists but
    * doesn't have its own securitySettings. Prefer setting securitySettings

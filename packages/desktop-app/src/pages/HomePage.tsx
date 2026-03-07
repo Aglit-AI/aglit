@@ -64,6 +64,7 @@ import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigati
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
+const HOME_BACKGROUND_ROTATE_INTERVAL_MS = 22000;
 
 const hasImportedPrefix = (name: string | undefined): boolean =>
   /^\[imported\]\s*/i.test((name || '').trim());
@@ -73,6 +74,46 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .trim()
     .replace(/^\[imported\]\s*/i, '')
     .trim();
+
+const readTaskPreviewString = (
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined =>
+  record && typeof record[key] === 'string' && (record[key] as string).trim().length > 0
+    ? ((record[key] as string).trim() as string)
+    : undefined;
+
+const extractTaskPreviewMetadata = (
+  task: Record<string, unknown>
+): { title?: string; subtitle?: string; imageUrl?: string } => {
+  const sequence =
+    task.sequence && typeof task.sequence === 'object'
+      ? (task.sequence as Record<string, unknown>)
+      : null;
+  const tool =
+    sequence?.tool && typeof sequence.tool === 'object'
+      ? (sequence.tool as Record<string, unknown>)
+      : null;
+  const config =
+    tool?.config && typeof tool.config === 'object'
+      ? (tool.config as Record<string, unknown>)
+      : null;
+  const metadata =
+    config?.metadata && typeof config.metadata === 'object'
+      ? (config.metadata as Record<string, unknown>)
+      : null;
+  const preview =
+    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+      ? (metadata.uiPreview as Record<string, unknown>)
+      : null;
+
+  return {
+    title: readTaskPreviewString(preview, 'title'),
+    subtitle:
+      readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
+    imageUrl: readTaskPreviewString(preview, 'imageUrl') || readTaskPreviewString(task, 'imageUrl'),
+  };
+};
 
 interface HomePageProps {
   onNavigateToAgents?: () => void;
@@ -296,11 +337,37 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   const { personalization: homePersonalization } = useHomePersonalization(personalizationAgentId);
   const theme = homePersonalization?.theme;
-  const primaryBackground = homePersonalization?.backgrounds?.[0] ?? null;
+  const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
+  const backgroundItems = useMemo(() => {
+    const candidates = homePersonalization?.backgrounds ?? [];
+    return candidates.filter(
+      item => typeof item.assetUrl === 'string' && item.assetUrl.trim().length > 0
+    );
+  }, [homePersonalization?.backgrounds]);
+  const activeBackground = backgroundItems[activeBackgroundIndex] ?? null;
   const backgroundAssetUrl = useMemo(() => {
-    const raw = primaryBackground?.assetUrl;
+    const raw = activeBackground?.assetUrl;
     return raw ? (resolveSessionAssetSrc([raw]) ?? raw) : null;
-  }, [primaryBackground?.assetUrl]);
+  }, [activeBackground?.assetUrl]);
+  useEffect(() => {
+    if (backgroundItems.length === 0) {
+      setActiveBackgroundIndex(0);
+      return;
+    }
+    setActiveBackgroundIndex(current => (current < backgroundItems.length ? current : 0));
+  }, [backgroundItems.length]);
+
+  useEffect(() => {
+    if (backgroundItems.length <= 1) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setActiveBackgroundIndex(current => (current + 1) % backgroundItems.length);
+    }, HOME_BACKGROUND_ROTATE_INTERVAL_MS);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [backgroundItems.length]);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     if (!theme) {
       return undefined;
@@ -798,7 +865,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     >
       {backgroundAssetUrl ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden">
-          {primaryBackground?.mediaType === 'video' ? (
+          {activeBackground?.mediaType === 'video' ? (
             <SecureVideo
               src={backgroundAssetUrl}
               className="h-full w-full object-cover opacity-25"
@@ -843,7 +910,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="mb-4 flex items-center gap-2">
                 <CalendarClock className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
                 <div>
-                  <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
+                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                     {t('home.tasks.title')}
                   </h2>
                   <p className="text-xs text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
@@ -851,7 +918,16 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               </div>
               <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
                 {homeTasks.map(task => {
-                  const taskName = task.name?.trim() || t('home.tasks.untitledTask');
+                  const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+                  const taskName =
+                    preview.title || task.name?.trim() || t('home.tasks.untitledTask');
+                  const taskSubtitle = preview.subtitle || task.description?.trim() || '';
+                  const previewImageUrl = preview.imageUrl
+                    ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+                      (preview.imageUrl.startsWith('/')
+                        ? `file://${preview.imageUrl}`
+                        : preview.imageUrl))
+                    : null;
                   const isRunning = runningTaskId === task.id && runTaskMutation.isPending;
                   return (
                     <button
@@ -859,7 +935,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                       type="button"
                       onClick={() => void handleLaunchTask(task.id, taskName)}
                       disabled={runTaskMutation.isPending}
-                      className="flex w-[14.5rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 text-left transition hover:border-sky-300/45 hover:bg-slate-900/80 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[15.5rem] sm:px-2.5"
+                      className="flex w-[15rem] shrink-0 items-center gap-2 rounded-lg border border-sky-400/25 bg-slate-950/70 px-2 py-1.5 text-left transition hover:border-sky-300/45 hover:bg-slate-900/80 disabled:cursor-not-allowed disabled:opacity-60 sm:w-[16rem] sm:px-2.5"
                       aria-label={t('home.tasks.launchTask', { name: taskName })}
                       title={
                         isRunning
@@ -867,8 +943,26 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                           : t('home.tasks.launchTask', { name: taskName })
                       }
                     >
-                      <span className="flex-1 truncate text-xs text-slate-200" title={taskName}>
-                        {taskName}
+                      {previewImageUrl ? (
+                        <img
+                          src={previewImageUrl}
+                          alt=""
+                          className="h-8 w-12 shrink-0 rounded object-cover"
+                          loading="lazy"
+                        />
+                      ) : null}
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-xs text-slate-200" title={taskName}>
+                          {taskName}
+                        </span>
+                        {taskSubtitle ? (
+                          <span
+                            className="truncate text-[11px] text-slate-400"
+                            title={taskSubtitle}
+                          >
+                            {taskSubtitle}
+                          </span>
+                        ) : null}
                       </span>
                       <span
                         aria-hidden="true"
@@ -888,7 +982,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <div className="flex items-center gap-2 mb-4">
               <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
               <div>
-                <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
+                <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                   {t('home.agentsSection.title')}
                 </h2>
                 <p className="text-xs text-slate-400">{t('home.agentsSection.subtitle')}</p>
@@ -941,7 +1035,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
               <div className="flex items-center gap-2 mb-4">
                 <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
                 <div>
-                  <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
+                  <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
                     {t('home.buildSection.title')}
                   </h2>
                   <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>

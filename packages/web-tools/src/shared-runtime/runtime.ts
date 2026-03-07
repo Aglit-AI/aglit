@@ -995,19 +995,14 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       const trackedWindowId = toNonEmptyString(webToolExecutionState.windowId);
       const hasTrackedWindow = Boolean(trackedWindowId);
 
-      // First navigate in a tool run: always force a dedicated browser context.
-      // This prevents accidental active-tab hijacking when callers pass a windowId/tabId.
-      // IMPORTANT: do not pass an explicit windowId on the first navigate call. Passing a windowId
-      // marks the target as explicit in BrowserProvider and disables its open-in-new-tab flow.
+      // First navigate in a tool run: force a deterministic tool-local windowId so each custom
+      // tool gets its own browser context. This prevents cross-tool tab clobbering.
       if (!hasTrackedWindow) {
         const autoWindowId = buildDefaultBrowserWindowId();
-        if (Object.prototype.hasOwnProperty.call(requestArgs, 'windowId')) {
-          delete requestArgs.windowId;
-        }
+        requestArgs.windowId = autoWindowId;
         if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
           delete requestArgs.tabId;
         }
-        // Keep a stable recovery/debug context id even before the first navigate returns.
         setWindowId(autoWindowId);
       } else if (!explicitReuseWindow) {
         // After first navigate, keep all navigation pinned to this tool-local tab.
@@ -1037,6 +1032,11 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS, MAX_IPC_TIMEOUT_MS);
   const isViewToolResultCall =
     request.toolName === 'p1_system' && toNonEmptyString(requestArgs.action) === 'view_tool_result';
+  const internalCustomToolId = toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID);
+  const requestMeta: Record<string, unknown> = {
+    ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
+    ...(internalCustomToolId ? { internalCustomToolId } : {}),
+  };
 
   const body = {
     jsonrpc: '2.0',
@@ -1047,9 +1047,8 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
       ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
     },
     context: { agentId, sessionId },
-    // AgentManagementService currently reads hidden flags from _meta.
-    // Keep params.hiddenFromConversation for backward compatibility.
-    ...(hiddenFromConversation ? { _meta: { hiddenFromConversation: true } } : {}),
+    // AgentManagementService reads hidden/internal child-call flags from _meta.
+    ...(Object.keys(requestMeta).length > 0 ? { _meta: requestMeta } : {}),
   };
 
   const debug =

@@ -1,3 +1,7 @@
+import type { Dirent } from 'fs';
+import * as fs from 'fs/promises';
+import * as path from 'path';
+
 import { CallToolResult } from '@aglit-ai/types';
 
 import { TerminalService } from '../../../../core/terminal/terminal-automation-service';
@@ -314,6 +318,16 @@ export class FileSearchTool {
     windowId: string,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
+    if (this.isWindows) {
+      return this.executeFileSearchWithFilesystem(
+        args,
+        searchPath,
+        maxResults,
+        sessionId,
+        windowId
+      );
+    }
+
     const shellFlavor = this.getShellFlavor(terminalService, windowId);
     const { command, statusMarker } = this.buildFileSearchCommand(
       args,
@@ -416,6 +430,56 @@ export class FileSearchTool {
     };
   }
 
+  private async executeFileSearchWithFilesystem(
+    args: FileSearchArgs,
+    searchPath: string,
+    maxResults: number,
+    sessionId: string,
+    windowId: string
+  ): Promise<CallToolResult> {
+    const rootPath = path.resolve(searchPath);
+    const matcher = this.createFileNameMatcher(args.file_pattern!, args.case_sensitive === true);
+    const includeHidden = args.hidden === true;
+    const files = await this.walkFiles(rootPath, matcher, maxResults, includeHidden);
+
+    const summary = [
+      `Found ${files.length} file${files.length !== 1 ? 's' : ''} matching "${args.file_pattern}"`,
+      args.path ? `in ${rootPath}` : 'in working directory',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const outputText = files.length > 0 ? `\n\n${files.map(f => `  ${f}`).join('\n')}` : '';
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: summary + outputText,
+        },
+      ],
+      isError: false,
+      _meta: {
+        sessionId,
+        windowId,
+        action: 'file_search',
+        searchMode: 'file',
+        file_pattern: args.file_pattern,
+        searchPath: rootPath,
+        resultCount: files.length,
+        files: files.slice(0, 50),
+        executionMode: 'filesystem',
+      },
+      metadata: {
+        matches: files.join('\n'),
+        matchCount: files.length,
+        searchPath: rootPath,
+        searchMode: 'file',
+        executionMode: 'filesystem',
+      },
+    };
+  }
+
   private buildContentSearchCommand(
     args: FileSearchArgs,
     searchPath: string,
@@ -509,9 +573,29 @@ export class FileSearchTool {
         `param($path,$pattern,[bool]$caseSensitive,[int]$maxResults,[bool]$force,[string]$statusMarker)`,
         `  $gciArgs = @{ Path = $path; Recurse = $true; File = $true; ErrorAction = 'SilentlyContinue' }`,
         `  if ($force) { $gciArgs.Force = $true }`,
-        `  if (-not $caseSensitive) { $gciArgs.Filter = $pattern }`,
-        `  $base = Get-ChildItem @gciArgs`,
-        `  if ($caseSensitive) { $base = $base | Where-Object { $_.Name -clike $pattern } }`,
+        `  $patterns = @()`,
+        `  if ($pattern -match '^(.*)\\{(.+)\\}(.*)$') {`,
+        `    $prefix = $Matches[1]`,
+        `    $inner = $Matches[2]`,
+        `    $suffix = $Matches[3]`,
+        `    foreach ($token in ($inner -split ',')) {`,
+        `      $candidate = "$prefix$($token.Trim())$suffix"`,
+        `      if ($candidate) { $patterns += $candidate }`,
+        `    }`,
+        `  } else {`,
+        `    $patterns = @($pattern)`,
+        `  }`,
+        `  $base = Get-ChildItem @gciArgs | Where-Object {`,
+        `    $matched = $false`,
+        `    foreach ($candidatePattern in $patterns) {`,
+        `      if ($caseSensitive) {`,
+        `        if ($_.Name -clike $candidatePattern) { $matched = $true; break }`,
+        `      } else {`,
+        `        if ($_.Name -like $candidatePattern) { $matched = $true; break }`,
+        `      }`,
+        `    }`,
+        `    $matched`,
+        `  }`,
         `  $all = @($base | Select-Object -First $maxResults -ExpandProperty FullName)`,
         `  $all | ForEach-Object { $_ }`,
         `  $rg_exit_code = if ($all.Count -eq 0) { 1 } else { 0 }`,
@@ -551,6 +635,131 @@ export class FileSearchTool {
 
     const command = this.wrapRipgrepCommand(`rg ${rgArgs.join(' ')}`, statusMarker, shellFlavor);
     return { command, statusMarker };
+  }
+
+  private async walkFiles(
+    rootPath: string,
+    matcher: (fileName: string) => boolean,
+    maxResults: number,
+    includeHidden: boolean
+  ): Promise<string[]> {
+    const matches: string[] = [];
+    const queue: string[] = [rootPath];
+    const visitedDirectories = new Set<string>();
+
+    while (queue.length > 0 && matches.length < maxResults) {
+      const currentDir = queue.shift();
+      if (!currentDir) {
+        continue;
+      }
+      const normalizedDir = path.normalize(currentDir).toLowerCase();
+      if (visitedDirectories.has(normalizedDir)) {
+        continue;
+      }
+      visitedDirectories.add(normalizedDir);
+
+      let entries: Dirent[];
+      try {
+        entries = await fs.readdir(currentDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+
+      for (const entry of entries) {
+        if (!includeHidden && this.isHiddenEntry(entry.name)) {
+          continue;
+        }
+
+        const fullPath = path.join(currentDir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === '.git') {
+            continue;
+          }
+          queue.push(fullPath);
+          continue;
+        }
+
+        if (entry.isSymbolicLink()) {
+          try {
+            const targetStats = await fs.stat(fullPath);
+            if (targetStats.isDirectory()) {
+              if (entry.name === '.git') {
+                continue;
+              }
+              queue.push(fullPath);
+              continue;
+            }
+            if (!targetStats.isFile()) {
+              continue;
+            }
+          } catch {
+            continue;
+          }
+        }
+
+        if (!entry.isFile()) {
+          continue;
+        }
+
+        if (matcher(entry.name)) {
+          matches.push(fullPath);
+          if (matches.length >= maxResults) {
+            break;
+          }
+        }
+      }
+    }
+
+    return matches;
+  }
+
+  private createFileNameMatcher(
+    rawPattern: string,
+    caseSensitive: boolean
+  ): (fileName: string) => boolean {
+    const expandedPatterns = this.expandBracePatterns(rawPattern);
+    const regexes = expandedPatterns.map(pattern => this.globToRegex(pattern, caseSensitive));
+
+    return (fileName: string) => regexes.some(regex => regex.test(fileName));
+  }
+
+  private expandBracePatterns(pattern: string): string[] {
+    const match = pattern.match(/^(.*)\{([^{}]+)\}(.*)$/);
+    if (!match) {
+      return [pattern];
+    }
+
+    const [, prefix, inner, suffix] = match;
+    const variants = inner
+      .split(',')
+      .map(token => token.trim())
+      .filter(Boolean);
+
+    if (variants.length === 0) {
+      return [pattern];
+    }
+
+    return variants.flatMap(variant => this.expandBracePatterns(`${prefix}${variant}${suffix}`));
+  }
+
+  private globToRegex(pattern: string, caseSensitive: boolean): RegExp {
+    let source = '^';
+    for (let index = 0; index < pattern.length; index += 1) {
+      const char = pattern[index];
+      if (char === '*') {
+        source += '.*';
+      } else if (char === '?') {
+        source += '.';
+      } else {
+        source += this.escapeRegex(char);
+      }
+    }
+    source += '$';
+    return new RegExp(source, caseSensitive ? '' : 'i');
+  }
+
+  private isHiddenEntry(name: string): boolean {
+    return name.startsWith('.');
   }
 
   private async runViaTerminalType(

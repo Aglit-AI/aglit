@@ -8,7 +8,11 @@ import type { SunoToolInput, SunoToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type SunoAction = SunoToolInput['action'] | 'google_login_assist' | 'list_google_accounts';
+type SunoAction =
+  | SunoToolInput['action']
+  | 'search_songs'
+  | 'google_login_assist'
+  | 'list_google_accounts';
 
 type NavigationResult = {
   windowId: string;
@@ -84,6 +88,8 @@ type NormalizedInput = SunoToolInput & {
   downloadFileName?: string;
   audioPath?: string;
   maxWaitMs?: number;
+  maxResults?: number;
+  query?: string;
   continueUrl?: string;
 };
 
@@ -97,6 +103,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'remix_song',
     'edit_song',
     'list_songs',
+    'search_songs',
     'play_song',
     'download_audio',
     'google_login_assist',
@@ -115,6 +122,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     lyrics: parseString(raw.lyrics),
     style: parseString(raw.style),
     title: parseString(raw.title),
+    query: parseString((raw as any).query),
     instrumental: parseBoolean(raw.instrumental),
     songUrl: parseString(raw.songUrl),
     songId: parseString(raw.songId),
@@ -129,6 +137,11 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
       const v = parseNumber((raw as any).maxWaitMs);
       if (v === undefined) return undefined;
       return Math.max(1000, Math.min(240000, Math.floor(v)));
+    })(),
+    maxResults: (() => {
+      const v = parseNumber((raw as any).maxResults);
+      if (v === undefined) return undefined;
+      return Math.max(1, Math.min(25, Math.floor(v)));
     })(),
   };
 };
@@ -1484,6 +1497,29 @@ const listSongs = async (windowId: string) => {
   return runBrowserScript(windowId, script, 'List Suno songs');
 };
 
+const searchSongs = async (windowId: string, query?: string, maxResults = 10) => {
+  const listed = (await listSongs(windowId)) as
+    | { count?: number; songs?: Array<{ title?: string; url?: string }> }
+    | undefined;
+  const songs = Array.isArray(listed?.songs) ? listed.songs : [];
+  const normalizedQuery = (query || '').trim().toLowerCase();
+  const filtered =
+    normalizedQuery.length > 0
+      ? songs.filter(song => {
+          const title = typeof song?.title === 'string' ? song.title.toLowerCase() : '';
+          const url = typeof song?.url === 'string' ? song.url.toLowerCase() : '';
+          return title.includes(normalizedQuery) || url.includes(normalizedQuery);
+        })
+      : songs;
+  const limited = filtered.slice(0, Math.max(1, Math.min(25, maxResults)));
+  return {
+    query: query || '',
+    count: limited.length,
+    totalCandidates: filtered.length,
+    songs: limited,
+  };
+};
+
 const playSong = async (windowId: string) => {
   const script = `(() => {
   const playButton = Array.from(document.querySelectorAll('button')).find(btn => {
@@ -1713,6 +1749,8 @@ const run = async () => {
     targetUrl = songUrl;
   } else if (input.action === 'list_songs') {
     targetUrl = `${BASE_URL}/library`;
+  } else if (input.action === 'search_songs') {
+    targetUrl = `${BASE_URL}/library`;
   } else if (input.action === 'play_song') {
     const songUrl = buildSongUrl(input);
     if (!songUrl) {
@@ -1721,10 +1759,15 @@ const run = async () => {
     targetUrl = songUrl;
   } else if (input.action === 'download_audio') {
     const songUrl = buildSongUrl(input);
-    if (!songUrl) {
-      throw new Error('songUrl or songId is required for download_audio action.');
+    if (songUrl) {
+      targetUrl = songUrl;
+    } else if (input.query) {
+      targetUrl = `${BASE_URL}/library`;
+    } else {
+      throw new Error(
+        'songUrl or songId is required for download_audio action (or provide query to search songs first).'
+      );
     }
-    targetUrl = songUrl;
   } else if (input.action === 'list_google_accounts') {
     targetUrl = BASE_URL;
   } else if (input.action === 'google_login_assist') {
@@ -1841,13 +1884,50 @@ const run = async () => {
     };
   } else if (input.action === 'list_songs') {
     data = await listSongs(nav.windowId);
+  } else if (input.action === 'search_songs') {
+    data = await searchSongs(nav.windowId, input.query, input.maxResults ?? 10);
   } else if (input.action === 'play_song') {
     data = await playSong(nav.windowId);
   } else if (input.action === 'download_audio') {
-    const downloaded = await downloadAudio(nav.windowId, input.downloadFileName);
+    const explicitSongUrl = buildSongUrl(input);
+    let downloadWindowId = nav.windowId;
+    let selectedSongUrl = explicitSongUrl;
+    let searchSelection:
+      | {
+          query: string;
+          count: number;
+          totalCandidates: number;
+          songs: Array<{ title?: string; url?: string }>;
+        }
+      | undefined;
+
+    if (!selectedSongUrl && input.query) {
+      searchSelection = await searchSongs(nav.windowId, input.query, input.maxResults ?? 10);
+      const firstMatch = searchSelection.songs.find(
+        song => typeof song?.url === 'string' && song.url.trim().length > 0
+      );
+      if (!firstMatch?.url) {
+        throw new Error(`No Suno songs matched query "${input.query}".`);
+      }
+      selectedSongUrl = firstMatch.url.trim();
+    }
+
+    if (selectedSongUrl) {
+      const songNav = await navigateTo(
+        selectedSongUrl,
+        { ...input, windowId: nav.windowId },
+        'Open Suno song page for download',
+        false
+      );
+      downloadWindowId = songNav.windowId;
+    }
+
+    const downloaded = await downloadAudio(downloadWindowId, input.downloadFileName);
     data = {
       ...(downloaded.audioSrc ? { audioSrc: downloaded.audioSrc } : {}),
       ...(downloaded.message ? { message: downloaded.message } : {}),
+      ...(selectedSongUrl ? { selectedSongUrl } : {}),
+      ...(searchSelection ? { searchSelection: JSON.stringify(searchSelection) } : {}),
     } as any;
     downloadedFilePath = downloaded.downloadedFilePath;
   } else if (input.action === 'list_google_accounts') {

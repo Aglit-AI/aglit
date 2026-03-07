@@ -64,4 +64,15 @@ describe('FileSearchTool', () => {
     expect(built.command).toContain('Start-Job -ScriptBlock { param(');
     expect(built.command).not.toContain('Start-Job -ScriptBlock {; param(');
   });
+
+  it('expands brace patterns for file-name matching', () => {
+    const tool = new FileSearchTool();
+    const matcher = (tool as any).createFileNameMatcher('*.{jpg,jpeg,png,webp}', false);
+
+    expect(matcher('photo.JPG')).toBe(true);
+    expect(matcher('cover.jpeg')).toBe(true);
+    expect(matcher('art.png')).toBe(true);
+    expect(matcher('clip.webp')).toBe(true);
+    expect(matcher('notes.txt')).toBe(false);
+  });
 });

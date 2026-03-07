@@ -3236,7 +3236,7 @@ try {
         }
       }
       const progressToken = _meta.progressToken; // MCP progress token for notifications
-      const requestToolContext = this.extractToolContext(_meta) || {};
+      let requestToolContext: AgentToolContext = this.extractToolContext(_meta) || {};
       const sessionIdFromMeta = typeof _meta.sessionId === 'string' ? _meta.sessionId : undefined;
       const sessionIdFromParamsContext =
         typeof params?.context?.sessionId === 'string' ? params.context.sessionId : undefined;
@@ -3354,10 +3354,15 @@ try {
 
       // Use the tool's stable ID (the id field) to check agent access
       const stableId = tool.id;
+      const internalCustomToolId =
+        typeof _meta?.internalCustomToolId === 'string' ? _meta.internalCustomToolId.trim() : '';
+      const hasApprovedParentCustomTool =
+        internalCustomToolId.length > 0 && agenttoolIds.includes(internalCustomToolId as ToolId);
 
       // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
       const hasStaticAccess =
         agenttoolIds.includes(stableId as ToolId) ||
+        hasApprovedParentCustomTool ||
         agentId === ROOT_AGENT_ID ||
         isFinalizationTool(stableId);
 
@@ -3374,6 +3379,15 @@ try {
         res.status(403).json(errorResponse);
         return;
       }
+
+      const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
+        this.resolveToolContextOverrides(agentConfig, tool, toolName);
+      requestToolContext =
+        this.mergeToolContexts(
+          requestToolContext,
+          defaultToolContextOverride,
+          toolContextOverride
+        ) || {};
 
       const allowedActions = this.resolveAllowedActionsForTool(agentConfig, tool, toolName);
       if (allowedActions !== null) {
@@ -5670,6 +5684,62 @@ try {
     const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
     const defaultOverride = contexts.__default__;
     return { override, defaultOverride };
+  }
+
+  private mergeToolContexts(
+    base: AgentToolContext | undefined,
+    defaultOverride: AgentToolContext | undefined,
+    override: AgentToolContext | undefined
+  ): AgentToolContext | undefined {
+    if (!base && !defaultOverride && !override) {
+      return undefined;
+    }
+
+    const merged = { ...(base || {}) } as AgentToolContext & Record<string, unknown>;
+    const applyContext = (context: AgentToolContext | undefined) => {
+      if (!context || typeof context !== 'object') {
+        return;
+      }
+      for (const [key, value] of Object.entries(context as Record<string, unknown>)) {
+        if (value === undefined) {
+          continue;
+        }
+        if (key === 'fixedInputs' && value && typeof value === 'object' && !Array.isArray(value)) {
+          const existing = (merged as Record<string, unknown>).fixedInputs;
+          const existingRecord =
+            existing && typeof existing === 'object' && !Array.isArray(existing)
+              ? (existing as Record<string, unknown>)
+              : {};
+          (merged as Record<string, unknown>).fixedInputs = {
+            ...existingRecord,
+            ...(value as Record<string, unknown>),
+          };
+          continue;
+        }
+        if (
+          key === 'securitySettings' &&
+          value &&
+          typeof value === 'object' &&
+          !Array.isArray(value)
+        ) {
+          const existing = (merged as Record<string, unknown>).securitySettings;
+          const existingRecord =
+            existing && typeof existing === 'object' && !Array.isArray(existing)
+              ? (existing as Record<string, unknown>)
+              : {};
+          (merged as Record<string, unknown>).securitySettings = {
+            ...existingRecord,
+            ...(value as Record<string, unknown>),
+          };
+          continue;
+        }
+        (merged as Record<string, unknown>)[key] = value;
+      }
+    };
+
+    applyContext(defaultOverride);
+    applyContext(override);
+    return merged;
   }
 
   private resolveAllowedActionsForTool(

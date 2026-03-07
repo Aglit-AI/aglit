@@ -1213,7 +1213,7 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
       <div className="mb-3 flex items-center gap-2">
         <ChartColumn className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
         <div>
-          <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
+          <h2 className="dashboard-title text-base font-semibold text-slate-50 sm:text-lg">
             {t('home.widgets.title')}
           </h2>
           <p className="text-xs text-slate-400">{t('home.widgets.subtitle')}</p>
