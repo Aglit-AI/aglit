@@ -1,0 +1,279 @@
+import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
+
+export const CHROME_APP_ID = 'com.google.Chrome';
+const ICE_GATHERING_TIMEOUT_MS = 4000;
+export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
+export const WEBRTC_SOFT_RETRY_DELAY_MS = 900;
+export const WEBRTC_SOFT_RETRY_LIMIT = 3;
+
+export const isChromeAppId = (value: string): boolean =>
+  value.trim().toLowerCase() === CHROME_APP_ID.toLowerCase();
+
+export const waitForIceGatheringComplete = async (
+  peer: RTCPeerConnection,
+  options?: {
+    timeoutMs?: number;
+    sessionId?: string | null;
+    streamId?: string | null;
+    webrtcSessionId?: string | null;
+  }
+): Promise<void> => {
+  if (peer.iceGatheringState === 'complete') {
+    return;
+  }
+
+  const timeoutMs = options?.timeoutMs ?? ICE_GATHERING_TIMEOUT_MS;
+
+  await new Promise<void>(resolve => {
+    let settled = false;
+    let timeoutId: number | null = null;
+
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      peer.removeEventListener('icegatheringstatechange', handleStateChange);
+      if (timeoutId != null) {
+        window.clearTimeout(timeoutId);
+      }
+      resolve();
+    };
+
+    const handleStateChange = () => {
+      if (peer.iceGatheringState === 'complete') {
+        finish();
+      }
+    };
+
+    peer.addEventListener('icegatheringstatechange', handleStateChange);
+    timeoutId = window.setTimeout(() => {
+      console.warn('[WebRTCLiveStreamWindow] Timed out waiting for ICE gathering to complete', {
+        sessionId: options?.sessionId,
+        streamId: options?.streamId,
+        webrtcSessionId: options?.webrtcSessionId,
+        iceGatheringState: peer.iceGatheringState,
+      });
+      finish();
+    }, timeoutMs);
+  });
+};
+
+export const isMacPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
+};
+
+export const isPublicRemoteChat = (): boolean =>
+  typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
+
+export const fixedDesktopModifierKeyRows = (platform: 'mac' | 'windows') => {
+  if (platform === 'mac') {
+    return [
+      { key: 'escape', label: 'Esc' },
+      { key: 'command', label: '⌘' },
+      { key: 'option', label: '⌥' },
+      { key: 'control', label: '⌃' },
+      { key: 'shift', label: '⇧' },
+      { key: 'fn', label: 'fn' },
+    ];
+  }
+
+  return [
+    { key: 'escape', label: 'Esc' },
+    { key: 'command', label: 'Win' },
+    { key: 'alt', label: 'Alt' },
+    { key: 'control', label: 'Ctrl' },
+    { key: 'shift', label: '⇧' },
+    { key: 'fn', label: 'fn' },
+  ];
+};
+
+export const mapSpecialKeyFromKeyboardEvent = (key: string): string | null => {
+  const normalizedFunctionKey = key.toUpperCase();
+  if (FUNCTION_KEYS.includes(normalizedFunctionKey)) {
+    return normalizedFunctionKey.toLowerCase();
+  }
+
+  const normalized = key.toLowerCase();
+  if (normalized === 'esc') {
+    return 'escape';
+  }
+
+  const specialMap: Record<string, string> = {
+    escape: 'escape',
+    home: 'home',
+    end: 'end',
+    pageup: 'pageup',
+    pagedown: 'pagedown',
+    arrowup: 'up',
+    arrowdown: 'down',
+    arrowleft: 'left',
+    arrowright: 'right',
+    meta: 'command',
+    os: 'command',
+    win: 'command',
+    windows: 'command',
+    command: 'command',
+    control: 'control',
+    ctrl: 'control',
+    alt: 'option',
+    option: 'option',
+    shift: 'shift',
+    fn: 'fn',
+  };
+
+  return specialMap[normalized] ?? null;
+};
+
+export type InteractionCoordinateSet = {
+  viewport?: { x: number; y: number };
+  window?: { x: number; y: number };
+  display?: { x: number; y: number };
+  screen?: { x: number; y: number };
+};
+
+export type ResolvedInteractionTarget = {
+  target: { x: number; y: number } | null;
+  screen: { x: number; y: number } | null;
+  coordinateSystem: 'viewport' | 'window' | 'display' | 'screen';
+};
+
+export type RemoteWindowInfo = {
+  id: string;
+  title: string;
+  isFrontmost: boolean;
+};
+
+export type RemoteApplicationInfo = {
+  name: string;
+  appId: string;
+  frontmost: boolean;
+  windows: RemoteWindowInfo[];
+  icon?: string | null;
+};
+
+export type RemoteAppWindowTarget = {
+  appId: string;
+  appName: string;
+  windowId: string;
+  windowTitle: string;
+  isFrontmost: boolean;
+};
+
+export type ActiveTouchGestureState =
+  | {
+      kind: 'tap';
+      startX: number;
+      startY: number;
+      moved: boolean;
+    }
+  | {
+      kind: 'pinch';
+      initialDistance: number;
+      initialZoom: number;
+    };
+
+export function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
+  if (!Array.isArray(frames) || frames.length === 0) {
+    return [];
+  }
+  return frames.filter(
+    (frame): frame is VisualFrame =>
+      frame.type === 'visual' &&
+      typeof frame.path === 'string' &&
+      frame.path.length > 0 &&
+      !frame.path.startsWith('data:')
+  );
+}
+
+export function getLatestAnnotation(
+  annotations: ToolAnnotation[] | undefined
+): ToolAnnotation | null {
+  if (!Array.isArray(annotations) || annotations.length === 0) {
+    return null;
+  }
+  return annotations[annotations.length - 1];
+}
+
+export function formatFooterText(annotation: ToolAnnotation | null): string | null {
+  if (!annotation) {
+    return null;
+  }
+
+  const reason = annotation.toolReason || annotation.action || null;
+  if (!reason) {
+    return null;
+  }
+
+  const displayName = (annotation as any).displayName;
+  if (displayName && typeof displayName === 'string' && displayName.trim()) {
+    return `${displayName.trim()}: ${reason}`;
+  }
+
+  return reason;
+}
+
+export const getWebRtcErrorMessage = (error: unknown): string => {
+  if (typeof error === 'string') {
+    return error;
+  }
+  if (error instanceof Error) {
+    return error.message;
+  }
+  if (error && typeof error === 'object') {
+    const record = error as Record<string, unknown>;
+    if (typeof record.message === 'string') {
+      return record.message;
+    }
+    if (typeof record.reason === 'string') {
+      return record.reason;
+    }
+    if (
+      record.body &&
+      typeof record.body === 'object' &&
+      typeof (record.body as Record<string, unknown>).reason === 'string'
+    ) {
+      return String((record.body as Record<string, unknown>).reason);
+    }
+  }
+  return '';
+};
+
+export const isHardWebRtcPollingFailure = (error: unknown): boolean => {
+  const message = getWebRtcErrorMessage(error).toLowerCase();
+  return (
+    message.includes('agent_error') ||
+    message.includes('tunnel_unreachable') ||
+    message.includes('bad gateway') ||
+    message.includes('gateway timeout') ||
+    message.includes('http 502') ||
+    message.includes('http 504')
+  );
+};
+
+export const isStaleWebRtcSessionFailure = (error: unknown): boolean => {
+  const message = getWebRtcErrorMessage(error).toLowerCase().trim();
+  return (
+    message.includes('webrtc session not found') || message.includes('viewer session id missing')
+  );
+};
+
+export const isTransientWebRtcFailure = (error: unknown): boolean => {
+  const message = getWebRtcErrorMessage(error).toLowerCase().trim();
+  return (
+    message.length === 0 ||
+    isStaleWebRtcSessionFailure(error) ||
+    message.includes('load failed') ||
+    message.includes('failed to fetch') ||
+    message.includes('network request failed') ||
+    message.includes('invalid state') ||
+    message.includes('aborted')
+  );
+};
+
+export const isUsablePeerConnection = (
+  peer: RTCPeerConnection | null | undefined
+): peer is RTCPeerConnection => peer != null && peer.signalingState !== 'closed';

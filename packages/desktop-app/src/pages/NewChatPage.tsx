@@ -39,12 +39,7 @@ import { useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
-import {
-  getChatLaunchError,
-  getChatLaunchSessionId,
-  resolveLatestChatSessionId,
-} from '../utils/chatLaunchResult';
-import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import { useNewChatLaunchHandlers } from './useNewChatLaunchHandlers';
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
@@ -133,17 +128,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [initializingSession, setInitializingSession] = React.useState(false);
-  const [launchingText, setLaunchingText] = React.useState(false);
-  const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
   const [proactiveExamplePhrases, setProactiveExamplePhrases] = React.useState<string[]>([]);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
-  const [showChatDialog, setShowChatDialog] = React.useState(false);
-  const [chatDialogMode, setChatDialogMode] = React.useState<'text' | 'voice'>('text');
-  const [chatDialogInitialMessage, setChatDialogInitialMessage] = React.useState('');
-  const [chatDialogAutoLaunch, setChatDialogAutoLaunch] = React.useState(false);
-  const [chatDialogKey, setChatDialogKey] = React.useState(0);
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(agentId);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
@@ -394,144 +382,36 @@ export const NewChatPage = React.memo(function NewChatPage() {
       cancelled = true;
     };
   }, [agentId, draftSessionId]);
-
-  const openOverlay = React.useCallback(
-    async (
-      mode: 'text' | 'voice',
-      sessionId: string,
-      options?: { message?: string }
-    ): Promise<boolean> => {
-      const trimmedMessage = typeof options?.message === 'string' ? options.message.trim() : '';
-      const electronAPI = (
-        window as {
-          electronAPI?: {
-            avatarMode?: {
-              enable: (
-                agentId: string,
-                sessionId: string | null,
-                mode: 'text' | 'voice',
-                options?: {
-                  agentName?: string;
-                  skipIntroPhrase?: boolean;
-                  summonMessage?: string;
-                }
-              ) => Promise<{ success: boolean; error?: string }>;
-            };
-          };
-        }
-      ).electronAPI;
-
-      if (!electronAPI?.avatarMode?.enable) {
-        setChatDialogMode(mode);
-        setChatDialogInitialMessage(trimmedMessage);
-        setChatDialogAutoLaunch(mode === 'text' && trimmedMessage.length > 0);
-        setChatDialogKey(prev => prev + 1);
-        setShowChatDialog(true);
-        return true;
-      }
-
-      const result = await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
-        agentName: agentDisplayName,
-        skipIntroPhrase: mode === 'text' && trimmedMessage.length > 0,
-        summonMessage: mode === 'text' && trimmedMessage.length > 0 ? trimmedMessage : undefined,
-      });
-
-      if (!result?.success) {
-        console.warn('[NewChatPage] Failed to open overlay:', result?.error);
-        showError(`Failed to open ${mode === 'voice' ? 'voice' : 'chat'} session.`);
-        return false;
-      }
-
-      return true;
-    },
-    [agentDisplayName, agentId]
-  );
-
-  const handleExamplePhraseClick = React.useCallback(
-    async (phrase: string) => {
-      const trimmedPhrase = phrase.trim();
-      if (!trimmedPhrase) {
-        return;
-      }
-
-      if (!canUseWindowedOverlay && forcedReferenceId) {
-        setLaunchingText(true);
-        try {
-          const initResult = await chatAPI.initSession({
-            agentId,
-            aglitReferenceId: forcedReferenceId,
-            userInitiated: true,
-            focus: false,
-          });
-          const resolvedSessionId =
-            getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(agentId));
-          if (!resolvedSessionId) {
-            throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
-          }
-          setDraft('');
-          setQueuedMessages([]);
-          setDraftSessionId(null);
-          setCurrentView('chat');
-          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
-          const sendResult = await chatAPI.sendMessage(trimmedPhrase, agentId, resolvedSessionId);
-          if (!sendResult?.success) {
-            throw new Error(sendResult?.error || 'Failed to send message');
-          }
-          void loadRecentConversations();
-          if (typeof window !== 'undefined') {
-            window.setTimeout(() => {
-              void loadRecentConversations();
-            }, 1500);
-          }
-          void ensureDraftSession();
-        } catch (error) {
-          console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
-          showError('Failed to start a new chat session.');
-        } finally {
-          setLaunchingText(false);
-        }
-        return;
-      }
-
-      if (!canUseWindowedOverlay) {
-        setChatDialogMode('text');
-        setChatDialogInitialMessage(trimmedPhrase);
-        setChatDialogAutoLaunch(true);
-        setChatDialogKey(prev => prev + 1);
-        setShowChatDialog(true);
-        return;
-      }
-
-      const sessionId = await ensureDraftSession();
-      if (!sessionId) {
-        return;
-      }
-
-      setLaunchingText(true);
-      try {
-        const opened = await openOverlay('text', sessionId, { message: trimmedPhrase });
-        if (!opened) {
-          return;
-        }
-        setDraft('');
-        setQueuedMessages([]);
-        setDraftSessionId(null);
-        void ensureDraftSession();
-      } finally {
-        setLaunchingText(false);
-      }
-    },
-    [
-      agentId,
-      canUseWindowedOverlay,
-      ensureDraftSession,
-      forcedReferenceId,
-      loadRecentConversations,
-      openOverlay,
-      setCurrentView,
-      showError,
-    ]
-  );
+  const {
+    chatDialogAutoLaunch,
+    chatDialogInitialMessage,
+    chatDialogKey,
+    chatDialogMode,
+    handleExamplePhraseClick,
+    handleStartVoice,
+    handleSubmit,
+    launchingText,
+    launchingVoice,
+    setChatDialogAutoLaunch,
+    setShowChatDialog,
+    showChatDialog,
+  } = useNewChatLaunchHandlers({
+    agentDisplayName,
+    agentId,
+    canUseWindowedOverlay,
+    createSession,
+    draft,
+    ensureDraftSession,
+    forcedReferenceId,
+    loadRecentConversations,
+    pendingAttachment: Boolean(pendingAttachment),
+    queuedMessagesLength: queuedMessages.length,
+    setCurrentView,
+    setDraft,
+    setDraftSessionId,
+    setQueuedMessages,
+    showError,
+  });
 
   const phraseRailItems = React.useMemo(
     () =>
@@ -552,145 +432,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => [...taskRailItems, ...phraseRailItems].slice(0, 8),
     [phraseRailItems, taskRailItems]
   );
-
-  const handleSubmit = React.useCallback(async () => {
-    const hasLaunchContent =
-      draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
-    if (!hasLaunchContent) {
-      return;
-    }
-
-    if (!canUseWindowedOverlay && forcedReferenceId) {
-      setLaunchingText(true);
-      try {
-        const trimmedDraft = draft.trim();
-        const response = await chatAPI.initSession({
-          agentId,
-          aglitReferenceId: forcedReferenceId,
-          userInitiated: true,
-          focus: false,
-        });
-        const resolvedSessionId =
-          getChatLaunchSessionId(response) ?? (await resolveLatestChatSessionId(agentId));
-        if (!resolvedSessionId) {
-          throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
-        }
-        setDraft('');
-        setQueuedMessages([]);
-        setDraftSessionId(null);
-        setCurrentView('chat');
-        navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
-        if (trimmedDraft.length > 0) {
-          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
-          if (!sendResult?.success) {
-            throw new Error(sendResult?.error || 'Failed to send message');
-          }
-        }
-        void loadRecentConversations();
-        if (typeof window !== 'undefined') {
-          window.setTimeout(() => {
-            void loadRecentConversations();
-          }, 1500);
-        }
-        void ensureDraftSession();
-      } catch (error) {
-        console.error('[NewChatPage] Failed to launch scoped remote chat:', error);
-        showError('Failed to start a new chat session.');
-      } finally {
-        setLaunchingText(false);
-      }
-      return;
-    }
-
-    if (!canUseWindowedOverlay) {
-      setChatDialogMode('text');
-      setChatDialogInitialMessage(draft);
-      setChatDialogAutoLaunch(draft.trim().length > 0);
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-      return;
-    }
-
-    const sessionId = await ensureDraftSession();
-    if (!sessionId) {
-      return;
-    }
-
-    setLaunchingText(true);
-    try {
-      const opened = await openOverlay('text', sessionId, { message: draft });
-      if (!opened) {
-        return;
-      }
-      setDraft('');
-      setQueuedMessages([]);
-      setDraftSessionId(null);
-      void ensureDraftSession();
-    } finally {
-      setLaunchingText(false);
-    }
-  }, [
-    canUseWindowedOverlay,
-    draft,
-    ensureDraftSession,
-    forcedReferenceId,
-    agentId,
-    loadRecentConversations,
-    openOverlay,
-    pendingAttachment,
-    queuedMessages.length,
-    setCurrentView,
-    showError,
-  ]);
-
-  const handleStartVoice = React.useCallback(async () => {
-    if (!canUseWindowedOverlay && forcedReferenceId) {
-      setLaunchingVoice(true);
-      try {
-        const voiceSessionId = await createSession();
-        setCurrentView('chat');
-        navigateToRemoteScopedChatSession(voiceSessionId, { mode: 'voice' });
-        void loadRecentConversations();
-      } catch (error) {
-        console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
-        showError('Failed to start a new voice session.');
-      } finally {
-        setLaunchingVoice(false);
-      }
-      return;
-    }
-
-    if (!canUseWindowedOverlay) {
-      setChatDialogMode('voice');
-      setChatDialogInitialMessage('');
-      setChatDialogAutoLaunch(false);
-      setChatDialogKey(prev => prev + 1);
-      setShowChatDialog(true);
-      return;
-    }
-
-    setLaunchingVoice(true);
-    try {
-      const voiceSessionId = await createSession();
-      if (!voiceSessionId) {
-        return;
-      }
-      await openOverlay('voice', voiceSessionId);
-    } catch (error) {
-      console.error('[NewChatPage] Failed to launch voice session:', error);
-      showError('Failed to start a new voice session.');
-    } finally {
-      setLaunchingVoice(false);
-    }
-  }, [
-    canUseWindowedOverlay,
-    createSession,
-    forcedReferenceId,
-    loadRecentConversations,
-    openOverlay,
-    setCurrentView,
-    showError,
-  ]);
 
   const handleOpenSketch = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();

@@ -1,0 +1,219 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { hasEncryptionKey } from '../../../utils/requestEncryption';
+import { isRemoteUserChat } from '../../../config/api';
+import {
+  WEBRTC_RETRY_EVENT,
+  enableWebRtcForStream,
+  getWebRtcLiveStreamKey,
+  isWebRtcDisabledForStream,
+} from './webRtcLiveStreamState';
+
+type UseWebRtcViewerStateOptions = {
+  sessionId?: string | null;
+  streamId?: string | null;
+};
+
+export const useWebRtcViewerState = ({ sessionId, streamId }: UseWebRtcViewerStateOptions) => {
+  const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
+  const [webRtcConnected, setWebRtcConnected] = useState(false);
+  const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
+  const [webRtcUnavailableMessage, setWebRtcUnavailableMessage] = useState<string | null>(null);
+  const [fallbackToFrames, setFallbackToFrames] = useState(() =>
+    isWebRtcDisabledForStream(getWebRtcLiveStreamKey(sessionId, streamId))
+  );
+  const [webRtcClientActive, setWebRtcClientActive] = useState(() => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return false;
+    }
+    if (typeof window !== 'undefined') {
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      if (typeof mobileState === 'string' && mobileState !== 'active') {
+        return false;
+      }
+    }
+    return true;
+  });
+  const [webRtcRemoteCryptoReady, setWebRtcRemoteCryptoReady] = useState(() => !isRemoteUserChat());
+  const [restartNonce, setRestartNonce] = useState(0);
+
+  const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
+  const webRtcPollTimerRef = useRef<number | null>(null);
+  const webRtcSessionIdRef = useRef<string | null>(null);
+  const webRtcSinceRef = useRef(0);
+  const webRtcConnectedRef = useRef(false);
+  const webRtcStartingRef = useRef(false);
+  const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
+  const webRtcConnectTimeoutRef = useRef<number | null>(null);
+  const webRtcRestartTimerRef = useRef<number | null>(null);
+  const webRtcInstanceTokenRef = useRef(0);
+  const webRtcSoftRetryCountRef = useRef(0);
+  const webRtcStateKey = useMemo(
+    () => getWebRtcLiveStreamKey(sessionId, streamId),
+    [sessionId, streamId]
+  );
+
+  useEffect(() => {
+    webRtcConnectedRef.current = webRtcConnected;
+  }, [webRtcConnected]);
+
+  useEffect(() => {
+    setFallbackToFrames(isWebRtcDisabledForStream(webRtcStateKey));
+  }, [webRtcStateKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const handleRetry = (event: Event) => {
+      const nextStreamId = (event as CustomEvent<{ streamId?: string }>).detail?.streamId;
+      if (!nextStreamId || nextStreamId !== webRtcStateKey) {
+        return;
+      }
+      enableWebRtcForStream(webRtcStateKey);
+      setFallbackToFrames(false);
+      setWebRtcUnavailableMessage(null);
+      webRtcSoftRetryCountRef.current = 0;
+      setRestartNonce(version => version + 1);
+    };
+    window.addEventListener(WEBRTC_RETRY_EVENT, handleRetry as EventListener);
+    return () => {
+      window.removeEventListener(WEBRTC_RETRY_EVENT, handleRetry as EventListener);
+    };
+  }, [webRtcStateKey]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return;
+    }
+
+    const computeIsActive = (): boolean => {
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      const mobileActive = typeof mobileState === 'string' ? mobileState === 'active' : true;
+      return document.visibilityState !== 'hidden' && mobileActive;
+    };
+
+    const updateActiveState = () => {
+      setWebRtcClientActive(prev => {
+        const next = computeIsActive();
+        return prev === next ? prev : next;
+      });
+    };
+
+    const handlePageHide = () => {
+      setWebRtcClientActive(false);
+    };
+
+    updateActiveState();
+    document.addEventListener('visibilitychange', updateActiveState);
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('pageshow', updateActiveState);
+    window.addEventListener('focus', updateActiveState);
+    window.addEventListener(
+      'aglitMobileAppStateChange',
+      updateActiveState as unknown as EventListener
+    );
+
+    return () => {
+      document.removeEventListener('visibilitychange', updateActiveState);
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('pageshow', updateActiveState);
+      window.removeEventListener('focus', updateActiveState);
+      window.removeEventListener(
+        'aglitMobileAppStateChange',
+        updateActiveState as unknown as EventListener
+      );
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isRemoteUserChat() || typeof window === 'undefined') {
+      setWebRtcRemoteCryptoReady(true);
+      return;
+    }
+
+    let cancelled = false;
+
+    const refreshCryptoReady = async () => {
+      const nextReady = await hasEncryptionKey().catch(() => false);
+      if (!cancelled) {
+        setWebRtcRemoteCryptoReady(prev => (prev === nextReady ? prev : nextReady));
+      }
+    };
+
+    void refreshCryptoReady();
+
+    const handleRuntimeUpdate = () => {
+      void refreshCryptoReady();
+    };
+
+    window.addEventListener(
+      'aglitMobileBridgeRuntimeUpdated',
+      handleRuntimeUpdate as unknown as EventListener
+    );
+    window.addEventListener(
+      'aglitMobileAppStateChange',
+      handleRuntimeUpdate as unknown as EventListener
+    );
+    window.addEventListener('focus', handleRuntimeUpdate);
+    window.addEventListener('pageshow', handleRuntimeUpdate);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener(
+        'aglitMobileBridgeRuntimeUpdated',
+        handleRuntimeUpdate as unknown as EventListener
+      );
+      window.removeEventListener(
+        'aglitMobileAppStateChange',
+        handleRuntimeUpdate as unknown as EventListener
+      );
+      window.removeEventListener('focus', handleRuntimeUpdate);
+      window.removeEventListener('pageshow', handleRuntimeUpdate);
+    };
+  }, []);
+
+  useEffect(() => {
+    const video = webRtcVideoRef.current;
+    if (!video) {
+      return;
+    }
+    if (webRtcConnected && webRtcRemoteStream) {
+      video.srcObject = webRtcRemoteStream;
+      void video.play().catch(() => {
+        // ignore autoplay race
+      });
+      return;
+    }
+    video.srcObject = null;
+  }, [webRtcConnected, webRtcRemoteStream]);
+
+  return {
+    fallbackToFrames,
+    restartNonce,
+    setFallbackToFrames,
+    setRestartNonce,
+    setWebRtcBootstrapping,
+    setWebRtcConnected,
+    setWebRtcRemoteStream,
+    setWebRtcUnavailableMessage,
+    webRtcBootstrapping,
+    webRtcClientActive,
+    webRtcConnectTimeoutRef,
+    webRtcConnected,
+    webRtcConnectedRef,
+    webRtcInstanceTokenRef,
+    webRtcPeerRef,
+    webRtcPollTimerRef,
+    webRtcRemoteCryptoReady,
+    webRtcRemoteStream,
+    webRtcRestartTimerRef,
+    webRtcSessionIdRef,
+    webRtcSinceRef,
+    webRtcSoftRetryCountRef,
+    webRtcStartingRef,
+    webRtcStateKey,
+    webRtcUnavailableMessage,
+    webRtcVideoRef,
+  };
+};

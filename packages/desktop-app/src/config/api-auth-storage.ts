@@ -1,0 +1,565 @@
+const BEARER_PREFIX = 'Bearer ';
+const PUBLIC_CHAT_STORAGE_KEY = 'aglit.publicChat.apiKey';
+const PUBLIC_CHAT_OWNER_TOKEN_PREFIX = 'aglit.publicChat.ownerToken.';
+const PUBLIC_CHAT_AUTH_SESSION_KEY = 'aglit.publicChat.authSessionId';
+const REMOTE_SESSION_TOKEN_STORAGE_KEY = 'aglit.remoteSession.token';
+const REMOTE_SESSION_ID_STORAGE_KEY = 'aglit.remoteSession.sessionId';
+const REMOTE_SESSION_CLIENT_ID_STORAGE_KEY = 'aglit.remoteSession.clientId';
+const REMOTE_USER_EMAIL_STORAGE_KEY = 'aglit.remoteUser.email';
+
+const sanitizeToken = (token: unknown): string | null => {
+  if (typeof token !== 'string') {
+    return null;
+  }
+  const trimmed = token.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+export const readMetaContent = (name: string): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+  const element = document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`);
+  if (!element) {
+    return null;
+  }
+  const content = element.getAttribute('content');
+  if (!content) {
+    return null;
+  }
+  const trimmed = content.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+export const setPublicChatApiKey = (apiKey: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof apiKey === 'string' && apiKey.trim().length > 0) {
+    const trimmed = apiKey.trim();
+    (window as any).__PUBLIC_CHAT_API_KEY__ = trimmed;
+    try {
+      window.localStorage.setItem(PUBLIC_CHAT_STORAGE_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist public chat API key:', error);
+    }
+  } else {
+    clearPublicChatApiKey();
+  }
+};
+
+export const getPublicChatApiKey = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const fromWindow = sanitizeToken((window as any).__PUBLIC_CHAT_API_KEY__);
+  if (fromWindow) {
+    return fromWindow;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(PUBLIC_CHAT_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      (window as any).__PUBLIC_CHAT_API_KEY__ = stored.trim();
+      return stored.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read public chat API key from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearPublicChatApiKey = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__PUBLIC_CHAT_API_KEY__;
+  try {
+    window.localStorage.removeItem(PUBLIC_CHAT_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear public chat API key from storage:', error);
+  }
+};
+
+export const setPublicChatAuthSessionId = (sessionId: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
+    const trimmed = sessionId.trim();
+    (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = trimmed;
+    try {
+      window.localStorage.setItem(PUBLIC_CHAT_AUTH_SESSION_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist public chat auth session ID:', error);
+    }
+    return;
+  }
+
+  clearPublicChatAuthSessionId();
+};
+
+export const getPublicChatAuthSessionId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+    if (stored && stored.trim()) {
+      (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__ = stored.trim();
+      return stored.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read public chat auth session ID from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearPublicChatAuthSessionId = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__PUBLIC_CHAT_AUTH_SESSION_ID__;
+  try {
+    window.localStorage.removeItem(PUBLIC_CHAT_AUTH_SESSION_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear public chat auth session ID:', error);
+  }
+};
+
+const getOwnerTokenMap = (): Record<string, string> => {
+  const existing = (window as any).__PUBLIC_CHAT_OWNER_TOKENS__;
+  if (existing && typeof existing === 'object') {
+    return existing as Record<string, string>;
+  }
+  const map: Record<string, string> = {};
+  (window as any).__PUBLIC_CHAT_OWNER_TOKENS__ = map;
+  return map;
+};
+
+export const setPublicChatSessionOwnerToken = (
+  sessionId: string,
+  ownerToken: string | null | undefined
+): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return;
+  }
+
+  if (typeof ownerToken === 'string' && ownerToken.trim().length > 0) {
+    const trimmedToken = ownerToken.trim();
+    const map = getOwnerTokenMap();
+    map[trimmedSessionId] = trimmedToken;
+    try {
+      window.localStorage.setItem(
+        `${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`,
+        trimmedToken
+      );
+    } catch (error) {
+      console.warn('⚠️ Failed to persist public chat owner token:', error);
+    }
+    return;
+  }
+
+  clearPublicChatSessionOwnerToken(trimmedSessionId);
+};
+
+export const getPublicChatSessionOwnerToken = (sessionId: string): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return null;
+  }
+
+  const map = getOwnerTokenMap();
+  const cached = sanitizeToken(map[trimmedSessionId]);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(
+      `${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`
+    );
+    if (stored && stored.trim()) {
+      map[trimmedSessionId] = stored.trim();
+      return stored.trim();
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read public chat owner token from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearPublicChatSessionOwnerToken = (sessionId: string): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  const trimmedSessionId = typeof sessionId === 'string' ? sessionId.trim() : '';
+  if (!trimmedSessionId) {
+    return;
+  }
+
+  const map = getOwnerTokenMap();
+  delete map[trimmedSessionId];
+  try {
+    window.localStorage.removeItem(`${PUBLIC_CHAT_OWNER_TOKEN_PREFIX}${trimmedSessionId}`);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear public chat owner token:', error);
+  }
+};
+
+/**
+ * Get the OAuth access token for remote user authentication.
+ * This is the same token used for Authorization headers, but returned as a raw string
+ * for use cases like WebSocket query parameters where headers can't be set.
+ */
+export const getRemoteUserToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const token = sanitizeToken(
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+  );
+
+  return token || null;
+};
+
+export const getRemoteUserAuthHeaders = (): Record<string, string> => {
+  if (typeof window === 'undefined') {
+    return {};
+  }
+
+  const token = sanitizeToken(
+    (window as any).__AGLIT_REMOTE_USER_TOKEN__ ?? readMetaContent('aglit-remote-user-token')
+  );
+  const hasToken = Boolean(token);
+
+  const headers: Record<string, string> = {};
+
+  if (token) {
+    const bearerToken = token.startsWith(BEARER_PREFIX) ? token : `${BEARER_PREFIX}${token}`;
+    headers.Authorization = bearerToken;
+    headers['X-Aglit-Authorization'] = bearerToken;
+  }
+
+  const resolveRemoteUserEmail = (): string | null => {
+    const explicit = sanitizeToken(
+      (window as any).__AGLIT_REMOTE_USER_EMAIL__ ??
+        readMetaContent('aglit-remote-user-email') ??
+        (() => {
+          try {
+            return window.localStorage.getItem(REMOTE_USER_EMAIL_STORAGE_KEY);
+          } catch {
+            return null;
+          }
+        })()
+    );
+
+    if (explicit) {
+      return explicit.toLowerCase();
+    }
+
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const paramEmail =
+        params.get('userEmail')?.trim() ||
+        params.get('email')?.trim() ||
+        params.get('remoteUserEmail')?.trim();
+      if (paramEmail) {
+        return paramEmail.toLowerCase();
+      }
+    } catch {
+      // Ignore URL parsing errors
+    }
+
+    if (!hasToken) {
+      const host = window.location.hostname;
+      if (host === 'localhost' || host === '127.0.0.1') {
+        return 'local-dev@aglit.ai';
+      }
+    }
+
+    return null;
+  };
+
+  const email = resolveRemoteUserEmail();
+  if (email) {
+    headers['X-Aglit-User-Email'] = email;
+  }
+
+  return headers;
+};
+
+export const isRemoteUserChat = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const mode = (window as any).__CHAT_MODE__;
+  return mode === 'user' || mode === 'two-factor';
+};
+
+const generateClientInstanceId = (): string => {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `remote-client-${Math.random().toString(36).slice(2, 12)}`;
+};
+
+export const setRemoteSessionToken = (token: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof token === 'string' && token.trim().length > 0) {
+    const trimmed = token.trim();
+    (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+    try {
+      window.localStorage.setItem(REMOTE_SESSION_TOKEN_STORAGE_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist remote session token:', error);
+    }
+    // Notify React Native WebView of the session token for native fetch calls
+    try {
+      const rn = (window as any).ReactNativeWebView;
+      if (rn && typeof rn.postMessage === 'function') {
+        rn.postMessage(JSON.stringify({ type: 'remoteSessionToken', token: trimmed }));
+      }
+    } catch {
+      // Ignore - not in React Native WebView
+    }
+    return;
+  }
+
+  clearRemoteSessionToken();
+};
+
+export const getRemoteSessionToken = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_TOKEN__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+      return trimmed;
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session token from storage:', error);
+  }
+
+  // Fallback: check the aglit_remote_session cookie (set by server after 2FA)
+  // This handles cases where localStorage wasn't populated but cookie exists
+  if (typeof document !== 'undefined') {
+    try {
+      const cookies = document.cookie.split(';');
+      for (const cookie of cookies) {
+        const [name, ...valueParts] = cookie.trim().split('=');
+        if (name === 'aglit_remote_session') {
+          const value = decodeURIComponent(valueParts.join('='));
+          if (value && value.trim()) {
+            const trimmed = value.trim();
+            (window as any).__AGLIT_REMOTE_SESSION_TOKEN__ = trimmed;
+            return trimmed;
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('⚠️ Failed to read remote session token from cookie:', error);
+    }
+  }
+
+  return null;
+};
+
+/**
+ * Get the OAuth access token from cookies (for WebSocket auth which can't send cookies).
+ * Mobile injects this as 'aglit_access_token' cookie.
+ */
+export const getAccessTokenFromCookie = (): string | null => {
+  if (typeof document === 'undefined') {
+    return null;
+  }
+
+  try {
+    const cookies = document.cookie.split(';');
+    for (const cookie of cookies) {
+      const [name, ...valueParts] = cookie.trim().split('=');
+      if (name === 'aglit_access_token') {
+        const value = valueParts.join('=');
+        return decodeURIComponent(value) || null;
+      }
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read access token from cookie:', error);
+  }
+
+  return null;
+};
+
+export const clearRemoteSessionToken = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__AGLIT_REMOTE_SESSION_TOKEN__;
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_TOKEN_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear remote session token:', error);
+  }
+};
+
+export const setRemoteSessionId = (sessionId: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
+    const trimmed = sessionId.trim();
+    (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
+    try {
+      window.localStorage.setItem(REMOTE_SESSION_ID_STORAGE_KEY, trimmed);
+    } catch (error) {
+      console.warn('⚠️ Failed to persist remote session ID:', error);
+    }
+    return;
+  }
+
+  clearRemoteSessionId();
+};
+
+export const getRemoteSessionId = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_SESSION_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  try {
+    const stored = window.localStorage.getItem(REMOTE_SESSION_ID_STORAGE_KEY);
+    if (stored && stored.trim()) {
+      const trimmed = stored.trim();
+      (window as any).__AGLIT_REMOTE_SESSION_ID__ = trimmed;
+      return trimmed;
+    }
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session ID from storage:', error);
+  }
+
+  return null;
+};
+
+export const clearRemoteSessionId = (): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  delete (window as any).__AGLIT_REMOTE_SESSION_ID__;
+  try {
+    window.localStorage.removeItem(REMOTE_SESSION_ID_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to clear remote session ID:', error);
+  }
+};
+
+export const getRemoteSessionClientId = (): string => {
+  if (typeof window === 'undefined') {
+    return generateClientInstanceId();
+  }
+
+  const cached = sanitizeToken((window as any).__AGLIT_REMOTE_CLIENT_ID__);
+  if (cached) {
+    return cached;
+  }
+
+  let stored: string | null = null;
+  try {
+    stored = window.localStorage.getItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY);
+  } catch (error) {
+    console.warn('⚠️ Failed to read remote session client ID from storage:', error);
+  }
+
+  const normalized =
+    typeof stored === 'string' && stored.trim().length > 0
+      ? stored.trim()
+      : generateClientInstanceId();
+
+  (window as any).__AGLIT_REMOTE_CLIENT_ID__ = normalized;
+
+  try {
+    window.localStorage.setItem(REMOTE_SESSION_CLIENT_ID_STORAGE_KEY, normalized);
+  } catch (error) {
+    console.warn('⚠️ Failed to persist remote session client ID:', error);
+  }
+
+  return normalized;
+};
+
+/**
+ * Store the desktop's direct URL (from x-aglit-proxied-origin header).
+ * Used for WebSocket connections that can't go through the proxy worker.
+ */
+export const setDesktopDirectUrl = (url: string | null | undefined): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (typeof url === 'string' && url.trim().length > 0) {
+    const trimmed = url.trim();
+    (window as any).__AGLIT_DESKTOP_DIRECT_URL__ = trimmed;
+    return;
+  }
+
+  delete (window as any).__AGLIT_DESKTOP_DIRECT_URL__;
+};
+
+/**
+ * Get the desktop's direct URL for WebSocket connections.
+ * This URL bypasses the Cloudflare worker proxy.
+ */
+export const getDesktopDirectUrl = (): string | null => {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  const cached = (window as any).__AGLIT_DESKTOP_DIRECT_URL__;
+  if (typeof cached === 'string' && cached.trim().length > 0) {
+    return cached.trim();
+  }
+
+  return null;
+};
