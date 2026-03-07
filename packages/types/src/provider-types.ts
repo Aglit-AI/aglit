@@ -30,11 +30,16 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   ],
   codex: [
     {
-      id: 'gpt-5.3-codex',
-      name: 'gpt-5.3-codex',
+      id: 'gpt-5.4',
+      name: 'gpt-5.4',
       supportsVision: true,
       isDefault: true,
       isDefaultVision: true,
+    },
+    {
+      id: 'gpt-5.3-codex',
+      name: 'gpt-5.3-codex',
+      supportsVision: true,
     },
     {
       id: 'gpt-5.3-codex-spark',
@@ -68,6 +73,8 @@ export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
     { id: 'vision-model', name: 'vision-model', supportsVision: true },
   ],
   ollama: [
+    { id: 'qwen3.5:9b', name: 'Qwen3.5 9B', supportsVision: false },
+    { id: 'qwen3:14b', name: 'Qwen3 14B', supportsVision: false },
     { id: 'qwen3:4b-instruct', name: 'Qwen3 4B Instruct', supportsVision: false, isDefault: true },
     { id: 'llama3.3:latest', name: 'Llama 3.3', supportsVision: false },
     { id: 'llama3.2-vision:11b', name: 'Llama 3.2 Vision 11B', supportsVision: true },

@@ -227,4 +227,34 @@ describe('initializeAgentSession', () => {
       null
     );
   });
+
+  it('accepts ollama provider from request and persists session provider settings', async () => {
+    const deps = createDeps({
+      getAgent: jest.fn().mockResolvedValue({
+        id: 'agent-ollama',
+        version: 1,
+        toolIds: [],
+        providerSettings: {},
+      }),
+      getSettings: jest.fn().mockResolvedValue({ providerSettings: {} }),
+      reserveWarmSession: jest.fn().mockResolvedValue(null),
+    });
+
+    const result = await initializeAgentSession(
+      {
+        agentId: 'agent-ollama',
+        provider: 'ollama',
+        model: 'qwen3.5:9b',
+      },
+      deps as any
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body.provider).toBe('ollama');
+    expect(result.body.model).toBe('qwen3.5:9b');
+
+    const sessionConfig = await readSessionConfig(root, 'agent-ollama', result.body.sessionId);
+    expect(sessionConfig.providerSettings.chatProvider).toBe('ollama');
+    expect(sessionConfig.providerSettings.chatModel).toBe('qwen3.5:9b');
+  });
 });

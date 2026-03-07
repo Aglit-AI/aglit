@@ -5,7 +5,9 @@ import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
+import { SecureImage, SecureVideo } from '@/components/shared/SecureMedia';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
+import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import { useToast } from '@/hooks/useToast';
 import { executeTool } from '@/hooks/useToolsAPI';
@@ -25,6 +27,7 @@ import {
 import { usePerformanceMonitor } from '@/utils/performanceMonitor';
 import { fetchProviderSettings } from '@/utils/providerSettings';
 import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAgentContext';
+import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
 import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -171,6 +174,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const { data: tasks = [] } = useTasks({ live: true });
   const forcedReferenceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -192,7 +196,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     return null;
   }, []);
   const isScopedRemoteAglit = forcedReferenceId !== null;
-  const { data: tasks = [] } = useTasks();
   const {
     canShowWorkspaceSelector,
     references: availableAglitReferences,
@@ -290,6 +293,34 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         : { kind: 'reference' as const, scopeId: selectedWorkspace.referenceId },
     [selectedWorkspace]
   );
+  const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+  const { personalization: homePersonalization } = useHomePersonalization(personalizationAgentId);
+  const theme = homePersonalization?.theme;
+  const primaryBackground = homePersonalization?.backgrounds?.[0] ?? null;
+  const backgroundAssetUrl = useMemo(() => {
+    const raw = primaryBackground?.assetUrl;
+    return raw ? (resolveSessionAssetSrc([raw]) ?? raw) : null;
+  }, [primaryBackground?.assetUrl]);
+  const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!theme) {
+      return undefined;
+    }
+    const accentGradient =
+      Array.isArray(theme.accentGradient) && theme.accentGradient.length >= 2
+        ? `linear-gradient(140deg, ${theme.accentGradient.join(', ')})`
+        : undefined;
+    const themeLayers = [
+      accentGradient,
+      'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
+      'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+    ].filter(Boolean);
+    return {
+      ...(theme.surfaceTint ? { backgroundColor: theme.surfaceTint } : {}),
+      ...(themeLayers.length > 0 ? { backgroundImage: themeLayers.join(', ') } : {}),
+      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
+      backgroundAttachment: 'fixed',
+    };
+  }, [theme]);
 
   const scopedAgents = useMemo(() => {
     const baseAgents = agents.filter(agent =>
@@ -763,8 +794,29 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   return (
     <div
       className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
-      style={{ WebkitAppRegion: 'no-drag' } as CSSProperties}
+      style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as CSSProperties}
     >
+      {backgroundAssetUrl ? (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+          {primaryBackground?.mediaType === 'video' ? (
+            <SecureVideo
+              src={backgroundAssetUrl}
+              className="h-full w-full object-cover opacity-25"
+              muted
+              autoPlay
+              loop
+              playsInline
+            />
+          ) : (
+            <SecureImage
+              src={backgroundAssetUrl}
+              className="h-full w-full object-cover opacity-20"
+              alt=""
+            />
+          )}
+          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
+        </div>
+      ) : null}
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />

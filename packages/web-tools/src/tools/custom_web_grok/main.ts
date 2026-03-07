@@ -6,7 +6,11 @@ import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-type GrokAction = GrokToolInput['action'] | 'google_login_assist' | 'sign_in_assist';
+type GrokAction =
+  | GrokToolInput['action']
+  | 'google_login_assist'
+  | 'list_google_accounts'
+  | 'sign_in_assist';
 
 type NavigationResult = {
   windowId: string;
@@ -72,6 +76,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'new_chat',
     'open_settings',
     'google_login_assist',
+    'list_google_accounts',
     'sign_in_assist',
   ];
   if (!allowed.includes(action)) {
@@ -356,6 +361,101 @@ const checkGrokLoginState = async (
   return { loggedOut: false };
 };
 
+const selectGoogleAccountIfVisible = async (
+  windowId: string,
+  options?: { autoSelect?: boolean }
+): Promise<{
+  chooserVisible: boolean;
+  accountCount: number;
+  accounts: string[];
+  selected: boolean;
+  selectedEmail?: string;
+}> => {
+  const script = `(() => {
+  const host = String(location.hostname || '').toLowerCase();
+  const chooserVisible = host.includes('accounts.google.com');
+
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return true;
+    }
+  };
+
+  const emailByEl = (el) => {
+    const candidates = [
+      el.getAttribute?.('data-identifier'),
+      el.getAttribute?.('data-email'),
+      el.getAttribute?.('aria-label'),
+      el.textContent,
+    ];
+    for (const raw of candidates) {
+      const text = String(raw || '').trim();
+      const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);
+      if (match && match[0]) return match[0];
+    }
+    return '';
+  };
+
+  const clickable = Array.from(
+    document.querySelectorAll(
+      '[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button'
+    )
+  )
+    .filter(el => isVisible(el))
+    .map(el => ({ el, email: emailByEl(el) }))
+    .filter(entry => entry.email.length > 0);
+
+  const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
+  let selected = false;
+  let selectedEmail = '';
+
+  const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
+  if (shouldSelect && chooserVisible && clickable.length > 0) {
+    try {
+      clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
+    } catch {}
+    try {
+      clickable[0].el.click();
+      selected = true;
+      selectedEmail = clickable[0].email;
+    } catch {
+      selected = false;
+    }
+  }
+
+  return {
+    chooserVisible,
+    accountCount: accounts.length,
+    accounts,
+    selected,
+    selectedEmail,
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Grok login assist: list/select Google account'
+  );
+  if (result && typeof result === 'object') {
+    const accountsRaw = Array.isArray((result as any).accounts) ? (result as any).accounts : [];
+    const accounts = accountsRaw
+      .map((value: unknown) => parseString(value))
+      .filter((value): value is string => Boolean(value));
+    return {
+      chooserVisible: (result as any).chooserVisible === true,
+      accountCount: Number((result as any).accountCount) || accounts.length,
+      accounts,
+      selected: (result as any).selected === true,
+      selectedEmail: parseString((result as any).selectedEmail),
+    };
+  }
+  return { chooserVisible: false, accountCount: 0, accounts: [], selected: false };
+};
+
 const runGoogleLoginAssist = async (
   windowId: string,
   continueUrl: string
@@ -388,6 +488,19 @@ const runGoogleLoginAssist = async (
     await sleep(700);
   }
 
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  if (accountPick.selected) {
+    await sleep(900);
+  }
+
   const pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
   const loginState = await checkGrokLoginState(windowId).catch(() => ({
     loggedOut: false,
@@ -404,7 +517,49 @@ const runGoogleLoginAssist = async (
     currentTitle: pageInfo.title || '',
     loggedOut: String(loginState.loggedOut),
     loginReason: loginState.reason || '',
-    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    selectedGoogleAccount: accountPick.selectedEmail || '',
+    selectedGoogleAccountClicked: String(accountPick.selected),
+    needsUserAction: String((Boolean(oauthUrl) && !accountPick.selected) || loginState.loggedOut),
+  };
+};
+
+const runListGoogleAccounts = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      windowId,
+      url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+    },
+    reason: 'Grok login assist: open Google Account Chooser for account listing',
+    timeoutMs: 60000,
+  }).catch(() => null);
+  await sleep(700);
+
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  const pageInfo = await getPageInfo(windowId, 'Grok account listing page info');
+
+  return {
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    needsUserAction: String(accountPick.accountCount === 0),
   };
 };
 
@@ -583,6 +738,20 @@ const runSignInAssist = async (
     await sleep(700);
   }
 
+  const accountPick =
+    input.signInMethod === 'google' || input.signInMethod === 'auto'
+      ? await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
+          chooserVisible: false,
+          accountCount: 0,
+          accounts: [],
+          selected: false,
+          selectedEmail: undefined as string | undefined,
+        }))
+      : { chooserVisible: false, accountCount: 0, accounts: [], selected: false };
+  if (accountPick.selected) {
+    await sleep(900);
+  }
+
   const pageInfo = await getPageInfo(windowId, 'Grok sign-in assist page info');
   const loginState = await checkGrokLoginState(windowId).catch(() => ({
     loggedOut: false,
@@ -590,7 +759,7 @@ const runSignInAssist = async (
   }));
 
   const needsUserAction =
-    Boolean(oauthUrl) ||
+    (Boolean(oauthUrl) && !accountPick.selected) ||
     loginState.loggedOut ||
     (passwordAssist?.submitted === 'false' && input.signInMethod === 'password');
 
@@ -613,6 +782,11 @@ const runSignInAssist = async (
     passwordFilled: passwordAssist?.passwordFilled || '',
     submitted: passwordAssist?.submitted || '',
     submitLabel: passwordAssist?.submitLabel || '',
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    selectedGoogleAccount: accountPick.selectedEmail || '',
+    selectedGoogleAccountClicked: String(accountPick.selected),
     needsUserAction: String(needsUserAction),
   };
 };
@@ -1416,7 +1590,9 @@ const run = async () => {
       ? `${BASE_URL}/settings`
       : input.action === 'imagine'
         ? `${BASE_URL}/imagine`
-        : input.action === 'google_login_assist' || input.action === 'sign_in_assist'
+        : input.action === 'google_login_assist' ||
+            input.action === 'list_google_accounts' ||
+            input.action === 'sign_in_assist'
           ? BASE_URL
           : BASE_URL;
   const nav = await navigateTo(targetUrl, input, 'Open Grok');
@@ -1559,6 +1735,8 @@ const run = async () => {
     data = await searchConversations(nav.windowId, input.query, input.openFirst);
   } else if (input.action === 'google_login_assist') {
     data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+  } else if (input.action === 'list_google_accounts') {
+    data = await runListGoogleAccounts(nav.windowId, input.continueUrl || BASE_URL);
   } else if (input.action === 'sign_in_assist') {
     data = await runSignInAssist(input, nav.windowId, input.continueUrl || BASE_URL);
   }

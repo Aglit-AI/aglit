@@ -201,6 +201,9 @@ p1_task:
           sequence:
             $ref: '#/$defs/TaskSequenceGraph'
             description: "Sequence of actions to execute."
+          imageUrl:
+            type: string
+            description: "Optional preview/background image URL or path to attach to the task's UI preview metadata."
           nextRunAt:
             type: string
             description: "Next scheduled run time (ISO 8601)."
@@ -240,6 +243,9 @@ p1_task:
           sequence:
             $ref: '#/$defs/TaskSequenceGraph'
             description: "Sequence of actions to execute."
+          imageUrl:
+            type: string
+            description: "Optional preview/background image URL or path to attach to the task's UI preview metadata."
           nextRunAt:
             type: string
             description: "Next scheduled run time (ISO 8601)."
@@ -440,6 +446,80 @@ p1_task:
             type: string
             description: "Name for the API key."
 
+      CreateEphemeralBrowserLinkTaskInput:
+        type: object
+        additionalProperties: false
+        required: [ action, url ]
+        properties:
+          action:
+            type: string
+            const: create_ephemeral_browser_link_task
+            description: Action to perform.
+          url:
+            type: string
+            description: "Absolute URL to open when the task runs."
+          title:
+            type: string
+            description: "Optional title shown on the task card/pill."
+          description:
+            type: string
+            description: "Optional short summary shown with the task."
+          imageUrl:
+            type: string
+            description: "Optional preview image URL shown on the task card/pill."
+          source:
+            type: string
+            description: "Optional source label (for example NYTimes, The Verge)."
+          topic:
+            type: string
+            description: "Optional topic label (for example news, weather, shopping, entertainment)."
+          expiresAt:
+            type: string
+            description: "Optional explicit expiry timestamp (ISO 8601)."
+          expiresInMinutes:
+            type: number
+            description: "Optional expiry offset in minutes (defaults to 1440)."
+          openNow:
+            type: boolean
+            description: "If true, run the task immediately after creating it."
+
+      CreateEphemeralNativeLinkTaskInput:
+        type: object
+        additionalProperties: false
+        required: [ action, url ]
+        properties:
+          action:
+            type: string
+            const: create_ephemeral_native_link_task
+            description: Action to perform.
+          url:
+            type: string
+            description: "Absolute URL to open in the native browser when the task runs."
+          title:
+            type: string
+            description: "Optional title shown on the task card/pill."
+          description:
+            type: string
+            description: "Optional short summary shown with the task."
+          imageUrl:
+            type: string
+            description: "Optional preview image URL shown on the task card/pill."
+          source:
+            type: string
+            description: "Optional source label (for example NYTimes, The Verge)."
+          topic:
+            type: string
+            description: "Optional topic label (for example news, weather, shopping, entertainment)."
+          expiresAt:
+            type: string
+            description: "Optional explicit expiry timestamp (ISO 8601)."
+          expiresInMinutes:
+            type: number
+            description: "Optional expiry offset in minutes (defaults to 1440)."
+          openNow:
+            type: boolean
+            description: "If true, run the task immediately after creating it."
+
     # ---------------------------------------------------------------------------
     # Input Schema (oneOf with discriminator)
     # ---------------------------------------------------------------------------
@@ -459,6 +539,8 @@ p1_task:
       - $ref: '#/$defs/EnableInput'
       - $ref: '#/$defs/DisableInput'
       - $ref: '#/$defs/CreateApiKeyInput'
+      - $ref: '#/$defs/CreateEphemeralBrowserLinkTaskInput'
+      - $ref: '#/$defs/CreateEphemeralNativeLinkTaskInput'
     discriminator:
       propertyName: action
       mapping:
@@ -477,6 +559,8 @@ p1_task:
         enable: '#/$defs/EnableInput'
         disable: '#/$defs/DisableInput'
         create_api_key: '#/$defs/CreateApiKeyInput'
+        create_ephemeral_browser_link_task: '#/$defs/CreateEphemeralBrowserLinkTaskInput'
+        create_ephemeral_native_link_task: '#/$defs/CreateEphemeralNativeLinkTaskInput'
 
   outputSchema:
     $defs:
@@ -582,6 +666,58 @@ p1_task:
           taskId:
             type: string
             description: Task ID.
+          task:
+            $ref: '#/$defs/TaskDef'
+            description: Task.
+        additionalProperties: false
+
+      CreateEphemeralBrowserLinkTaskOutput:
+        type: object
+        required: [ success, taskId, action ]
+        properties:
+          action:
+            type: string
+            const: create_ephemeral_browser_link_task
+            description: Action to perform.
+          success:
+            type: boolean
+            const: true
+            description: Success.
+          taskId:
+            type: string
+            description: Task ID.
+          runId:
+            type: string
+            description: Run ID when openNow=true.
+          expiresAt:
+            type: string
+            description: "ISO expiry timestamp for this ephemeral task."
+          task:
+            $ref: '#/$defs/TaskDef'
+            description: Task.
+        additionalProperties: false
+
+      CreateEphemeralNativeLinkTaskOutput:
+        type: object
+        required: [ success, taskId, action ]
+        properties:
+          action:
+            type: string
+            const: create_ephemeral_native_link_task
+            description: Action to perform.
+          success:
+            type: boolean
+            const: true
+            description: Success.
+          taskId:
+            type: string
+            description: Task ID.
+          runId:
+            type: string
+            description: Run ID when openNow=true.
+          expiresAt:
+            type: string
+            description: "ISO expiry timestamp for this ephemeral task."
           task:
             $ref: '#/$defs/TaskDef'
             description: Task.
@@ -919,6 +1055,8 @@ p1_task:
       - $ref: '#/$defs/EnableOutput'
       - $ref: '#/$defs/DisableOutput'
       - $ref: '#/$defs/CreateApiKeyOutput'
+      - $ref: '#/$defs/CreateEphemeralBrowserLinkTaskOutput'
+      - $ref: '#/$defs/CreateEphemeralNativeLinkTaskOutput'
       - $ref: '#/$defs/ErrorOutput'
     discriminator:
       propertyName: action

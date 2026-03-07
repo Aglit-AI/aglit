@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type ClipboardEvent,
   type KeyboardEvent,
   type MouseEvent,
@@ -25,6 +26,7 @@ interface PastedContentInputProps {
   onKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
   placeholder?: string;
   className?: string;
+  style?: CSSProperties;
   disabled?: boolean;
   inputRef?: RefObject<HTMLDivElement | null>;
 }
@@ -59,6 +61,7 @@ export const PastedContentInput = memo(function PastedContentInput({
   onKeyDown,
   placeholder,
   className,
+  style,
   disabled,
   inputRef,
 }: PastedContentInputProps) {
@@ -198,6 +201,7 @@ export const PastedContentInput = memo(function PastedContentInput({
           wordBreak: 'break-word',
           overflowY: 'auto',
           cursor: 'text',
+          ...style,
         }}
         tabIndex={0}
         suppressContentEditableWarning

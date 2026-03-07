@@ -83,6 +83,10 @@ import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
 } from './tool-rejection-followup';
+import {
+  normalizeAllowedActions,
+  resolveAllowedActionsFromToolContexts,
+} from '../../utils/tool-action-allowlist';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -3130,6 +3134,29 @@ try {
               );
             }
           }
+
+          const rawAllowedActions = (toolContext as Record<string, unknown>).allowedActions;
+          if (rawAllowedActions !== undefined) {
+            if (
+              !Array.isArray(rawAllowedActions) ||
+              !rawAllowedActions.every(value => typeof value === 'string')
+            ) {
+              errors.push(
+                `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
+              );
+            } else {
+              const normalizedAllowedActions = normalizeAllowedActions(rawAllowedActions);
+              if (normalizedAllowedActions === null) {
+                errors.push(
+                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions must be string[]`
+                );
+              } else if (normalizedAllowedActions.length !== rawAllowedActions.length) {
+                warnings.push(
+                  `toolIdToAgentSpecificToolContext.${toolId}.allowedActions has duplicates or empty values`
+                );
+              }
+            }
+          }
         }
       }
     }
@@ -3346,6 +3373,43 @@ try {
         };
         res.status(403).json(errorResponse);
         return;
+      }
+
+      const allowedActions = this.resolveAllowedActionsForTool(agentConfig, tool, toolName);
+      if (allowedActions !== null) {
+        const requestedOperation = this.getToolOperation(args)?.toLowerCase();
+        if (!requestedOperation) {
+          const errorResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            error: {
+              code: -32602,
+              message: `Tool action is required for ${toolName} because allowedActions is configured for this agent`,
+              data: {
+                allowedActions,
+              },
+            },
+          };
+          res.status(400).json(errorResponse);
+          return;
+        }
+
+        if (!allowedActions.includes(requestedOperation)) {
+          const errorResponse = {
+            jsonrpc: '2.0',
+            id: req.body.id || null,
+            error: {
+              code: -32003,
+              message: `Action "${requestedOperation}" is not allowed for tool ${toolName} on agent ${agentId}`,
+              data: {
+                allowedActions,
+                requestedAction: requestedOperation,
+              },
+            },
+          };
+          res.status(403).json(errorResponse);
+          return;
+        }
       }
 
       if (toolName === 'p1_custom') {
@@ -5593,6 +5657,37 @@ try {
     return normalized.length > 0 ? normalized : undefined;
   }
 
+  private resolveToolContextOverrides(
+    agentConfig: AgentConfig,
+    tool: ProviderTool,
+    requestedToolName: string
+  ): {
+    override: AgentToolContext | undefined;
+    defaultOverride: AgentToolContext | undefined;
+  } {
+    const contexts: Record<string, AgentToolContext | undefined> =
+      agentConfig.toolIdToAgentSpecificToolContext || {};
+    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
+    const defaultOverride = contexts.__default__;
+    return { override, defaultOverride };
+  }
+
+  private resolveAllowedActionsForTool(
+    agentConfig: AgentConfig,
+    tool: ProviderTool,
+    requestedToolName: string
+  ): string[] | null {
+    const { override, defaultOverride } = this.resolveToolContextOverrides(
+      agentConfig,
+      tool,
+      requestedToolName
+    );
+    return resolveAllowedActionsFromToolContexts(
+      override as Partial<AgentToolContext> | undefined,
+      defaultOverride as Partial<AgentToolContext> | undefined
+    );
+  }
+
   private resolveAutoExecuteSetting(setting: unknown, operation?: string): boolean | undefined {
     if (typeof setting === 'boolean') {
       return setting;
@@ -5637,11 +5732,11 @@ try {
 
     // Check agent-specific and tool-specific auto-execute configuration FIRST
     // This ensures x_aglit_ai_autoexecute in schemas takes precedence over global approval mode
-    const contexts: Record<string, AgentToolContext | undefined> =
-      agentConfig.toolIdToAgentSpecificToolContext || {};
-
-    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
-    const defaultOverride = contexts.__default__;
+    const { override, defaultOverride } = this.resolveToolContextOverrides(
+      agentConfig,
+      tool,
+      requestedToolName
+    );
 
     // Explicit agent-level overrides take highest precedence
     if (override?.requires_approval === true) {
@@ -5694,11 +5789,11 @@ try {
     tool: ProviderTool,
     requestedToolName: string
   ): { required: boolean; hint?: string } {
-    const contexts: Record<string, AgentToolContext | undefined> =
-      agentConfig.toolIdToAgentSpecificToolContext || {};
-
-    const override = contexts[tool.id] || contexts[tool.name || ''] || contexts[requestedToolName];
-    const defaultOverride = contexts.__default__;
+    const { override, defaultOverride } = this.resolveToolContextOverrides(
+      agentConfig,
+      tool,
+      requestedToolName
+    );
 
     const coerce = (value: unknown): { required: boolean; hint?: string; explicit: boolean } => {
       if (value === undefined) {

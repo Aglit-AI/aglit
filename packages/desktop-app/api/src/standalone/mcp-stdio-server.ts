@@ -27,6 +27,10 @@ import { URL } from 'url';
 import { runWithSessionId } from '../utils/logging-context';
 import { PathManager } from '../utils/path-manager';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
+import {
+  filterInputSchemaByAllowedActions,
+  resolveAllowedActionsFromToolContexts,
+} from '../utils/tool-action-allowlist';
 
 // Configuration
 const SERVER_HOST = process.env.SERVER_HOST || 'localhost'; // Use localhost to support both IPv4/IPv6
@@ -736,8 +740,13 @@ function setupMCPHandlers(server: Server) {
             properties: {},
             required: [],
           } as any);
+        const allowedActions = resolveAllowedActionsFromToolContexts(context, defaultContext);
+        const actionFilteredSchema =
+          allowedActions !== null
+            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions)
+            : baseSchema;
         // For AI-facing schemas, add x_aglit_ai framework parameters and require key fields.
-        const inputSchema = addFrameworkParamsToSchema(baseSchema, {
+        const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, {
           reasonDescription:
             stringReason && stringReason.toLowerCase() !== 'required'
               ? stringReason

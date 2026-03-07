@@ -5902,7 +5902,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   }, []);
 
   const mainPanel = (
-    <div className={mainPanelClasses}>
+    <div className={`${mainPanelClasses} relative overflow-hidden`}>
       {!hideHeader ? (
         <DesktopChatHeader
           agent={agent}

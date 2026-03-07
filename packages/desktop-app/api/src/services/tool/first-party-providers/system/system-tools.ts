@@ -15,6 +15,7 @@ import {
   EntityMemory,
   ExtendedJSONSchema,
   GlobalMemoryOperation,
+  type HomePersonalizationTheme,
   type LiveStream,
   type LiveStreamSubtitleTrack,
   P1ChatInput,
@@ -95,6 +96,11 @@ import {
 import { SessionManager } from '../../../core/session-manager';
 import { WindowRecordingService } from '../../../core/window/window-recording-service';
 import { AgentSyncService } from '../../../default/agent-sync-service';
+import {
+  PersonalizationService,
+  type PersonalizationBackgroundInputItem,
+  type PersonalizationMusicInputItem,
+} from '../../../home/personalization-service';
 import { LiveStreamControllerService } from '../../../live-stream/live-stream-controller-service';
 import { StreamStateRepository } from '../../../live-stream/stream-state-repository';
 import type { DesktopAppProfileService } from '../../../profile/desktop-app-profile-service';
@@ -422,6 +428,8 @@ export class SystemToolsProvider {
     private readonly computerMetricsService: ComputerMetricsService,
     @inject(PausedToolService) private readonly toolApprovalService: PausedToolService,
     @inject(SystemSettingsService) private readonly systemSettingsService: SystemSettingsService,
+    @inject(PersonalizationService)
+    private readonly personalizationService: PersonalizationService,
     @inject(delay(() => AgentLearningService))
     private readonly agentLearningService?: AgentLearningService
   ) {
@@ -645,6 +653,12 @@ export class SystemToolsProvider {
             return this.viewAppLogsTool.execute(args, context);
           case 'emulate_voice_input':
             return this.emulateVoiceInputTool.execute(args, context);
+          case 'update_home_background':
+            return this.handleUpdateHomeBackground(args, context);
+          case 'update_home_music':
+            return this.handleUpdateHomeMusic(args, context);
+          case 'update_home_theme':
+            return this.handleUpdateHomeTheme(args, context);
           case 'chat_history': {
             const chatAction =
               (args.chat_action as string | undefined) ??
@@ -1021,6 +1035,325 @@ export class SystemToolsProvider {
         isError: true,
       };
     }
+  }
+
+  private async handleUpdateHomeBackground(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : context?.agentId;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required.', { windowId: 'system' });
+    }
+    const rawItems =
+      Array.isArray(args.items) || Array.isArray(args.backgrounds)
+        ? Array.isArray(args.items)
+          ? args.items
+          : args.backgrounds
+        : typeof args.filePath === 'string'
+          ? [args]
+          : null;
+    if (!rawItems) {
+      return this.createErrorResult('items is required and must be an array.', {
+        windowId: 'system',
+        agentId,
+      });
+    }
+
+    try {
+      const items: PersonalizationBackgroundInputItem[] = rawItems.map((item: unknown) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Each background item must be an object.');
+        }
+        const candidate = item as Record<string, unknown>;
+        const filePath = typeof candidate.filePath === 'string' ? candidate.filePath.trim() : '';
+        const mediaTypeRaw = candidate.mediaType;
+        if (!filePath) {
+          throw new Error('Each background item requires filePath.');
+        }
+        if (mediaTypeRaw !== 'image' && mediaTypeRaw !== 'video') {
+          throw new Error('Each background item requires mediaType "image" or "video".');
+        }
+        const mediaType = mediaTypeRaw === 'video' ? 'video' : 'image';
+        return {
+          filePath,
+          mediaType,
+          ...(typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
+            ? { prompt: candidate.prompt.trim() }
+            : {}),
+          ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
+            ? { provider: candidate.provider.trim() }
+            : {}),
+          ...(candidate.source === 'generated' || candidate.source === 'photo_edit'
+            ? { source: candidate.source }
+            : {}),
+          ...(typeof candidate.thumbnailFilePath === 'string' &&
+          candidate.thumbnailFilePath.trim().length > 0
+            ? { thumbnailFilePath: candidate.thumbnailFilePath.trim() }
+            : {}),
+        };
+      });
+      const personalization = await this.personalizationService.setHomeBackgrounds({
+        agentId,
+        items,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          backgrounds: personalization.backgrounds ?? [],
+          personalization,
+        },
+        `Updated home backgrounds for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to update home background.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleUpdateHomeMusic(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : context?.agentId;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required.', { windowId: 'system' });
+    }
+    const rawItems =
+      Array.isArray(args.items) || Array.isArray(args.music)
+        ? Array.isArray(args.items)
+          ? args.items
+          : args.music
+        : typeof args.filePath === 'string'
+          ? [args]
+          : null;
+    if (!rawItems) {
+      return this.createErrorResult('items is required and must be an array.', {
+        windowId: 'system',
+        agentId,
+      });
+    }
+
+    try {
+      const items: PersonalizationMusicInputItem[] = rawItems.map((item: unknown) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          throw new Error('Each music item must be an object.');
+        }
+        const candidate = item as Record<string, unknown>;
+        const filePath = typeof candidate.filePath === 'string' ? candidate.filePath.trim() : '';
+        const spotifyTrackUrl =
+          typeof candidate.spotifyTrackUrl === 'string' ? candidate.spotifyTrackUrl.trim() : '';
+        if (!filePath && !spotifyTrackUrl) {
+          throw new Error(
+            'Each music item requires either filePath (downloaded audio) or spotifyTrackUrl.'
+          );
+        }
+        return {
+          ...(filePath ? { filePath } : {}),
+          ...(typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
+            ? { prompt: candidate.prompt.trim() }
+            : {}),
+          ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
+            ? { provider: candidate.provider.trim() }
+            : {}),
+          ...(typeof candidate.title === 'string' && candidate.title.trim().length > 0
+            ? { title: candidate.title.trim() }
+            : {}),
+          ...(typeof candidate.artist === 'string' && candidate.artist.trim().length > 0
+            ? { artist: candidate.artist.trim() }
+            : {}),
+          ...(candidate.source === 'generated' ||
+          candidate.source === 'spotify' ||
+          candidate.source === 'mixed' ||
+          candidate.source === 'local'
+            ? { source: candidate.source }
+            : {}),
+          ...(spotifyTrackUrl ? { spotifyTrackUrl } : {}),
+          ...(typeof candidate.spotifyEmbedUrl === 'string' &&
+          candidate.spotifyEmbedUrl.trim().length > 0
+            ? { spotifyEmbedUrl: candidate.spotifyEmbedUrl.trim() }
+            : {}),
+          ...(typeof candidate.albumArtFilePath === 'string' &&
+          candidate.albumArtFilePath.trim().length > 0
+            ? { albumArtFilePath: candidate.albumArtFilePath.trim() }
+            : {}),
+          ...(typeof candidate.albumArtUrl === 'string' && candidate.albumArtUrl.trim().length > 0
+            ? { albumArtUrl: candidate.albumArtUrl.trim() }
+            : {}),
+        };
+      });
+      const personalization = await this.personalizationService.setHomeMusic({
+        agentId,
+        items,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          music: personalization.music ?? [],
+          personalization,
+        },
+        `Updated home music list for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to update home music.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleUpdateHomeTheme(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : context?.agentId;
+    if (!agentId) {
+      return this.createErrorResult('agentId is required.', { windowId: 'system' });
+    }
+
+    try {
+      const rawTheme =
+        args.theme && typeof args.theme === 'object' && !Array.isArray(args.theme)
+          ? (args.theme as Record<string, unknown>)
+          : {};
+      const theme: HomePersonalizationTheme = {
+        ...(Array.isArray(rawTheme.accentGradient)
+          ? {
+              accentGradient: rawTheme.accentGradient.filter(
+                (value): value is string => typeof value === 'string'
+              ),
+            }
+          : Array.isArray(args.accentGradient)
+            ? {
+                accentGradient: args.accentGradient.filter(
+                  (value: unknown): value is string => typeof value === 'string'
+                ),
+              }
+            : {}),
+        ...(Array.isArray(rawTheme.buttonGradient)
+          ? {
+              buttonGradient: rawTheme.buttonGradient.filter(
+                (value): value is string => typeof value === 'string'
+              ),
+            }
+          : Array.isArray(args.buttonGradient)
+            ? {
+                buttonGradient: args.buttonGradient.filter(
+                  (value: unknown): value is string => typeof value === 'string'
+                ),
+              }
+            : {}),
+        ...(typeof rawTheme.surfaceTint === 'string'
+          ? { surfaceTint: rawTheme.surfaceTint }
+          : typeof args.surfaceTint === 'string'
+            ? { surfaceTint: args.surfaceTint }
+            : {}),
+        ...(typeof rawTheme.borderColor === 'string'
+          ? { borderColor: rawTheme.borderColor }
+          : typeof args.borderColor === 'string'
+            ? { borderColor: args.borderColor }
+            : {}),
+        ...(typeof rawTheme.titleColor === 'string'
+          ? { titleColor: rawTheme.titleColor }
+          : typeof args.titleColor === 'string'
+            ? { titleColor: args.titleColor }
+            : {}),
+        ...(typeof rawTheme.subtitleColor === 'string'
+          ? { subtitleColor: rawTheme.subtitleColor }
+          : typeof args.subtitleColor === 'string'
+            ? { subtitleColor: args.subtitleColor }
+            : {}),
+        ...(typeof rawTheme.composerBackground === 'string'
+          ? { composerBackground: rawTheme.composerBackground }
+          : typeof args.composerBackground === 'string'
+            ? { composerBackground: args.composerBackground }
+            : {}),
+        ...(typeof rawTheme.composerBorderColor === 'string'
+          ? { composerBorderColor: rawTheme.composerBorderColor }
+          : typeof args.composerBorderColor === 'string'
+            ? { composerBorderColor: args.composerBorderColor }
+            : {}),
+        ...(typeof rawTheme.titleFontFamily === 'string'
+          ? { titleFontFamily: rawTheme.titleFontFamily }
+          : typeof args.titleFontFamily === 'string'
+            ? { titleFontFamily: args.titleFontFamily }
+            : {}),
+        ...(typeof rawTheme.bodyFontFamily === 'string'
+          ? { bodyFontFamily: rawTheme.bodyFontFamily }
+          : typeof args.bodyFontFamily === 'string'
+            ? { bodyFontFamily: args.bodyFontFamily }
+            : {}),
+        ...(typeof args.accentPreset === 'string'
+          ? { accentPreset: args.accentPreset as HomePersonalizationTheme['accentPreset'] }
+          : {}),
+        ...(typeof args.tintPreset === 'string'
+          ? { tintPreset: args.tintPreset as HomePersonalizationTheme['tintPreset'] }
+          : {}),
+        ...(typeof args.titleFont === 'string'
+          ? { titleFont: args.titleFont as HomePersonalizationTheme['titleFont'] }
+          : {}),
+        ...(typeof args.bodyFont === 'string'
+          ? { bodyFont: args.bodyFont as HomePersonalizationTheme['bodyFont'] }
+          : {}),
+      };
+      const personalization = await this.personalizationService.setHomeTheme({
+        agentId,
+        theme,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          theme: personalization.theme,
+          personalization,
+        },
+        `Updated home theme for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to update home theme.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private createSuccessResult(data: any, message: string): CallToolResult {
+    return {
+      content: [{ type: 'text', text: message }],
+      isError: false,
+      _meta: {
+        windowId: 'system',
+        result: data,
+      },
+    };
+  }
+
+  private createErrorResult(error: string, meta?: Record<string, unknown>): CallToolResult {
+    return {
+      content: [{ type: 'text', text: error }],
+      isError: true,
+      _meta: {
+        windowId: 'system',
+        error,
+        ...(meta ?? {}),
+      },
+    };
   }
 
   private toProviderTool(tool: BaseTool): ProviderTool {

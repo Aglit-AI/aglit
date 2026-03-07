@@ -1103,6 +1103,11 @@ p1_agent:
             description: "Pre-filled arguments appended when the tool."
           isReadOnly:
             description: "Allow the tool to run without."
+          allowedActions:
+            type: array
+            items:
+              type: string
+            description: "Allowlist of actions/operations this tool can execute for the agent."
           securitySettings:
             type: object
             additionalProperties: true

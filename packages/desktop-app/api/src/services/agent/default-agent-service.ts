@@ -1,6 +1,7 @@
 import type { AgentConfig } from '@aglit-ai/types';
 
 import { DefaultConfigurationService } from '../default-configuration-service';
+import { ROOT_AGENT, ROOT_AGENT_ID } from './system/root-agent';
 
 const ROOT_AGENT_CACHE_BUST_INTERVAL_MS = 2000;
 let lastRootAgentCacheBustAt = 0;
@@ -30,22 +31,13 @@ function maybeBustRootAgentRequireCache(): void {
   }
 }
 
-/**
- * Get ROOT_AGENT dynamically to support HMR.
- * When published-agents is rebuilt and cache is cleared, this will return the fresh config.
- */
 function getRootAgent(): AgentConfig {
   maybeBustRootAgentRequireCache();
-  // Dynamic require ensures we get the latest version after HMR cache clearing
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { ROOT_AGENT } = require('./system/root-agent');
   return ROOT_AGENT;
 }
 
 function getRootAgentId(): string {
   maybeBustRootAgentRequireCache();
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const { ROOT_AGENT_ID } = require('./system/root-agent');
   return ROOT_AGENT_ID;
 }
 

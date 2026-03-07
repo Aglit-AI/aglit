@@ -24,13 +24,21 @@ const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
 };
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
+const TASK_LIFECYCLE_METADATA_KEY = 'taskLifecycle';
 type TaskExecutionMetadata = {
   openWindowedChat: boolean;
   autoApproveTools: boolean;
 };
+type TaskLifecycleMetadata = {
+  ephemeral: boolean;
+  expiresAt?: string;
+};
 const DEFAULT_TASK_EXECUTION_METADATA: TaskExecutionMetadata = {
   openWindowedChat: true,
   autoApproveTools: false,
+};
+const DEFAULT_TASK_LIFECYCLE_METADATA: TaskLifecycleMetadata = {
+  ephemeral: false,
 };
 const TASK_DATABASE = 'tasks';
 const TASK_KEY_PREFIX = 'task:';
@@ -112,6 +120,24 @@ function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
   };
 }
 
+function toTaskLifecycleMetadata(value: unknown): TaskLifecycleMetadata {
+  if (!value || typeof value !== 'object') {
+    return { ...DEFAULT_TASK_LIFECYCLE_METADATA };
+  }
+  const candidate = value as Partial<TaskLifecycleMetadata>;
+  const expiresAt =
+    typeof candidate.expiresAt === 'string' && candidate.expiresAt.trim().length > 0
+      ? candidate.expiresAt.trim()
+      : undefined;
+  return {
+    ephemeral:
+      typeof candidate.ephemeral === 'boolean'
+        ? candidate.ephemeral
+        : DEFAULT_TASK_LIFECYCLE_METADATA.ephemeral,
+    ...(expiresAt ? { expiresAt } : {}),
+  };
+}
+
 function withDefaultTaskExecutionMetadata(sequence: CreateTaskRequest['sequence']) {
   const toolNode = sequence?.tool;
   if (!toolNode || !toolNode.config) {
@@ -134,6 +160,23 @@ function withDefaultTaskExecutionMetadata(sequence: CreateTaskRequest['sequence'
       },
     },
   };
+}
+
+function getTaskLifecycleMetadata(task: Task): TaskLifecycleMetadata {
+  const metadata = asRecord(task.sequence?.tool?.config?.metadata);
+  return toTaskLifecycleMetadata(metadata?.[TASK_LIFECYCLE_METADATA_KEY]);
+}
+
+function isTaskExpired(task: Task, now = Date.now()): boolean {
+  const lifecycle = getTaskLifecycleMetadata(task);
+  if (!lifecycle.ephemeral || !lifecycle.expiresAt) {
+    return false;
+  }
+  const expiresAtMs = Date.parse(lifecycle.expiresAt);
+  if (!Number.isFinite(expiresAtMs)) {
+    return false;
+  }
+  return expiresAtMs <= now;
 }
 
 function hasManagedSource(task: Task): boolean {
@@ -362,13 +405,25 @@ export class TaskService {
     }
   }
 
+  private async deleteLocalTaskAndRuns(taskId: string): Promise<void> {
+    await this.storageManager.delete(TASK_DATABASE, this.getTaskKey(taskId));
+    const runsDb = this.getRunsDatabase(taskId);
+    const runKeys = await this.storageManager.list(runsDb, RUN_KEY_PREFIX);
+    await Promise.all(runKeys.map(key => this.storageManager.delete(runsDb, key)));
+  }
+
   async listTasks(): Promise<Task[]> {
     const keys = await this.storageManager.list(TASK_DATABASE, TASK_KEY_PREFIX);
     const tasks: Task[] = [];
+    const now = Date.now();
 
     for (const key of keys) {
       const task = await this.storageManager.get<Task>(TASK_DATABASE, key);
       if (task) {
+        if (isTaskExpired(task, now)) {
+          await this.deleteLocalTaskAndRuns(task.id);
+          continue;
+        }
         tasks.push(task);
       }
     }
@@ -399,6 +454,10 @@ export class TaskService {
 
     const local = await this.storageManager.get<Task>(TASK_DATABASE, this.getTaskKey(taskId));
     if (local) {
+      if (isTaskExpired(local)) {
+        await this.deleteLocalTaskAndRuns(taskId);
+        return null;
+      }
       return local;
     }
     return null;

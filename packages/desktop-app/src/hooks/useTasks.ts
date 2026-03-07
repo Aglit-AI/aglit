@@ -101,7 +101,8 @@ const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
   logs: (run as any).logs ?? [],
 });
 
-export function useTasks(options?: { enabled?: boolean }) {
+export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
+  const live = options?.live === true;
   return useQuery({
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
@@ -117,7 +118,8 @@ export function useTasks(options?: { enabled?: boolean }) {
       return dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
     },
     enabled: options?.enabled ?? true,
-    staleTime: 60 * 1000,
+    staleTime: live ? 0 : 60 * 1000,
+    refetchInterval: live ? 1500 : false,
   });
 }
 

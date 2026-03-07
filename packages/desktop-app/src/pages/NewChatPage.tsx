@@ -10,6 +10,7 @@ import {
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
+import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
 
@@ -20,6 +21,7 @@ import { ListTodo, MessageSquare } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
+import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   PENDING_NEW_CHAT_SESSION_KEY,
@@ -63,7 +65,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? queryValue.trim()
       : null;
   }, [activeAglitAccess?.referenceId]);
-  const { data: tasks = [] } = useTasks();
+  const { data: tasks = [] } = useTasks({ live: true });
   const runTaskMutation = useRunTask();
   const {
     canShowWorkspaceSelector,
@@ -142,7 +144,73 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatDialogInitialMessage, setChatDialogInitialMessage] = React.useState('');
   const [chatDialogAutoLaunch, setChatDialogAutoLaunch] = React.useState(false);
   const [chatDialogKey, setChatDialogKey] = React.useState(0);
+  const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
+    useHomePersonalization(agentId);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+
+  const theme = homePersonalization?.theme;
+  const themeSurfaceClassName = React.useMemo(() => {
+    switch (theme?.accentPreset) {
+      case 'ocean-mint':
+        return "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(45,212,191,0.18),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(56,189,248,0.16),transparent_28%)] before:content-['']";
+      case 'sunrise':
+        return "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(251,146,60,0.18),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(244,114,182,0.14),transparent_28%)] before:content-['']";
+      case 'blue-sky':
+      default:
+        return "before:absolute before:inset-0 before:bg-[radial-gradient(circle_at_top_right,rgba(59,130,246,0.18),transparent_34%),radial-gradient(circle_at_bottom_left,rgba(56,189,248,0.14),transparent_28%)] before:content-['']";
+    }
+  }, [theme?.accentPreset]);
+  const useScriptTitle = theme?.titleFontFamily ? false : theme?.titleFont === 'script';
+  const bodyFontStyle = React.useMemo<React.CSSProperties | undefined>(() => {
+    if (theme?.bodyFontFamily) {
+      return { fontFamily: theme.bodyFontFamily };
+    }
+    if (theme?.bodyFont === 'sans') {
+      return { fontFamily: '"Sora", "Segoe UI", sans-serif' };
+    }
+    if (theme?.bodyFont === 'script') {
+      return { fontFamily: '"Parisienne", "Brush Script MT", cursive' };
+    }
+    return undefined;
+  }, [theme?.bodyFont, theme?.bodyFontFamily]);
+  const titleStyle = React.useMemo<React.CSSProperties | undefined>(() => {
+    if (!theme) {
+      return undefined;
+    }
+    return {
+      ...(theme.titleFontFamily ? { fontFamily: theme.titleFontFamily } : {}),
+      ...(theme.titleColor ? { color: theme.titleColor } : {}),
+    };
+  }, [theme]);
+  const descriptionStyle = React.useMemo<React.CSSProperties | undefined>(() => {
+    if (!theme) {
+      return undefined;
+    }
+    return {
+      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
+      ...(theme.subtitleColor ? { color: theme.subtitleColor } : {}),
+    };
+  }, [theme]);
+  const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
+    if (!theme) {
+      return bodyFontStyle;
+    }
+    const accentGradient =
+      Array.isArray(theme.accentGradient) && theme.accentGradient.length >= 2
+        ? `linear-gradient(140deg, ${theme.accentGradient.join(', ')})`
+        : undefined;
+    const themeLayers = [
+      accentGradient,
+      'radial-gradient(circle at top right, rgba(255,255,255,0.08), transparent 30%)',
+      'radial-gradient(circle at bottom left, rgba(15,23,42,0.16), transparent 36%)',
+    ].filter(Boolean);
+    return {
+      ...bodyFontStyle,
+      ...(theme.surfaceTint ? { backgroundColor: theme.surfaceTint } : {}),
+      ...(themeLayers.length > 0 ? { backgroundImage: themeLayers.join(', ') } : {}),
+      backgroundAttachment: 'fixed',
+    };
+  }, [bodyFontStyle, theme]);
 
   const attachmentSessionId = draftSessionId ?? PENDING_NEW_CHAT_SESSION_KEY;
   const pendingAttachment = useAttachmentStore(
@@ -765,9 +833,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
   return (
     <div
-      className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
-      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+      className={`app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100 ${themeSurfaceClassName}`}
+      style={
+        {
+          WebkitAppRegion: 'no-drag',
+          ...pageSurfaceStyle,
+        } as React.CSSProperties
+      }
     >
+      <HomePersonalizationPanel
+        agentId={agentId}
+        sessionId={draftSessionId}
+        onPersonalizationChange={setHomePersonalization}
+        personalization={homePersonalization}
+      />
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
@@ -799,6 +878,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
             whiteIcon={true}
             centerText={true}
             compactText={true}
+            useCursiveTitle={useScriptTitle}
+            titleStyle={titleStyle}
+            descriptionStyle={descriptionStyle}
           />
 
           <NewChatComposer
@@ -819,6 +901,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
             launchingVoice={launchingVoice}
             initializingSession={initializingSession}
             canSend={canSend}
+            theme={theme}
           />
 
           {suggestionRailItems.length > 0 ? (

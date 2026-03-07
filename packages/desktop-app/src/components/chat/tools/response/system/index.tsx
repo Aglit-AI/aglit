@@ -203,6 +203,59 @@ const AgentSummaryCard = ({ agent }: { agent: unknown }) => {
 const toTaskRecord = (task: unknown) =>
   task && typeof task === 'object' ? (task as Record<string, unknown>) : null;
 
+const readStringField = (
+  record: Record<string, unknown> | null,
+  key: string
+): string | undefined =>
+  record && typeof record[key] === 'string' ? (record[key] as string) : undefined;
+
+const extractTaskPreview = (task: Record<string, unknown>) => {
+  const sequence =
+    task.sequence && typeof task.sequence === 'object'
+      ? (task.sequence as Record<string, unknown>)
+      : null;
+  const tool =
+    sequence?.tool && typeof sequence.tool === 'object'
+      ? (sequence.tool as Record<string, unknown>)
+      : null;
+  const config =
+    tool?.config && typeof tool.config === 'object'
+      ? (tool.config as Record<string, unknown>)
+      : null;
+  const metadata =
+    config?.metadata && typeof config.metadata === 'object'
+      ? (config.metadata as Record<string, unknown>)
+      : null;
+  const preview =
+    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+      ? (metadata.uiPreview as Record<string, unknown>)
+      : null;
+  const argumentsRecord =
+    config?.arguments && typeof config.arguments === 'object'
+      ? (config.arguments as Record<string, unknown>)
+      : null;
+
+  const imageUrl =
+    readStringField(preview, 'imageUrl') || readStringField(task, 'imageUrl') || undefined;
+  const previewUrl =
+    readStringField(preview, 'url') || readStringField(argumentsRecord, 'url') || undefined;
+  const title =
+    readStringField(preview, 'title') ||
+    readStringField(task, 'name') ||
+    readStringField(task, 'title');
+  const subtitle =
+    readStringField(preview, 'subtitle') ||
+    readStringField(preview, 'source') ||
+    readStringField(task, 'description');
+
+  return {
+    imageUrl,
+    previewUrl,
+    title,
+    subtitle,
+  };
+};
+
 const TaskCard = ({
   task,
   accent = 'slate',
@@ -219,6 +272,7 @@ const TaskCard = ({
   const nextRunAt = typeof task.nextRunAt === 'string' ? task.nextRunAt : undefined;
   const triggerJson = formatJsonBlock(task.trigger, 900);
   const sequenceJson = formatJsonBlock(task.sequence, 900);
+  const preview = extractTaskPreview(task);
 
   const accentClasses = {
     slate: 'border-slate-800/70 bg-slate-900/60',
@@ -239,6 +293,33 @@ const TaskCard = ({
         )}
       </div>
       {description && <div className="text-xs text-slate-300">{description}</div>}
+      {(preview.imageUrl || preview.previewUrl) && (
+        <div className="rounded-lg border border-slate-700/70 bg-slate-950/60 p-2">
+          {preview.imageUrl && (
+            <img
+              src={preview.imageUrl}
+              alt={preview.title || 'Task preview'}
+              className="mb-2 h-28 w-full rounded-md object-cover"
+              loading="lazy"
+            />
+          )}
+          {preview.previewUrl ? (
+            <a
+              href={preview.previewUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="block text-xs text-blue-300 hover:text-blue-200 hover:underline break-all"
+            >
+              {preview.title || preview.previewUrl}
+            </a>
+          ) : preview.title ? (
+            <div className="text-xs text-slate-200">{preview.title}</div>
+          ) : null}
+          {preview.subtitle && (
+            <div className="mt-1 text-[11px] text-slate-400">{preview.subtitle}</div>
+          )}
+        </div>
+      )}
       {categories.length > 0 && (
         <div className="flex flex-wrap gap-1.5 text-[11px]">
           {categories.map(category => (
@@ -3107,6 +3188,7 @@ export const CreateOrUpdateTaskResponse = memo(
     const output = extractTypedOutput<{
       success?: boolean;
       operation?: string;
+      action?: string;
       task?: unknown;
       taskId?: string;
       clonedFrom?: string;
@@ -3121,7 +3203,18 @@ export const CreateOrUpdateTaskResponse = memo(
     const name =
       (task && typeof task.name === 'string' ? task.name : undefined) ||
       (typeof args.name === 'string' ? args.name : undefined);
-    const operation = output?.operation;
+    const action = typeof output?.action === 'string' ? output.action : undefined;
+    const operation =
+      output?.operation ||
+      (action === 'clone'
+        ? 'cloned'
+        : action === 'create' ||
+            action === 'create_ephemeral_browser_link_task' ||
+            action === 'create_ephemeral_native_link_task'
+          ? 'created'
+          : action === 'update'
+            ? 'updated'
+            : undefined);
     const hasError = output?.success === false || isError;
     const headline =
       operation === 'cloned'

@@ -63,6 +63,7 @@ import {
   type ChatApiEndpointType,
   CHAT_API_ROUTE_DEFS,
 } from '@aglit-ai/types';
+import type { HomePersonalization } from '@aglit-ai/types';
 
 // Helper to get route pattern (without prefix) for an endpoint and context
 function getChatRoutePattern(
@@ -184,6 +185,13 @@ export interface ProactiveExamplePhrasesResponse {
     tabs: number;
     historyEntries: number;
   };
+  error?: string;
+}
+
+export interface HomePersonalizationResponse {
+  success: boolean;
+  agentId?: string;
+  personalization: HomePersonalization | null;
   error?: string;
 }
 
@@ -990,6 +998,22 @@ export class ChatAPI {
     );
   }
 
+  async getHomePersonalization(agentId?: string | null): Promise<HomePersonalizationResponse> {
+    const targetAgentId = (agentId ?? this.agentId ?? '').trim();
+    if (!targetAgentId) {
+      return {
+        success: false,
+        personalization: null,
+        error: 'agentId is required',
+      };
+    }
+
+    const query = new URLSearchParams();
+    query.set('agentId', targetAgentId);
+    const path = `/chats/home-personalization?${query.toString()}`;
+    return makeRequest<HomePersonalizationResponse>(this.context, 'GET', path);
+  }
+
   // ---------------------------------------------------------------------------
   // Session Assets
   // ---------------------------------------------------------------------------
@@ -1572,6 +1596,10 @@ export const chatAPI = {
     options?: { agentId?: string; limit?: number }
   ): Promise<ProactiveExamplePhrasesResponse> {
     return getChatAPI().getProactiveExamplePhrases(sessionId, options);
+  },
+
+  getHomePersonalization(agentId?: string | null): Promise<HomePersonalizationResponse> {
+    return getChatAPI().getHomePersonalization(agentId);
   },
 
   // Tool execution

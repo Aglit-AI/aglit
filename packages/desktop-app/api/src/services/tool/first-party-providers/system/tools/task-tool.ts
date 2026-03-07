@@ -4,6 +4,8 @@
  *
  * Actions:
  * - create: Create a new automation task
+ * - create_ephemeral_browser_link_task: Create a one-click browser link task with optional preview
+ * - create_ephemeral_native_link_task: Create a one-click native-browser URL task with optional preview
  * - update: Update an existing automation task
  * - delete: Delete an automation task
  * - clone: Clone an automation task
@@ -29,6 +31,8 @@ import { container } from 'tsyringe';
 
 type TaskAction =
   | 'create'
+  | 'create_ephemeral_browser_link_task'
+  | 'create_ephemeral_native_link_task'
   | 'update'
   | 'delete'
   | 'clone'
@@ -86,6 +90,92 @@ function deepMergeWithNull<T extends Record<string, any>>(
   return result;
 }
 
+const parseOptionalNonEmptyString = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const applyTaskPreviewImage = (
+  sequence: unknown,
+  options: { imageUrl: string; titleFallback?: string; subtitleFallback?: string }
+): unknown => {
+  if (!sequence || typeof sequence !== 'object') return sequence;
+  const root = sequence as Record<string, any>;
+  const toolNode = root.tool;
+  if (!toolNode || typeof toolNode !== 'object') return sequence;
+  const config = (toolNode as Record<string, any>).config;
+  if (!config || typeof config !== 'object') return sequence;
+
+  const metadata =
+    config.metadata && typeof config.metadata === 'object'
+      ? { ...(config.metadata as Record<string, any>) }
+      : {};
+  const existingPreview =
+    metadata.uiPreview && typeof metadata.uiPreview === 'object'
+      ? { ...(metadata.uiPreview as Record<string, any>) }
+      : {};
+
+  metadata.uiPreview = {
+    kind:
+      typeof existingPreview.kind === 'string' && existingPreview.kind.trim().length > 0
+        ? existingPreview.kind
+        : 'article',
+    ...existingPreview,
+    imageUrl: options.imageUrl,
+    title:
+      typeof existingPreview.title === 'string' && existingPreview.title.trim().length > 0
+        ? existingPreview.title
+        : options.titleFallback,
+    subtitle:
+      typeof existingPreview.subtitle === 'string' && existingPreview.subtitle.trim().length > 0
+        ? existingPreview.subtitle
+        : options.subtitleFallback,
+  };
+
+  return {
+    ...root,
+    tool: {
+      ...(toolNode as Record<string, any>),
+      config: {
+        ...config,
+        metadata,
+      },
+    },
+  };
+};
+
+const clearTaskPreviewImage = (sequence: unknown): unknown => {
+  if (!sequence || typeof sequence !== 'object') return sequence;
+  const root = sequence as Record<string, any>;
+  const toolNode = root.tool;
+  if (!toolNode || typeof toolNode !== 'object') return sequence;
+  const config = (toolNode as Record<string, any>).config;
+  if (!config || typeof config !== 'object') return sequence;
+  const metadata = config.metadata;
+  if (!metadata || typeof metadata !== 'object') return sequence;
+  const uiPreview = (metadata as Record<string, any>).uiPreview;
+  if (!uiPreview || typeof uiPreview !== 'object') return sequence;
+  if (!Object.prototype.hasOwnProperty.call(uiPreview, 'imageUrl')) return sequence;
+
+  const nextPreview = { ...(uiPreview as Record<string, any>) };
+  delete nextPreview.imageUrl;
+
+  return {
+    ...root,
+    tool: {
+      ...(toolNode as Record<string, any>),
+      config: {
+        ...config,
+        metadata: {
+          ...(metadata as Record<string, any>),
+          uiPreview: nextPreview,
+        },
+      },
+    },
+  };
+};
+
 export class TaskTool extends BaseTool {
   constructor(
     private readonly taskService: TaskService,
@@ -103,7 +193,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, update, delete, clone, list, get, run, and webhook config.';
+    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run, and webhook config.';
   }
 
   get shortDescription(): string {
@@ -122,7 +212,7 @@ export class TaskTool extends BaseTool {
 
     if (!action) {
       return this.createErrorResult(
-        'action is required. Valid actions: create, update, delete, clone, list, get, run'
+        'action is required. Valid actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run'
       );
     }
 
@@ -133,6 +223,10 @@ export class TaskTool extends BaseTool {
       switch (typedAction) {
         case 'create':
           return await this.createTask(args);
+        case 'create_ephemeral_browser_link_task':
+          return await this.createEphemeralBrowserLinkTask(args);
+        case 'create_ephemeral_native_link_task':
+          return await this.createEphemeralNativeLinkTask(args);
         case 'update':
           return await this.updateTask(args);
         case 'delete':
@@ -188,19 +282,194 @@ export class TaskTool extends BaseTool {
       return this.createErrorResult('name is required for creating a new task.');
     }
 
+    const imageUrl = parseOptionalNonEmptyString(args.imageUrl);
+    const sequenceWithPreview =
+      imageUrl && sequence
+        ? applyTaskPreviewImage(sequence, {
+            imageUrl,
+            titleFallback: String(name),
+            subtitleFallback: description ? String(description) : undefined,
+          })
+        : sequence;
+
     const payload: CreateTaskRequest = {
       name: String(name),
       description: description ? String(description) : undefined,
       categories: Array.isArray(categories) ? categories.map(String) : undefined,
       status: status as TaskStatus | undefined,
       trigger,
-      sequence,
+      sequence: sequenceWithPreview,
     };
 
     const task = await this.taskService.createTask(payload);
     return this.createSuccessResult(
       { success: true, action: 'create', task },
       `Task created (${task.status}): ${task.name} [${task.id}]`
+    );
+  }
+
+  private async createEphemeralBrowserLinkTask(args: Record<string, any>): Promise<CallToolResult> {
+    return this.createEphemeralLinkTask(args, { openMode: 'browser-tool' });
+  }
+
+  private async createEphemeralNativeLinkTask(args: Record<string, any>): Promise<CallToolResult> {
+    return this.createEphemeralLinkTask(args, { openMode: 'native-browser' });
+  }
+
+  private resolveEphemeralExpiry(args: Record<string, any>): string {
+    const explicit = typeof args.expiresAt === 'string' ? args.expiresAt.trim() : '';
+    if (explicit) {
+      const parsed = Date.parse(explicit);
+      if (Number.isFinite(parsed)) {
+        return new Date(parsed).toISOString();
+      }
+      throw new Error('expiresAt must be a valid ISO date/time string.');
+    }
+
+    const rawMinutes =
+      typeof args.expiresInMinutes === 'number'
+        ? args.expiresInMinutes
+        : typeof args.expiresInMinutes === 'string'
+          ? Number(args.expiresInMinutes)
+          : NaN;
+    const safeMinutes =
+      Number.isFinite(rawMinutes) && rawMinutes > 0
+        ? Math.min(Math.floor(rawMinutes), 60 * 24 * 30)
+        : 60 * 24;
+    return new Date(Date.now() + safeMinutes * 60_000).toISOString();
+  }
+
+  private async createEphemeralLinkTask(
+    args: Record<string, any>,
+    options: { openMode: 'browser-tool' | 'native-browser' }
+  ): Promise<CallToolResult> {
+    const rawUrl = typeof args.url === 'string' ? args.url.trim() : '';
+    const actionName =
+      options.openMode === 'native-browser'
+        ? 'create_ephemeral_native_link_task'
+        : 'create_ephemeral_browser_link_task';
+
+    if (!rawUrl) {
+      return this.createErrorResult(`url is required for ${actionName}.`);
+    }
+
+    let normalizedUrl: string;
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return this.createErrorResult('url must use http:// or https:// for link tasks.');
+      }
+      normalizedUrl = parsed.toString();
+    } catch {
+      return this.createErrorResult('url must be a valid absolute URL.');
+    }
+
+    const titleRaw = typeof args.title === 'string' ? args.title.trim() : '';
+    const sourceRaw = typeof args.source === 'string' ? args.source.trim() : '';
+    const descriptionRaw = typeof args.description === 'string' ? args.description.trim() : '';
+    const imageUrlRaw = typeof args.imageUrl === 'string' ? args.imageUrl.trim() : '';
+    const openNow = args.openNow === true;
+    const topicRaw = typeof args.topic === 'string' ? args.topic.trim().toLowerCase() : '';
+    const expiresAt = this.resolveEphemeralExpiry(args);
+
+    const hostname = (() => {
+      try {
+        return new URL(normalizedUrl).hostname.replace(/^www\./i, '');
+      } catch {
+        return 'link';
+      }
+    })();
+
+    const name = titleRaw || `Open ${hostname}`;
+    const description = descriptionRaw || `Open ${normalizedUrl}`;
+    const categories = [
+      'ephemeral',
+      options.openMode === 'native-browser' ? 'native-link' : 'browser-link',
+      ...(topicRaw ? [topicRaw] : []),
+      ...(sourceRaw ? [sourceRaw] : []),
+    ];
+
+    const task = await this.taskService.createTask({
+      name,
+      description,
+      categories,
+      status: 'draft',
+      trigger: [
+        {
+          type: 'scenario',
+          scenarioId: 'ephemeral-browser-link',
+          initialInput: {
+            url: normalizedUrl,
+          },
+        },
+      ],
+      sequence: {
+        tool: {
+          id: `open-link-${Date.now()}`,
+          type: 'call-tool',
+          label: 'Open browser link',
+          description:
+            options.openMode === 'native-browser'
+              ? 'Open an ephemeral link in the native browser.'
+              : 'Open an ephemeral browser link.',
+          config: {
+            toolId:
+              options.openMode === 'native-browser' ? 'native_browser_open_url' : 'p1_browser',
+            arguments:
+              options.openMode === 'native-browser'
+                ? {
+                    url: normalizedUrl,
+                  }
+                : {
+                    action: 'navigate',
+                    url: normalizedUrl,
+                    openInBackground: false,
+                    background: false,
+                    active: true,
+                  },
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: true,
+              },
+              taskLifecycle: {
+                ephemeral: true,
+                expiresAt,
+              },
+              uiPreview: {
+                kind: 'article',
+                title: titleRaw || undefined,
+                subtitle: descriptionRaw || sourceRaw || undefined,
+                imageUrl: imageUrlRaw || undefined,
+                url: normalizedUrl,
+                source: sourceRaw || undefined,
+                topic: topicRaw || undefined,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    let runId: string | undefined;
+    if (openNow) {
+      const scheduler = container.resolve(TaskSchedulerService);
+      const runResult = await scheduler.runTaskNow(task.id, {
+        triggerSource: 'manual',
+      });
+      runId = runResult.runId;
+    }
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: actionName,
+        taskId: task.id,
+        task,
+        expiresAt,
+        ...(runId ? { runId } : {}),
+      },
+      `Ephemeral link task created: ${task.name} [${task.id}]`
     );
   }
 
@@ -232,6 +501,24 @@ export class TaskTool extends BaseTool {
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
     if (cleanUpdates.trigger !== undefined) updateRequest.trigger = cleanUpdates.trigger;
     if (cleanUpdates.sequence !== undefined) updateRequest.sequence = cleanUpdates.sequence;
+    if (Object.prototype.hasOwnProperty.call(cleanUpdates, 'imageUrl')) {
+      const imageUrl = parseOptionalNonEmptyString(cleanUpdates.imageUrl);
+      const sourceSequence =
+        cleanUpdates.sequence !== undefined ? cleanUpdates.sequence : existingTask.sequence;
+      if (sourceSequence) {
+        updateRequest.sequence = imageUrl
+          ? (applyTaskPreviewImage(sourceSequence, {
+              imageUrl,
+              titleFallback:
+                cleanUpdates.name !== undefined ? String(cleanUpdates.name) : existingTask.name,
+              subtitleFallback:
+                cleanUpdates.description !== undefined
+                  ? String(cleanUpdates.description)
+                  : existingTask.description,
+            }) as UpdateTaskRequest['sequence'])
+          : (clearTaskPreviewImage(sourceSequence) as UpdateTaskRequest['sequence']);
+      }
+    }
     if (cleanUpdates.nextRunAt !== undefined) {
       updateRequest.nextRunAt =
         cleanUpdates.nextRunAt === null ? null : String(cleanUpdates.nextRunAt);

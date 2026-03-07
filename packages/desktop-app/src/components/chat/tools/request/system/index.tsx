@@ -1869,11 +1869,14 @@ export const CreateOrUpdateTaskRequest = memo(({ args }: ToolRequestProps) => {
   const triggerJson = formatJsonBlock(trigger, 1000);
   const sequenceJson = formatJsonBlock(sequence, 1000);
   const title =
-    action === 'clone'
-      ? t('toolRequest.cloneTask')
-      : taskId
-        ? t('toolRequest.updateTask')
-        : t('toolRequest.createTask');
+    action === 'create_ephemeral_browser_link_task' ||
+    action === 'create_ephemeral_native_link_task'
+      ? 'Create Link Task'
+      : action === 'clone'
+        ? t('toolRequest.cloneTask')
+        : taskId
+          ? t('toolRequest.updateTask')
+          : t('toolRequest.createTask');
   return (
     <div className="space-y-3 rounded-lg border border-slate-800/70 bg-slate-900/60 p-3">
       <div className="flex flex-wrap items-center gap-2 text-blue-200">

@@ -46,6 +46,7 @@ import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
+import { PersonalizationService } from '../services/home/personalization-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
@@ -218,6 +219,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   }
 
   const apiKeyService = container.resolve<ApiKeyService>('ApiKeyService');
+  const personalizationService = container.resolve(PersonalizationService);
   const liveStreamEventStore = container.resolve(LiveStreamEventStore);
   const sessionTodoService = container.resolve(SessionTodoService);
   const warmSessionManager = container.resolve(WarmSessionManager);
@@ -1191,6 +1193,36 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const homePersonalizationHandler = async (req: Request, res: Response) => {
+    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
+    const agentId = (bodyAgentId ?? queryAgentId ?? '').trim();
+
+    if (!agentId) {
+      return res.status(400).json({
+        success: false,
+        personalization: null,
+        error: 'agentId is required',
+      });
+    }
+
+    try {
+      const personalization = await personalizationService.read(agentId);
+      return res.status(200).json({
+        success: true,
+        agentId,
+        personalization,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        agentId,
+        personalization: null,
+        error: error instanceof Error ? error.message : 'Failed to load home personalization',
+      });
+    }
+  };
+
   baseRouter.registerRoutes([
     {
       path: '/init',
@@ -1201,6 +1233,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/proactive-example-phrases',
       method: 'POST',
       handler: proactiveExamplePhrasesHandler,
+    },
+    {
+      path: '/home-personalization',
+      method: 'GET',
+      handler: homePersonalizationHandler,
     },
     {
       path: '/:sessionId/proactive-example-phrases',

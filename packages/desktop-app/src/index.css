@@ -1,3 +1,6 @@
+@import '@fontsource/dancing-script';
+@import '@fontsource/parisienne';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -917,10 +920,10 @@ h6 {
 }
 
 .chat-title-script {
-  font-family: 'Sora', 'Manrope', 'Inter Tight', 'Segoe UI', sans-serif;
+  font-family: 'Dancing Script', 'Segoe Script', cursive;
   font-weight: 600;
   font-style: normal;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.01em;
 }
 
 .section-title-script {

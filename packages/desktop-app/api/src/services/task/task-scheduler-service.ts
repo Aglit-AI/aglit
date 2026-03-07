@@ -13,6 +13,7 @@ import {
 } from '@aglit-ai/types';
 
 import { ToolsProviderService } from '../tool/tools-provider-service';
+import { DesktopService } from '../core/desktop-automation-service';
 import { TaskService } from './task-service';
 
 type WorkflowContext = {
@@ -72,6 +73,7 @@ interface NodeExecutionResult {
 const TOOL_IDS = {
   chat: 'p1_chat' as const satisfies FirstPartyToolId,
 };
+const NATIVE_BROWSER_OPEN_URL_TOOL_ID = 'native_browser_open_url';
 const TASK_EXECUTION_METADATA_KEY = 'taskExecution';
 type TaskExecutionMetadata = {
   openWindowedChat: boolean;
@@ -715,7 +717,8 @@ export class TaskSchedulerService {
 
   constructor(
     @inject(TaskService) private readonly taskService: TaskService,
-    @inject(ToolsProviderService) private readonly toolsProviderService: ToolsProviderService
+    @inject(ToolsProviderService) private readonly toolsProviderService: ToolsProviderService,
+    @inject(DesktopService) private readonly desktopService: DesktopService
   ) {
     const intervalOverride = Number.parseInt(process.env.AGLIT_TASK_POLL_INTERVAL_MS ?? '', 10);
     this.intervalMs =
@@ -1093,6 +1096,7 @@ export class TaskSchedulerService {
     if (isRecord(context.runtime?.toolArguments)) {
       Object.assign(toolArgs, context.runtime.toolArguments);
     }
+    const isNativeOpenUrl = node.config.toolId === NATIVE_BROWSER_OPEN_URL_TOOL_ID;
     const action = typeof toolArgs.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
     const isChatSendMessage = node.config.toolId === TOOL_IDS.chat && action === 'send_message';
     const hadExplicitSessionId =
@@ -1138,7 +1142,7 @@ export class TaskSchedulerService {
     let ensuredTaskSessionId =
       executionContext.sessionId ?? coerceOptionalString(toolArgs.sessionId) ?? context.sessionId;
 
-    if (!isChatSendMessage) {
+    if (!isChatSendMessage && !isNativeOpenUrl) {
       const seedAgentId = executionContext.agentId ?? 'root-agent';
       try {
         const seedResult = await this.toolsProviderService.executeTool(
@@ -1205,6 +1209,81 @@ export class TaskSchedulerService {
 
     if (!coerceOptionalString(toolArgs.sessionId) && !coerceOptionalString(toolArgs.session_id)) {
       toolArgs.sessionId = ensuredTaskSessionId;
+    }
+
+    if (isNativeOpenUrl) {
+      const urlRaw = coerceOptionalString(toolArgs.url);
+      if (!urlRaw) {
+        const error = new Error('native_browser_open_url requires a url argument.');
+        context.nodes[node.id] = {
+          ...context.nodes[node.id],
+          finishedAt: new Date().toISOString(),
+          status: 'failed',
+          error: error.message,
+          metadata: {
+            ...baseMetadata,
+            taskSessionId: ensuredTaskSessionId,
+          },
+        };
+        return { status: 'failed', error };
+      }
+
+      let normalizedUrl: string;
+      try {
+        const parsed = new URL(urlRaw);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          throw new Error('native_browser_open_url only supports http:// and https:// URLs.');
+        }
+        normalizedUrl = parsed.toString();
+      } catch (error) {
+        const parsedError =
+          error instanceof Error
+            ? error
+            : new Error('native_browser_open_url received an invalid URL.');
+        context.nodes[node.id] = {
+          ...context.nodes[node.id],
+          finishedAt: new Date().toISOString(),
+          status: 'failed',
+          error: parsedError.message,
+          metadata: {
+            ...baseMetadata,
+            taskSessionId: ensuredTaskSessionId,
+          },
+        };
+        return { status: 'failed', error: parsedError };
+      }
+
+      const openResult = await this.desktopService.openUrl(normalizedUrl, { background: false });
+      const result = {
+        success: openResult.success === true,
+        url: normalizedUrl,
+        ...(openResult.error ? { error: openResult.error } : {}),
+      };
+      const finishedAt = new Date().toISOString();
+      context.nodes[node.id] = {
+        ...context.nodes[node.id],
+        finishedAt,
+        status: openResult.success ? 'succeeded' : 'failed',
+        result,
+        metadata: {
+          ...baseMetadata,
+          taskSessionId: ensuredTaskSessionId,
+          nativeOpenUrl: true,
+        },
+      };
+      const resultKey = node.config.resultKey || node.id;
+      context.results[resultKey] = result;
+
+      if (!openResult.success) {
+        const error = new Error(openResult.error || 'Failed to open URL in native browser.');
+        this.appendLog(context, 'error', `Failed opening native browser URL: ${normalizedUrl}`, {
+          error: error.message,
+        });
+        return { status: 'failed', error, result };
+      }
+
+      this.appendLog(context, 'info', `Opened native browser URL: ${normalizedUrl}`);
+      return { status: 'succeeded', result };
     }
 
     const result = await this.toolsProviderService.executeTool(node.config.toolId, toolArgs, {

@@ -13,7 +13,7 @@ import * as os from 'os';
 
 const execFileAsync = promisify(execFile);
 
-type ChatgptAction = ChatgptToolInput['action'] | 'google_login_assist';
+type ChatgptAction = ChatgptToolInput['action'] | 'google_login_assist' | 'list_google_accounts';
 
 type NavigationResult = {
   windowId: string;
@@ -248,6 +248,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'new_chat',
     'open_settings',
     'google_login_assist',
+    'list_google_accounts',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -1651,6 +1652,102 @@ const checkChatgptLoginState = async (
   return { loggedOut: false };
 };
 
+const selectGoogleAccountIfVisible = async (
+  windowId: string,
+  options?: { autoSelect?: boolean }
+): Promise<{
+  chooserVisible: boolean;
+  accountCount: number;
+  accounts: string[];
+  selected: boolean;
+  selectedEmail?: string;
+}> => {
+  const script = `(() => {
+  const host = String(location.hostname || '').toLowerCase();
+  const chooserVisible = host.includes('accounts.google.com');
+
+  const normalize = (v) => String(v || '').trim().toLowerCase();
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return true;
+    }
+  };
+
+  const emailByEl = (el) => {
+    const candidates = [
+      el.getAttribute?.('data-identifier'),
+      el.getAttribute?.('data-email'),
+      el.getAttribute?.('aria-label'),
+      el.textContent,
+    ];
+    for (const raw of candidates) {
+      const text = String(raw || '').trim();
+      const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);
+      if (match && match[0]) return match[0];
+    }
+    return '';
+  };
+
+  const clickable = Array.from(
+    document.querySelectorAll(
+      '[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button'
+    )
+  )
+    .filter(el => isVisible(el))
+    .map(el => ({ el, email: emailByEl(el) }))
+    .filter(entry => entry.email.length > 0);
+
+  const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
+  let selected = false;
+  let selectedEmail = '';
+
+  const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
+  if (shouldSelect && chooserVisible && clickable.length > 0) {
+    try {
+      clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
+    } catch {}
+    try {
+      clickable[0].el.click();
+      selected = true;
+      selectedEmail = clickable[0].email;
+    } catch {
+      selected = false;
+    }
+  }
+
+  return {
+    chooserVisible,
+    accountCount: accounts.length,
+    accounts,
+    selected,
+    selectedEmail,
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'ChatGPT login assist: list/select Google account'
+  );
+  if (result && typeof result === 'object') {
+    const accountsRaw = Array.isArray((result as any).accounts) ? (result as any).accounts : [];
+    const accounts = accountsRaw
+      .map((value: unknown) => parseString(value))
+      .filter((value): value is string => Boolean(value));
+    return {
+      chooserVisible: (result as any).chooserVisible === true,
+      accountCount: Number((result as any).accountCount) || accounts.length,
+      accounts,
+      selected: (result as any).selected === true,
+      selectedEmail: parseString((result as any).selectedEmail),
+    };
+  }
+  return { chooserVisible: false, accountCount: 0, accounts: [], selected: false };
+};
+
 const runGoogleLoginAssist = async (
   windowId: string,
   continueUrl: string
@@ -1685,6 +1782,19 @@ const runGoogleLoginAssist = async (
     await sleep(700);
   }
 
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  if (accountPick.selected) {
+    await sleep(900);
+  }
+
   const pageInfo = await getPageInfo(windowId, 'ChatGPT login assist page info');
   const loginState = await checkChatgptLoginState(windowId).catch(() => ({
     loggedOut: false,
@@ -1701,7 +1811,51 @@ const runGoogleLoginAssist = async (
     currentTitle: pageInfo.title || '',
     loggedOut: String(loginState.loggedOut),
     loginReason: loginState.reason || '',
-    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    selectedGoogleAccount: accountPick.selectedEmail || '',
+    selectedGoogleAccountClicked: String(accountPick.selected),
+    needsUserAction: String((Boolean(oauthUrl) && !accountPick.selected) || loginState.loggedOut),
+  };
+};
+
+const runListGoogleAccounts = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      windowId,
+      url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+      openInBackground: true,
+    },
+    reason: 'ChatGPT login assist: open Google Account Chooser for account listing',
+    timeoutMs: 60000,
+    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+  }).catch(() => null);
+  await sleep(700);
+
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  const pageInfo = await getPageInfo(windowId, 'ChatGPT account listing page info');
+
+  return {
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    needsUserAction: String(accountPick.accountCount === 0),
   };
 };
 
@@ -2014,6 +2168,8 @@ const run = async () => {
     data = await searchConversations(nav.windowId, input.query, input.openFirst);
   } else if (input.action === 'google_login_assist') {
     data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || BASE_URL);
+  } else if (input.action === 'list_google_accounts') {
+    data = await runListGoogleAccounts(nav.windowId, input.continueUrl || BASE_URL);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture ChatGPT view') : undefined;

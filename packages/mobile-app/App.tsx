@@ -56,6 +56,8 @@ import {
   type ComputerMetricsToolResult,
   ConversationSearchResult,
   type CreateUserWithOAuthRequest,
+  type HomePersonalization,
+  type HomePersonalizationTheme,
   PROVIDER_MODELS,
   type Provider,
   type ProviderModelInfo,
@@ -9185,6 +9187,101 @@ true;
     ]
   );
 
+  const executeSystemTool = useCallback(
+    async (args: Record<string, unknown>, reason: string): Promise<Record<string, unknown>> => {
+      if (!hasSession) {
+        throw new Error('Sign in to load personalization.');
+      }
+
+      const getBearerToken = async (): Promise<string> => {
+        let token = accessTokenRef.current;
+        if (!token) {
+          await refreshAccessTokenSafely();
+          token = accessTokenRef.current;
+        }
+        if (!token) {
+          throw new Error('Missing access token');
+        }
+        return token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+      };
+
+      const executeOnce = async (): Promise<Response> => {
+        const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+        const toolUrl = appendRemoteAccessDeviceId(
+          `${REMOTE_ACCESS_API_URL}/agents/${encodeURIComponent(
+            resolvedAgent.baseAgentId
+          )}/tools/execute`,
+          resolvedAgent.deviceId
+        );
+        const requestPayload = {
+          params: {
+            name: 'p1_system',
+            arguments: {
+              ...args,
+              x_aglit_ai_tool_reason: reason,
+            },
+          },
+        };
+        const signedRequest = buildSignedRequest('POST', requestPayload, {
+          encrypt: true,
+        });
+        const bearerToken = await getBearerToken();
+        const headers = {
+          ...signedRequest.headers,
+          Authorization: signedRequest.headers.Authorization || bearerToken,
+          'X-Aglit-Authorization': signedRequest.headers['X-Aglit-Authorization'] || bearerToken,
+        };
+        return fetch(toolUrl, {
+          method: 'POST',
+          headers,
+          body: signedRequest.body,
+        });
+      };
+
+      let response = await executeOnce();
+      if (response.status === 401) {
+        await refreshAccessTokenSafely();
+        response = await executeOnce();
+      }
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        if (response.status === 403) {
+          await handleAccountDeleted();
+        }
+        const error = new Error(
+          errorPayload?.message ||
+            errorPayload?.error ||
+            `System request failed (${response.status})`
+        ) as Error & { status?: number; body?: unknown };
+        error.status = response.status;
+        error.body = errorPayload;
+        throw error;
+      }
+
+      const rawData = await response.json();
+      const decryptedData = decryptResponseData<unknown>(rawData);
+      const parsedResult = parseToolExecutionResult(decryptedData);
+      if (!parsedResult) {
+        throw new Error('Invalid system tool response');
+      }
+      if (parsedResult.success === false) {
+        const detail = typeof parsedResult.error === 'string' ? parsedResult.error : null;
+        throw new Error(detail || 'System action failed');
+      }
+      return parsedResult;
+    },
+    [
+      appendRemoteAccessDeviceId,
+      buildSignedRequest,
+      decryptResponseData,
+      handleAccountDeleted,
+      hasSession,
+      parseToolExecutionResult,
+      refreshAccessTokenSafely,
+    ]
+  );
+
   const loadTasks = useCallback(async () => {
     if (!hasSession) {
       setTasks([]);
@@ -10867,6 +10964,8 @@ true;
       selectedChatLandingAgentSummary.id,
       ROOT_AGENT_ID
     ) ?? ROOT_AGENT_ID;
+  const [chatLandingPersonalization, setChatLandingPersonalization] =
+    useState<HomePersonalization | null>(null);
   useEffect(() => {
     selectedChatLandingAgentIdRef.current = selectedChatLandingAgentId;
     selectedChatLandingAglitIdRef.current = selectedChatLandingAglit.id;
@@ -10978,6 +11077,108 @@ true;
     selectedChatLandingAglit,
     selectedMainSection,
   ]);
+
+  useEffect(() => {
+    if (!hasSession || !selectedChatLandingAgentId) {
+      setChatLandingPersonalization(null);
+      return;
+    }
+    setChatLandingPersonalization(null);
+  }, [hasSession, selectedChatLandingAgentId]);
+
+  const chatLandingTheme = chatLandingPersonalization?.theme;
+  const chatLandingThemeStyles = useMemo(() => {
+    const scriptFontFamily = Platform.select({
+      ios: 'Snell Roundhand',
+      android: 'serif',
+      default: DESKTOP_CHAT_TITLE_FONT_FAMILY,
+    });
+    const titleFontFamily = chatLandingTheme?.titleFontFamily
+      ? chatLandingTheme.titleFontFamily
+      : chatLandingTheme?.titleFont === 'script'
+        ? scriptFontFamily
+        : chatLandingTheme?.titleFont === 'sans'
+          ? DESKTOP_BODY_FONT_FAMILY
+          : DESKTOP_CHAT_TITLE_FONT_FAMILY;
+    const bodyFontFamily = chatLandingTheme?.bodyFontFamily
+      ? chatLandingTheme.bodyFontFamily
+      : chatLandingTheme?.bodyFont === 'script'
+        ? scriptFontFamily
+        : chatLandingTheme?.bodyFont === 'sans'
+          ? DESKTOP_TITLE_FONT_FAMILY
+          : DESKTOP_BODY_FONT_FAMILY;
+
+    const gradientColors: [string, string, string] =
+      Array.isArray(chatLandingTheme?.buttonGradient) && chatLandingTheme.buttonGradient.length >= 3
+        ? [
+            chatLandingTheme.buttonGradient[0]!,
+            chatLandingTheme.buttonGradient[1]!,
+            chatLandingTheme.buttonGradient[2]!,
+          ]
+        : Array.isArray(chatLandingTheme?.accentGradient) &&
+            chatLandingTheme.accentGradient.length >= 3
+          ? [
+              chatLandingTheme.accentGradient[0]!,
+              chatLandingTheme.accentGradient[1]!,
+              chatLandingTheme.accentGradient[2]!,
+            ]
+          : chatLandingTheme?.accentPreset === 'ocean-mint'
+            ? ['#0f766e', '#0891b2', '#14b8a6']
+            : chatLandingTheme?.accentPreset === 'sunrise'
+              ? ['#ea580c', '#f43f5e', '#f59e0b']
+              : ['#2563eb', '#3b82f6', '#38bdf8'];
+
+    const heroBorderColor = chatLandingTheme?.borderColor
+      ? chatLandingTheme.borderColor
+      : chatLandingTheme?.composerBorderColor
+        ? chatLandingTheme.composerBorderColor
+        : chatLandingTheme?.tintPreset === 'emerald'
+          ? 'rgba(45,212,191,0.32)'
+          : chatLandingTheme?.tintPreset === 'rose'
+            ? 'rgba(251,113,133,0.28)'
+            : chatLandingTheme?.tintPreset === 'amber'
+              ? 'rgba(251,191,36,0.3)'
+              : 'rgba(96,165,250,0.28)';
+    const heroBackgroundColor = chatLandingTheme?.surfaceTint
+      ? chatLandingTheme.surfaceTint
+      : chatLandingTheme?.composerBackground
+        ? chatLandingTheme.composerBackground
+        : chatLandingTheme?.tintPreset === 'emerald'
+          ? 'rgba(6,78,59,0.22)'
+          : chatLandingTheme?.tintPreset === 'rose'
+            ? 'rgba(76,5,25,0.2)'
+            : chatLandingTheme?.tintPreset === 'amber'
+              ? 'rgba(120,53,15,0.22)'
+              : 'rgba(30,41,59,0.24)';
+
+    return {
+      gradientColors,
+      heroCard: {
+        borderWidth: 1,
+        borderColor: heroBorderColor,
+        backgroundColor: heroBackgroundColor,
+        borderRadius: 26,
+        paddingVertical: 10,
+        paddingHorizontal: 12,
+      } as const,
+      title: {
+        fontFamily: titleFontFamily,
+        letterSpacing:
+          chatLandingTheme?.titleFontFamily || chatLandingTheme?.titleFont === 'script'
+            ? 0.1
+            : -0.6,
+        ...(chatLandingTheme?.titleColor ? { color: chatLandingTheme.titleColor } : {}),
+      } as const,
+      subtitle: {
+        fontFamily: bodyFontFamily,
+        ...(chatLandingTheme?.subtitleColor ? { color: chatLandingTheme.subtitleColor } : {}),
+      } as const,
+      composer: {
+        borderColor: chatLandingTheme?.composerBorderColor ?? heroBorderColor,
+        backgroundColor: chatLandingTheme?.composerBackground ?? heroBackgroundColor,
+      } as const,
+    };
+  }, [chatLandingTheme]);
   const chatLandingExamplePhrases = useMemo(() => {
     if (
       Array.isArray(selectedChatLandingAglit.primaryAssistantExamplePhrases) &&
@@ -14627,11 +14828,13 @@ true;
                 ]}
               >
                 <View style={styles.chatLandingTopSection}>
-                  <View style={styles.chatLandingHeroCard}>
+                  <View style={[styles.chatLandingHeroCard, chatLandingThemeStyles.heroCard]}>
                     <Text
-                      style={styles.chatLandingTitle}
+                      style={[styles.chatLandingTitle, chatLandingThemeStyles.title]}
                     >{`Chat with ${chatLandingTitleLabel}`}</Text>
-                    <Text style={styles.chatLandingSubtitle}>{chatLandingDescription}</Text>
+                    <Text style={[styles.chatLandingSubtitle, chatLandingThemeStyles.subtitle]}>
+                      {chatLandingDescription}
+                    </Text>
                   </View>
                 </View>
 
@@ -14683,9 +14886,9 @@ true;
                     </ScrollView>
                   ) : null}
 
-                  <View style={styles.chatLandingComposerCard}>
+                  <View style={[styles.chatLandingComposerCard, chatLandingThemeStyles.composer]}>
                     <TextInput
-                      style={styles.chatLandingComposerInput}
+                      style={[styles.chatLandingComposerInput, chatLandingThemeStyles.subtitle]}
                       value={chatLandingDraft}
                       onChangeText={setChatLandingDraft}
                       placeholder={`Message ${selectedChatLandingAgentName}`}
@@ -14728,7 +14931,7 @@ true;
                           <ActivityIndicator size="small" color="#eff6ff" />
                         ) : (
                           <LinearGradient
-                            colors={['#2563eb', '#3b82f6', '#38bdf8']}
+                            colors={chatLandingThemeStyles.gradientColors}
                             start={{ x: 0, y: 0 }}
                             end={{ x: 1, y: 1 }}
                             style={styles.chatLandingPrimaryButtonGradient}

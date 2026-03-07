@@ -18,6 +18,8 @@ interface AglitPageHeaderProps {
   useCursiveTitle?: boolean;
   useManropeTitle?: boolean;
   compactText?: boolean;
+  titleStyle?: React.CSSProperties;
+  descriptionStyle?: React.CSSProperties;
 }
 
 export function AglitPageHeader({
@@ -37,6 +39,8 @@ export function AglitPageHeader({
   useCursiveTitle = false,
   useManropeTitle = false,
   compactText = false,
+  titleStyle,
+  descriptionStyle,
 }: AglitPageHeaderProps) {
   const shouldShowWorkspaceSelector =
     showWorkspaceSelector && (canShowWorkspaceSelector ?? workspaces.length > 1);
@@ -96,9 +100,10 @@ export function AglitPageHeader({
           <h1
             className={`${titleClassName} ${titleTrackingClassName} ${titleFontClassName} font-semibold leading-tight text-slate-50`}
             style={
-              useManropeTitle
+              titleStyle ??
+              (useManropeTitle
                 ? { fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif' }
-                : undefined
+                : undefined)
             }
           >
             {title}
@@ -106,6 +111,7 @@ export function AglitPageHeader({
           {description ? (
             <p
               className={`mt-1 max-w-2xl ${compactText ? 'text-xs' : 'text-sm'} text-slate-400 ${centerText ? 'mx-auto' : ''}`}
+              style={descriptionStyle}
             >
               {description}
             </p>

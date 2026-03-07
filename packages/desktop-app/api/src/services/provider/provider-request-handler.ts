@@ -228,8 +228,10 @@ const normalizeProvider = (provider: string | undefined): Provider | undefined =
   if (normalized === 'anthropic' || normalized === 'claude') return 'claude';
   if (normalized === 'openai' || normalized === 'codex') return 'codex';
   if (normalized === 'google' || normalized === 'gemini') return 'gemini';
-  if (normalized === 'qwen' || normalized === 'alibaba') return 'qwen';
+  if (normalized === 'qwen' || normalized === 'tongyi' || normalized === 'alibaba') return 'qwen';
+  if (normalized === 'ollama') return 'ollama';
   if (normalized === 'mock') return 'mock';
+  if (normalized === 'custom') return 'custom';
   return undefined; // Unknown provider
 };
 

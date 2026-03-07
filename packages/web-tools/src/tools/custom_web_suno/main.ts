@@ -8,7 +8,7 @@ import type { SunoToolInput, SunoToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type SunoAction = SunoToolInput['action'] | 'google_login_assist';
+type SunoAction = SunoToolInput['action'] | 'google_login_assist' | 'list_google_accounts';
 
 type NavigationResult = {
   windowId: string;
@@ -100,6 +100,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     'play_song',
     'download_audio',
     'google_login_assist',
+    'list_google_accounts',
   ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
@@ -482,6 +483,101 @@ const checkSunoLoginState = async (
   return { loggedOut: false };
 };
 
+const selectGoogleAccountIfVisible = async (
+  windowId: string,
+  options?: { autoSelect?: boolean }
+): Promise<{
+  chooserVisible: boolean;
+  accountCount: number;
+  accounts: string[];
+  selected: boolean;
+  selectedEmail?: string;
+}> => {
+  const script = `(() => {
+  const host = String(location.hostname || '').toLowerCase();
+  const chooserVisible = host.includes('accounts.google.com');
+
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    } catch {
+      return true;
+    }
+  };
+
+  const emailByEl = (el) => {
+    const candidates = [
+      el.getAttribute?.('data-identifier'),
+      el.getAttribute?.('data-email'),
+      el.getAttribute?.('aria-label'),
+      el.textContent,
+    ];
+    for (const raw of candidates) {
+      const text = String(raw || '').trim();
+      const match = text.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i);
+      if (match && match[0]) return match[0];
+    }
+    return '';
+  };
+
+  const clickable = Array.from(
+    document.querySelectorAll(
+      '[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button'
+    )
+  )
+    .filter(el => isVisible(el))
+    .map(el => ({ el, email: emailByEl(el) }))
+    .filter(entry => entry.email.length > 0);
+
+  const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
+  let selected = false;
+  let selectedEmail = '';
+
+  const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
+  if (shouldSelect && chooserVisible && clickable.length > 0) {
+    try {
+      clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
+    } catch {}
+    try {
+      clickable[0].el.click();
+      selected = true;
+      selectedEmail = clickable[0].email;
+    } catch {
+      selected = false;
+    }
+  }
+
+  return {
+    chooserVisible,
+    accountCount: accounts.length,
+    accounts,
+    selected,
+    selectedEmail,
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'Suno login assist: list/select Google account'
+  );
+  if (result && typeof result === 'object') {
+    const accountsRaw = Array.isArray((result as any).accounts) ? (result as any).accounts : [];
+    const accounts = accountsRaw
+      .map((value: unknown) => parseString(value))
+      .filter((value): value is string => Boolean(value));
+    return {
+      chooserVisible: (result as any).chooserVisible === true,
+      accountCount: Number((result as any).accountCount) || accounts.length,
+      accounts,
+      selected: (result as any).selected === true,
+      selectedEmail: parseString((result as any).selectedEmail),
+    };
+  }
+  return { chooserVisible: false, accountCount: 0, accounts: [], selected: false };
+};
+
 const runGoogleLoginAssist = async (
   windowId: string,
   continueUrl: string
@@ -516,10 +612,56 @@ const runGoogleLoginAssist = async (
     await sleep(700);
   }
 
-  const pageInfo = await getPageInfo(windowId, 'Suno login assist page info');
+  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  let pageInfo = await getPageInfo(windowId, 'Suno login assist page info');
+  const chooserBadRequest =
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
+      /error/i.test(pageInfo.title || '') &&
+      accountPick.accountCount === 0);
+  if (chooserBadRequest) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: 'https://accounts.google.com/AccountChooser',
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+      },
+      reason: 'Suno login assist: recover Google AccountChooser from bad request',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    }).catch(() => null);
+    await sleep(700);
+    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    }));
+    pageInfo = await getPageInfo(windowId, 'Suno login assist page info after recovery');
+  }
+  if (accountPick.selected) {
+    await sleep(900);
+  }
+
   const loginState: { loggedOut: boolean; reason?: string } = await checkSunoLoginState(
     windowId
   ).catch(() => ({ loggedOut: false, reason: undefined }));
+  const needsUserAction =
+    loginState.loggedOut ||
+    (Boolean(oauthUrl) && !accountPick.selected) ||
+    (accountPick.chooserVisible && accountPick.accountCount === 0) ||
+    /error 400|bad request/i.test(pageInfo.title || '');
 
   return {
     clickedLogin: String(clickedLogin.clicked),
@@ -531,7 +673,79 @@ const runGoogleLoginAssist = async (
     currentTitle: pageInfo.title || '',
     loggedOut: String(loginState.loggedOut),
     loginReason: loginState.reason || '',
-    needsUserAction: String(Boolean(oauthUrl) || loginState.loggedOut),
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    selectedGoogleAccount: accountPick.selectedEmail || '',
+    selectedGoogleAccountClicked: String(accountPick.selected),
+    needsUserAction: String(needsUserAction),
+  };
+};
+
+const runListGoogleAccounts = async (
+  windowId: string,
+  continueUrl: string
+): Promise<Record<string, string>> => {
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      windowId,
+      url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+      timeout_ms: NAVIGATION_TIMEOUT_MS,
+      openInBackground: true,
+    },
+    reason: 'Suno login assist: open Google Account Chooser for account listing',
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+  }).catch(() => null);
+  await sleep(700);
+
+  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(
+    () => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    })
+  );
+  let pageInfo = await getPageInfo(windowId, 'Suno account listing page info');
+  const chooserBadRequest =
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
+      /error/i.test(pageInfo.title || '') &&
+      accountPick.accountCount === 0);
+  if (chooserBadRequest) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: 'https://accounts.google.com/AccountChooser',
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+      },
+      reason: 'Suno account listing: recover Google AccountChooser from bad request',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    }).catch(() => null);
+    await sleep(700);
+    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(() => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    }));
+    pageInfo = await getPageInfo(windowId, 'Suno account listing page info after recovery');
+  }
+
+  return {
+    chooserVisible: String(accountPick.chooserVisible),
+    googleAccountCount: String(accountPick.accountCount),
+    googleAccounts: JSON.stringify(accountPick.accounts),
+    currentUrl: pageInfo.url || '',
+    currentTitle: pageInfo.title || '',
+    needsUserAction: String(accountPick.accountCount === 0),
   };
 };
 
@@ -1511,6 +1725,8 @@ const run = async () => {
       throw new Error('songUrl or songId is required for download_audio action.');
     }
     targetUrl = songUrl;
+  } else if (input.action === 'list_google_accounts') {
+    targetUrl = BASE_URL;
   } else if (input.action === 'google_login_assist') {
     targetUrl = BASE_URL;
   }
@@ -1634,8 +1850,10 @@ const run = async () => {
       ...(downloaded.message ? { message: downloaded.message } : {}),
     } as any;
     downloadedFilePath = downloaded.downloadedFilePath;
+  } else if (input.action === 'list_google_accounts') {
+    data = await runListGoogleAccounts(nav.windowId, input.continueUrl || `${BASE_URL}`);
   } else if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || `${BASE_URL}/create`);
+    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || `${BASE_URL}`);
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;

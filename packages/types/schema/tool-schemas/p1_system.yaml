@@ -893,6 +893,137 @@ p1_system:
             type: boolean
             default: true
             description: "If true."
+      # Update home background action
+      - type: object
+        additionalProperties: false
+        required: [ action, items ]
+        properties:
+          action:
+            type: string
+            const: update_home_background
+            description: "Save home-page background assets for an agent."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          items:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required: [ filePath, mediaType ]
+              properties:
+                filePath:
+                  type: string
+                  description: "Absolute downloaded file path."
+                mediaType:
+                  type: string
+                  enum: [ image, video ]
+                prompt:
+                  type: string
+                provider:
+                  type: string
+                source:
+                  type: string
+                  enum: [ generated, photo_edit ]
+                thumbnailFilePath:
+                  type: string
+      # Update home music action
+      - type: object
+        additionalProperties: false
+        required: [ action, items ]
+        properties:
+          action:
+            type: string
+            const: update_home_music
+            description: "Save home-page playlist assets (local files and/or Spotify entries)."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          items:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              properties:
+                filePath:
+                  type: string
+                  description: "Absolute downloaded audio file path."
+                prompt:
+                  type: string
+                provider:
+                  type: string
+                title:
+                  type: string
+                artist:
+                  type: string
+                source:
+                  type: string
+                  enum: [ generated, spotify, mixed, local ]
+                spotifyTrackUrl:
+                  type: string
+                spotifyEmbedUrl:
+                  type: string
+                albumArtFilePath:
+                  type: string
+                albumArtUrl:
+                  type: string
+              anyOf:
+                - required: [ filePath ]
+                - required: [ spotifyTrackUrl ]
+      # Update home theme action
+      - type: object
+        additionalProperties: false
+        required: [ action, theme ]
+        properties:
+          action:
+            type: string
+            const: update_home_theme
+            description: "Save dynamic home-page theme values for an agent."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          theme:
+            type: object
+            additionalProperties: false
+            properties:
+              accentGradient:
+                type: array
+                items:
+                  type: string
+              buttonGradient:
+                type: array
+                items:
+                  type: string
+              surfaceTint:
+                type: string
+              borderColor:
+                type: string
+              titleColor:
+                type: string
+              subtitleColor:
+                type: string
+              composerBackground:
+                type: string
+              composerBorderColor:
+                type: string
+              titleFontFamily:
+                type: string
+              bodyFontFamily:
+                type: string
+              accentPreset:
+                type: string
+                enum: [ blue-sky, ocean-mint, sunrise ]
+              tintPreset:
+                type: string
+                enum: [ blue, amber, rose, emerald ]
+              titleFont:
+                type: string
+                enum: [ default, script, sans ]
+              bodyFont:
+                type: string
+                enum: [ default, script, sans ]
     discriminator:
       propertyName: action
   outputSchema:
@@ -1814,6 +1945,73 @@ p1_system:
             type: string
             description: "Status message."
         required: [ action, success ]
+        additionalProperties: false
+      # Update home background action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update_home_background
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          backgrounds:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          personalization:
+            type: object
+            additionalProperties: true
+        required: [ action, success, agentId ]
+        additionalProperties: false
+      # Update home music action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update_home_music
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          music:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          personalization:
+            type: object
+            additionalProperties: true
+        required: [ action, success, agentId ]
+        additionalProperties: false
+      # Update home theme action output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: update_home_theme
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          theme:
+            type: object
+            additionalProperties: true
+          personalization:
+            type: object
+            additionalProperties: true
+        required: [ action, success, agentId ]
         additionalProperties: false
     discriminator:
       propertyName: action

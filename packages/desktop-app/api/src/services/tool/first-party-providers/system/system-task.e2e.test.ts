@@ -115,4 +115,95 @@ describe('System task tool (p1_task) E2E', () => {
     },
     TEST_TIMEOUT_MS
   );
+
+  it(
+    'creates an ephemeral browser link task with preview metadata',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `system-task-link-${Date.now().toString(36)}`;
+      const createResult = await harness.executeTool(
+        'p1_task',
+        {
+          action: 'create_ephemeral_browser_link_task',
+          url: 'https://example.com/article',
+          title: 'Example Article',
+          description: 'A proactive suggestion card',
+          imageUrl: 'https://example.com/article.jpg',
+          source: 'Example',
+          openNow: false,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      expect(createResult.success).toBe(true);
+      const createdTask = createResult.rawResult?._meta?.result?.task;
+      const taskId = createdTask?.id;
+      expect(typeof taskId).toBe('string');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.url).toBe(
+        'https://example.com/article'
+      );
+      expect(createdTask?.sequence?.tool?.config?.metadata?.uiPreview?.imageUrl).toBe(
+        'https://example.com/article.jpg'
+      );
+
+      if (typeof taskId === 'string') {
+        const deleteResult = await harness.executeTool(
+          'p1_task',
+          { action: 'delete', taskId },
+          agentId,
+          { sessionId }
+        );
+        expect(deleteResult.success).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'creates an ephemeral native link task with expiry metadata',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `system-task-native-link-${Date.now().toString(36)}`;
+      const createResult = await harness.executeTool(
+        'p1_task',
+        {
+          action: 'create_ephemeral_native_link_task',
+          url: 'https://example.com/weather/today',
+          title: 'Today Weather',
+          description: 'Local weather quick check',
+          imageUrl: 'https://example.com/weather.jpg',
+          source: 'Example Weather',
+          topic: 'weather',
+          expiresInMinutes: 180,
+          openNow: false,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      expect(createResult.success).toBe(true);
+      const createdTask = createResult.rawResult?._meta?.result?.task;
+      const taskId = createdTask?.id;
+      expect(typeof taskId).toBe('string');
+      expect(createdTask?.sequence?.tool?.config?.toolId).toBe('native_browser_open_url');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.url).toBe(
+        'https://example.com/weather/today'
+      );
+      expect(createdTask?.sequence?.tool?.config?.metadata?.taskLifecycle?.ephemeral).toBe(true);
+
+      if (typeof taskId === 'string') {
+        const deleteResult = await harness.executeTool(
+          'p1_task',
+          { action: 'delete', taskId },
+          agentId,
+          { sessionId }
+        );
+        expect(deleteResult.success).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 });

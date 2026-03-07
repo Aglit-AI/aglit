@@ -87,7 +87,8 @@ export interface ChatgptToolInput {
     | 'search_conversations'
     | 'new_chat'
     | 'open_settings'
-    | 'google_login_assist';
+    | 'google_login_assist'
+    | 'list_google_accounts';
   /** Prompt to send for ask/generate_image/edit_image actions. For image-to-3D prep with edit_image, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
   prompt?: string;
   /** Absolute file path to an image to upload for edit_image action. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
@@ -96,7 +97,7 @@ export interface ChatgptToolInput {
   query?: string;
   /** Open the first matching conversation after search. */
   openFirst?: boolean;
-  /** For google_login_assist: where Google should return after account selection. Defaults to https://chatgpt.com. */
+  /** For google_login_assist/list_google_accounts: where Google should return after account selection. Defaults to https://chatgpt.com. */
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
@@ -1077,6 +1078,10 @@ export interface GoogleSheetsGeminiToolInput {
     | 'open_sheet'
     | 'enable_gemini'
     | 'update_sheet'
+    | 'append_rows'
+    | 'insert_rows'
+    | 'delete_rows'
+    | 'create_chart'
     | 'open_gemini'
     | 'switch_account'
     | 'ask_gemini'
@@ -1085,7 +1090,7 @@ export interface GoogleSheetsGeminiToolInput {
     | 'modify_sheet';
   /** Spreadsheet task request to send to Gemini. Required for ask_gemini, format_sheet, and modify_sheet. `request` is accepted as an alias. */
   prompt?: string;
-  /** Google Sheet URL to target. Defaults to the shared blockchain sheet. */
+  /** Google Sheet URL to target. If omitted, the tool resolves the URL from sheetWindowId/sheetTabId/windowId/tabId. */
   sheetUrl?: string;
   /** For Gemini actions, open the sheet before asking Gemini (default: true). */
   openSheetFirst?: boolean;
@@ -1107,12 +1112,30 @@ export interface GoogleSheetsGeminiToolInput {
   rows?: string | number | boolean | string[][];
   /** Cell value for updateMode=set_cell. */
   value?: string | number | boolean | string;
+  /** 1-based row index target for insert_rows and delete_rows. */
+  rowIndex?: number;
+  /** Number of rows for insert_rows/delete_rows (default: 1). */
+  rowCount?: number;
+  /** For insert_rows, whether to insert above or below rowIndex (default: below). */
+  insertPosition?: 'above' | 'below';
+  /** For append_rows, anchor cell to jump to data bottom before appending (default: A1). */
+  appendAnchorCell?: string;
+  /** Optional chart type hint for create_chart metadata. */
+  chartType?: string;
+  /** Optional chart title hint for create_chart metadata. */
+  chartTitle?: string;
+  /** Optional placement hint for create_chart metadata. */
+  chartPlacement?: 'current_sheet' | 'new_sheet';
   /** Reuse an existing browser window ID for the sheet tab. */
   sheetWindowId?: string;
+  /** Alias for sheetWindowId when callers track browser targets by tab ID. */
+  sheetTabId?: string;
   /** Reuse an existing browser window ID for Gemini. */
   geminiWindowId?: string;
   /** Fallback window ID alias (applies to sheet window). */
   windowId?: string;
+  /** Fallback tab ID alias (applies to sheet window). */
+  tabId?: string;
   /** Browser type override. */
   browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
   /** Display number to open the browser on (0 = primary). */
@@ -1162,6 +1185,7 @@ export interface GrokToolInput {
     | 'new_chat'
     | 'open_settings'
     | 'google_login_assist'
+    | 'list_google_accounts'
     | 'sign_in_assist';
   /** For sign_in_assist: login flow preference. auto tries Google first, then username/password form. */
   signInMethod?: 'google' | 'password' | 'auto';
@@ -1191,7 +1215,7 @@ export interface GrokToolInput {
   startImageUrl?: string;
   /** For action=imagine, optional absolute file path to upload as the start image. */
   startImageFilePath?: string;
-  /** For google_login_assist/sign_in_assist: where Google should return after account selection. Defaults to https://grok.com. */
+  /** For google_login_assist/list_google_accounts/sign_in_assist: where Google should return after account selection. Defaults to https://grok.com. */
   continueUrl?: string;
   /** Conversation name query for search_conversations. */
   query?: string;
@@ -1799,7 +1823,8 @@ export interface SunoToolInput {
     | 'list_songs'
     | 'play_song'
     | 'download_audio'
-    | 'google_login_assist';
+    | 'google_login_assist'
+    | 'list_google_accounts';
   /** Local audio/video file path to upload as an Audio Input (generate_from_audio). Prefer a cropped music-only segment with spoken commands removed. */
   audioPath?: string;
   /** Prompt or description for generating a song. */
@@ -1816,7 +1841,7 @@ export interface SunoToolInput {
   songUrl?: string;
   /** Suno song ID for play actions. */
   songId?: string;
-  /** For google_login_assist: where Google should return after account selection. Defaults to https://suno.com/create. */
+  /** For google_login_assist/list_google_accounts: where Google should return after account selection. Defaults to https://suno.com/create. */
   continueUrl?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
@@ -2415,10 +2440,53 @@ export interface KdenliveToolOutput {
   error?: string;
 }
 
+export interface MeridianAiToolInput {
+  /** Action to perform in Meridian. */
+  action: 'ask_meridian';
+  /** Message text to submit in Meridian chat input. */
+  message: string;
+  /** Path to Meridian.app (defaults to /Applications/Meridian.app). */
+  appPath?: string;
+  /** Optional override for Meridian bundle ID when attaching electron automation. */
+  bundleId?: string;
+  /** Delay after submit before capturing the post-send evidence frame. */
+  waitMs?: number;
+}
+
+export interface MeridianAiToolOutput {
+  success?: boolean;
+  action?: string;
+  appPath?: string;
+  bundleId?: string;
+  windowId?: string;
+  sentMessage?: string;
+  inputClick?: {
+    x?: number;
+    y?: number;
+    screenshotWidth?: number;
+    screenshotHeight?: number;
+  };
+  evidence?: {
+    beforeSessionAssetUri?: string;
+    afterSessionAssetUri?: string;
+    beforeLocalPath?: string;
+    afterLocalPath?: string;
+  };
+  error?: string;
+}
+
 export interface MeridianAppToolInput {
   /** Action to perform on the Meridian AI desktop app. */
-  action: 'view' | 'open' | 'send_message' | 'click' | 'type' | 'export_csv' | 'get_chat_history';
-  /** Message to send in the chat (for send_message action). */
+  action:
+    | 'view'
+    | 'open'
+    | 'ask_meridian'
+    | 'send_message'
+    | 'click'
+    | 'type'
+    | 'export_csv'
+    | 'get_chat_history';
+  /** Message to send in the chat (for ask_meridian or send_message actions). */
   message?: string;
   /** Wait for the AI to respond after sending a message. */
   waitForReply?: boolean;
@@ -2906,6 +2974,10 @@ export type CustomGimpToolResponse = GimpToolOutput;
 export type CustomKdenliveToolRequest = KdenliveToolInput;
 
 export type CustomKdenliveToolResponse = KdenliveToolOutput;
+
+export type CustomMeridianAiToolRequest = MeridianAiToolInput;
+
+export type CustomMeridianAiToolResponse = MeridianAiToolOutput;
 
 export type CustomMeridianAppToolRequest = MeridianAppToolInput;
 

@@ -193,15 +193,19 @@ export class ProviderProcessManagerService {
     const isNonInteractive =
       options.closeStdinImmediately || args.includes('--print') || hasStdinPayload;
     if (child.stdin && hasStdinPayload) {
+      const stdinPayload =
+        provider === 'ollama' && !options.stdinContent!.endsWith('\n')
+          ? `${options.stdinContent!}\n`
+          : options.stdinContent!;
       console.log(
-        `🖼️  [ProviderProcessManagerService] Writing stdin content (${options.stdinContent!.length} bytes) to provider=${provider}, pid=${pid}`
+        `🖼️  [ProviderProcessManagerService] Writing stdin content (${stdinPayload.length} bytes) to provider=${provider}, pid=${pid}`
       );
       console.log(
         `[ProviderProcessManagerService] Stdin preview (first 500 chars):`,
-        options.stdinContent!.substring(0, 500)
+        stdinPayload.substring(0, 500)
       );
       try {
-        child.stdin.write(options.stdinContent!);
+        child.stdin.write(stdinPayload);
         console.log(
           `✅ [ProviderProcessManagerService] Stdin content written successfully to provider=${provider}`
         );

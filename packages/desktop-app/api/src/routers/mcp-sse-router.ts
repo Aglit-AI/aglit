@@ -28,6 +28,10 @@ import { AgentManagementService } from '../services/agent/agent-management-servi
 import { executeTool } from '@aglit-ai/sdk';
 import { ALWAYS_ENABLED_TOOL_IDS, AgentToolContext } from '@aglit-ai/types';
 import { addFrameworkParamsToSchema } from '../utils/tool-reason-schema';
+import {
+  filterInputSchemaByAllowedActions,
+  resolveAllowedActionsFromToolContexts,
+} from '../utils/tool-action-allowlist';
 
 const router = Router();
 
@@ -180,7 +184,12 @@ function setupMCPHandlers(
             properties: {},
             required: [],
           } as any);
-        const inputSchema = addFrameworkParamsToSchema(baseSchema, {
+        const allowedActions = resolveAllowedActionsFromToolContexts(context, defaultContext);
+        const actionFilteredSchema =
+          allowedActions !== null
+            ? filterInputSchemaByAllowedActions(baseSchema, allowedActions)
+            : baseSchema;
+        const inputSchema = addFrameworkParamsToSchema(actionFilteredSchema, {
           reasonDescription:
             stringReason && stringReason.toLowerCase() !== 'required'
               ? stringReason

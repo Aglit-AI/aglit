@@ -31,6 +31,12 @@ const extractTrackId = (url: string | null | undefined): string | null => {
   return match ? match[1] : null;
 };
 
+const extractPlaylistId = (url: string | null | undefined): string | null => {
+  if (!url) return null;
+  const match = url.match(/\/playlist\/([a-zA-Z0-9]+)/);
+  return match ? match[1] : null;
+};
+
 const trackMatchesQuery = (track: { name: string; artist: string }, query: string): boolean => {
   const tokens = query
     .toLowerCase()
@@ -71,20 +77,30 @@ type NormalizedInput = SpotifyToolInput & {
   action: SpotifyAction;
   waitMs: number;
   returnView: boolean;
+  limit: number;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as SpotifyAction;
-  const allowed: SpotifyAction[] = ['open', 'search', 'play'];
+  const allowed: SpotifyAction[] = [
+    'open',
+    'search',
+    'play',
+    'search_playlists',
+    'play_discovery_weekly',
+    'list_discovery_weekly_tracks',
+  ];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
   const waitMs = parseNumber(raw.waitMs);
+  const limit = parseNumber(raw.limit);
 
   return {
     action,
     query: parseString(raw.query),
+    limit: limit && limit > 0 ? Math.min(Math.floor(limit), 25) : 5,
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as SpotifyToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -325,6 +341,176 @@ const searchOnly = (query: string): void => {
   execSync(`open "${spotifyUri}"`, { timeout: 5000 });
 };
 
+const withHttpsAbsoluteUrl = (url: string): string => {
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  if (url.startsWith('/')) return `https://open.spotify.com${url}`;
+  return `https://open.spotify.com/${url.replace(/^\/+/, '')}`;
+};
+
+const navigateSpotifyWeb = async (url: string): Promise<string | undefined> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'navigate',
+      url,
+      openInBackground: true,
+      background: true,
+      active: false,
+    },
+    reason: 'Open Spotify web page for metadata extraction',
+  });
+  const result = unwrapToolResult(response) || {};
+  return typeof result.windowId === 'string' ? result.windowId : undefined;
+};
+
+const executeSpotifyPageScript = async (windowId: string, code: string): Promise<unknown> => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'execute_javascript',
+      windowId,
+      code,
+    },
+    reason: 'Extract structured Spotify metadata from page',
+  });
+  const result = unwrapToolResult(response) || {};
+  if (Object.prototype.hasOwnProperty.call(result, 'result')) {
+    return (result as Record<string, unknown>).result;
+  }
+  return result;
+};
+
+const searchPlaylistsViaWeb = async (
+  query: string,
+  limit: number
+): Promise<Array<{ name?: string; url: string; subtitle?: string; imageUrl?: string }>> => {
+  const windowId = await navigateSpotifyWeb(
+    `https://open.spotify.com/search/${encodeURIComponent(query)}/playlists`
+  );
+  if (!windowId) return [];
+  await sleep(2200);
+
+  const extracted = await executeSpotifyPageScript(
+    windowId,
+    `(() => {
+  const maxItems = ${Math.max(1, Math.min(limit, 25))};
+  const anchors = Array.from(document.querySelectorAll('a[href*="/playlist/"]'));
+  const unique = new Map();
+  for (const anchor of anchors) {
+    const hrefRaw = anchor.getAttribute('href') || '';
+    if (!hrefRaw || !hrefRaw.includes('/playlist/')) continue;
+    const href = hrefRaw.startsWith('http') ? hrefRaw : 'https://open.spotify.com' + hrefRaw;
+    if (unique.has(href)) continue;
+    const card =
+      anchor.closest('[data-testid="card-click-handler"]') ||
+      anchor.closest('[data-testid="tracklist-row"]') ||
+      anchor.closest('article') ||
+      anchor.parentElement;
+    const title = (anchor.textContent || '').trim() || undefined;
+    const subtitleNode =
+      card?.querySelector('[data-testid="card-subtitle"]') ||
+      card?.querySelector('span, div');
+    const subtitle = subtitleNode ? (subtitleNode.textContent || '').trim() : '';
+    const imageNode = card?.querySelector('img');
+    unique.set(href, {
+      name: title,
+      url: href,
+      subtitle: subtitle || undefined,
+      imageUrl: imageNode?.src || undefined,
+    });
+    if (unique.size >= maxItems) break;
+  }
+  return Array.from(unique.values());
+})()`
+  );
+
+  return Array.isArray(extracted)
+    ? extracted
+        .map(item => item as Record<string, unknown>)
+        .map(item => ({
+          name: typeof item.name === 'string' ? item.name : undefined,
+          url: withHttpsAbsoluteUrl(String(item.url || '')),
+          subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
+          imageUrl: typeof item.imageUrl === 'string' ? item.imageUrl : undefined,
+        }))
+        .filter(item => Boolean(item.url) && item.url.includes('/playlist/'))
+    : [];
+};
+
+const listPlaylistTracksViaWeb = async (
+  playlistUrl: string,
+  limit: number
+): Promise<Array<{ name?: string; artist?: string; url?: string }>> => {
+  const windowId = await navigateSpotifyWeb(playlistUrl);
+  if (!windowId) return [];
+  await sleep(2200);
+
+  const extracted = await executeSpotifyPageScript(
+    windowId,
+    `(() => {
+  const maxItems = ${Math.max(1, Math.min(limit, 25))};
+  const rows = Array.from(document.querySelectorAll('[data-testid="tracklist-row"]'));
+  const tracks = [];
+  for (const row of rows) {
+    const titleAnchor =
+      row.querySelector('a[href*="/track/"]') ||
+      row.querySelector('[data-testid="internal-track-link"]');
+    const artistAnchor =
+      row.querySelector('a[href*="/artist/"]') ||
+      row.querySelector('[data-testid="track-row-artist-name-link"]');
+    const hrefRaw = titleAnchor?.getAttribute('href') || '';
+    tracks.push({
+      name: (titleAnchor?.textContent || '').trim() || undefined,
+      artist: (artistAnchor?.textContent || '').trim() || undefined,
+      url: hrefRaw
+        ? (hrefRaw.startsWith('http') ? hrefRaw : 'https://open.spotify.com' + hrefRaw)
+        : undefined,
+    });
+    if (tracks.length >= maxItems) break;
+  }
+  return tracks;
+})()`
+  );
+
+  return Array.isArray(extracted)
+    ? extracted.map(item => {
+        const row = item as Record<string, unknown>;
+        return {
+          name: typeof row.name === 'string' ? row.name : undefined,
+          artist: typeof row.artist === 'string' ? row.artist : undefined,
+          url: typeof row.url === 'string' ? row.url : undefined,
+        };
+      })
+    : [];
+};
+
+const findDiscoveryWeeklyPlaylist = async (): Promise<{
+  name?: string;
+  url: string;
+  subtitle?: string;
+  imageUrl?: string;
+} | null> => {
+  const candidates = await searchPlaylistsViaWeb('discover weekly', 8);
+  if (!candidates.length) return null;
+  const exact = candidates.find(candidate =>
+    (candidate.name || '').toLowerCase().includes('discover weekly')
+  );
+  return exact || candidates[0] || null;
+};
+
+const playPlaylistInSpotifyApp = async (playlistUrl: string): Promise<boolean> => {
+  const playlistId = extractPlaylistId(playlistUrl);
+  if (!playlistId) return false;
+  try {
+    runAppleScript(`tell application "Spotify" to play track "spotify:playlist:${playlistId}"`);
+    await sleep(1500);
+    const state = runAppleScript('tell application "Spotify" to player state as string');
+    return state === 'playing';
+  } catch {
+    return false;
+  }
+};
+
 const captureView = async (
   reason: string
 ): Promise<{ indexPath?: string; indexUri?: string; windowId?: string }> => {
@@ -438,6 +624,61 @@ const run = async () => {
       method: 'native-app',
       wasAlreadyRunning: wasRunning,
     };
+  } else if (input.action === 'search_playlists') {
+    if (!input.query) {
+      throw new Error('query is required for search_playlists action.');
+    }
+    const playlists = await searchPlaylistsViaWeb(input.query, input.limit);
+    data = {
+      searched: true,
+      method: 'spotify-web-playlists',
+      query: input.query,
+      playlistCount: playlists.length,
+      playlistsJson: JSON.stringify(playlists),
+    };
+  } else if (input.action === 'list_discovery_weekly_tracks') {
+    const playlist = await findDiscoveryWeeklyPlaylist();
+    if (!playlist) {
+      data = {
+        foundDiscoveryWeekly: false,
+        method: 'spotify-web-playlists',
+        trackCount: 0,
+        tracksJson: '[]',
+      };
+    } else {
+      const tracks = await listPlaylistTracksViaWeb(playlist.url, input.limit);
+      data = {
+        foundDiscoveryWeekly: true,
+        method: 'spotify-web-playlists',
+        playlistUrl: playlist.url,
+        playlistName: playlist.name || 'Discover Weekly',
+        playlistImageUrl: playlist.imageUrl,
+        trackCount: tracks.length,
+        tracksJson: JSON.stringify(tracks),
+      };
+    }
+  } else if (input.action === 'play_discovery_weekly') {
+    const playlist = await findDiscoveryWeeklyPlaylist();
+    if (!playlist) {
+      data = {
+        foundDiscoveryWeekly: false,
+        played: false,
+        method: 'spotify-web-playlists',
+      };
+    } else {
+      const played = await playPlaylistInSpotifyApp(playlist.url);
+      data = {
+        foundDiscoveryWeekly: true,
+        played,
+        method: 'native-app-playlist',
+        playlistUrl: playlist.url,
+        playlistName: playlist.name || 'Discover Weekly',
+        playlistImageUrl: playlist.imageUrl,
+      };
+      if (played) {
+        await triggerAvatarDance();
+      }
+    }
   }
 
   if (input.waitMs) {
@@ -447,7 +688,9 @@ const run = async () => {
   const view = input.returnView ? await captureView('Capture Spotify view') : undefined;
 
   const playFailed =
-    input.action === 'play' && Boolean(input.query) && (data as any)?.played === false;
+    ((input.action === 'play' && Boolean(input.query)) ||
+      input.action === 'play_discovery_weekly') &&
+    (data as any)?.played === false;
   const output: SpotifyToolOutput = {
     success: !playFailed,
     action: input.action,

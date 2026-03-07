@@ -183,6 +183,7 @@ export * from './message-types';
 // Computer metrics types
 export * from './computer-metrics-types';
 export * from './aglit-widget-types';
+export * from './home-personalization';
 
 // i18n exports (translations, language utilities)
 export * from './i18n';
