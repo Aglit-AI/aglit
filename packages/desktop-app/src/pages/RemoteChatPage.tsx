@@ -4316,7 +4316,7 @@ export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
     splash.classList.add('startup-hidden');
     const removeTimer = window.setTimeout(() => {
       splash.remove();
-    }, 600);
+    }, 900);
 
     return () => {
       window.clearTimeout(removeTimer);

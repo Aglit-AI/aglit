@@ -377,7 +377,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       const splash = document.getElementById('initial-startup-screen');
       if (splash) {
         splash.classList.add('startup-hidden');
-        setTimeout(() => splash.remove(), 600);
+        setTimeout(() => splash.remove(), 900);
       }
     }
   }, [isBootstrapping]);

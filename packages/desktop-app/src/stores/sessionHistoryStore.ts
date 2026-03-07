@@ -157,6 +157,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
       const result = await executeTool({
         toolName: 'p1_chat',
+        agentId: 'root-agent',
         args: {
           action: 'list',
           limit,
@@ -240,6 +241,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
       const result = await executeTool({
         toolName: 'p1_chat',
+        agentId: 'root-agent',
         args: { action: 'get', sessionId, agentId },
         x_aglit_ai_tool_reason: 'UI: Load conversation',
       });
@@ -269,6 +271,7 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
       }
       await executeTool({
         toolName: 'p1_chat',
+        agentId: 'root-agent',
         args: { action: 'refresh' },
         x_aglit_ai_tool_reason: 'UI: Refresh chat history',
       });

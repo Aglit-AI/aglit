@@ -84,7 +84,7 @@ const hideInitialStartupScreen = () => {
   splash.classList.add('startup-hidden');
   window.setTimeout(() => {
     splash.remove();
-  }, 600);
+  }, 900);
 };
 
 const scheduleInitialSplashHide = () => {

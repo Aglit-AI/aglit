@@ -1877,6 +1877,10 @@ export interface SunoToolOutput {
   screenshotPath?: string;
   /** Saved audio file path for download_audio. */
   downloadedFilePath?: string;
+  /** Resolved song title for download_audio when available. */
+  songTitle?: string;
+  /** Resolved cover/album art URL for download_audio when available. */
+  albumArtUrl?: string;
   view?: {
     indexPath?: string;
     indexUri?: string;

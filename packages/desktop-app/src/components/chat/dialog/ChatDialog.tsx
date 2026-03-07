@@ -2904,7 +2904,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         agentId,
         voiceMode: isVoiceMode,
       },
-      agentId,
+      agentId: 'root-agent',
       x_aglit_ai_tool_reason: 'UI: Update voice mode',
     }).catch(error => {
       console.warn('⚠️ [ChatDialog] Error persisting voice mode:', error);
@@ -5641,7 +5641,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           agentId: normalizedAgentId,
           providerSettings: cleanedSettings,
         },
-        agentId: normalizedAgentId,
+        agentId: 'root-agent',
         x_aglit_ai_tool_reason: 'UI: Update session providers',
       });
       if (!result.success) {

@@ -1,17 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomeMusicPersonalization, HomePersonalization } from '@aglit-ai/types';
-import { ExternalLink, Pause, Play, Sparkles } from 'lucide-react';
+import {
+  ExternalLink,
+  Image as ImageIcon,
+  Loader2,
+  Music4,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+} from 'lucide-react';
 
 import { useToast } from '../../../hooks/useToast';
 import { executeTool } from '../../../hooks/useToolsAPI';
+import { runPersonalizationRefresh } from '../../../utils/personalizationRefresh';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
+import { AnchoredDialog } from '../../AnchoredDialog';
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 
 interface HomePersonalizationPanelProps {
   agentId: string;
   sessionId?: string | null;
   compact?: boolean;
+  personalizationRunning?: boolean;
   onPersonalizationChange?: (personalization: HomePersonalization | null) => void;
   personalization?: HomePersonalization | null;
 }
@@ -24,8 +36,14 @@ type ToolResult = {
 
 const WAVEFORM_BAR_COUNT = 24;
 const WAVEFORM_INTERVAL_MS = 140;
-const PLAYLIST_ROTATE_INTERVAL_MS = 26000;
 const BACKGROUND_ROTATE_INTERVAL_MS = 22000;
+const BACKGROUND_FADE_DURATION_MS = 900;
+
+type ResolvedBackgroundLayer = {
+  key: string;
+  assetUrl: string;
+  mediaType: 'image' | 'video';
+};
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {
   if (typeof raw !== 'string' || raw.trim().length === 0) {
@@ -56,16 +74,30 @@ const toSpotifyTrackUrl = (rawValue?: string): string | null => {
   return trackId ? `https://open.spotify.com/track/${trackId}` : rawValue.trim();
 };
 
+const deriveTitleFromAsset = (raw?: string | null): string | null => {
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return null;
+  }
+  const normalized = raw.replace(/\\/g, '/').trim();
+  const fileName = normalized.split('/').pop() ?? normalized;
+  const withoutExtension = fileName.replace(/\.[a-z0-9]+$/i, '').trim();
+  const cleaned = withoutExtension.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned : null;
+};
+
 const createInitialWaveform = (size = WAVEFORM_BAR_COUNT): number[] =>
   Array.from({ length: size }, (_, index) => {
     const centerDistance = Math.abs(index - (size - 1) / 2) / size;
     return 0.22 + Math.max(0, 0.46 - centerDistance * 0.7);
   });
 
+const subtleRefreshButtonClassName =
+  'inline-flex min-h-10 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 px-3 py-2 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+
 export function HomePersonalizationPanel({
   agentId,
-  sessionId,
   compact = false,
+  personalizationRunning = false,
   onPersonalizationChange,
   personalization,
 }: HomePersonalizationPanelProps) {
@@ -73,123 +105,126 @@ export function HomePersonalizationPanel({
   const [loading, setLoading] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [panelOpen, setPanelOpen] = useState(false);
+  const [musicPanelOpen, setMusicPanelOpen] = useState(false);
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const [activeMusicIndex, setActiveMusicIndex] = useState(0);
   const [isLocalPlaying, setIsLocalPlaying] = useState(false);
   const [spotifyAlbumArtUrl, setSpotifyAlbumArtUrl] = useState<string | null>(null);
   const [waveformBars, setWaveformBars] = useState<number[]>(() => createInitialWaveform());
+  const [currentBackgroundLayer, setCurrentBackgroundLayer] =
+    useState<ResolvedBackgroundLayer | null>(null);
+  const [previousBackgroundLayer, setPreviousBackgroundLayer] =
+    useState<ResolvedBackgroundLayer | null>(null);
+  const [currentBackgroundVisible, setCurrentBackgroundVisible] = useState(true);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   const handlePersonalize = useCallback(async () => {
-    if (loading || resetting) {
+    if (loading || resetting || personalizationRunning) {
       return;
     }
     setLoading(true);
     try {
-      const clearMusicResult = await executeTool({
-        toolName: 'p1_system',
-        args: {
-          action: 'update_home_music',
-          agentId,
-          items: [],
-        },
-        x_aglit_ai_tool_reason: `UI: Clear stale Daily Glint music for ${agentId} before regeneration`,
+      const result = await runPersonalizationRefresh({
+        kind: 'background',
+        agentId,
       });
-      if (clearMusicResult.success) {
-        const clearMusicData = (clearMusicResult.data ?? {}) as ToolResult;
-        if (clearMusicData.personalization) {
-          onPersonalizationChange?.(clearMusicData.personalization);
-        }
-      }
-
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        args: {
-          action: 'send_message',
-          agent_id: 'myra-personalization',
-          session_id: sessionId ?? undefined,
-          await_response: true,
-          enable_autopilot: true,
-          focus: false,
-          message:
-            `Create a Daily Glint for agent "${agentId}". ` +
-            'Make the run checklist explicit and complete all three quotas before finishing: 5 songs generated/downloaded, 5 backgrounds generated/exported, and 5 proactive tasks most likely to be clicked. ' +
-            'Use p1_system action="update_home_background" with an items list. ' +
-            'Use p1_system action="update_home_music" with an items list. ' +
-            'For music items, set source="spotify" for Spotify tracks and source="generated" for downloaded Suno tracks. ' +
-            'If no playable music was produced, explicitly call update_home_music with items: []. ' +
-            'Use p1_system action="update_home_theme" for dynamic colors and fonts. ' +
-            'When useful, create proactive link cards with p1_task action="create_ephemeral_native_link_task". ' +
-            'Include a good mix across news, weather, shopping, and entertainment opportunities (with imageUrl when available). ' +
-            'For weather cards, include concrete today weather values in the task title (location + temp + condition) and prefer a screenshot-style weather preview image.',
-        },
-        x_aglit_ai_tool_reason: `UI: Ask Myra to create Daily Glint for ${agentId}`,
-      });
-      if (!result.success) {
-        throw new Error(result.error || 'Failed to personalize chat page.');
-      }
       const data = (result.data ?? {}) as ToolResult;
       if (data.personalization) {
         onPersonalizationChange?.(data.personalization);
       }
       setPanelOpen(false);
-      showToast(data.summary || 'Daily Glint requested.', 'success');
+      showToast(data.summary || 'Background personalization started.', 'success');
     } catch (error) {
       showToast(
-        error instanceof Error ? error.message : 'Failed to personalize chat page.',
+        error instanceof Error ? error.message : 'Failed to start background refresh task.',
         'error'
       );
     } finally {
       setLoading(false);
     }
-  }, [agentId, loading, onPersonalizationChange, resetting, sessionId, showToast]);
+  }, [agentId, loading, onPersonalizationChange, personalizationRunning, resetting, showToast]);
 
   const handleResetDesign = useCallback(async () => {
-    if (loading || resetting) {
+    if (loading || resetting || personalizationRunning) {
       return;
     }
     setResetting(true);
     try {
-      await executeTool({
+      const result = await executeTool({
         toolName: 'p1_system',
         args: {
           action: 'update_home_background',
           agentId,
           items: [],
         },
-        x_aglit_ai_tool_reason: `UI: Reset Daily Glint backgrounds for ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Reset personalized backgrounds for ${agentId}`,
       });
-      await executeTool({
+      const resultData = (result.data ?? {}) as ToolResult;
+      if (resultData.personalization) {
+        onPersonalizationChange?.(resultData.personalization);
+      }
+      setPanelOpen(false);
+      showToast('Background reset.', 'success');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Failed to reset background.', 'error');
+    } finally {
+      setResetting(false);
+    }
+  }, [agentId, loading, onPersonalizationChange, personalizationRunning, resetting, showToast]);
+
+  const handleResetMusic = useCallback(async () => {
+    if (loading || resetting || personalizationRunning) {
+      return;
+    }
+    setResetting(true);
+    try {
+      const result = await executeTool({
         toolName: 'p1_system',
         args: {
           action: 'update_home_music',
           agentId,
           items: [],
         },
-        x_aglit_ai_tool_reason: `UI: Reset Daily Glint music for ${agentId}`,
+        x_aglit_ai_tool_reason: `UI: Reset personalized music for ${agentId}`,
       });
-      const themeResult = await executeTool({
-        toolName: 'p1_system',
-        args: {
-          action: 'update_home_theme',
-          agentId,
-          theme: {},
-        },
-        x_aglit_ai_tool_reason: `UI: Reset Daily Glint theme for ${agentId}`,
-      });
-
-      const resultData = (themeResult.data ?? {}) as ToolResult;
+      const resultData = (result.data ?? {}) as ToolResult;
       if (resultData.personalization) {
         onPersonalizationChange?.(resultData.personalization);
       }
-      setPanelOpen(false);
-      showToast('Page design reset to default.', 'success');
+      setMusicPanelOpen(false);
+      showToast('Music reset.', 'success');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Failed to reset page design.', 'error');
+      showToast(error instanceof Error ? error.message : 'Failed to reset music.', 'error');
     } finally {
       setResetting(false);
     }
-  }, [agentId, loading, onPersonalizationChange, resetting, showToast]);
+  }, [agentId, loading, onPersonalizationChange, personalizationRunning, resetting, showToast]);
+
+  const handleRefreshMusic = useCallback(async () => {
+    if (loading || resetting || personalizationRunning) {
+      return;
+    }
+    setLoading(true);
+    try {
+      const result = await runPersonalizationRefresh({
+        kind: 'music',
+        agentId,
+      });
+      const data = (result.data ?? {}) as ToolResult;
+      if (data.personalization) {
+        onPersonalizationChange?.(data.personalization);
+      }
+      setMusicPanelOpen(false);
+      showToast(data.summary || 'Music personalization started.', 'success');
+    } catch (error) {
+      showToast(
+        error instanceof Error ? error.message : 'Failed to start music refresh task.',
+        'error'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [agentId, loading, onPersonalizationChange, personalizationRunning, resetting, showToast]);
 
   const backgroundItems = useMemo(() => {
     const candidates = personalization?.backgrounds ?? [];
@@ -210,6 +245,16 @@ export function HomePersonalizationPanel({
   const backgroundAssetUrl = useMemo(() => {
     return toResolvedAssetUrl(activeBackground?.assetUrl);
   }, [activeBackground?.assetUrl]);
+  const resolvedActiveBackground = useMemo<ResolvedBackgroundLayer | null>(() => {
+    if (!backgroundAssetUrl || !activeBackground) {
+      return null;
+    }
+    return {
+      key: `${activeBackground.mediaType}:${backgroundAssetUrl}`,
+      assetUrl: backgroundAssetUrl,
+      mediaType: activeBackground.mediaType,
+    };
+  }, [activeBackground, backgroundAssetUrl]);
 
   const localMusicAssetUrl = useMemo(
     () => toResolvedAssetUrl(activeMusic?.assetUrl),
@@ -278,7 +323,6 @@ export function HomePersonalizationPanel({
       !isSpotifyTrack);
   const sourceLabel = isSpotifyOnlyTrack ? 'Spotify' : isSunoLikeTrack ? 'Suno' : 'Generated';
   const effectiveAlbumArtUrl = spotifyAlbumArtUrl ?? albumArtAssetUrl;
-
   useEffect(() => {
     if (backgroundItems.length === 0) {
       setActiveBackgroundIndex(0);
@@ -300,6 +344,42 @@ export function HomePersonalizationPanel({
   }, [backgroundItems.length]);
 
   useEffect(() => {
+    if (!resolvedActiveBackground) {
+      setCurrentBackgroundLayer(null);
+      setPreviousBackgroundLayer(null);
+      setCurrentBackgroundVisible(true);
+      return;
+    }
+
+    if (!currentBackgroundLayer) {
+      setCurrentBackgroundLayer(resolvedActiveBackground);
+      setPreviousBackgroundLayer(null);
+      setCurrentBackgroundVisible(true);
+      return;
+    }
+
+    if (currentBackgroundLayer.key === resolvedActiveBackground.key) {
+      return;
+    }
+
+    setPreviousBackgroundLayer(currentBackgroundLayer);
+    setCurrentBackgroundLayer(resolvedActiveBackground);
+    setCurrentBackgroundVisible(false);
+
+    const revealTimer = window.setTimeout(() => {
+      setCurrentBackgroundVisible(true);
+    }, 24);
+    const cleanupTimer = window.setTimeout(() => {
+      setPreviousBackgroundLayer(null);
+    }, BACKGROUND_FADE_DURATION_MS);
+
+    return () => {
+      window.clearTimeout(revealTimer);
+      window.clearTimeout(cleanupTimer);
+    };
+  }, [currentBackgroundLayer, resolvedActiveBackground]);
+
+  useEffect(() => {
     if (musicItems.length === 0) {
       setActiveMusicIndex(0);
       return;
@@ -313,24 +393,17 @@ export function HomePersonalizationPanel({
   }, [musicItems.length]);
 
   useEffect(() => {
-    if (musicItems.length <= 1) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setActiveMusicIndex(current => (current + 1) % musicItems.length);
-    }, PLAYLIST_ROTATE_INTERVAL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [musicItems.length]);
-
-  useEffect(() => {
     setIsLocalPlaying(false);
   }, [activeMusicIndex]);
 
   useEffect(() => {
+    if (!isLocalPlaying) {
+      setWaveformBars(createInitialWaveform());
+      return;
+    }
+
     let tick = 0;
-    const waveformBoost = isLocalPlaying || isSpotifyTrack ? 1 : 0.62;
+    const waveformBoost = 1;
     const timer = window.setInterval(() => {
       tick += 1;
       setWaveformBars(previous =>
@@ -348,7 +421,7 @@ export function HomePersonalizationPanel({
     return () => {
       window.clearInterval(timer);
     };
-  }, [isLocalPlaying, isSpotifyTrack, activeMusicIndex]);
+  }, [isLocalPlaying, activeMusicIndex]);
 
   const handleToggleLocalPlayback = useCallback(() => {
     const audio = audioRef.current;
@@ -364,7 +437,15 @@ export function HomePersonalizationPanel({
     audio.pause();
   }, []);
 
-  const trackTitle = activeMusic?.title?.trim() || 'Daily Glint';
+  const trackTitle =
+    activeMusic?.title?.trim() ||
+    deriveTitleFromAsset(activeMusic?.assetUrl ?? activeMusic?.filePath) ||
+    (isSpotifyOnlyTrack ? 'Spotify song' : 'Generated song');
+  const transportButtonClassName = `relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+    isSpotifyOnlyTrack
+      ? 'border-emerald-300/50 bg-emerald-300/15 text-emerald-100 hover:border-emerald-200/80 hover:bg-emerald-300/25'
+      : 'border-cyan-300/50 bg-cyan-300/15 text-cyan-100 hover:border-cyan-200/80 hover:bg-cyan-300/25'
+  }`;
   const playButtonLabel = hasLocalAudio
     ? `${isLocalPlaying ? 'Pause' : 'Play'} ${trackTitle}`
     : `Open ${trackTitle} on Spotify`;
@@ -379,190 +460,274 @@ export function HomePersonalizationPanel({
     }
     showToast('No playable track is available yet. Run Daily Glint again.', 'error');
   }, [handleToggleLocalPlayback, hasLocalAudio, showToast, spotifyTrackUrl]);
+  const handlePreviousTrack = useCallback(() => {
+    if (musicItems.length <= 1) {
+      return;
+    }
+    setActiveMusicIndex(current => (current - 1 + musicItems.length) % musicItems.length);
+  }, [musicItems.length]);
+  const handleNextTrack = useCallback(() => {
+    if (musicItems.length <= 1) {
+      return;
+    }
+    setActiveMusicIndex(current => (current + 1) % musicItems.length);
+  }, [musicItems.length]);
 
   return (
     <>
-      {backgroundAssetUrl ? (
+      {currentBackgroundLayer ? (
         <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
-          {activeBackground?.mediaType === 'video' ? (
-            <SecureVideo
-              src={backgroundAssetUrl}
-              className="h-full w-full object-cover opacity-25"
-              muted
-              autoPlay
-              loop
-              playsInline
-            />
-          ) : (
-            <SecureImage
-              src={backgroundAssetUrl}
-              className="h-full w-full object-cover opacity-20"
-              alt=""
-            />
-          )}
+          {previousBackgroundLayer ? (
+            <div
+              className="absolute inset-0 transition-opacity ease-out"
+              style={{
+                opacity: currentBackgroundVisible ? 0 : 1,
+                transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+              }}
+            >
+              {previousBackgroundLayer.mediaType === 'video' ? (
+                <SecureVideo
+                  src={previousBackgroundLayer.assetUrl}
+                  className="h-full w-full object-cover opacity-24"
+                  muted
+                  autoPlay
+                  loop
+                  playsInline
+                />
+              ) : (
+                <SecureImage
+                  src={previousBackgroundLayer.assetUrl}
+                  className="h-full w-full object-cover opacity-20"
+                  alt=""
+                />
+              )}
+            </div>
+          ) : null}
+          <div
+            className="absolute inset-0 transition-opacity ease-out"
+            style={{
+              opacity: currentBackgroundVisible ? 1 : 0,
+              transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+            }}
+          >
+            {currentBackgroundLayer.mediaType === 'video' ? (
+              <SecureVideo
+                src={currentBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-26"
+                muted
+                autoPlay
+                loop
+                playsInline
+              />
+            ) : (
+              <SecureImage
+                src={currentBackgroundLayer.assetUrl}
+                className="h-full w-full object-cover opacity-20"
+                alt=""
+              />
+            )}
+          </div>
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
         </div>
       ) : null}
 
-      {hasMusicQueue && activeMusic ? (
-        <div className={`fixed left-4 z-30 ${compact ? 'bottom-20' : 'bottom-6 sm:bottom-8'}`}>
-          <div
-            className={`relative flex items-center gap-3 rounded-full px-3 py-2 backdrop-blur-xl ${
-              isSpotifyOnlyTrack
-                ? 'border border-emerald-300/45 bg-slate-950/86 shadow-[0_10px_30px_rgba(5,46,22,0.35)]'
-                : 'border border-cyan-300/40 bg-slate-950/84 shadow-[0_10px_30px_rgba(2,6,23,0.42)]'
-            }`}
-          >
-            {effectiveAlbumArtUrl ? (
-              <div className="pointer-events-none absolute inset-0 rounded-full opacity-40">
-                <SecureImage
-                  src={effectiveAlbumArtUrl}
-                  className="h-full w-full rounded-full object-cover blur-lg"
-                  alt=""
-                />
-              </div>
-            ) : null}
-            {effectiveAlbumArtUrl ? (
-              <span className="relative inline-flex h-8 w-8 shrink-0 overflow-hidden rounded-md border border-white/20 bg-slate-900/70">
-                <SecureImage
-                  src={effectiveAlbumArtUrl}
-                  className="h-full w-full object-cover"
-                  alt=""
-                />
-              </span>
-            ) : null}
-            <button
-              type="button"
-              className={`relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border transition ${
-                isSpotifyOnlyTrack
-                  ? 'border-emerald-300/50 bg-emerald-300/15 text-emerald-100 hover:border-emerald-200/80 hover:bg-emerald-300/25'
-                  : 'border-cyan-300/50 bg-cyan-300/15 text-cyan-100 hover:border-cyan-200/80 hover:bg-cyan-300/25'
-              }`}
-              onClick={handlePlayButton}
-              aria-label={playButtonLabel}
-            >
-              {isSpotifyOnlyTrack ? (
-                <ExternalLink size={11} />
-              ) : isLocalPlaying ? (
-                <Pause size={12} />
-              ) : (
-                <Play size={12} />
-              )}
-            </button>
-            <div className="relative flex h-7 items-end gap-[2px]">
-              {waveformBars.map((level, index) => (
-                <span
-                  key={`wave-${index}`}
-                  className={`w-[2px] rounded-full ${
-                    isSpotifyOnlyTrack
-                      ? 'bg-gradient-to-t from-emerald-500 via-emerald-300 to-lime-100 shadow-[0_0_8px_rgba(74,222,128,0.45)]'
-                      : 'bg-gradient-to-t from-blue-500 via-sky-400 to-cyan-200 shadow-[0_0_8px_rgba(56,189,248,0.45)]'
-                  }`}
-                  style={{
-                    height: `${Math.round(6 + level * 17)}px`,
-                    opacity: 0.52 + level * 0.48,
-                  }}
-                />
-              ))}
-            </div>
-            <div className="relative flex min-w-0 flex-col">
-              <span
-                className={`text-[9px] uppercase tracking-[0.14em] ${
-                  isSpotifyOnlyTrack ? 'text-emerald-200/90' : 'text-cyan-200/90'
-                }`}
+      <div
+        className={`fixed left-4 z-30 flex flex-col gap-2 ${
+          compact ? 'bottom-20' : 'bottom-6 sm:bottom-8'
+        }`}
+      >
+        <AnchoredDialog
+          isOpen={musicPanelOpen}
+          onClose={() => setMusicPanelOpen(false)}
+          title="Personalize music"
+          description="Generate or collect a tighter personalized queue from your recent taste and connected providers."
+          widthClassName="w-[304px]"
+          footer={
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                className="min-w-[118px] rounded-full border border-slate-600/80 bg-slate-900/70 px-5 py-2.5 text-xs font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => void handleResetMusic()}
+                disabled={loading || resetting || personalizationRunning}
               >
-                {sourceLabel}
-              </span>
-              <span className="max-w-[160px] truncate text-[11px] text-slate-100">
-                {trackTitle}
-              </span>
+                {resetting ? 'Resetting...' : 'Reset'}
+              </button>
+              <button
+                type="button"
+                className="min-w-[118px] rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-5 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
+                onClick={() => void handleRefreshMusic()}
+                disabled={loading || resetting || personalizationRunning}
+              >
+                {loading || personalizationRunning ? 'Starting...' : 'Personalize'}
+              </button>
             </div>
-            {hasLocalAudio ? (
-              <SecureAudio
-                ref={audioRef}
-                key={`${activeMusicIndex}-${localMusicAssetUrl ?? 'none'}`}
-                src={localMusicAssetUrl ?? undefined}
-                preload="none"
-                className="hidden"
-                onPlay={() => setIsLocalPlaying(true)}
-                onPause={() => setIsLocalPlaying(false)}
-                onEnded={() => setIsLocalPlaying(false)}
-              />
-            ) : null}
-          </div>
+          }
+        />
+        <div className="flex items-center gap-2">
+          {hasMusicQueue && activeMusic ? (
+            <div
+              className={`relative flex items-center gap-2.5 rounded-full px-3 py-2 backdrop-blur-xl ${
+                isSpotifyOnlyTrack
+                  ? 'border border-emerald-300/45 bg-slate-950/86 shadow-[0_10px_30px_rgba(5,46,22,0.35)]'
+                  : 'border border-cyan-300/40 bg-slate-950/84 shadow-[0_10px_30px_rgba(2,6,23,0.42)]'
+              }`}
+            >
+              {effectiveAlbumArtUrl ? (
+                <div className="pointer-events-none absolute inset-0 rounded-full opacity-40">
+                  <SecureImage
+                    src={effectiveAlbumArtUrl}
+                    className="h-full w-full rounded-full object-cover blur-lg"
+                    alt=""
+                  />
+                </div>
+              ) : null}
+              {effectiveAlbumArtUrl ? (
+                <span className="relative inline-flex h-7 w-7 shrink-0 overflow-hidden rounded-md border border-white/20 bg-slate-900/70">
+                  <SecureImage
+                    src={effectiveAlbumArtUrl}
+                    className="h-full w-full object-cover"
+                    alt=""
+                  />
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className={`${transportButtonClassName} disabled:cursor-not-allowed disabled:opacity-40`}
+                onClick={handlePreviousTrack}
+                aria-label="Previous track"
+                disabled={musicItems.length <= 1}
+              >
+                <SkipBack size={11} />
+              </button>
+              <button
+                type="button"
+                className={transportButtonClassName}
+                onClick={handlePlayButton}
+                aria-label={playButtonLabel}
+              >
+                {isSpotifyOnlyTrack ? (
+                  <ExternalLink size={11} />
+                ) : isLocalPlaying ? (
+                  <Pause size={12} />
+                ) : (
+                  <Play size={12} />
+                )}
+              </button>
+              <button
+                type="button"
+                className={`${transportButtonClassName} disabled:cursor-not-allowed disabled:opacity-40`}
+                onClick={handleNextTrack}
+                aria-label="Next track"
+                disabled={musicItems.length <= 1}
+              >
+                <SkipForward size={11} />
+              </button>
+              <div className="relative flex h-6 items-end gap-[2px]">
+                {waveformBars.map((level, index) => (
+                  <span
+                    key={`wave-${index}`}
+                    className={`w-[2px] rounded-full ${
+                      isSpotifyOnlyTrack
+                        ? 'bg-gradient-to-t from-emerald-500 via-emerald-300 to-lime-100 shadow-[0_0_8px_rgba(74,222,128,0.45)]'
+                        : 'bg-gradient-to-t from-blue-500 via-sky-400 to-cyan-200 shadow-[0_0_8px_rgba(56,189,248,0.45)]'
+                    }`}
+                    style={{
+                      height: `${Math.round(6 + level * 17)}px`,
+                      opacity: 0.52 + level * 0.48,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="relative flex min-w-0 flex-col">
+                <span
+                  className={`text-[9px] uppercase tracking-[0.14em] ${
+                    isSpotifyOnlyTrack ? 'text-emerald-200/90' : 'text-cyan-200/90'
+                  }`}
+                >
+                  {sourceLabel}
+                </span>
+                <span className="max-w-[132px] truncate text-[10px] text-slate-100">
+                  {trackTitle}
+                </span>
+              </div>
+              {hasLocalAudio ? (
+                <SecureAudio
+                  ref={audioRef}
+                  key={`${activeMusicIndex}-${localMusicAssetUrl ?? 'none'}`}
+                  src={localMusicAssetUrl ?? undefined}
+                  preload="none"
+                  className="hidden"
+                  onPlay={() => setIsLocalPlaying(true)}
+                  onPause={() => setIsLocalPlaying(false)}
+                  onEnded={() => setIsLocalPlaying(false)}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className={`${subtleRefreshButtonClassName} ${!hasMusicQueue ? 'shadow-[0_18px_42px_-24px_rgba(56,189,248,0.95),inset_0_1px_0_rgba(255,255,255,0.05)]' : 'min-h-8 px-2.5 py-1.5'}`}
+            onClick={() => setMusicPanelOpen(open => !open)}
+            disabled={loading || resetting || personalizationRunning}
+            title="Refresh music"
+            aria-label="Refresh music"
+          >
+            {loading || personalizationRunning ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Music4 className={`${!hasMusicQueue ? 'h-4 w-4' : 'h-3.5 w-3.5'}`} />
+            )}
+          </button>
         </div>
-      ) : null}
+      </div>
 
       <div
         className={`fixed right-5 z-30 flex flex-col items-end gap-2 ${
           compact ? 'bottom-20' : 'bottom-6 sm:bottom-8'
         }`}
       >
-        {panelOpen ? (
-          <div className="w-[338px] overflow-hidden rounded-[28px] border border-sky-400/20 bg-slate-950/92 shadow-[0_28px_90px_-42px_rgba(14,165,233,0.65)] backdrop-blur-xl">
-            <div className="border-b border-white/10 bg-[radial-gradient(circle_at_top_left,rgba(56,189,248,0.22),transparent_42%),linear-gradient(135deg,rgba(15,23,42,0.96),rgba(2,6,23,0.92))] px-4 py-4">
-              <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-sky-300/20 bg-white/5 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.22em] text-sky-100/80">
-                <Sparkles className="h-3 w-3" />
-                Home Remix
-              </div>
-              <div className="dashboard-title text-lg font-semibold text-white">Daily Glint</div>
-              <div className="mt-1 text-xs leading-5 text-slate-300">
-                Refresh the dashboard with a personalized scene built from your recent photos,
-                browser activity, and chats. It can use connected providers like ChatGPT, Grok, or
-                Suno when needed.
-              </div>
-            </div>
-            <div className="flex items-center justify-between gap-2 px-4 py-3">
+        <AnchoredDialog
+          isOpen={panelOpen}
+          onClose={() => setPanelOpen(false)}
+          title="Personalize background"
+          description="Generate a fresh chat background from your recent chats, local photos, browser activity, and connected image providers when needed."
+          widthClassName="w-[338px]"
+          footer={
+            <div className="flex items-center justify-center gap-3">
               <button
                 type="button"
-                className="rounded-full border border-slate-700/80 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
-                onClick={() => setPanelOpen(false)}
-                disabled={loading || resetting}
-              >
-                Close
-              </button>
-              <button
-                type="button"
-                className="rounded-full border border-slate-600/80 bg-slate-900/70 px-3 py-2 text-xs font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-w-[118px] rounded-full border border-slate-600/80 bg-slate-900/70 px-5 py-2.5 text-xs font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => void handleResetDesign()}
-                disabled={loading || resetting}
+                disabled={loading || resetting || personalizationRunning}
               >
-                {resetting ? 'Resetting...' : 'Reset to default'}
+                {resetting ? 'Resetting...' : 'Reset'}
               </button>
               <button
                 type="button"
-                className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-xs font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-w-[118px] rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-5 py-2.5 text-xs font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
                 onClick={() => void handlePersonalize()}
-                disabled={loading || resetting}
+                disabled={loading || resetting || personalizationRunning}
               >
-                {loading ? 'Creating remix...' : 'Continue'}
+                {loading || personalizationRunning ? 'Starting...' : 'Personalize'}
               </button>
             </div>
-          </div>
-        ) : null}
+          }
+        />
 
         <button
           type="button"
-          className="group relative isolate overflow-hidden rounded-[24px] border border-sky-300/20 bg-slate-950/88 px-3 py-3 text-left text-white shadow-[0_26px_70px_-40px_rgba(14,165,233,0.9)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-0.5 hover:border-sky-200/35 hover:shadow-[0_34px_90px_-42px_rgba(56,189,248,0.95)]"
+          className={`${subtleRefreshButtonClassName} group relative shadow-[0_18px_42px_-24px_rgba(56,189,248,0.95),inset_0_1px_0_rgba(255,255,255,0.05)]`}
           onClick={() => setPanelOpen(open => !open)}
+          disabled={loading || resetting || personalizationRunning}
+          title="Personalize background"
+          aria-label="Personalize background"
         >
-          <span className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.28),transparent_36%),linear-gradient(135deg,rgba(30,41,59,0.94),rgba(2,6,23,0.9))]" />
-          <span className="pointer-events-none absolute inset-[1px] rounded-[23px] border border-white/8 bg-[linear-gradient(180deg,rgba(15,23,42,0.2),rgba(15,23,42,0.65))]" />
-          <span className="pointer-events-none absolute -right-8 top-2 h-20 w-20 rounded-full bg-cyan-300/10 blur-2xl transition duration-300 group-hover:bg-cyan-200/20" />
-          <span className="relative flex items-center gap-3">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-cyan-200/20 bg-white/8 text-cyan-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <span className="flex min-w-0 flex-col">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-cyan-100/70">
-                Home Remix
-              </span>
-              <span className="dashboard-title text-[15px] font-semibold leading-tight text-white">
-                Daily Glint
-              </span>
-              <span className="text-[11px] text-slate-300">Refresh your dashboard mood</span>
-            </span>
-          </span>
+          <span className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.16),transparent_50%)]" />
+          {loading || personalizationRunning ? (
+            <Loader2 className="relative h-4 w-4 animate-spin" />
+          ) : (
+            <ImageIcon className="relative h-4 w-4" />
+          )}
         </button>
       </div>
     </>

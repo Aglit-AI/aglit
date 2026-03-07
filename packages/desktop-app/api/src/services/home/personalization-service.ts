@@ -17,6 +17,23 @@ import { PathManager } from '../../utils/path-manager';
 const PERSONALIZATION_FILE_NAME = 'home-personalization.json';
 const MAX_BACKGROUND_ITEMS = 20;
 const MAX_MUSIC_ITEMS = 50;
+const GENERIC_AUDIO_TITLE_PATTERNS = [
+  /^suno-audio(?:\s*\(\d+\))?$/i,
+  /^music-\d+$/i,
+  /^track(?:\s*\d+)?$/i,
+  /^generated song$/i,
+];
+
+const sanitizeMusicTitle = (value: string | undefined): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  return GENERIC_AUDIO_TITLE_PATTERNS.some(pattern => pattern.test(trimmed)) ? undefined : trimmed;
+};
 
 export interface PersonalizationBackgroundInputItem {
   filePath: string;
@@ -170,7 +187,7 @@ export class PersonalizationService {
           assetUrl: copiedFile?.assetUrl ?? '',
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
-          ...(item.title ? { title: item.title } : {}),
+          ...(sanitizeMusicTitle(item.title) ? { title: sanitizeMusicTitle(item.title) } : {}),
           ...(item.artist ? { artist: item.artist } : {}),
           ...(copiedAlbumArt ? { albumArtFilePath: copiedAlbumArt.filePath } : {}),
           ...(copiedAlbumArt ? { albumArtAssetUrl: copiedAlbumArt.assetUrl } : {}),
@@ -385,12 +402,40 @@ export class PersonalizationService {
       throw new Error(`File not found: ${normalizedSource}`);
     }
 
+    try {
+      const handle = await fsPromises.open(normalizedSource, 'r');
+      try {
+        const probe = Buffer.alloc(1);
+        await handle.read(probe, 0, 1, 0);
+      } finally {
+        await handle.close();
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/cloud file provider is not running/i.test(message)) {
+        throw new Error(
+          `File is not currently readable because the Windows cloud file provider is not running: ${normalizedSource}`
+        );
+      }
+      throw new Error(`File is not readable: ${normalizedSource} (${message})`);
+    }
+
     const ext = path.extname(normalizedSource) || '';
     const targetDir = path.join(this.getHomeSessionDir(agentId), ...subdir);
     await fsPromises.mkdir(targetDir, { recursive: true });
     const fileName = `${prefix}-${Date.now()}${ext}`;
     const targetFilePath = path.join(targetDir, fileName);
-    await fsPromises.copyFile(normalizedSource, targetFilePath);
+    try {
+      await fsPromises.copyFile(normalizedSource, targetFilePath);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/cloud file provider is not running/i.test(message)) {
+        throw new Error(
+          `File became unreadable during copy because the Windows cloud file provider is not running: ${normalizedSource}`
+        );
+      }
+      throw error;
+    }
 
     const relativePath = [...subdir, fileName]
       .map(segment => encodeURIComponent(segment))

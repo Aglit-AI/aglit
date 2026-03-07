@@ -967,7 +967,11 @@ p1_system:
                   type: string
                 albumArtFilePath:
                   type: string
+                thumbnailFilePath:
+                  type: string
                 albumArtUrl:
+                  type: string
+                thumbnailUrl:
                   type: string
               anyOf:
                 - required: [ filePath ]

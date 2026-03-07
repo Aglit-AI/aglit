@@ -1,4 +1,5 @@
 import { AglitCardRail } from '@/components/aglit/AglitCardRail';
+import type { AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { AglitSelector, toPrimaryWorkspaceName } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
@@ -9,15 +10,17 @@ import {
   SKETCH_WINDOW_NAME,
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
+import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
+import { runPersonalizationRefresh } from '@/utils/personalizationRefresh';
 
 import React from 'react';
 
 import type { LiveStream, SessionTodoItem } from '@aglit-ai/types';
-import { ListTodo, MessageSquare } from 'lucide-react';
+import { ListTodo, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
@@ -39,13 +42,62 @@ import { useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
-import { useNewChatLaunchHandlers } from './useNewChatLaunchHandlers';
+import { useSessionStreamingStore } from '../stores/sessionStreamingStore';
+import {
+  getChatLaunchError,
+  getChatLaunchSessionId,
+  resolveLatestChatSessionId,
+} from '../utils/chatLaunchResult';
+import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+import { resolveSessionAssetSrc } from '../utils/sessionAssetUtils';
+
+const readTaskPreviewString = (
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): string | undefined =>
+  record && typeof record[key] === 'string' && (record[key] as string).trim().length > 0
+    ? (record[key] as string).trim()
+    : undefined;
+
+const extractTaskPreviewMetadata = (
+  task: Record<string, unknown>
+): { title?: string; subtitle?: string; imageUrl?: string } => {
+  const sequence =
+    task.sequence && typeof task.sequence === 'object'
+      ? (task.sequence as Record<string, unknown>)
+      : null;
+  const tool =
+    sequence?.tool && typeof sequence.tool === 'object'
+      ? (sequence.tool as Record<string, unknown>)
+      : null;
+  const config =
+    tool?.config && typeof tool.config === 'object'
+      ? (tool.config as Record<string, unknown>)
+      : null;
+  const metadata =
+    config?.metadata && typeof config.metadata === 'object'
+      ? (config.metadata as Record<string, unknown>)
+      : null;
+  const preview =
+    metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+      ? (metadata.uiPreview as Record<string, unknown>)
+      : null;
+
+  return {
+    title: readTaskPreviewString(preview, 'title'),
+    subtitle:
+      readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
+    imageUrl: readTaskPreviewString(preview, 'imageUrl'),
+  };
+};
 
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
+  useActiveSessionsStream(true);
   const agents = useAgentStore(state => state.agents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
+  const activeSessions = useSessionStreamingStore(state => state.activeSessions);
   const activeAglitAccess = useAglitAccessStore(state => state.activeAccess);
   const forcedReferenceId = React.useMemo(() => {
     const activeReferenceId = activeAglitAccess?.referenceId?.trim();
@@ -93,22 +145,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
         ? `Chat with ${agentDisplayName}`
         : `Chat with ${agentDisplayName} (${workspaceDisplayName})`
       : `Chat with ${agentDisplayName}`;
-  const configuredExamplePhrases = React.useMemo(() => {
-    const scopedWorkspacePhrases = normalizeExamplePhrases(
-      selectedWorkspace.kind === 'reference'
-        ? selectedWorkspace.primaryAssistantExamplePhrases
-        : undefined
-    );
-    if (scopedWorkspacePhrases.length > 0) {
-      return scopedWorkspacePhrases;
-    }
-    const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
-    return normalized.length > 0 ? normalized : fallbackExamplePhrases;
-  }, [
-    selectedAssistant?.examplePhrases,
-    selectedWorkspace.kind,
-    selectedWorkspace.primaryAssistantExamplePhrases,
-  ]);
   const scopedTasks = React.useMemo(
     () => tasks.filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)),
     [selectedWorkspace, tasks]
@@ -128,12 +164,55 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [draft, setDraft] = React.useState('');
   const [draftSessionId, setDraftSessionId] = React.useState<string | null>(null);
   const [initializingSession, setInitializingSession] = React.useState(false);
+  const [launchingText, setLaunchingText] = React.useState(false);
+  const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
   const [proactiveExamplePhrases, setProactiveExamplePhrases] = React.useState<string[]>([]);
+  const [refreshingSuggestedTasks, setRefreshingSuggestedTasks] = React.useState(false);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
+  const [showChatDialog, setShowChatDialog] = React.useState(false);
+  const [chatDialogMode, setChatDialogMode] = React.useState<'text' | 'voice'>('text');
+  const [chatDialogInitialMessage, setChatDialogInitialMessage] = React.useState('');
+  const [chatDialogAutoLaunch, setChatDialogAutoLaunch] = React.useState(false);
+  const [chatDialogKey, setChatDialogKey] = React.useState(0);
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(agentId);
+  const hasActiveDailyGlintRun = React.useMemo(() => {
+    if (agentId !== ROOT_AGENT_ID) {
+      return false;
+    }
+    return Object.values(activeSessions).some(
+      session => session.agentId === 'myra-personalization'
+    );
+  }, [activeSessions, agentId]);
+  const configuredExamplePhrases = React.useMemo(() => {
+    const hasDailyGlintContent =
+      agentId === ROOT_AGENT_ID &&
+      ((homePersonalization?.backgrounds?.length ?? 0) > 0 ||
+        (homePersonalization?.music?.length ?? 0) > 0);
+    if (hasDailyGlintContent || hasActiveDailyGlintRun) {
+      return [];
+    }
+    const scopedWorkspacePhrases = normalizeExamplePhrases(
+      selectedWorkspace.kind === 'reference'
+        ? selectedWorkspace.primaryAssistantExamplePhrases
+        : undefined
+    );
+    if (scopedWorkspacePhrases.length > 0) {
+      return scopedWorkspacePhrases;
+    }
+    const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
+    return normalized.length > 0 ? normalized : fallbackExamplePhrases;
+  }, [
+    agentId,
+    hasActiveDailyGlintRun,
+    homePersonalization?.backgrounds,
+    homePersonalization?.music,
+    selectedAssistant?.examplePhrases,
+    selectedWorkspace.kind,
+    selectedWorkspace.primaryAssistantExamplePhrases,
+  ]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
 
   const theme = homePersonalization?.theme;
@@ -228,12 +307,20 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const taskRailItems = React.useMemo(
     () =>
       scopedTasks.slice(0, 8).map(task => {
-        const taskName = task.name?.trim() || 'Untitled Task';
+        const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+        const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+        const taskSubtitle = preview.subtitle || task.description?.trim() || undefined;
+        const previewImageUrl = preview.imageUrl
+          ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+            (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
+          : undefined;
         return {
           id: `task-${task.id}`,
           title: taskName,
+          description: taskSubtitle,
+          imageUrl: previewImageUrl,
           icon: ListTodo,
-          centerContent: true,
+          centerContent: false,
           compact: true,
           disabled: runTaskMutation.isPending,
           onClick: async () => {
@@ -249,6 +336,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
       }),
     [runTaskMutation, scopedTasks, showError, showSuccess]
   );
+  const handleRefreshSuggestedTasks = React.useCallback(async () => {
+    if (refreshingSuggestedTasks || hasActiveDailyGlintRun) {
+      return;
+    }
+    setRefreshingSuggestedTasks(true);
+    try {
+      await runPersonalizationRefresh({
+        kind: 'tasks',
+        agentId,
+      });
+      showSuccess('Suggested tasks refresh started.');
+    } catch (error) {
+      console.error('[NewChatPage] Failed to start suggested tasks refresh:', error);
+      showError(
+        error instanceof Error ? error.message : 'Failed to start suggested tasks refresh.'
+      );
+    } finally {
+      setRefreshingSuggestedTasks(false);
+    }
+  }, [agentId, hasActiveDailyGlintRun, refreshingSuggestedTasks, showError, showSuccess]);
 
   const createSession = React.useCallback(async (): Promise<string> => {
     const result = await chatAPI.initSession({
@@ -382,36 +489,144 @@ export const NewChatPage = React.memo(function NewChatPage() {
       cancelled = true;
     };
   }, [agentId, draftSessionId]);
-  const {
-    chatDialogAutoLaunch,
-    chatDialogInitialMessage,
-    chatDialogKey,
-    chatDialogMode,
-    handleExamplePhraseClick,
-    handleStartVoice,
-    handleSubmit,
-    launchingText,
-    launchingVoice,
-    setChatDialogAutoLaunch,
-    setShowChatDialog,
-    showChatDialog,
-  } = useNewChatLaunchHandlers({
-    agentDisplayName,
-    agentId,
-    canUseWindowedOverlay,
-    createSession,
-    draft,
-    ensureDraftSession,
-    forcedReferenceId,
-    loadRecentConversations,
-    pendingAttachment: Boolean(pendingAttachment),
-    queuedMessagesLength: queuedMessages.length,
-    setCurrentView,
-    setDraft,
-    setDraftSessionId,
-    setQueuedMessages,
-    showError,
-  });
+
+  const openOverlay = React.useCallback(
+    async (
+      mode: 'text' | 'voice',
+      sessionId: string,
+      options?: { message?: string }
+    ): Promise<boolean> => {
+      const trimmedMessage = typeof options?.message === 'string' ? options.message.trim() : '';
+      const electronAPI = (
+        window as {
+          electronAPI?: {
+            avatarMode?: {
+              enable: (
+                agentId: string,
+                sessionId: string | null,
+                mode: 'text' | 'voice',
+                options?: {
+                  agentName?: string;
+                  skipIntroPhrase?: boolean;
+                  summonMessage?: string;
+                }
+              ) => Promise<{ success: boolean; error?: string }>;
+            };
+          };
+        }
+      ).electronAPI;
+
+      if (!electronAPI?.avatarMode?.enable) {
+        setChatDialogMode(mode);
+        setChatDialogInitialMessage(trimmedMessage);
+        setChatDialogAutoLaunch(mode === 'text' && trimmedMessage.length > 0);
+        setChatDialogKey(prev => prev + 1);
+        setShowChatDialog(true);
+        return true;
+      }
+
+      const result = await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
+        agentName: agentDisplayName,
+        skipIntroPhrase: mode === 'text' && trimmedMessage.length > 0,
+        summonMessage: mode === 'text' && trimmedMessage.length > 0 ? trimmedMessage : undefined,
+      });
+
+      if (!result?.success) {
+        console.warn('[NewChatPage] Failed to open overlay:', result?.error);
+        showError(`Failed to open ${mode === 'voice' ? 'voice' : 'chat'} session.`);
+        return false;
+      }
+
+      return true;
+    },
+    [agentDisplayName, agentId]
+  );
+
+  const handleExamplePhraseClick = React.useCallback(
+    async (phrase: string) => {
+      const trimmedPhrase = phrase.trim();
+      if (!trimmedPhrase) {
+        return;
+      }
+
+      if (!canUseWindowedOverlay && forcedReferenceId) {
+        setLaunchingText(true);
+        try {
+          const initResult = await chatAPI.initSession({
+            agentId,
+            aglitReferenceId: forcedReferenceId,
+            userInitiated: true,
+            focus: false,
+          });
+          const resolvedSessionId =
+            getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(agentId));
+          if (!resolvedSessionId) {
+            throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
+          }
+          setDraft('');
+          setQueuedMessages([]);
+          setDraftSessionId(null);
+          setCurrentView('chat');
+          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
+          const sendResult = await chatAPI.sendMessage(trimmedPhrase, agentId, resolvedSessionId);
+          if (!sendResult?.success) {
+            throw new Error(sendResult?.error || 'Failed to send message');
+          }
+          void loadRecentConversations();
+          if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              void loadRecentConversations();
+            }, 1500);
+          }
+          void ensureDraftSession();
+        } catch (error) {
+          console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
+          showError('Failed to start a new chat session.');
+        } finally {
+          setLaunchingText(false);
+        }
+        return;
+      }
+
+      if (!canUseWindowedOverlay) {
+        setChatDialogMode('text');
+        setChatDialogInitialMessage(trimmedPhrase);
+        setChatDialogAutoLaunch(true);
+        setChatDialogKey(prev => prev + 1);
+        setShowChatDialog(true);
+        return;
+      }
+
+      const sessionId = await ensureDraftSession();
+      if (!sessionId) {
+        return;
+      }
+
+      setLaunchingText(true);
+      try {
+        const opened = await openOverlay('text', sessionId, { message: trimmedPhrase });
+        if (!opened) {
+          return;
+        }
+        setDraft('');
+        setQueuedMessages([]);
+        setDraftSessionId(null);
+        void ensureDraftSession();
+      } finally {
+        setLaunchingText(false);
+      }
+    },
+    [
+      agentId,
+      canUseWindowedOverlay,
+      ensureDraftSession,
+      forcedReferenceId,
+      loadRecentConversations,
+      openOverlay,
+      setCurrentView,
+      showError,
+    ]
+  );
 
   const phraseRailItems = React.useMemo(
     () =>
@@ -428,10 +643,159 @@ export const NewChatPage = React.memo(function NewChatPage() {
       })),
     [examplePhrases, handleExamplePhraseClick, selectedWorkspace.id]
   );
-  const suggestionRailItems = React.useMemo(
-    () => [...taskRailItems, ...phraseRailItems].slice(0, 8),
-    [phraseRailItems, taskRailItems]
-  );
+  const suggestionRailItems = React.useMemo(() => {
+    const combined: AglitCardRailItem[] = [];
+    const maxLength = Math.max(taskRailItems.length, phraseRailItems.length);
+    for (let index = 0; index < maxLength; index += 1) {
+      const taskItem = taskRailItems[index];
+      const phraseItem = phraseRailItems[index];
+      if (taskItem) {
+        combined.push(taskItem);
+      }
+      if (phraseItem) {
+        combined.push(phraseItem);
+      }
+    }
+    return combined.slice(0, 10);
+  }, [phraseRailItems, taskRailItems]);
+  const handleSubmit = React.useCallback(async () => {
+    const hasLaunchContent =
+      draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
+    if (!hasLaunchContent) {
+      return;
+    }
+
+    if (!canUseWindowedOverlay && forcedReferenceId) {
+      setLaunchingText(true);
+      try {
+        const trimmedDraft = draft.trim();
+        const response = await chatAPI.initSession({
+          agentId,
+          aglitReferenceId: forcedReferenceId,
+          userInitiated: true,
+          focus: false,
+        });
+        const resolvedSessionId =
+          getChatLaunchSessionId(response) ?? (await resolveLatestChatSessionId(agentId));
+        if (!resolvedSessionId) {
+          throw new Error(getChatLaunchError(response, 'Failed to initialize chat'));
+        }
+        setDraft('');
+        setQueuedMessages([]);
+        setDraftSessionId(null);
+        setCurrentView('chat');
+        navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
+        if (trimmedDraft.length > 0) {
+          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
+          if (!sendResult?.success) {
+            throw new Error(sendResult?.error || 'Failed to send message');
+          }
+        }
+        void loadRecentConversations();
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            void loadRecentConversations();
+          }, 1500);
+        }
+        void ensureDraftSession();
+      } catch (error) {
+        console.error('[NewChatPage] Failed to launch scoped remote chat:', error);
+        showError('Failed to start a new chat session.');
+      } finally {
+        setLaunchingText(false);
+      }
+      return;
+    }
+
+    if (!canUseWindowedOverlay) {
+      setChatDialogMode('text');
+      setChatDialogInitialMessage(draft);
+      setChatDialogAutoLaunch(draft.trim().length > 0);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
+      return;
+    }
+
+    const sessionId = await ensureDraftSession();
+    if (!sessionId) {
+      return;
+    }
+
+    setLaunchingText(true);
+    try {
+      const opened = await openOverlay('text', sessionId, { message: draft });
+      if (!opened) {
+        return;
+      }
+      setDraft('');
+      setQueuedMessages([]);
+      setDraftSessionId(null);
+      void ensureDraftSession();
+    } finally {
+      setLaunchingText(false);
+    }
+  }, [
+    canUseWindowedOverlay,
+    draft,
+    ensureDraftSession,
+    forcedReferenceId,
+    agentId,
+    loadRecentConversations,
+    openOverlay,
+    pendingAttachment,
+    queuedMessages.length,
+    setCurrentView,
+    showError,
+  ]);
+
+  const handleStartVoice = React.useCallback(async () => {
+    if (!canUseWindowedOverlay && forcedReferenceId) {
+      setLaunchingVoice(true);
+      try {
+        const voiceSessionId = await createSession();
+        setCurrentView('chat');
+        navigateToRemoteScopedChatSession(voiceSessionId, { mode: 'voice' });
+        void loadRecentConversations();
+      } catch (error) {
+        console.error('[NewChatPage] Failed to launch scoped remote voice session:', error);
+        showError('Failed to start a new voice session.');
+      } finally {
+        setLaunchingVoice(false);
+      }
+      return;
+    }
+
+    if (!canUseWindowedOverlay) {
+      setChatDialogMode('voice');
+      setChatDialogInitialMessage('');
+      setChatDialogAutoLaunch(false);
+      setChatDialogKey(prev => prev + 1);
+      setShowChatDialog(true);
+      return;
+    }
+
+    setLaunchingVoice(true);
+    try {
+      const voiceSessionId = await createSession();
+      if (!voiceSessionId) {
+        return;
+      }
+      await openOverlay('voice', voiceSessionId);
+    } catch (error) {
+      console.error('[NewChatPage] Failed to launch voice session:', error);
+      showError('Failed to start a new voice session.');
+    } finally {
+      setLaunchingVoice(false);
+    }
+  }, [
+    canUseWindowedOverlay,
+    createSession,
+    forcedReferenceId,
+    loadRecentConversations,
+    openOverlay,
+    setCurrentView,
+    showError,
+  ]);
 
   const handleOpenSketch = React.useCallback(async () => {
     const sessionId = await ensureDraftSession();
@@ -647,11 +1011,29 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
           {suggestionRailItems.length > 0 ? (
             <section className="mt-3">
-              <AglitCardRail
-                items={suggestionRailItems}
-                animationSeconds={190}
-                centerTrack={true}
-              />
+              <div className="min-w-0">
+                <AglitCardRail
+                  items={suggestionRailItems}
+                  animationSeconds={56}
+                  centerTrack={true}
+                />
+              </div>
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => void handleRefreshSuggestedTasks()}
+                  disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
+                  title="Refresh suggestions"
+                  aria-label="Refresh suggestions"
+                >
+                  {refreshingSuggestedTasks || hasActiveDailyGlintRun ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
             </section>
           ) : null}
         </div>

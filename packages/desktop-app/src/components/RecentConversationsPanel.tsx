@@ -1280,6 +1280,7 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     try {
       const result = await executeTool({
         toolName: 'p1_chat',
+        agentId: 'root-agent',
         args: { action: 'search', query, limit: 20 },
         x_aglit_ai_tool_reason: 'UI: Search conversations',
       });

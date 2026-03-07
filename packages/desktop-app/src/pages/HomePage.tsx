@@ -111,7 +111,7 @@ const extractTaskPreviewMetadata = (
     title: readTaskPreviewString(preview, 'title'),
     subtitle:
       readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
-    imageUrl: readTaskPreviewString(preview, 'imageUrl') || readTaskPreviewString(task, 'imageUrl'),
+    imageUrl: readTaskPreviewString(preview, 'imageUrl'),
   };
 };
 

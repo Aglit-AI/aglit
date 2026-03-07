@@ -121,7 +121,7 @@ export function useChatTitleRename({
             agentId: agentId ?? '',
             title: trimmedTitle,
           },
-          agentId: agentId ?? undefined,
+          agentId: 'root-agent',
           x_aglit_ai_tool_reason: 'UI: Rename chat session',
         });
         if (!result.success) {

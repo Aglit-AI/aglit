@@ -1569,7 +1569,14 @@ const listSongs = async (windowId: string) => {
       title = (heading?.textContent || '').trim();
     }
 
-    songs.push({ title: title || 'Untitled', url });
+    const card = entry.closest('article, [data-testid], [class*="card" i]') || entry.parentElement;
+    const imageEl = card?.querySelector('img');
+    const imageUrl =
+      imageEl && typeof imageEl.getAttribute === 'function'
+        ? (imageEl.getAttribute('src') || imageEl.getAttribute('data-src') || '').trim()
+        : '';
+
+    songs.push({ title: title || 'Untitled', url, imageUrl: imageUrl || undefined });
   }
 
   return { count: songs.length, songs: songs.slice(0, 25) };
@@ -1601,6 +1608,43 @@ const searchSongs = async (windowId: string, query?: string, maxResults = 10) =>
   };
 };
 
+const getCurrentSongMetadata = async (
+  windowId: string
+): Promise<{ songTitle?: string; albumArtUrl?: string }> => {
+  const script = `(() => {
+  const read = (value) => typeof value === 'string' && value.trim().length > 0 ? value.trim() : '';
+
+  const metaTitle =
+    read(document.querySelector('meta[property="og:title"]')?.getAttribute('content')) ||
+    read(document.querySelector('meta[name="twitter:title"]')?.getAttribute('content'));
+  const headingTitle = read(
+    document.querySelector('main h1, main h2, article h1, article h2, [data-testid*="title" i]')?.textContent
+  );
+  const pageTitle = read(document.title).replace(/\s*\|\s*Suno.*$/i, '');
+  const songTitle = metaTitle || headingTitle || pageTitle;
+
+  const metaImage =
+    read(document.querySelector('meta[property="og:image"]')?.getAttribute('content')) ||
+    read(document.querySelector('meta[name="twitter:image"]')?.getAttribute('content'));
+  const coverImage =
+    read(document.querySelector('main img, article img')?.getAttribute('src')) ||
+    read(document.querySelector('img[alt*="cover" i], img[alt*="album" i]')?.getAttribute('src'));
+
+  return {
+    songTitle: songTitle || undefined,
+    albumArtUrl: metaImage || coverImage || undefined,
+  };
+})()`;
+
+  const result = await runBrowserScript(windowId, script, 'Read Suno song metadata');
+  return result && typeof result === 'object'
+    ? {
+        songTitle: parseString((result as any).songTitle),
+        albumArtUrl: parseString((result as any).albumArtUrl),
+      }
+    : {};
+};
+
 const playSong = async (windowId: string) => {
   const script = `(() => {
   const playButton = Array.from(document.querySelectorAll('button')).find(btn => {
@@ -1621,7 +1665,13 @@ const playSong = async (windowId: string) => {
 const downloadAudio = async (
   windowId: string,
   downloadFileName?: string
-): Promise<{ downloadedFilePath?: string; audioSrc?: string; message?: string }> => {
+): Promise<{
+  downloadedFilePath?: string;
+  audioSrc?: string;
+  message?: string;
+  songTitle?: string;
+  albumArtUrl?: string;
+}> => {
   const extractTextFromToolResponse = (value: unknown): string | null => {
     if (!value) return null;
     if (typeof value === 'string') return value;
@@ -1691,9 +1741,22 @@ const downloadAudio = async (
     return { message: 'Could not find an <audio> src on the page. Try opening the song page.' };
   }
 
+  const songMetadata: { songTitle?: string; albumArtUrl?: string } = await getCurrentSongMetadata(
+    windowId
+  ).catch((): { songTitle?: string; albumArtUrl?: string } => ({}));
+
   const inferName = () => {
     const fromArg = parseString(downloadFileName);
     if (fromArg) return fromArg;
+    const fromTitle = parseString(songMetadata.songTitle)
+      ?.replace(/[<>:"/\\|?*\x00-\x1F]+/g, ' ')
+      .trim();
+    if (fromTitle) {
+      const clean = src.split('?', 1)[0] || src;
+      const m = clean.match(/\.([a-z0-9]+)$/i);
+      const ext = m?.[1]?.toLowerCase() || 'm4a';
+      return `${fromTitle}.${ext}`;
+    }
     const clean = src.split('?', 1)[0] || src;
     const m = clean.match(/\.([a-z0-9]+)$/i);
     const ext = m?.[1]?.toLowerCase() || 'm4a';
@@ -1744,20 +1807,40 @@ const downloadAudio = async (
       if (status === 'completed') {
         const filePath = parseString((meta as any).filePath);
         if (filePath) {
-          return { downloadedFilePath: filePath, audioSrc: src };
+          return {
+            downloadedFilePath: filePath,
+            audioSrc: src,
+            ...(songMetadata.songTitle ? { songTitle: songMetadata.songTitle } : {}),
+            ...(songMetadata.albumArtUrl ? { albumArtUrl: songMetadata.albumArtUrl } : {}),
+          };
         }
-        return { message: 'Download completed but filePath missing.', audioSrc: src };
+        return {
+          message: 'Download completed but filePath missing.',
+          audioSrc: src,
+          ...(songMetadata.songTitle ? { songTitle: songMetadata.songTitle } : {}),
+          ...(songMetadata.albumArtUrl ? { albumArtUrl: songMetadata.albumArtUrl } : {}),
+        };
       }
       if (status === 'failed' || status === 'error') {
         const errorText =
           parseString((meta as any).error) ||
           parseString((meta as any).message) ||
           `download_failed_${status}`;
-        return { message: `Download failed: ${errorText}`, audioSrc: src };
+        return {
+          message: `Download failed: ${errorText}`,
+          audioSrc: src,
+          ...(songMetadata.songTitle ? { songTitle: songMetadata.songTitle } : {}),
+          ...(songMetadata.albumArtUrl ? { albumArtUrl: songMetadata.albumArtUrl } : {}),
+        };
       }
       await sleep(1200);
     }
-    return { message: 'Timed out waiting for download to complete.', audioSrc: src };
+    return {
+      message: 'Timed out waiting for download to complete.',
+      audioSrc: src,
+      ...(songMetadata.songTitle ? { songTitle: songMetadata.songTitle } : {}),
+      ...(songMetadata.albumArtUrl ? { albumArtUrl: songMetadata.albumArtUrl } : {}),
+    };
   }
 
   // Fallback: data URL download when download_file doesn't support the URL.
@@ -1802,6 +1885,8 @@ const downloadAudio = async (
     downloadedFilePath: filePath,
     audioSrc: src,
     message: filePath ? undefined : 'Download did not return filePath.',
+    ...(songMetadata.songTitle ? { songTitle: songMetadata.songTitle } : {}),
+    ...(songMetadata.albumArtUrl ? { albumArtUrl: songMetadata.albumArtUrl } : {}),
   };
 };
 
@@ -1875,6 +1960,8 @@ const run = async () => {
   let resultSongUrl: string | undefined;
   let resultSongId: string | undefined;
   let downloadedFilePath: string | undefined;
+  let downloadedSongTitle: string | undefined;
+  let downloadedAlbumArtUrl: string | undefined;
 
   if (input.action === 'generate_song') {
     const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 15000);
@@ -2007,10 +2094,14 @@ const run = async () => {
     data = {
       ...(downloaded.audioSrc ? { audioSrc: downloaded.audioSrc } : {}),
       ...(downloaded.message ? { message: downloaded.message } : {}),
+      ...(downloaded.songTitle ? { songTitle: downloaded.songTitle } : {}),
+      ...(downloaded.albumArtUrl ? { albumArtUrl: downloaded.albumArtUrl } : {}),
       ...(selectedSongUrl ? { selectedSongUrl } : {}),
       ...(searchSelection ? { searchSelection: JSON.stringify(searchSelection) } : {}),
     } as any;
     downloadedFilePath = downloaded.downloadedFilePath;
+    downloadedSongTitle = downloaded.songTitle;
+    downloadedAlbumArtUrl = downloaded.albumArtUrl;
   } else if (input.action === 'list_google_accounts') {
     data = await runListGoogleAccounts(nav.windowId, input.continueUrl || `${BASE_URL}`);
   } else if (input.action === 'google_login_assist') {
@@ -2038,6 +2129,12 @@ const run = async () => {
     capturePath: nav.capturePath,
     screenshotPath: nav.screenshotPath,
     ...(input.action === 'download_audio' && downloadedFilePath ? { downloadedFilePath } : {}),
+    ...(input.action === 'download_audio' && downloadedSongTitle
+      ? { songTitle: downloadedSongTitle }
+      : {}),
+    ...(input.action === 'download_audio' && downloadedAlbumArtUrl
+      ? { albumArtUrl: downloadedAlbumArtUrl }
+      : {}),
     view,
     data,
   };

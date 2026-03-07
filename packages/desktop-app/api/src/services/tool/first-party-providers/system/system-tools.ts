@@ -1154,6 +1154,20 @@ export class SystemToolsProvider {
         const filePath = typeof candidate.filePath === 'string' ? candidate.filePath.trim() : '';
         const spotifyTrackUrl =
           typeof candidate.spotifyTrackUrl === 'string' ? candidate.spotifyTrackUrl.trim() : '';
+        const albumArtFilePath =
+          typeof candidate.albumArtFilePath === 'string' &&
+          candidate.albumArtFilePath.trim().length > 0
+            ? candidate.albumArtFilePath.trim()
+            : typeof candidate.thumbnailFilePath === 'string' &&
+                candidate.thumbnailFilePath.trim().length > 0
+              ? candidate.thumbnailFilePath.trim()
+              : '';
+        const albumArtUrl =
+          typeof candidate.albumArtUrl === 'string' && candidate.albumArtUrl.trim().length > 0
+            ? candidate.albumArtUrl.trim()
+            : typeof candidate.thumbnailUrl === 'string' && candidate.thumbnailUrl.trim().length > 0
+              ? candidate.thumbnailUrl.trim()
+              : '';
         if (!filePath && !spotifyTrackUrl) {
           throw new Error(
             'Each music item requires either filePath (downloaded audio) or spotifyTrackUrl.'
@@ -1184,13 +1198,8 @@ export class SystemToolsProvider {
           candidate.spotifyEmbedUrl.trim().length > 0
             ? { spotifyEmbedUrl: candidate.spotifyEmbedUrl.trim() }
             : {}),
-          ...(typeof candidate.albumArtFilePath === 'string' &&
-          candidate.albumArtFilePath.trim().length > 0
-            ? { albumArtFilePath: candidate.albumArtFilePath.trim() }
-            : {}),
-          ...(typeof candidate.albumArtUrl === 'string' && candidate.albumArtUrl.trim().length > 0
-            ? { albumArtUrl: candidate.albumArtUrl.trim() }
-            : {}),
+          ...(albumArtFilePath ? { albumArtFilePath } : {}),
+          ...(albumArtUrl ? { albumArtUrl } : {}),
         };
       });
       const personalization = await this.personalizationService.setHomeMusic({
