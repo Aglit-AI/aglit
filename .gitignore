@@ -77,6 +77,7 @@ temp-*
 .tmp-*
 # Local dev session lock files
 .dev-locks/
+/.dev-locks/*.lock.json
 # Occasionally a stray template-expansion artifact ends up at repo root.
 *normalized.code*
 
