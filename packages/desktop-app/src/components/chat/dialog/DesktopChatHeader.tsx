@@ -168,7 +168,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     aria-checked={autopilotEnabled}
                     onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
                     disabled={!allowSessionActions}
-                    className={`flex-shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                    className={`cursor-pointer flex-shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       autopilotEnabled
                         ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                         : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
@@ -352,7 +352,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 aria-checked={autopilotEnabled}
                 onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
                 disabled={!allowSessionActions}
-                className={`flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                className={`cursor-pointer flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
                   autopilotEnabled
                     ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
                     : 'border-slate-700/60 bg-slate-900/60 text-slate-300'

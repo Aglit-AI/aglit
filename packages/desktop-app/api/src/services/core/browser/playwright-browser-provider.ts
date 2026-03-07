@@ -4144,30 +4144,9 @@ app.on('window-all-closed', () => {
     }
 
     session.needsWarmupFocus = false;
-
-    const previousProcess = session.previousFrontmostProcess;
-    if (!previousProcess) {
-      return;
-    }
-
-    try {
-      await session.page.bringToFront();
-    } catch (error) {
-      console.warn('⚠️ [BrowserService] Unable to temporarily focus browser:', error);
-      return;
-    }
-
-    const focusDuration = Math.max(0, PlaywrightBrowserProvider.WARMUP_FOCUS_DURATION_MS);
-
-    // Make warmup focus blocking to ensure browser stays in focus during recording/streaming setup
-    console.log(
-      `🎯 [BrowserService] Keeping browser in focus for ${focusDuration}ms to ensure recording stability`
-    );
-    if (focusDuration > 0) {
-      await this.delay(focusDuration);
-    }
-
-    // Focus restoration removed - let user manage window focus manually
+    // Background sessions must stay backgrounded. The old warmup-focus path
+    // explicitly brought Chrome to the front here, which stole focus even
+    // when callers requested openInBackground/background=true.
   }
 
   // Focus restoration methods removed - let user manage window focus manually

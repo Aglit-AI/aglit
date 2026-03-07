@@ -6,6 +6,16 @@
  */
 import ReactDOM from 'react-dom/client';
 
+import '@fontsource/manrope/300.css';
+import '@fontsource/manrope/400.css';
+import '@fontsource/manrope/500.css';
+import '@fontsource/manrope/600.css';
+import '@fontsource/manrope/700.css';
+import '@fontsource/manrope/800.css';
+import '@fontsource/sora/400.css';
+import '@fontsource/sora/500.css';
+import '@fontsource/sora/600.css';
+import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { WindowedChatApp } from './components/windowed-chat/WindowedChatApp';

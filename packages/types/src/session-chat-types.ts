@@ -613,13 +613,12 @@ export interface SessionMetadata {
   hasBrowserData: boolean;
   hasTerminalData: boolean;
   hasToolUseData: boolean;
-  hasConversationLog: boolean; // Whether conversation.jsonl exists
+  hasConversationLog: boolean; // Whether the session timeline has any entries
 }
 
 /**
- * Entry in the conversation.jsonl log file.
- * Note: The file format uses camelCase for some fields (toolName, toolUseId, isError)
- * but snake_case for others. Both variants are supported for backwards compatibility.
+ * Entry in the session timeline log.
+ * Note: the stored payload still supports both snake_case and camelCase tool fields.
  */
 export interface ConversationLogEntry {
   role: 'user' | 'assistant' | 'system' | 'tool';
@@ -633,7 +632,7 @@ export interface ConversationLogEntry {
   tool_name?: string; // Name of the tool executed
   tool_use_id?: string; // Unique ID for this tool execution
   is_error?: boolean; // Whether the tool execution resulted in an error
-  // camelCase variants (used in actual conversation.jsonl files)
+  // camelCase variants (used in session timeline entries)
   toolName?: string; // Name of the tool executed (camelCase variant)
   toolUseId?: string; // Unique ID for this tool execution (camelCase variant)
   isError?: boolean; // Whether the tool execution resulted in an error (camelCase variant)

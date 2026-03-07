@@ -11,6 +11,7 @@ import type { WarmSessionManager } from '../core/warm-session-manager';
 import type { SystemSettingsService } from '../system-settings-service';
 import type { PendingUserMessageService } from './pending-user-message-service';
 import { writeSessionConfigFile } from './session-config-utils';
+import { ensureSessionTimeline } from './session-timeline-log';
 import { perfLog } from '../../utils/perf-log';
 
 export function clearPrewarmSessionCache(_sessionId?: string): void {}
@@ -181,8 +182,7 @@ export async function initializeAgentSession(
     const sessionPath = storageManager.getFullFilePath(['agents', agentId, 'sessions', sessionId]);
     await fs.mkdir(sessionPath, { recursive: true });
 
-    const conversationPath = path.join(sessionPath, 'conversation.jsonl');
-    await fs.writeFile(conversationPath, '', 'utf-8');
+    ensureSessionTimeline(sessionPath);
 
     const toolIdsSnapshot = Array.isArray(resolvedAgentConfig?.toolIds)
       ? Array.from(

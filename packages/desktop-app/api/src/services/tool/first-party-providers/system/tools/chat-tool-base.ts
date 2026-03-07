@@ -10,6 +10,7 @@ import {
   ProviderIdentifier,
   ChatOrchestratorService,
 } from '../../../../chat/chat-orchestrator-service';
+import { appendSessionTimelineEntry } from '../../../../chat/session-timeline-log';
 import { PathManager } from '../../../../../utils/path-manager';
 import { LiveStreamControllerService } from '../../../../live-stream/live-stream-controller-service';
 import {
@@ -213,14 +214,13 @@ export abstract class ChatInvocationTool extends BaseTool {
       windowTitle?: string;
     }
   ): void {
-    const logPath = path.join(sessionPath, 'conversation.jsonl');
     const payload = {
       role: entry.role,
       content: entry.content,
       timestamp: new Date().toISOString(),
       metadata: entry.metadata,
     };
-    fs.appendFileSync(logPath, JSON.stringify(payload) + '\n', 'utf-8');
+    appendSessionTimelineEntry(sessionPath, payload);
 
     if (streamContext?.agentId && streamContext?.sessionId) {
       void this.publishChatStreamSnapshot({
@@ -325,7 +325,7 @@ export abstract class ChatInvocationTool extends BaseTool {
   /**
    * Invoke a provider and capture its response using the standard path.
    * Uses invokeSession() which goes through provider-request-handler.ts,
-   * then reads the response from the conversation log.
+   * then reads the response from the session timeline.
    */
   protected async invokeProvider(params: {
     agentId: string;
@@ -357,7 +357,7 @@ export abstract class ChatInvocationTool extends BaseTool {
       throw new Error('Provider invocation failed');
     }
 
-    // Read the last assistant message from the conversation log.
+    // Read the last assistant message from the session timeline.
     // Allow a short grace window for async log flushes after stream completion.
     const responsePollTimeoutMs = 5000;
     const responsePollIntervalMs = 200;

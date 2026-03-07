@@ -69,6 +69,7 @@ import { AgentManagementService } from '../agent/agent-management-service';
 import { AgentLearningService } from '../agent/agent-learning-service';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import { ChatHistoryService, updateSessionPrewarmState } from '../chat/chat-history-service';
+import { readRecentSessionTimelineEntries } from '../chat/session-timeline-log';
 import { initializeAgentSession } from '../chat/session-init-service';
 import { PathManager } from '../../utils/path-manager';
 import type { FileStorageManager } from '../core/file-storage-manager';
@@ -4000,7 +4001,13 @@ class VoiceWebSocketService {
 
     if (normalized === 'p1_file' || normalized.startsWith('p1_file')) {
       if (action === 'view' || action === 'read') return 'Read a file';
-      if (action === 'write' || action === 'update' || action === 'append' || action === 'revert')
+      if (
+        action === 'write' ||
+        action === 'update' ||
+        action === 'patch' ||
+        action === 'append' ||
+        action === 'revert'
+      )
         return 'Save a file';
       if (action === 'delete') return 'Delete a file';
       return 'Work with files';
@@ -5392,32 +5399,25 @@ class VoiceWebSocketService {
         // Mark session as prewarmed so we don't repeat intro
         session.isPrewarmedSession = true;
 
-        // Extract the prewarmed greeting from the conversation log
+        // Extract the prewarmed greeting from the session timeline
         // The prewarm invocation called respond_to_user which stored the greeting
         let prewarmGreeting: string | null =
           typeof parsed.prewarmGreeting === 'string' && parsed.prewarmGreeting.trim().length > 0
             ? parsed.prewarmGreeting.trim()
             : null;
         try {
-          const conversationPath = path.join(sessionPath, 'conversation.jsonl');
-          if (fs.existsSync(conversationPath)) {
-            const conversationContent = fs.readFileSync(conversationPath, 'utf-8');
-            const lines = conversationContent.trim().split('\n');
-            // Find the last assistant message (should be the greeting from respond_to_user)
-            for (let i = lines.length - 1; i >= 0; i--) {
-              try {
-                const entry = JSON.parse(lines[i]);
-                if (
-                  entry.role === 'assistant' &&
-                  typeof entry.content === 'string' &&
-                  entry.content.trim().length > 0
-                ) {
-                  prewarmGreeting = entry.content.trim();
-                  break;
-                }
-              } catch {
-                /* skip malformed lines */
-              }
+          const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+            limit: 20,
+            newestFirst: true,
+          });
+          for (const entry of recentEntries) {
+            if (
+              entry.role === 'assistant' &&
+              typeof entry.content === 'string' &&
+              entry.content.trim().length > 0
+            ) {
+              prewarmGreeting = entry.content.trim();
+              break;
             }
           }
         } catch (err) {

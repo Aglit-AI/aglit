@@ -12,6 +12,11 @@ import {
 } from '../chat/chat-orchestrator-service';
 import { ChatHistoryService } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import {
+  appendSessionTimelineEntry,
+  ensureSessionTimeline,
+  hasSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 
 interface SessionBootstrapOptions {
   agentId: string;
@@ -34,11 +39,8 @@ export class RemoteMcpSessionService {
     private readonly liveStreamController: LiveStreamControllerService
   ) {}
 
-  private async ensureConversationLog(sessionPath: string): Promise<void> {
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (!fs.existsSync(conversationLogPath)) {
-      await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
-    }
+  private async ensureSessionTimeline(sessionPath: string): Promise<void> {
+    ensureSessionTimeline(sessionPath);
   }
 
   private async ensureIntroMessages(options: {
@@ -48,15 +50,8 @@ export class RemoteMcpSessionService {
     sessionPath: string;
   }): Promise<void> {
     const { agentId, sessionId, sessionPath } = options;
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
-    try {
-      const stats = await fs.promises.stat(conversationLogPath);
-      if (stats.size > 0) {
-        return;
-      }
-    } catch (error) {
-      console.warn('⚠️ [RemoteMcpSessionService] Failed to inspect conversation log:', error);
+    if (hasSessionTimelineEntries(sessionPath)) {
       return;
     }
 
@@ -74,8 +69,7 @@ export class RemoteMcpSessionService {
     };
 
     try {
-      const payload = JSON.stringify(introAssistantEntry) + '\n';
-      await fs.promises.appendFile(conversationLogPath, payload, 'utf-8');
+      appendSessionTimelineEntry(sessionPath, introAssistantEntry);
     } catch (error) {
       console.warn('⚠️ [RemoteMcpSessionService] Failed to write intro messages:', error);
     }
@@ -148,7 +142,7 @@ export class RemoteMcpSessionService {
       tools: options.toolIds,
     });
 
-    await this.ensureConversationLog(sessionPath);
+    await this.ensureSessionTimeline(sessionPath);
     await this.ensureSessionConfig(sessionPath, { agentVersion: options.agentVersion });
     await this.ensureIntroMessages({
       agentId: options.agentId,

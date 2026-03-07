@@ -31,6 +31,10 @@ import {
   getProviderInvocationEntry,
   notifyActiveSessionsChanged,
 } from '../chat/chat-orchestrator-service';
+import {
+  getSessionTimelineLastModified,
+  readAllSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 import type { BrowserService } from '../core/browser/browser-automation-service';
 import type { WindowRecordingService } from '../core/window/window-recording-service';
 import { DesktopService } from '../core/desktop-automation-service';
@@ -2540,29 +2544,27 @@ export class LiveStreamControllerService implements LiveStreamController {
 
   private resolveTurnIndex(agentId: string, sessionId: string, timestampMs: number): number | null {
     try {
-      const conversationPath = this.storageManager.getFullFilePath(
-        ['agents', agentId, 'sessions', sessionId, 'conversation.jsonl'],
+      const sessionPath = this.storageManager.getFullFilePath(
+        ['agents', agentId, 'sessions', sessionId],
         { ensureDirectory: false }
       );
 
-      if (!fs.existsSync(conversationPath)) {
+      if (!fs.existsSync(sessionPath)) {
         return null;
       }
 
-      const stat = fs.statSync(conversationPath);
+      const timelineMtime = getSessionTimelineLastModified(sessionPath);
       const cacheKey = `${agentId}:${sessionId}`;
       let cache = this.turnCache.get(cacheKey);
 
-      if (!cache || cache.mtime !== stat.mtimeMs) {
-        const content = fs.readFileSync(conversationPath, 'utf-8');
-        const lines = content.split(/\r?\n/).filter(Boolean);
+      if (!cache || cache.mtime !== timelineMtime) {
+        const entries = readAllSessionTimelineEntries(sessionPath);
         const turns: Array<{ timestamp: number }> = [];
         let fallbackTimestamp = 0;
         let lastTimestamp = Number.NEGATIVE_INFINITY;
 
-        for (const line of lines) {
+        for (const entry of entries) {
           try {
-            const entry = JSON.parse(line) as { role?: string; timestamp?: string };
             if (entry.role !== 'user') {
               continue;
             }
@@ -2581,7 +2583,7 @@ export class LiveStreamControllerService implements LiveStreamController {
           }
         }
 
-        cache = { mtime: stat.mtimeMs, turns };
+        cache = { mtime: timelineMtime, turns };
         this.turnCache.set(cacheKey, cache);
       }
 

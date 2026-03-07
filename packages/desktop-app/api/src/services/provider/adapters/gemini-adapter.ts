@@ -1575,7 +1575,7 @@ export class GeminiAdapter implements ProviderAdapter {
     if (event.type === 'message_stop') {
       // Cancel any pending timed flush since we're flushing now
       this.cancelThoughtFlush(sessionId);
-      // Persist the accumulated thought text to conversation.jsonl
+      // Persist the accumulated thought text to the session timeline
       this.finalizeStreamState(sessionId, context, { clear: true });
       return { handled: true };
     }

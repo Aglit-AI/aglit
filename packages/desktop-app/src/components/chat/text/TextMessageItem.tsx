@@ -284,8 +284,8 @@ export const MessageItem = memo(function MessageItem({
         ? 'flex justify-end px-1'
         : 'flex justify-end px-1 sm:px-3';
   const baseBubbleClass = isAssistantMessage
-    ? 'w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-shadow'
-    : 'w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';
+    ? 'chat-message-font w-full rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-shadow'
+    : 'chat-message-font w-full max-w-[640px] rounded-3xl border border-sky-500/25 bg-sky-500/10 px-4 py-4 break-words relative overflow-hidden';
   const bubbleClass = [
     baseBubbleClass,
     isCardInteractive

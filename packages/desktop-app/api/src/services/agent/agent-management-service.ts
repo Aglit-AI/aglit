@@ -33,6 +33,7 @@ import {
   updateSessionTitle,
 } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { appendSessionTimelineEntry, ensureSessionTimeline } from '../chat/session-timeline-log';
 import { PendingUserMessageService } from '../chat/pending-user-message-service';
 import {
   clearUserCancelledFlag,
@@ -554,51 +555,6 @@ class ToolExecutionCancelledError extends Error {
     this.name = 'ToolExecutionCancelledError';
   }
 }
-
-/**
- * Updates an existing entry in conversation.jsonl by tool_use_id.
- * Returns true if entry was found and updated, false otherwise.
- */
-const updateConversationLogEntry = (
-  conversationLogPath: string,
-  toolUseId: string,
-  updatedEntry: Record<string, any>
-): boolean => {
-  try {
-    if (!fs.existsSync(conversationLogPath)) {
-      return false;
-    }
-    const content = fs.readFileSync(conversationLogPath, 'utf-8');
-    const lines = content.split('\n');
-    let foundIndex = -1;
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-      if (!line) continue;
-      try {
-        const entry = JSON.parse(line);
-        if (entry.tool_use_id === toolUseId) {
-          foundIndex = i;
-          break;
-        }
-      } catch {
-        // Skip unparseable lines
-      }
-    }
-
-    if (foundIndex === -1) {
-      return false;
-    }
-
-    // Update the entry in place
-    lines[foundIndex] = JSON.stringify(updatedEntry);
-    fs.writeFileSync(conversationLogPath, lines.join('\n'), 'utf-8');
-    return true;
-  } catch (error) {
-    console.warn('⚠️ [AgentManagementService] Failed to update conversation log entry:', error);
-    return false;
-  }
-};
 
 /**
  * Fields in providerSettings that should ALWAYS come from packaged defaults for root-agent.
@@ -4407,6 +4363,21 @@ try {
               console.warn('⚠️ [AgentManagementService] Failed to log tool execution:', error);
             });
         }
+
+        if (
+          requestSessionId &&
+          sessionPath &&
+          !isFinalizationSuccess &&
+          !this.isSessionProviderActive(requestSessionId)
+        ) {
+          void this.resumeAfterDeferredToolCompletion({
+            agentId,
+            sessionId: requestSessionId,
+            sessionPath,
+            toolName,
+            toolResult: deferredResult,
+          });
+        }
       };
 
       const runDeferredErrorHandling = async (deferredError: unknown): Promise<void> => {
@@ -4482,6 +4453,24 @@ try {
               '⚠️ [AgentManagementService] Failed to log errored tool execution:',
               logError
             );
+          });
+        }
+
+        if (requestSessionId && sessionPath && !this.isSessionProviderActive(requestSessionId)) {
+          void this.resumeAfterDeferredToolCompletion({
+            agentId,
+            sessionId: requestSessionId,
+            sessionPath,
+            toolName,
+            toolResult: {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: deferredErrorMessage,
+                },
+              ],
+            },
           });
         }
       };
@@ -5104,7 +5093,7 @@ try {
       }
 
       await this.writeSessionConfigForToolSession(ensuredPath, agentConfig);
-      await this.ensureConversationLogFile(ensuredPath);
+      await this.ensureSessionTimelinePath(ensuredPath);
       // Mark as initialized so subsequent tool calls skip all this file I/O
       this.initializedSessions.add(cacheKey);
     } catch (error) {
@@ -5317,17 +5306,13 @@ try {
     }
   }
 
-  private async ensureConversationLogFile(sessionPath: string): Promise<void> {
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (fs.existsSync(conversationLogPath)) {
-      return;
-    }
+  private async ensureSessionTimelinePath(sessionPath: string): Promise<void> {
     try {
       await fs.promises.mkdir(sessionPath, { recursive: true });
-      await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
+      ensureSessionTimeline(sessionPath);
     } catch (error) {
       console.warn(
-        '⚠️ [AgentManagementService] Failed to create conversation log for on-demand session:',
+        '⚠️ [AgentManagementService] Failed to create session timeline for on-demand session:',
         error
       );
     }
@@ -6159,7 +6144,6 @@ try {
       this.toolExecutionFileMap.set(options.toolExecutionId, toolFilePath);
       verboseLog(`📝 [AgentManagementService] Logged tool start to tool-use: ${toolFileName}`);
 
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
       const hiddenFlags = this.buildHiddenConversationFlags(
         options.hiddenFromConversation === true
       );
@@ -6177,18 +6161,7 @@ try {
         },
         ...hiddenFlags,
       };
-      const wasUpdated = updateConversationLogEntry(
-        conversationLogPath,
-        options.toolExecutionId,
-        toolLogEntry
-      );
-      if (!wasUpdated) {
-        await fs.promises.appendFile(
-          conversationLogPath,
-          JSON.stringify(toolLogEntry) + '\n',
-          'utf-8'
-        );
-      }
+      appendSessionTimelineEntry(sessionPath, toolLogEntry);
     } catch (error) {
       console.warn('⚠️ [AgentManagementService] Failed to log tool start:', error);
     }
@@ -6215,8 +6188,6 @@ try {
         return;
       }
 
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
       // Extract result content
       const resultForStorage = result ?? null;
       let resultContent = '';
@@ -6236,7 +6207,7 @@ try {
         resultContent = JSON.stringify(resultForStorage, null, 2);
       }
 
-      // Create log entry matching conversation.jsonl format (same as Bash tools)
+      // Create a timeline entry matching the historical chat log shape.
       const toolUseId =
         options?.toolExecutionId ||
         `mcp-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
@@ -6327,19 +6298,8 @@ try {
         ...hiddenFlags,
       };
 
-      // Try to update existing entry (e.g., pending approval) in place, otherwise append
-      const wasUpdated =
-        existingStartData &&
-        updateConversationLogEntry(conversationLogPath, toolUseId, toolLogEntry);
-      if (!wasUpdated) {
-        // Async append to not block - conversation logs are not critical path
-        fs.promises
-          .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
-          .catch(() => {});
-      }
-      verboseLog(
-        `📝 [AgentManagementService] ${wasUpdated ? 'Updated' : 'Logged'} MCP tool to conversation.jsonl: ${toolName}`
-      );
+      appendSessionTimelineEntry(sessionPath, toolLogEntry);
+      verboseLog(`📝 [AgentManagementService] Logged MCP tool to session timeline: ${toolName}`);
 
       const mergedMetadata = {
         ...(existingStartData?.metadata ?? {}),
@@ -6386,8 +6346,6 @@ try {
         return;
       }
 
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
       const toolLogEntry = {
         role: 'tool',
         tool_name: toolName,
@@ -6410,10 +6368,7 @@ try {
         },
       };
 
-      // Async append to not block - conversation logs are not critical path
-      fs.promises
-        .appendFile(conversationLogPath, JSON.stringify(toolLogEntry) + '\n', 'utf-8')
-        .catch(() => {});
+      appendSessionTimelineEntry(sessionPath, toolLogEntry);
 
       const toolUseDir = path.join(sessionPath, 'tool-use');
       // Use async mkdir - creates if needed, no-op if exists
@@ -7647,7 +7602,6 @@ try {
     try {
       if (!sessionPath) return;
 
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
       const hiddenFlags = this.buildHiddenConversationFlags(rejection.hiddenFromConversation);
       const rejectionReason = rejection.reason?.trim();
       if (!rejection.hiddenFromConversation && rejectionReason) {
@@ -7663,11 +7617,7 @@ try {
           },
           ...hiddenFlags,
         };
-        await fs.promises.appendFile(
-          conversationLogPath,
-          JSON.stringify(userMessage) + '\n',
-          'utf-8'
-        );
+        appendSessionTimelineEntry(sessionPath, userMessage);
       }
 
       // Skip tool-use file logging for hidden sessions to save disk space
@@ -7801,6 +7751,47 @@ try {
         error,
       });
       // Don't throw - this is a best-effort operation
+    }
+  }
+
+  private async resumeAfterDeferredToolCompletion(options: {
+    agentId: string;
+    sessionId: string;
+    sessionPath: string;
+    toolName: string;
+    toolResult: CallToolResult;
+  }): Promise<void> {
+    const { agentId, sessionId, sessionPath, toolName, toolResult } = options;
+
+    try {
+      const contentArray = Array.isArray(toolResult.content) ? toolResult.content : [];
+      const resultText =
+        contentArray
+          .map((entry: any) => (typeof entry === 'string' ? entry : entry?.text || ''))
+          .filter(Boolean)
+          .join('\n')
+          .trim() || 'Tool execution completed.';
+
+      const resumeMessage = toolResult.isError
+        ? `The deferred tool "${toolName}" finished after the background timeout and failed.\n\nResult:\n${resultText}\n\nResume from the current state, handle this tool failure, and continue the task.`
+        : `The deferred tool "${toolName}" finished after the background timeout.\n\nResult:\n${resultText}\n\nResume from the current state and continue the task using this result.`;
+
+      await this.sendSessionResumeRequest({
+        agentId,
+        sessionId,
+        sessionPath,
+        resumeMessage,
+      });
+    } catch (error) {
+      console.error(
+        '❌ [AgentManagementService] Failed to resume after deferred tool completion:',
+        {
+          agentId,
+          sessionId,
+          toolName,
+          error,
+        }
+      );
     }
   }
 

@@ -225,7 +225,6 @@ const getBrowserCapturePaths = (
     networkRequestsDir: path.join(root, 'network-requests'),
   };
 };
-
 type NormalizedInput = MeshyWebToolInput & {
   action: MeshyAction;
   taskId?: string;
@@ -241,8 +240,8 @@ type NormalizedInput = MeshyWebToolInput & {
   openCount?: number;
   timeoutMs?: number;
   reuseWindowId: boolean;
+  forceRelogin: boolean;
 };
-
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as MeshyAction;
   const allowed: MeshyAction[] = [
@@ -343,19 +342,14 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   };
 };
 
-const buildAccountCompletionError = (detail?: string): Error => {
-  const reason = detail && detail.trim() ? ` (${detail.trim()})` : '';
-  return new Error(`${ACCOUNT_COMPLETION_CLARIFICATION_HINT}${reason}`);
-};
-
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
     toolName: 'p1_browser',
     args: {
       action: 'execute_javascript',
       windowId,
-      timeout: 20000,
       code,
+      auto_download_data_url: true,
     },
     reason,
     timeoutMs: TOOL_TIMEOUT_MS,
@@ -827,7 +821,53 @@ const clickLoginUi = async (
   return undefined;
 };
 
-const clickContinueWithGoogle = async (
+const clickContinueWithProvider = async (
+  windowId: string,
+  provider: 'google' | 'apple' | 'facebook'
+): Promise<
+  | {
+      clicked: boolean;
+      label?: string;
+    }
+  | undefined
+> => {
+  const script = `(() => {
+  const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
+  const lower = (s) => (s || '').toLowerCase();
+  const text = (el) => (el && el.textContent ? el.textContent : '').trim();
+
+  const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], [role="link"]'));
+  const match = (el) => {
+    const t = lower(text(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].filter(Boolean).join(' ');
+    return (
+      combined.includes(provider) &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  };
+
+  const preferred = candidates.find(el => lower(text(el)).includes('continue with ' + provider));
+  const el = preferred || candidates.find(match);
+  if (!el) return { clicked: false };
+  const label = (text(el) || el.getAttribute?.('aria-label') || '').trim();
+  try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try { el.click(); return { clicked: true, label }; } catch { return { clicked: false, label }; }
+})()`.replace('__PROVIDER__', provider);
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    `Meshy login: click continue with ${provider}`
+  );
+  if (result && typeof result === 'object') return result as any;
+  return undefined;
+};
+
+const clickContinueWithGoogle = async (windowId: string) =>
+  clickContinueWithProvider(windowId, 'google');
+
+const clickSignOutButton = async (
   windowId: string
 ): Promise<
   | {
@@ -841,35 +881,23 @@ const clickContinueWithGoogle = async (
   const text = (el) => (el && el.textContent ? el.textContent : '').trim();
 
   const candidates = Array.from(document.querySelectorAll('a, button, [role="button"], [role="link"]'));
-  const match = (el) => {
-    const t = lower(text(el));
-    const aria = lower(el.getAttribute?.('aria-label') || '');
-    const title = lower(el.getAttribute?.('title') || '');
+  const el = candidates.find((candidate) => {
+    const t = lower(text(candidate));
+    const aria = lower(candidate.getAttribute?.('aria-label') || '');
+    const title = lower(candidate.getAttribute?.('title') || '');
     const combined = [t, aria, title].filter(Boolean).join(' ');
-    // Typical variants: "Continue with Google", "Sign in with Google".
-    return (
-      combined.includes('google') &&
-      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
-    );
-  };
+    return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
+  });
 
-  // Prefer exact "Continue with Google" if present.
-  const preferred = candidates.find(el => lower(text(el)).includes('continue with google'));
-  const el = preferred || candidates.find(match);
   if (!el) return { clicked: false };
   const label = (text(el) || el.getAttribute?.('aria-label') || '').trim();
   try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
   try { el.click(); return { clicked: true, label }; } catch { return { clicked: false, label }; }
 })()`;
-  const result = await runBrowserScript(
-    windowId,
-    script,
-    'Meshy login: click Continue with Google'
-  );
+  const result = await runBrowserScript(windowId, script, 'Meshy login: click sign out');
   if (result && typeof result === 'object') return result as any;
   return undefined;
 };
-
 const waitForLoggedIn = async (
   windowId: string,
   maxWaitMs: number,
@@ -4604,16 +4632,26 @@ const run = async () => {
       finalUrl = info.url || finalUrl;
       finalTitle = info.title || finalTitle;
     }
+    let before = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
+    const forceRelogin = input.forceRelogin === true;
+    const signOutResult = forceRelogin
+      ? await clickSignOutButton(opened.windowId).catch(() => ({ clicked: false, label: '' }))
+      : { clicked: false, label: '' };
+    if (signOutResult.clicked) {
+      await sleep(900);
+      before = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
+    }
 
-    const before = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
     // If already logged in, do not click anything (and avoid tab enumeration).
-    if ((before as any)?.ok) {
+    if ((before as any)?.ok && !forceRelogin) {
       const info = await getPageInfo(opened.windowId, 'Meshy login page info');
       finalUrl = info.url || finalUrl;
       finalTitle = info.title || finalTitle;
       data = {
         loginOk: true,
         alreadyLoggedIn: true,
+        forcedRelogin: false,
+        clickedSignOut: false,
         needsUserAction: false,
       };
       // NOTE: Don't do any tab cleanup here; user may have intentionally opened Meshy tabs.
@@ -4622,8 +4660,23 @@ const run = async () => {
 
       const clickedLogin = await clickLoginUi(opened.windowId).catch(() => undefined);
       await sleep(700);
-      const clickedGoogle = await clickContinueWithGoogle(opened.windowId).catch(() => undefined);
-      await sleep(900);
+
+      const providerOrder: Array<'google' | 'apple' | 'facebook'> = ['google', 'apple', 'facebook'];
+      const providerClicks: Record<string, { clicked?: boolean; label?: string }> = {};
+      let selectedProvider = '';
+      for (const provider of providerOrder) {
+        const result = await clickContinueWithProvider(opened.windowId, provider).catch(() => ({
+          clicked: false,
+          label: '',
+        }));
+        providerClicks[provider] = result || { clicked: false, label: '' };
+        if (result?.clicked) {
+          selectedProvider = provider;
+          await sleep(900);
+          break;
+        }
+        await sleep(300);
+      }
 
       const tabsAfter = await listBrowserTabs(opened.windowId, 15000).catch(() => []);
       const after = await ensureLoggedInOrExplain(opened.windowId).catch(authReadyFallback);
@@ -4647,7 +4700,9 @@ const run = async () => {
         .map((t: any) => (typeof t?.url === 'string' ? t.url : ''))
         .filter(Boolean)
         .filter((u: string) => !beforeSet.has(u));
-      const oauthUrl = newTabUrls.find(u => /accounts\.google\.com|oauth|auth/i.test(u));
+      const oauthUrl = newTabUrls.find(u =>
+        /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(u)
+      );
 
       const info = await getPageInfo(opened.windowId, 'Meshy login page info');
       finalUrl = info.url || finalUrl;
@@ -4656,8 +4711,14 @@ const run = async () => {
         loginOk: Boolean((after as any)?.ok),
         loginReason: typeof (after as any)?.reason === 'string' ? (after as any).reason : undefined,
         beforeLoginOk: Boolean((before as any)?.ok),
+        forcedRelogin: forceRelogin,
+        clickedSignOut: Boolean(signOutResult.clicked),
+        clickedSignOutLabel: signOutResult.label || '',
         clickedLogin,
-        clickedGoogle,
+        clickedGoogle: providerClicks.google,
+        clickedApple: providerClicks.apple,
+        clickedFacebook: providerClicks.facebook,
+        selectedProvider,
         tabsBefore: summarizeTabsForOutput(tabsBefore as any),
         tabsAfter: summarizeTabsForOutput(tabsAfter as any),
         oauthUrl,
@@ -4694,7 +4755,6 @@ const run = async () => {
 
     const info = await getPageInfo(nav.windowId, 'Meshy asset page info');
     finalUrl = info.url || opened?.url || finalUrl;
-    finalTitle = info.title || finalTitle;
     data = {
       opened: Boolean(opened?.opened ?? true),
       taskId,

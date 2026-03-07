@@ -80,9 +80,9 @@ import { requireTouchId, shouldRequireTouchId } from '../../../utils/touchId';
 import { resolveToolReason } from '../utils/toolReason';
 
 const FORCED_LIVE_STREAM_HYDRATION_INTERVAL_MS = 10_000;
-const LIVE_STREAM_HYDRATION_TAIL = 250;
-const INITIAL_SESSION_HISTORY_PAGE_SIZE = 80;
-const OLDER_SESSION_HISTORY_PAGE_SIZE = 80;
+const LIVE_STREAM_HYDRATION_TAIL = 120;
+const INITIAL_SESSION_HISTORY_PAGE_SIZE = 40;
+const OLDER_SESSION_HISTORY_PAGE_SIZE = 40;
 const PROACTIVE_PHRASE_FETCH_DELAY_MS = 2200;
 const PROACTIVE_PHRASE_CACHE_VERSION = 'v3';
 const PROACTIVE_PHRASE_TARGET_COUNT = 6;
@@ -1180,6 +1180,11 @@ const defaultHistoryPaginationState = (): SessionHistoryPaginationState => ({
   loadingOlder: false,
 });
 
+const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
+  const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
+  return rest as SessionConversation;
+};
+
 const ensureDate = (value: Date | string | number): Date => {
   if (value instanceof Date) {
     return value;
@@ -1778,7 +1783,6 @@ const buildConversationFromEvents = (
     toolExecutions: normalizedToolExecutions,
     pausedAction: null,
     sessionContext,
-    liveStreamSnapshots: context.liveStreamSnapshots,
   };
 };
 
@@ -3840,12 +3844,11 @@ export function useChatDialogController({
           ? performance.now()
           : Date.now();
       const events = sessionEventsRef.current[targetSessionId] ?? [];
-      const conversation = buildConversationFromEvents(context, events);
+      const conversation = stripConversationSnapshots(buildConversationFromEvents(context, events));
       sessionContextRef.current[targetSessionId] = {
         ...context,
         sessionContext: conversation.sessionContext,
         title: conversation.title,
-        liveStreamSnapshots: conversation.liveStreamSnapshots,
       };
       // Always sync to cross-window store for overlay windows and cross-window consumers
       // This must happen unconditionally so components reading from the store get updates
@@ -4040,6 +4043,7 @@ export function useChatDialogController({
       const normalized = sanitizeConversationUserMessages(
         dedupeSessionToolExecutions(conversation)
       );
+      const normalizedSnapshots = normalized.liveStreamSnapshots ?? undefined;
 
       sessionContextRef.current[normalized.id] = {
         sessionId: normalized.id,
@@ -4049,7 +4053,7 @@ export function useChatDialogController({
         startTime: normalized.startTime,
         sessionContext: normalized.sessionContext,
         title: normalized.title,
-        liveStreamSnapshots: normalized.liveStreamSnapshots,
+        liveStreamSnapshots: normalizedSnapshots,
       };
       if (typeof normalized.sessionContext?.awaitingUserMessage === 'boolean') {
         awaitingUserMessageRef.current[normalized.id] =
@@ -4097,6 +4101,7 @@ export function useChatDialogController({
           conversationForState = buildConversationFromEvents(context, rebuiltEvents);
         }
       }
+      conversationForState = stripConversationSnapshots(conversationForState);
 
       // Always sync to cross-window store for overlay windows
       // This ensures conversation data is available even when switching modes
@@ -4153,14 +4158,15 @@ export function useChatDialogController({
 
       processedEventCountsRef.current[normalized.id] = 0;
       delete liveProcessedEventBufferRef.current[normalized.id];
-      applySnapshotsToLiveStreamStore(
-        normalized.id,
-        normalized.agentId,
-        normalized.liveStreamSnapshots ?? undefined,
-        {
-          assumeFinalized: true,
-        }
-      );
+      applySnapshotsToLiveStreamStore(normalized.id, normalized.agentId, normalizedSnapshots, {
+        assumeFinalized: true,
+      });
+      if (normalizedSnapshots && sessionContextRef.current[normalized.id]) {
+        sessionContextRef.current[normalized.id] = {
+          ...sessionContextRef.current[normalized.id],
+          liveStreamSnapshots: undefined,
+        };
+      }
     },
     [
       appendPendingMessages,
@@ -4687,13 +4693,19 @@ export function useChatDialogController({
             toolExecutions: mergedTools,
             pausedAction: toolChunk.pausedAction ?? baseConversation.pausedAction ?? null,
             sessionContext: mergedContext,
-            liveStreamSnapshots:
-              baseConversation.liveStreamSnapshots ?? toolChunk.liveStreamSnapshots,
             followUpSuggestions:
               baseConversation.followUpSuggestions ?? toolChunk.followUpSuggestions,
             bugs: baseConversation.bugs ?? toolChunk.bugs,
           })
         );
+        const mergedSnapshots =
+          toolChunk.liveStreamSnapshots ?? baseConversation.liveStreamSnapshots;
+        if (mergedSnapshots && sessionContextRef.current[targetSessionId]) {
+          sessionContextRef.current[targetSessionId] = {
+            ...sessionContextRef.current[targetSessionId],
+            liveStreamSnapshots: mergedSnapshots,
+          };
+        }
 
         storeState.updateConversation(targetSessionId, mergedConversation);
         if (sessionIdRef.current === targetSessionId) {
@@ -4968,13 +4980,13 @@ export function useChatDialogController({
           toolExecutions: mergedTools,
           pausedAction: null,
           sessionContext: mergedContext,
-          liveStreamSnapshots:
-            baseConversation.liveStreamSnapshots ?? olderChunk.liveStreamSnapshots,
           followUpSuggestions:
             baseConversation.followUpSuggestions ?? olderChunk.followUpSuggestions,
           bugs: baseConversation.bugs ?? olderChunk.bugs,
         })
       );
+      const mergedSnapshots =
+        olderChunk.liveStreamSnapshots ?? baseConversation.liveStreamSnapshots;
 
       const existingEvents = sessionEventsRef.current[targetSessionId] ?? [];
       const olderEvents = conversationToEvents(olderChunk);
@@ -5017,7 +5029,7 @@ export function useChatDialogController({
           ...context,
           sessionContext: mergedConversation.sessionContext,
           title: mergedConversation.title,
-          liveStreamSnapshots: mergedConversation.liveStreamSnapshots,
+          liveStreamSnapshots: mergedSnapshots,
         };
       }
 
@@ -7316,8 +7328,6 @@ export function useChatDialogController({
           approvalSignal?.toolExecutionId ?? deriveToolExecutionId(trackedSessionId, toolData);
         const toolSource = typeof toolMeta?.source === 'string' ? toolMeta.source : null;
         const toolName = toolData.toolName || toolData.name;
-        const hiddenFromConversation =
-          toolMeta?.hiddenFromConversation === true || toolMeta?.hidden_from_conversation === true;
         const toolAction =
           typeof toolArgs?.action === 'string' ? toolArgs.action.trim().toLowerCase() : '';
         const isSystemTool = toolName === SYSTEM_TOOL_NAME;
@@ -7434,14 +7444,15 @@ export function useChatDialogController({
             });
             showToolApprovalNotification(pendingApproval.id, trackedSessionId);
           }
-        } else if (
-          !isUserInitiated &&
-          !isStaleEvent &&
-          !isAwaitingUserMessage &&
-          !hiddenFromConversation
-        ) {
-          // Any real tool start means the session is active again.
+        } else if (!isStaleEvent && !isAwaitingUserMessage) {
+          // Any real tool start means the session is active again, even when the tool
+          // activity is hidden from the conversation timeline. Otherwise the chat can look
+          // stale while background browser/tool work is still progressing.
           sessionEndedRef.current = false;
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: true,
+          });
         }
       }
 
@@ -9463,7 +9474,10 @@ export function useChatDialogController({
   useEffect(() => {
     const targetSessionId = sessionId ?? currentSession?.id ?? null;
     const targetAgentId = currentSession?.agentId ?? agentId ?? null;
-    if (!targetSessionId || !targetAgentId || !currentSession?.liveStreamSnapshots) {
+    const snapshots = targetSessionId
+      ? sessionContextRef.current[targetSessionId]?.liveStreamSnapshots
+      : undefined;
+    if (!targetSessionId || !targetAgentId || !snapshots) {
       return;
     }
     // Only apply snapshots for historical/ended sessions, not live ones
@@ -9472,21 +9486,21 @@ export function useChatDialogController({
     if (isLiveSession) {
       return;
     }
-    applySnapshotsToLiveStreamStore(
-      targetSessionId,
-      targetAgentId,
-      currentSession.liveStreamSnapshots,
-      {
-        assumeFinalized: true,
-      }
-    );
+    applySnapshotsToLiveStreamStore(targetSessionId, targetAgentId, snapshots, {
+      assumeFinalized: true,
+    });
+    if (sessionContextRef.current[targetSessionId]) {
+      sessionContextRef.current[targetSessionId] = {
+        ...sessionContextRef.current[targetSessionId],
+        liveStreamSnapshots: undefined,
+      };
+    }
   }, [
     applySnapshotsToLiveStreamStore,
     sessionId,
     agentId,
     currentSession?.id,
     currentSession?.agentId,
-    currentSession?.liveStreamSnapshots,
     storeActiveSession,
     storeSessionEnded,
     storeSessionStopped,
@@ -9728,9 +9742,14 @@ export function useChatDialogController({
     wasResolvedApproval,
   ]);
 
-  // Cross-window sync: Subscribe to shared conversation store
-  // When local sessionEventsManager is empty (overlay window), use data from main window
-  const sharedConversations = useSessionConversationStore(state => state.conversations);
+  const sharedConversationSessionId =
+    sessionId ?? initialSession?.id ?? storeSessionKey ?? currentSession?.id ?? null;
+  // Cross-window sync: Subscribe only to the active shared session.
+  // Subscribing to the full conversations map causes noisy sessions in other windows to
+  // retrigger this controller and rebuild the local timeline unnecessarily.
+  const sharedConversation = useSessionConversationStore(state =>
+    sharedConversationSessionId ? (state.conversations[sharedConversationSessionId] ?? null) : null
+  );
   useEffect(() => {
     const targetSessionId =
       sessionIdRef.current ?? sessionId ?? initialSession?.id ?? storeSessionKey ?? null;
@@ -9738,8 +9757,6 @@ export function useChatDialogController({
       return;
     }
 
-    // Check if shared store has data for this session
-    const sharedConversation = sharedConversations[targetSessionId];
     if (!sharedConversation) {
       return;
     }
@@ -9783,7 +9800,10 @@ export function useChatDialogController({
       return;
     }
 
-    // Initialize context and events from shared conversation so future SSE events work
+    // Initialize context from shared conversation so future SSE events work.
+    // Avoid rebuilding the entire session event list on every shared-store update after
+    // local event processing has already started; that full conversion is expensive and
+    // can starve the overlay renderer during noisy runs.
     sessionContextRef.current[targetSessionId] = {
       sessionId: targetSessionId,
       agentId: sharedConversation.agentId,
@@ -9792,16 +9812,19 @@ export function useChatDialogController({
       startTime: sharedConversation.startTime,
       sessionContext: sharedConversation.sessionContext,
       title: sharedConversation.title,
-      liveStreamSnapshots: sharedConversation.liveStreamSnapshots,
     };
-    sessionEventsRef.current[targetSessionId] = conversationToEvents(sharedConversation);
+    const existingEvents = sessionEventsRef.current[targetSessionId];
+    if (!existingEvents || existingEvents.length === 0 || currentSession?.id !== targetSessionId) {
+      sessionEventsRef.current[targetSessionId] = conversationToEvents(sharedConversation);
+    }
 
     setCurrentSession(sharedConversation);
   }, [
     sessionId,
     initialSession?.id,
     storeSessionKey,
-    sharedConversations,
+    sharedConversation,
+    sharedConversationSessionId,
     currentSession,
     setCurrentSession,
   ]);

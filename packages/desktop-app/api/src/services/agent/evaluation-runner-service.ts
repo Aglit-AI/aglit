@@ -12,6 +12,7 @@ import { PromptSetStorageService } from './prompt-set-storage-service';
 import { AgentManagementService } from './agent-management-service';
 import { SessionManager } from '../core/session-manager';
 import { wasSessionFinalized } from '../chat/chat-orchestrator-service';
+import { readAllSessionTimelineEntries } from '../chat/session-timeline-log';
 import { SessionTodoService } from '../chat/session-todo-service';
 import { LiveStreamControllerService } from '../live-stream/live-stream-controller-service';
 import { ToolsProviderService } from '../tool/tools-provider-service';
@@ -372,17 +373,14 @@ export class EvaluationRunnerService {
 
     try {
       // Read finalization data from session
-      const conversationPath = path.join(sessionPath, 'conversation.jsonl');
-      if (fs.existsSync(conversationPath)) {
-        const content = fs.readFileSync(conversationPath, 'utf-8');
-        const lines = content.trim().split('\n').filter(Boolean);
-
+      const entries = readAllSessionTimelineEntries(sessionPath);
+      if (entries.length > 0) {
         // Find the response entry - check multiple formats:
         // 1. p1_system with action: "respond_to_user" in arguments
         // 2. p1_system_core with respond_to_user action
-        for (let i = lines.length - 1; i >= 0; i--) {
+        for (let i = entries.length - 1; i >= 0; i--) {
           try {
-            const entry: ConversationLogEntry = JSON.parse(lines[i]);
+            const entry = entries[i] as ConversationLogEntry;
             if (entry.role !== 'tool') continue;
 
             // Get tool name from either snake_case or camelCase field

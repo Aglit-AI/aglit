@@ -74,6 +74,12 @@ import {
   updateSessionTitle,
 } from '../../../chat/chat-history-service';
 import {
+  appendSessionTimelineEntry,
+  ensureSessionTimeline,
+  hasSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
+} from '../../../chat/session-timeline-log';
+import {
   ChatOrchestratorService,
   clearFinalizedFlag,
   emitEventToSession,
@@ -2214,43 +2220,33 @@ export class SystemToolsProvider {
           `ðŸ [SystemTools] Session ${context.sessionId} responded with message (${resolvedFinalMessage.length} chars)`
         );
 
-        // Persist the response message to conversation.jsonl so it appears in chat history
+        // Persist the response message to the session timeline so it appears in chat history
         // This ensures the final response is the respond_to_user message, not the last reasoning output
         // messageType: 'message' distinguishes this from 'thought' (LLM direct output)
         if (context.agentId) {
-          const { conversationLogPath } = this.ensureSessionPaths(
-            context.agentId,
-            context.sessionId
-          );
+          const { sessionPath } = this.ensureSessionPaths(context.agentId, context.sessionId);
 
           // Check if the finalMessage is already in recent conversation (dedupe against thoughts)
           // This prevents duplicate TTS when Gemini outputs text and then calls respond_to_user with same content
           let skipLogging = false;
           try {
             const normalizedFinal = resolvedFinalMessage.trim().toLowerCase().replace(/\s+/g, ' ');
-            const conversationContent = fs.readFileSync(conversationLogPath, 'utf-8');
-            const lines = conversationContent.trim().split('\n').slice(-10); // Last 10 entries
-            for (const line of lines) {
-              try {
-                const entry = JSON.parse(line);
-                if (entry.role === 'assistant' && typeof entry.content === 'string') {
-                  const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
-                  // Check if content is substantially similar (>80% match at start)
-                  const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
-                  if (minLen > 50) {
-                    const finalStart = normalizedFinal.slice(0, minLen);
-                    const entryStart = normalizedEntry.slice(0, minLen);
-                    if (finalStart === entryStart) {
-                      skipLogging = true;
-                      console.log(
-                        `ðŸ”„ [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
-                      );
-                      break;
-                    }
+            const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 10 });
+            for (const entry of recentEntries) {
+              if (entry.role === 'assistant' && typeof entry.content === 'string') {
+                const normalizedEntry = entry.content.trim().toLowerCase().replace(/\s+/g, ' ');
+                const minLen = Math.min(normalizedFinal.length, normalizedEntry.length);
+                if (minLen > 50) {
+                  const finalStart = normalizedFinal.slice(0, minLen);
+                  const entryStart = normalizedEntry.slice(0, minLen);
+                  if (finalStart === entryStart) {
+                    skipLogging = true;
+                    console.log(
+                      `ðŸ”„ [SystemTools] Skipping duplicate finalMessage (already in conversation as thought)`
+                    );
+                    break;
                   }
                 }
-              } catch {
-                // Ignore parse errors for individual lines
               }
             }
           } catch {
@@ -2258,7 +2254,7 @@ export class SystemToolsProvider {
           }
 
           if (!skipLogging) {
-            // For prewarm sessions, keep the greeting hidden in the conversation log
+            // For prewarm sessions, keep the greeting hidden in the session timeline
             // unless prewarm transcript logging is explicitly enabled.
             const responseLogEntry = {
               role: 'assistant',
@@ -2274,12 +2270,8 @@ export class SystemToolsProvider {
               },
             };
             try {
-              fs.appendFileSync(
-                conversationLogPath,
-                JSON.stringify(responseLogEntry) + '\n',
-                'utf-8'
-              );
-              console.log(`ðŸ“ [SystemTools] Persisted response message to conversation log`);
+              appendSessionTimelineEntry(sessionPath, responseLogEntry);
+              console.log(`ðŸ“ [SystemTools] Persisted response message to session timeline`);
             } catch (error) {
               console.warn('âš ï¸ [SystemTools] Failed to persist response message:', error);
             }
@@ -3010,51 +3002,43 @@ export class SystemToolsProvider {
     }
 
     try {
-      const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
-      if (!fs.existsSync(conversationLogPath)) {
+      const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
+      if (!hasSessionTimelineEntries(sessionPath)) {
         return null;
       }
-      const raw = fs.readFileSync(conversationLogPath, 'utf-8').trim();
-      if (!raw) {
-        return null;
-      }
-
-      const lines = raw.split(/\r?\n/).filter(Boolean);
-      const recentLines = lines.slice(-20).reverse();
+      const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+        limit: 20,
+        newestFirst: true,
+      });
       let candidate: string | null = null;
 
-      for (const line of recentLines) {
-        try {
-          const entry = JSON.parse(line);
-          if (!entry || entry.role !== 'assistant' || typeof entry.content !== 'string') {
-            continue;
-          }
-          const metadata =
-            entry.metadata && typeof entry.metadata === 'object'
-              ? (entry.metadata as Record<string, unknown>)
-              : undefined;
-          const messageType = metadata?.messageType;
-          const isThought = messageType === 'thought' || entry.hidden === true;
-          if (!isThought) {
-            continue;
-          }
-          const content = entry.content.trim();
-          if (!content) {
-            continue;
-          }
-          if (
-            content.includes('CRITICAL:') ||
-            content.includes('Continue the conversation naturally') ||
-            content.includes('[Session Recovery') ||
-            content.includes('INTERNAL RECOVERY CONTEXT')
-          ) {
-            continue;
-          }
-          candidate = content;
-          break;
-        } catch {
-          // Ignore malformed log lines.
+      for (const entry of recentEntries) {
+        if (!entry || entry.role !== 'assistant' || typeof entry.content !== 'string') {
+          continue;
         }
+        const metadata =
+          entry.metadata && typeof entry.metadata === 'object'
+            ? (entry.metadata as Record<string, unknown>)
+            : undefined;
+        const messageType = metadata?.messageType;
+        const isThought = messageType === 'thought' || entry.hidden === true;
+        if (!isThought) {
+          continue;
+        }
+        const content = entry.content.trim();
+        if (!content) {
+          continue;
+        }
+        if (
+          content.includes('CRITICAL:') ||
+          content.includes('Continue the conversation naturally') ||
+          content.includes('[Session Recovery') ||
+          content.includes('INTERNAL RECOVERY CONTEXT')
+        ) {
+          continue;
+        }
+        candidate = content;
+        break;
       }
 
       if (!candidate) {
@@ -4428,7 +4412,7 @@ export class SystemToolsProvider {
   //   SystemToolsProvider.executeTool(name, args, null, { sessionId, agentId })
   //
   // They:
-  //   â€¢ Append to conversation.jsonl (session history)
+  //   â€¢ Append to the session timeline (session history)
   //   â€¢ Best-effort emit events via emitEventToSession (if applicable)
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -4437,7 +4421,6 @@ export class SystemToolsProvider {
     sessionId: string
   ): {
     sessionPath: string;
-    conversationLogPath: string;
   } {
     const sessionPath = path.join(
       PathManager.getUserDataPath(),
@@ -4457,8 +4440,8 @@ export class SystemToolsProvider {
       );
     }
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    return { sessionPath, conversationLogPath };
+    ensureSessionTimeline(sessionPath);
+    return { sessionPath };
   }
 
   private async mcpCopyMessage(
@@ -4494,7 +4477,7 @@ export class SystemToolsProvider {
       };
     }
 
-    const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
 
     const logEntry = {
       role,
@@ -4507,10 +4490,10 @@ export class SystemToolsProvider {
     };
 
     try {
-      fs.appendFileSync(conversationLogPath, JSON.stringify(logEntry) + '', 'utf-8');
+      appendSessionTimelineEntry(sessionPath, logEntry);
     } catch (error) {
       console.warn(
-        'âš ï¸ [SystemToolsProvider] Failed to log MCP message to conversation.jsonl:',
+        'âš ï¸ [SystemToolsProvider] Failed to log MCP message to session timeline:',
         error
       );
     }
@@ -4565,7 +4548,7 @@ export class SystemToolsProvider {
       context
     );
 
-    const { conversationLogPath } = this.ensureSessionPaths(agentId, sessionId);
+    const { sessionPath } = this.ensureSessionPaths(agentId, sessionId);
 
     const systemEntry = {
       role: 'system',
@@ -4578,10 +4561,10 @@ export class SystemToolsProvider {
     };
 
     try {
-      fs.appendFileSync(conversationLogPath, JSON.stringify(systemEntry) + '', 'utf-8');
+      appendSessionTimelineEntry(sessionPath, systemEntry);
     } catch (error) {
       console.warn(
-        'âš ï¸ [SystemToolsProvider] Failed to log MCP session end to conversation.jsonl:',
+        'âš ï¸ [SystemToolsProvider] Failed to log MCP session end to session timeline:',
         error
       );
     }
@@ -6555,13 +6538,12 @@ export class SystemToolsProvider {
 
     try {
       if (context?.sessionId) {
-        const conversationLogPath = path.join(
+        const sessionPath = path.join(
           PathManager.getUserDataPath(),
           'agents',
           resolvedAgentId,
           'sessions',
-          context.sessionId,
-          'conversation.jsonl'
+          context.sessionId
         );
         const pendingMeta = pendingService.takeLastDeliveredMeta(context.sessionId);
         let displayMessage = pendingMeta?.displayMessage?.trim() ?? '';
@@ -6572,18 +6554,12 @@ export class SystemToolsProvider {
           hiddenFromConversation = hiddenFromConversation || extracted.hiddenFromConversation;
         }
         let alreadyLogged = false;
-        if (fs.existsSync(conversationLogPath)) {
-          const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
-          const lines = existingLog.trim().split('\n').filter(Boolean);
-          for (const line of lines.slice(-5)) {
-            try {
-              const entry = JSON.parse(line);
-              if (entry?.role === 'user' && entry?.content === displayMessage) {
-                alreadyLogged = true;
-                break;
-              }
-            } catch {
-              continue;
+        if (hasSessionTimelineEntries(sessionPath)) {
+          const recentEntries = readRecentSessionTimelineEntries(sessionPath, { limit: 5 });
+          for (const entry of recentEntries) {
+            if (entry?.role === 'user' && entry?.content === displayMessage) {
+              alreadyLogged = true;
+              break;
             }
           }
         }

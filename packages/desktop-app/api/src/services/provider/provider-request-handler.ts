@@ -55,6 +55,12 @@ import {
   updateSessionPrewarmState,
 } from '../chat/chat-history-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import {
+  appendSessionTimelineEntry,
+  hasSessionTimelineEntries,
+  readAllSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
+} from '../chat/session-timeline-log';
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
@@ -268,43 +274,22 @@ const preferGeminiFlashPreviewModel = (
 };
 
 const readSessionProviderLockFromConversation = (
-  conversationLogPath: string,
-  maxBytes: number = 256 * 1024,
+  sessionPath: string,
   maxLines: number = 300
 ): Provider | undefined => {
   try {
-    if (!fs.existsSync(conversationLogPath)) {
+    if (!hasSessionTimelineEntries(sessionPath)) {
       return undefined;
     }
-    const stat = fs.statSync(conversationLogPath);
-    if (stat.size <= 0) {
-      return undefined;
-    }
-
-    const readSize = Math.min(stat.size, maxBytes);
-    const buffer = Buffer.alloc(readSize);
-    const fd = fs.openSync(conversationLogPath, 'r');
-    try {
-      fs.readSync(fd, buffer, 0, readSize, 0);
-    } finally {
-      fs.closeSync(fd);
-    }
-
-    const lines = buffer.toString('utf-8').split(/\r?\n/).slice(0, maxLines);
-    for (const line of lines) {
-      if (!line.trim()) {
-        continue;
-      }
+    const entries = readAllSessionTimelineEntries(sessionPath).slice(0, maxLines);
+    for (const entry of entries) {
       try {
-        const entry = JSON.parse(line) as {
-          provider?: string;
-          metadata?: {
-            provider?: string;
-          };
-        };
         const providerFromMetadata =
           typeof entry?.metadata?.provider === 'string' ? entry.metadata.provider : undefined;
-        const providerFromEntry = typeof entry?.provider === 'string' ? entry.provider : undefined;
+        const providerFromEntry =
+          typeof (entry as { provider?: string })?.provider === 'string'
+            ? (entry as { provider?: string }).provider
+            : undefined;
         const normalized =
           normalizeProvider(providerFromMetadata) ?? normalizeProvider(providerFromEntry);
         if (normalized) {
@@ -1760,27 +1745,20 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                 'sessions',
                 sessionId,
               ]);
-              const conversationLogPath = path.join(prewarmSessionPath, 'conversation.jsonl');
-
               // Check if this exact message was already logged to prevent duplicates
               // (can happen if client retries after connection drop)
               let alreadyLogged = false;
               try {
-                const existingLog = fs.readFileSync(conversationLogPath, 'utf-8');
-                const lines = existingLog.trim().split('\n').filter(Boolean);
-                for (const line of lines.slice(-5)) {
-                  // Check last 5 entries
-                  try {
-                    const entry = JSON.parse(line);
-                    if (entry.role === 'user' && entry.content === query) {
-                      alreadyLogged = true;
-                      verboseLog(
-                        'âš ï¸ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
-                      );
-                      break;
-                    }
-                  } catch {
-                    continue;
+                const recentEntries = readRecentSessionTimelineEntries(prewarmSessionPath, {
+                  limit: 5,
+                });
+                for (const entry of recentEntries) {
+                  if (entry.role === 'user' && entry.content === query) {
+                    alreadyLogged = true;
+                    verboseLog(
+                      'âš ï¸ [ProviderInvocationRouter] Skipping duplicate user message for prewarm'
+                    );
+                    break;
                   }
                 }
               } catch {
@@ -1797,11 +1775,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
                   },
                 };
                 try {
-                  fs.appendFileSync(
-                    conversationLogPath,
-                    JSON.stringify(userLogEntry) + '\n',
-                    'utf-8'
-                  );
+                  appendSessionTimelineEntry(prewarmSessionPath, userLogEntry);
                   verboseLog(
                     'ðŸ“ [ProviderInvocationRouter] Logged user message for prewarmed session'
                   );
@@ -1881,7 +1855,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
 
       if (suppressUserMessageLog) {
         verboseLog(
-          'ðŸ”‡ [ProviderInvocationRouter] Suppressing user message logging to conversation.jsonl'
+          '[ProviderInvocationRouter] Suppressing user message logging to session timeline'
         );
       }
 
@@ -2576,20 +2550,9 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const normalizedRequestBodyProvider = requestBodyProvider
         ? normalizeProvider(requestBodyProvider as string)
         : undefined;
-      const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-      const sessionHasHistory = hiddenInvocation
-        ? false
-        : (() => {
-            try {
-              return (
-                fs.existsSync(conversationLogPath) && fs.statSync(conversationLogPath).size > 0
-              );
-            } catch {
-              return false;
-            }
-          })();
+      const sessionHasHistory = hiddenInvocation ? false : hasSessionTimelineEntries(sessionPath);
       const sessionProviderFromHistory = sessionHasHistory
-        ? readSessionProviderLockFromConversation(conversationLogPath)
+        ? readSessionProviderLockFromConversation(sessionPath)
         : undefined;
       const lockedSessionProvider = sessionProviderFromHistory ?? sessionPersistedProvider;
       const shouldLockSessionProvider =
@@ -3209,18 +3172,7 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
       }
 
       // Check if conversation history exists
-      let hasConversationHistory = false;
-      if (fs.existsSync(conversationLogPath)) {
-        try {
-          const conversationStat = fs.statSync(conversationLogPath);
-          hasConversationHistory = conversationStat.size > 0;
-        } catch (conversationStatError) {
-          console.warn(
-            'âš ï¸ [ProviderInvocationRouter] Failed to inspect existing conversation log:',
-            conversationStatError
-          );
-        }
-      }
+      const hasConversationHistory = hasSessionTimelineEntries(sessionPath);
 
       // Clear finalized flag when processing a follow-up message
       // This allows the session to properly finalize the new response
@@ -3234,40 +3186,19 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
       }
 
       const readConversationTail = (
-        filePath: string,
-        maxBytes: number,
+        _filePath: string,
+        _maxBytes: number,
         maxLines: number
       ): string[] => {
         try {
-          if (!fs.existsSync(filePath)) {
-            return [];
-          }
-          const stat = fs.statSync(filePath);
-          if (stat.size <= 0) {
-            return [];
-          }
           const tailStart = performance.now();
-          const readSize = Math.min(stat.size, maxBytes);
-          const offset = Math.max(0, stat.size - readSize);
-          const buffer = Buffer.alloc(readSize);
-          const fd = fs.openSync(filePath, 'r');
-          try {
-            fs.readSync(fd, buffer, 0, readSize, offset);
-          } finally {
-            fs.closeSync(fd);
-          }
-          const raw = buffer.toString('utf-8');
-          let lines = raw.split(/\r?\n/);
-          if (offset > 0) {
-            lines = lines.slice(1);
-          }
-          lines = lines.filter(line => line.trim().length > 0);
-          if (lines.length > maxLines) {
-            lines = lines.slice(-maxLines);
-          }
+          const entries = readRecentSessionTimelineEntries(sessionPath, {
+            limit: maxLines,
+          });
+          const lines = entries.map(entry => JSON.stringify(entry));
           const tailElapsed = performance.now() - tailStart;
           perfLog(
-            `[PERF] Conversation tail read size=${readSize} offset=${offset} lines=${lines.length} elapsedMs=${tailElapsed.toFixed(1)}`
+            `[PERF] Conversation tail read lines=${lines.length} elapsedMs=${tailElapsed.toFixed(1)}`
           );
           return lines;
         } catch (error) {
@@ -3283,11 +3214,7 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
         const MAX_PREFILL_LINES = 200;
         const prefillStart = performance.now();
         try {
-          const lines = readConversationTail(
-            conversationLogPath,
-            MAX_PREFILL_BYTES,
-            MAX_PREFILL_LINES
-          );
+          const lines = readConversationTail(sessionPath, MAX_PREFILL_BYTES, MAX_PREFILL_LINES);
           if (lines.length === 0) {
             return null;
           }
@@ -3434,7 +3361,7 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
 
       const userMessageTimestamp = Date.now();
 
-      // Log user message to conversation.jsonl (unless suppressed or hidden mode)
+      // Log user message to the session timeline (unless suppressed or hidden mode)
       if (!hidden && !suppressUserMessageLog && !prewarmMessageConsumed) {
         const userLogEntry = {
           role: 'user',
@@ -3450,17 +3377,17 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
           },
         };
         try {
-          fs.appendFileSync(conversationLogPath, JSON.stringify(userLogEntry) + '\n', 'utf-8');
-          verboseLog('ðŸ“ [ProviderInvocationRouter] Logged user message to conversation.jsonl');
+          appendSessionTimelineEntry(sessionPath, userLogEntry);
+          verboseLog('ðŸ“ [ProviderInvocationRouter] Logged user message to session timeline');
         } catch (error) {
           console.warn(
-            'âš ï¸ [ProviderInvocationRouter] Failed to log user message to conversation.jsonl:',
+            'âš ï¸ [ProviderInvocationRouter] Failed to log user message to session timeline:',
             error
           );
         }
       } else if (!hidden) {
         verboseLog(
-          'ðŸ”‡ [ProviderInvocationRouter] Skipped logging user message to conversation.jsonl (suppressUserMessageLog=true)'
+          '[ProviderInvocationRouter] Skipped logging user message to session timeline (suppressUserMessageLog=true)'
         );
       }
 
@@ -3629,7 +3556,6 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
                 sessionId: actualSessionId,
                 sessionPath,
                 toolUseDir,
-                conversationLogPath,
                 safeWrite: payload => safeWrite(payload),
                 logAssistantMessage: (content, options) => {
                   if (!content || !content.trim()) return;
@@ -3665,11 +3591,7 @@ FAST RESEARCH RULE: For general fast web queries/research, default to custom_web
                   // Skip file I/O in hidden mode (ephemeral invocations)
                   if (!hidden) {
                     try {
-                      fs.appendFileSync(
-                        conversationLogPath,
-                        JSON.stringify(assistantLogEntry) + '\n',
-                        'utf-8'
-                      );
+                      appendSessionTimelineEntry(sessionPath, assistantLogEntry);
                     } catch (error) {
                       console.warn(
                         'âš ï¸ [ProviderInvocationRouter] Failed to log assistant message:',

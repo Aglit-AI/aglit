@@ -34,6 +34,13 @@ import {
   repairSessionConfigFileSync,
   writeSessionConfigFile,
 } from './session-config-utils';
+import {
+  appendSessionTimelineEntry,
+  ensureSessionTimeline,
+  getSessionTimelineLastModified,
+  hasSessionTimelineEntries,
+  readAllSessionTimelineEntries,
+} from './session-timeline-log';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -69,50 +76,6 @@ const sanitizeRecoveryScaffoldContent = (value: string): string => {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-};
-
-const splitConcatenatedJson = (line: string): string[] => {
-  if (!line) {
-    return [];
-  }
-  const segments: string[] = [];
-  let depth = 0;
-  let inString = false;
-  let escapeNext = false;
-  let segmentStart = -1;
-
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (escapeNext) {
-      escapeNext = false;
-      continue;
-    }
-    if (char === '\\') {
-      escapeNext = true;
-      continue;
-    }
-    if (char === '"') {
-      inString = !inString;
-      continue;
-    }
-    if (inString) {
-      continue;
-    }
-    if (char === '{') {
-      if (depth === 0) {
-        segmentStart = index;
-      }
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0 && segmentStart >= 0) {
-        segments.push(line.slice(segmentStart, index + 1));
-        segmentStart = -1;
-      }
-    }
-  }
-
-  return segments.length > 0 ? segments : [line];
 };
 
 type ExtractedLLMInfo = {
@@ -227,7 +190,7 @@ const resolveDisplayName = (...candidates: Array<unknown>): string | null => {
 
 /**
  * Service for scanning filesystem session directories and reconstructing
- * conversation history from tool execution logs and conversation.jsonl files.
+ * conversation history from tool execution logs and chunked session timeline files.
  */
 @singleton()
 export class ChatHistoryService {
@@ -590,7 +553,6 @@ export class ChatHistoryService {
     sessionId: string
   ): Promise<SessionMetadata> {
     const toolUsePath = path.join(sessionPath, 'tool-use');
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
 
     // Run all stat operations in parallel
     const [
@@ -614,10 +576,7 @@ export class ChatHistoryService {
         .readdir(toolUsePath, { withFileTypes: true })
         .then(entries => entries.some(entry => entry.isFile()))
         .catch(() => false),
-      fsPromises
-        .access(conversationLogPath)
-        .then(() => true)
-        .catch(() => false),
+      Promise.resolve(hasSessionTimelineEntries(sessionPath)),
       this.getSessionLastModifiedAsync(sessionPath),
     ]);
 
@@ -640,7 +599,6 @@ export class ChatHistoryService {
   }
 
   private async getSessionLastModifiedAsync(sessionPath: string): Promise<number> {
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     const toolUsePath = path.join(sessionPath, 'tool-use');
 
     // Check all paths in parallel
@@ -649,10 +607,7 @@ export class ChatHistoryService {
         .stat(sessionPath)
         .then(s => s.mtimeMs)
         .catch(() => 0),
-      fsPromises
-        .stat(conversationLogPath)
-        .then(s => s.mtimeMs)
-        .catch(() => 0),
+      Promise.resolve(getSessionTimelineLastModified(sessionPath)),
       fsPromises
         .stat(toolUsePath)
         .then(s => s.mtimeMs)
@@ -668,7 +623,7 @@ export class ChatHistoryService {
     // Previously this scanned all tool-use/* files which was O(n) per session,
     // causing ~4000 stat calls for 200 sessions. Now it's O(1) per session.
     // The directory mtime updates when files are added/removed, which covers
-    // most activity. For more precision, we also check conversation.jsonl
+    // most activity. For more precision, we also check the session timeline
     // since that's frequently updated during active sessions.
     let lastModified = 0;
 
@@ -679,16 +634,7 @@ export class ChatHistoryService {
       // Ignore errors; lastModified will remain 0
     }
 
-    // Check conversation.jsonl - this is updated on every message
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    try {
-      if (fs.existsSync(conversationLogPath)) {
-        const conversationStat = fs.statSync(conversationLogPath);
-        lastModified = Math.max(lastModified, conversationStat.mtimeMs);
-      }
-    } catch (_) {
-      // Ignore errors reading conversation log
-    }
+    lastModified = Math.max(lastModified, getSessionTimelineLastModified(sessionPath));
 
     // Check tool-use directory mtime (updated when files are added)
     const toolUsePath = path.join(sessionPath, 'tool-use');
@@ -1337,8 +1283,15 @@ ${toolsList}
   }
 
   /**
-   * Load tool execution records from conversation.jsonl.
-   * Tool executions are logged to both conversation.jsonl (primary) and tool-use/*.json files.
+   * Load timeline entries from the chunked session log.
+   */
+  private readSessionTimelineEntries(sessionPath: string): ConversationLogEntry[] {
+    return readAllSessionTimelineEntries(sessionPath) as ConversationLogEntry[];
+  }
+
+  /**
+   * Load tool execution records from the append-only session timeline.
+   * Tool executions are also logged to tool-use/*.json files.
    * The tool-use directory contains full request/response payloads and is used for hydration
    * via toolUseFilePath metadata when detailed tool data is needed.
    */
@@ -1391,209 +1344,189 @@ ${toolsList}
       }
     };
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (!fs.existsSync(conversationLogPath)) {
+    const timelineEntries = this.readSessionTimelineEntries(sessionPath);
+    if (timelineEntries.length === 0) {
       return executions;
     }
 
     try {
-      const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const normalizedLines = this.normalizeConversationLogLines(content);
       const indexById = new Map<string, number>();
 
-      for (const rawLine of normalizedLines) {
-        const candidateSegments = splitConcatenatedJson(rawLine.trim());
-        for (const segment of candidateSegments) {
-          const trimmedSegment = segment.trim();
-          if (!trimmedSegment) {
+      for (const entry of timelineEntries) {
+        try {
+          if (entry.role !== 'tool') {
             continue;
           }
 
-          try {
-            const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
-            if (entry.role !== 'tool') {
-              continue;
-            }
-
-            const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
-              entry.metadata && typeof entry.metadata === 'object'
-                ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
-                : undefined
-            ) as Record<string, any> | undefined;
-            const approvalStatus = entryMetadata?.approvalStatus as
-              | 'pending'
-              | 'approved'
-              | 'rejected'
-              | undefined;
-            const provider = (entryMetadata?.provider || '').toLowerCase();
-            const entryToolName = entry.tool_name || 'unknown';
-            // Determine execution status.
-            // Note: We write placeholder tool log entries while a tool is still running.
-            const isPendingApproval = entry.content === 'PENDING_APPROVAL';
-            const isPendingExecution =
-              entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
-            const requiresApprovalFlag =
-              entryMetadata?.requiresApproval === true ||
-              entryMetadata?.approvalRequired === true ||
-              approvalStatus === 'pending' ||
-              isPendingApproval;
-            const toolExecutionStatus = isPendingApproval
-              ? ('pending' as const)
-              : isPendingExecution
-                ? ('executing' as const)
-                : entry.is_error
-                  ? ('error' as const)
-                  : ('completed' as const);
-            const toolRecord: ToolExecutionRecord = {
-              id: entry.tool_use_id || `tool-${Date.now()}`,
-              toolName: entryToolName,
-              displayName:
-                (entryMetadata?.displayName as string) ||
-                getToolSchema(entryToolName)?.displayName ||
-                entryToolName,
-              arguments: entry.arguments || {},
-              result: entry.content || '',
-              isError: entry.is_error || false,
-              timestamp: new Date(entry.timestamp),
-              filePath: conversationLogPath,
-              metadata: entryMetadata,
-              provider,
-              // Set toolExecutionContext so UI knows execution status
-              toolExecutionContext: {
-                status: toolExecutionStatus,
-              },
-              approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
-              requiresApproval: requiresApprovalFlag,
-            };
-            const entryHidden = this.isConversationEntryHidden(entry);
-            const hiddenFromConversation =
-              entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false);
-            if (hiddenFromConversation) {
-              // Skip tool executions that are hidden from conversation (e.g., MCP internal calls)
-              continue;
-            }
-
-            const structuredContent =
-              entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
-                ? (entry.content as Record<string, any>)
-                : null;
-            if (structuredContent) {
-              attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
-              toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-                mergeMetadata(
-                  toolRecord.metadata as Record<string, any> | undefined,
-                  structuredContent.metadata as Record<string, any> | undefined
-                ) as Record<string, unknown> | undefined
-              ) as Record<string, any> | undefined;
-              if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
-                toolRecord.result = structuredContent.content;
-              }
-            }
-
-            const toolUseFilePath =
-              typeof entryMetadata?.toolUseFilePath === 'string'
-                ? entryMetadata.toolUseFilePath
-                : undefined;
-            if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
-              try {
-                const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
-                const parsedToolData = JSON.parse(rawToolContent);
-                (toolRecord as any).fullToolData = parsedToolData;
-
-                if (
-                  (toolRecord.result === null ||
-                    typeof toolRecord.result === 'undefined' ||
-                    toolRecord.result === '') &&
-                  parsedToolData?.response
-                ) {
-                  toolRecord.result = parsedToolData.response;
-                }
-
-                const responsePayload =
-                  parsedToolData && typeof parsedToolData.response === 'object'
-                    ? (parsedToolData.response as Record<string, any>)
-                    : null;
-                if (responsePayload) {
-                  attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
-                  toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
-                    mergeMetadata(
-                      toolRecord.metadata as Record<string, any> | undefined,
-                      responsePayload.metadata as Record<string, any> | undefined
-                    ) as Record<string, unknown> | undefined
-                  ) as Record<string, any> | undefined;
-                  if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
-                    toolRecord.result = responsePayload.content;
-                  }
-                }
-                const approvalRequired =
-                  parsedToolData?.approvalRequired === true ||
-                  parsedToolData?.response?.approvalRequired === true ||
-                  parsedToolData?.response?.status === 'pending_approval' ||
-                  parsedToolData?.metadata?.status === 'pending';
-                if (approvalRequired) {
-                  toolRecord.requiresApproval = true;
-                  if (!toolRecord.approvalStatus) {
-                    toolRecord.approvalStatus = 'pending';
-                  }
-                }
-              } catch (toolDataError) {
-                console.warn(
-                  `⚠️  [SessionHistoryService] Failed to hydrate tool execution from ${toolUseFilePath}:`,
-                  toolDataError
-                );
-              }
-            }
-
-            const metadataRecord = toolRecord.metadata as Record<string, any> | undefined;
-            const toolMeta = (toolRecord as ToolExecutionRecord & { _meta?: Record<string, any> })
-              ._meta;
-            const resolvedDisplayName = resolveDisplayName(
-              metadataRecord?.displayName,
-              toolMeta?.displayName
-            );
-            if (resolvedDisplayName) {
-              toolRecord.displayName = resolvedDisplayName;
-              toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
-                ...(metadataRecord ?? {}),
-                displayName: resolvedDisplayName,
-              }) as Record<string, any>;
-            }
-
-            const executionId = toolRecord.id;
-            const existingIndex = executionId ? indexById.get(executionId) : undefined;
-
-            if (existingIndex !== undefined) {
-              // Duplicate entry found - replace with newer data (shouldn't happen with in-place updates)
-              // Keep basic merge logic for backwards compatibility with old sessions
-              const existing = executions[existingIndex];
-              executions[existingIndex] = {
-                ...existing,
-                ...toolRecord,
-                metadata: {
-                  ...(existing.metadata as Record<string, any> | undefined),
-                  ...(toolRecord.metadata as Record<string, any> | undefined),
-                },
-              } as ToolExecutionRecord;
-            } else {
-              executions.push(toolRecord);
-              if (executionId) {
-                indexById.set(executionId, executions.length - 1);
-              }
-            }
-          } catch (lineError) {
-            console.warn(
-              `⚠️  [SessionHistoryService] Failed to parse conversation log line:`,
-              lineError
-            );
+          const entryMetadata = this.normalizeFollowUpSuggestionsMetadata(
+            entry.metadata && typeof entry.metadata === 'object'
+              ? ({ ...(entry.metadata as Record<string, any>) } as Record<string, unknown>)
+              : undefined
+          ) as Record<string, any> | undefined;
+          const approvalStatus = entryMetadata?.approvalStatus as
+            | 'pending'
+            | 'approved'
+            | 'rejected'
+            | undefined;
+          const provider = (entryMetadata?.provider || '').toLowerCase();
+          const entryToolName = entry.tool_name || entry.toolName || 'unknown';
+          const isPendingApproval = entry.content === 'PENDING_APPROVAL';
+          const isPendingExecution =
+            entry.content === 'PENDING_EXECUTION' || entryMetadata?.isExecuting === true;
+          const requiresApprovalFlag =
+            entryMetadata?.requiresApproval === true ||
+            entryMetadata?.approvalRequired === true ||
+            approvalStatus === 'pending' ||
+            isPendingApproval;
+          const toolExecutionStatus = isPendingApproval
+            ? ('pending' as const)
+            : isPendingExecution
+              ? ('executing' as const)
+              : entry.is_error
+                ? ('error' as const)
+                : ('completed' as const);
+          const toolRecord: ToolExecutionRecord = {
+            id: entry.tool_use_id || entry.toolUseId || `tool-${Date.now()}`,
+            toolName: entryToolName,
+            displayName:
+              (entryMetadata?.displayName as string) ||
+              getToolSchema(entryToolName)?.displayName ||
+              entryToolName,
+            arguments: entry.arguments || {},
+            result: entry.content || '',
+            isError: entry.is_error || entry.isError || false,
+            timestamp: new Date(entry.timestamp),
+            filePath: sessionPath,
+            metadata: entryMetadata,
+            provider,
+            toolExecutionContext: {
+              status: toolExecutionStatus,
+            },
+            approvalStatus: approvalStatus || (isPendingApproval ? 'pending' : undefined),
+            requiresApproval: requiresApprovalFlag,
+          };
+          const entryHidden = this.isConversationEntryHidden(entry);
+          const hiddenFromConversation =
+            entryHidden || (entryMetadata?.excludeFromLLM === true ? true : false);
+          if (hiddenFromConversation) {
+            continue;
           }
+
+          const structuredContent =
+            entry.content && typeof entry.content === 'object' && !Array.isArray(entry.content)
+              ? (entry.content as Record<string, any>)
+              : null;
+          if (structuredContent) {
+            attachMeta(toolRecord, structuredContent._meta as Record<string, any> | undefined);
+            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
+              mergeMetadata(
+                toolRecord.metadata as Record<string, any> | undefined,
+                structuredContent.metadata as Record<string, any> | undefined
+              ) as Record<string, unknown> | undefined
+            ) as Record<string, any> | undefined;
+            if (isBlankResult(toolRecord.result) && structuredContent.content !== undefined) {
+              toolRecord.result = structuredContent.content;
+            }
+          }
+
+          const toolUseFilePath =
+            typeof entryMetadata?.toolUseFilePath === 'string'
+              ? entryMetadata.toolUseFilePath
+              : undefined;
+          if (options.includeFullToolData && toolUseFilePath && fs.existsSync(toolUseFilePath)) {
+            try {
+              const rawToolContent = fs.readFileSync(toolUseFilePath, 'utf-8');
+              const parsedToolData = JSON.parse(rawToolContent);
+              (toolRecord as any).fullToolData = parsedToolData;
+
+              if (
+                (toolRecord.result === null ||
+                  typeof toolRecord.result === 'undefined' ||
+                  toolRecord.result === '') &&
+                parsedToolData?.response
+              ) {
+                toolRecord.result = parsedToolData.response;
+              }
+
+              const responsePayload =
+                parsedToolData && typeof parsedToolData.response === 'object'
+                  ? (parsedToolData.response as Record<string, any>)
+                  : null;
+              if (responsePayload) {
+                attachMeta(toolRecord, responsePayload._meta as Record<string, any> | undefined);
+                toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata(
+                  mergeMetadata(
+                    toolRecord.metadata as Record<string, any> | undefined,
+                    responsePayload.metadata as Record<string, any> | undefined
+                  ) as Record<string, unknown> | undefined
+                ) as Record<string, any> | undefined;
+                if (isBlankResult(toolRecord.result) && responsePayload.content !== undefined) {
+                  toolRecord.result = responsePayload.content;
+                }
+              }
+              const approvalRequired =
+                parsedToolData?.approvalRequired === true ||
+                parsedToolData?.response?.approvalRequired === true ||
+                parsedToolData?.response?.status === 'pending_approval' ||
+                parsedToolData?.metadata?.status === 'pending';
+              if (approvalRequired) {
+                toolRecord.requiresApproval = true;
+                if (!toolRecord.approvalStatus) {
+                  toolRecord.approvalStatus = 'pending';
+                }
+              }
+            } catch (toolDataError) {
+              console.warn(
+                `⚠️  [SessionHistoryService] Failed to hydrate tool execution from ${toolUseFilePath}:`,
+                toolDataError
+              );
+            }
+          }
+
+          const metadataRecord = toolRecord.metadata as Record<string, any> | undefined;
+          const toolMeta = (toolRecord as ToolExecutionRecord & { _meta?: Record<string, any> })
+            ._meta;
+          const resolvedDisplayName = resolveDisplayName(
+            metadataRecord?.displayName,
+            toolMeta?.displayName
+          );
+          if (resolvedDisplayName) {
+            toolRecord.displayName = resolvedDisplayName;
+            toolRecord.metadata = this.normalizeFollowUpSuggestionsMetadata({
+              ...(metadataRecord ?? {}),
+              displayName: resolvedDisplayName,
+            }) as Record<string, any>;
+          }
+
+          const executionId = toolRecord.id;
+          const existingIndex = executionId ? indexById.get(executionId) : undefined;
+
+          if (existingIndex !== undefined) {
+            const existing = executions[existingIndex];
+            executions[existingIndex] = {
+              ...existing,
+              ...toolRecord,
+              metadata: {
+                ...(existing.metadata as Record<string, any> | undefined),
+                ...(toolRecord.metadata as Record<string, any> | undefined),
+              },
+            } as ToolExecutionRecord;
+          } else {
+            executions.push(toolRecord);
+            if (executionId) {
+              indexById.set(executionId, executions.length - 1);
+            }
+          }
+        } catch (lineError) {
+          console.warn(`⚠️  [SessionHistoryService] Failed to parse timeline entry:`, lineError);
         }
       }
     } catch (error) {
-      console.warn(`⚠️  [SessionHistoryService] Failed to read conversation.jsonl:`, error);
+      console.warn(`⚠️  [SessionHistoryService] Failed to read session timeline:`, error);
     }
 
     verboseLog(
-      `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from ${conversationLogPath}`
+      `📊 [SessionHistoryService] Loaded ${executions.length} tool executions from session timeline`
     );
 
     return executions;
@@ -1639,118 +1572,104 @@ ${toolsList}
   }
 
   /**
-   * Load conversation messages from conversation.jsonl
+   * Load conversation messages from the append-only session timeline.
    */
   private async loadConversationMessages(
     sessionPath: string,
     toolExecutions: ToolExecutionRecord[]
   ): Promise<SessionMessage[]> {
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
     const messages: SessionMessage[] = [];
 
-    if (fs.existsSync(conversationLogPath)) {
-      // Parse conversation.jsonl if it exists
-      const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const lines = content
-        .trim()
-        .split('\n')
-        .filter(line => line.trim());
-
-      for (const line of lines) {
-        try {
-          const entry: ConversationLogEntry = JSON.parse(line);
-          // Skip tool entries - they're loaded separately in loadToolExecutions
-          if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
-            continue;
-          }
-          const content =
-            entry.role === 'assistant'
-              ? sanitizeRecoveryScaffoldContent(entry.content ?? '')
-              : entry.content;
-          if (entry.role === 'assistant' && (!content || !content.trim())) {
-            continue;
-          }
-
-          const attachmentMetadata = entry.metadata?.attachments;
-          const attachments: SessionMessageAttachment[] = [];
-          if (Array.isArray(attachmentMetadata) && attachmentMetadata.length > 0) {
-            attachmentMetadata.forEach(raw => {
-              if (!raw || typeof raw !== 'object') {
-                return;
-              }
-              const record = raw as Record<string, any>;
-              const name =
-                typeof record.name === 'string' && record.name.trim().length > 0
-                  ? record.name.trim()
-                  : 'attachment';
-              const sessionAssetUri =
-                typeof record.sessionAssetUri === 'string' &&
-                record.sessionAssetUri.trim().length > 0
-                  ? record.sessionAssetUri.trim()
-                  : undefined;
-              const relativePath =
-                typeof record.path === 'string' && record.path.trim().length > 0
-                  ? record.path.trim()
-                  : typeof record.relativePath === 'string' && record.relativePath.trim().length > 0
-                    ? record.relativePath.trim()
-                    : undefined;
-              if (!sessionAssetUri && !relativePath) {
-                return;
-              }
-              const mimeType =
-                typeof record.mimeType === 'string' && record.mimeType.trim().length > 0
-                  ? record.mimeType.trim()
-                  : undefined;
-              const size =
-                typeof record.size === 'number' && Number.isFinite(record.size)
-                  ? record.size
-                  : undefined;
-              attachments.push({
-                name,
-                mimeType,
-                size,
-                sessionAssetUri,
-                relativePath,
-              });
-            });
-          }
-          // Extract messageType from metadata ('thought' or 'message')
-          const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
-          // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
-          const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
-            entry.metadata && typeof entry.metadata === 'object'
-              ? ({ ...entry.metadata } as Record<string, unknown>)
-              : undefined
-          );
-          // Remove internal fields from preserved metadata
-          if (preservedMetadata) {
-            delete preservedMetadata.attachments;
-            delete preservedMetadata.toolUse;
-            delete preservedMetadata.messageType;
-          }
-          const message: SessionMessage = {
-            role: entry.role,
-            content,
-            timestamp: new Date(entry.timestamp),
-            toolUseId: entry.metadata?.toolUse,
-            ...(messageType ? { messageType } : {}),
-            ...(preservedMetadata && Object.keys(preservedMetadata).length > 0
-              ? { metadata: preservedMetadata }
-              : {}),
-          };
-          if (entry.hidden === true) {
-            message.hidden = true;
-          }
-          if (attachments.length > 0) {
-            message.attachments = attachments;
-          }
-          messages.push(message);
-        } catch (error) {
-          console.warn(`⚠️  [SessionHistoryService] Failed to parse conversation log line:`, error);
+    for (const entry of this.readSessionTimelineEntries(sessionPath)) {
+      try {
+        if (entry.role === 'tool' || this.isConversationEntryHidden(entry)) {
+          continue;
         }
+        const content =
+          entry.role === 'assistant'
+            ? sanitizeRecoveryScaffoldContent(entry.content ?? '')
+            : entry.content;
+        if (entry.role === 'assistant' && (!content || !content.trim())) {
+          continue;
+        }
+
+        const attachmentMetadata = entry.metadata?.attachments;
+        const attachments: SessionMessageAttachment[] = [];
+        if (Array.isArray(attachmentMetadata) && attachmentMetadata.length > 0) {
+          attachmentMetadata.forEach(raw => {
+            if (!raw || typeof raw !== 'object') {
+              return;
+            }
+            const record = raw as Record<string, any>;
+            const name =
+              typeof record.name === 'string' && record.name.trim().length > 0
+                ? record.name.trim()
+                : 'attachment';
+            const sessionAssetUri =
+              typeof record.sessionAssetUri === 'string' && record.sessionAssetUri.trim().length > 0
+                ? record.sessionAssetUri.trim()
+                : undefined;
+            const relativePath =
+              typeof record.path === 'string' && record.path.trim().length > 0
+                ? record.path.trim()
+                : typeof record.relativePath === 'string' && record.relativePath.trim().length > 0
+                  ? record.relativePath.trim()
+                  : undefined;
+            if (!sessionAssetUri && !relativePath) {
+              return;
+            }
+            const mimeType =
+              typeof record.mimeType === 'string' && record.mimeType.trim().length > 0
+                ? record.mimeType.trim()
+                : undefined;
+            const size =
+              typeof record.size === 'number' && Number.isFinite(record.size)
+                ? record.size
+                : undefined;
+            attachments.push({
+              name,
+              mimeType,
+              size,
+              sessionAssetUri,
+              relativePath,
+            });
+          });
+        }
+        // Extract messageType from metadata ('thought' or 'message')
+        const messageType = entry.metadata?.messageType as 'thought' | 'message' | undefined;
+        // Preserve metadata for user action messages (terminal typing, desktop interactions, etc.)
+        const preservedMetadata = this.normalizeFollowUpSuggestionsMetadata(
+          entry.metadata && typeof entry.metadata === 'object'
+            ? ({ ...entry.metadata } as Record<string, unknown>)
+            : undefined
+        );
+        // Remove internal fields from preserved metadata
+        if (preservedMetadata) {
+          delete preservedMetadata.attachments;
+          delete preservedMetadata.toolUse;
+          delete preservedMetadata.messageType;
+        }
+        const message: SessionMessage = {
+          role: entry.role,
+          content,
+          timestamp: new Date(entry.timestamp),
+          toolUseId: entry.metadata?.toolUse,
+          ...(messageType ? { messageType } : {}),
+          ...(preservedMetadata && Object.keys(preservedMetadata).length > 0
+            ? { metadata: preservedMetadata }
+            : {}),
+        };
+        if (entry.hidden === true) {
+          message.hidden = true;
+        }
+        if (attachments.length > 0) {
+          message.attachments = attachments;
+        }
+        messages.push(message);
+      } catch (error) {
+        console.warn(`⚠️  [SessionHistoryService] Failed to parse timeline entry:`, error);
       }
     }
-    // Note: conversation.jsonl not existing is normal for new/empty sessions - no need to log
 
     if (toolExecutions.length > 0 && messages.length === 0) {
       // Fallback: Reconstruct messages from tool executions
@@ -1927,38 +1846,6 @@ ${toolsList}
     return tokens.length > 6 ? `${capitalizedPreview}...` : capitalizedPreview;
   }
 
-  /**
-   * Normalize conversation log content to tolerate legacy entries that embedded literal
-   * `\n{"role"...` separators instead of actual newline characters between JSON objects.
-   */
-  private normalizeConversationLogLines(rawContent: string): string[] {
-    if (!rawContent) {
-      return [];
-    }
-
-    const rawLines = rawContent.split(/\r?\n/);
-    const normalizedLines: string[] = [];
-
-    for (const rawLine of rawLines) {
-      const trimmed = rawLine.trim();
-      if (!trimmed) {
-        continue;
-      }
-
-      if (trimmed.includes('\\n{"role"')) {
-        const fragments = trimmed
-          .split(/\\n(?={"role")/g)
-          .map(fragment => fragment.trim())
-          .filter(fragment => fragment.length > 0);
-        normalizedLines.push(...fragments);
-      } else {
-        normalizedLines.push(trimmed);
-      }
-    }
-
-    return normalizedLines;
-  }
-
   private extractTextContent(content: unknown): string | null {
     if (typeof content === 'string') {
       return content;
@@ -2024,8 +1911,8 @@ ${toolsList}
     recentPreviewLatestKind: string | null;
     recentPreviewLatestIsReasoning: boolean | null;
   }> {
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (!fs.existsSync(conversationLogPath)) {
+    const timelineEntries = this.readSessionTimelineEntries(sessionPath);
+    if (timelineEntries.length === 0) {
       return {
         firstUserMessage: null,
         hasUserMessage: false,
@@ -2039,8 +1926,6 @@ ${toolsList}
       };
     }
     try {
-      const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const normalizedLines = this.normalizeConversationLogLines(content);
       let firstUserMessage: string | null = null;
       let hasUserMessage = false;
       let hasHiddenPrewarmGreeting = false;
@@ -2064,149 +1949,141 @@ ${toolsList}
         return candidate.timestamp >= existing.timestamp ? candidate : existing;
       };
 
-      for (const rawLine of normalizedLines) {
-        const candidateSegments = splitConcatenatedJson(rawLine.trim());
-        for (const segment of candidateSegments) {
-          const trimmedSegment = segment.trim();
-          if (!trimmedSegment) {
+      for (const entry of timelineEntries) {
+        try {
+          const entryHidden = this.isConversationEntryHidden(entry);
+          const timestampMs = Date.parse(entry.timestamp);
+          if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
+            if (
+              Number.isFinite(timestampMs) &&
+              (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
+            ) {
+              lastMessageActivityMs = timestampMs;
+            }
+          }
+          if (entry.role === 'user') {
+            if (entryHidden) {
+              continue;
+            }
+            hasUserMessage = true;
+            if (!firstUserMessage) {
+              const text = this.normalizePreviewSnippet(entry.content);
+              if (text) {
+                firstUserMessage = text;
+              }
+            }
             continue;
           }
-          try {
-            const entry: ConversationLogEntry = JSON.parse(trimmedSegment);
-            const entryHidden = this.isConversationEntryHidden(entry);
-            const timestampMs = Date.parse(entry.timestamp);
-            if ((entry.role === 'user' || entry.role === 'assistant') && !entryHidden) {
-              if (
-                Number.isFinite(timestampMs) &&
-                (lastMessageActivityMs === null || timestampMs > lastMessageActivityMs)
-              ) {
-                lastMessageActivityMs = timestampMs;
-              }
-            }
-            if (entry.role === 'user') {
-              if (entryHidden) {
-                continue;
-              }
-              hasUserMessage = true;
-              if (!firstUserMessage) {
-                const text = this.normalizePreviewSnippet(entry.content);
-                if (text) {
-                  firstUserMessage = text;
-                }
-              }
+          if (entry.role === 'assistant') {
+            if (entryHidden) {
               continue;
             }
-            if (entry.role === 'assistant') {
-              if (entryHidden) {
-                continue;
-              }
-              const text = this.normalizePreviewSnippet(entry.content);
-              if (!text) {
-                continue;
-              }
-              const metadata =
-                entry.metadata && typeof entry.metadata === 'object'
-                  ? (entry.metadata as Record<string, unknown>)
-                  : undefined;
-              const messageType =
-                typeof metadata?.messageType === 'string' ? metadata.messageType.trim() : '';
-              const normalizedMessageType = messageType.toLowerCase();
-              const isThought = normalizedMessageType === 'thought';
-              const candidate: LightweightPreviewCandidate = {
-                text,
-                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
-                kind: isThought ? 'assistant_thought' : 'assistant_response',
-                isReasoning: isThought,
-              };
-              if (isThought) {
-                latestAssistantThought = pickLatestPreviewCandidate(
-                  latestAssistantThought,
-                  candidate
-                );
-              } else {
-                latestAssistantResponse = pickLatestPreviewCandidate(
-                  latestAssistantResponse,
-                  candidate
-                );
-              }
+            const text = this.normalizePreviewSnippet(entry.content);
+            if (!text) {
               continue;
             }
-            if (entry.role === 'tool') {
-              const args = (entry as any).arguments as Record<string, unknown> | undefined;
-              const metadata =
-                entry.metadata && typeof entry.metadata === 'object'
-                  ? (entry.metadata as Record<string, unknown>)
-                  : undefined;
-              const action = typeof args?.action === 'string' ? args.action : '';
-              if (entry.tool_name === 'p1_system' && action === 'respond_to_user' && entryHidden) {
-                hasHiddenPrewarmGreeting = true;
-              }
-              if (entryHidden) {
-                continue;
-              }
-              const toolUseId = typeof entry.tool_use_id === 'string' ? entry.tool_use_id : '';
-              const normalizedToolUseId = toolUseId.trim();
-              const toolTimestampMs = Number.isFinite(timestampMs)
-                ? timestampMs
-                : Number.MIN_SAFE_INTEGER;
-              const isToolError = entry.is_error === true;
-              if (normalizedToolUseId.length > 0) {
-                const existing = visibleToolsById.get(normalizedToolUseId);
-                if (!existing || toolTimestampMs >= existing.timestampMs) {
-                  visibleToolsById.set(normalizedToolUseId, {
-                    timestampMs: toolTimestampMs,
-                    isError: isToolError,
-                  });
-                }
-              } else {
-                visibleToolLineCountWithoutId += 1;
-                if (isToolError) {
-                  hasToolErrorWithoutId = true;
-                }
-              }
-
-              const respondToUserText =
-                entry.tool_name === 'p1_system' && action === 'respond_to_user'
-                  ? this.normalizePreviewSnippet(
-                      typeof args?.finalMessage === 'string'
-                        ? args.finalMessage
-                        : typeof args?.summary === 'string'
-                          ? args.summary
-                          : null
-                    )
-                  : null;
-              if (respondToUserText) {
-                latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
-                  text: respondToUserText,
-                  timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
-                  kind: 'respond_to_user',
-                  isReasoning: false,
-                });
-              }
-
-              const toolReason = this.normalizePreviewSnippet(
-                typeof args?.x_aglit_ai_tool_reason === 'string'
-                  ? args.x_aglit_ai_tool_reason
-                  : typeof args?.toolReason === 'string'
-                    ? args.toolReason
-                    : typeof metadata?.x_aglit_ai_tool_reason === 'string'
-                      ? metadata.x_aglit_ai_tool_reason
-                      : typeof metadata?.toolReason === 'string'
-                        ? metadata.toolReason
-                        : null
+            const metadata =
+              entry.metadata && typeof entry.metadata === 'object'
+                ? (entry.metadata as Record<string, unknown>)
+                : undefined;
+            const messageType =
+              typeof metadata?.messageType === 'string' ? metadata.messageType.trim() : '';
+            const normalizedMessageType = messageType.toLowerCase();
+            const isThought = normalizedMessageType === 'thought';
+            const candidate: LightweightPreviewCandidate = {
+              text,
+              timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+              kind: isThought ? 'assistant_thought' : 'assistant_response',
+              isReasoning: isThought,
+            };
+            if (isThought) {
+              latestAssistantThought = pickLatestPreviewCandidate(
+                latestAssistantThought,
+                candidate
               );
-              if (toolReason) {
-                latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
-                  text: toolReason,
-                  timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
-                  kind: 'reason',
-                  isReasoning: true,
+            } else {
+              latestAssistantResponse = pickLatestPreviewCandidate(
+                latestAssistantResponse,
+                candidate
+              );
+            }
+            continue;
+          }
+          if (entry.role === 'tool') {
+            const args = (entry as any).arguments as Record<string, unknown> | undefined;
+            const metadata =
+              entry.metadata && typeof entry.metadata === 'object'
+                ? (entry.metadata as Record<string, unknown>)
+                : undefined;
+            const action = typeof args?.action === 'string' ? args.action : '';
+            if (entry.tool_name === 'p1_system' && action === 'respond_to_user' && entryHidden) {
+              hasHiddenPrewarmGreeting = true;
+            }
+            if (entryHidden) {
+              continue;
+            }
+            const toolUseId = typeof entry.tool_use_id === 'string' ? entry.tool_use_id : '';
+            const normalizedToolUseId = toolUseId.trim();
+            const toolTimestampMs = Number.isFinite(timestampMs)
+              ? timestampMs
+              : Number.MIN_SAFE_INTEGER;
+            const isToolError = entry.is_error === true;
+            if (normalizedToolUseId.length > 0) {
+              const existing = visibleToolsById.get(normalizedToolUseId);
+              if (!existing || toolTimestampMs >= existing.timestampMs) {
+                visibleToolsById.set(normalizedToolUseId, {
+                  timestampMs: toolTimestampMs,
+                  isError: isToolError,
                 });
               }
+            } else {
+              visibleToolLineCountWithoutId += 1;
+              if (isToolError) {
+                hasToolErrorWithoutId = true;
+              }
             }
-          } catch {
-            // Ignore malformed lines and keep scanning.
+
+            const respondToUserText =
+              entry.tool_name === 'p1_system' && action === 'respond_to_user'
+                ? this.normalizePreviewSnippet(
+                    typeof args?.finalMessage === 'string'
+                      ? args.finalMessage
+                      : typeof args?.summary === 'string'
+                        ? args.summary
+                        : null
+                  )
+                : null;
+            if (respondToUserText) {
+              latestAssistantResponse = pickLatestPreviewCandidate(latestAssistantResponse, {
+                text: respondToUserText,
+                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                kind: 'respond_to_user',
+                isReasoning: false,
+              });
+            }
+
+            const toolReason = this.normalizePreviewSnippet(
+              typeof args?.x_aglit_ai_tool_reason === 'string'
+                ? args.x_aglit_ai_tool_reason
+                : typeof args?.toolReason === 'string'
+                  ? args.toolReason
+                  : typeof metadata?.x_aglit_ai_tool_reason === 'string'
+                    ? metadata.x_aglit_ai_tool_reason
+                    : typeof metadata?.toolReason === 'string'
+                      ? metadata.toolReason
+                      : null
+            );
+            if (toolReason) {
+              latestAssistantThought = pickLatestPreviewCandidate(latestAssistantThought, {
+                text: toolReason,
+                timestamp: Number.isFinite(timestampMs) ? timestampMs : Number.NEGATIVE_INFINITY,
+                kind: 'reason',
+                isReasoning: true,
+              });
+            }
           }
+        } catch {
+          // Ignore malformed entries and keep scanning.
         }
       }
       const hasToolError =
@@ -2228,7 +2105,7 @@ ${toolsList}
           : null,
       };
     } catch (error) {
-      console.warn('⚠️  [SessionHistoryService] Failed to scan conversation log:', error);
+      console.warn('⚠️  [SessionHistoryService] Failed to scan session timeline:', error);
     }
     return {
       firstUserMessage: null,
@@ -2308,7 +2185,7 @@ ${toolsList}
   }
 
   /**
-   * Extract provider from conversation.jsonl metadata
+   * Extract provider from session timeline metadata
    */
   private async extractLLMInfo(sessionPath: string): Promise<ExtractedLLMInfo> {
     const sessionConfig = readSessionConfig(sessionPath);
@@ -2427,21 +2304,13 @@ ${toolsList}
       }
     }
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
-    if (fs.existsSync(conversationLogPath)) {
+    const timelineEntries = this.readSessionTimelineEntries(sessionPath);
+    if (timelineEntries.length > 0) {
       try {
-        const content = fs.readFileSync(conversationLogPath, 'utf-8');
-        const lines = content
-          .trim()
-          .split('\n')
-          .filter(line => line.trim());
-
         let detectedSource: string | undefined = sessionSource;
         // Check entries for provider/model metadata
-        for (const line of lines) {
+        for (const entry of timelineEntries) {
           try {
-            const entry: ConversationLogEntry = JSON.parse(line);
             const entryMetadata =
               entry.metadata && typeof entry.metadata === 'object'
                 ? (entry.metadata as Record<string, unknown>)
@@ -2770,7 +2639,7 @@ ${toolsList}
   }
 
   /**
-   * Ensure a local session directory + conversation.jsonl exist.
+   * Ensure a local session directory + timeline log exist.
    * Used when external MCP servers send logUserAction/logUserMessage
    * before a session was created locally.
    */
@@ -2786,10 +2655,7 @@ ${toolsList}
       fs.mkdirSync(sessionPath, { recursive: true });
     }
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (!fs.existsSync(conversationLogPath)) {
-      await fs.promises.writeFile(conversationLogPath, '', 'utf-8');
-    }
+    ensureSessionTimeline(sessionPath);
   }
 
   /**
@@ -2814,8 +2680,6 @@ ${toolsList}
       sessionId,
     ]);
 
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
     const entry: ConversationLogEntry = {
       role: 'tool',
       tool_use_id: `user-action-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
@@ -2834,8 +2698,7 @@ ${toolsList}
       },
     };
 
-    const logLine = JSON.stringify(entry) + '\n';
-    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+    appendSessionTimelineEntry(sessionPath, entry);
 
     verboseLog(
       `✅ [ChatHistoryService] Logged user action: ${action.action} for session ${sessionId}`
@@ -2894,11 +2757,10 @@ ${toolsList}
       hiddenFromConversation: hiddenFromConversation ? true : undefined,
     };
 
-    // Append to conversation log
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    const logLine = JSON.stringify(userMessage) + '\n';
-
-    await fs.promises.appendFile(conversationLogPath, logLine, 'utf-8');
+    appendSessionTimelineEntry(sessionPath, {
+      ...userMessage,
+      timestamp: message.timestamp.toISOString(),
+    });
 
     verboseLog(
       `✅ [ChatHistoryService] Logged user message for session ${sessionId}: ${message.content.substring(

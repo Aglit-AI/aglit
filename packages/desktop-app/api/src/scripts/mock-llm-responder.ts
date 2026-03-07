@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
+import { readAllSessionTimelineEntries } from '../services/chat/session-timeline-log';
 
 // A script that mocks an LLM provider by replaying a session from a log file.
 
@@ -18,7 +19,7 @@ function streamEvent(event: object) {
   process.stdout.write(JSON.stringify(event) + '\n');
 }
 
-async function findConversationLog(sessionId: string): Promise<string | null> {
+async function findSessionPath(sessionId: string): Promise<string | null> {
   const agentsPath = path.join(os.homedir(), '.aglit-ai', 'agents');
   if (!fs.existsSync(agentsPath)) {
     return null;
@@ -27,9 +28,8 @@ async function findConversationLog(sessionId: string): Promise<string | null> {
   const agentDirs = fs.readdirSync(agentsPath);
   for (const agentId of agentDirs) {
     const sessionPath = path.join(agentsPath, agentId, 'sessions', sessionId);
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (fs.existsSync(conversationLogPath)) {
-      return conversationLogPath;
+    if (fs.existsSync(sessionPath)) {
+      return sessionPath;
     }
   }
 
@@ -44,25 +44,14 @@ async function main() {
     process.exit(1);
   }
 
-  const conversationLogPath = await findConversationLog(sessionId);
+  const sessionPath = await findSessionPath(sessionId);
 
-  if (!conversationLogPath) {
-    streamEvent({ type: 'error', message: `Conversation log not found for session ${sessionId}` });
+  if (!sessionPath) {
+    streamEvent({ type: 'error', message: `Session timeline not found for session ${sessionId}` });
     process.exit(1);
   }
 
-  const content = fs.readFileSync(conversationLogPath, 'utf-8');
-  const lines = content.trim().split(/\r?\n/);
-  const conversation: ConversationEntry[] = [];
-
-  for (const line of lines) {
-    try {
-      const entry = JSON.parse(line);
-      conversation.push(entry);
-    } catch (error) {
-      // Ignore parsing errors
-    }
-  }
+  const conversation = readAllSessionTimelineEntries(sessionPath) as ConversationEntry[];
 
   const assistantAndToolMessages = conversation.filter(
     entry => entry.role === 'assistant' || entry.role === 'tool'

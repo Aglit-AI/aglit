@@ -62,7 +62,6 @@ export interface AdapterInvocationContext {
   sessionId: string;
   sessionPath: string;
   toolUseDir: string;
-  conversationLogPath: string;
   safeWrite: (payload: Record<string, unknown>) => void;
   logAssistantMessage: (
     content: string,

@@ -159,6 +159,18 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
     ipcRenderer.invoke('session-overlay:set-ignore-mouse', ignore);
   },
 
+  beginWindowDrag: (screenX: number, screenY: number) => {
+    return ipcRenderer.invoke('session-overlay:begin-drag', { screenX, screenY });
+  },
+
+  updateWindowDrag: (screenX: number, screenY: number) => {
+    return ipcRenderer.invoke('session-overlay:update-drag', { screenX, screenY });
+  },
+
+  endWindowDrag: () => {
+    return ipcRenderer.invoke('session-overlay:end-drag');
+  },
+
   // Send a user message (works with or without sessionId)
   // Accepts explicit agentId/sessionId to handle race condition where
   // message is sent before onInit sets currentAgentId/currentSessionId

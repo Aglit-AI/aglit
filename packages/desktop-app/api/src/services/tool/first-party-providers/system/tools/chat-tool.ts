@@ -10,6 +10,10 @@ import {
   Provider,
   ProviderModelSettings,
 } from '@aglit-ai/types';
+import {
+  hasSessionTimelineEntries,
+  readRecentSessionTimelineEntries,
+} from '../../../../chat/session-timeline-log';
 
 // Extract variant types from discriminated union
 type SendMessageInput = Extract<P1ChatInput, { action: 'send_message' }>;
@@ -1811,26 +1815,16 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private getLatestAssistantMessage(sessionPath: string): string | null {
-    const logPath = path.join(sessionPath, 'conversation.jsonl');
-    if (!fs.existsSync(logPath)) {
+    if (!hasSessionTimelineEntries(sessionPath)) {
       return null;
     }
-    const content = fs.readFileSync(logPath, 'utf8');
-    const lines = content.split('\n');
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i]?.trim();
-      if (!line) continue;
-      try {
-        const entry = JSON.parse(line) as { role?: string; content?: string };
-        if (
-          entry.role === 'assistant' &&
-          typeof entry.content === 'string' &&
-          entry.content.trim()
-        ) {
-          return entry.content.trim();
-        }
-      } catch {
-        // Ignore malformed lines.
+    const recentEntries = readRecentSessionTimelineEntries(sessionPath, {
+      limit: 20,
+      newestFirst: true,
+    });
+    for (const entry of recentEntries) {
+      if (entry.role === 'assistant' && typeof entry.content === 'string' && entry.content.trim()) {
+        return entry.content.trim();
       }
     }
     return null;
@@ -2475,8 +2469,6 @@ export class ChatTool extends ChatInvocationTool {
   }
 
   private sessionExists(sessionPath: string): boolean {
-    return (
-      fs.existsSync(sessionPath) && fs.existsSync(path.join(sessionPath, 'conversation.jsonl'))
-    );
+    return fs.existsSync(sessionPath) && hasSessionTimelineEntries(sessionPath);
   }
 }

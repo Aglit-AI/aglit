@@ -64,6 +64,13 @@ interface SessionOverlayManagerState {
   eventQueue: Map<string, QueuedEvent[]>; // queued events for sessions without active windows
 }
 
+interface OverlayDragState {
+  startCursorX: number;
+  startCursorY: number;
+  startWindowX: number;
+  startWindowY: number;
+}
+
 const state: SessionOverlayManagerState = {
   windows: new Map(),
   focusedWindowKey: null,
@@ -72,6 +79,8 @@ const state: SessionOverlayManagerState = {
   preloadPromise: null,
   eventQueue: new Map(),
 };
+
+const overlayDragStateByWebContentsId = new Map<number, OverlayDragState>();
 
 // How long to keep queued events (30 seconds) - if window doesn't show up, discard
 const EVENT_QUEUE_TTL_MS = 30000;
@@ -502,6 +511,32 @@ function createAvatarWindow(
   return avatarWindow;
 }
 
+function revealOverlayWindow(window: BrowserWindow, options?: { focus?: boolean }): void {
+  const shouldFocus = options?.focus === true;
+
+  if (window.isDestroyed()) {
+    return;
+  }
+
+  if (window.isMinimized()) {
+    window.restore();
+  }
+
+  if (shouldFocus) {
+    if (!window.isVisible()) {
+      window.show();
+    }
+    window.focus();
+    return;
+  }
+
+  if (!window.isVisible()) {
+    window.showInactive();
+  } else {
+    window.moveTop();
+  }
+}
+
 /**
  * Preload overlay windows in the background for instant opening
  * Maintains a pool of PRELOAD_POOL_SIZE windows ready to use
@@ -645,16 +680,9 @@ export async function enableSessionOverlay(
         wakeWordDetected,
         agentConfig,
       });
-      // Ensure the window is visible and focused
+      // Keep existing overlays visible without stealing focus.
       existing.window.setIgnoreMouseEvents(false);
-      if (existing.window.isMinimized()) {
-        existing.window.restore();
-      }
-      if (!existing.window.isVisible()) {
-        existing.window.show();
-      }
-      existing.window.focus();
-      state.focusedWindowKey = existing.windowKey;
+      revealOverlayWindow(existing.window);
       return { success: true, windowKey };
     }
 
@@ -703,7 +731,7 @@ export async function enableSessionOverlay(
             wakeWordDetected,
             agentConfig,
           });
-          ws.window.focus();
+          revealOverlayWindow(ws.window);
           console.log(`[SessionOverlay] Updated pending window with session: ${sessionId}`);
           return { success: true, windowKey };
         }
@@ -859,14 +887,9 @@ export async function enableSessionOverlay(
       agentConfig,
     });
 
-    // Show the window (needed for preloaded windows that start hidden)
-    if (!avatarWindow.isVisible()) {
-      avatarWindow.show();
-    }
-
-    // Focus the new window
-    avatarWindow.focus();
-    state.focusedWindowKey = windowKey;
+    // Show the window without stealing focus; the overlay should only become
+    // the focused window after the user explicitly interacts with it.
+    revealOverlayWindow(avatarWindow);
 
     // Flush any queued events that arrived while window was being recreated
     const newWindowState = state.windows.get(windowKey);
@@ -2496,6 +2519,65 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
       console.error('[SessionOverlay] IPC session-overlay:set-ignore-mouse error:', error);
       return { success: false };
     }
+  });
+
+  ipcMain.handle(
+    'session-overlay:begin-drag',
+    (_event, payload: { screenX: number; screenY: number }) => {
+      try {
+        for (const ws of state.windows.values()) {
+          if (ws.window.isDestroyed() || ws.window.webContents !== _event.sender) {
+            continue;
+          }
+          const [startWindowX, startWindowY] = ws.window.getPosition();
+          overlayDragStateByWebContentsId.set(_event.sender.id, {
+            startCursorX: payload.screenX,
+            startCursorY: payload.screenY,
+            startWindowX,
+            startWindowY,
+          });
+          return { success: true };
+        }
+        return { success: false };
+      } catch (error) {
+        console.error('[SessionOverlay] IPC session-overlay:begin-drag error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  ipcMain.handle(
+    'session-overlay:update-drag',
+    (_event, payload: { screenX: number; screenY: number }) => {
+      try {
+        const dragState = overlayDragStateByWebContentsId.get(_event.sender.id);
+        if (!dragState) {
+          return { success: false };
+        }
+        for (const ws of state.windows.values()) {
+          if (ws.window.isDestroyed() || ws.window.webContents !== _event.sender) {
+            continue;
+          }
+          const nextX = Math.round(
+            dragState.startWindowX + (payload.screenX - dragState.startCursorX)
+          );
+          const nextY = Math.round(
+            dragState.startWindowY + (payload.screenY - dragState.startCursorY)
+          );
+          ws.window.setPosition(nextX, nextY);
+          return { success: true };
+        }
+        return { success: false };
+      } catch (error) {
+        console.error('[SessionOverlay] IPC session-overlay:update-drag error:', error);
+        return { success: false };
+      }
+    }
+  );
+
+  ipcMain.handle('session-overlay:end-drag', _event => {
+    overlayDragStateByWebContentsId.delete(_event.sender.id);
+    return { success: true };
   });
 
   // Toggle click-through for dialog panel (called from renderer on mouse enter/leave)

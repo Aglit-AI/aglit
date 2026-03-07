@@ -18,6 +18,8 @@ textarea {
 /* Markdown content styles */
 .markdown-content {
   line-height: 1.6;
+  font-family: inherit;
+  letter-spacing: inherit;
 }
 
 .markdown-content > *:first-child {
@@ -769,6 +771,21 @@ h6 {
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   animation: assistant-shimmer 2.5s linear infinite;
+}
+
+.chat-message-font {
+  font-family:
+    'Sora',
+    'Manrope',
+    -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Display',
+    'Segoe UI',
+    'Roboto',
+    'Helvetica Neue',
+    Arial,
+    sans-serif;
+  letter-spacing: -0.005em;
 }
 
 /* Marquee animation for scrolling text - pauses at start, scrolls, then resets */

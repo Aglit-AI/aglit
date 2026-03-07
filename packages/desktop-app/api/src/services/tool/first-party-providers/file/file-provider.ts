@@ -178,6 +178,19 @@ export class FileProvider implements FirstPartyToolProvider {
             filePath: string;
             assetEvent: Record<string, unknown>;
           };
+          if (
+            this.isTerminalArtifactRead({
+              baseMeta: meta,
+              filePath: assetEntry.filePath,
+              assetEvent: assetEntry.assetEvent,
+            })
+          ) {
+            logger.log(`📁 [FileProvider] Skipping file stream for terminal artifact read:`, {
+              filePath: assetEntry.filePath,
+              action: meta.action,
+            });
+            continue;
+          }
           const streamId = await this.publishFileAssetEvent({
             baseMeta: meta,
             filePath: assetEntry.filePath,
@@ -258,6 +271,46 @@ export class FileProvider implements FirstPartyToolProvider {
     }
 
     return 'update';
+  }
+  private isTerminalArtifactRead(params: {
+    baseMeta: Record<string, unknown>;
+    filePath: string;
+    assetEvent: Record<string, unknown>;
+  }): boolean {
+    const { baseMeta, filePath, assetEvent } = params;
+    const assetMetadata =
+      assetEvent.metadata && typeof assetEvent.metadata === 'object'
+        ? (assetEvent.metadata as Record<string, unknown>)
+        : {};
+
+    const operationCandidates = [assetMetadata.operation, baseMeta.action, baseMeta.operation];
+    const isFileView = operationCandidates.some(candidate => {
+      if (typeof candidate !== 'string') {
+        return false;
+      }
+      const normalized = candidate.trim().toLowerCase();
+      return normalized === 'file_view' || normalized === 'view';
+    });
+    if (!isFileView) {
+      return false;
+    }
+
+    const terminalPathHints = ['/terminal-assets/', '/terminals/', '.ansi'];
+    const candidatePaths = [
+      filePath,
+      typeof assetMetadata.filePath === 'string' ? assetMetadata.filePath : undefined,
+      typeof assetMetadata.sessionReadPath === 'string' ? assetMetadata.sessionReadPath : undefined,
+      typeof assetMetadata.sharedPath === 'string' ? assetMetadata.sharedPath : undefined,
+      typeof baseMeta.filePath === 'string' ? baseMeta.filePath : undefined,
+      typeof baseMeta.sessionReadPath === 'string' ? baseMeta.sessionReadPath : undefined,
+      typeof baseMeta.sharedPath === 'string' ? baseMeta.sharedPath : undefined,
+    ]
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
+      .map(value => value.replace(/\\/g, '/').toLowerCase());
+
+    return candidatePaths.some(candidate =>
+      terminalPathHints.some(hint => candidate.includes(hint))
+    );
   }
 
   private async publishFileAssetEvent(params: {

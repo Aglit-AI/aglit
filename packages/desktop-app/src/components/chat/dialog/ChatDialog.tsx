@@ -1254,12 +1254,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     []
   );
 
-  // Select conversations map from store, then extract specific conversation in useMemo
-  // This pattern ensures stable Zustand subscription while still being reactive to changes
-  const allConversations = useSessionConversationStore(state => state.conversations);
-  const conversationFromStore = useMemo(
-    () => (sessionIdForStreams ? (allConversations[sessionIdForStreams] ?? null) : null),
-    [allConversations, sessionIdForStreams]
+  const conversationFromStore = useSessionConversationStore(state =>
+    sessionIdForStreams ? (state.conversations[sessionIdForStreams] ?? null) : null
   );
 
   useEffect(() => {
@@ -5901,6 +5897,59 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     event.preventDefault();
   }, []);
 
+  const handleWindowedHeaderPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (!windowed || event.button !== 0 || event.defaultPrevented) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          '[data-window-drag-ignore="true"], button, a, input, textarea, select, summary, [role="button"], [role="switch"]'
+        )
+      ) {
+        return;
+      }
+
+      const overlayApi = (
+        window as {
+          avatarOverlayAPI?: {
+            beginWindowDrag?: (screenX: number, screenY: number) => Promise<{ success: boolean }>;
+            updateWindowDrag?: (screenX: number, screenY: number) => Promise<{ success: boolean }>;
+            endWindowDrag?: () => Promise<{ success: boolean }>;
+          };
+        }
+      ).avatarOverlayAPI;
+
+      if (
+        !overlayApi?.beginWindowDrag ||
+        !overlayApi?.updateWindowDrag ||
+        !overlayApi?.endWindowDrag
+      ) {
+        return;
+      }
+
+      void overlayApi.beginWindowDrag(event.screenX, event.screenY);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        void overlayApi.updateWindowDrag?.(moveEvent.screenX, moveEvent.screenY);
+      };
+
+      const finishDrag = () => {
+        window.removeEventListener('pointermove', handlePointerMove, true);
+        window.removeEventListener('pointerup', finishDrag, true);
+        window.removeEventListener('pointercancel', finishDrag, true);
+        void overlayApi.endWindowDrag?.();
+      };
+
+      window.addEventListener('pointermove', handlePointerMove, true);
+      window.addEventListener('pointerup', finishDrag, true);
+      window.addEventListener('pointercancel', finishDrag, true);
+    },
+    [windowed]
+  );
+
   const mainPanel = (
     <div className={`${mainPanelClasses} relative overflow-hidden`}>
       {!hideHeader ? (
@@ -6841,39 +6890,30 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
         >
           {/* Compact Header / Drag Region */}
           <div
-            className="drag-region relative flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
-            style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+            className="relative flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 select-none"
+            onPointerDown={handleWindowedHeaderPointerDown}
           >
-            <div
-              className="absolute inset-x-0 top-0 z-20 h-6 cursor-grab active:cursor-grabbing"
-              style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-              aria-hidden="true"
-            />
             <div className="relative z-10 flex items-stretch min-w-0 self-stretch">
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-1 select-none">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-xs font-medium text-slate-300 truncate">
                     {resolvedAgentName}
                   </span>
                   {/* Autopilot button - next to agent name */}
-                  <div
-                    className="no-drag shrink-0"
-                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                  >
+                  <div data-window-drag-ignore="true" className="shrink-0">
                     <button
                       type="button"
                       role="switch"
-                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                      className={`cursor-pointer flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        autoApproveTools
+                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                          : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                      }`}
                       aria-checked={autoApproveTools}
                       onClick={() => {
                         void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
                       }}
                       disabled={!allowSessionActions}
-                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        autoApproveTools
-                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                          : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-                      }`}
                       title={
                         autoApproveTools
                           ? t('chatHeader.autopilotOn')
@@ -6904,7 +6944,10 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-2 shrink-0 self-center">
+            <div
+              data-window-drag-ignore="true"
+              className="flex items-center gap-2 shrink-0 self-center"
+            >
               {/* Memory button */}
               <button
                 type="button"
@@ -6914,7 +6957,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   });
                   setIsMemoryDialogOpen(true);
                 }}
-                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                 title={t('chatHeader.agentMemory')}
                 aria-label={t('chatHeader.agentMemory')}
@@ -6925,7 +6967,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                 <button
                   type="button"
                   onClick={handleOpenSettings}
-                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                   className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
                   title={settingsLabel}
                   aria-label={settingsLabel}
@@ -6950,7 +6991,6 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     resetAndClose();
                   }
                 }}
-                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
                 title={t('chat.overlay.closeWindow')}
                 aria-label={t('chat.overlay.closeWindow')}

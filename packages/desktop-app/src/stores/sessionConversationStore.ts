@@ -17,6 +17,11 @@ import { crossWindowSync } from './crossWindowSync';
 type SessionContext = SessionConversation['sessionContext'];
 type LastDialogKind = SessionContext['lastDialogKind'];
 
+const stripConversationSnapshots = (conversation: SessionConversation): SessionConversation => {
+  const { liveStreamSnapshots: _liveStreamSnapshots, ...rest } = conversation;
+  return rest as SessionConversation;
+};
+
 const normalizeDialogTimestamp = (value: unknown): number => {
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value;
@@ -199,14 +204,15 @@ export const useSessionConversationStore = create<SessionConversationState>()(
     conversations: {},
 
     updateConversation: (sessionId, conversation) => {
+      const sanitizedConversation = stripConversationSnapshots(conversation);
       set(state => {
         const existing = state.conversations[sessionId];
         const mergedSessionContext = mergeSessionContext(
           existing?.sessionContext,
-          conversation.sessionContext
+          sanitizedConversation.sessionContext
         );
 
-        const nextMessages = conversation.messages ?? [];
+        const nextMessages = sanitizedConversation.messages ?? [];
         const existingMessages = existing?.messages ?? [];
 
         const existingSignatures = new Set<string>();
@@ -263,7 +269,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
             conversations: {
               ...state.conversations,
               [sessionId]: {
-                ...conversation,
+                ...sanitizedConversation,
                 ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
               },
             },
@@ -289,7 +295,7 @@ export const useSessionConversationStore = create<SessionConversationState>()(
           conversations: {
             ...state.conversations,
             [sessionId]: {
-              ...conversation,
+              ...sanitizedConversation,
               messages: mergedMessages,
               ...(mergedSessionContext ? { sessionContext: mergedSessionContext } : {}),
             },

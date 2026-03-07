@@ -13,6 +13,7 @@ import { resolveSharedCliPaths } from './container-paths';
 import { ContainerBackendManager, ContainerRuntime, ContainerSession } from './container-service';
 import { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import { writeSessionConfigFile } from '../chat/session-config-utils';
+import { clearSessionTimeline, hasSessionTimelineEntries } from '../chat/session-timeline-log';
 import { SessionManager } from './session-manager';
 type FsDirent = import('fs').Dirent;
 import { AgentManagementService } from '../agent/agent-management-service';
@@ -610,15 +611,8 @@ export class WarmSessionManager {
       }
 
       // Skip sessions that have existing conversation data (stale sessions)
-      const conversationPath = path.join(sessionPath, 'conversation.jsonl');
-      try {
-        const conversationStat = await fs.stat(conversationPath);
-        if (conversationStat.size > 0) {
-          // Session has conversation data, not safe to reuse
-          continue;
-        }
-      } catch {
-        // No conversation file or can't read it - that's fine for a warm session
+      if (hasSessionTimelineEntries(sessionPath)) {
+        continue;
       }
 
       const configVersion = this.normalizeAgentVersion(config.agentVersion ?? normalizedVersion);
@@ -775,8 +769,7 @@ export class WarmSessionManager {
 
     // Clear conversation data so recycled sessions start fresh
     try {
-      const conversationPath = path.join(record.workingDirectory, 'conversation.jsonl');
-      await fs.writeFile(conversationPath, '', 'utf-8');
+      clearSessionTimeline(record.workingDirectory);
     } catch (clearError) {
       console.warn(
         `⚠️ [WarmSessionManager] Failed to clear conversation for ${sessionId}:`,

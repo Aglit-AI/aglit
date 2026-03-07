@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { PathManager } from '../../../../../utils/path-manager';
+import { readRecentSessionTimelineEntries } from '../../../../chat/session-timeline-log';
 
 export const TOOL_RESPONSE_PREVIEW_LIMIT = 500;
 
@@ -27,31 +28,23 @@ export function loadConversationHistory(options: {
     'sessions',
     sessionId
   );
-  const logPath = path.join(sessionPath, 'conversation.jsonl');
-
-  if (!fs.existsSync(logPath)) {
+  if (!fs.existsSync(sessionPath)) {
     return [];
   }
 
-  const lines = fs
-    .readFileSync(logPath, 'utf-8')
-    .trim()
-    .split('\n')
-    .filter(line => line.trim().length > 0);
-
   const entries: ChatHistoryEntry[] = [];
-  for (const line of lines) {
+  for (const record of readRecentSessionTimelineEntries(sessionPath, { limit })) {
     try {
-      const record = JSON.parse(line);
       if (!record || typeof record !== 'object' || typeof record.role !== 'string') {
         continue;
       }
 
+      const rawContent = record.content as unknown;
       let content = '';
-      if (typeof record.content === 'string') {
-        content = record.content;
-      } else if (Array.isArray(record.content)) {
-        content = record.content
+      if (typeof rawContent === 'string') {
+        content = rawContent;
+      } else if (Array.isArray(rawContent)) {
+        content = rawContent
           .map((chunk: any) => (typeof chunk?.text === 'string' ? chunk.text : ''))
           .filter(Boolean)
           .join('\n');
@@ -77,7 +70,7 @@ export function loadConversationHistory(options: {
         toolName: typeof record.tool_name === 'string' ? record.tool_name : undefined,
       });
     } catch (error) {
-      console.warn('⚠️ [ChatHistoryUtils] Failed to parse conversation log line:', error);
+      console.warn('⚠️ [ChatHistoryUtils] Failed to parse session timeline entry:', error);
     }
   }
 

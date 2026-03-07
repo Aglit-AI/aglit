@@ -453,11 +453,9 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     [user?.firstName, user?.lastName, user?.email]
   );
 
-  // Read session data from sessionConversationStore
-  const conversations = useSessionConversationStore(state => state.conversations);
-  const conversation = useMemo(
-    () => (resolvedSessionId ? (conversations[resolvedSessionId] ?? null) : null),
-    [conversations, resolvedSessionId]
+  // Read only the active session from the shared conversation store.
+  const conversation = useSessionConversationStore(state =>
+    resolvedSessionId ? (state.conversations[resolvedSessionId] ?? null) : null
   );
   const hasExistingMessages = useMemo(() => {
     const messages = conversation?.messages ?? [];
@@ -1864,11 +1862,13 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
     );
     const hasStreamingActivity = Boolean(
       streamingText &&
-        !streamingText.trim().startsWith('{') &&
-        !streamingText.trim().startsWith('[') &&
-        streamingText.trim().length > 0
+      !streamingText.trim().startsWith('{') &&
+      !streamingText.trim().startsWith('[') &&
+      streamingText.trim().length > 0
     );
-    const hasActiveSessionWork = Boolean(effectiveIsLoading || isWaitingForResponse || hasStreamingActivity);
+    const hasActiveSessionWork = Boolean(
+      effectiveIsLoading || isWaitingForResponse || hasStreamingActivity
+    );
 
     const shouldWaitForHydration = Boolean(sessionId) && !conversationHydrated;
 
@@ -1915,7 +1915,7 @@ export const VoiceChatContainer = memo(function VoiceChatContainer({
                     ? 'hasInitialDialogContent'
                     : hasActiveSessionWork
                       ? 'sessionAlreadyActive'
-                    : 'skipIntro',
+                      : 'skipIntro',
       });
       return;
     }

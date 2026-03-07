@@ -856,6 +856,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       try {
         const extensionResult = await this.navigateWithChromeExtension(
           sessionId,
+          windowId,
           url,
           options,
           agentId
@@ -900,6 +901,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       try {
         const extensionFallback = await this.navigateWithChromeExtension(
           sessionId,
+          windowId,
           url,
           options,
           agentId
@@ -1181,6 +1183,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   private async navigateWithChromeExtension(
     sessionId: string,
+    windowId: string | undefined,
     url: string,
     options: BrowserSecurityOptions,
     agentId: string
@@ -1190,13 +1193,23 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
     const openInBackground = options.openInBackground === true;
+    const windowScopedSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
+    const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
+    const windowIdTabId =
+      normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
+        ? Number.parseInt(normalizedWindowId, 10)
+        : undefined;
     const trackedSessionTabId = this.getExtensionSession(sessionId)?.tabId;
     const targetTabId =
       typeof options.tabId === 'number'
         ? options.tabId
-        : typeof trackedSessionTabId === 'number'
-          ? trackedSessionTabId
-          : undefined;
+        : typeof windowScopedSession?.tabId === 'number'
+          ? windowScopedSession.tabId
+          : typeof windowIdTabId === 'number'
+            ? windowIdTabId
+            : typeof trackedSessionTabId === 'number'
+              ? trackedSessionTabId
+              : undefined;
     const shouldOpenInNewTab =
       (options.openInNewTab === true || (openInBackground && targetTabId === undefined)) &&
       targetTabId === undefined;

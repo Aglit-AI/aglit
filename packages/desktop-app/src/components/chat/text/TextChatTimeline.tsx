@@ -16,6 +16,7 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { Bot, ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
@@ -251,6 +252,20 @@ const isAssistantThoughtMessage = (
 const MAX_TOOL_START_SKEW_MS = 2 * 60 * 1000;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_INTERVAL_MS = 4200;
 const EXAMPLE_CAROUSEL_AUTO_SWIPE_DURATION_MS = 1800;
+const TIMELINE_VIRTUALIZATION_MIN_ITEMS = 60;
+const TIMELINE_VIRTUALIZATION_OVERSCAN = 10;
+const TIMELINE_ESTIMATED_ITEM_HEIGHT_PX = 140;
+const TIMELINE_OLDER_HISTORY_TRIGGER_PX = 72;
+
+const buildTimelineItemKey = (
+  sessionId: string,
+  item: TextChatTimelineItem,
+  index: number
+): string => {
+  const timestampKey = item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
+  const keyPrefix = item.type === 'message' ? 'message' : 'tool';
+  return `${keyPrefix}-${sessionId}-${index}-${timestampKey}`;
+};
 
 const resolveToolTimelineTimestamp = (tool: ToolExecutionRecord | undefined): number => {
   if (!tool) {
@@ -1657,6 +1672,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return collapseAssistantTimelineItems(items, session.toolExecutions ?? []);
   }, [items, session.toolExecutions]);
+  const shouldVirtualizeTimeline = displayItems.length >= TIMELINE_VIRTUALIZATION_MIN_ITEMS;
   const autoApproveTools = session.sessionContext?.autoApproveTools === true;
   const isFinalizationApproval = useMemo(() => {
     if (!pendingToolApproval?.tool) {
@@ -2259,12 +2275,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
 
     const raf = requestAnimationFrame(() => {
-      setIsAtBottom(true);
       scrollToTimelineEnd('smooth');
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [displayItems, scrollToTimelineEnd]);
+  }, [displayItems, isAtBottom, scrollToTimelineEnd]);
 
   const didInitialScrollRef = useRef(false);
 
@@ -2326,11 +2341,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       previousItemCountRef.current = displayItems.length;
       return;
     }
-    if (displayItems.length > previousItemCountRef.current && isAtBottom) {
+    if (displayItems.length > previousItemCountRef.current && isAtBottom && !loadingOlderHistory) {
       scrollToTimelineEnd('auto');
     }
     previousItemCountRef.current = displayItems.length;
-  }, [displayItems.length, isAtBottom, scrollToTimelineEnd]);
+  }, [displayItems.length, isAtBottom, loadingOlderHistory, scrollToTimelineEnd]);
 
   useLayoutEffect(() => {
     const restoreState = olderHistoryRestoreRef.current;
@@ -2347,18 +2362,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, [displayItems.length, loadingOlderHistory]);
 
   useEffect(() => {
-    if (!isAtBottom || !displayItems.length || !scrollContainerRef.current) {
-      return;
-    }
-
-    const raf = requestAnimationFrame(() => {
-      scrollToTimelineEnd('auto');
-    });
-
-    return () => cancelAnimationFrame(raf);
-  }, [displayItems, isAtBottom, scrollToTimelineEnd]);
-
-  useEffect(() => {
     const wasStreaming = previousStreamingRef.current;
     previousStreamingRef.current = isStreaming;
 
@@ -2372,7 +2375,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
     const raf = requestAnimationFrame(() => {
       scrollToTimelineEnd('smooth');
-      setIsAtBottom(true);
     });
 
     return () => cancelAnimationFrame(raf);
@@ -2404,20 +2406,19 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       return;
     }
 
-    if (!scrollContainerRef.current) {
+    if (!scrollContainerRef.current || loadingOlderHistory) {
       return;
     }
 
     // Use multiple RAF frames to ensure DOM has updated with the new message
     const raf = requestAnimationFrame(() => {
       requestAnimationFrame(() => {
-        setIsAtBottom(true);
         scrollToTimelineEnd('smooth');
       });
     });
 
     return () => cancelAnimationFrame(raf);
-  }, [userMessageSentCounter, scrollToTimelineEnd]);
+  }, [isAtBottom, loadingOlderHistory, userMessageSentCounter, scrollToTimelineEnd]);
 
   const renderTimelineItem = (
     item: TextChatTimelineItem,
@@ -2461,35 +2462,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     );
   };
 
-  const attachScrollContainer = useCallback((node: HTMLDivElement | null) => {
-    if (scrollContainerRef.current === node) {
-      return;
-    }
-
-    if (scrollContainerRef.current && updateIsAtBottomRef.current) {
-      scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
-    }
-
-    scrollContainerRef.current = node;
-
-    if (!node) {
-      return;
-    }
-
-    const handleScroll = () => {
-      const threshold = 200;
-      const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-      setIsAtBottom(distanceFromBottom <= threshold);
-    };
-
-    updateIsAtBottomRef.current = handleScroll;
-    node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
-
-    requestAnimationFrame(() => {
-      handleScroll();
-    });
-  }, []);
-
   const handleLoadOlderHistory = useCallback(async () => {
     if (!onLoadOlderHistory || loadingOlderHistory) {
       return;
@@ -2508,6 +2480,47 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     await Promise.resolve(onLoadOlderHistory());
   }, [loadingOlderHistory, onLoadOlderHistory, trackTimelineEvent]);
 
+  const attachScrollContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (scrollContainerRef.current === node) {
+        return;
+      }
+
+      if (scrollContainerRef.current && updateIsAtBottomRef.current) {
+        scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+
+      scrollContainerRef.current = node;
+
+      if (!node) {
+        return;
+      }
+
+      const handleScroll = () => {
+        const threshold = 200;
+        const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        setIsAtBottom(distanceFromBottom <= threshold);
+
+        if (
+          node.scrollTop <= TIMELINE_OLDER_HISTORY_TRIGGER_PX &&
+          hasOlderHistory &&
+          onLoadOlderHistory &&
+          !loadingOlderHistory
+        ) {
+          void handleLoadOlderHistory();
+        }
+      };
+
+      updateIsAtBottomRef.current = handleScroll;
+      node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
+
+      requestAnimationFrame(() => {
+        handleScroll();
+      });
+    },
+    [handleLoadOlderHistory, hasOlderHistory, loadingOlderHistory, onLoadOlderHistory]
+  );
+
   useEffect(() => {
     return () => {
       if (scrollContainerRef.current && updateIsAtBottomRef.current) {
@@ -2517,11 +2530,11 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   }, []);
 
   const renderedItems = useMemo(() => {
+    if (shouldVirtualizeTimeline) {
+      return [];
+    }
     return displayItems.map((item, index) => {
-      const timestampKey =
-        item.timestamp instanceof Date ? item.timestamp.getTime() : item.timestamp;
-      const keyPrefix = item.type === 'message' ? 'message' : 'tool';
-      const key = `${keyPrefix}-${session.id}-${index}-${timestampKey}`;
+      const key = buildTimelineItemKey(session.id, item, index);
 
       return (
         <div key={key} className="pb-2 last:pb-0">
@@ -2529,7 +2542,16 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         </div>
       );
     });
-  }, [displayItems, session.id, renderTimelineItem]);
+  }, [displayItems, renderTimelineItem, session.id, shouldVirtualizeTimeline]);
+  const rowVirtualizer = useVirtualizer({
+    count: displayItems.length,
+    getScrollElement: () => scrollContainerRef.current,
+    estimateSize: () => TIMELINE_ESTIMATED_ITEM_HEIGHT_PX,
+    overscan: TIMELINE_VIRTUALIZATION_OVERSCAN,
+    getItemKey: index => buildTimelineItemKey(session.id, displayItems[index], index),
+    enabled: shouldVirtualizeTimeline,
+  });
+  const virtualItems = rowVirtualizer.getVirtualItems();
 
   const hidePrewarmStreaming =
     !showHiddenMessages &&
@@ -2623,7 +2645,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const thinkingText = t('chat.thinking');
   const thinkingBannerElement = showThinkingBanner ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+      <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
           <Bot size={14} className="text-emerald-400" />
           <span className="text-xs font-semibold uppercase text-emerald-300">
@@ -2654,7 +2676,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const pendingApprovalBanner =
       pendingApproval && onOpenApprovalDialog ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div>
               <p className="text-sm font-semibold text-white">
                 {pendingApproval.type === 'manual'
@@ -2681,7 +2703,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     const thinkingBanner =
       showStreamingBanner && !shouldShowPendingApprovalBanner ? (
         <div className={`mt-4 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+          <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/70 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
             <div className="flex items-center gap-2 text-xs uppercase tracking-wide text-slate-200/90">
               <Bot size={14} className="text-emerald-400" />
               <span className="text-xs font-semibold uppercase text-emerald-300">
@@ -2861,7 +2883,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   // Shows even when approval dialog is open (visible behind the dialog)
   const pendingApprovalBannerElement = pendingApproval ? (
     <div className={`pb-2 last:pb-0 flex w-full justify-start ${timelineMessagePaddingClass}`}>
-      <div className="w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
+      <div className="chat-message-font w-full max-w-[720px] flex items-center gap-3 rounded-3xl border border-blue-400/40 bg-slate-900/80 px-4 py-4 shadow-[0_18px_42px_rgba(15,23,42,0.55)]">
         <div>
           <p className="text-sm font-semibold text-white">
             {pendingApproval.type === 'manual'
@@ -2892,7 +2914,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     hasStreamingText && cleanStreamingText ? (
       <div className="pb-2 last:pb-0">
         <div className={`flex justify-start ${timelineMessagePaddingClass}`}>
-          <div className="w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
+          <div className="chat-message-font w-full max-w-[720px] rounded-3xl border border-slate-800/60 bg-slate-900/70 px-4 py-4 break-words relative overflow-hidden transition-all duration-150">
             <div className="relative z-10">
               <div className="mb-2 flex items-center gap-2 text-xs uppercase tracking-wide text-slate-400">
                 <MessageCircle size={16} className="text-sky-300" />
@@ -2919,21 +2941,44 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         className="session-timeline-virtuoso flex-1 min-h-0 w-full overflow-y-auto"
       >
         <div className={`flex flex-col justify-end min-h-full ${timelineConversationPaddingClass}`}>
-          {(hasOlderHistory || loadingOlderHistory) && onLoadOlderHistory ? (
+          {loadingOlderHistory ? (
             <div className={`pb-3 flex w-full justify-center ${timelineMessagePaddingClass}`}>
-              <button
-                type="button"
-                onClick={() => void handleLoadOlderHistory()}
-                disabled={loadingOlderHistory}
-                className="rounded-full border border-slate-700/80 bg-slate-900/80 px-4 py-1.5 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-sky-200 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loadingOlderHistory
-                  ? t('chat.timeline.loadingOlderHistory')
-                  : t('chat.timeline.loadOlderHistory')}
-              </button>
+              <div className="rounded-full border border-slate-700/70 bg-slate-900/70 px-3 py-1 text-[11px] font-medium text-slate-300">
+                {t('chat.timeline.loadingOlderHistory')}
+              </div>
             </div>
           ) : null}
-          {renderedItems}
+          {shouldVirtualizeTimeline ? (
+            <div
+              className="relative w-full"
+              style={{ height: `${Math.max(rowVirtualizer.getTotalSize(), 1)}px` }}
+            >
+              {virtualItems.map(virtualItem => {
+                const item = displayItems[virtualItem.index];
+                if (!item) {
+                  return null;
+                }
+                const key = buildTimelineItemKey(session.id, item, virtualItem.index);
+                return (
+                  <div
+                    key={key}
+                    className="absolute left-0 top-0 w-full"
+                    style={{ transform: `translateY(${virtualItem.start}px)` }}
+                  >
+                    <div
+                      ref={rowVirtualizer.measureElement}
+                      data-index={virtualItem.index}
+                      className={virtualItem.index === displayItems.length - 1 ? '' : 'pb-2'}
+                    >
+                      {renderTimelineItem(item, virtualItem.index)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            renderedItems
+          )}
           {streamingTextElement}
           {thinkingBannerElement}
           {pendingApprovalBannerElement}

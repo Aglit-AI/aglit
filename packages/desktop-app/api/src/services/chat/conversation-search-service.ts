@@ -4,6 +4,11 @@ import * as path from 'path';
 import { inject, singleton } from 'tsyringe';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { stripPastedTags } from '../../utils/text-utils';
+import {
+  getSessionTimelineLastModified,
+  hasSessionTimelineEntries,
+  readAllSessionTimelineEntries,
+} from './session-timeline-log';
 
 const VERBOSE_SEARCH_LOGS = process.env.AGLIT_VERBOSE_SEARCH_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_SEARCH_LOGS
@@ -30,7 +35,7 @@ interface IndexedSession {
 
 /**
  * Service for full-text search across conversation history using SQLite FTS5.
- * Indexes conversation.jsonl files and provides fast search capabilities.
+ * Indexes session timeline logs and provides fast search capabilities.
  */
 @singleton()
 export class ConversationSearchService {
@@ -263,14 +268,11 @@ export class ConversationSearchService {
       'sessions',
       sessionId,
     ]);
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-
-    if (!fs.existsSync(conversationLogPath)) {
+    if (!hasSessionTimelineEntries(sessionPath)) {
       return 'skipped';
     }
 
-    const stat = fs.statSync(conversationLogPath);
-    const fileMtime = stat.mtimeMs;
+    const fileMtime = getSessionTimelineLastModified(sessionPath);
 
     // Check if already indexed and up to date
     const existing = db
@@ -281,8 +283,7 @@ export class ConversationSearchService {
       return 'skipped';
     }
 
-    // Extract text content from conversation.jsonl
-    const content = this.extractConversationText(conversationLogPath);
+    const content = this.extractConversationText(sessionPath);
     if (!content || content.trim().length === 0) {
       return 'skipped';
     }
@@ -319,23 +320,22 @@ export class ConversationSearchService {
   }
 
   /**
-   * Extract all text content from a conversation.jsonl file
+   * Extract all text content from a session timeline.
    */
-  private extractConversationText(conversationLogPath: string): string {
+  private extractConversationText(sessionPath: string): string {
     try {
-      const content = fs.readFileSync(conversationLogPath, 'utf-8');
-      const lines = content.split('\n').filter(line => line.trim());
       const textParts: string[] = [];
 
-      for (const line of lines) {
+      for (const entry of readAllSessionTimelineEntries(sessionPath)) {
         try {
-          const entry = JSON.parse(line);
           const entryMetadata =
-            entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : {};
+            entry.metadata && typeof entry.metadata === 'object'
+              ? (entry.metadata as Record<string, unknown>)
+              : {};
           const hiddenFromConversation =
             entry.hiddenFromConversation === true ||
-            entryMetadata.hiddenFromConversation === true ||
-            entryMetadata.excludeFromLLM === true;
+            (entryMetadata.hiddenFromConversation as boolean | undefined) === true ||
+            (entryMetadata.excludeFromLLM as boolean | undefined) === true;
           if (hiddenFromConversation) {
             continue;
           }
@@ -344,8 +344,11 @@ export class ConversationSearchService {
           if (entry.content) {
             if (typeof entry.content === 'string') {
               textParts.push(stripPastedTags(entry.content));
-            } else if (typeof entry.content === 'object' && entry.content.content) {
-              textParts.push(stripPastedTags(String(entry.content.content)));
+            } else if (typeof entry.content === 'object' && entry.content) {
+              const contentRecord = entry.content as Record<string, unknown>;
+              if (contentRecord.content !== undefined) {
+                textParts.push(stripPastedTags(String(contentRecord.content)));
+              }
             }
           }
 
@@ -369,7 +372,7 @@ export class ConversationSearchService {
       return textParts.join('\n');
     } catch (error) {
       console.warn(
-        `⚠️ [ConversationSearchService] Failed to read conversation log: ${conversationLogPath}`,
+        `⚠️ [ConversationSearchService] Failed to read session timeline: ${sessionPath}`,
         error
       );
       return '';
@@ -403,17 +406,13 @@ export class ConversationSearchService {
     }
 
     // Try to get title from first user message if not in config
-    const conversationLogPath = path.join(sessionPath, 'conversation.jsonl');
-    if (fs.existsSync(conversationLogPath)) {
+    if (hasSessionTimelineEntries(sessionPath)) {
       try {
-        const content = fs.readFileSync(conversationLogPath, 'utf-8');
-        const lines = content.split('\n').filter(line => line.trim());
-        const stat = fs.statSync(conversationLogPath);
-        lastActivity = stat.mtimeMs;
+        const entries = readAllSessionTimelineEntries(sessionPath);
+        lastActivity = getSessionTimelineLastModified(sessionPath);
 
-        for (const line of lines) {
+        for (const entry of entries) {
           try {
-            const entry = JSON.parse(line);
             if (entry.role === 'user' && entry.content && typeof entry.content === 'string') {
               const preview = stripPastedTags(entry.content)
                 .trim()
