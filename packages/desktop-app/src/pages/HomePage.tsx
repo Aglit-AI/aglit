@@ -1,6 +1,7 @@
 import analyticsService from '@/analytics';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
+import { HomeBackgroundLocationBadge } from '@/components/chat/dialog/HomeBackgroundMetadata';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
@@ -884,6 +885,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
         </div>
       ) : null}
+      {activeBackground?.locationLabel ? (
+        <div className="pointer-events-none absolute left-6 top-5 z-10 sm:left-10 sm:top-6 lg:left-12">
+          <HomeBackgroundLocationBadge background={activeBackground} />
+        </div>
+      ) : null}
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />
@@ -1115,7 +1121,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             <section className="mt-6 sm:mt-8">
               <button
                 type="button"
-                onClick={() => openSettings()}
+                onClick={() => openSettings('account', 'account-anywhere-access')}
                 className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
               >
                 <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">

@@ -285,7 +285,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
-  const { defaultTab, openSettings: openSettingsDialog } = useSettingsStore();
+  const { defaultTab, defaultSection, openSettings: openSettingsDialog } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
@@ -1283,12 +1283,20 @@ export const SettingsDialog = memo(function SettingsDialog({
       return;
     }
 
-    setActiveSettingsSectionId(previous =>
-      settingsSectionItems.some(item => item.id === previous)
+    const requestedSection =
+      typeof defaultSection === 'string' && defaultSection.trim().length > 0
+        ? defaultSection
+        : null;
+
+    setActiveSettingsSectionId(previous => {
+      if (requestedSection && settingsSectionItems.some(item => item.id === requestedSection)) {
+        return requestedSection;
+      }
+      return settingsSectionItems.some(item => item.id === previous)
         ? previous
-        : settingsSectionItems[0]?.id || ''
-    );
-  }, [isOpen, settingsSectionItems, settingsTab]);
+        : settingsSectionItems[0]?.id || '';
+    });
+  }, [defaultSection, isOpen, settingsSectionItems, settingsTab]);
 
   const selectedTeamUsers = useMemo(() => {
     if (!selectedTeamId) {

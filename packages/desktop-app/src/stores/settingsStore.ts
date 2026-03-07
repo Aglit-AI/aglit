@@ -14,18 +14,25 @@ export type SettingsTab =
 interface SettingsState {
   isOpen: boolean;
   defaultTab: SettingsTab;
-  openSettings: (tab?: SettingsTab) => void;
+  defaultSection: string | null;
+  openSettings: (tab?: SettingsTab, section?: string | null) => void;
   closeSettings: () => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
   crossWindowSync<SettingsState>('settings-store', {
-    include: ['isOpen', 'defaultTab'],
+    include: ['isOpen', 'defaultTab', 'defaultSection'],
     debounceMs: 50,
   })(set => ({
     isOpen: false,
     defaultTab: 'menu',
-    openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'menu' }),
-    closeSettings: () => set({ isOpen: false }),
+    defaultSection: null,
+    openSettings: (tab?: SettingsTab, section?: string | null) =>
+      set({
+        isOpen: true,
+        defaultTab: tab ?? 'menu',
+        defaultSection: section ?? null,
+      }),
+    closeSettings: () => set({ isOpen: false, defaultSection: null }),
   }))
 );
