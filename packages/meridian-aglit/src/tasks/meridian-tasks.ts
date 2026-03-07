@@ -12,8 +12,6 @@ export const MERIDIAN_TASKS: AglitTaskTemplate[] = [
     autoApproveTools: true,
     message: `Open Meridian and run this smoke test.
 
-Meridian app location on macOS: /Applications/Meridian.app
-
 Use only: p1_terminal, p1_browser, p1_todo, p1_system.
 
 QA role and goal:
@@ -22,24 +20,10 @@ QA role and goal:
 - Do not optimize for easy pass/fail; use visible evidence and one targeted retry when needed.
 
 Steps:
-1. For every shell command in steps 2-5, use p1_terminal with action="type" (not query/read-only mode).
-2. Find bundle id:
-   mdls -name kMDItemCFBundleIdentifier -raw /Applications/Meridian.app
-3. Before opening Meridian, best-effort quit any already-running Meridian instance so attach does not reuse a stale non-automation process. If the prompt context or frontmost windows already show Meridian, still do this full quit-and-relaunch sequence first:
-   osascript -e 'tell application "Meridian" to quit' || true
-   pkill -x Meridian || true
-   sleep 2
-4. Open app:
-   open -g -a "/Applications/Meridian.app"
-5. Wait 4-6 seconds after open so Electron automation has time to expose its debugging endpoint.
-6. Attach debugger with p1_browser attach_debugger:
-   action="attach_debugger"
-   electronAutomationAppId="com.meridian.desktop"
-   windowId="electron-automation:com.meridian.desktop"
-   runtime="electron-automation"
-   Do not derive the attach target from the bundle id.
-   If the first attach attempt times out or cannot find the endpoint, wait 4-6 seconds and retry exactly once with the same app id, window id, and runtime.
-   Do not invent alternative app IDs, bundle IDs, or window IDs.
+1. For every shell command in steps 2-3, use p1_terminal with action="type" (not query/read-only mode).
+2. Start from a fresh Meridian app launch using your standard Meridian relaunch flow from the agent instructions.
+3. Attach with the standard Meridian electron-automation target from the agent instructions.
+   If the first attach attempt times out or cannot find the endpoint, wait 4-6 seconds and retry exactly once with the same target.
    If both attach attempts fail, treat that as an electron-automation configuration blocker.
 7. Create exactly 3 todos and execute these checks:
    - Create a new file and type "diag-1" in a grid cell.
@@ -76,7 +60,6 @@ Interaction policy (strict):
 - For "diag-1", use type_text with submit_command=false.
 - For each prompt, focus input and use type_text with submit_command=true (Enter submit) for the exact prompt text.
 - Do not click send/attachment icons to submit prompts.
-- Meridian Agent chat input is in the right panel near the bottom ("Ask me anything about your spreadsheet...").
 - For prompt focus clicks, target the right panel input region only (on 1366x768 this is roughly x>=950, y>=640). Do not use center-sheet coordinates for chat focus.
 - After a prompt-focus click, capture a new view and confirm focus is in the chat input area (not a grid cell/formula bar) before typing.
 - If generated output is not visible yet, use targeted p1_browser scroll in the relevant panel, then capture a fresh view and use that refreshed frame as evidence.

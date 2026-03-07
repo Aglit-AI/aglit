@@ -35,6 +35,28 @@ function run(): void {
     'Manifest should define Lucas (Meridian) as the primary assistant.'
   );
   assert(!agent?.securityConfig, 'Meridian Lucas should not enforce profile constraints.');
+  assert(
+    /\/Applications\/Meridian\.app/i.test(agent.systemPrompt || ''),
+    'Meridian Lucas prompt should document the macOS Meridian app path.'
+  );
+  assert(
+    /electronAutomationAppId="com\.meridian\.desktop"|windowId="electron-automation:com\.meridian\.desktop"/i.test(
+      agent.systemPrompt || ''
+    ),
+    'Meridian Lucas prompt should document the canonical Meridian electron-automation target.'
+  );
+  assert(
+    /do not derive .*bundle id|do not invent alternate app ids|do not invent alternate .*window ids/i.test(
+      agent.systemPrompt || ''
+    ),
+    'Meridian Lucas prompt should forbid inventing alternate Meridian attach targets.'
+  );
+  assert(
+    /right-side panel|right-side panel near the bottom|ask me anything about your spreadsheet/i.test(
+      agent.systemPrompt || ''
+    ),
+    'Meridian Lucas prompt should describe the Meridian chat input location.'
+  );
   assert(Array.isArray(agent?.toolIds), 'Expected Meridian Lucas toolIds to be configured.');
   const requiredTools = [
     'p1_chat',
@@ -71,30 +93,20 @@ function run(): void {
 
     if (taskTemplate.id === 'meridian-smoke-test-on-demand') {
       assert(
-        /attach_debugger|action="attach_debugger"|electronAutomationAppId="com\.meridian\.desktop"|windowId="electron-automation:com\.meridian\.desktop"/i.test(
+        /standard Meridian relaunch flow from the agent instructions|standard Meridian electron-automation target from the agent instructions/i.test(
           message
         ),
-        'Smoke test should explicitly describe attach_debugger with the Meridian automation app id.'
+        'Smoke test should defer shared Meridian desktop context to the agent instructions.'
       );
       assert(
-        /quit any already-running Meridian instance|osascript -e 'tell application "Meridian" to quit'|pkill -x Meridian/i.test(
+        /If the first attach attempt times out|retry exactly once|electron-automation configuration blocker/i.test(
           message
         ),
-        'Smoke test should require a best-effort Meridian quit before relaunching for attach.'
+        'Smoke test should keep the attach retry/blocker policy explicit.'
       );
       assert(
         /p1_terminal with action="type"|action="type" \(not query\/read-only mode\)/i.test(message),
         'Smoke test should require p1_terminal action="type" for the shell command sequence.'
-      );
-      assert(
-        /wait 4-6 seconds after open|first attach attempt times out|retry exactly once/i.test(
-          message
-        ),
-        'Smoke test should explicitly describe the wait-and-retry attach sequence.'
-      );
-      assert(
-        /do not invent alternative app ids|do not invent alternative .*window ids/i.test(message),
-        'Smoke test should forbid alternative attach target ids on retry.'
       );
       assert(
         /create a checker board/i.test(message),
@@ -140,7 +152,7 @@ function run(): void {
         'Smoke test should not include p1_file in the allowed-tool list.'
       );
       assert(
-        /right panel[\s\S]*ask me anything|x>=950|center-sheet coordinates/i.test(message),
+        /right panel|x>=950|center-sheet coordinates/i.test(message),
         'Smoke test should constrain chat-input focus clicks to the right chat panel.'
       );
       assert(
