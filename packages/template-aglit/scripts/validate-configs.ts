@@ -31,6 +31,14 @@ function run(): void {
   assert(cloudflareAgent, 'Template Cloudflare security agent is required.');
   assert(redditAgent, 'Template Reddit moderation agent is required.');
   assert(
+    manifest.primaryAssistantAgentId === 'template-cloudflare-security-agent',
+    'Template manifest should define the Cloudflare agent as primaryAssistantAgentId.'
+  );
+  assert(
+    manifest.primaryAssistantName === 'Ethan',
+    'Template manifest should define Ethan as the primary assistant.'
+  );
+  assert(
     cloudflareAgent.name === 'Ethan',
     'Template Cloudflare agent should use human name Ethan.'
   );

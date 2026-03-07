@@ -99,6 +99,7 @@ import {
   MessageSquare,
   Paperclip,
   Plus,
+  RefreshCw,
   Search,
   Send,
   Server,
@@ -623,6 +624,47 @@ type RemoteSessionRecord = {
   serverPublicKey?: string;
 };
 
+const hasStoredRemoteSessionForDevice = (
+  sessionMap: Record<string, RemoteSessionRecord>,
+  deviceId: string | null | undefined
+): boolean => {
+  const normalizedDeviceId = typeof deviceId === 'string' ? deviceId.trim() : '';
+  if (!normalizedDeviceId) {
+    return false;
+  }
+  const record = sessionMap[normalizedDeviceId];
+  return Boolean(record?.sessionId && record?.sessionToken);
+};
+
+const pickPreferredRemoteDesktopDeviceId = (
+  devices: RemoteDesktopDevice[],
+  sessionMap: Record<string, RemoteSessionRecord>,
+  excludeId?: string | null
+): string | null => {
+  const normalizedExcludeId = typeof excludeId === 'string' ? excludeId.trim() : '';
+  const candidates = devices
+    .filter(device => {
+      const deviceId = device.deviceId?.trim();
+      return Boolean(deviceId) && device.enabled !== false && deviceId !== normalizedExcludeId;
+    })
+    .sort((left, right) => {
+      const leftHasSession = hasStoredRemoteSessionForDevice(sessionMap, left.deviceId);
+      const rightHasSession = hasStoredRemoteSessionForDevice(sessionMap, right.deviceId);
+      if (leftHasSession !== rightHasSession) {
+        return rightHasSession ? 1 : -1;
+      }
+      const leftTime = new Date(
+        left.lastSeen || left.lastUpdated || left.registeredAt || 0
+      ).getTime();
+      const rightTime = new Date(
+        right.lastSeen || right.lastUpdated || right.registeredAt || 0
+      ).getTime();
+      return rightTime - leftTime;
+    });
+
+  return candidates[0]?.deviceId ?? null;
+};
+
 type HomeScopeKind = 'all' | 'team' | 'organization' | 'company';
 
 type HomeScopeOption = {
@@ -751,6 +793,177 @@ const normalizeExamplePhrasePrompt = (value: string): string => {
     return '';
   }
   return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+};
+
+const parsePackageSlug = (value: unknown): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  const match = trimmed.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
+  return match?.[1]?.toLowerCase() ?? null;
+};
+
+const readManagedString = (
+  record: Record<string, unknown> | null,
+  key: string
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+  const value = record[key];
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const parseManagedSourceUrl = (value: unknown): MobileManagedSource | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  try {
+    const url = new URL(value);
+    const read = (key: string): string | undefined => {
+      const raw = url.searchParams.get(key);
+      if (typeof raw !== 'string') {
+        return undefined;
+      }
+      const trimmed = raw.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    };
+
+    return {
+      referenceId: read('referenceId'),
+      slug: read('slug'),
+      companyId: read('companyId'),
+      organizationId: read('organizationId'),
+      teamId: read('teamId'),
+    };
+  } catch {
+    return null;
+  }
+};
+
+const buildMobileScopeIdentity = (parts: {
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+}): string | null => {
+  const slug = (parts.slug ?? '').trim().toLowerCase();
+  const companyId = (parts.companyId ?? '').trim().toLowerCase();
+  const organizationId = (parts.organizationId ?? '').trim().toLowerCase();
+  const teamId = (parts.teamId ?? '').trim().toLowerCase();
+
+  if (!slug && !companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return `slug=${slug}|company=${companyId}|organization=${organizationId}|team=${teamId}`;
+};
+
+const resolveMobileManagedAgentSource = (agent: AgentSummary): MobileManagedSource | null => {
+  const agentRecord = agent as Record<string, unknown>;
+  const managedSource =
+    agentRecord.managedSource && typeof agentRecord.managedSource === 'object'
+      ? (agentRecord.managedSource as Record<string, unknown>)
+      : null;
+  const importSource =
+    agentRecord.importSource && typeof agentRecord.importSource === 'object'
+      ? (agentRecord.importSource as Record<string, unknown>)
+      : null;
+  const sourceUrl =
+    readManagedString(managedSource, 'sourceUrl') || readManagedString(importSource, 'sourceUrl');
+  const parsedSourceUrl = parseManagedSourceUrl(sourceUrl);
+  const slug =
+    readManagedString(managedSource, 'slug') ||
+    parsedSourceUrl?.slug ||
+    parsePackageSlug(sourceUrl) ||
+    undefined;
+
+  if (
+    !readManagedString(managedSource, 'referenceId') &&
+    !parsedSourceUrl?.referenceId &&
+    !slug &&
+    !readManagedString(managedSource, 'companyId') &&
+    !parsedSourceUrl?.companyId &&
+    !readManagedString(managedSource, 'organizationId') &&
+    !parsedSourceUrl?.organizationId &&
+    !readManagedString(managedSource, 'teamId') &&
+    !parsedSourceUrl?.teamId
+  ) {
+    return null;
+  }
+
+  return {
+    referenceId: readManagedString(managedSource, 'referenceId') || parsedSourceUrl?.referenceId,
+    slug,
+    companyId: readManagedString(managedSource, 'companyId') || parsedSourceUrl?.companyId,
+    organizationId:
+      readManagedString(managedSource, 'organizationId') || parsedSourceUrl?.organizationId,
+    teamId: readManagedString(managedSource, 'teamId') || parsedSourceUrl?.teamId,
+  };
+};
+
+const referenceMatchesManagedSource = (
+  reference: HomeTrackedReference,
+  source: MobileManagedSource | null
+): boolean => {
+  if (!source) {
+    return false;
+  }
+
+  const referenceId = (reference.id ?? '').trim().toLowerCase();
+  const sourceReferenceId = (source.referenceId ?? '').trim().toLowerCase();
+  if (referenceId && sourceReferenceId && referenceId === sourceReferenceId) {
+    return true;
+  }
+
+  const referenceScope = buildMobileScopeIdentity(reference);
+  const sourceScope = buildMobileScopeIdentity(source);
+  return Boolean(referenceScope && sourceScope && referenceScope === sourceScope);
+};
+
+const shouldPreferHomeReference = (
+  candidate: HomeTrackedReference,
+  current: HomeTrackedReference
+): boolean => {
+  const candidateHasPrimaryAssistant = Boolean(candidate.primaryAssistantAgentId?.trim());
+  const currentHasPrimaryAssistant = Boolean(current.primaryAssistantAgentId?.trim());
+  if (candidateHasPrimaryAssistant !== currentHasPrimaryAssistant) {
+    return candidateHasPrimaryAssistant;
+  }
+
+  const candidateSpecificity =
+    Number(Boolean(candidate.teamId || candidate.teamName)) * 4 +
+    Number(Boolean(candidate.organizationId || candidate.organizationName)) * 2 +
+    Number(Boolean(candidate.companyId || candidate.companyName));
+  const currentSpecificity =
+    Number(Boolean(current.teamId || current.teamName)) * 4 +
+    Number(Boolean(current.organizationId || current.organizationName)) * 2 +
+    Number(Boolean(current.companyId || current.companyName));
+  if (candidateSpecificity !== currentSpecificity) {
+    return candidateSpecificity > currentSpecificity;
+  }
+
+  return candidate.id.localeCompare(current.id) > 0;
+};
+
+const dedupeHomeReferences = (references: HomeTrackedReference[]): HomeTrackedReference[] => {
+  const deduped = new Map<string, HomeTrackedReference>();
+
+  for (const reference of references) {
+    const scopeIdentity = buildMobileScopeIdentity(reference) || reference.id;
+    const existing = deduped.get(scopeIdentity);
+    if (!existing || shouldPreferHomeReference(reference, existing)) {
+      deduped.set(scopeIdentity, reference);
+    }
+  }
+
+  return Array.from(deduped.values());
 };
 
 const formatMetricPercent = (value: number | null | undefined): string =>
@@ -1209,6 +1422,7 @@ type HomeTrackedReference = {
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
 };
 
 type ChatLandingAglitOption = {
@@ -1225,12 +1439,21 @@ type ChatLandingAglitOption = {
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
+  primaryAssistantExamplePhrases?: string[];
 };
 
 type ChatLandingAglitSection = {
   key: 'user' | 'team' | 'organization' | 'company';
   label: 'User' | 'Team' | 'Organization' | 'Company';
   options: ChatLandingAglitOption[];
+};
+
+type MobileManagedSource = {
+  referenceId?: string;
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
 };
 
 type MobileHomeReferencesResponse = {
@@ -1273,6 +1496,7 @@ type ActiveChatTarget = {
   examplePhraseFilter?: string | string[] | null;
   mode?: ChatModeParam | null;
   initialSessionSnapshot?: SessionConversation | null;
+  openLoadingImmediately?: boolean;
 };
 
 const ROOT_AGENT_CONTEXT_IDS = {
@@ -1821,6 +2045,20 @@ const getChatLandingBadgeSubtitle = (option: ChatLandingAglitOption): string => 
   return parts.join(' > ') || 'Workspace';
 };
 
+const matchesAgentId = (agentId: string, candidateId: string): boolean => {
+  const normalizedAgentId = agentId.trim();
+  const normalizedCandidateId = candidateId.trim();
+  if (!normalizedAgentId || !normalizedCandidateId) {
+    return false;
+  }
+
+  if (normalizedAgentId === normalizedCandidateId) {
+    return true;
+  }
+
+  return parseCompositeAgentId(normalizedCandidateId).agentId === normalizedAgentId;
+};
+
 const truncatePreviewDebugText = (value: unknown, maxLength = 96): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
@@ -2290,6 +2528,7 @@ function AppContent(): React.JSX.Element {
   const [warmingChatTarget, setWarmingChatTarget] = useState<ActiveChatTarget | null>(null);
   const [mountedChatTarget, setMountedChatTarget] = useState<ActiveChatTarget | null>(null);
   const [chatReady, setChatReady] = useState(false);
+  const [appLifecycleState, setAppLifecycleState] = useState(AppState.currentState);
   const [loadedChatTargetKey, setLoadedChatTargetKey] = useState<string | null>(null);
   const [chatLandingDraft, setChatLandingDraft] = useState('');
   const [chatLandingSubmitting, setChatLandingSubmitting] = useState(false);
@@ -2327,6 +2566,7 @@ function AppContent(): React.JSX.Element {
     DEFAULT_CHAT_LANDING_AGLIT_ID
   );
   const [showChatLandingAglitPicker, setShowChatLandingAglitPicker] = useState(false);
+  const [chatLandingAglitRefreshing, setChatLandingAglitRefreshing] = useState(false);
   const hasUserSelectedChatLandingAglitRef = useRef(false);
   const refreshingRef = useRef(false);
   const mainScrollViewRef = useRef<ScrollViewType | null>(null);
@@ -2355,6 +2595,8 @@ function AppContent(): React.JSX.Element {
   const derivedAesKeyRef = useRef<Uint8Array | null>(null);
 
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const chatViewportWidth = Math.max(windowWidth, 1);
+  const chatViewportHeight = Math.max(windowHeight - ANDROID_STATUS_BAR_HEIGHT, 1);
   const handledSessionNotificationsRef = useRef<Set<string>>(new Set());
   const lastChatViewportRef = useRef<{ width: number; height: number }>({ width: 0, height: 0 });
   const mobileAnalyticsPlatform = Platform.OS === 'android' ? 'android' : 'ios';
@@ -4474,15 +4716,46 @@ function AppContent(): React.JSX.Element {
       const hasPinnedDevice = pinnedDeviceId
         ? devices.some((device: RemoteDesktopDevice) => device.deviceId === pinnedDeviceId)
         : false;
+      const existingActiveHasSession = hasStoredRemoteSessionForDevice(
+        remoteSessionByDeviceRef.current,
+        existingActive
+      );
+      const preferredDeviceId = pickPreferredRemoteDesktopDeviceId(
+        devices,
+        remoteSessionByDeviceRef.current,
+        pinnedDeviceId ?? null
+      );
+      const preferredDeviceHasSession = hasStoredRemoteSessionForDevice(
+        remoteSessionByDeviceRef.current,
+        preferredDeviceId
+      );
       const nextActiveDeviceId = hasPinnedDevice
         ? pinnedDeviceId
-        : hasExistingActive
+        : hasExistingActive && (existingActiveHasSession || !preferredDeviceHasSession)
           ? existingActive
-          : pinnedDeviceId
-            ? null
-            : devices.length > 0
-              ? devices[0].deviceId
-              : null;
+          : (preferredDeviceId ??
+            (pinnedDeviceId ? null : devices.length > 0 ? devices[0].deviceId : null));
+
+      const legacySessionForNextActiveDevice =
+        nextActiveDeviceId &&
+        !remoteSessionByDeviceRef.current[nextActiveDeviceId] &&
+        remoteSessionTokenRef.current &&
+        remoteSessionIdRef.current
+          ? {
+              sessionId: remoteSessionIdRef.current,
+              sessionToken: remoteSessionTokenRef.current,
+              ...(encryptionKeysRef.current?.serverPublicKeyBase64
+                ? { serverPublicKey: encryptionKeysRef.current.serverPublicKeyBase64 }
+                : {}),
+            }
+          : null;
+
+      if (nextActiveDeviceId && legacySessionForNextActiveDevice) {
+        persistRemoteSessionMap({
+          ...remoteSessionByDeviceRef.current,
+          [nextActiveDeviceId]: legacySessionForNextActiveDevice,
+        });
+      }
 
       if (nextActiveDeviceId && nextActiveDeviceId !== activeRemoteDeviceIdRef.current) {
         applyRemoteSessionForDevice(nextActiveDeviceId, { reloadWebView: false });
@@ -5373,6 +5646,7 @@ function AppContent(): React.JSX.Element {
         ? 'voice'
         : 'text';
     const embeddedInitialSessionSnapshot = renderedChatTarget?.initialSessionSnapshot ?? null;
+    const mobileAppState = AppState.currentState;
 
     return `
 (function () {
@@ -5393,12 +5667,26 @@ function AppContent(): React.JSX.Element {
         };
         const postConsole = (level, args) => {
           try {
+            if (level !== 'warn' && level !== 'error') {
+              return;
+            }
             const message = Array.from(args || [])
               .map(arg => safeStringify(arg))
               .join(' ');
+            if (
+              message.includes('/remote-desktop/webrtc/sessions/') &&
+              message.includes('/events?role=viewer')
+            ) {
+              return;
+            }
+            if (message.includes('[VisualLiveStreamWindow] WebRTC event polling failed:')) {
+              return;
+            }
+            const truncatedMessage =
+              message.length > 1500 ? message.slice(0, 1500) + '…' : message;
             if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
               window.ReactNativeWebView.postMessage(
-                JSON.stringify({ type: 'console', level: level, message: message })
+                JSON.stringify({ type: 'console', level: level, message: truncatedMessage })
               );
             }
           } catch (error) {
@@ -5534,6 +5822,7 @@ function AppContent(): React.JSX.Element {
       window.__CHAT_MODE__ = 'user'; // Set context mode for proper API routing (user-remote vs desktop)
       window.__REMOTE_CHAT_API_BASE_PATH__ = ${JSON.stringify(remoteApiBasePath)};
       window.__AGLIT_MOBILE_CLIENT__ = true; // Flag for mobile-specific UI adaptations
+      window.__AGLIT_MOBILE_APP_STATE__ = ${JSON.stringify(mobileAppState)};
       window.__AGLIT_MOBILE_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
       window.__AGLIT_ANALYTICS_PLATFORM__ = ${JSON.stringify(analyticsPlatform)};
       window.__AGLIT_ANALYTICS_MEASUREMENT_IDS__ = ${JSON.stringify(analyticsMeasurementIds)};
@@ -5705,11 +5994,14 @@ function AppContent(): React.JSX.Element {
     try {
       let viewport = document.querySelector('meta[name=\"viewport\"]');
       if (!viewport) {
-        viewport = document.createElement('meta');
-        viewport.setAttribute('name', 'viewport');
-        document.head.appendChild(viewport);
+        const parent = document.head || document.documentElement || document.body;
+        if (parent) {
+          viewport = document.createElement('meta');
+          viewport.setAttribute('name', 'viewport');
+          parent.appendChild(viewport);
+        }
       }
-      viewport.setAttribute(
+      viewport?.setAttribute(
         'content',
         'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover'
       );
@@ -5742,7 +6034,9 @@ function AppContent(): React.JSX.Element {
           var w = window.innerWidth;
           var h = window.innerHeight;
           var vh = window.innerHeight * 0.01;
+          var vw = window.innerWidth * 0.01;
           document.documentElement && document.documentElement.style.setProperty('--aglit-vh', vh + 'px');
+          document.documentElement && document.documentElement.style.setProperty('--aglit-vw', vw + 'px');
           if (
             !window.__aglitLastViewport ||
             window.__aglitLastViewport.w !== w ||
@@ -5762,14 +6056,15 @@ function AppContent(): React.JSX.Element {
           }
           var style = document.createElement('style');
           style.id = 'aglit-mobile-viewport-style';
-          // Override safe area insets - use less aggressive approach to avoid reload loops
+          // Pin the embedded page to the WebView viewport so rotation cannot leave
+          // transparent gaps or stale portrait-sized containers behind.
           style.textContent =
-            ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;}' +
-            'html,body{width:100%!important;max-width:100%!important;margin:0!important;padding:0!important;overflow-x:hidden!important;}' +
-            '.remote-chat-page,.safe-area-container{width:100%!important;max-width:100%!important;padding:0!important;margin:0!important;}' +
-            '#root{width:100%!important;padding:0!important;margin:0!important;}' +
+            ':root{--safe-area-inset-top:0px;--safe-area-inset-right:0px;--safe-area-inset-bottom:0px;--safe-area-inset-left:0px;background:#0b1224!important;}' +
+            'html,body{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;margin:0!important;padding:0!important;overflow-x:hidden!important;background:#0b1224!important;}' +
+            'body{min-width:calc(var(--aglit-vw, 1vw) * 100)!important;}' +
+            '.remote-chat-page,.safe-area-container,#root{width:100%!important;height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;max-width:100%!important;padding:0!important;margin:0!important;background:#0b1224!important;overflow-x:hidden!important;}' +
             '.safe-area-inset-top,.safe-area-inset-bottom,.safe-area-inset-left,.safe-area-inset-right{padding:0!important;}' +
-            '.min-h-screen{min-height:100%!important;}';
+            '.min-h-screen,.h-screen{height:calc(var(--aglit-vh, 1vh) * 100)!important;min-height:calc(var(--aglit-vh, 1vh) * 100)!important;}';
           (document.head || document.documentElement)?.appendChild(style);
         } catch {}
       };
@@ -5849,6 +6144,9 @@ function AppContent(): React.JSX.Element {
       debug: console.debug,
     };
     const forwardLog = (level, args) => {
+      if (level !== 'warn' && level !== 'error') {
+        return;
+      }
       try {
         const message = args.map(arg => {
           if (arg === null) return 'null';
@@ -5861,11 +6159,21 @@ function AppContent(): React.JSX.Element {
           }
           return String(arg);
         }).join(' ');
+        if (
+          message.includes('/remote-desktop/webrtc/sessions/') &&
+          message.includes('/events?role=viewer')
+        ) {
+          return;
+        }
+        if (message.includes('[VisualLiveStreamWindow] WebRTC event polling failed:')) {
+          return;
+        }
+        const truncatedMessage = message.length > 1500 ? message.slice(0, 1500) + '…' : message;
         if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
           window.ReactNativeWebView.postMessage(JSON.stringify({
             type: 'console',
             level: level,
-            message: message,
+            message: truncatedMessage,
           }));
         }
       } catch {}
@@ -6660,12 +6968,13 @@ true;
         sessionId: target.sessionId,
         examplePhraseFilter: target.examplePhraseFilter,
         context: target.context?.slice(0, 50),
+        openLoadingImmediately: target.openLoadingImmediately === true,
         hadOverlay,
       });
       if (!hadOverlay) {
         cancelPendingChatSchedule();
         pendingChatTargetRef.current = null;
-        if (hasOptimisticSnapshot) {
+        if (hasOptimisticSnapshot || target.openLoadingImmediately === true) {
           openBuilderChat(target);
           return;
         }
@@ -6939,6 +7248,7 @@ true;
       const aesKeyBase64 = derivedAesKeyRef.current
         ? arrayBufferToBase64(derivedAesKeyRef.current)
         : null;
+      const mobileAppState = AppState.currentState;
       const runtimeUpdateScript = `
 (function () {
   try {
@@ -6985,10 +7295,20 @@ true;
             : undefined,
       };
     }
+    var mobileAppState = ${JSON.stringify(mobileAppState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
     if (typeof window.dispatchEvent === 'function') {
       window.dispatchEvent(
         new CustomEvent('aglitMobileBridgeRuntimeUpdated', {
           detail: { reason: ${JSON.stringify(reason)} },
+        })
+      );
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
         })
       );
     }
@@ -7004,6 +7324,41 @@ true;
       return true;
     },
     [mountedChatTarget, userEmail]
+  );
+
+  const syncMountedWebViewAppState = useCallback(
+    (nextState: string, reason: string): boolean => {
+      if (!mountedChatTarget || !chatWebViewRef.current?.injectJavaScript) {
+        return false;
+      }
+
+      const runtimeUpdateScript = `
+(function () {
+  try {
+    var mobileAppState = ${JSON.stringify(nextState)};
+    window.__AGLIT_MOBILE_APP_STATE__ = mobileAppState;
+    if (typeof window.dispatchEvent === 'function') {
+      window.dispatchEvent(
+        new CustomEvent('aglitMobileAppStateChange', {
+          detail: {
+            state: mobileAppState,
+            reason: ${JSON.stringify(reason)}
+          },
+        })
+      );
+    }
+    console.log('[aglit-mobile] Synced app state', mobileAppState, ${JSON.stringify(reason)});
+  } catch (error) {
+    console.warn('aglit-mobile-app-state-sync-error', error);
+  }
+})();
+true;
+      `;
+
+      chatWebViewRef.current.injectJavaScript(runtimeUpdateScript);
+      return true;
+    },
+    [mountedChatTarget]
   );
 
   useEffect(() => {
@@ -7038,6 +7393,22 @@ true;
       setWebViewReloadKey(prev => prev + 1);
     }
   }, [mountedChatTarget, syncMountedWebViewBridgeState, userEmail]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'ios' && Platform.OS !== 'android') {
+      return undefined;
+    }
+
+    const subscription = AppState.addEventListener('change', nextState => {
+      setAppLifecycleState(nextState);
+      if (nextState !== 'active') {
+        setChatReady(false);
+      }
+      void syncMountedWebViewAppState(nextState, 'app-state-change');
+    });
+
+    return () => subscription.remove();
+  }, [syncMountedWebViewAppState]);
 
   useEffect(
     () => () => {
@@ -8166,23 +8537,40 @@ true;
         };
 
         const initialDeviceId = activeRemoteDeviceIdRef.current;
-        let response = await withTimeout(fetchChatsWithDevice(initialDeviceId));
+        const preferredInitialDeviceId =
+          initialDeviceId &&
+          !hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, initialDeviceId)
+            ? selectFallbackRemoteDeviceId(initialDeviceId)
+            : initialDeviceId;
+        if (preferredInitialDeviceId && preferredInitialDeviceId !== initialDeviceId) {
+          applyRemoteSessionForDevice(preferredInitialDeviceId, { reloadWebView: false });
+        }
+
+        let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+        let response = await withTimeout(fetchChatsWithDevice(attemptedDeviceId));
         let errorBody: any = null;
-        const allowFallbackDeviceSelection = !initialDeviceId;
+        const allowFallbackDeviceSelection = !attemptedDeviceId;
         if (!response.ok) {
           errorBody = await response.json().catch(() => null);
-          if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
+          const shouldRetryOnMissingSession =
+            response.status === 401 && errorBody?.reason === 'missing_session';
+          if (
+            (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) ||
+            shouldRetryOnMissingSession
+          ) {
             const fallbackDeviceId = selectFallbackRemoteDeviceId(
-              initialDeviceId,
+              attemptedDeviceId,
               errorBody?.availableDevices
             );
-            if (fallbackDeviceId && fallbackDeviceId !== initialDeviceId) {
+            if (fallbackDeviceId && fallbackDeviceId !== attemptedDeviceId) {
               console.warn('[loadChats] Switching active device after failure', {
                 status: response.status,
-                from: initialDeviceId,
+                from: attemptedDeviceId,
                 to: fallbackDeviceId,
+                reason: errorBody?.reason ?? null,
               });
               applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+              attemptedDeviceId = fallbackDeviceId;
               response = await withTimeout(fetchChatsWithDevice(fallbackDeviceId));
               if (!response.ok) {
                 errorBody = await response.json().catch(() => null);
@@ -8887,6 +9275,14 @@ true;
           const primaryAssistantShortDescription = toTrimmedString(
             reference?.primaryAssistantShortDescription
           );
+          const primaryAssistantExamplePhrases = Array.isArray(
+            reference?.primaryAssistantExamplePhrases
+          )
+            ? reference.primaryAssistantExamplePhrases
+                .filter((phrase): phrase is string => typeof phrase === 'string')
+                .map(phrase => normalizeExamplePhrasePrompt(phrase))
+                .filter(Boolean)
+            : [];
           return {
             ...reference,
             id,
@@ -8903,6 +9299,7 @@ true;
             primaryAssistantAgentId,
             primaryAssistantName,
             primaryAssistantShortDescription,
+            primaryAssistantExamplePhrases,
           };
         })
         .filter(reference => reference.id.length > 0 && reference.slug.length > 0)
@@ -8911,7 +9308,7 @@ true;
             right.displayName || right.slug || right.id
           )
         );
-      setAvailableHomeReferences(normalized);
+      setAvailableHomeReferences(dedupeHomeReferences(normalized));
     } catch (error) {
       console.warn('Failed to load home references', error);
       const reason = getRemoteSessionErrorReason(error);
@@ -8929,6 +9326,105 @@ true;
     decryptResponseData,
     handleAccountDeleted,
     hasSession,
+    refreshAccessTokenSafely,
+    resetRemoteAccessCredentials,
+  ]);
+
+  const refreshChatLandingAglits = useCallback(async () => {
+    if (!hasSession || chatLandingAglitRefreshing) {
+      return;
+    }
+
+    setChatLandingAglitRefreshing(true);
+
+    try {
+      const requestBody = {};
+      const syncUrl = appendRemoteAccessDeviceId(
+        `${REMOTE_ACCESS_API_URL}/system/package-resources/references/sync-server`,
+        activeRemoteDeviceIdRef.current
+      );
+      const response = await fetchWithRetry(
+        syncUrl,
+        () => ({
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(requestBody),
+          },
+          credentials: 'include',
+          body: JSON.stringify(requestBody),
+        }),
+        {
+          onRetry: async (_, res) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+          onAccountDeleted: handleAccountDeleted,
+        }
+      );
+
+      if (!response.ok) {
+        const errorPayload = await response.json().catch(() => null);
+        const error = new Error(
+          errorPayload?.message ||
+            errorPayload?.error ||
+            `Reference sync failed (${response.status})`
+        ) as Error & { status?: number; body?: unknown };
+        error.status = response.status;
+        error.body = errorPayload;
+        throw error;
+      }
+
+      const rawData = await response.json().catch(() => null);
+      const data = decryptResponseData<{ success?: boolean; error?: string }>(rawData);
+      if (data?.success === false) {
+        throw new Error(data.error || 'Failed to refresh Aglit workspaces.');
+      }
+
+      const [referencesResult, agentsResult] = await Promise.allSettled([
+        loadHomeReferences(),
+        loadAgents(),
+      ]);
+
+      if (referencesResult.status === 'rejected') {
+        throw referencesResult.reason;
+      }
+
+      if (agentsResult.status === 'rejected') {
+        console.warn(
+          '[refreshChatLandingAglits] Failed to refresh agents after reference sync:',
+          agentsResult.reason
+        );
+      }
+    } catch (error) {
+      console.warn('[refreshChatLandingAglits] Failed to refresh Aglit workspaces:', error);
+      const reason = getRemoteSessionErrorReason(error);
+      const needsKeyReset =
+        (typeof reason === 'string' && REMOTE_CREDENTIAL_RESET_REASONS.has(reason)) ||
+        isEncryptionKeyMismatchError(error);
+      if (needsKeyReset) {
+        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+      }
+
+      void loadHomeReferences().catch(reloadError => {
+        console.warn(
+          '[refreshChatLandingAglits] Failed to reload references after sync error:',
+          reloadError
+        );
+      });
+    } finally {
+      setChatLandingAglitRefreshing(false);
+    }
+  }, [
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    chatLandingAglitRefreshing,
+    decryptResponseData,
+    handleAccountDeleted,
+    hasSession,
+    loadAgents,
+    loadHomeReferences,
     refreshAccessTokenSafely,
     resetRemoteAccessCredentials,
   ]);
@@ -9265,6 +9761,42 @@ true;
     );
   }, []);
 
+  const extractTaskRunAgentId = useCallback((payload: Record<string, unknown>): string | null => {
+    const readString = (value: unknown): string | null => {
+      if (typeof value !== 'string') {
+        return null;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : null;
+    };
+    const readRecord = (value: unknown): Record<string, unknown> | null =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? (value as Record<string, unknown>)
+        : null;
+
+    const top = readRecord(payload);
+    if (!top) {
+      return null;
+    }
+    const run = readRecord(top.run);
+    const actionSnapshot = readRecord(top.actionSnapshot);
+    const triggerSnapshot = readRecord(top.triggerSnapshot);
+    const topMeta = readRecord(top._meta);
+
+    return (
+      readString(run?.agentId) ??
+      readString(run?.agent_id) ??
+      readString(actionSnapshot?.agentId) ??
+      readString(actionSnapshot?.agent_id) ??
+      readString(triggerSnapshot?.agentId) ??
+      readString(triggerSnapshot?.agent_id) ??
+      readString(topMeta?.agentId) ??
+      readString(topMeta?.agent_id) ??
+      readString(top.agentId) ??
+      readString(top.agent_id)
+    );
+  }, []);
+
   const runTaskFromHome = useCallback(
     async (task: TaskSummary) => {
       if (runningTaskId || isRestoringSession) {
@@ -9293,6 +9825,10 @@ true;
           task_id: task.id,
         });
         let launchedSessionId = extractTaskRunSessionId(runResult);
+        let launchedAgentId =
+          extractTaskRunAgentId(runResult) ??
+          toTrimmedString((task as Record<string, unknown>).agentId) ??
+          null;
         const runId = extractTaskRunId(runResult);
         if (!launchedSessionId && runId) {
           const runDetailResult = await executeTaskTool(
@@ -9304,6 +9840,7 @@ true;
             `UI: Resolve session for task run ${task.id}/${runId}`
           );
           launchedSessionId = extractTaskRunSessionId(runDetailResult);
+          launchedAgentId = extractTaskRunAgentId(runDetailResult) ?? launchedAgentId;
         }
         if (!launchedSessionId) {
           const listRunsResult = await executeTaskTool(
@@ -9314,18 +9851,23 @@ true;
             `UI: Resolve latest run session for task ${task.id}`
           );
           launchedSessionId = extractTaskRunSessionId(listRunsResult);
+          launchedAgentId = extractTaskRunAgentId(listRunsResult) ?? launchedAgentId;
         }
         if (launchedSessionId) {
           const taskName =
             typeof task.name === 'string' && task.name.trim().length > 0
               ? task.name.trim()
               : t('mobileApp.tasks.taskChat');
-          const resolvedAgent = resolveAgentTarget(ROOT_AGENT_ID, activeRemoteDeviceIdRef.current);
+          const resolvedAgent = resolveAgentTarget(
+            launchedAgentId || ROOT_AGENT_ID,
+            activeRemoteDeviceIdRef.current
+          );
           queueActiveChat({
             agentId: resolvedAgent.agentId,
             title: taskName,
             sessionId: launchedSessionId,
             mode: 'chat',
+            openLoadingImmediately: true,
           });
           logAppEvent('task_launch_chat_opened', {
             source: 'mobile_home',
@@ -9353,6 +9895,7 @@ true;
     },
     [
       executeTaskTool,
+      extractTaskRunAgentId,
       extractTaskRunId,
       extractTaskRunSessionId,
       isRestoringSession,
@@ -10152,11 +10695,29 @@ true;
 
       const explicitAssistantId = firstNonEmptyString(reference.primaryAssistantAgentId);
       const explicitAssistant = explicitAssistantId
-        ? (agents.find(agent => agent.id === explicitAssistantId) ?? null)
+        ? (agents.find(agent => matchesAgentId(explicitAssistantId, agent.id)) ?? null)
         : null;
-      const resolvedAssistant = explicitAssistant ?? rootChatLandingAssistant;
+      const scopedAssistant =
+        explicitAssistant ??
+        agents.find(agent => {
+          const source = resolveMobileManagedAgentSource(agent);
+          if (!referenceMatchesManagedSource(reference, source)) {
+            return false;
+          }
+          const agentRecord = agent as Record<string, unknown>;
+          return agentRecord.hidden !== true && agentRecord.disabled !== true;
+        }) ??
+        agents.find(agent =>
+          referenceMatchesManagedSource(reference, resolveMobileManagedAgentSource(agent))
+        ) ??
+        null;
+      const resolvedAssistant = scopedAssistant ?? rootChatLandingAssistant;
       const resolvedAssistantId =
-        explicitAssistantId ?? resolvedAssistant.id ?? rootChatLandingAssistant.id ?? ROOT_AGENT_ID;
+        explicitAssistant?.id ??
+        resolvedAssistant.id ??
+        explicitAssistantId ??
+        rootChatLandingAssistant.id ??
+        ROOT_AGENT_ID;
 
       byId.set(reference.id, {
         id: reference.id,
@@ -10194,6 +10755,12 @@ true;
             resolvedAssistant.description,
             ROOT_AGENT_TAGLINE
           ) ?? ROOT_AGENT_TAGLINE,
+        ...(Array.isArray(reference.primaryAssistantExamplePhrases) &&
+        reference.primaryAssistantExamplePhrases.length > 0
+          ? {
+              primaryAssistantExamplePhrases: reference.primaryAssistantExamplePhrases.slice(0, 8),
+            }
+          : {}),
       });
     }
 
@@ -10279,12 +10846,17 @@ true;
   );
   const selectedChatLandingAgentSummary = useMemo(
     () =>
-      agents.find(agent => agent.id === selectedChatLandingAglit.primaryAssistantAgentId) ??
-      rootChatLandingAssistant,
+      agents.find(agent =>
+        matchesAgentId(selectedChatLandingAglit.primaryAssistantAgentId, agent.id)
+      ) ?? rootChatLandingAssistant,
     [agents, rootChatLandingAssistant, selectedChatLandingAglit.primaryAssistantAgentId]
   );
   const selectedChatLandingAgentId =
-    selectedChatLandingAgentSummary.id || selectedChatLandingAglit.primaryAssistantAgentId;
+    firstNonEmptyString(
+      selectedChatLandingAglit.primaryAssistantAgentId,
+      selectedChatLandingAgentSummary.id,
+      ROOT_AGENT_ID
+    ) ?? ROOT_AGENT_ID;
   const selectedChatLandingAgentName = useMemo(
     () =>
       firstNonEmptyString(
@@ -10331,14 +10903,75 @@ true;
   const chatLandingDescription = useMemo(
     () =>
       firstNonEmptyString(
+        selectedChatLandingAglit.primaryAssistantShortDescription,
         selectedChatLandingAgentSummary?.shortDescription,
         selectedChatLandingAgentSummary?.description,
-        selectedChatLandingAglit.primaryAssistantShortDescription,
         ROOT_AGENT_TAGLINE
       ) ?? ROOT_AGENT_TAGLINE,
     [selectedChatLandingAgentSummary, selectedChatLandingAglit.primaryAssistantShortDescription]
   );
+  useEffect(() => {
+    if (selectedMainSection !== 'chat') {
+      return;
+    }
+
+    const matchingAgents = agents
+      .filter(agent => matchesAgentId(selectedChatLandingAglit.primaryAssistantAgentId, agent.id))
+      .map(agent => ({
+        id: agent.id,
+        name: agent.name,
+        shortDescription:
+          typeof agent.shortDescription === 'string' ? agent.shortDescription : undefined,
+        importSource:
+          (agent as { importSource?: { agentId?: string; sourceUrl?: string } }).importSource ??
+          null,
+      }));
+
+    console.log('[mobile chat landing] assistant resolution', {
+      selectedAglit: {
+        id: selectedChatLandingAglit.id,
+        label: selectedChatLandingAglit.label,
+        kind: selectedChatLandingAglit.kind,
+        primaryAssistantAgentId: selectedChatLandingAglit.primaryAssistantAgentId,
+        primaryAssistantName: selectedChatLandingAglit.primaryAssistantName,
+        primaryAssistantShortDescription: selectedChatLandingAglit.primaryAssistantShortDescription,
+      },
+      resolvedAgent: selectedChatLandingAgentSummary
+        ? {
+            id: selectedChatLandingAgentSummary.id,
+            name: selectedChatLandingAgentSummary.name,
+            shortDescription:
+              typeof selectedChatLandingAgentSummary.shortDescription === 'string'
+                ? selectedChatLandingAgentSummary.shortDescription
+                : undefined,
+            description:
+              typeof selectedChatLandingAgentSummary.description === 'string'
+                ? selectedChatLandingAgentSummary.description
+                : undefined,
+          }
+        : null,
+      rendered: {
+        title: chatLandingTitleLabel,
+        description: chatLandingDescription,
+      },
+      matchingAgents,
+    });
+  }, [
+    agents,
+    chatLandingDescription,
+    chatLandingTitleLabel,
+    selectedChatLandingAgentSummary,
+    selectedChatLandingAglit,
+    selectedMainSection,
+  ]);
   const chatLandingExamplePhrases = useMemo(() => {
+    if (
+      Array.isArray(selectedChatLandingAglit.primaryAssistantExamplePhrases) &&
+      selectedChatLandingAglit.primaryAssistantExamplePhrases.length > 0
+    ) {
+      return selectedChatLandingAglit.primaryAssistantExamplePhrases.slice(0, 4);
+    }
+
     const cachedPhrases = agentExamplePhrasesById[selectedChatLandingAgentId];
     if (Array.isArray(cachedPhrases) && cachedPhrases.length > 0) {
       return cachedPhrases.slice(0, 4);
@@ -10364,7 +10997,12 @@ true;
       })
       .filter(Boolean)
       .slice(0, 4);
-  }, [agentExamplePhrasesById, selectedChatLandingAgentId, selectedChatLandingAgentSummary]);
+  }, [
+    agentExamplePhrasesById,
+    selectedChatLandingAgentId,
+    selectedChatLandingAgentSummary,
+    selectedChatLandingAglit.primaryAssistantExamplePhrases,
+  ]);
 
   useEffect(() => {
     if (
@@ -10438,11 +11076,38 @@ true;
     if (selectedHomeScope.kind === 'all') {
       return tasks;
     }
+
+    const selectedWorkspaceScopeValue =
+      buildHomeScopeValueForChatLandingAglit(selectedChatLandingAglit);
+    const shouldApplyWorkspaceTaskFallback =
+      selectedChatLandingAglit.kind === 'reference' &&
+      selectedWorkspaceScopeValue === selectedHomeScopeValue;
+
     return tasks.filter(task => {
       const record = task as unknown as Record<string, unknown>;
-      return scopeMatchesManagedSource(toManagedScopeSource(record.managedSource));
+      const managedSource = toManagedScopeSource(record.managedSource);
+      if (scopeMatchesManagedSource(managedSource)) {
+        return true;
+      }
+      if (!shouldApplyWorkspaceTaskFallback) {
+        return false;
+      }
+
+      if (managedSource?.referenceId && managedSource.referenceId === selectedChatLandingAglit.id) {
+        return true;
+      }
+
+      const taskAgentId = toTrimmedString(record.agentId);
+      return Boolean(taskAgentId && matchesAgentId(selectedChatLandingAgentId, taskAgentId));
     });
-  }, [scopeMatchesManagedSource, selectedHomeScope.kind, tasks]);
+  }, [
+    scopeMatchesManagedSource,
+    selectedChatLandingAgentId,
+    selectedChatLandingAglit,
+    selectedHomeScope.kind,
+    selectedHomeScopeValue,
+    tasks,
+  ]);
 
   const scopedHomeWidgets = useMemo<MobileHomeWidgetItem[]>(() => {
     if (selectedHomeScope.kind === 'all') {
@@ -10632,18 +11297,11 @@ true;
   const allowAnyDeviceForTwoFactorRef = useRef(false);
   const twoFactorFlowRef = useRef<'connect' | 'add'>('connect');
   const pickPreferredRemoteDeviceId = useCallback((excludeId?: string | null): string | null => {
-    const candidates = remoteDevicesRef.current.filter(
-      device => device.deviceId && device.deviceId !== excludeId
+    return pickPreferredRemoteDesktopDeviceId(
+      remoteDevicesRef.current,
+      remoteSessionByDeviceRef.current,
+      excludeId ?? null
     );
-    if (candidates.length === 0) {
-      return null;
-    }
-    candidates.sort((a, b) => {
-      const aTime = new Date(a.lastSeen || a.lastUpdated || a.registeredAt || 0).getTime();
-      const bTime = new Date(b.lastSeen || b.lastUpdated || b.registeredAt || 0).getTime();
-      return bTime - aTime;
-    });
-    return candidates[0]?.deviceId ?? null;
   }, []);
   const selectFallbackRemoteDeviceId = useCallback(
     (excludeId?: string | null, availableDevices?: Array<{ deviceId: string }>): string | null => {
@@ -12409,9 +13067,33 @@ true;
           <View style={styles.chatLandingPickerOverlay}>
             <TouchableWithoutFeedback>
               <View style={styles.chatLandingPickerSheet}>
-                <Text style={styles.chatLandingPickerSubtitle}>
-                  Choose an Aglit workspace. Chat still opens with its primary assistant.
-                </Text>
+                <View style={styles.chatLandingPickerHeader}>
+                  <View style={styles.chatLandingPickerHeaderText}>
+                    <Text style={styles.chatLandingPickerTitle}>Aglit Workspaces</Text>
+                    <Text style={styles.chatLandingPickerSubtitle}>
+                      Choose an Aglit workspace. Chat still opens with its primary assistant.
+                    </Text>
+                  </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.chatLandingPickerRefreshButton,
+                      chatLandingAglitRefreshing && styles.chatLandingPickerRefreshButtonDisabled,
+                    ]}
+                    onPress={() => {
+                      void refreshChatLandingAglits();
+                    }}
+                    disabled={chatLandingAglitRefreshing}
+                    activeOpacity={0.82}
+                    accessibilityRole="button"
+                    accessibilityLabel="Refresh Aglit workspaces"
+                  >
+                    {chatLandingAglitRefreshing ? (
+                      <ActivityIndicator size="small" color="#7dd3fc" />
+                    ) : (
+                      <RefreshCw size={15} color="#7dd3fc" strokeWidth={2.1} />
+                    )}
+                  </TouchableOpacity>
+                </View>
                 <ScrollView
                   style={styles.chatLandingPickerList}
                   contentContainerStyle={styles.chatLandingPickerListContent}
@@ -13388,6 +14070,7 @@ true;
       return null;
     }
     const isVisible = Boolean(activeChat);
+    const shouldMountChatWebView = appLifecycleState === 'active';
     const hasInitialSessionSnapshot =
       (renderedChatTarget.initialSessionSnapshot?.messages?.length ?? 0) > 0 ||
       (renderedChatTarget.initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
@@ -13400,7 +14083,7 @@ true;
             ? [
                 styles.chatOverlay,
                 {
-                  width: windowWidth,
+                  width: chatViewportWidth,
                   height: windowHeight,
                 },
               ]
@@ -13408,15 +14091,33 @@ true;
         ]}
         pointerEvents={isVisible ? 'auto' : 'none'}
       >
-        <View style={styles.chatContent}>
-          {chatSource ? (
+        <View
+          style={[
+            styles.chatContent,
+            isVisible
+              ? {
+                  width: chatViewportWidth,
+                  height: chatViewportHeight,
+                }
+              : null,
+          ]}
+        >
+          {chatSource && shouldMountChatWebView ? (
             <>
               <WebView
                 key={`chat-webview-${webViewReloadKey}`}
                 ref={chatWebViewRef}
                 source={chatSource}
                 startInLoadingState={false}
-                style={styles.chatWebView}
+                style={[
+                  styles.chatWebView,
+                  isVisible
+                    ? {
+                        width: chatViewportWidth,
+                        height: chatViewportHeight,
+                      }
+                    : null,
+                ]}
                 injectedJavaScriptBeforeContentLoaded={webViewBridgeScript}
                 injectedJavaScript={webViewBridgeScript}
                 javaScriptEnabled
@@ -15364,17 +16065,37 @@ const styles = StyleSheet.create({
     color: '#f8fafc',
     fontSize: 18,
     lineHeight: 22,
-    textAlign: 'center',
     fontFamily: DESKTOP_CHAT_TITLE_FONT_FAMILY,
     fontWeight: '600',
+  },
+  chatLandingPickerHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  chatLandingPickerHeaderText: {
+    flex: 1,
   },
   chatLandingPickerSubtitle: {
     marginTop: 6,
     color: '#94a3b8',
     fontSize: 12,
     lineHeight: 18,
-    textAlign: 'center',
     fontFamily: DESKTOP_BODY_FONT_FAMILY,
+  },
+  chatLandingPickerRefreshButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(56,189,248,0.26)',
+    backgroundColor: 'rgba(15,23,42,0.92)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatLandingPickerRefreshButtonDisabled: {
+    opacity: 0.72,
   },
   chatLandingPickerList: {
     maxHeight: 320,

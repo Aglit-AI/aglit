@@ -75,6 +75,39 @@ const getMainServerUrl = (): string => {
   return `http://localhost:${getMainServerPort()}`;
 };
 
+const proxyPackageResourceBinary = async (res: Response, targetPath: string): Promise<void> => {
+  const targetUrl = `${getMainServerUrl()}${targetPath}`;
+  const response = await fetch(targetUrl, {
+    method: 'GET',
+  });
+
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json().catch(() => ({}));
+      res.status(response.status).json(data);
+      return;
+    }
+    const text = await response.text().catch(() => '');
+    res.status(response.status).send(text || 'Failed to load package resource asset');
+    return;
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get('content-type');
+  const cacheControl = response.headers.get('cache-control');
+  const contentLength = response.headers.get('content-length');
+  const contentDisposition = response.headers.get('content-disposition');
+  const xContentTypeOptions = response.headers.get('x-content-type-options');
+
+  if (contentType) res.setHeader('Content-Type', contentType);
+  if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+  if (contentLength) res.setHeader('Content-Length', contentLength);
+  if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
+  if (xContentTypeOptions) res.setHeader('X-Content-Type-Options', xContentTypeOptions);
+  res.status(response.status).send(buffer);
+};
+
 const isUnsignedSessionAssetSafeRequest = (req: Request, isSafeMethod: boolean): boolean => {
   if (!isSafeMethod) {
     return false;
@@ -120,6 +153,7 @@ const TOOL_USE_FILE_PREVIEW_SCAN_LIMIT = 40;
 const RECENT_CHAT_PREVIEW_DEBUG_SAMPLE_LIMIT = 24;
 const RECENT_CHAT_PREVIEW_DEBUG =
   process.env.AGLIT_DEBUG_RECENT_PREVIEWS === '1' || process.env.NODE_ENV !== 'production';
+const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
 
 const normalizePreviewSnippet = (
   value: unknown,
@@ -892,6 +926,49 @@ const decryptRequestBodyIfNeeded = (
     });
     return false;
   }
+};
+
+const userChatCryptoMiddleware: RequestHandler = (req, res, next) => {
+  const remoteReq = req as RemoteAccessRequest;
+  const response = res as Response;
+  const encryptionKey = remoteReq.encryptionKey ?? null;
+
+  if (!encryptionKey) {
+    return next();
+  }
+
+  const method = req.method.toUpperCase();
+  const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+  const allowPlaintextResponse = isPlaintextResponseRequested(remoteReq, isSafeMethod);
+  const remoteSessionService = container.resolve(RemoteSessionService);
+
+  if (!allowPlaintextResponse) {
+    wrapResponseEncryption(response, encryptionKey, remoteSessionService);
+  }
+
+  if (!isSafeMethod) {
+    const payload = remoteReq.body as EncryptedPayloadEnvelope | undefined;
+    if (!remoteSessionService.isEncryptedEnvelope(payload)) {
+      return response.status(400).json({
+        authenticated: false,
+        requiresTwoFactor: true,
+        reason: 'encryption_required' as RemoteSessionFailureReason,
+        message: 'End-to-end encrypted payload is required for this request.',
+      });
+    }
+  }
+
+  const decrypted = decryptRequestBodyIfNeeded(
+    remoteReq,
+    response,
+    encryptionKey,
+    remoteSessionService
+  );
+  if (!decrypted) {
+    return;
+  }
+
+  return next();
 };
 
 /**
@@ -2041,7 +2118,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     })
   );
 
-  // Send a message to the chat - proxies to main server's /agents/:agentId/send
+  // Send a message to the chat - proxies to main server's /chats/:agentId/send
   apiRouter.post(
     '/agents/:agentId/send',
     userChatSecurity,
@@ -2058,7 +2135,7 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
 
         const mainServerPort = getMainServerPort();
-        const targetPath = `/agents/${encodeURIComponent(agentId)}/send`;
+        const targetPath = `/chats/${encodeURIComponent(agentId)}/send`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
 
         console.log(`🔄 [UserChat] Proxying message send to: ${targetUrl}`);
@@ -2787,10 +2864,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         const parsedLimit =
           typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
         const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 50;
+        const historyLimit = Math.min(
+          Math.max(limit * 10, Math.min(limit + 100, 200)),
+          REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT
+        );
 
         const query: SessionHistoryQuery = {
           ...(agentId ? { agentId } : {}),
-          limit,
+          limit: historyLimit,
           sortBy: 'lastActivity',
           sortOrder: 'desc',
           includeMessages: true,
@@ -2888,11 +2969,30 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
                   }
                 : undefined;
 
-            // Extract counts from actual arrays
-            const messageCount = Array.isArray(fullConv.messages) ? fullConv.messages.length : 0;
-            const toolExecutionCount = Array.isArray(fullConv.toolExecutions)
+            // Recent-history reconstruction can sometimes return lightweight sessions with
+            // preview/sessionContext metadata but empty hydrated arrays. Preserve those sessions
+            // in the remote/mobile chat list by falling back to persisted counts/context.
+            const messageCountFromMessages = Array.isArray(fullConv.messages)
+              ? fullConv.messages.length
+              : 0;
+            const messageCountFromContext =
+              typeof sessionContext?.totalMessages === 'number' && sessionContext.totalMessages > 0
+                ? sessionContext.totalMessages
+                : 0;
+            const messageCount = Math.max(messageCountFromMessages, messageCountFromContext);
+
+            const toolExecutionCountFromExecutions = Array.isArray(fullConv.toolExecutions)
               ? fullConv.toolExecutions.length
               : 0;
+            const toolExecutionCountFromContext =
+              typeof sessionContext?.totalToolCalls === 'number' &&
+              sessionContext.totalToolCalls > 0
+                ? sessionContext.totalToolCalls
+                : 0;
+            const toolExecutionCount = Math.max(
+              toolExecutionCountFromExecutions,
+              toolExecutionCountFromContext
+            );
 
             const lastMessageActivity = (() => {
               const fromMessages = Array.isArray(fullConv.messages)
@@ -3021,9 +3121,11 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               (te: any) => te.isError === true
             );
 
-            const hasRealUserMessage = (fullConv.messages ?? []).some(
-              (m: any) => m.role === 'user' && m.hidden !== true
-            );
+            const hasRealUserMessage =
+              (fullConv.messages ?? []).some((m: any) => m.role === 'user' && m.hidden !== true) ||
+              Boolean(previewData.firstMessage) ||
+              (typeof sessionContext?.firstUserMessage === 'string' &&
+                sessionContext.firstUserMessage.trim().length > 0);
 
             // Return summary data without the full message/tool arrays to keep response lean
             const status: 'active' | 'paused' | 'completed' = hasPendingApproval
@@ -3061,10 +3163,14 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             summary => summary.messageCount > 0 || summary.toolExecutionCount > 0
           );
         }
+        if (summaries.length > limit) {
+          summaries = summaries.slice(0, limit);
+        }
         if (RECENT_CHAT_PREVIEW_DEBUG) {
           console.log('🔎 [UserChatPreviewDebug] /chats diagnostics', {
             agentId,
             requestedLimit: limit,
+            queriedHistoryLimit: historyLimit,
             returnedSummaries: summaries.length,
             ...previewDebugStats,
             sampleCount: previewDebugSamples.length,
@@ -3154,6 +3260,16 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
             );
 
             const scenarios = (resolvedAgent as { scenarios?: unknown } | null)?.scenarios;
+            const examplePhrases = Array.isArray(
+              (resolvedAgent as { examplePhrases?: unknown } | null)?.examplePhrases
+            )
+              ? (resolvedAgent as { examplePhrases?: unknown[] }).examplePhrases
+              : [];
+            const introductionPhrases = Array.isArray(
+              (resolvedAgent as { introductionPhrases?: unknown } | null)?.introductionPhrases
+            )
+              ? (resolvedAgent as { introductionPhrases?: unknown[] }).introductionPhrases
+              : [];
 
             return {
               id: resolvedAgent?.id || agent.id,
@@ -3161,6 +3277,8 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
               shortDescription,
               description: resolvedAgent?.description || '',
               picture: resolvedAgent?.picture || null,
+              examplePhrases,
+              introductionPhrases,
               remoteAccessEnabled: mapping?.enabled ?? false,
               remotePublicChatEnabled: mapping?.publicChatEnabled ?? false,
               remotePublicChatUrl: mapping?.publicChatUrl ?? null,
@@ -3362,6 +3480,50 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
     )
   );
 
+  apiRouter.post(
+    '/system/package-resources/references/sync-server',
+    userChatSecurity,
+    requireTwoFactorSession,
+    withMetrics(
+      'POST /system/package-resources/references/sync-server',
+      async (_req: RemoteAccessRequest, res: Response) => {
+        try {
+          const targetUrl = `${getMainServerUrl()}/system/package-resources/references/sync-server`;
+          const response = await fetch(targetUrl, {
+            method: 'POST',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({}),
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          res.json(data);
+        } catch (error) {
+          console.error('❌ [UserChat] Failed to proxy package reference sync:', error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to sync package references',
+          });
+        }
+      }
+    )
+  );
+
   apiRouter.get(
     '/system/package-resources/home-widgets',
     userChatSecurity,
@@ -3421,6 +3583,69 @@ export function createRemoteAccessUserChatRouters(): RemoteAccessUserChatRouters
         }
       }
     )
+  );
+
+  const addScopedUserPackageAssetRoute = (
+    routePath: string,
+    metricName: string,
+    buildTargetPath: (req: RemoteAccessRequest) => string
+  ): void => {
+    apiRouter.get(
+      routePath,
+      userChatSecurity,
+      requireTwoFactorSession,
+      withMetrics(metricName, async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const requestedReferenceId =
+            typeof req.params?.referenceId === 'string' ? req.params.referenceId.trim() : '';
+          const scopedReferenceId =
+            typeof req.query?.aglitReferenceId === 'string'
+              ? req.query.aglitReferenceId.trim()
+              : '';
+          if (!requestedReferenceId) {
+            return res.status(400).json({
+              success: false,
+              error: 'referenceId is required',
+            });
+          }
+          if (scopedReferenceId && scopedReferenceId !== requestedReferenceId) {
+            return res.status(403).json({
+              success: false,
+              error: 'reference_scope_mismatch',
+              message: 'Requested reference does not match the active scoped workspace',
+            });
+          }
+
+          await proxyPackageResourceBinary(res, buildTargetPath(req));
+        } catch (error) {
+          console.error(`❌ [UserChat] Failed to proxy ${metricName}:`, error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to load package resource asset',
+          });
+        }
+      })
+    );
+  };
+
+  addScopedUserPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/icon',
+    'GET /system/package-resources/references/:referenceId/icon',
+    req => `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/icon`
+  );
+
+  addScopedUserPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    req =>
+      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
+  );
+
+  addScopedUserPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    req =>
+      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
   );
 
   // Direct tool execution via AgentManagementService - no localhost HTTP proxy

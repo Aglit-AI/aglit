@@ -293,6 +293,12 @@ paths:
     $ref: 'chat-api.openapi.yaml#/paths/~1chats~1%7BsessionId%7D~1avatar~1mimic-record~1cancel'
 
   # ---------------------------------------------------------------------------
+  # Chat History
+  # ---------------------------------------------------------------------------
+  /chats:
+    $ref: 'chat-api.openapi.yaml#/paths/~1chats'
+
+  # ---------------------------------------------------------------------------
   # Messaging (public-specific - agent determined by API key)
   # ---------------------------------------------------------------------------
   /chats/send:
@@ -454,6 +460,64 @@ paths:
                     type: array
                     items:
                       type: object
+                required:
+                  - success
+
+  /system/package-resources/references:
+    get:
+      operationId: listPackageReferencesPublic
+      summary: List package-managed Aglit references (scoped by API key/reference)
+      tags: [Management]
+      responses:
+        '200':
+          description: Package reference payload
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  references:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        slug:
+                          type: string
+                        displayName:
+                          type: string
+                        scopeType:
+                          type: string
+                          enum: [company, organization, team]
+                        scopeId:
+                          type: string
+                        companyId:
+                          type: string
+                        organizationId:
+                          type: string
+                        teamId:
+                          type: string
+                        companyName:
+                          type: string
+                        organizationName:
+                          type: string
+                        teamName:
+                          type: string
+                        companyLogoUrl:
+                          type: string
+                        primaryAssistantAgentId:
+                          type: string
+                        primaryAssistantName:
+                          type: string
+                        primaryAssistantShortDescription:
+                          type: string
+                        primaryAssistantExamplePhrases:
+                          type: array
+                          items:
+                            type: string
                 required:
                   - success
 

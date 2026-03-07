@@ -82,6 +82,13 @@ interface RemoteChatConfigPayload {
   scenarios?: AgentScenario[];
 }
 
+const hasAnyHydratedVisualFrames = (sessionId: string): boolean => {
+  const streams = useLiveStreamStore.getState().getSessionStreams(sessionId);
+  return streams.some(
+    stream => Array.isArray(stream.frames) && stream.frames.some(frame => frame?.type === 'visual')
+  );
+};
+
 const resolveScenarioIdCandidates = (scenarioId: string | null): string[] => {
   if (typeof scenarioId !== 'string') {
     return [];
@@ -166,6 +173,13 @@ const USER_MODE_MAX_AUTO_RETRIES = 6;
 const PUBLIC_MODE_MAX_AUTO_RETRIES = 12;
 const REMOTE_CHAT_CACHE_VERSION = 1;
 const REMOTE_CHAT_CACHE_KEY_PREFIX = 'aglit:remote-chat-cache:v1';
+const REMOTE_CHAT_CACHE_MAX_MESSAGES = 40;
+const REMOTE_CHAT_CACHE_MAX_TOOL_EXECUTIONS = 24;
+const REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS = 6;
+const REMOTE_CHAT_CACHE_MAX_STRING_LENGTH = 2000;
+const REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS = 12;
+const REMOTE_CHAT_CACHE_MAX_OBJECT_KEYS = 20;
+const REMOTE_CHAT_CACHE_MAX_DEPTH = 3;
 const DESKTOP_RESTART_NOTICE = 'Desktop app disconnected. Reconnecting automatically...';
 const DESKTOP_RESTART_ERROR =
   'Desktop app appears to have restarted or crashed. Open the desktop app again, then retry.';
@@ -231,13 +245,135 @@ const sanitizeConversationForCache = (
   if (!conversation) {
     return null;
   }
-  return {
-    ...conversation,
-    messages: Array.isArray(conversation.messages) ? conversation.messages.slice(-80) : [],
-    toolExecutions: Array.isArray(conversation.toolExecutions)
-      ? conversation.toolExecutions.slice(-120)
-      : [],
+
+  const sanitizeStringForCache = (value: unknown): string => {
+    if (typeof value !== 'string') {
+      return '';
+    }
+    return value.length > REMOTE_CHAT_CACHE_MAX_STRING_LENGTH
+      ? `${value.slice(0, REMOTE_CHAT_CACHE_MAX_STRING_LENGTH)}...`
+      : value;
   };
+
+  const sanitizeValueForCache = (value: unknown, depth = 0): unknown => {
+    if (
+      value == null ||
+      typeof value === 'boolean' ||
+      typeof value === 'number' ||
+      typeof value === 'bigint'
+    ) {
+      return value;
+    }
+    if (typeof value === 'string') {
+      return sanitizeStringForCache(value);
+    }
+    if (value instanceof Date) {
+      return value;
+    }
+    if (depth >= REMOTE_CHAT_CACHE_MAX_DEPTH) {
+      return undefined;
+    }
+    if (Array.isArray(value)) {
+      return value
+        .slice(-REMOTE_CHAT_CACHE_MAX_ARRAY_ITEMS)
+        .map(item => sanitizeValueForCache(item, depth + 1))
+        .filter(item => item !== undefined);
+    }
+    if (typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>).filter(
+        ([key]) =>
+          key !== 'fullToolData' &&
+          key !== 'filePath' &&
+          key !== 'recordings' &&
+          key !== 'liveStreamSnapshots' &&
+          key !== 'rawContent'
+      );
+      const sanitizedEntries = entries
+        .slice(0, REMOTE_CHAT_CACHE_MAX_OBJECT_KEYS)
+        .map(([key, entryValue]) => [key, sanitizeValueForCache(entryValue, depth + 1)] as const)
+        .filter(([, entryValue]) => entryValue !== undefined);
+      return Object.fromEntries(sanitizedEntries);
+    }
+    return undefined;
+  };
+
+  const sanitizedMessages = Array.isArray(conversation.messages)
+    ? conversation.messages.slice(-REMOTE_CHAT_CACHE_MAX_MESSAGES).map(message => ({
+        ...message,
+        content: sanitizeStringForCache(message.content),
+        attachments: Array.isArray(message.attachments)
+          ? message.attachments.slice(-6).map(attachment => ({
+              ...attachment,
+              name: sanitizeStringForCache(attachment.name),
+              sessionAssetUri:
+                typeof attachment.sessionAssetUri === 'string'
+                  ? sanitizeStringForCache(attachment.sessionAssetUri)
+                  : attachment.sessionAssetUri,
+              relativePath:
+                typeof attachment.relativePath === 'string'
+                  ? sanitizeStringForCache(attachment.relativePath)
+                  : attachment.relativePath,
+              localUri: null,
+            }))
+          : undefined,
+        metadata: sanitizeValueForCache(message.metadata) as Record<string, unknown> | undefined,
+      }))
+    : [];
+
+  const sanitizedToolExecutions = Array.isArray(conversation.toolExecutions)
+    ? conversation.toolExecutions.slice(-REMOTE_CHAT_CACHE_MAX_TOOL_EXECUTIONS).map(tool => ({
+        ...tool,
+        displayName: sanitizeStringForCache(tool.displayName),
+        toolName: sanitizeStringForCache(tool.toolName),
+        filePath: '',
+        arguments: (sanitizeValueForCache(tool.arguments) ?? {}) as Record<string, unknown>,
+        result: sanitizeValueForCache(tool.result),
+        metadata: sanitizeValueForCache(tool.metadata) as Record<string, unknown> | undefined,
+        fullToolData: undefined,
+      }))
+    : [];
+
+  return {
+    id: conversation.id,
+    agentId: conversation.agentId,
+    agentName: sanitizeStringForCache(conversation.agentName),
+    sessionPath: '',
+    startTime: conversation.startTime,
+    lastActivity: conversation.lastActivity,
+    title: sanitizeStringForCache(conversation.title),
+    messages: sanitizedMessages,
+    toolExecutions: sanitizedToolExecutions,
+    pausedAction: (sanitizeValueForCache(conversation.pausedAction) ??
+      null) as SessionConversation['pausedAction'],
+    sessionContext: (sanitizeValueForCache(conversation.sessionContext) ??
+      {}) as SessionConversation['sessionContext'],
+    followUpSuggestions: Array.isArray(conversation.followUpSuggestions)
+      ? conversation.followUpSuggestions
+          .slice(0, REMOTE_CHAT_CACHE_MAX_FOLLOW_UP_SUGGESTIONS)
+          .map(sanitizeStringForCache)
+      : undefined,
+    bugs: sanitizeValueForCache(conversation.bugs) as SessionConversation['bugs'],
+  };
+};
+
+const isStorageQuotaError = (error: unknown): boolean => {
+  if (!error) {
+    return false;
+  }
+  const message =
+    error instanceof Error ? error.message : typeof error === 'string' ? error : String(error);
+  return /quota/i.test(message) || /storage/i.test(message) || /exceeded/i.test(message);
+};
+
+const clearRemoteChatCache = (storage: Storage) => {
+  const keysToDelete: string[] = [];
+  for (let index = 0; index < storage.length; index += 1) {
+    const key = storage.key(index);
+    if (typeof key === 'string' && key.startsWith(REMOTE_CHAT_CACHE_KEY_PREFIX)) {
+      keysToDelete.push(key);
+    }
+  }
+  keysToDelete.forEach(key => storage.removeItem(key));
 };
 
 const buildSessionPlaceholderSnapshot = (
@@ -566,11 +702,15 @@ const classifyRemoteChatClickAction = (descriptor: string): string => {
   return 'ui_click';
 };
 
+interface RemoteChatPageProps {
+  embedded?: boolean;
+}
+
 /**
  * RemoteChatPage - A full-screen, mobile-friendly chat interface for remote agents
  * This reuses the ChatDialog component but renders it in a standalone page context
  */
-export function RemoteChatPage() {
+export function RemoteChatPage({ embedded = false }: RemoteChatPageProps = {}) {
   const { t } = useTypedTranslation();
 
   const resolveChatMode = (): 'user' | 'public' => {
@@ -1488,6 +1628,79 @@ export function RemoteChatPage() {
     requiresTwoFactorRef.current = requiresTwoFactor;
   }, [requiresTwoFactor]);
 
+  const applyUrlParams = useCallback(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const pathParams = extractChatRouteParams(window.location.pathname);
+    const forkParam = params.get('forkSession');
+    const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
+    if (normalizedForkParam) {
+      hasExplicitForkParamRef.current = true;
+    }
+    setForkSessionId(normalizedForkParam);
+    const sessionParam = params.get('sessionId');
+    const normalizedSessionParam =
+      sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : pathParams.sessionId;
+    if (normalizedSessionParam) {
+      explicitSessionIdsRef.current.add(normalizedSessionParam);
+    }
+    setSessionIdParam(normalizedSessionParam);
+    const contextParam = params.get('context');
+    const normalizedContext = decodeScenarioContextParam(
+      contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
+    );
+    setSessionContextParam(normalizedContext);
+    const scenarioParam =
+      params.get('scenarioId') || params.get('scenario') || params.get('sceenario');
+    const normalizedScenario =
+      scenarioParam && scenarioParam.trim().length > 0 ? scenarioParam.trim() : null;
+    pendingScenarioIdRef.current = normalizedScenario;
+    const modeParam = params.get('mode');
+    const normalizedMode = normalizeChatModeParam(modeParam);
+    if (normalizedMode) {
+      hasExplicitModeParamRef.current = true;
+      setChatModeParam(normalizedMode);
+    }
+    const exampleFilters = params.getAll('examplePhraseFilter');
+    console.log('[RemoteChatPage] Parsing URL params:', {
+      url: window.location.href,
+      mode: modeParam,
+      exampleFilters,
+      allParams: Object.fromEntries(params.entries()),
+    });
+    if (normalizedScenario) {
+      setSessionExampleFilterParam(null);
+      console.log('[RemoteChatPage] Ignoring example phrase filter while launching scenario');
+    } else if (exampleFilters.length === 0) {
+      setSessionExampleFilterParam(null);
+      console.log('[RemoteChatPage] No example phrase filter in URL');
+    } else if (exampleFilters.length === 1) {
+      const raw = exampleFilters[0];
+      const parts = raw
+        .split(',')
+        .map(value => value.trim())
+        .filter(Boolean);
+      if (parts.length === 0) {
+        setSessionExampleFilterParam(null);
+        console.log('[RemoteChatPage] Empty example phrase filter');
+      } else if (parts.length === 1) {
+        setSessionExampleFilterParam(parts[0]);
+        console.log('[RemoteChatPage] Single example phrase filter:', parts[0]);
+      } else {
+        setSessionExampleFilterParam(parts);
+        console.log('[RemoteChatPage] Multiple example phrase filters:', parts);
+      }
+    } else {
+      const normalized = exampleFilters.map(value => value.trim()).filter(Boolean);
+      setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
+      console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
+    }
+    hasParsedInitialUrlParamsRef.current = true;
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined' || cacheHydratedRef.current) {
       return;
@@ -1575,6 +1788,28 @@ export function RemoteChatPage() {
   }, [cacheScope]);
 
   useEffect(() => {
+    applyUrlParams();
+  }, [applyUrlParams]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    const handleUrlChange = () => {
+      applyUrlParams();
+    };
+
+    window.addEventListener('popstate', handleUrlChange);
+    window.addEventListener('aglit:remote-url-changed', handleUrlChange as EventListener);
+
+    return () => {
+      window.removeEventListener('popstate', handleUrlChange);
+      window.removeEventListener('aglit:remote-url-changed', handleUrlChange as EventListener);
+    };
+  }, [applyUrlParams]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') {
       return;
     }
@@ -1607,6 +1842,34 @@ export function RemoteChatPage() {
       const serialized = JSON.stringify(payload);
       keys.forEach(key => window.localStorage.setItem(key, serialized));
     } catch (cacheError) {
+      if (isStorageQuotaError(cacheError)) {
+        try {
+          clearRemoteChatCache(window.localStorage);
+          const fallbackPayload: RemoteChatCachedState = {
+            ...payload,
+            initialSessionSnapshot: payload.initialSessionSnapshot
+              ? {
+                  ...payload.initialSessionSnapshot,
+                  toolExecutions: [],
+                  followUpSuggestions: payload.initialSessionSnapshot.followUpSuggestions?.slice(
+                    0,
+                    3
+                  ),
+                  bugs: undefined,
+                }
+              : null,
+          };
+          const fallbackSerialized = JSON.stringify(fallbackPayload);
+          keys.forEach(key => window.localStorage.setItem(key, fallbackSerialized));
+          return;
+        } catch (fallbackError) {
+          console.warn(
+            '[RemoteChatPage] Failed to persist cached chat state after clearing cache:',
+            fallbackError
+          );
+          return;
+        }
+      }
       console.warn('[RemoteChatPage] Failed to persist cached chat state:', cacheError);
     }
   }, [
@@ -3249,6 +3512,95 @@ export function RemoteChatPage() {
     hydrateCategory(persistedSnapshotConfig.terminalSnapshotsBySession);
   }, [persistedSnapshotConfig, agentId]);
 
+  useEffect(() => {
+    const normalizedSessionId =
+      typeof sessionIdParam === 'string' && sessionIdParam.trim().length > 0
+        ? sessionIdParam.trim()
+        : null;
+    const normalizedAgentId =
+      typeof agentId === 'string' && agentId.trim().length > 0 ? agentId.trim() : null;
+
+    if (!normalizedSessionId || !normalizedAgentId) {
+      return;
+    }
+
+    let cancelled = false;
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const hydrateFromRemoteState = async () => {
+      if (cancelled) {
+        return;
+      }
+
+      attempt += 1;
+
+      try {
+        const chatApi = getChatAPI();
+        const payload = await chatApi.getLiveStreamSnapshots(
+          normalizedSessionId,
+          normalizedAgentId,
+          {
+            includeSnapshots: true,
+            tail: 50,
+          }
+        );
+        if (cancelled || !payload) {
+          return;
+        }
+
+        const snapshotList = payload.snapshots ? Object.values(payload.snapshots) : [];
+        const normalizedSnapshots = snapshotList
+          .map(snapshot => normalizeStreamSnapshot(snapshot as PersistedStreamSnapshot))
+          .filter((entry): entry is LiveStream => Boolean(entry));
+
+        if (normalizedSnapshots.length > 0) {
+          useLiveStreamStore
+            .getState()
+            .hydrateStreams(normalizedSessionId, normalizedSnapshots, normalizedAgentId);
+          console.log('[RemoteChatPage] Hydrated live stream snapshots from API', {
+            sessionId: normalizedSessionId,
+            streamCount: normalizedSnapshots.length,
+            attempt,
+            streams: normalizedSnapshots.map(stream => ({
+              streamId: stream.streamId,
+              status: stream.status,
+              frameCount: Array.isArray(stream.frames) ? stream.frames.length : 0,
+            })),
+          });
+        }
+
+        if (hasAnyHydratedVisualFrames(normalizedSessionId)) {
+          return;
+        }
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        console.warn('[RemoteChatPage] Failed to hydrate live stream snapshots from API', {
+          sessionId: normalizedSessionId,
+          attempt,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+
+      if (!cancelled && attempt < 5) {
+        retryTimer = window.setTimeout(() => {
+          void hydrateFromRemoteState();
+        }, attempt * 1000);
+      }
+    };
+
+    void hydrateFromRemoteState();
+
+    return () => {
+      cancelled = true;
+      if (retryTimer != null) {
+        window.clearTimeout(retryTimer);
+      }
+    };
+  }, [agentId, sessionIdParam]);
+
   // Check for injected config first (always available, even without auth)
   useEffect(() => {
     const injectedAgentId = (window as any).__AGENT_ID__;
@@ -3387,77 +3739,6 @@ export function RemoteChatPage() {
       }
     };
   }, [persistedSnapshotConfig?.customThemeCss]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const pathParams = extractChatRouteParams(window.location.pathname);
-    const forkParam = params.get('forkSession');
-    const normalizedForkParam = forkParam && forkParam.trim().length > 0 ? forkParam.trim() : null;
-    if (normalizedForkParam) {
-      hasExplicitForkParamRef.current = true;
-    }
-    setForkSessionId(normalizedForkParam);
-    const sessionParam = params.get('sessionId');
-    const normalizedSessionParam =
-      sessionParam && sessionParam.trim().length > 0 ? sessionParam.trim() : pathParams.sessionId;
-    if (normalizedSessionParam) {
-      explicitSessionIdsRef.current.add(normalizedSessionParam);
-    }
-    setSessionIdParam(normalizedSessionParam);
-    const contextParam = params.get('context');
-    const normalizedContext = decodeScenarioContextParam(
-      contextParam && contextParam.trim().length > 0 ? contextParam.trim() : null
-    );
-    setSessionContextParam(normalizedContext);
-    const scenarioParam =
-      params.get('scenarioId') || params.get('scenario') || params.get('sceenario');
-    const normalizedScenario =
-      scenarioParam && scenarioParam.trim().length > 0 ? scenarioParam.trim() : null;
-    pendingScenarioIdRef.current = normalizedScenario;
-    const modeParam = params.get('mode');
-    // Track if an explicit mode param was provided - if so, respect it over config default
-    // Use shared normalizeChatModeParam to handle 'speak' -> 'voice' and 'chat' -> 'text'
-    const normalizedMode = normalizeChatModeParam(modeParam);
-    if (normalizedMode) {
-      hasExplicitModeParamRef.current = true;
-      setChatModeParam(normalizedMode);
-    }
-    const exampleFilters = params.getAll('examplePhraseFilter');
-    console.log('[RemoteChatPage] Parsing URL params:', {
-      url: window.location.href,
-      mode: modeParam,
-      exampleFilters,
-      allParams: Object.fromEntries(params.entries()),
-    });
-    if (normalizedScenario) {
-      setSessionExampleFilterParam(null);
-      console.log('[RemoteChatPage] Ignoring example phrase filter while launching scenario');
-    } else if (exampleFilters.length === 0) {
-      setSessionExampleFilterParam(null);
-      console.log('[RemoteChatPage] No example phrase filter in URL');
-    } else if (exampleFilters.length === 1) {
-      const raw = exampleFilters[0];
-      const parts = raw
-        .split(',')
-        .map(value => value.trim())
-        .filter(Boolean);
-      if (parts.length === 0) {
-        setSessionExampleFilterParam(null);
-        console.log('[RemoteChatPage] Empty example phrase filter');
-      } else if (parts.length === 1) {
-        setSessionExampleFilterParam(parts[0]);
-        console.log('[RemoteChatPage] Single example phrase filter:', parts[0]);
-      } else {
-        setSessionExampleFilterParam(parts);
-        console.log('[RemoteChatPage] Multiple example phrase filters:', parts);
-      }
-    } else {
-      const normalized = exampleFilters.map(value => value.trim()).filter(Boolean);
-      setSessionExampleFilterParam(normalized.length > 0 ? normalized : null);
-      console.log('[RemoteChatPage] Normalized example phrase filters:', normalized);
-    }
-    hasParsedInitialUrlParamsRef.current = true;
-  }, []);
 
   // Allow local debugging: seed remote user token from query string (?accessToken=...)
   useEffect(() => {
@@ -3975,7 +4256,7 @@ export function RemoteChatPage() {
     (initialSessionSnapshot?.toolExecutions?.length ?? 0) > 0;
   // Render session dialog full screen; embedded views keep transparent background
   const hasMainContent = Boolean(isAuthenticated && agentId && (agent || initialSessionSnapshot));
-  const showBackground = true;
+  const showBackground = !embedded;
   const isWaitingForSessionHydration = Boolean(
     sessionIdParam &&
     explicitSessionIdsRef.current.has(sessionIdParam) &&
@@ -3989,7 +4270,7 @@ export function RemoteChatPage() {
     (isInitialSessionSnapshotLoading || isWaitingForSessionHydration) &&
     !hasInitialSessionData
   );
-  const suppressEmbeddedLoadingChrome = isMobileEmbed || detectMobileEmbed();
+  const suppressEmbeddedLoadingChrome = embedded || isMobileEmbed || detectMobileEmbed();
   const canUseEmbeddedInitialContent = Boolean(
     suppressEmbeddedLoadingChrome &&
     isAuthenticated &&
@@ -4008,6 +4289,7 @@ export function RemoteChatPage() {
     (isInitializing || !signingKeysRestored || (isAuthenticated && !hasMainContent))
   );
   const shouldUseStartupSplashLoader =
+    !embedded &&
     !suppressEmbeddedLoadingChrome &&
     typeof document !== 'undefined' &&
     Boolean(document.getElementById('initial-startup-screen'));
@@ -4039,7 +4321,9 @@ export function RemoteChatPage() {
 
   return (
     <div
-      className={`remote-chat-page safe-area-container flex min-h-screen w-full flex-col ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
+      className={`remote-chat-page safe-area-container flex w-full flex-col ${
+        embedded ? 'h-full min-h-0' : 'min-h-screen'
+      } ${showBackground ? 'bg-slate-950' : 'bg-transparent'}`}
     >
       <ApiKeyLoginDialog isOpen={showLoginDialog} onSuccess={handleLoginSuccess} />
       {showSessionLoading ? (
@@ -4073,7 +4357,9 @@ export function RemoteChatPage() {
             agentConfigOverride={agent}
             useOverlayChrome={false}
             useCardChrome={false}
-            containerClassName="flex flex-1 min-h-0 max-h-full bg-slate-950"
+            containerClassName={`flex flex-1 min-h-0 max-h-full ${
+              embedded ? 'bg-transparent' : 'bg-slate-950'
+            }`}
             layout="public"
             allowAgentNavigation={false}
             headerVariant="publicChat"

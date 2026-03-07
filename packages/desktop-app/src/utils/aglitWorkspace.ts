@@ -6,6 +6,7 @@ export type ManagedSource = {
   referenceId?: string;
   slug?: string;
   resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
+  originalId?: string;
   resourceId?: string;
   companyId?: string;
   organizationId?: string;
@@ -17,6 +18,33 @@ export type ManagedSource = {
   sourceUrl?: string;
 };
 
+type ManagedScopeIdentityParts = {
+  slug?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+};
+
+const normalizeScopeIdentityPart = (value: unknown): string => {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  return value.trim().toLowerCase();
+};
+
+const buildManagedScopeIdentity = (parts: ManagedScopeIdentityParts): string | null => {
+  const slug = normalizeScopeIdentityPart(parts.slug);
+  const companyId = normalizeScopeIdentityPart(parts.companyId);
+  const organizationId = normalizeScopeIdentityPart(parts.organizationId);
+  const teamId = normalizeScopeIdentityPart(parts.teamId);
+
+  if (!slug && !companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return `slug=${slug}|company=${companyId}|organization=${organizationId}|team=${teamId}`;
+};
+
 const parsePackageSlug = (value: unknown): string | null => {
   if (typeof value !== 'string') {
     return null;
@@ -24,6 +52,80 @@ const parsePackageSlug = (value: unknown): string | null => {
   const trimmed = value.trim();
   const match = trimmed.match(/^package:@aglit-ai\/([a-z0-9-_.]+)$/i);
   return match?.[1]?.toLowerCase() ?? null;
+};
+
+const readTrimmedString = (
+  record: Record<string, unknown> | null,
+  key: string
+): string | undefined => {
+  if (!record) {
+    return undefined;
+  }
+  const value = record[key];
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const parseManagedSourceUrl = (
+  value: unknown
+): {
+  referenceId?: string;
+  slug?: string;
+  resourceType?: 'agent' | 'task' | 'skill' | 'custom_tool';
+  originalId?: string;
+  resourceId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  companyName?: string;
+  organizationName?: string;
+  teamName?: string;
+  companyLogoUrl?: string;
+} | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  try {
+    const url = new URL(value);
+    const resourceTypeRaw = url.searchParams.get('resourceType')?.trim() || '';
+    const resourceType =
+      resourceTypeRaw === 'agent' ||
+      resourceTypeRaw === 'task' ||
+      resourceTypeRaw === 'skill' ||
+      resourceTypeRaw === 'custom_tool'
+        ? resourceTypeRaw
+        : undefined;
+
+    const read = (key: string): string | undefined => {
+      const raw = url.searchParams.get(key);
+      if (typeof raw !== 'string') {
+        return undefined;
+      }
+      const trimmed = raw.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    };
+
+    return {
+      referenceId: read('referenceId'),
+      slug: read('slug'),
+      resourceType,
+      originalId: read('originalId'),
+      resourceId: read('resourceId'),
+      companyId: read('companyId'),
+      organizationId: read('organizationId'),
+      teamId: read('teamId'),
+      companyName: read('companyName'),
+      organizationName: read('organizationName'),
+      teamName: read('teamName'),
+      companyLogoUrl: read('companyLogoUrl'),
+    };
+  } catch {
+    return null;
+  }
 };
 
 const buildReferencesBySlug = (
@@ -57,17 +159,28 @@ export const resolveManagedAgentSource = (
     importSourceRaw && typeof importSourceRaw === 'object'
       ? (importSourceRaw as Record<string, unknown>)
       : null;
+  const parsedManagedSourceUrl = parseManagedSourceUrl(
+    readTrimmedString(managedSource, 'sourceUrl')
+  );
+  const parsedImportSourceUrl = parseManagedSourceUrl(readTrimmedString(importSource, 'sourceUrl'));
   const sourceUrl =
-    (typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim()) ||
-    (typeof importSource?.sourceUrl === 'string' && importSource.sourceUrl.trim()) ||
+    readTrimmedString(managedSource, 'sourceUrl') ||
+    readTrimmedString(importSource, 'sourceUrl') ||
     undefined;
   const referenceId =
-    (typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim()) ||
+    readTrimmedString(managedSource, 'referenceId') || parsedManagedSourceUrl?.referenceId;
+  const importSourceAgentId = readTrimmedString(importSource, 'agentId');
+  const originalId =
+    readTrimmedString(managedSource, 'originalId') ||
+    importSourceAgentId ||
+    parsedManagedSourceUrl?.originalId ||
     undefined;
   const resourceId =
-    (typeof managedSource?.resourceId === 'string' && managedSource.resourceId.trim()) || undefined;
+    readTrimmedString(managedSource, 'resourceId') ||
+    parsedManagedSourceUrl?.resourceId ||
+    undefined;
   const resourceTypeRaw =
-    typeof managedSource?.resourceType === 'string' ? managedSource.resourceType.trim() : '';
+    readTrimmedString(managedSource, 'resourceType') || parsedManagedSourceUrl?.resourceType || '';
   const resourceType =
     resourceTypeRaw === 'agent' ||
     resourceTypeRaw === 'task' ||
@@ -80,38 +193,44 @@ export const resolveManagedAgentSource = (
     return {
       referenceId,
       slug:
-        (typeof managedSource?.slug === 'string' && managedSource.slug.trim()) ||
+        readTrimmedString(managedSource, 'slug') ||
+        parsedManagedSourceUrl?.slug ||
         parsePackageSlug(sourceUrl) ||
         undefined,
       resourceType,
+      originalId,
       resourceId,
       companyId:
-        (typeof managedSource?.companyId === 'string' && managedSource.companyId.trim()) ||
+        readTrimmedString(managedSource, 'companyId') ||
+        parsedManagedSourceUrl?.companyId ||
         undefined,
       organizationId:
-        (typeof managedSource?.organizationId === 'string' &&
-          managedSource.organizationId.trim()) ||
+        readTrimmedString(managedSource, 'organizationId') ||
+        parsedManagedSourceUrl?.organizationId ||
         undefined,
       teamId:
-        (typeof managedSource?.teamId === 'string' && managedSource.teamId.trim()) || undefined,
+        readTrimmedString(managedSource, 'teamId') || parsedManagedSourceUrl?.teamId || undefined,
       companyName:
-        (typeof managedSource?.companyName === 'string' && managedSource.companyName.trim()) ||
+        readTrimmedString(managedSource, 'companyName') ||
+        parsedManagedSourceUrl?.companyName ||
         undefined,
       organizationName:
-        (typeof managedSource?.organizationName === 'string' &&
-          managedSource.organizationName.trim()) ||
+        readTrimmedString(managedSource, 'organizationName') ||
+        parsedManagedSourceUrl?.organizationName ||
         undefined,
       teamName:
-        (typeof managedSource?.teamName === 'string' && managedSource.teamName.trim()) || undefined,
+        readTrimmedString(managedSource, 'teamName') ||
+        parsedManagedSourceUrl?.teamName ||
+        undefined,
       companyLogoUrl:
-        (typeof managedSource?.companyLogoUrl === 'string' &&
-          managedSource.companyLogoUrl.trim()) ||
+        readTrimmedString(managedSource, 'companyLogoUrl') ||
+        parsedManagedSourceUrl?.companyLogoUrl ||
         undefined,
       sourceUrl,
     };
   }
 
-  const packageSlug = parsePackageSlug(importSource?.sourceUrl);
+  const packageSlug = parsePackageSlug(sourceUrl);
   if (!packageSlug) {
     return null;
   }
@@ -140,6 +259,7 @@ export const resolveManagedAgentSource = (
     referenceId: matchedReference.id,
     slug: matchedReference.slug,
     resourceType: 'agent',
+    originalId: importSourceAgentId || parsedImportSourceUrl?.originalId || agent.id,
     resourceId: agent.id,
     companyId: matchedReference.companyId,
     organizationId: matchedReference.organizationId,
@@ -165,57 +285,87 @@ export const resolveManagedTaskSource = (task: unknown): ManagedSource | null =>
     typeof taskRecord.managedSourceUrl === 'string' && taskRecord.managedSourceUrl.trim().length > 0
       ? taskRecord.managedSourceUrl.trim()
       : undefined;
+  const parsedManagedSourceUrl = parseManagedSourceUrl(managedSourceUrl);
 
   if (!source && !managedSourceUrl) {
     return null;
   }
 
   const referenceId =
-    typeof source?.referenceId === 'string' && source.referenceId.trim().length > 0
-      ? source.referenceId.trim()
-      : undefined;
+    readTrimmedString(source, 'referenceId') || parsedManagedSourceUrl?.referenceId;
 
   return {
     referenceId,
     slug:
-      (typeof source?.slug === 'string' && source.slug.trim()) ||
+      readTrimmedString(source, 'slug') ||
+      parsedManagedSourceUrl?.slug ||
       parsePackageSlug(managedSourceUrl) ||
       undefined,
     resourceType: 'task',
+    originalId:
+      readTrimmedString(source, 'originalId') || parsedManagedSourceUrl?.originalId || undefined,
     resourceId:
-      typeof source?.resourceId === 'string' && source.resourceId.trim().length > 0
-        ? source.resourceId.trim()
-        : undefined,
+      readTrimmedString(source, 'resourceId') || parsedManagedSourceUrl?.resourceId || undefined,
     companyId:
-      typeof source?.companyId === 'string' && source.companyId.trim().length > 0
-        ? source.companyId.trim()
-        : undefined,
+      readTrimmedString(source, 'companyId') || parsedManagedSourceUrl?.companyId || undefined,
     organizationId:
-      typeof source?.organizationId === 'string' && source.organizationId.trim().length > 0
-        ? source.organizationId.trim()
-        : undefined,
-    teamId:
-      typeof source?.teamId === 'string' && source.teamId.trim().length > 0
-        ? source.teamId.trim()
-        : undefined,
+      readTrimmedString(source, 'organizationId') ||
+      parsedManagedSourceUrl?.organizationId ||
+      undefined,
+    teamId: readTrimmedString(source, 'teamId') || parsedManagedSourceUrl?.teamId || undefined,
     companyName:
-      typeof source?.companyName === 'string' && source.companyName.trim().length > 0
-        ? source.companyName.trim()
-        : undefined,
+      readTrimmedString(source, 'companyName') || parsedManagedSourceUrl?.companyName || undefined,
     organizationName:
-      typeof source?.organizationName === 'string' && source.organizationName.trim().length > 0
-        ? source.organizationName.trim()
-        : undefined,
+      readTrimmedString(source, 'organizationName') ||
+      parsedManagedSourceUrl?.organizationName ||
+      undefined,
     teamName:
-      typeof source?.teamName === 'string' && source.teamName.trim().length > 0
-        ? source.teamName.trim()
-        : undefined,
+      readTrimmedString(source, 'teamName') || parsedManagedSourceUrl?.teamName || undefined,
     companyLogoUrl:
-      typeof source?.companyLogoUrl === 'string' && source.companyLogoUrl.trim().length > 0
-        ? source.companyLogoUrl.trim()
-        : undefined,
+      readTrimmedString(source, 'companyLogoUrl') ||
+      parsedManagedSourceUrl?.companyLogoUrl ||
+      undefined,
     sourceUrl: managedSourceUrl,
   };
+};
+
+export const buildManagedSourceStableKey = (
+  source: ManagedSource | null | undefined,
+  fallbackId?: string
+): string | null => {
+  if (!source) {
+    const normalizedFallback =
+      typeof fallbackId === 'string' ? fallbackId.trim().toLowerCase() : '';
+    return normalizedFallback ? `local:${normalizedFallback}` : null;
+  }
+
+  const referenceId = source.referenceId?.trim().toLowerCase();
+  const resourceType = source.resourceType?.trim().toLowerCase();
+  const stableResourceId =
+    source.originalId?.trim().toLowerCase() ||
+    source.resourceId?.trim().toLowerCase() ||
+    (typeof fallbackId === 'string' ? fallbackId.trim().toLowerCase() : '');
+  const logicalScopeIdentity = buildManagedScopeIdentity({
+    slug: source.slug,
+    companyId: source.companyId,
+    organizationId: source.organizationId,
+    teamId: source.teamId,
+  });
+
+  if (logicalScopeIdentity && resourceType && stableResourceId) {
+    return `${logicalScopeIdentity}:${resourceType}:${stableResourceId}`;
+  }
+
+  if (referenceId && resourceType && stableResourceId) {
+    return `${referenceId}:${resourceType}:${stableResourceId}`;
+  }
+
+  const sourceUrl = source.sourceUrl?.trim().toLowerCase();
+  if (sourceUrl && resourceType && stableResourceId) {
+    return `${sourceUrl}:${resourceType}:${stableResourceId}`;
+  }
+
+  return stableResourceId || null;
 };
 
 export const isWorkspaceDefault = (workspace: Pick<AglitWorkspace, 'kind'>): boolean =>
@@ -233,8 +383,25 @@ export const matchesWorkspace = (
   }
   const sourceReferenceId = source.referenceId?.trim().toLowerCase();
   const workspaceReferenceId = workspace.referenceId?.trim().toLowerCase();
+  if (sourceReferenceId && workspaceReferenceId && sourceReferenceId === workspaceReferenceId) {
+    return true;
+  }
+
+  const sourceScopeIdentity = buildManagedScopeIdentity({
+    slug: source.slug,
+    companyId: source.companyId,
+    organizationId: source.organizationId,
+    teamId: source.teamId,
+  });
+  const workspaceScopeIdentity = buildManagedScopeIdentity({
+    slug: workspace.slug,
+    companyId: workspace.companyId,
+    organizationId: workspace.organizationId,
+    teamId: workspace.teamId,
+  });
+
   return Boolean(
-    sourceReferenceId && workspaceReferenceId && sourceReferenceId === workspaceReferenceId
+    sourceScopeIdentity && workspaceScopeIdentity && sourceScopeIdentity === workspaceScopeIdentity
   );
 };
 

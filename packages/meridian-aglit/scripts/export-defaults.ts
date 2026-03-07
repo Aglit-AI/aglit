@@ -20,10 +20,15 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = MERIDIAN_AGLIT_PACKAGE;
+  const primaryAssistant = resources.agents.find(
+    agent => agent.id === MERIDIAN_AGLIT_PACKAGE.primaryAssistantAgentId
+  );
   await assertExportSanity({
     packageRoot: path.resolve(__dirname, '..'),
     packageName: MERIDIAN_AGLIT_PACKAGE.slug,
     companyLogoUrl: MERIDIAN_AGLIT_PACKAGE.companyLogoUrl,
+    primaryAssistantAgentId: MERIDIAN_AGLIT_PACKAGE.primaryAssistantAgentId,
+    primaryAssistantName: MERIDIAN_AGLIT_PACKAGE.primaryAssistantName,
     resources,
   });
 
@@ -33,6 +38,8 @@ async function run(): Promise<void> {
     displayName: MERIDIAN_AGLIT_PACKAGE.displayName,
     companyId: MERIDIAN_AGLIT_PACKAGE.companyId,
     companyName: MERIDIAN_AGLIT_PACKAGE.companyName,
+    primaryAssistantAgentId: MERIDIAN_AGLIT_PACKAGE.primaryAssistantAgentId,
+    primaryAssistantName: MERIDIAN_AGLIT_PACKAGE.primaryAssistantName,
     ...(MERIDIAN_AGLIT_PACKAGE.organizationId
       ? { organizationId: MERIDIAN_AGLIT_PACKAGE.organizationId }
       : {}),
@@ -44,6 +51,34 @@ async function run(): Promise<void> {
     ...(MERIDIAN_AGLIT_PACKAGE.companyLogoUrl
       ? { companyLogoUrl: MERIDIAN_AGLIT_PACKAGE.companyLogoUrl }
       : {}),
+    ...(typeof MERIDIAN_AGLIT_PACKAGE.primaryAssistantShortDescription === 'string' &&
+    MERIDIAN_AGLIT_PACKAGE.primaryAssistantShortDescription.trim().length > 0
+      ? {
+          primaryAssistantShortDescription:
+            MERIDIAN_AGLIT_PACKAGE.primaryAssistantShortDescription.trim(),
+        }
+      : typeof primaryAssistant?.shortDescription === 'string' &&
+          primaryAssistant.shortDescription.trim().length > 0
+        ? { primaryAssistantShortDescription: primaryAssistant.shortDescription.trim() }
+        : typeof primaryAssistant?.description === 'string' &&
+            primaryAssistant.description.trim().length > 0
+          ? { primaryAssistantShortDescription: primaryAssistant.description.trim() }
+          : {}),
+    ...(Array.isArray(MERIDIAN_AGLIT_PACKAGE.primaryAssistantExamplePhrases) &&
+    MERIDIAN_AGLIT_PACKAGE.primaryAssistantExamplePhrases.length > 0
+      ? {
+          primaryAssistantExamplePhrases: MERIDIAN_AGLIT_PACKAGE.primaryAssistantExamplePhrases,
+        }
+      : Array.isArray(primaryAssistant?.examplePhrases) &&
+          primaryAssistant.examplePhrases.length > 0
+        ? {
+            primaryAssistantExamplePhrases: primaryAssistant.examplePhrases
+              .map(example => example?.phrase)
+              .filter(
+                (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
+              ),
+          }
+        : {}),
     version: MERIDIAN_AGLIT_PACKAGE.version,
     counts: {
       agents: resources.agents.length,

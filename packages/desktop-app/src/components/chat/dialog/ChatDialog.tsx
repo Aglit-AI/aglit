@@ -86,9 +86,12 @@ import {
   RemoteCameraProvider,
   type RemoteCameraRequest,
 } from '../RemoteCameraCapture';
-import { RemoteDesktopWebRtcHostProvider } from '../RemoteDesktopWebRtcHost';
 import { ToolDetailDialog } from '../ToolDetailDialog';
 import { CollapsedStreamPreview } from '../live-stream/CollapsedStreamPreview';
+import {
+  getWebRtcLiveStreamKey,
+  requestWebRtcRetryForStream,
+} from '../live-stream/webRtcLiveStreamState';
 import { ChatInputPanel } from '../shared/ChatInputPanel';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import {
@@ -5246,7 +5249,13 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return;
     }
     setComputerDialogOpen(true);
-    if (desktopStream) return;
+    if (isPublicLayout) {
+      setActiveStreamId(null);
+      requestWebRtcRetryForStream(
+        getWebRtcLiveStreamKey(targetSessionId, desktopStream?.streamId ?? 'display-1')
+      );
+    }
+    if (desktopStream && !isPublicLayout) return;
     if (!allowSessionActions) {
       showInfo(t('chat.desktopMirroring.desktopAccessUnavailable'));
       return;
@@ -5305,6 +5314,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     sessionIdForStreams,
     showInfo,
     isPublicLayout,
+    setActiveStreamId,
     t,
   ]);
 
@@ -5899,9 +5909,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           docsBaseUrl={!isPublicLayout ? (sessionDocsApiBaseUrl ?? undefined) : undefined}
           sessionId={effectiveSessionId}
           onOpenSettings={handleOpenSettings}
-          onOpenComputer={
-            isPublicLayout && headerVariant !== 'publicChat' ? handleOpenComputer : undefined
-          }
+          onOpenComputer={isPublicLayout ? handleOpenComputer : undefined}
           computerDisabled={!desktopStream && !allowSessionActions}
           onOpenTerminal={isPublicLayout ? handleOpenTerminal : undefined}
           terminalDisabled={!allowSessionActions}
@@ -6636,24 +6644,25 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     forceHydrateLiveStreams,
     sessionIdForStreams,
   ]);
-  const expandedStreamDialog = activeStream ? (
-    <DesktopMirroringDialog
-      isOpen={true}
-      isPublicLayout={isPublicLayout}
-      activeStream={activeStream}
-      visualStreams={visualStreams}
-      attachmentSessionId={attachmentSessionId}
-      targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
-      agentId={agentId ?? null}
-      allowSessionActions={allowSessionActions}
-      showInfo={showInfo}
-      executeTool={executeTool}
-      ensureSessionId={ensureSessionForVoice}
-      onClose={closeLiveStreamWithTracking}
-      onOpenStream={openLiveStreamWithTracking}
-      useUniversalWindowedSizing={useUniversalWindowedSizing}
-    />
-  ) : null;
+  const expandedStreamDialog =
+    activeStream && !(isPublicLayout && computerDialogOpen) ? (
+      <DesktopMirroringDialog
+        isOpen={true}
+        isPublicLayout={isPublicLayout}
+        activeStream={activeStream}
+        visualStreams={visualStreams}
+        attachmentSessionId={attachmentSessionId}
+        targetSessionId={sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? null}
+        agentId={agentId ?? null}
+        allowSessionActions={allowSessionActions}
+        showInfo={showInfo}
+        executeTool={executeTool}
+        ensureSessionId={ensureSessionForVoice}
+        onClose={closeLiveStreamWithTracking}
+        onOpenStream={openLiveStreamWithTracking}
+        useUniversalWindowedSizing={useUniversalWindowedSizing}
+      />
+    ) : null;
   const computerStreamDialog =
     computerDialogOpen && isPublicLayout ? (
       <DesktopMirroringDialog
@@ -6751,250 +6760,26 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   } as const;
 
   if (!isOpen) {
-    return <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null} />;
+    return null;
   }
 
   if (isPublicLayout) {
     return (
-      <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
-        <RemoteCameraProvider {...remoteCameraProviderProps}>
-          <>
-            {dialogContent}
-            {renameDialog}
-            {deleteDialog}
-            {approvalDialog}
-            {approvalDialogReminder}
-            {assistantReasoningDialog}
-            {reasoningToolDialog}
-            {providerQuotaDialogElement}
-            {providerReloginDialogElement}
-            {autopilotConfirmDialog}
-            {settingsDialogPortal}
-            {computerStreamDialog}
-            {terminalStreamDialog}
-            {/* Tool execution dialog from todo Done pill */}
-            {todoSelectedExecution && (
-              <ToolDetailDialog
-                execution={todoSelectedExecution}
-                onClose={() => {
-                  setTodoSelectedExecution(null);
-                }}
-                liveStreams={liveStreams}
-                resolveStreamById={timelineStreamResolver ?? undefined}
-                resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
-              />
-            )}
-            {rejectReasonDialog}
-            {expandedStreamDialog}
-          </>
-        </RemoteCameraProvider>
-      </RemoteDesktopWebRtcHostProvider>
-    );
-  }
-
-  // Windowed mode - compact floating window with simplified header
-  // Used by the Electron overlay window (chat or speak mode)
-  if (windowed) {
-    return (
-      <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
-        <RemoteCameraProvider {...remoteCameraProviderProps}>
-          <div
-            className="relative w-full h-full flex flex-col overflow-hidden"
-            style={{
-              background:
-                'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
-              borderRadius: '16px',
-              border: '1px solid rgba(148, 163, 184, 0.2)',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
-            }}
-          >
-            {/* Compact Header / Drag Region */}
-            <div
-              className="drag-region relative flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
-              style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-            >
-              <div
-                className="absolute inset-x-0 top-0 z-20 h-6 cursor-grab active:cursor-grabbing"
-                style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-                aria-hidden="true"
-              />
-              <div className="relative z-10 flex items-stretch min-w-0 self-stretch">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-medium text-slate-300 truncate">
-                      {resolvedAgentName}
-                    </span>
-                    {/* Autopilot button - next to agent name */}
-                    <div
-                      className="no-drag shrink-0"
-                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                    >
-                      <button
-                        type="button"
-                        role="switch"
-                        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                        aria-checked={autoApproveTools}
-                        onClick={() => {
-                          void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
-                        }}
-                        disabled={!allowSessionActions}
-                        className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                          autoApproveTools
-                            ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                            : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-                        }`}
-                        title={
-                          autoApproveTools
-                            ? t('chatHeader.autopilotOn')
-                            : t('chatHeader.autopilotOff')
-                        }
-                        aria-label={
-                          autoApproveTools
-                            ? t('chatHeader.autopilotOn')
-                            : t('chatHeader.autopilotOff')
-                        }
-                      >
-                        {t('chatHeader.autopilot')}
-                        <span
-                          className={`h-2 w-2 rounded-full ${
-                            autoApproveTools
-                              ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                              : 'bg-slate-500'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  </div>
-                  <p
-                    className="text-[9px] leading-tight text-slate-400 truncate"
-                    title={headerSubtitle}
-                  >
-                    {headerSubtitle}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2 shrink-0 self-center">
-                {/* Memory button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    trackChatInteraction('chat_memory_dialog_opened', {
-                      source: 'overlay_header',
-                    });
-                    setIsMemoryDialogOpen(true);
-                  }}
-                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                  className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
-                  title={t('chatHeader.agentMemory')}
-                  aria-label={t('chatHeader.agentMemory')}
-                >
-                  <Brain size={12} />
-                </button>
-                {allowSessionActions ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenSettings}
-                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                    className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
-                    title={settingsLabel}
-                    aria-label={settingsLabel}
-                  >
-                    <Settings size={12} />
-                  </button>
-                ) : null}
-                <button
-                  onClick={() => {
-                    trackChatInteraction('chat_window_close_clicked', {
-                      source: 'overlay_header',
-                    });
-                    // Close the overlay window completely
-                    const avatarOverlayAPI = (
-                      window as unknown as {
-                        avatarOverlayAPI?: { exit?: () => void };
-                      }
-                    ).avatarOverlayAPI;
-                    if (avatarOverlayAPI?.exit) {
-                      avatarOverlayAPI.exit();
-                    } else {
-                      resetAndClose();
-                    }
-                  }}
-                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-                  className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
-                  title={t('chat.overlay.closeWindow')}
-                  aria-label={t('chat.overlay.closeWindow')}
-                >
-                  <X size={12} />
-                </button>
-              </div>
-            </div>
-
-            {/* Main Content - uses existing mainPanel with hideHeader */}
-            <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
-
-            {/* Dialogs */}
-            {settingsDialogPortal}
-            {renameDialog}
-            {deleteDialog}
-            {approvalDialog}
-            {approvalDialogReminder}
-            {assistantReasoningDialog}
-            {reasoningToolDialog}
-            {providerQuotaDialogElement}
-            {providerReloginDialogElement}
-            {autopilotConfirmDialog}
-            {rejectReasonDialog}
-            {expandedStreamDialog}
-            <AgentMemoryDialog
-              isOpen={isMemoryDialogOpen}
-              onClose={() => {
-                trackChatInteraction('chat_memory_dialog_closed', {
-                  source: 'overlay_dialog',
-                });
-                setIsMemoryDialogOpen(false);
-              }}
-              agentId={agentId}
-              agentName={resolvedAgentName}
-            />
-          </div>
-        </RemoteCameraProvider>
-      </RemoteDesktopWebRtcHostProvider>
-    );
-  }
-
-  // When avatar overlay is active, hide the main dialog but keep session management running
-  // The overlay window handles all UI, this component just manages the session
-  return (
-    <RemoteDesktopWebRtcHostProvider sessionId={sessionId ?? null}>
       <RemoteCameraProvider {...remoteCameraProviderProps}>
         <>
-          {!avatarOverlayActive && !windowed && (
-            <Dialog
-              isOpen={isOpen}
-              onClose={resetAndClose}
-              maxWidth="4xl"
-              showCloseButton
-              headerContent={null}
-              zIndex={99999}
-              variant="default"
-              contentClassName="p-0"
-              overlayPaddingClassName="px-12 sm:px-16 py-12"
-              className=""
-            >
-              {mainPanel}
-            </Dialog>
-          )}
-
+          {dialogContent}
           {renameDialog}
           {deleteDialog}
-          {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
-          {!avatarOverlayActive && approvalDialog}
-          {!avatarOverlayActive && approvalDialogReminder}
+          {approvalDialog}
+          {approvalDialogReminder}
           {assistantReasoningDialog}
           {reasoningToolDialog}
-          {!avatarOverlayActive && providerQuotaDialogElement}
-          {!avatarOverlayActive && providerReloginDialogElement}
-          {!avatarOverlayActive && autopilotConfirmDialog}
+          {providerQuotaDialogElement}
+          {providerReloginDialogElement}
+          {autopilotConfirmDialog}
+          {settingsDialogPortal}
+          {computerStreamDialog}
+          {terminalStreamDialog}
           {/* Tool execution dialog from todo Done pill */}
           {todoSelectedExecution && (
             <ToolDetailDialog
@@ -7007,10 +6792,228 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
             />
           )}
-          {!avatarOverlayActive && rejectReasonDialog}
+          {rejectReasonDialog}
           {expandedStreamDialog}
         </>
       </RemoteCameraProvider>
-    </RemoteDesktopWebRtcHostProvider>
+    );
+  }
+
+  // Windowed mode - compact floating window with simplified header
+  // Used by the Electron overlay window (chat or speak mode)
+  if (windowed) {
+    return (
+      <RemoteCameraProvider {...remoteCameraProviderProps}>
+        <div
+          className="relative w-full h-full flex flex-col overflow-hidden"
+          style={{
+            background:
+              'linear-gradient(135deg, rgba(15, 23, 42, 0.98) 0%, rgba(30, 41, 59, 0.98) 100%)',
+            borderRadius: '16px',
+            border: '1px solid rgba(148, 163, 184, 0.2)',
+            boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+          }}
+        >
+          {/* Compact Header / Drag Region */}
+          <div
+            className="drag-region relative flex items-start justify-between px-3 py-2.5 border-b border-slate-700/50 cursor-grab active:cursor-grabbing"
+            style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+          >
+            <div
+              className="absolute inset-x-0 top-0 z-20 h-6 cursor-grab active:cursor-grabbing"
+              style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+              aria-hidden="true"
+            />
+            <div className="relative z-10 flex items-stretch min-w-0 self-stretch">
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-medium text-slate-300 truncate">
+                    {resolvedAgentName}
+                  </span>
+                  {/* Autopilot button - next to agent name */}
+                  <div
+                    className="no-drag shrink-0"
+                    style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  >
+                    <button
+                      type="button"
+                      role="switch"
+                      style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                      aria-checked={autoApproveTools}
+                      onClick={() => {
+                        void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
+                      }}
+                      disabled={!allowSessionActions}
+                      className={`flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        autoApproveTools
+                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
+                          : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
+                      }`}
+                      title={
+                        autoApproveTools
+                          ? t('chatHeader.autopilotOn')
+                          : t('chatHeader.autopilotOff')
+                      }
+                      aria-label={
+                        autoApproveTools
+                          ? t('chatHeader.autopilotOn')
+                          : t('chatHeader.autopilotOff')
+                      }
+                    >
+                      {t('chatHeader.autopilot')}
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          autoApproveTools
+                            ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
+                            : 'bg-slate-500'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+                <p
+                  className="text-[9px] leading-tight text-slate-400 truncate"
+                  title={headerSubtitle}
+                >
+                  {headerSubtitle}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-center">
+              {/* Memory button */}
+              <button
+                type="button"
+                onClick={() => {
+                  trackChatInteraction('chat_memory_dialog_opened', {
+                    source: 'overlay_header',
+                  });
+                  setIsMemoryDialogOpen(true);
+                }}
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
+                title={t('chatHeader.agentMemory')}
+                aria-label={t('chatHeader.agentMemory')}
+              >
+                <Brain size={12} />
+              </button>
+              {allowSessionActions ? (
+                <button
+                  type="button"
+                  onClick={handleOpenSettings}
+                  style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                  className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
+                  title={settingsLabel}
+                  aria-label={settingsLabel}
+                >
+                  <Settings size={12} />
+                </button>
+              ) : null}
+              <button
+                onClick={() => {
+                  trackChatInteraction('chat_window_close_clicked', {
+                    source: 'overlay_header',
+                  });
+                  // Close the overlay window completely
+                  const avatarOverlayAPI = (
+                    window as unknown as {
+                      avatarOverlayAPI?: { exit?: () => void };
+                    }
+                  ).avatarOverlayAPI;
+                  if (avatarOverlayAPI?.exit) {
+                    avatarOverlayAPI.exit();
+                  } else {
+                    resetAndClose();
+                  }
+                }}
+                style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-400 transition-colors hover:bg-red-500/20 hover:text-red-400"
+                title={t('chat.overlay.closeWindow')}
+                aria-label={t('chat.overlay.closeWindow')}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+
+          {/* Main Content - uses existing mainPanel with hideHeader */}
+          <div className="flex-1 flex flex-col min-h-0 overflow-hidden">{mainPanel}</div>
+
+          {/* Dialogs */}
+          {settingsDialogPortal}
+          {renameDialog}
+          {deleteDialog}
+          {approvalDialog}
+          {approvalDialogReminder}
+          {assistantReasoningDialog}
+          {reasoningToolDialog}
+          {providerQuotaDialogElement}
+          {providerReloginDialogElement}
+          {autopilotConfirmDialog}
+          {rejectReasonDialog}
+          {expandedStreamDialog}
+          <AgentMemoryDialog
+            isOpen={isMemoryDialogOpen}
+            onClose={() => {
+              trackChatInteraction('chat_memory_dialog_closed', {
+                source: 'overlay_dialog',
+              });
+              setIsMemoryDialogOpen(false);
+            }}
+            agentId={agentId}
+            agentName={resolvedAgentName}
+          />
+        </div>
+      </RemoteCameraProvider>
+    );
+  }
+
+  // When avatar overlay is active, hide the main dialog but keep session management running
+  // The overlay window handles all UI, this component just manages the session
+  return (
+    <RemoteCameraProvider {...remoteCameraProviderProps}>
+      <>
+        {!avatarOverlayActive && !windowed && (
+          <Dialog
+            isOpen={isOpen}
+            onClose={resetAndClose}
+            maxWidth="4xl"
+            showCloseButton
+            headerContent={null}
+            zIndex={99999}
+            variant="default"
+            contentClassName="p-0"
+            overlayPaddingClassName="px-12 sm:px-16 py-12"
+            className=""
+          >
+            {mainPanel}
+          </Dialog>
+        )}
+
+        {renameDialog}
+        {deleteDialog}
+        {/* Hide approval dialog when overlay is active - overlay handles approvals via VoiceChatContainer */}
+        {!avatarOverlayActive && approvalDialog}
+        {!avatarOverlayActive && approvalDialogReminder}
+        {assistantReasoningDialog}
+        {reasoningToolDialog}
+        {!avatarOverlayActive && providerQuotaDialogElement}
+        {!avatarOverlayActive && providerReloginDialogElement}
+        {!avatarOverlayActive && autopilotConfirmDialog}
+        {/* Tool execution dialog from todo Done pill */}
+        {todoSelectedExecution && (
+          <ToolDetailDialog
+            execution={todoSelectedExecution}
+            onClose={() => {
+              setTodoSelectedExecution(null);
+            }}
+            liveStreams={liveStreams}
+            resolveStreamById={timelineStreamResolver ?? undefined}
+            resolveAssetUrl={path => resolveSessionAssetSrc([path]) ?? path}
+          />
+        )}
+        {!avatarOverlayActive && rejectReasonDialog}
+        {expandedStreamDialog}
+      </>
+    </RemoteCameraProvider>
   );
 });

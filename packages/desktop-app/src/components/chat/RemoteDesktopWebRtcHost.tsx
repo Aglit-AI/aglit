@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 
+import apiClient from '../../api/api-client';
 import { getApiUrl, getRemoteUserAuthHeaders, isRemoteUserChat } from '../../config/api';
 
 type RemoteDesktopWebRtcRequest = {
@@ -8,8 +9,86 @@ type RemoteDesktopWebRtcRequest = {
   chatSessionId?: string;
 };
 
-const PENDING_WEBRTC_POLL_INTERVAL_MS = 220;
-const PENDING_WEBRTC_POLL_WINDOW_MS = 30_000;
+type DesktopCaptureSourceResult = {
+  success: boolean;
+  sourceId?: string;
+  sourceName?: string;
+  targetType?: 'screen' | 'window';
+  error?: string;
+};
+
+const BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS = 1000;
+const ICE_GATHERING_TIMEOUT_MS = 4000;
+
+const isPublicRemoteChat = (): boolean =>
+  typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public';
+
+const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraints =>
+  ({
+    audio: false,
+    video: {
+      mandatory: {
+        chromeMediaSource: 'desktop',
+        chromeMediaSourceId: sourceId,
+        minFrameRate: 24,
+        maxFrameRate: 60,
+        minWidth: 1280,
+        maxWidth: 2560,
+        minHeight: 720,
+        maxHeight: 1440,
+      },
+    },
+  }) as MediaStreamConstraints;
+
+const waitForIceGatheringComplete = async (
+  peer: RTCPeerConnection,
+  options?: {
+    timeoutMs?: number;
+    label?: string;
+    streamId?: string;
+    webrtcSessionId?: string;
+  }
+): Promise<void> => {
+  if (peer.iceGatheringState === 'complete') {
+    return;
+  }
+
+  const timeoutMs = options?.timeoutMs ?? ICE_GATHERING_TIMEOUT_MS;
+
+  await new Promise<void>(resolve => {
+    let settled = false;
+    let timeoutId: number | null = null;
+
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      peer.removeEventListener('icegatheringstatechange', handleStateChange);
+      if (timeoutId != null) {
+        window.clearTimeout(timeoutId);
+      }
+      resolve();
+    };
+
+    const handleStateChange = () => {
+      if (peer.iceGatheringState === 'complete') {
+        finish();
+      }
+    };
+
+    peer.addEventListener('icegatheringstatechange', handleStateChange);
+    timeoutId = window.setTimeout(() => {
+      console.warn('[RemoteDesktopWebRtcHost] Timed out waiting for ICE gathering to complete', {
+        label: options?.label,
+        streamId: options?.streamId,
+        webrtcSessionId: options?.webrtcSessionId,
+        iceGatheringState: peer.iceGatheringState,
+      });
+      finish();
+    }, timeoutMs);
+  });
+};
 
 export function RemoteDesktopWebRtcHostProvider({
   sessionId,
@@ -26,8 +105,16 @@ export function RemoteDesktopWebRtcHostProvider({
   const discoverySinceRef = useRef(0);
   const lastHandledRequestRef = useRef<string | null>(null);
   const pendingSessionPollTimerRef = useRef<number | null>(null);
-  const pendingSessionPollWindowEndsAtRef = useRef(0);
   const seenPendingSessionIdsRef = useRef<Set<string>>(new Set());
+
+  const buildNoCacheHeaders = useCallback(
+    (headers?: Record<string, string>): Record<string, string> => ({
+      'Cache-Control': 'no-cache',
+      Pragma: 'no-cache',
+      ...(headers ?? {}),
+    }),
+    []
+  );
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -58,12 +145,11 @@ export function RemoteDesktopWebRtcHostProvider({
       window.clearTimeout(pendingSessionPollTimerRef.current);
       pendingSessionPollTimerRef.current = null;
     }
-    pendingSessionPollWindowEndsAtRef.current = 0;
   }, []);
 
   const startHostForRequest = useCallback(
     async (request: RemoteDesktopWebRtcRequest) => {
-      if (isRemoteUserChat()) {
+      if (isRemoteUserChat() || isPublicRemoteChat()) {
         return;
       }
       const currentSessionId = request.chatSessionId ?? sessionIdRef.current;
@@ -81,20 +167,72 @@ export function RemoteDesktopWebRtcHostProvider({
       try {
         cleanupPeer();
 
-        const displayStream = await navigator.mediaDevices.getDisplayMedia({
-          video: {
-            frameRate: { ideal: 60, max: 60 },
-            width: { ideal: 1920, max: 2560 },
-            height: { ideal: 1080, max: 1440 },
-          },
-          audio: false,
-        });
+        const sourceResult =
+          typeof window !== 'undefined' && window.electronAPI?.invoke
+            ? ((await window.electronAPI.invoke('desktop-capture:get-source-id-for-stream', {
+                streamId: request.streamId,
+              })) as DesktopCaptureSourceResult)
+            : null;
+
+        const displayStream =
+          sourceResult?.success && typeof sourceResult.sourceId === 'string'
+            ? await navigator.mediaDevices.getUserMedia(
+                buildDesktopCaptureConstraints(sourceResult.sourceId)
+              )
+            : await navigator.mediaDevices.getDisplayMedia({
+                video: {
+                  frameRate: { ideal: 60, max: 60 },
+                  width: { ideal: 1920, max: 2560 },
+                  height: { ideal: 1080, max: 1440 },
+                },
+                audio: false,
+              });
         mediaStreamRef.current = displayStream;
+        for (const track of displayStream.getVideoTracks()) {
+          track.contentHint = 'detail';
+          track.addEventListener(
+            'ended',
+            () => {
+              console.warn('[RemoteDesktopWebRtcHost] Capture track ended', {
+                streamId: request.streamId,
+                webrtcSessionId: request.webrtcSessionId,
+              });
+              lastHandledRequestRef.current = null;
+              cleanupPeer();
+            },
+            { once: true }
+          );
+        }
 
         const peer = new RTCPeerConnection({
           iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
         });
         peerRef.current = peer;
+        let hostCandidateCount = 0;
+
+        peer.onicegatheringstatechange = () => {
+          console.log('[RemoteDesktopWebRtcHost] ICE gathering state changed', {
+            streamId: request.streamId,
+            webrtcSessionId: request.webrtcSessionId,
+            iceGatheringState: peer.iceGatheringState,
+          });
+        };
+
+        peer.oniceconnectionstatechange = () => {
+          console.log('[RemoteDesktopWebRtcHost] ICE connection state changed', {
+            streamId: request.streamId,
+            webrtcSessionId: request.webrtcSessionId,
+            iceConnectionState: peer.iceConnectionState,
+          });
+        };
+
+        peer.onconnectionstatechange = () => {
+          console.log('[RemoteDesktopWebRtcHost] Peer connection state changed', {
+            streamId: request.streamId,
+            webrtcSessionId: request.webrtcSessionId,
+            connectionState: peer.connectionState,
+          });
+        };
 
         for (const track of displayStream.getTracks()) {
           peer.addTrack(track, displayStream);
@@ -107,8 +245,14 @@ export function RemoteDesktopWebRtcHostProvider({
 
         peer.onicecandidate = event => {
           if (!event.candidate) {
+            console.log('[RemoteDesktopWebRtcHost] Finished emitting host ICE candidates', {
+              streamId: request.streamId,
+              webrtcSessionId: request.webrtcSessionId,
+              hostCandidateCount,
+            });
             return;
           }
+          hostCandidateCount += 1;
           void fetch(
             getApiUrl(
               `/chats/${encodeURIComponent(
@@ -144,7 +288,8 @@ export function RemoteDesktopWebRtcHostProvider({
               ),
               {
                 method: 'GET',
-                headers: getRemoteUserAuthHeaders(),
+                headers: buildNoCacheHeaders(getRemoteUserAuthHeaders()),
+                cache: 'no-store',
               }
             );
             if (response.ok) {
@@ -165,6 +310,12 @@ export function RemoteDesktopWebRtcHostProvider({
                   });
                   const answer = await peer.createAnswer();
                   await peer.setLocalDescription(answer);
+                  await waitForIceGatheringComplete(peer, {
+                    label: 'host-answer',
+                    streamId: request.streamId,
+                    webrtcSessionId: request.webrtcSessionId,
+                  });
+                  const localAnswer = peer.localDescription;
                   await fetch(
                     getApiUrl(
                       `/chats/${encodeURIComponent(
@@ -178,7 +329,7 @@ export function RemoteDesktopWebRtcHostProvider({
                       headers: sharedHeaders,
                       body: JSON.stringify({
                         from: 'host',
-                        sdp: answer.sdp,
+                        sdp: localAnswer?.sdp ?? answer.sdp,
                       }),
                     }
                   );
@@ -215,26 +366,26 @@ export function RemoteDesktopWebRtcHostProvider({
   );
 
   const pollPendingSessions = useCallback(async () => {
-    if (isRemoteUserChat()) {
-      stopPendingSessionPolling();
-      return;
-    }
-    const windowEndsAt = pendingSessionPollWindowEndsAtRef.current;
-    if (windowEndsAt <= 0 || Date.now() >= windowEndsAt) {
+    if (isRemoteUserChat() || isPublicRemoteChat()) {
       stopPendingSessionPolling();
       return;
     }
 
     try {
-      const response = await fetch(
-        getApiUrl(`/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`),
-        {
-          method: 'GET',
-          headers: getRemoteUserAuthHeaders(),
-        }
-      );
-      if (response.ok) {
-        const payload = await response.json();
+      const payload = await apiClient.call<{
+        sessions?: Array<{
+          sessionId?: string;
+          chatSessionId?: string;
+          streamId?: string;
+          createdAt?: number;
+        }>;
+      }>({
+        method: 'GET',
+        path: `/chats/remote-desktop/webrtc/sessions?since=${discoverySinceRef.current}`,
+        headers: buildNoCacheHeaders(getRemoteUserAuthHeaders()),
+        skipCache: true,
+      });
+      if (payload) {
         const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
         for (const sessionRecord of sessions) {
           const createdAt =
@@ -259,30 +410,32 @@ export function RemoteDesktopWebRtcHostProvider({
       console.warn('[RemoteDesktopWebRtcHost] Failed polling pending sessions:', error);
     } finally {
       pendingSessionPollTimerRef.current = null;
-      const nextWindowEndsAt = pendingSessionPollWindowEndsAtRef.current;
-      if (nextWindowEndsAt > 0 && Date.now() < nextWindowEndsAt) {
+      if (!isRemoteUserChat() && !isPublicRemoteChat()) {
         pendingSessionPollTimerRef.current = window.setTimeout(() => {
           void pollPendingSessions();
-        }, PENDING_WEBRTC_POLL_INTERVAL_MS);
-      } else {
-        stopPendingSessionPolling();
+        }, BACKGROUND_WEBRTC_DISCOVERY_POLL_INTERVAL_MS);
       }
     }
-  }, [startHostForRequest, stopPendingSessionPolling]);
+  }, [buildNoCacheHeaders, startHostForRequest, stopPendingSessionPolling]);
 
   const requestPendingSessionPolling = useCallback(() => {
-    if (isRemoteUserChat()) {
+    if (isRemoteUserChat() || isPublicRemoteChat()) {
       return;
     }
-    const nextWindowEndsAt = Date.now() + PENDING_WEBRTC_POLL_WINDOW_MS;
-    pendingSessionPollWindowEndsAtRef.current = Math.max(
-      pendingSessionPollWindowEndsAtRef.current,
-      nextWindowEndsAt
-    );
     if (pendingSessionPollTimerRef.current == null) {
       void pollPendingSessions();
     }
   }, [pollPendingSessions]);
+
+  useEffect(() => {
+    if (isRemoteUserChat() || isPublicRemoteChat()) {
+      return;
+    }
+    requestPendingSessionPolling();
+    return () => {
+      stopPendingSessionPolling();
+    };
+  }, [requestPendingSessionPolling, stopPendingSessionPolling]);
 
   useEffect(() => {
     const handleSessionEvent = (event: CustomEvent<{ type: string; data?: unknown }>) => {

@@ -9,7 +9,9 @@ const mockApiKeyService = {
   validateApiKey: jest.fn() as jest.Mock,
 };
 const mockValidateAgentOrAglitApiKey = jest.fn() as jest.Mock;
-const mockStorageManager = {};
+const mockStorageManager = {
+  get: jest.fn() as jest.Mock,
+};
 const mockRemoteAccessService = {
   validatePublicChatSession: jest.fn(() => null) as unknown as jest.Mock,
 };
@@ -104,6 +106,7 @@ const invoke = async (reqOverrides: Record<string, unknown>) => {
 describe('remote-api-access-security-middleware demo fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    (mockStorageManager.get as any).mockResolvedValue(null);
     (mockRemoteAccessService.validatePublicChatSession as any).mockReturnValue(null);
     (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({ valid: true, source: 'agent' });
     (mockAgentManagementService.getAgent as any).mockResolvedValue({
@@ -114,6 +117,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
   it('allows demo fallback requests with aglitReferenceId even when agent is not published', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
 
     const { req, res, next } = await invoke({
       originalUrl: '/?aglitReferenceId=aglref_demo_123',
@@ -122,12 +130,17 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('root-agent');
+    expect(req.agentId).toBe('longitude-labs-agent');
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
   it('allows demo fallback when original host is demo but forwarded host is backend target', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
 
     const { req, res, next } = await invoke({
       originalUrl: '/?aglitReferenceId=aglref_demo_123',
@@ -140,13 +153,18 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('root-agent');
+    expect(req.agentId).toBe('longitude-labs-agent');
     expect(res.status).not.toHaveBeenCalledWith(400);
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
   it('prefers demo fallback for aglitReferenceId on localhost when subdomain resolves non-public agent', async () => {
     (mockGetResolvedAgentId as any).mockResolvedValue('some-non-public-agent');
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
 
     const { req, res, next } = await invoke({
       originalUrl: '/?aglitReferenceId=aglref_demo_123',
@@ -157,7 +175,7 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('root-agent');
+    expect(req.agentId).toBe('longitude-labs-agent');
     expect(res.status).not.toHaveBeenCalledWith(403);
   });
 
@@ -192,6 +210,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
   it('validates reference-scoped api keys on demo fallback routes', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
     (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({
       valid: true,
       source: 'aglit_reference',
@@ -210,10 +233,10 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     });
 
     expect(next).toHaveBeenCalledTimes(1);
-    expect(req.agentId).toBe('root-agent');
+    expect(req.agentId).toBe('longitude-labs-agent');
     expect(mockValidateAgentOrAglitApiKey).toHaveBeenCalledWith(
       expect.objectContaining({
-        agentId: 'root-agent',
+        agentId: 'longitude-labs-agent',
         apiKey: 'sk_demo_reference_key',
         expectedReferenceId: 'aglref_demo_123',
       })
@@ -223,6 +246,11 @@ describe('remote-api-access-security-middleware demo fallback', () => {
 
   it('rejects invalid reference-scoped api keys on demo fallback routes', async () => {
     (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+      primaryAssistantAgentId: 'longitude-labs-agent',
+    });
     (mockValidateAgentOrAglitApiKey as any).mockResolvedValue({
       valid: false,
       source: null,
@@ -243,5 +271,22 @@ describe('remote-api-access-security-middleware demo fallback', () => {
     expect(next).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(401);
     expect(res.body?.code).toBe('INVALID_API_KEY');
+  });
+
+  it('falls back to root-agent when the reference has no primary assistant configured', async () => {
+    (mockGetResolvedAgentId as any).mockRejectedValue(new Error('no subdomain agent'));
+    (mockStorageManager.get as any).mockResolvedValue({
+      id: 'aglref_demo_123',
+      enabled: true,
+    });
+
+    const { req, next } = await invoke({
+      originalUrl: '/?aglitReferenceId=aglref_demo_123',
+      headers: { host: 'localhost:49218' },
+      query: { aglitReferenceId: 'aglref_demo_123' },
+    });
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(req.agentId).toBe('root-agent');
   });
 });

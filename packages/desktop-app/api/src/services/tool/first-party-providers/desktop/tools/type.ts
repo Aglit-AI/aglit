@@ -237,7 +237,7 @@ export class DesktopTypeTool extends BaseDesktopTool {
 
       // Capture app frame after typing
       const source = initiatedByUser ? 'user' : 'automation';
-      await this.captureAppFrameAfterAction(context, {
+      const postActionCapture = this.captureAppFrameAfterAction(context, {
         appId,
         windowId,
         appName,
@@ -246,6 +246,11 @@ export class DesktopTypeTool extends BaseDesktopTool {
           source,
         },
       });
+      if (initiatedByUser) {
+        void postActionCapture;
+      } else {
+        await postActionCapture;
+      }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
 

@@ -2,15 +2,9 @@ import type { LiveStream, TerminalFrame, ToolAnnotation } from '@aglit-ai/types'
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { fetchTextWithSignedHeaders } from '../../shared/SecureMedia';
+import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
 
-// eslint-disable-next-line no-control-regex
-const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
-const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
-const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
+export { hasVisibleTerminalText } from './terminalTextUtils';
 
 /**
  * Extract all terminal frames from the frames array.
@@ -81,23 +75,22 @@ export function truncateText(text: string, maxLength: number): string {
 export function getLatestPreviewLine(text: string): string {
   if (!text) return '';
   const lines = text.split('\n');
+  let previousVisibleLine = '';
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     const candidate = lines[i] ?? '';
     if (!hasVisibleTerminalText(candidate)) {
       continue;
     }
-    return candidate.trim();
+    if (!previousVisibleLine) {
+      previousVisibleLine = candidate.trim();
+      continue;
+    }
+    if (isPromptLikeTerminalLine(previousVisibleLine)) {
+      return candidate.trim();
+    }
+    return previousVisibleLine;
   }
-  return '';
-}
-
-export function hasVisibleTerminalText(value: string): boolean {
-  if (!value) return false;
-  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
-  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
-  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
-  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
-  return withoutControls.trim().length > 0;
+  return previousVisibleLine;
 }
 
 /**

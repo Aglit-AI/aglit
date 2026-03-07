@@ -545,6 +545,16 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Refresh setup status
   const refreshSetupStatus = useCallback(async () => {
+    const isRemoteScoped =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as any).__CHAT_MODE__ === 'public' ||
+        (window as any).__CHAT_MODE__ === 'user' ||
+        window.location?.pathname?.includes('/remote-access/')
+      );
+    if (isRemoteScoped) {
+      return;
+    }
     try {
       const providerStatus = await fetchProviderSetupStatus();
       setProviderSetupStatus(providerStatus);
@@ -561,6 +571,17 @@ export const SettingsDialog = memo(function SettingsDialog({
 
   // Fetch user settings on mount
   useEffect(() => {
+    const isRemoteScoped =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as any).__CHAT_MODE__ === 'public' ||
+        (window as any).__CHAT_MODE__ === 'user' ||
+        window.location?.pathname?.includes('/remote-access/')
+      );
+    if (isRemoteScoped) {
+      return;
+    }
+
     const fetchUserSettings = async () => {
       try {
         const response = await typedApi.get('/system/settings');

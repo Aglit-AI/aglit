@@ -540,9 +540,20 @@ export const useProviderSettingsStore = create<ProviderSettingsState>()(
 
     setPreferredUIMode: async (mode: 'text' | 'voice') => {
       const previousMode = get().preferredUIMode;
+      const isRemoteScoped =
+        typeof window !== 'undefined' &&
+        Boolean(
+          (window as any).__CHAT_MODE__ === 'public' ||
+          (window as any).__CHAT_MODE__ === 'user' ||
+          window.location?.pathname?.includes('/remote-access/')
+        );
       try {
         // Update local state immediately for responsiveness
         set({ preferredUIMode: mode });
+
+        if (isRemoteScoped) {
+          return;
+        }
 
         // Persist to backend
         const response = await typedApi.put('/system/user-settings', { preferredUIMode: mode });

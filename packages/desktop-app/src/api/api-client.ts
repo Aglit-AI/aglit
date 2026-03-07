@@ -127,6 +127,37 @@ class ApiClient {
     return Object.keys(headers).some(headerName => headerName.toLowerCase() === target);
   }
 
+  private isWebRtcViewerEventsPath(path: string): boolean {
+    return (
+      path.includes('/remote-desktop/webrtc/sessions/') &&
+      path.includes('/events') &&
+      path.includes('role=viewer')
+    );
+  }
+
+  private shouldSuppressWebRtcViewerPollError(path: string, error: unknown): boolean {
+    if (!this.isWebRtcViewerEventsPath(path)) {
+      return false;
+    }
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : typeof error === 'object' && error && 'message' in error
+            ? String((error as { message?: unknown }).message ?? '')
+            : String(error ?? '');
+    const normalized = message.toLowerCase();
+    return (
+      normalized.includes('agent_error') ||
+      normalized.includes('tunnel_unreachable') ||
+      normalized.includes('bad gateway') ||
+      normalized.includes('gateway timeout') ||
+      normalized.includes('http 502') ||
+      normalized.includes('http 504')
+    );
+  }
+
   private shouldAttachPublicChatKey(resolvedPath: string): boolean {
     const normalized = resolvedPath.startsWith('/') ? resolvedPath : `/${resolvedPath}`;
     const isPublicChatMode =
@@ -392,6 +423,16 @@ class ApiClient {
         body,
       };
 
+      if (request.skipCache) {
+        fetchOptions.cache = 'no-store';
+        if (!this.hasHeader(headers, 'cache-control')) {
+          headers['Cache-Control'] = 'no-cache';
+        }
+        if (!this.hasHeader(headers, 'pragma')) {
+          headers.Pragma = 'no-cache';
+        }
+      }
+
       if (typeof window !== 'undefined') {
         fetchOptions.credentials = 'include';
       }
@@ -496,8 +537,12 @@ class ApiClient {
       // Suppress console errors for known optional features with 404 errors
       const isOptionalFeature = this.isOptionalFeature(request.path);
       const is404Error = this.is404Error(restError);
+      const suppressWebRtcViewerPollError = this.shouldSuppressWebRtcViewerPollError(
+        request.path,
+        restError
+      );
 
-      if (!isOptionalFeature || !is404Error) {
+      if ((!isOptionalFeature || !is404Error) && !suppressWebRtcViewerPollError) {
         console.error(`❌ [API] ${request.method} ${request.path} REST failed:`, restError);
       }
 
@@ -512,7 +557,24 @@ class ApiClient {
       '/mcp/experimental',
       '/system/read-tool-file',
     ];
-    return optionalFeaturePaths.some(optionalPath => path.includes(optionalPath));
+    const isScopedRemoteMode =
+      typeof window !== 'undefined' &&
+      Boolean(
+        (window as any).__CHAT_MODE__ === 'public' ||
+        (window as any).__CHAT_MODE__ === 'user' ||
+        window.location?.pathname?.includes('/remote-access/')
+      );
+    const remoteScopedOnlyPaths = [
+      '/system/settings',
+      '/system/user-settings',
+      '/system/cli-auth-status',
+      '/system/setup/dependencies',
+    ];
+    return (
+      optionalFeaturePaths.some(optionalPath => path.includes(optionalPath)) ||
+      (isScopedRemoteMode &&
+        remoteScopedOnlyPaths.some(optionalPath => path.includes(optionalPath)))
+    );
   }
 
   private is404Error(error: unknown): boolean {

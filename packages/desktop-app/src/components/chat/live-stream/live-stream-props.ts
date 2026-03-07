@@ -91,6 +91,8 @@ export interface LiveStreamWindowBaseProps {
    * When provided, finds the closest frame to this timestamp instead of showing latest.
    */
   startFrame?: StartFrameSpec;
+  /** Optional callback when the selected replay/live frame changes */
+  onChangeStartFrame?: (startFrame: StartFrameSpec | null) => void;
   /** Optional z-index for the container (useful when rendered inside dialogs) */
   zIndex?: number;
   /** Use smaller preview height for mobile/compact layouts */

@@ -93,8 +93,8 @@ export class DesktopClickTool extends BaseDesktopTool {
       throw new Error('windowId must be a valid window identifier when provided');
     }
 
-    if (args.coordinateSystem && !['screen', 'window'].includes(args.coordinateSystem)) {
-      throw new Error('coordinateSystem must be either "screen" or "window"');
+    if (args.coordinateSystem && !['screen', 'window', 'display'].includes(args.coordinateSystem)) {
+      throw new Error('coordinateSystem must be one of: "screen", "window", or "display"');
     }
 
     if (isDesktopTarget && args.coordinateSystem === 'window') {
@@ -175,6 +175,7 @@ export class DesktopClickTool extends BaseDesktopTool {
           clickType,
           holdMs,
           displayId: desktopDisplayId,
+          coordinateSystem: requestedCoordinateSystem === 'display' ? 'display' : 'screen',
           initiatedBy: args?.initiatedBy,
           context,
           agentId: normalizedContext.agentId,
@@ -565,7 +566,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       }
 
       // Capture app frame after click
-      await this.captureAppFrameAfterAction(context, {
+      const postActionCapture = this.captureAppFrameAfterAction(context, {
         appId,
         windowId,
         appName,
@@ -574,6 +575,11 @@ export class DesktopClickTool extends BaseDesktopTool {
           source: interactionSource,
         },
       });
+      if (initiatedByUser) {
+        void postActionCapture;
+      } else {
+        await postActionCapture;
+      }
 
       windowBounds = targetWindow?.bounds ?? windowBounds;
       coordinateSummary = buildCoordinateSummary();
@@ -798,6 +804,7 @@ export class DesktopClickTool extends BaseDesktopTool {
     clickType: ClickActionType;
     holdMs?: number;
     displayId?: string | number;
+    coordinateSystem?: 'screen' | 'display';
     initiatedBy?: string;
     context?: ToolExecutionContext;
     agentId: string;
@@ -809,6 +816,7 @@ export class DesktopClickTool extends BaseDesktopTool {
       clickType,
       holdMs = 0,
       displayId,
+      coordinateSystem = 'screen',
       initiatedBy,
       context,
       agentId,
@@ -818,7 +826,33 @@ export class DesktopClickTool extends BaseDesktopTool {
     const resolvedDisplayId = await this.resolveDisplayIdForPoint(x, y, displayId);
     const streamId = `display-${resolvedDisplayId}`;
 
-    const validation = await this.desktopService.validateCoordinates(x, y);
+    let screenX = x;
+    let screenY = y;
+    if (coordinateSystem === 'display') {
+      try {
+        const displays = await this.desktopService.getDisplays();
+        const targetDisplay =
+          displays.find(display => String(display.id) === String(resolvedDisplayId)) ?? null;
+        if (!targetDisplay) {
+          return this.formatErrorResult(`Display ${resolvedDisplayId} was not found`, {
+            x,
+            y,
+            displayId: resolvedDisplayId,
+          });
+        }
+        screenX = Math.round(targetDisplay.bounds.x + x);
+        screenY = Math.round(targetDisplay.bounds.y + y);
+      } catch (error) {
+        return this.formatErrorResult('Unable to resolve desktop display coordinates', {
+          x,
+          y,
+          displayId: resolvedDisplayId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    const validation = await this.desktopService.validateCoordinates(screenX, screenY);
     if (!validation.valid) {
       return this.formatErrorResult(
         validation.reason || ERROR_MESSAGES.INVALID_COORDINATES,
@@ -828,10 +862,10 @@ export class DesktopClickTool extends BaseDesktopTool {
 
     let method: string | undefined;
     if (clickType === 'touchpad_expand') {
-      await this.desktopService.touchpadExpand(x, y);
+      await this.desktopService.touchpadExpand(screenX, screenY);
       method = 'touchpad_expand';
     } else {
-      await this.desktopService.click(x, y, clickType, holdMs);
+      await this.desktopService.click(screenX, screenY, clickType, holdMs);
       method = this.desktopService.getAutomationMethod();
     }
 
@@ -871,10 +905,11 @@ export class DesktopClickTool extends BaseDesktopTool {
       action: 'click',
       appId: 'desktop',
       desktopAppleBundleId: 'desktop',
-      x,
-      y,
+      x: screenX,
+      y: screenY,
       windowId: streamId,
-      screenCoordinates: { x, y },
+      screenCoordinates: { x: screenX, y: screenY },
+      inputCoordinates: { x, y, coordinateSystem },
       clickType,
       holdMs,
       displayId: resolvedDisplayId,

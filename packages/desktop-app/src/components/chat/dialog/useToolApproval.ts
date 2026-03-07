@@ -251,23 +251,8 @@ export const useToolApprovalNotifications = ({
         return;
       }
 
-      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
-        const chatUrl = `${window.location.origin}/chat?agentId=${encodeURIComponent(agentId)}&sessionId=${encodeURIComponent(trackedSessionId)}`;
-        Notification.requestPermission().then(permission => {
-          if (permission === 'granted') {
-            const notification = new Notification(notificationTitle, {
-              body: notificationBody,
-              icon: '/logo.png',
-              tag: `tool-approval-${approvalId}`,
-            });
-            notification.onclick = () => {
-              window.focus();
-              window.location.href = chatUrl;
-              notification.close();
-            };
-          }
-        });
-      }
+      // Keep browser notification permission opt-in. Do not auto-prompt when
+      // an approval event arrives; users can grant notifications explicitly.
     },
     [agentId, resolvedAgentId]
   );

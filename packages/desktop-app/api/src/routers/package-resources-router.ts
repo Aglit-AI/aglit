@@ -1,4 +1,4 @@
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as path from 'path';
@@ -11,6 +11,10 @@ import type { AglitWidgetDataDocument, AglitWidgetDefinition } from '@aglit-ai/t
 import { ApiKeyService } from '../services/auth/api-key-service';
 import { FileStorageManager } from '../services/core/file-storage-manager';
 import { getManagedResourcesSnapshot } from '../services/package/managed-aglit-pointer-service';
+import {
+  createRemotePackageArtifactZip,
+  resolveRemoteZipPackageRoots,
+} from '../services/package/remote-aglit-package-cache';
 import { BaseRouter, type BaseRouterConfig } from '../utils/base-router';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
@@ -23,7 +27,7 @@ const AGLIT_COMPANY_LOGO_URL = 'https://app.aglit.ai/logo.png';
 const DEFAULT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai/api';
 const MAX_REFERENCE_HISTORY_ENTRIES = 200;
 const MAX_GIT_HISTORY_ENTRIES = 50;
-const AUTO_REFRESH_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const AUTO_REFRESH_MIN_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_TIMER_INTERVAL_MS = 60 * 60 * 1000;
 const AUTO_REFRESH_STATE_KEY = '__auto_refresh_state__';
 const MAX_REFERENCE_ICON_BYTES = 5 * 1024 * 1024;
@@ -60,6 +64,7 @@ interface PackageResourceManifest {
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   resources: {
     agents: Array<Record<string, unknown>>;
     tasks: Array<Record<string, unknown>>;
@@ -121,6 +126,7 @@ interface PackageReferenceRecord {
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   resourceSelection?: ReferenceResourceSelection;
   lastPublishedAt?: string;
   lastPublishedContentHash?: string;
@@ -136,6 +142,58 @@ interface ReferenceChangeEntry {
   summary: string;
   changedFields: string[];
 }
+
+const normalizePrimaryAssistantExamplePhrases = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map(entry => {
+      if (typeof entry === 'string') {
+        return entry.trim();
+      }
+      if (
+        entry &&
+        typeof entry === 'object' &&
+        typeof (entry as { phrase?: unknown }).phrase === 'string'
+      ) {
+        return (entry as { phrase: string }).phrase.trim();
+      }
+      return '';
+    })
+    .filter(Boolean);
+};
+
+const resolveManifestPrimaryAssistantExamplePhrases = (
+  manifest: PackageResourceManifest
+): string[] => {
+  if (Array.isArray(manifest.primaryAssistantExamplePhrases)) {
+    const normalized = normalizePrimaryAssistantExamplePhrases(
+      manifest.primaryAssistantExamplePhrases
+    );
+    if (normalized.length > 0) {
+      return normalized;
+    }
+  }
+
+  const explicitAgentId = toOptionalTrimmedString(manifest.primaryAssistantAgentId);
+  const agents = Array.isArray(manifest.resources.agents) ? manifest.resources.agents : [];
+  const candidateAgent =
+    (explicitAgentId
+      ? agents.find(rawAgent => {
+          const agentRecord = toRecord(rawAgent);
+          return toOptionalTrimmedString(agentRecord?.id) === explicitAgentId;
+        })
+      : null) || agents[0];
+
+  const agentRecord = toRecord(candidateAgent);
+  if (!agentRecord) {
+    return [];
+  }
+
+  return normalizePrimaryAssistantExamplePhrases(agentRecord.examplePhrases);
+};
 
 type ReferenceHistorySource = 'local' | 'server_audit' | 'git';
 
@@ -539,19 +597,12 @@ function createDeterministicImportPrefixFromSeed(seed: string): string {
   return `import${hash}_`;
 }
 
-function createDeterministicImportPrefix(slug: string, packageRoot: string): string {
-  const seed = `${slug}:${path.resolve(packageRoot)}`;
-  return createDeterministicImportPrefixFromSeed(seed);
+function createImportPrefixFromReferenceId(referenceId: string): string {
+  return createDeterministicImportPrefixFromSeed(`reference:${referenceId.trim()}`);
 }
 
-function createReferenceIdFromSeed(seed: string): string {
-  const hash = createHash('sha256').update(seed).digest('hex').slice(0, 12);
-  return `aglref_${hash}`;
-}
-
-function createReferenceId(slug: string, packageRoot: string): string {
-  const seed = `${slug}:${path.resolve(packageRoot)}`;
-  return createReferenceIdFromSeed(seed);
+function createGeneratedReferenceId(): string {
+  return `aglref_${randomUUID().replace(/-/g, '')}`;
 }
 
 function expandHomePath(inputPath: string): string {
@@ -792,6 +843,9 @@ async function loadManifestFromDefaults(
   const primaryAssistantShortDescription = toOptionalTrimmedString(
     metadata.primaryAssistantShortDescription
   );
+  const primaryAssistantExamplePhrases = normalizePrimaryAssistantExamplePhrases(
+    metadata.primaryAssistantExamplePhrases
+  );
 
   const agents = (await readJson('agents/user-agents.json', [])) as Array<Record<string, unknown>>;
   const tasks = normalizeTasks(await readJson('tasks/tasks.json', []));
@@ -831,6 +885,7 @@ async function loadManifestFromDefaults(
     ...(primaryAssistantAgentId ? { primaryAssistantAgentId } : {}),
     ...(primaryAssistantName ? { primaryAssistantName } : {}),
     ...(primaryAssistantShortDescription ? { primaryAssistantShortDescription } : {}),
+    ...(primaryAssistantExamplePhrases.length > 0 ? { primaryAssistantExamplePhrases } : {}),
     resources: {
       agents: Array.isArray(agents) ? agents : [],
       tasks,
@@ -944,6 +999,19 @@ async function loadPackageManifest(
                 primaryAssistantShortDescription: defaultsManifest.primaryAssistantShortDescription,
               }
             : {}),
+        ...(normalizePrimaryAssistantExamplePhrases(rawManifest?.primaryAssistantExamplePhrases)
+          .length > 0
+          ? {
+              primaryAssistantExamplePhrases: normalizePrimaryAssistantExamplePhrases(
+                rawManifest?.primaryAssistantExamplePhrases
+              ),
+            }
+          : Array.isArray(defaultsManifest.primaryAssistantExamplePhrases) &&
+              defaultsManifest.primaryAssistantExamplePhrases.length > 0
+            ? {
+                primaryAssistantExamplePhrases: defaultsManifest.primaryAssistantExamplePhrases,
+              }
+            : {}),
         resources: {
           agents: Array.isArray(resources.agents)
             ? (resources.agents as Array<Record<string, unknown>>)
@@ -1015,6 +1083,7 @@ async function loadPackageContext(requestedPath?: string): Promise<LoadedPackage
 }
 
 async function loadPackageContextFromReference(
+  storageManager: FileStorageManager,
   reference: PackageReferenceRecord
 ): Promise<LoadedPackageContext | null> {
   const candidates = [reference.packageRoot, reference.sourcePath, reference.defaultsRoot]
@@ -1038,6 +1107,24 @@ async function loadPackageContextFromReference(
           source: loaded.source,
         };
       }
+    }
+  }
+
+  if (reference.sourceType === 'zip_url') {
+    const session = await getCurrentOAuthSession(storageManager);
+    const roots = await resolveRemoteZipPackageRoots({
+      userDataPath: storageManager.userDataPath,
+      reference,
+      accessToken: session.accessToken,
+    });
+    if (roots) {
+      const loaded = await loadPackageManifest(roots.packageRoot, roots.defaultsRoot);
+      return {
+        packageRoot: roots.packageRoot,
+        defaultsRoot: roots.defaultsRoot,
+        manifest: loaded.manifest,
+        source: loaded.source,
+      };
     }
   }
 
@@ -1577,6 +1664,34 @@ function buildScopedReferencesEndpointCandidates(baseUrl: string): string[] {
     return [`${normalizedBase}/users/me/aglits/references`];
   }
   return [`${normalizedBase}/api/users/me/aglits/references`];
+}
+
+function buildCompanyRolesEndpointCandidates(baseUrl: string): string[] {
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
+  if (normalizedBase.endsWith('/companies')) {
+    return [`${normalizedBase}/me/roles`];
+  }
+  if (normalizedBase.endsWith('/api')) {
+    return [`${normalizedBase}/companies/me/roles`];
+  }
+  return [`${normalizedBase}/api/companies/me/roles`];
+}
+
+function buildScopedReferenceArtifactEndpointCandidates(
+  baseUrl: string,
+  referenceId: string,
+  scopeType: 'company' | 'organization' | 'team',
+  scopeId: string
+): string[] {
+  const endpoints = buildScopedReferencesEndpointCandidates(baseUrl);
+  return endpoints.map(endpoint => {
+    const url = new URL(
+      `${endpoint.replace(/\/$/, '')}/${encodeURIComponent(referenceId)}/artifact`
+    );
+    url.searchParams.set('scopeType', scopeType);
+    url.searchParams.set('scopeId', scopeId);
+    return url.toString();
+  });
 }
 
 function normalizeSourceReferenceForComparison(value: string): string {
@@ -2353,7 +2468,12 @@ function buildReferenceImportPrefix(
   if (explicitPrefix) {
     return explicitPrefix;
   }
-  return createDeterministicImportPrefix(context.manifest.slug, context.packageRoot);
+  if (reference.id && reference.id.trim().length > 0) {
+    return createImportPrefixFromReferenceId(reference.id);
+  }
+  return createDeterministicImportPrefixFromSeed(
+    `legacy:${context.manifest.slug}:${path.resolve(context.packageRoot)}`
+  );
 }
 
 function dedupeReferenceResources(entries: ReferenceResourceSummary[]): ReferenceResourceSummary[] {
@@ -2598,7 +2718,7 @@ async function buildReferenceResourceDigest(
   const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
   const selectionHash = computeSelectionHash(selection);
   const snapshot = await getManagedResourcesSnapshot(storageManager, { bustCache: true });
-  const context = await loadPackageContextFromReference(reference);
+  const context = await loadPackageContextFromReference(storageManager, reference);
   const groups = context
     ? buildReferenceResourceGroups(reference, context)
     : EMPTY_REFERENCE_RESOURCE_GROUPS;
@@ -2835,7 +2955,7 @@ async function listReferences(
       if (record.sourceType !== 'local_path' && record.sourceType !== 'package') {
         return record;
       }
-      const context = await loadPackageContextFromReference(record);
+      const context = await loadPackageContextFromReference(storageManager, record);
       if (!context) {
         return record;
       }
@@ -2892,6 +3012,10 @@ async function listReferences(
           context.manifest.primaryAssistantShortDescription,
           record.primaryAssistantShortDescription
         ),
+        primaryAssistantExamplePhrases:
+          resolveManifestPrimaryAssistantExamplePhrases(context.manifest).length > 0
+            ? resolveManifestPrimaryAssistantExamplePhrases(context.manifest)
+            : record.primaryAssistantExamplePhrases,
       };
     })
   );
@@ -2930,6 +3054,9 @@ async function listReferences(
       primaryAssistantName: firstNonEmptyString(record.primaryAssistantName),
       primaryAssistantShortDescription: firstNonEmptyString(
         record.primaryAssistantShortDescription
+      ),
+      primaryAssistantExamplePhrases: normalizePrimaryAssistantExamplePhrases(
+        record.primaryAssistantExamplePhrases
       ),
     };
   });
@@ -2979,6 +3106,57 @@ async function findLatestLocalReferenceByPackageRoot(
       continue;
     }
 
+    if (!latest || parseReferenceRecency(record) > parseReferenceRecency(latest)) {
+      latest = record;
+    }
+  }
+
+  return latest;
+}
+
+async function findExistingScopedReference(
+  storageManager: FileStorageManager,
+  params: {
+    scopeType: 'company' | 'organization' | 'team';
+    scopeId: string;
+    sourceType: 'local_path' | 'zip_url' | 'package';
+    sourceReference: string;
+    slug?: string;
+  }
+): Promise<PackageReferenceRecord | null> {
+  const normalizedScopeType = params.scopeType;
+  const normalizedScopeId = params.scopeId.trim();
+  const normalizedSourceReference = normalizeSourceReferenceForComparison(params.sourceReference);
+  const normalizedSlug = toOptionalTrimmedString(params.slug)?.toLowerCase();
+  const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
+
+  let latest: PackageReferenceRecord | null = null;
+  for (const key of keys) {
+    const record = await storageManager.get<PackageReferenceRecord>(PACKAGE_TRACKING_DATABASE, key);
+    if (!record) {
+      continue;
+    }
+    if (record.scopeType !== normalizedScopeType) {
+      continue;
+    }
+    if ((record.scopeId || '').trim() !== normalizedScopeId) {
+      continue;
+    }
+    if (record.sourceType !== params.sourceType) {
+      continue;
+    }
+    const recordSourceReference = firstNonEmptyString(record.sourceReference, record.sourcePath);
+    if (!recordSourceReference) {
+      continue;
+    }
+    if (
+      normalizeSourceReferenceForComparison(recordSourceReference) !== normalizedSourceReference
+    ) {
+      continue;
+    }
+    if (normalizedSlug && (record.slug || '').trim().toLowerCase() !== normalizedSlug) {
+      continue;
+    }
     if (!latest || parseReferenceRecency(record) > parseReferenceRecency(latest)) {
       latest = record;
     }
@@ -3071,9 +3249,7 @@ async function buildReferenceRecordFromContext(
   existing: PackageReferenceRecord | null
 ): Promise<PackageReferenceRecord> {
   const nowIso = new Date().toISOString();
-  const referenceId =
-    toOptionalTrimmedString(existing?.id) ||
-    createReferenceId(context.manifest.slug, context.packageRoot);
+  const referenceId = toOptionalTrimmedString(existing?.id) || createGeneratedReferenceId();
   const fingerprint = await collectFingerprint(context);
   const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
     ? 'team'
@@ -3107,7 +3283,9 @@ async function buildReferenceRecordFromContext(
     packageRoot: context.packageRoot,
     defaultsRoot: context.defaultsRoot,
     origin: existing?.origin || 'local',
-    importPrefix: createDeterministicImportPrefix(context.manifest.slug, context.packageRoot),
+    importPrefix:
+      toOptionalTrimmedString(existing?.importPrefix) ||
+      createImportPrefixFromReferenceId(referenceId),
     version: context.manifest.version,
     source: context.source,
     updatePreference,
@@ -3130,6 +3308,22 @@ async function buildReferenceRecordFromContext(
     ),
     teamName: firstNonEmptyString(context.manifest.teamName, existing?.teamName),
     companyLogoUrl: firstNonEmptyString(context.manifest.companyLogoUrl, existing?.companyLogoUrl),
+    primaryAssistantAgentId: firstNonEmptyString(
+      context.manifest.primaryAssistantAgentId,
+      existing?.primaryAssistantAgentId
+    ),
+    primaryAssistantName: firstNonEmptyString(
+      context.manifest.primaryAssistantName,
+      existing?.primaryAssistantName
+    ),
+    primaryAssistantShortDescription: firstNonEmptyString(
+      context.manifest.primaryAssistantShortDescription,
+      existing?.primaryAssistantShortDescription
+    ),
+    primaryAssistantExamplePhrases:
+      resolveManifestPrimaryAssistantExamplePhrases(context.manifest).length > 0
+        ? resolveManifestPrimaryAssistantExamplePhrases(context.manifest)
+        : existing?.primaryAssistantExamplePhrases,
     resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
     lastPublishedAt: existing?.lastPublishedAt,
     lastPublishedContentHash: existing?.lastPublishedContentHash,
@@ -3149,7 +3343,7 @@ async function refreshReference(
   const applyUpdates = options?.applyUpdates ?? true;
   const actor = toOptionalTrimmedString(options?.actor) || 'system';
 
-  const context = await loadPackageContextFromReference(record);
+  const context = await loadPackageContextFromReference(storageManager, record);
   if (!context) {
     let updatedRecord: PackageReferenceRecord = {
       ...record,
@@ -3213,7 +3407,9 @@ async function refreshReference(
           : record.sourceReference || `package:${context.manifest.slug}`,
       packageRoot: context.packageRoot,
       defaultsRoot: context.defaultsRoot,
-      importPrefix: createDeterministicImportPrefix(context.manifest.slug, context.packageRoot),
+      importPrefix:
+        toOptionalTrimmedString(record.importPrefix) ||
+        createImportPrefixFromReferenceId(record.id),
       version: latestVersion,
       source: context.source,
       lastCheckedAt: nowIso,
@@ -3322,6 +3518,7 @@ function resolveScopedNames(payload: ScopedReferencePayload): {
 }
 
 async function buildServerReferenceRecord(
+  storageManager: FileStorageManager,
   payload: ScopedReferencePayload,
   existing: PackageReferenceRecord | null
 ): Promise<PackageReferenceRecord> {
@@ -3330,7 +3527,10 @@ async function buildServerReferenceRecord(
   const sourceReference = payload.source.trim();
   const sourceType = payload.sourceType;
   const seed = `${payload.scopeType}:${payload.scopeId}:${sourceType}:${sourceReference}:${normalizedSlug}`;
-  const referenceId = toOptionalTrimmedString(payload.id) || createReferenceIdFromSeed(seed);
+  const referenceId =
+    toOptionalTrimmedString(payload.id) ||
+    toOptionalTrimmedString(existing?.id) ||
+    createGeneratedReferenceId();
 
   let resolvedContext: LoadedPackageContext | null = null;
   let sourcePath =
@@ -3358,7 +3558,7 @@ async function buildServerReferenceRecord(
       sourcePath = context.packageRoot;
     }
   } else if (sourceType === 'package') {
-    const sourceContext = await loadPackageContextFromReference({
+    const sourceContext = await loadPackageContextFromReference(storageManager, {
       id: referenceId,
       slug: normalizedSlug,
       sourceType,
@@ -3386,7 +3586,7 @@ async function buildServerReferenceRecord(
   const importPrefix =
     toOptionalTrimmedString(payload.idPrefix) ||
     existing?.importPrefix ||
-    createDeterministicImportPrefixFromSeed(seed);
+    createImportPrefixFromReferenceId(referenceId);
 
   const displayName =
     toOptionalTrimmedString(payload.displayName) ||
@@ -3437,6 +3637,21 @@ async function buildServerReferenceRecord(
     organizationName: scopedNames.organizationName || existing?.organizationName,
     teamName: scopedNames.teamName || existing?.teamName,
     companyLogoUrl,
+    primaryAssistantAgentId: firstNonEmptyString(
+      resolvedContext?.manifest.primaryAssistantAgentId,
+      existing?.primaryAssistantAgentId
+    ),
+    primaryAssistantName: firstNonEmptyString(
+      resolvedContext?.manifest.primaryAssistantName,
+      existing?.primaryAssistantName
+    ),
+    primaryAssistantShortDescription: firstNonEmptyString(
+      resolvedContext?.manifest.primaryAssistantShortDescription,
+      existing?.primaryAssistantShortDescription
+    ),
+    primaryAssistantExamplePhrases: resolvedContext?.manifest
+      ? resolveManifestPrimaryAssistantExamplePhrases(resolvedContext.manifest)
+      : existing?.primaryAssistantExamplePhrases,
     resourceSelection: normalizeReferenceResourceSelection(existing?.resourceSelection),
     lastPublishedAt: existing?.lastPublishedAt,
     lastPublishedContentHash: existing?.lastPublishedContentHash,
@@ -3467,41 +3682,75 @@ async function syncServerReferences(
     throw new Error('No company/org/team scope available to resolve server packages.');
   }
 
-  const endpointCandidates = buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl());
-  let payload: {
-    success?: boolean;
-    effectiveReferences?: ScopedReferencePayload[];
-    error?: string;
-  } | null = null;
+  const scopedRoles = await fetchCurrentScopedCompanyRoles(storageManager);
+  const scopeQueries = new Map<
+    string,
+    { companyId?: string; organizationId?: string; teamId?: string }
+  >();
 
-  for (let index = 0; index < endpointCandidates.length; index += 1) {
-    const endpoint = new URL(endpointCandidates[index]);
-    if (companyId) {
-      endpoint.searchParams.set('companyId', companyId);
-    }
-    if (organizationId) {
-      endpoint.searchParams.set('organizationId', organizationId);
-    }
-    if (teamId) {
-      endpoint.searchParams.set('teamId', teamId);
-    }
+  if (companyId) {
+    scopeQueries.set(`company:${companyId}`, { companyId });
+  }
+  if (organizationId) {
+    scopeQueries.set(`organization:${organizationId}`, { companyId, organizationId });
+  }
+  if (teamId) {
+    scopeQueries.set(`team:${teamId}`, { companyId, organizationId, teamId });
+  }
 
-    const response = await fetch(endpoint.toString(), {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-      },
-    });
-
-    if (!response.ok) {
-      const bodyText = await response.text();
-      const isNotFound = response.status === 404;
-      const hasAnotherCandidate = index < endpointCandidates.length - 1;
-      if (isNotFound && hasAnotherCandidate) {
-        continue;
+  for (const role of scopedRoles) {
+    const roleCompanyId = toOptionalTrimmedString(role.companyId);
+    if (companyId && roleCompanyId && roleCompanyId !== companyId) {
+      continue;
+    }
+    if (role.scopeType === 'company' && roleCompanyId) {
+      scopeQueries.set(`company:${roleCompanyId}`, { companyId: roleCompanyId });
+    }
+    if (role.scopeType === 'organization') {
+      const roleOrganizationId =
+        toOptionalTrimmedString(role.organizationId) || toOptionalTrimmedString(role.scopeId);
+      if (roleOrganizationId) {
+        scopeQueries.set(`organization:${roleOrganizationId}`, {
+          companyId: roleCompanyId || companyId,
+          organizationId: roleOrganizationId,
+        });
       }
-      if (isNotFound) {
-        // Older public-api deployments may not expose this route yet.
+    }
+    if (role.scopeType === 'team') {
+      const roleTeamId =
+        toOptionalTrimmedString(role.teamId) || toOptionalTrimmedString(role.scopeId);
+      if (roleTeamId) {
+        scopeQueries.set(`team:${roleTeamId}`, {
+          companyId: roleCompanyId || companyId,
+          organizationId: toOptionalTrimmedString(role.organizationId) || organizationId,
+          teamId: roleTeamId,
+        });
+      }
+    }
+  }
+
+  const mergedEffectiveReferences = new Map<string, ScopedReferencePayload>();
+  const precedenceOrderedQueries = Array.from(scopeQueries.values()).sort((left, right) => {
+    const score = (criteria: {
+      companyId?: string;
+      organizationId?: string;
+      teamId?: string;
+    }): number => {
+      if (criteria.teamId) return 3;
+      if (criteria.organizationId) return 2;
+      if (criteria.companyId) return 1;
+      return 0;
+    };
+    return score(left) - score(right);
+  });
+
+  for (const criteria of precedenceOrderedQueries) {
+    let fetchedReferences: ScopedReferencePayload[] = [];
+    try {
+      fetchedReferences = await fetchEffectiveReferencesForCriteria(session.accessToken, criteria);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (/404/.test(message)) {
         return {
           references: [],
           fetched: 0,
@@ -3509,35 +3758,18 @@ async function syncServerReferences(
           updated: 0,
         };
       }
-      throw new Error(
-        `Failed to fetch server package pointers (${response.status}): ${bodyText || response.statusText}`
+      throw error;
+    }
+
+    for (const effectiveReference of fetchedReferences) {
+      mergedEffectiveReferences.set(
+        buildEffectiveReferenceMergeKey(effectiveReference),
+        effectiveReference
       );
     }
-
-    const candidatePayload = (await response.json()) as {
-      success?: boolean;
-      effectiveReferences?: ScopedReferencePayload[];
-      error?: string;
-    };
-    if (!candidatePayload?.success) {
-      throw new Error(candidatePayload?.error || 'Failed to fetch server package pointers.');
-    }
-    payload = candidatePayload;
-    break;
   }
 
-  if (!payload) {
-    return {
-      references: [],
-      fetched: 0,
-      created: 0,
-      updated: 0,
-    };
-  }
-
-  const effectiveReferences = Array.isArray(payload.effectiveReferences)
-    ? payload.effectiveReferences
-    : [];
+  const effectiveReferences = Array.from(mergedEffectiveReferences.values());
   const normalizedFilters = {
     companyId: normalizeScopeCriterion(companyId),
     organizationId: normalizeScopeCriterion(organizationId),
@@ -3583,13 +3815,23 @@ async function syncServerReferences(
     }
 
     const seedSlug = toOptionalTrimmedString(reference.slug) || DEFAULT_PACKAGE_SLUG;
-    const seed = `${reference.scopeType}:${reference.scopeId}:${reference.sourceType}:${reference.source}:${seedSlug}`;
-    const referenceId = toOptionalTrimmedString(reference.id) || createReferenceIdFromSeed(seed);
-    const existing = await storageManager.get<PackageReferenceRecord>(
-      PACKAGE_TRACKING_DATABASE,
-      `${REFERENCE_KEY_PREFIX}${referenceId}`
-    );
+    const explicitReferenceId = toOptionalTrimmedString(reference.id);
+    const existing = explicitReferenceId
+      ? await storageManager.get<PackageReferenceRecord>(
+          PACKAGE_TRACKING_DATABASE,
+          `${REFERENCE_KEY_PREFIX}${explicitReferenceId}`
+        )
+      : await findExistingScopedReference(storageManager, {
+          scopeType: reference.scopeType,
+          scopeId: reference.scopeId.trim(),
+          sourceType: reference.sourceType,
+          sourceReference: reference.source,
+          slug: seedSlug,
+        });
+    const referenceId =
+      explicitReferenceId || toOptionalTrimmedString(existing?.id) || createGeneratedReferenceId();
     let normalized = await buildServerReferenceRecord(
+      storageManager,
       {
         ...reference,
         id: referenceId,
@@ -3630,6 +3872,162 @@ async function syncServerReferences(
   };
 }
 
+function encodeArtifactPublishMetadata(value: Record<string, unknown>): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64');
+}
+
+type CompanyRolePayload = {
+  scopeType?: 'company' | 'organization' | 'team';
+  scopeId?: string;
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
+  role?: 'company_admin' | 'organization_admin' | 'team_admin' | 'member';
+};
+
+async function fetchCurrentScopedCompanyRoles(
+  storageManager: FileStorageManager
+): Promise<CompanyRolePayload[]> {
+  const session = await getCurrentOAuthSession(storageManager);
+  if (!session.accessToken) {
+    return [];
+  }
+
+  const endpointCandidates = buildCompanyRolesEndpointCandidates(resolvePublicApiBaseUrl());
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = endpointCandidates[index];
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${session.accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      if (response.status === 404 && index < endpointCandidates.length - 1) {
+        continue;
+      }
+      return [];
+    }
+
+    const payload = (await response.json()) as {
+      success?: boolean;
+      roles?: CompanyRolePayload[];
+    };
+    return Array.isArray(payload.roles) ? payload.roles : [];
+  }
+
+  return [];
+}
+
+function buildEffectiveReferenceMergeKey(reference: ScopedReferencePayload): string {
+  const slug = toOptionalTrimmedString(reference.slug);
+  if (slug) {
+    return `slug:${slug.toLowerCase()}`;
+  }
+  return `source:${reference.sourceType}:${reference.source}`;
+}
+
+async function fetchEffectiveReferencesForCriteria(
+  accessToken: string,
+  criteria: { companyId?: string; organizationId?: string; teamId?: string }
+): Promise<ScopedReferencePayload[]> {
+  const endpointCandidates = buildEffectiveReferencesEndpointCandidates(resolvePublicApiBaseUrl());
+
+  for (let index = 0; index < endpointCandidates.length; index += 1) {
+    const endpoint = new URL(endpointCandidates[index]);
+    if (criteria.companyId) {
+      endpoint.searchParams.set('companyId', criteria.companyId);
+    }
+    if (criteria.organizationId) {
+      endpoint.searchParams.set('organizationId', criteria.organizationId);
+    }
+    if (criteria.teamId) {
+      endpoint.searchParams.set('teamId', criteria.teamId);
+    }
+
+    const response = await fetch(endpoint.toString(), {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      const isNotFound = response.status === 404 && index < endpointCandidates.length - 1;
+      if (isNotFound) {
+        continue;
+      }
+      throw new Error(
+        `Failed to fetch effective package pointers (${response.status} ${response.statusText})${
+          bodyText ? `: ${bodyText}` : ''
+        }`
+      );
+    }
+
+    const payload = (await response.json()) as {
+      success?: boolean;
+      effectiveReferences?: ScopedReferencePayload[];
+      error?: string;
+    };
+    if (!payload?.success || !Array.isArray(payload.effectiveReferences)) {
+      throw new Error(payload?.error || 'Failed to fetch effective package pointers.');
+    }
+    return payload.effectiveReferences;
+  }
+
+  return [];
+}
+
+async function uploadReferenceArtifactToServer(options: {
+  accessToken: string;
+  endpointCandidates: string[];
+  artifactBuffer: Buffer;
+  metadata: Record<string, unknown>;
+}): Promise<ScopedReferencePayload> {
+  let lastErrorMessage: string | null = null;
+
+  for (let index = 0; index < options.endpointCandidates.length; index += 1) {
+    const endpoint = options.endpointCandidates[index];
+    const response = await fetch(endpoint, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${options.accessToken}`,
+        'Content-Type': 'application/zip',
+        'X-Aglit-Reference-Metadata': encodeArtifactPublishMetadata(options.metadata),
+      },
+      body: new Uint8Array(options.artifactBuffer),
+    });
+
+    if (!response.ok) {
+      const bodyText = await response.text();
+      lastErrorMessage =
+        bodyText ||
+        `Failed to upload package artifact (${response.status} ${response.statusText}).`;
+      const isNotFound = response.status === 404;
+      const hasAnotherCandidate = index < options.endpointCandidates.length - 1;
+      if (isNotFound && hasAnotherCandidate) {
+        continue;
+      }
+      throw new Error(lastErrorMessage);
+    }
+
+    const responseJson = (await response.json()) as {
+      success?: boolean;
+      reference?: ScopedReferencePayload;
+      error?: string;
+    };
+    if (!responseJson?.success || !responseJson.reference) {
+      throw new Error(responseJson?.error || 'Failed to upload package artifact.');
+    }
+
+    return responseJson.reference;
+  }
+
+  throw new Error(lastErrorMessage || 'Failed to upload package artifact.');
+}
+
 async function publishReferenceToServer(
   storageManager: FileStorageManager,
   reference: PackageReferenceRecord,
@@ -3657,9 +4055,6 @@ async function publishReferenceToServer(
   const userEmail = toOptionalTrimmedString(session.email);
   if (!session.accessToken || !userEmail) {
     throw new Error('Sign in is required to publish package pointers.');
-  }
-  if (!userEmail.toLowerCase().endsWith(`@${AGLIT_COMPANY_DOMAIN}`)) {
-    throw new Error('Publishing package pointers is restricted to @aglit.ai emails.');
   }
 
   const requestedSourceType =
@@ -3792,70 +4187,108 @@ async function publishReferenceToServer(
       : {}),
   };
 
-  const endpointCandidates = buildScopedReferencesEndpointCandidates(resolvePublicApiBaseUrl());
-  let publishedReference: ScopedReferencePayload | null = null;
-  let lastErrorMessage: string | null = null;
+  const baseUrl = resolvePublicApiBaseUrl();
+  const publishSlug = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.slug),
+    toOptionalTrimmedString(reference.slug)
+  );
+  const publishDisplayName = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.displayName),
+    toOptionalTrimmedString(reference.displayName)
+  );
+  const publishVersion = firstNonEmptyString(
+    toOptionalTrimmedString(payload?.version),
+    toOptionalTrimmedString(reference.version)
+  );
+  const localContext =
+    reference.sourceType === 'local_path' || reference.sourceType === 'package'
+      ? await loadPackageContextFromReference(storageManager, reference)
+      : null;
 
-  for (let index = 0; index < endpointCandidates.length; index += 1) {
-    const endpoint = endpointCandidates[index];
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${session.accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        id: reference.id,
+  let publishedReference: ScopedReferencePayload;
+  if (localContext) {
+    const artifactBuffer = await createRemotePackageArtifactZip({
+      packageRoot: localContext.packageRoot,
+      defaultsRoot: localContext.defaultsRoot,
+    });
+    publishedReference = await uploadReferenceArtifactToServer({
+      accessToken: session.accessToken,
+      endpointCandidates: buildScopedReferenceArtifactEndpointCandidates(
+        baseUrl,
+        reference.id,
         scopeType,
-        scopeId,
-        sourceType,
-        source,
-        slug: firstNonEmptyString(
-          toOptionalTrimmedString(payload?.slug),
-          toOptionalTrimmedString(reference.slug)
-        ),
-        displayName: firstNonEmptyString(
-          toOptionalTrimmedString(payload?.displayName),
-          toOptionalTrimmedString(reference.displayName)
-        ),
-        version: firstNonEmptyString(
-          toOptionalTrimmedString(payload?.version),
-          toOptionalTrimmedString(reference.version)
-        ),
+        scopeId
+      ),
+      artifactBuffer,
+      metadata: {
+        id: reference.id,
+        slug: publishSlug,
+        displayName: publishDisplayName,
+        version: publishVersion,
         checksum: toOptionalTrimmedString(reference.contentHash),
         idPrefix: toOptionalTrimmedString(reference.importPrefix),
         enabled: reference.enabled !== false,
         metadata,
-      }),
+      },
     });
+  } else {
+    const endpointCandidates = buildScopedReferencesEndpointCandidates(baseUrl);
+    let lastErrorMessage: string | null = null;
+    let responseReference: ScopedReferencePayload | null = null;
 
-    if (!response.ok) {
-      const bodyText = await response.text();
-      lastErrorMessage =
-        bodyText ||
-        `Failed to publish package pointer (${response.status} ${response.statusText}).`;
-      const isNotFound = response.status === 404;
-      const hasAnotherCandidate = index < endpointCandidates.length - 1;
-      if (isNotFound && hasAnotherCandidate) {
-        continue;
+    for (let index = 0; index < endpointCandidates.length; index += 1) {
+      const endpoint = endpointCandidates[index];
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${session.accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          id: reference.id,
+          scopeType,
+          scopeId,
+          sourceType,
+          source,
+          slug: publishSlug,
+          displayName: publishDisplayName,
+          version: publishVersion,
+          checksum: toOptionalTrimmedString(reference.contentHash),
+          idPrefix: toOptionalTrimmedString(reference.importPrefix),
+          enabled: reference.enabled !== false,
+          metadata,
+        }),
+      });
+
+      if (!response.ok) {
+        const bodyText = await response.text();
+        lastErrorMessage =
+          bodyText ||
+          `Failed to publish package pointer (${response.status} ${response.statusText}).`;
+        const isNotFound = response.status === 404;
+        const hasAnotherCandidate = index < endpointCandidates.length - 1;
+        if (isNotFound && hasAnotherCandidate) {
+          continue;
+        }
+        throw new Error(lastErrorMessage);
       }
-      throw new Error(lastErrorMessage);
+
+      const responseJson = (await response.json()) as {
+        success?: boolean;
+        reference?: ScopedReferencePayload;
+        error?: string;
+      };
+      if (!responseJson?.success || !responseJson.reference) {
+        throw new Error(responseJson?.error || 'Failed to publish package pointer.');
+      }
+      responseReference = responseJson.reference;
+      break;
     }
 
-    const responseJson = (await response.json()) as {
-      success?: boolean;
-      reference?: ScopedReferencePayload;
-      error?: string;
-    };
-    if (!responseJson?.success || !responseJson.reference) {
-      throw new Error(responseJson?.error || 'Failed to publish package pointer.');
+    if (!responseReference) {
+      throw new Error(lastErrorMessage || 'Failed to publish package pointer.');
     }
-    publishedReference = responseJson.reference;
-    break;
-  }
-
-  if (!publishedReference) {
-    throw new Error(lastErrorMessage || 'Failed to publish package pointer.');
+    publishedReference = responseReference;
   }
 
   const publishedResourceDigest = await buildReferenceResourceDigest(storageManager, reference);
@@ -3863,8 +4296,8 @@ async function publishReferenceToServer(
   const updatedReference = appendReferenceHistory(
     {
       ...reference,
-      sourceType,
-      sourceReference: source,
+      sourceType: publishedReference.sourceType,
+      sourceReference: publishedReference.source,
       scopeType,
       scopeId,
       companyId: firstNonEmptyString(companyId, reference.companyId),
@@ -3887,11 +4320,16 @@ async function publishReferenceToServer(
         toOptionalTrimmedString(payload?.displayName),
         reference.displayName
       ),
-      version: firstNonEmptyString(toOptionalTrimmedString(payload?.version), reference.version),
+      version: firstNonEmptyString(
+        toOptionalTrimmedString(publishedReference.version),
+        toOptionalTrimmedString(payload?.version),
+        reference.version
+      ),
       lastSyncedAt: new Date().toISOString(),
       lastError: undefined,
       lastPublishedAt: new Date().toISOString(),
-      lastPublishedContentHash: reference.contentHash,
+      lastPublishedContentHash:
+        toOptionalTrimmedString(publishedReference.checksum) || reference.contentHash,
       lastPublishedResourceDigest: publishedResourceDigest,
     },
     createHistoryEntry({
@@ -4123,10 +4561,9 @@ export function createPackageResourcesRouter(
             return;
           }
 
-          const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
-          const tracking = await storageManager.get<PackageReferenceRecord>(
-            PACKAGE_TRACKING_DATABASE,
-            `${REFERENCE_KEY_PREFIX}${referenceId}`
+          const tracking = await findLatestLocalReferenceByPackageRoot(
+            storageManager,
+            context.packageRoot
           );
           const fingerprint = await collectFingerprint(context);
 
@@ -4139,11 +4576,12 @@ export function createPackageResourcesRouter(
             defaultsRoot: context.defaultsRoot,
             source: context.source,
             version: context.manifest.version,
-            importPrefix: createDeterministicImportPrefix(
-              context.manifest.slug,
-              context.packageRoot
-            ),
-            referenceId,
+            importPrefix:
+              toOptionalTrimmedString(tracking?.importPrefix) ||
+              createDeterministicImportPrefixFromSeed(
+                `preview:${context.manifest.slug}:${path.resolve(context.packageRoot)}`
+              ),
+            referenceId: toOptionalTrimmedString(tracking?.id),
             latestHash: fingerprint.contentHash,
             lastModifiedAt: fingerprint.lastModifiedAt,
             counts: buildCounts(context),
@@ -4255,19 +4693,11 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
-        const existingById = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          `${REFERENCE_KEY_PREFIX}${referenceId}`
-        );
         const existingByPackageRoot = await findLatestLocalReferenceByPackageRoot(
           storageManager,
           context.packageRoot
         );
-        const existing =
-          existingById && existingByPackageRoot && existingById.id === existingByPackageRoot.id
-            ? existingById
-            : existingByPackageRoot || existingById;
+        const existing = existingByPackageRoot;
         const inferredCompanyId = inferDefaultCompanyIdFromEmail(
           actor.includes('@') ? actor : null
         );
@@ -4432,15 +4862,26 @@ export function createPackageResourcesRouter(
           }
 
           const seedSlug = toOptionalTrimmedString(requestBody.slug) || DEFAULT_PACKAGE_SLUG;
-          const seed = `${scopeType}:${scopeId}:${sourceType}:${sourceReference}:${seedSlug}`;
+          const explicitReferenceId = toOptionalTrimmedString(requestBody.id);
+          const existing = explicitReferenceId
+            ? await storageManager.get<PackageReferenceRecord>(
+                PACKAGE_TRACKING_DATABASE,
+                `${REFERENCE_KEY_PREFIX}${explicitReferenceId}`
+              )
+            : await findExistingScopedReference(storageManager, {
+                scopeType,
+                scopeId,
+                sourceType,
+                sourceReference,
+                slug: seedSlug,
+              });
           const referenceId =
-            toOptionalTrimmedString(requestBody.id) || createReferenceIdFromSeed(seed);
-          const existing = await storageManager.get<PackageReferenceRecord>(
-            PACKAGE_TRACKING_DATABASE,
-            `${REFERENCE_KEY_PREFIX}${referenceId}`
-          );
+            explicitReferenceId ||
+            toOptionalTrimmedString(existing?.id) ||
+            createGeneratedReferenceId();
 
           const record = await buildServerReferenceRecord(
+            storageManager,
             {
               id: referenceId,
               scopeType,
@@ -4517,19 +4958,11 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const referenceId = createReferenceId(context.manifest.slug, context.packageRoot);
-        const existingById = await storageManager.get<PackageReferenceRecord>(
-          PACKAGE_TRACKING_DATABASE,
-          `${REFERENCE_KEY_PREFIX}${referenceId}`
-        );
         const existingByPackageRoot = await findLatestLocalReferenceByPackageRoot(
           storageManager,
           context.packageRoot
         );
-        const existing =
-          existingById && existingByPackageRoot && existingById.id === existingByPackageRoot.id
-            ? existingById
-            : existingByPackageRoot || existingById;
+        const existing = existingByPackageRoot;
 
         const record = await buildReferenceRecordFromContext(context, updatePreference, existing);
         const existingScopeType =
@@ -4965,7 +5398,7 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const context = await loadPackageContextFromReference(existing);
+        const context = await loadPackageContextFromReference(storageManager, existing);
         const digest = await buildReferenceResourceDigest(storageManager, existing);
         const publishStatus = getReferencePublishStatus(existing, digest);
         if (!context) {
@@ -5165,8 +5598,14 @@ export function createPackageResourcesRouter(
 
         let upstreamResponse: globalThis.Response;
         try {
+          const session = await getCurrentOAuthSession(storageManager);
+          const headers = new Headers();
+          if (session.accessToken) {
+            headers.set('Authorization', `Bearer ${session.accessToken}`);
+          }
           upstreamResponse = await fetch(authorizedSource.sourceReference, {
             method: 'GET',
+            headers,
           });
         } catch (error) {
           res.status(502).json({
@@ -5232,7 +5671,7 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const context = await loadPackageContextFromReference(existing);
+        const context = await loadPackageContextFromReference(storageManager, existing);
         if (!context) {
           res.status(404).json({
             success: false,
@@ -5366,7 +5805,7 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const context = await loadPackageContextFromReference(existing);
+        const context = await loadPackageContextFromReference(storageManager, existing);
         if (!context) {
           res.status(404).json({
             success: false,
@@ -5537,7 +5976,7 @@ export function createPackageResourcesRouter(
             return;
           }
         } else {
-          const context = await loadPackageContextFromReference(existing);
+          const context = await loadPackageContextFromReference(storageManager, existing);
           const iconPath = resolveReferenceIconPath(existing, context, companyLogoUrl);
           if (!iconPath) {
             res.status(404).json({

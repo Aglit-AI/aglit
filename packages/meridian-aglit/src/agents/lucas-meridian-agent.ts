@@ -29,5 +29,11 @@ Execution style:
   examplePhrases: [
     { phrase: 'Create a checkerboard in Meridian and verify it rendered correctly.' },
     { phrase: 'Draft a plan to add a spreadsheet data-cleaning workflow.' },
+    { phrase: 'Find companies on Reddit looking for AI-native spreadsheets.' },
+    {
+      phrase:
+        'Find rankings on Google Sheets, Microsoft Excel, and Claude for AI-native spreadsheets.',
+    },
+    { phrase: 'Search error logs for the Meridian AI app locally.' },
   ],
 };

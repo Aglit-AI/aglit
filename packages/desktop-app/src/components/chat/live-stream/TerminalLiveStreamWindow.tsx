@@ -102,9 +102,9 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const [autoScrollFrames, setAutoScrollFrames] = useState(true);
   const frameStripRef = useRef<HTMLDivElement | null>(null);
 
-  const isStreamStatusRunning = status === 'running' || typeof status !== 'string';
-  const shouldStreamLiveTerminal =
-    hasInteractionContext && (isInteractive || isStreamStatusRunning);
+  // Always prefer the terminal SSE stream when we have enough context to connect.
+  // The backend will respond with live output for active PTYs and replay backlog for inactive ones.
+  const shouldStreamLiveTerminal = hasInteractionContext;
 
   // Use terminal stream hook for interactive mode
   // Only enable when we have all required context

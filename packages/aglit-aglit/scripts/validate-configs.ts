@@ -33,6 +33,14 @@ function run(): void {
     'Lucas engineering agent should use branded name Lucas (Aglit).'
   );
   assert(
+    manifest.primaryAssistantAgentId === 'aglit-lucas-agent',
+    'Manifest should define aglit-lucas-agent as the primary assistant.'
+  );
+  assert(
+    manifest.primaryAssistantName === 'Lucas (Aglit)',
+    'Manifest should define Lucas (Aglit) as the primary assistant.'
+  );
+  assert(
     /~\/Projects\/aglit-ai/.test(lucasAgent.description ?? ''),
     'Lucas engineering agent should describe the aglit-ai codebase location.'
   );

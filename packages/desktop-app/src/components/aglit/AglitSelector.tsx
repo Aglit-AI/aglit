@@ -3,12 +3,14 @@ import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Check, ChevronDown } from 'lucide-react';
+import { Check, ChevronDown, RefreshCw } from 'lucide-react';
 
 interface AglitSelectorProps {
   workspaces: readonly AglitWorkspace[];
   selectedId: string;
   onChange: (workspaceId: string) => void;
+  onRefresh?: () => Promise<void> | void;
+  refreshing?: boolean;
 }
 
 type WorkspaceSectionKey = 'user' | 'team' | 'organization' | 'company';
@@ -68,7 +70,13 @@ const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey 
   return 'company';
 };
 
-export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelectorProps) {
+export function AglitSelector({
+  workspaces,
+  selectedId,
+  onChange,
+  onRefresh,
+  refreshing = false,
+}: AglitSelectorProps) {
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -159,9 +167,25 @@ export function AglitSelector({ workspaces, selectedId, onChange }: AglitSelecto
 
       {isOpen ? (
         <div className="absolute right-0 top-[calc(100%+0.55rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-slate-800/90 bg-[linear-gradient(180deg,rgba(15,23,42,0.985),rgba(2,6,23,0.99))] p-2 shadow-[0_30px_80px_-28px_rgba(15,23,42,0.92)] backdrop-blur-xl">
-          <p className="px-2 pb-2 pt-1 text-[11px] leading-4 text-slate-400">
-            Choose an Aglit workspace. Chat still opens with its primary assistant.
-          </p>
+          <div className="flex items-start justify-between gap-3 px-2 pb-2 pt-1">
+            <p className="flex-1 text-[11px] leading-4 text-slate-400">
+              Choose an Aglit workspace. Chat still opens with its primary assistant.
+            </p>
+            {onRefresh ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void onRefresh();
+                }}
+                disabled={refreshing}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-300 transition hover:border-sky-800/60 hover:text-sky-200 disabled:cursor-wait disabled:opacity-70"
+                aria-label="Refresh Aglit workspaces"
+              >
+                <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
+                Refresh
+              </button>
+            ) : null}
+          </div>
           <div className="max-h-[24rem] overflow-y-auto pr-1">
             {sections.map(section => (
               <section key={section.key} className="pb-2 last:pb-0">

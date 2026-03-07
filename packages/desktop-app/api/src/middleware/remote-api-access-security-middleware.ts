@@ -1,4 +1,6 @@
 import type { Buffer } from 'node:buffer';
+import { promises as fs } from 'fs';
+import path from 'path';
 import { NextFunction, Response } from 'express';
 import { EncryptionKeyAlgorithm, RemoteClientSession } from '@aglit-ai/types';
 import { container } from 'tsyringe';
@@ -69,6 +71,8 @@ const DEMO_AGENT_ID = (process.env.REMOTE_DEMO_AGENT_ID || 'root-agent').trim() 
 const DEMO_DOMAIN_ROOT =
   (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() || 'demo.aglit.ai';
 const DEMO_ALLOWED_HOSTS = new Set([DEMO_DOMAIN_ROOT, 'localhost', '127.0.0.1', '::1']);
+const PACKAGE_TRACKING_DATABASE = 'package-resources';
+const PACKAGE_REFERENCE_KEY_PREFIX = 'reference:';
 
 const BEARER_PREFIX = 'bearer ';
 const HEADER_REQUEST_NONCE = 'x-aglit-request-nonce';
@@ -249,6 +253,91 @@ async function resolveDemoFallbackAgentId(req: RemoteAccessRequest): Promise<str
 
   const referenceId = extractOptionalQueryString(req.query?.aglitReferenceId);
   if (referenceId) {
+    try {
+      const storageManager = container.resolve<FileStorageManager>('StorageManager');
+      const record = await storageManager.get<{
+        id?: unknown;
+        enabled?: unknown;
+        primaryAssistantAgentId?: unknown;
+        importPrefix?: unknown;
+        defaultsRoot?: unknown;
+        sourcePath?: unknown;
+      }>(PACKAGE_TRACKING_DATABASE, `${PACKAGE_REFERENCE_KEY_PREFIX}${referenceId}`);
+      const resolvedAgentId = await (async () => {
+        if (!record || record.enabled === false) {
+          return null;
+        }
+
+        const importPrefix =
+          typeof record.importPrefix === 'string' && record.importPrefix.trim().length > 0
+            ? record.importPrefix.trim()
+            : '';
+        const toManagedAgentId = (candidate: string): string => {
+          const normalized = normalizeAgentId(candidate);
+          if (!importPrefix || normalized.startsWith(importPrefix)) {
+            return normalized;
+          }
+          return `${importPrefix}${normalized}`;
+        };
+
+        if (
+          typeof record.primaryAssistantAgentId === 'string' &&
+          record.primaryAssistantAgentId.trim().length > 0
+        ) {
+          return toManagedAgentId(record.primaryAssistantAgentId);
+        }
+
+        const defaultsRoot =
+          typeof record.defaultsRoot === 'string' && record.defaultsRoot.trim().length > 0
+            ? record.defaultsRoot.trim()
+            : typeof record.sourcePath === 'string' && record.sourcePath.trim().length > 0
+              ? path.join(record.sourcePath.trim(), 'dist/defaults')
+              : null;
+
+        if (!defaultsRoot) {
+          return null;
+        }
+
+        try {
+          const metadata = JSON.parse(
+            await fs.readFile(path.join(defaultsRoot, 'metadata.json'), 'utf8')
+          ) as { primaryAssistantAgentId?: unknown };
+          if (
+            typeof metadata.primaryAssistantAgentId === 'string' &&
+            metadata.primaryAssistantAgentId.trim().length > 0
+          ) {
+            return toManagedAgentId(metadata.primaryAssistantAgentId);
+          }
+        } catch {
+          // Ignore missing metadata and fall back to the exported agents list.
+        }
+
+        try {
+          const agents = JSON.parse(
+            await fs.readFile(path.join(defaultsRoot, 'agents/user-agents.json'), 'utf8')
+          ) as Array<{ id?: unknown }>;
+          const firstAgent = Array.isArray(agents)
+            ? agents.find(agent => typeof agent?.id === 'string' && agent.id.trim().length > 0)
+            : null;
+          if (typeof firstAgent?.id === 'string' && firstAgent.id.trim().length > 0) {
+            return toManagedAgentId(firstAgent.id);
+          }
+        } catch {
+          return null;
+        }
+
+        return null;
+      })();
+
+      if (resolvedAgentId) {
+        return resolvedAgentId;
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [RemoteAccessSec] Failed to resolve primary assistant for aglit reference ${referenceId}:`,
+        error
+      );
+    }
     return DEMO_AGENT_ID;
   }
 

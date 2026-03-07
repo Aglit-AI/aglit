@@ -19,10 +19,15 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = PACKAGE_MANIFEST;
+  const primaryAssistant = resources.agents.find(
+    agent => agent.id === PACKAGE_MANIFEST.primaryAssistantAgentId
+  );
   await assertExportSanity({
     packageRoot: path.resolve(__dirname, '..'),
     packageName: PACKAGE_MANIFEST.slug,
     companyLogoUrl: PACKAGE_MANIFEST.companyLogoUrl,
+    primaryAssistantAgentId: PACKAGE_MANIFEST.primaryAssistantAgentId,
+    primaryAssistantName: PACKAGE_MANIFEST.primaryAssistantName,
     resources,
   });
 
@@ -32,6 +37,34 @@ async function run(): Promise<void> {
     displayName: PACKAGE_MANIFEST.displayName,
     companyId: PACKAGE_MANIFEST.companyId,
     companyName: PACKAGE_MANIFEST.companyName,
+    primaryAssistantAgentId: PACKAGE_MANIFEST.primaryAssistantAgentId,
+    primaryAssistantName: PACKAGE_MANIFEST.primaryAssistantName,
+    ...(typeof PACKAGE_MANIFEST.primaryAssistantShortDescription === 'string' &&
+    PACKAGE_MANIFEST.primaryAssistantShortDescription.trim().length > 0
+      ? {
+          primaryAssistantShortDescription:
+            PACKAGE_MANIFEST.primaryAssistantShortDescription.trim(),
+        }
+      : typeof primaryAssistant?.shortDescription === 'string' &&
+          primaryAssistant.shortDescription.trim().length > 0
+        ? { primaryAssistantShortDescription: primaryAssistant.shortDescription.trim() }
+        : typeof primaryAssistant?.description === 'string' &&
+            primaryAssistant.description.trim().length > 0
+          ? { primaryAssistantShortDescription: primaryAssistant.description.trim() }
+          : {}),
+    ...(Array.isArray(PACKAGE_MANIFEST.primaryAssistantExamplePhrases) &&
+    PACKAGE_MANIFEST.primaryAssistantExamplePhrases.length > 0
+      ? { primaryAssistantExamplePhrases: PACKAGE_MANIFEST.primaryAssistantExamplePhrases }
+      : Array.isArray(primaryAssistant?.examplePhrases) &&
+          primaryAssistant.examplePhrases.length > 0
+        ? {
+            primaryAssistantExamplePhrases: primaryAssistant.examplePhrases
+              .map(example => example?.phrase)
+              .filter(
+                (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
+              ),
+          }
+        : {}),
     ...(PACKAGE_MANIFEST.organizationId ? { organizationId: PACKAGE_MANIFEST.organizationId } : {}),
     ...(PACKAGE_MANIFEST.organizationName
       ? { organizationName: PACKAGE_MANIFEST.organizationName }

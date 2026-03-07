@@ -7,6 +7,8 @@ interface AglitPageHeaderProps {
   workspaces: readonly AglitWorkspace[];
   selectedWorkspaceId: string;
   onSelectWorkspace: (workspaceId: string) => void;
+  onRefreshWorkspaces?: () => Promise<void> | void;
+  refreshingWorkspaces?: boolean;
   canShowWorkspaceSelector?: boolean;
   showWorkspaceSelector?: boolean;
   showIcon?: boolean;
@@ -24,6 +26,8 @@ export function AglitPageHeader({
   workspaces,
   selectedWorkspaceId,
   onSelectWorkspace,
+  onRefreshWorkspaces,
+  refreshingWorkspaces = false,
   canShowWorkspaceSelector,
   showWorkspaceSelector = true,
   showIcon = true,
@@ -61,6 +65,8 @@ export function AglitPageHeader({
             workspaces={workspaces}
             selectedId={selectedWorkspaceId}
             onChange={onSelectWorkspace}
+            onRefresh={onRefreshWorkspaces}
+            refreshing={refreshingWorkspaces}
           />
         </div>
       ) : null}
@@ -112,6 +118,8 @@ export function AglitPageHeader({
           workspaces={workspaces}
           selectedId={selectedWorkspaceId}
           onChange={onSelectWorkspace}
+          onRefresh={onRefreshWorkspaces}
+          refreshing={refreshingWorkspaces}
         />
       ) : null}
     </div>

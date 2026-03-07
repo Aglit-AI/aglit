@@ -46,6 +46,10 @@ export interface AglitRepoPackageManifest {
   displayName: string;
   companyId: string;
   companyName: string;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
+  primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
   organizationId?: string;
   organizationName?: string;
   teamId?: string;

@@ -33,6 +33,7 @@ import {
 const PUBLIC_CHAT_ENABLED = getRemoteInfraConfig().features.publicChatEnabled;
 const SESSION_OWNER_HEADER = 'x-aglit-session-owner';
 const SESSION_OWNER_QUERY_PARAM = 'sessionOwnerToken';
+const REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT = 500;
 
 // Nonce tracking for replay prevention
 const NONCE_LIFETIME_MS = 5 * 60 * 1000; // 5 minutes
@@ -273,6 +274,39 @@ const readTrimmedQueryString = (value: unknown): string | undefined => {
 
 const getTrimmedQueryParam = (req: RemoteAccessRequest, key: string): string | undefined =>
   readTrimmedQueryString(req.query?.[key]);
+
+const proxyPackageResourceBinary = async (res: Response, targetPath: string): Promise<void> => {
+  const targetUrl = `${getMainServerUrl()}${targetPath}`;
+  const response = await fetch(targetUrl, {
+    method: 'GET',
+  });
+
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType.includes('application/json')) {
+      const data = await response.json().catch(() => ({}));
+      res.status(response.status).json(data);
+      return;
+    }
+    const text = await response.text().catch(() => '');
+    res.status(response.status).send(text || 'Failed to load package resource asset');
+    return;
+  }
+
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get('content-type');
+  const cacheControl = response.headers.get('cache-control');
+  const contentLength = response.headers.get('content-length');
+  const contentDisposition = response.headers.get('content-disposition');
+  const xContentTypeOptions = response.headers.get('x-content-type-options');
+
+  if (contentType) res.setHeader('Content-Type', contentType);
+  if (cacheControl) res.setHeader('Cache-Control', cacheControl);
+  if (contentLength) res.setHeader('Content-Length', contentLength);
+  if (contentDisposition) res.setHeader('Content-Disposition', contentDisposition);
+  if (xContentTypeOptions) res.setHeader('X-Content-Type-Options', xContentTypeOptions);
+  res.status(response.status).send(buffer);
+};
 
 const validatePublicChatApiKey = async (
   agentId: string,
@@ -929,18 +963,22 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
           typeof req.query?.limit === 'string' ? parseInt(req.query.limit, 10) : NaN;
         const limit =
           Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 50) : 20;
+        const historyLimit = Math.min(
+          Math.max(limit * 10, Math.min(limit + 100, 200)),
+          REMOTE_CHAT_SUMMARY_OVERFETCH_LIMIT
+        );
 
         const sessionsService = getChatHistoryService();
         const result = await sessionsService.getRecentConversations({
           agentId,
-          limit,
+          limit: historyLimit,
           sortBy: 'lastActivity',
           sortOrder: 'desc',
           includeMessages: false,
           includeToolExecutions: false,
         });
 
-        const conversations = (result.conversations ?? []).map(conversation => {
+        const conversations = (result.conversations ?? []).slice(0, limit).map(conversation => {
           const startTime =
             conversation && typeof conversation === 'object' && 'startTime' in conversation
               ? (conversation as { startTime?: unknown }).startTime
@@ -1049,7 +1087,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
     })
   );
 
-  // Send a message to the chat - proxies to main server's /agents/:agentId/send
+  // Send a message to the chat - proxies to main server's /chats/:agentId/send
   apiRouter.post(
     '/chats/send',
     remoteChatSecurity,
@@ -1094,7 +1132,7 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
 
         const mainServerPort = process.env.SERVER_PORT || process.env.PORT || '49117';
-        const targetPath = `/agents/${encodeURIComponent(agentId)}/send`;
+        const targetPath = `/chats/${encodeURIComponent(agentId)}/send`;
         const targetUrl = `http://localhost:${mainServerPort}${targetPath}`;
 
         console.log(`🔄 [PublicChat] Proxying message send to: ${targetUrl}`);
@@ -1399,6 +1437,118 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
   );
 
   apiRouter.get(
+    '/system/package-resources/references',
+    remoteChatSecurity,
+    publicChatCryptoMiddleware,
+    withMetrics(
+      'GET /system/package-resources/references',
+      async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const host = req.get('Host') ?? undefined;
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const requireApiKey = chatConfig?.requireApiKey !== false;
+
+          const requestedReferenceId = getTrimmedQueryParam(req, 'referenceId');
+          let scopedReferenceId = requestedReferenceId;
+
+          if (requireApiKey) {
+            const {
+              apiKey,
+              sessionId: cookieSessionId,
+              aglitAccess: sessionAglitAccess,
+            } = await resolveSessionApiKey(req, res);
+            if (!apiKey) {
+              return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+              });
+            }
+
+            const expectedReferenceId =
+              requestedReferenceId ??
+              sessionAglitAccess?.referenceId ??
+              extractExpectedAglitReferenceId(req);
+            const validation = await validatePublicChatApiKey(agentId, apiKey, expectedReferenceId);
+            if (!validation.isValid) {
+              if (cookieSessionId) {
+                getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+                RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+              }
+              return res.status(401).json({
+                success: false,
+                error: 'Invalid API key',
+              });
+            }
+
+            const validatedAglitAccess = validation.aglitAccess ?? sessionAglitAccess ?? null;
+            if (!validatedAglitAccess?.referenceId) {
+              return res.status(403).json({
+                success: false,
+                error: 'reference_scope_required',
+                message: 'This endpoint requires a package-scoped API key.',
+              });
+            }
+            if (requestedReferenceId && requestedReferenceId !== validatedAglitAccess.referenceId) {
+              return res.status(403).json({
+                success: false,
+                error: 'reference_scope_mismatch',
+                message: 'Requested reference does not match API key scope',
+              });
+            }
+            scopedReferenceId = validatedAglitAccess.referenceId;
+          } else if (!scopedReferenceId) {
+            scopedReferenceId = extractExpectedAglitReferenceId(req);
+          }
+
+          const targetUrl = `${getMainServerUrl()}/system/package-resources/references`;
+          const response = await fetch(targetUrl, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+          });
+
+          const contentType = response.headers.get('content-type') ?? '';
+          let data: any;
+
+          if (contentType.includes('application/json')) {
+            data = await response.json().catch(() => ({}));
+          } else {
+            const text = await response.text().catch(() => '');
+            data = { error: text || 'Unexpected response format' };
+          }
+
+          if (!response.ok) {
+            return res.status(response.status).json(data);
+          }
+
+          const references = Array.isArray(data?.references) ? data.references : [];
+          const filteredReferences =
+            scopedReferenceId && scopedReferenceId.trim().length > 0
+              ? references.filter(
+                  (reference: any) =>
+                    typeof reference?.id === 'string' && reference.id.trim() === scopedReferenceId
+                )
+              : references;
+
+          res.json({
+            ...data,
+            references: filteredReferences,
+          });
+        } catch (error) {
+          console.error('❌ [PublicChat] Failed to load package references:', error);
+          res.status(500).json({
+            success: false,
+            error:
+              error instanceof Error ? error.message : 'Failed to load scoped package references',
+          });
+        }
+      }
+    )
+  );
+
+  apiRouter.get(
     '/system/package-resources/home-widgets',
     remoteChatSecurity,
     publicChatCryptoMiddleware,
@@ -1502,6 +1652,101 @@ export function createRemoteAccessPublicChatRouters(): RemoteAccessPublicChatRou
         }
       }
     )
+  );
+
+  const addScopedPublicPackageAssetRoute = (
+    routePath: string,
+    metricName: string,
+    buildTargetPath: (req: RemoteAccessRequest) => string
+  ): void => {
+    apiRouter.get(
+      routePath,
+      remoteChatSecurity,
+      publicChatCryptoMiddleware,
+      withMetrics(metricName, async (req: RemoteAccessRequest, res: Response) => {
+        try {
+          const agentId = req.agentId!;
+          const host = req.get('Host') ?? undefined;
+          const { chatConfig } = await RemoteAccessChatPageService.loadChatResources(agentId);
+          const requireApiKey = chatConfig?.requireApiKey !== false;
+          const requestedReferenceId =
+            typeof req.params?.referenceId === 'string' ? req.params.referenceId.trim() : '';
+          if (!requestedReferenceId) {
+            return res.status(400).json({
+              success: false,
+              error: 'referenceId is required',
+            });
+          }
+
+          if (requireApiKey) {
+            const {
+              apiKey,
+              sessionId: cookieSessionId,
+              aglitAccess: sessionAglitAccess,
+            } = await resolveSessionApiKey(req, res);
+            if (!apiKey) {
+              return res.status(401).json({
+                success: false,
+                error: 'Authentication required',
+              });
+            }
+
+            const validation = await validatePublicChatApiKey(
+              agentId,
+              apiKey,
+              requestedReferenceId
+            );
+            if (!validation.isValid) {
+              if (cookieSessionId) {
+                getRemoteAccessService().revokePublicChatSession(agentId, cookieSessionId);
+                RemoteAccessChatPageService.clearPublicChatSessionCookie(res, host);
+              }
+              return res.status(401).json({
+                success: false,
+                error: 'Invalid API key',
+              });
+            }
+
+            const validatedAglitAccess = validation.aglitAccess ?? sessionAglitAccess ?? null;
+            if (validatedAglitAccess?.referenceId !== requestedReferenceId) {
+              return res.status(403).json({
+                success: false,
+                error: 'reference_scope_mismatch',
+                message: 'Requested reference does not match API key scope',
+              });
+            }
+          }
+
+          await proxyPackageResourceBinary(res, buildTargetPath(req));
+        } catch (error) {
+          console.error(`❌ [PublicChat] Failed to proxy ${metricName}:`, error);
+          res.status(500).json({
+            success: false,
+            error: error instanceof Error ? error.message : 'Failed to load package resource asset',
+          });
+        }
+      })
+    );
+  };
+
+  addScopedPublicPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/icon',
+    'GET /system/package-resources/references/:referenceId/icon',
+    req => `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/icon`
+  );
+
+  addScopedPublicPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/icon',
+    req =>
+      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/icon`
+  );
+
+  addScopedPublicPackageAssetRoute(
+    '/system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    'GET /system/package-resources/references/:referenceId/widgets/:widgetId/media/:mediaIndex',
+    req =>
+      `/system/package-resources/references/${encodeURIComponent(req.params.referenceId)}/widgets/${encodeURIComponent(req.params.widgetId)}/media/${encodeURIComponent(req.params.mediaIndex)}`
   );
 
   // Proxy tool execution to main server - needed for live stream interact mode

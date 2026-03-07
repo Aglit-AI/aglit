@@ -61,15 +61,14 @@ export function formatFileSize(bytes: number): string {
 @singleton()
 export class BrowserDownloadManager {
   private activeDownloads = new Map<string, DownloadState>();
-  private downloadsDir: string;
+  private downloadsDir: string | null = null;
 
-  constructor(
-    @inject('StorageManager') private readonly storageManager: FileStorageManager
-  ) {
-    this.downloadsDir = this.resolveDownloadsDir();
-  }
+  constructor(@inject('StorageManager') private readonly storageManager: FileStorageManager) {}
 
   public getDownloadsDir(): string {
+    if (!this.downloadsDir) {
+      this.downloadsDir = this.resolveDownloadsDir();
+    }
     return this.downloadsDir;
   }
 
@@ -97,6 +96,7 @@ export class BrowserDownloadManager {
     expectedFileName: string;
   } {
     const { url, fileName, agentId, sessionId, browserType = 'chrome', windowId } = options;
+    const downloadsDir = this.getDownloadsDir();
 
     const expectedFileName = fileName || this.deriveNameFromUrl(url) || 'download';
     const streamId = this.buildStreamId(expectedFileName, url, sessionId);
@@ -108,7 +108,7 @@ export class BrowserDownloadManager {
       totalBytesDownloaded: 0,
       totalBytesExpected: 0,
       fileName: expectedFileName,
-      filePath: path.join(this.downloadsDir, expectedFileName),
+      filePath: path.join(downloadsDir, expectedFileName),
       url,
       startTime: Date.now(),
       expectedFileName,
@@ -143,16 +143,18 @@ export class BrowserDownloadManager {
    */
   public updateDownloadMetadata(
     streamId: string,
-    updates: Partial<Pick<
-      DownloadState,
-      | 'status'
-      | 'totalBytesDownloaded'
-      | 'totalBytesExpected'
-      | 'fileName'
-      | 'expectedFileName'
-      | 'filePath'
-      | 'error'
-    >>
+    updates: Partial<
+      Pick<
+        DownloadState,
+        | 'status'
+        | 'totalBytesDownloaded'
+        | 'totalBytesExpected'
+        | 'fileName'
+        | 'expectedFileName'
+        | 'filePath'
+        | 'error'
+      >
+    >
   ): void {
     const state = this.activeDownloads.get(streamId);
     if (!state) {
@@ -299,21 +301,22 @@ export class BrowserDownloadManager {
     // Try to find recently created files matching the pattern
     const recentFile = this.findRecentDownload(baseName, state.startTime);
     if (recentFile) {
-        const stats = fs.statSync(recentFile);
-        const sessionPath = this.ensureSessionCopy(state, recentFile);
-        state.status = 'completed';
-        state.totalBytesDownloaded = stats.size;
-        state.totalBytesExpected = stats.size;
-        state.filePath = sessionPath;
-        state.fileName = path.basename(sessionPath);
-        this.updateSpeedEstimate(state, stats.size);
-        return state;
-      }
+      const stats = fs.statSync(recentFile);
+      const sessionPath = this.ensureSessionCopy(state, recentFile);
+      state.status = 'completed';
+      state.totalBytesDownloaded = stats.size;
+      state.totalBytesExpected = stats.size;
+      state.filePath = sessionPath;
+      state.fileName = path.basename(sessionPath);
+      this.updateSpeedEstimate(state, stats.size);
+      return state;
+    }
 
     // If still nothing found after some time, mark as error
     if (timeSinceStart > 30000) {
       state.status = 'error';
-      state.error = 'Download file not found. It may have been saved with a different name or cancelled.';
+      state.error =
+        'Download file not found. It may have been saved with a different name or cancelled.';
     }
 
     return state;
@@ -358,32 +361,33 @@ export class BrowserDownloadManager {
   ): { final: string[]; inProgress: string[] } {
     const final: string[] = [];
     const inProgress: string[] = [];
+    const downloadsDir = this.getDownloadsDir();
 
     // Add the exact filename
-    final.push(path.join(this.downloadsDir, baseName));
+    final.push(path.join(downloadsDir, baseName));
 
     // Add numbered variants (browser adds -1, -2, etc for duplicates)
     const { name, ext } = path.parse(baseName);
     for (let i = 1; i <= 10; i++) {
-      final.push(path.join(this.downloadsDir, `${name} (${i})${ext}`));
-      final.push(path.join(this.downloadsDir, `${name}-${i}${ext}`));
+      final.push(path.join(downloadsDir, `${name} (${i})${ext}`));
+      final.push(path.join(downloadsDir, `${name}-${i}${ext}`));
     }
 
     // Chrome uses .crdownload for in-progress
     if (!browserType || browserType === 'chrome' || browserType === 'edge') {
-      inProgress.push(path.join(this.downloadsDir, `${baseName}.crdownload`));
+      inProgress.push(path.join(downloadsDir, `${baseName}.crdownload`));
       for (let i = 1; i <= 10; i++) {
-        inProgress.push(path.join(this.downloadsDir, `${name} (${i})${ext}.crdownload`));
-        inProgress.push(path.join(this.downloadsDir, `${name}-${i}${ext}.crdownload`));
+        inProgress.push(path.join(downloadsDir, `${name} (${i})${ext}.crdownload`));
+        inProgress.push(path.join(downloadsDir, `${name}-${i}${ext}.crdownload`));
       }
     }
 
     // Safari uses .download bundle for in-progress
     if (!browserType || browserType === 'safari') {
-      inProgress.push(path.join(this.downloadsDir, `${baseName}.download`));
+      inProgress.push(path.join(downloadsDir, `${baseName}.download`));
       for (let i = 1; i <= 10; i++) {
-        inProgress.push(path.join(this.downloadsDir, `${name} (${i})${ext}.download`));
-        inProgress.push(path.join(this.downloadsDir, `${name}-${i}${ext}.download`));
+        inProgress.push(path.join(downloadsDir, `${name} (${i})${ext}.download`));
+        inProgress.push(path.join(downloadsDir, `${name}-${i}${ext}.download`));
       }
     }
 
@@ -411,7 +415,8 @@ export class BrowserDownloadManager {
 
   private findRecentDownload(baseName: string, afterTime: number): string | null {
     try {
-      const files = fs.readdirSync(this.downloadsDir);
+      const downloadsDir = this.getDownloadsDir();
+      const files = fs.readdirSync(downloadsDir);
       const { name, ext } = path.parse(baseName);
 
       // Look for files that match the base name pattern
@@ -425,7 +430,7 @@ export class BrowserDownloadManager {
       // Find the most recently modified file that was created after our download started
       let bestMatch: { path: string; mtime: number } | null = null;
       for (const candidate of candidates) {
-        const fullPath = path.join(this.downloadsDir, candidate);
+        const fullPath = path.join(downloadsDir, candidate);
         try {
           const stats = fs.statSync(fullPath);
           const mtime = stats.mtimeMs;
@@ -515,7 +520,10 @@ export class BrowserDownloadManager {
   private isPathWithin(target: string, parent: string): boolean {
     const normalizedTarget = path.resolve(target);
     const normalizedParent = path.resolve(parent);
-    return normalizedTarget === normalizedParent || normalizedTarget.startsWith(`${normalizedParent}${path.sep}`);
+    return (
+      normalizedTarget === normalizedParent ||
+      normalizedTarget.startsWith(`${normalizedParent}${path.sep}`)
+    );
   }
 
   private buildUniqueSessionPath(dir: string, fileName: string): string {
@@ -546,7 +554,8 @@ export class BrowserDownloadManager {
         const instantaneous = (deltaBytes * 1000) / deltaMs;
         const smoothing = 0.4;
         state.averageBytesPerSecond =
-          typeof state.averageBytesPerSecond === 'number' && Number.isFinite(state.averageBytesPerSecond)
+          typeof state.averageBytesPerSecond === 'number' &&
+          Number.isFinite(state.averageBytesPerSecond)
             ? state.averageBytesPerSecond * (1 - smoothing) + instantaneous * smoothing
             : instantaneous;
       }

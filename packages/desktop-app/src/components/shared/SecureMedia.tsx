@@ -285,7 +285,7 @@ async function fetchWithSignedHeaders(
         url: lastUrlUsed,
         hasSessionToken: !!sessionToken,
         hasSigningHeaders: !!lastRequestHeaders['x-aglit-request-signature'],
-        responseBody: responseText.slice(0, 500),
+        responseBodyPreview: responseText ? '[redacted]' : '(empty)',
       });
       throw new Error(`Failed to fetch: ${finalResponse.status} ${finalResponse.statusText}`);
     }
@@ -293,10 +293,6 @@ async function fetchWithSignedHeaders(
     const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
     const contentType = finalResponse.headers.get('content-type') || '';
     if (encryptedHeader) {
-      console.debug('[SecureMedia] Detected encrypted media via header:', {
-        url,
-        contentType,
-      });
       const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
       if (!isEncryptedEnvelope(envelope)) {
         throw new Error('Encrypted media payload malformed');
@@ -309,7 +305,6 @@ async function fetchWithSignedHeaders(
         const clone = finalResponse.clone();
         const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
         if (isEncryptedEnvelope(envelope)) {
-          console.debug('[SecureMedia] Decrypting media based on JSON payload:', { url });
           return await decryptBinaryEnvelope(envelope, lastUrlUsed);
         }
       } catch (parseError) {
@@ -317,7 +312,6 @@ async function fetchWithSignedHeaders(
       }
     }
 
-    console.debug('[SecureMedia] Treating media response as plaintext blob:', { url, contentType });
     const blob = await finalResponse.blob();
     return await blobToDataUrl(blob);
   })();
@@ -500,7 +494,6 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
   const encryptedHeader = finalResponse.headers.get('x-aglit-encrypted') === '1';
   const contentType = finalResponse.headers.get('content-type') || '';
   if (encryptedHeader) {
-    console.debug('[SecureMedia] Detected encrypted text payload via header:', { url });
     const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
     return await decryptTextEnvelope(envelope, lastUrlUsed);
   }
@@ -510,7 +503,6 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
       const clone = finalResponse.clone();
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
-        console.debug('[SecureMedia] Decrypting text payload based on JSON envelope:', { url });
         return await decryptTextEnvelope(envelope, lastUrlUsed);
       }
     } catch (parseError) {
@@ -518,7 +510,6 @@ export async function fetchTextWithSignedHeaders(url: string): Promise<string> {
     }
   }
 
-  console.debug('[SecureMedia] Treating text response as plaintext:', { url, contentType });
   return finalResponse.text();
 }
 
@@ -642,7 +633,6 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
   const contentType = finalResponse.headers.get('content-type') || '';
 
   if (encryptedHeader) {
-    console.debug('[SecureMedia] Detected encrypted binary payload via header:', { url });
     const envelope = (await finalResponse.json()) as EncryptedPayloadEnvelope;
     const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
     return dataUrlToArrayBuffer(dataUrl);
@@ -653,7 +643,6 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
       const clone = finalResponse.clone();
       const envelope = (await clone.json()) as EncryptedPayloadEnvelope;
       if (isEncryptedEnvelope(envelope)) {
-        console.debug('[SecureMedia] Decrypting binary payload based on JSON envelope:', { url });
         const dataUrl = await decryptBinaryEnvelope(envelope, lastUrlUsed);
         return dataUrlToArrayBuffer(dataUrl);
       }
@@ -662,7 +651,6 @@ export async function fetchArrayBufferWithSignedHeaders(url: string): Promise<Ar
     }
   }
 
-  console.debug('[SecureMedia] Treating binary response as plaintext:', { url, contentType });
   return finalResponse.arrayBuffer();
 }
 
@@ -707,16 +695,6 @@ async function decryptBinaryEnvelope(
       sourceUrl,
     });
     throw new Error('Encrypted media payload missing binary data');
-  }
-  try {
-    const dataLength = typeof decrypted.data === 'string' ? decrypted.data.length : 0;
-    console.debug('[SecureMedia] Decrypted binary envelope', {
-      contentType: decrypted.contentType,
-      dataLength,
-      sourceUrl,
-    });
-  } catch {
-    /* ignore debug logging errors */
   }
   const binary = base64ToUint8Array(decrypted.data);
   const blob = new Blob([toArrayBuffer(binary)], {
@@ -846,10 +824,24 @@ const SecureImageInner = forwardRef<HTMLImageElement, SecureImageProps>(function
           onSignedUrlReady?.(dataUrl);
         }
       })
-      .catch(error => {
+      .catch(async error => {
         console.warn('[SecureImage] Failed to fetch with signed headers:', error);
+        try {
+          const signedUrl = await signUrl(src);
+          if (mountedRef.current && currentUrlRef.current === src && hasUrlSignature(signedUrl)) {
+            setDataSrc(signedUrl);
+            lastGoodSrcRef.current = signedUrl;
+            onSignedUrlReady?.(signedUrl);
+            return;
+          }
+        } catch (signError) {
+          console.warn(
+            '[SecureImage] Failed to sign image URL after secure fetch failure:',
+            signError
+          );
+        }
         if (mountedRef.current && currentUrlRef.current === src) {
-          setDataSrc(src);
+          setDataSrc(lastGoodSrcRef.current ?? src);
         }
       });
   }, [src, assetId, onSignedUrlReady]);

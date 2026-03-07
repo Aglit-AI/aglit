@@ -20,6 +20,7 @@ export type AglitReferenceSummary = {
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
+  primaryAssistantExamplePhrases?: string[];
 };
 
 export type AglitWorkspace = {
@@ -40,6 +41,7 @@ export type AglitWorkspace = {
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
+  primaryAssistantExamplePhrases: string[];
 };
 
 const DEFAULT_ASSISTANT_DESCRIPTION =
@@ -56,6 +58,24 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
     }
   }
   return undefined;
+};
+
+const normalizeAssistantExamplePhrases = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map(entry => {
+      if (typeof entry === 'string') {
+        return entry.trim();
+      }
+      if (entry && typeof entry === 'object' && typeof entry.phrase === 'string') {
+        return entry.phrase.trim();
+      }
+      return '';
+    })
+    .filter(Boolean);
 };
 
 const buildReferencesBySlug = (
@@ -78,6 +98,9 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
     rootAgent?.shortDescription?.trim() ||
     rootAgent?.description?.trim() ||
     DEFAULT_ASSISTANT_DESCRIPTION;
+  const primaryAssistantExamplePhrases = normalizeAssistantExamplePhrases(
+    rootAgent?.examplePhrases
+  );
 
   return {
     id: DEFAULT_AGLIT_WORKSPACE_ID,
@@ -86,6 +109,7 @@ export const createDefaultWorkspace = (rootAgent: Agent | null): AglitWorkspace 
     primaryAssistantAgentId: rootAgent?.id || ROOT_AGENT_ID,
     primaryAssistantName,
     primaryAssistantShortDescription,
+    primaryAssistantExamplePhrases,
   };
 };
 
@@ -105,6 +129,37 @@ const getWorkspaceScopeRank = (scope: {
   return 2;
 };
 
+const matchesPrimaryAssistantAgentId = (
+  expectedAgentId: string,
+  agent: Agent,
+  options?: {
+    activeAccess?: ActiveAglitAccess | null;
+    referencesBySlug?: Map<string, AglitReferenceSummary>;
+  }
+): boolean => {
+  const normalizedExpected = expectedAgentId.trim().toLowerCase();
+  if (!normalizedExpected) {
+    return false;
+  }
+
+  const normalizedAgentId = agent.id?.trim().toLowerCase();
+  if (normalizedAgentId === normalizedExpected) {
+    return true;
+  }
+
+  const managedSource = resolveManagedAgentSource(agent, options);
+  const normalizedOriginalId = managedSource?.originalId?.trim().toLowerCase();
+  if (normalizedOriginalId === normalizedExpected) {
+    return true;
+  }
+
+  return Boolean(
+    normalizedAgentId &&
+    normalizedAgentId.length > normalizedExpected.length + 1 &&
+    normalizedAgentId.endsWith(`_${normalizedExpected}`)
+  );
+};
+
 const resolvePrimaryAssistant = (
   reference: AglitReferenceSummary,
   agents: readonly Agent[],
@@ -115,7 +170,10 @@ const resolvePrimaryAssistant = (
   }
 ): Pick<
   AglitWorkspace,
-  'primaryAssistantAgentId' | 'primaryAssistantName' | 'primaryAssistantShortDescription'
+  | 'primaryAssistantAgentId'
+  | 'primaryAssistantName'
+  | 'primaryAssistantShortDescription'
+  | 'primaryAssistantExamplePhrases'
 > => {
   const explicitAgentId = reference.primaryAssistantAgentId?.trim();
   const scopedAgents = agents.filter(agent =>
@@ -128,13 +186,15 @@ const resolvePrimaryAssistant = (
       primaryAssistantAgentId: ROOT_AGENT_ID,
       primaryAssistantName: 'Lucas',
       primaryAssistantShortDescription: DEFAULT_ASSISTANT_DESCRIPTION,
+      primaryAssistantExamplePhrases: [],
     })
   );
 
   const assistantAgent =
     (explicitAgentId
-      ? scopedAgents.find(agent => agent.id === explicitAgentId) ||
-        agents.find(agent => agent.id === explicitAgentId)
+      ? scopedAgents.find(agent =>
+          matchesPrimaryAssistantAgentId(explicitAgentId, agent, options)
+        ) || agents.find(agent => matchesPrimaryAssistantAgentId(explicitAgentId, agent, options))
       : null) ||
     scopedAgents.find(agent => !agent.hidden && !agent.disabled) ||
     scopedAgents[0] ||
@@ -159,6 +219,9 @@ const resolvePrimaryAssistant = (
         rootAgent?.description,
         DEFAULT_ASSISTANT_DESCRIPTION
       ) || DEFAULT_ASSISTANT_DESCRIPTION,
+    primaryAssistantExamplePhrases:
+      reference.primaryAssistantExamplePhrases?.filter(phrase => phrase.trim().length > 0) ||
+      normalizeAssistantExamplePhrases(assistantAgent?.examplePhrases),
   };
 };
 

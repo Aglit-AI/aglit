@@ -322,6 +322,34 @@ export const getApiUrl = (path: string = '') => {
   return ensureRemoteAgentQuery(joinBaseWithPath(getApiBaseUrlInternal(), normalizedPath));
 };
 
+export const getScopedPackageResourceUrl = (path: string, referenceId?: string | null): string => {
+  const baseUrl = getApiUrl(path);
+  const normalizedReferenceId =
+    typeof referenceId === 'string' && referenceId.trim().length > 0 ? referenceId.trim() : null;
+  if (!normalizedReferenceId || typeof window === 'undefined') {
+    return baseUrl;
+  }
+
+  const chatMode = (window as any).__CHAT_MODE__;
+  const isRemoteScopedSurface =
+    chatMode === 'public' ||
+    chatMode === 'user' ||
+    window.location.pathname.includes('/remote-access/');
+  if (!isRemoteScopedSurface) {
+    return baseUrl;
+  }
+
+  try {
+    const url = new URL(baseUrl, window.location.origin);
+    if (!url.searchParams.has('aglitReferenceId')) {
+      url.searchParams.set('aglitReferenceId', normalizedReferenceId);
+    }
+    return url.toString();
+  } catch {
+    return baseUrl;
+  }
+};
+
 const BEARER_PREFIX = 'Bearer ';
 
 const sanitizeToken = (token: unknown): string | null => {

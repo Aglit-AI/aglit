@@ -149,11 +149,14 @@ export class TerminalProvider {
       try {
         // Find the active profile or use the first available profile
         const profiles = await this.terminalProfileService.listProfiles();
-        const activeProfile = profiles.find(p => p.isActive);
         const noSandboxProfile = profiles.find(
           profile => profile.id === DEFAULT_TERMINAL_PROFILE_IDS.NO_SANDBOX
         );
-        profileId = activeProfile?.id || noSandboxProfile?.id || profiles[0]?.id;
+        const activeProfile = profiles.find(p => p.isActive);
+        // Agents without an explicit terminal profile should default to unrestricted access.
+        // Imported sandbox profiles are often marked active globally and should not leak into
+        // unrelated agents like Meridian.
+        profileId = noSandboxProfile?.id || activeProfile?.id || profiles[0]?.id;
 
         if (profileId) {
           logger.log(

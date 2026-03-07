@@ -210,6 +210,91 @@ export const buildApprovalRequest = (params: {
   return '';
 };
 
+const buildManagedOriginKey = (slug: unknown, originalId: unknown): string | null => {
+  if (typeof slug !== 'string' || typeof originalId !== 'string') {
+    return null;
+  }
+  const normalizedSlug = slug.trim().toLowerCase();
+  const normalizedOriginalId = originalId.trim();
+  if (!normalizedSlug || !normalizedOriginalId) {
+    return null;
+  }
+  return `${normalizedSlug}:${normalizedOriginalId}`;
+};
+
+const deriveManagedSlugFromImportSource = (sourceUrl: unknown): string | null => {
+  if (typeof sourceUrl !== 'string') {
+    return null;
+  }
+  const trimmed = sourceUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (trimmed.startsWith('package:')) {
+    const packageName = trimmed.slice('package:'.length).trim();
+    if (!packageName) {
+      return null;
+    }
+    const segments = packageName.split('/').filter(Boolean);
+    return segments.length > 0 ? segments[segments.length - 1].toLowerCase() : null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const slug = parsed.searchParams.get('slug');
+    return slug && slug.trim().length > 0 ? slug.trim().toLowerCase() : null;
+  } catch {
+    return null;
+  }
+};
+
+const getManagedOriginKeyFromAgent = (agent: AgentConfig | null | undefined): string | null => {
+  if (!agent || typeof agent !== 'object') {
+    return null;
+  }
+
+  const managedSource = (agent as any)?.managedSource as Record<string, unknown> | undefined;
+  const managedOriginKey = buildManagedOriginKey(managedSource?.slug, managedSource?.originalId);
+  if (managedOriginKey) {
+    return managedOriginKey;
+  }
+
+  const importSource = (agent as any)?.importSource as Record<string, unknown> | undefined;
+  const importAgentId =
+    typeof importSource?.agentId === 'string' ? importSource.agentId.trim() : '';
+  const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
+  return buildManagedOriginKey(importSlug, importAgentId);
+};
+
+const isPersistedManagedPackageAgent = (agent: AgentConfig | null | undefined): boolean =>
+  Boolean(getManagedOriginKeyFromAgent(agent));
+
+const mergeManagedAgentWithPersistedState = (
+  managedAgent: AgentConfig,
+  persistedAgent: AgentConfig
+): AgentConfig => {
+  const preservedFields = [
+    'remoteMcpEnabled',
+    'remotePublicChatEnabled',
+    'remotePublicChatDomain',
+    'remotePublicChatUrl',
+    'remoteAccessPublicKey',
+  ] as const;
+
+  const persistedRecord = persistedAgent as unknown as Record<string, unknown>;
+  const preserved: Record<string, unknown> = {};
+  for (const field of preservedFields) {
+    if (persistedRecord[field] !== undefined) {
+      preserved[field] = persistedRecord[field];
+    }
+  }
+
+  return {
+    ...managedAgent,
+    ...(preserved as Partial<AgentConfig>),
+    id: managedAgent.id,
+  };
+};
+
 // Terminal stream context helpers (moved from stream-snapshot-service)
 interface TerminalStreamContext {
   streamId: string;
@@ -1844,43 +1929,6 @@ try {
 
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
-    const buildManagedOriginKey = (slug: unknown, originalId: unknown): string | null => {
-      if (typeof slug !== 'string' || typeof originalId !== 'string') {
-        return null;
-      }
-      const normalizedSlug = slug.trim().toLowerCase();
-      const normalizedOriginalId = originalId.trim();
-      if (!normalizedSlug || !normalizedOriginalId) {
-        return null;
-      }
-      return `${normalizedSlug}:${normalizedOriginalId}`;
-    };
-
-    const deriveManagedSlugFromImportSource = (sourceUrl: unknown): string | null => {
-      if (typeof sourceUrl !== 'string') {
-        return null;
-      }
-      const trimmed = sourceUrl.trim();
-      if (!trimmed) {
-        return null;
-      }
-      if (trimmed.startsWith('package:')) {
-        const packageName = trimmed.slice('package:'.length).trim();
-        if (!packageName) {
-          return null;
-        }
-        const segments = packageName.split('/').filter(Boolean);
-        return segments.length > 0 ? segments[segments.length - 1].toLowerCase() : null;
-      }
-      try {
-        const parsed = new URL(trimmed);
-        const slug = parsed.searchParams.get('slug');
-        return slug && slug.trim().length > 0 ? slug.trim().toLowerCase() : null;
-      } catch {
-        return null;
-      }
-    };
-
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {
@@ -1901,23 +1949,9 @@ try {
 
     const managedOriginToAgentId = new Map<string, string>();
     for (const [agentId, agent] of agentMap.entries()) {
-      const managedSource = (agent as any)?.managedSource as Record<string, unknown> | undefined;
-      const managedOriginKey = buildManagedOriginKey(
-        managedSource?.slug,
-        managedSource?.originalId
-      );
+      const managedOriginKey = getManagedOriginKeyFromAgent(agent);
       if (managedOriginKey) {
         managedOriginToAgentId.set(managedOriginKey, agentId);
-        continue;
-      }
-
-      const importSource = (agent as any)?.importSource as Record<string, unknown> | undefined;
-      const importAgentId =
-        typeof importSource?.agentId === 'string' ? importSource.agentId.trim() : '';
-      const importSlug = deriveManagedSlugFromImportSource(importSource?.sourceUrl);
-      const importOriginKey = buildManagedOriginKey(importSlug, importAgentId);
-      if (importOriginKey) {
-        managedOriginToAgentId.set(importOriginKey, agentId);
       }
     }
 
@@ -1933,6 +1967,17 @@ try {
         const existingAgentId = managedOriginToAgentId.get(originKey);
         if (existingAgentId) {
           const existingAgent = agentMap.get(existingAgentId);
+          if (existingAgent && isPersistedManagedPackageAgent(existingAgent)) {
+            if (existingAgentId !== managedConfig.id) {
+              agentMap.delete(existingAgentId);
+            }
+            agentMap.set(
+              managedConfig.id,
+              mergeManagedAgentWithPersistedState(managedConfig, existingAgent)
+            );
+            managedOriginToAgentId.set(originKey, managedConfig.id);
+            continue;
+          }
           const managedSource = (managedConfig as any)?.managedSource;
           if (
             existingAgent &&
@@ -1951,6 +1996,16 @@ try {
 
       const existingById = agentMap.get(managedConfig.id);
       if (existingById) {
+        if (isPersistedManagedPackageAgent(existingById)) {
+          agentMap.set(
+            managedConfig.id,
+            mergeManagedAgentWithPersistedState(managedConfig, existingById)
+          );
+          if (originKey) {
+            managedOriginToAgentId.set(originKey, managedConfig.id);
+          }
+          continue;
+        }
         const managedSource = (managedConfig as any)?.managedSource;
         if (
           managedSource &&
@@ -2037,6 +2092,20 @@ try {
     if (persistedAgent) {
       if (persistedAgent.deletedAt) {
         return null;
+      }
+      if (isPersistedManagedPackageAgent(persistedAgent)) {
+        const managedSnapshot = await getManagedResourcesSnapshot(this.storageManager);
+        const managedAgent = managedSnapshot.agents.find(entry => entry.id === agentId);
+        if (managedAgent) {
+          const hydrated = await this.applyReasonRequirementToSystemPrompt(
+            await this.hydrateRootAgentTools(
+              mergeManagedAgentWithPersistedState(managedAgent.agent, persistedAgent)
+            )
+          );
+          const result = this.ensureAlwaysEnabledTools(hydrated);
+          resolvedAgentCache.set(agentId, { config: result, cachedAt: now });
+          return result;
+        }
       }
       const agentWithContext = {
         ...persistedAgent,

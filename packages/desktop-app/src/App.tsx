@@ -21,13 +21,14 @@ import { Sidebar } from './components/Sidebar';
 import { ToastContainer } from './components/ToastNotification';
 import { UpdateDialogContainer } from './components/UpdateDialog';
 import { UpgradePlanDialog } from './components/UpgradePlanDialog';
+import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { preloadVRM } from './components/chat/voice';
 import {
   ProviderSetupDialog,
   VisionProviderSetupDialog,
 } from './components/setup/ProviderSetupDialog';
 import { UnifiedSetupWizard } from './components/setup/wizard/UnifiedSetupWizard';
-import { getApiBaseUrl } from './config/api';
+import { getApiBaseUrl, getScopedPackageResourceUrl } from './config/api';
 import { useActiveSessionsStream } from './hooks/useActiveSessionsStream';
 import { useAuth } from './hooks/useAuth';
 import { useAutoUpdater } from './hooks/useAutoUpdater';
@@ -38,6 +39,7 @@ import executeTool from './hooks/useToolsAPI';
 import { useSubscriptionSync, useUserContext } from './hooks/useUser';
 import { HomePage } from './pages/HomePage';
 import { NewChatPage } from './pages/NewChatPage';
+import { RemoteChatPage } from './pages/RemoteChatPage';
 import { AgentsPage } from './pages/agent/AgentsPage';
 import { AglitsPage } from './pages/aglits/AglitsPage';
 import { AppsPage } from './pages/apps/AppsPage';
@@ -62,6 +64,7 @@ import { useUnsavedChangesStore } from './stores/unsavedChangesStore';
 import { useVoiceServiceStore } from './stores/voiceServiceStore';
 import { getAssetPath } from './utils/assets';
 import './utils/debugHelpers';
+import { syncRemoteScopedUrlForView } from './utils/remoteScopedNavigation';
 import { type SetupStepKey } from './utils/setupChecks';
 
 const resolveSkipSetupFlag = (): boolean => {
@@ -167,7 +170,10 @@ const resolveAglitLogoSrc = (referenceId?: string, companyLogoUrl?: string): str
   if (!normalizedReferenceId) {
     return null;
   }
-  return `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/icon`;
+  return getScopedPackageResourceUrl(
+    `/system/package-resources/references/${encodeURIComponent(normalizedReferenceId)}/icon`,
+    normalizedReferenceId
+  );
 };
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'AGLIT_SIDEBAR_COLLAPSED';
@@ -193,9 +199,14 @@ const DEVELOPER_ONLY_VIEWS: View[] = [
 
 const isDeveloperOnlyView = (view: View): boolean => DEVELOPER_ONLY_VIEWS.includes(view);
 
+interface AppProps {
+  remoteScoped?: boolean;
+  initialView?: View;
+}
+
 // Window typings are declared in src/electron.d.ts
 // Aglit AI - AI-powered workspace with modern design and chat functionality
-export default function App() {
+export default function App({ remoteScoped = false, initialView }: AppProps = {}) {
   const { t } = useTypedTranslation();
   const currentView = usePageStore(state => state.currentView);
   const setCurrentView = usePageStore(state => state.setCurrentView);
@@ -213,6 +224,7 @@ export default function App() {
     }
   });
   const trafficLightRef = useRef<HTMLDivElement>(null);
+  const initialRemoteViewAppliedRef = useRef(false);
 
   // Set platform CSS class on <html> for platform-specific styling (e.g., title bar padding)
   useEffect(() => {
@@ -331,9 +343,11 @@ export default function App() {
   const [showProviderSetupDialog, setShowProviderSetupDialog] = useState(false);
   const [showVisionProviderSetupDialog, setShowVisionProviderSetupDialog] = useState(false);
   const [showTrialUpgradeDialog, setShowTrialUpgradeDialog] = useState(false);
-  const [initialSetupChecked, setInitialSetupChecked] = useState(false);
-  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(false);
-  const [skipSetupFlag, setSkipSetupFlag] = useState(() => resolveSkipSetupFlag());
+  const [initialSetupChecked, setInitialSetupChecked] = useState(() => remoteScoped);
+  const [dependencyInstallChecked, setDependencyInstallChecked] = useState(() => remoteScoped);
+  const [skipSetupFlag, setSkipSetupFlag] = useState(() =>
+    remoteScoped ? true : resolveSkipSetupFlag()
+  );
   const dependencyInstallTriggeredRef = useRef(false);
 
   // Proactive autopilot prompt
@@ -406,6 +420,20 @@ export default function App() {
   const setProactiveAgentModeEnabled = providerSettingsStore(
     state => state.setProactiveAgentModeEnabled
   );
+
+  useEffect(() => {
+    if (!remoteScoped || !initialView) {
+      return;
+    }
+    if (initialRemoteViewAppliedRef.current) {
+      return;
+    }
+    initialRemoteViewAppliedRef.current = true;
+    if (currentView !== initialView) {
+      setCurrentView(initialView);
+    }
+  }, [currentView, initialView, remoteScoped, setCurrentView]);
+
   useActiveSessionsStream(isDesktop ? isAuthResolved : isAuthenticated && isAuthResolved);
 
   // Subscription sync
@@ -1259,6 +1287,10 @@ export default function App() {
   // Trigger dependency installation on app load, but do not block initial navigation.
   // Installers continue in the background and can finish after Home is visible.
   useEffect(() => {
+    if (remoteScoped) {
+      setDependencyInstallChecked(true);
+      return;
+    }
     if (dependencyInstallTriggeredRef.current) {
       return;
     }
@@ -1410,7 +1442,7 @@ export default function App() {
         clearTimeout(pollTimer);
       }
     };
-  }, []);
+  }, [remoteScoped, t]);
 
   // Preload root agent avatar model for faster smart summons UPL
   // This runs on app startup with a delay to not compete with critical tasks
@@ -1448,6 +1480,12 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (remoteScoped) {
+      if (!initialSetupChecked) {
+        setInitialSetupChecked(true);
+      }
+      return;
+    }
     if (skipSetupFlag) {
       if (!initialSetupChecked) {
         setInitialSetupChecked(true);
@@ -1474,9 +1512,12 @@ export default function App() {
     return () => {
       clearTimeout(setupCheckTimer);
     };
-  }, [initialSetupChecked, skipSetupFlag]);
+  }, [initialSetupChecked, remoteScoped, skipSetupFlag]);
 
   useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
     if (typeof window === 'undefined') {
       return;
     }
@@ -1670,6 +1711,9 @@ export default function App() {
   }, [findEditableElement, isReadOnlyEditableElement]);
 
   useEffect(() => {
+    if (remoteScoped || !isDesktop) {
+      return;
+    }
     const handleMouseEnter = () => {
       typedApi.post('/system/traffic-light-hover', { isHovered: true });
     };
@@ -1688,7 +1732,7 @@ export default function App() {
         trafficLightElement.removeEventListener('mouseleave', handleMouseLeave);
       };
     }
-  }, []);
+  }, [isDesktop, remoteScoped]);
 
   const processChallengeSummary = useCallback(async (summary: RemoteSessionSummary) => {
     const pending = (summary?.challenges ?? []).filter(challenge => challenge.status === 'pending');
@@ -1777,6 +1821,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
     if (typeof window === 'undefined') {
       return;
     }
@@ -1853,7 +1900,7 @@ export default function App() {
         challengeStreamRef.current = null;
       }
     };
-  }, [processChallengeSummary]);
+  }, [processChallengeSummary, remoteScoped]);
 
   useEffect(() => {
     if (challengeQueue.length === 0) {
@@ -1966,6 +2013,22 @@ export default function App() {
     }
   }, [currentView, developerModeEnabled, setCurrentView]);
 
+  useEffect(() => {
+    if (!remoteScoped) {
+      return;
+    }
+    if (currentView !== 'new-chat' && currentView !== 'home' && currentView !== 'chat') {
+      setCurrentView('new-chat');
+    }
+  }, [currentView, remoteScoped, setCurrentView]);
+
+  useEffect(() => {
+    if (!remoteScoped) {
+      return;
+    }
+    syncRemoteScopedUrlForView(currentView);
+  }, [currentView, remoteScoped]);
+
   // Memoized callbacks to prevent unnecessary re-renders
   const handleToggleSidebarCollapse = useCallback(() => {
     setSidebarCollapsed(prev => !prev);
@@ -1990,9 +2053,9 @@ export default function App() {
     }
     const companyLabel = activeAglitAccess.companyName || activeAglitAccess.companyId;
     if (companyLabel) {
-      return `${companyLabel} x Aglit AI`;
+      return companyLabel;
     }
-    return `${activeAglitAccess.displayName || activeAglitAccess.slug} x Aglit AI`;
+    return activeAglitAccess.displayName || activeAglitAccess.slug;
   }, [activeAglitAccess]);
   const activeAglitLogoSrc = useMemo(
     () => resolveAglitLogoSrc(activeAglitAccess?.referenceId, activeAglitAccess?.companyLogoUrl),
@@ -2051,10 +2114,10 @@ export default function App() {
   }, [setCurrentView, skipSetupFlag]);
 
   return (
-    <>
+    <RemoteDesktopWebRtcHostProvider sessionId={null}>
       <div
         className="relative h-screen app-background text-slate-900 dark:text-slate-100 overflow-hidden"
-        style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+        style={{ WebkitAppRegion: remoteScoped ? 'no-drag' : 'drag' } as React.CSSProperties}
       >
         {/* Subtle ambient background - blends with sidebar */}
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
@@ -2071,6 +2134,7 @@ export default function App() {
             currentView={currentView}
             collapsed={sidebarCollapsed}
             onToggleCollapse={handleToggleSidebarCollapse}
+            remoteScoped={remoteScoped}
           />
 
           <main className="relative flex-1">
@@ -2088,15 +2152,22 @@ export default function App() {
                   <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(147,197,253,0.24),transparent_65%)] opacity-75 dark:bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.18),transparent_65%)]"></div>
 
                   {/* macOS traffic light safe area with hover zone */}
-                  <div ref={trafficLightRef} className="absolute top-3 left-5 z-20 h-8 w-16 group">
-                    <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
-                  </div>
+                  {!remoteScoped ? (
+                    <div
+                      ref={trafficLightRef}
+                      className="absolute top-3 left-5 z-20 h-8 w-16 group"
+                    >
+                      <div className="absolute inset-0 rounded-br-xl bg-black/5 opacity-0 transition-opacity duration-200 group-hover:opacity-100"></div>
+                    </div>
+                  ) : null}
 
                   {/* Draggable zones for window movement */}
-                  <div
-                    className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
-                    style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
-                  />
+                  {!remoteScoped ? (
+                    <div
+                      className="absolute top-0 left-20 right-0 z-30 h-6 pointer-events-auto"
+                      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
+                    />
+                  ) : null}
 
                   {/* Page content with transitions */}
                   <div
@@ -2117,13 +2188,15 @@ export default function App() {
                             {activeAglitBannerText}
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={clearActiveAglitAccess}
-                          className="rounded-md border border-cyan-500/40 bg-slate-900/60 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-slate-900"
-                        >
-                          Exit scoped mode
-                        </button>
+                        {!remoteScoped ? (
+                          <button
+                            type="button"
+                            onClick={clearActiveAglitAccess}
+                            className="rounded-md border border-cyan-500/40 bg-slate-900/60 px-2.5 py-1 text-[11px] text-cyan-100 hover:bg-slate-900"
+                          >
+                            Exit scoped mode
+                          </button>
+                        ) : null}
                       </div>
                     ) : null}
                     {currentView === 'new-chat' && (
@@ -2142,6 +2215,15 @@ export default function App() {
                         }`}
                       >
                         <HomePage onNavigateToAgents={handleNavigateToAgents} />
+                      </div>
+                    )}
+                    {currentView === 'chat' && (
+                      <div
+                        className={`absolute inset-0 animate-page-transition ${
+                          activeAglitAccess ? 'pt-10' : ''
+                        }`}
+                      >
+                        <RemoteChatPage embedded={true} />
                       </div>
                     )}
                     {currentView === 'aglits' && (
@@ -2302,20 +2384,22 @@ export default function App() {
         <ErrorToastContainer errors={errors} onRemoveError={removeError} />
 
         {/* Update Notification Container */}
-        <UpdateDialogContainer
-          notifications={updateNotifications}
-          onRemoveNotification={removeUpdateNotification}
-          onDownload={downloadUpdate}
-          onInstall={installUpdate}
-        />
+        {!remoteScoped ? (
+          <UpdateDialogContainer
+            notifications={updateNotifications}
+            onRemoveNotification={removeUpdateNotification}
+            onDownload={downloadUpdate}
+            onInstall={installUpdate}
+          />
+        ) : null}
 
-        {initialSetupChecked && showProviderSetupDialog && (
+        {!remoteScoped && initialSetupChecked && showProviderSetupDialog && (
           <ProviderSetupDialog
             isOpen={showProviderSetupDialog}
             onClose={handleCloseProviderSetup}
           />
         )}
-        {initialSetupChecked && showVisionProviderSetupDialog && (
+        {!remoteScoped && initialSetupChecked && showVisionProviderSetupDialog && (
           <VisionProviderSetupDialog
             isOpen={showVisionProviderSetupDialog}
             onClose={handleCloseVisionProviderSetup}
@@ -2398,51 +2482,55 @@ export default function App() {
           cancelText={t('dialogs.unsavedChanges.stayHere')}
         />
 
-        <UnifiedSetupWizard
-          initialSetupChecked={initialSetupChecked}
-          dependencyInstallChecked={dependencyInstallChecked}
-          skipSetupFlag={skipSetupFlag}
-          isWindows={isWindows}
-        />
+        {!remoteScoped ? (
+          <UnifiedSetupWizard
+            initialSetupChecked={initialSetupChecked}
+            dependencyInstallChecked={dependencyInstallChecked}
+            skipSetupFlag={skipSetupFlag}
+            isWindows={isWindows}
+          />
+        ) : null}
 
-        <Dialog
-          isOpen={showProactiveAgentPrompt}
-          onClose={handleDismissProactiveAgentPrompt}
-          title={t('dialogs.proactiveAgentMode.title')}
-          maxWidth="sm"
-        >
-          <div className="space-y-4">
-            <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15">
-                <Eye className="h-4 w-4 text-violet-200" />
+        {!remoteScoped ? (
+          <Dialog
+            isOpen={showProactiveAgentPrompt}
+            onClose={handleDismissProactiveAgentPrompt}
+            title={t('dialogs.proactiveAgentMode.title')}
+            maxWidth="sm"
+          >
+            <div className="space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-violet-500/15">
+                  <Eye className="h-4 w-4 text-violet-200" />
+                </div>
+                <div className="flex-1">
+                  <p className="text-sm text-slate-100">
+                    {t('dialogs.proactiveAgentMode.description')}
+                  </p>
+                  <p className="mt-2 text-xs text-slate-400">
+                    {t('dialogs.proactiveAgentMode.disclaimer')}
+                  </p>
+                </div>
               </div>
-              <div className="flex-1">
-                <p className="text-sm text-slate-100">
-                  {t('dialogs.proactiveAgentMode.description')}
-                </p>
-                <p className="mt-2 text-xs text-slate-400">
-                  {t('dialogs.proactiveAgentMode.disclaimer')}
-                </p>
+              <div className="flex items-center justify-end gap-2 border-t border-slate-700/60 pt-4">
+                <button
+                  type="button"
+                  onClick={handleDismissProactiveAgentPrompt}
+                  className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60"
+                >
+                  {t('dialogs.proactiveAgentMode.later')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleEnableProactiveAgentMode}
+                  className="inline-flex items-center justify-center rounded-full border border-violet-400/50 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-100 transition hover:border-violet-300/60 hover:bg-violet-500/30"
+                >
+                  {t('dialogs.proactiveAgentMode.enable')}
+                </button>
               </div>
             </div>
-            <div className="flex items-center justify-end gap-2 border-t border-slate-700/60 pt-4">
-              <button
-                type="button"
-                onClick={handleDismissProactiveAgentPrompt}
-                className="inline-flex items-center justify-center rounded-full border border-slate-600/60 px-4 py-2 text-xs font-medium text-slate-200 transition hover:bg-slate-800/60"
-              >
-                {t('dialogs.proactiveAgentMode.later')}
-              </button>
-              <button
-                type="button"
-                onClick={handleEnableProactiveAgentMode}
-                className="inline-flex items-center justify-center rounded-full border border-violet-400/50 bg-violet-500/20 px-4 py-2 text-xs font-semibold text-violet-100 transition hover:border-violet-300/60 hover:bg-violet-500/30"
-              >
-                {t('dialogs.proactiveAgentMode.enable')}
-              </button>
-            </div>
-          </div>
-        </Dialog>
+          </Dialog>
+        ) : null}
 
         <UpgradePlanDialog
           currentTier="free"
@@ -2452,6 +2540,6 @@ export default function App() {
           hideTrigger
         />
       </div>
-    </>
+    </RemoteDesktopWebRtcHostProvider>
   );
 }

@@ -23,13 +23,29 @@ interface RemoteDesktopWebRtcSession {
 }
 
 const SESSION_TTL_MS = 10 * 60 * 1000;
+const HMR_STATE_KEY = '__aglit_remote_desktop_webrtc_hmr_state__';
 
 const randomId = (): string =>
   `rdw-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+type RemoteDesktopWebRtcHmrState = {
+  sessions: Map<string, RemoteDesktopWebRtcSession>;
+};
+
+const globalWithState = globalThis as typeof globalThis & {
+  [HMR_STATE_KEY]?: RemoteDesktopWebRtcHmrState;
+};
+
+if (!globalWithState[HMR_STATE_KEY]) {
+  globalWithState[HMR_STATE_KEY] = {
+    sessions: new Map<string, RemoteDesktopWebRtcSession>(),
+  };
+}
+
 @singleton()
 export class RemoteDesktopWebRtcService {
-  private readonly sessions = new Map<string, RemoteDesktopWebRtcSession>();
+  // Persist active WebRTC sessions across API HMR so in-flight viewers do not lose their session.
+  private readonly sessions = globalWithState[HMR_STATE_KEY]!.sessions;
 
   private cleanupExpiredSessions(now = Date.now()): void {
     for (const [id, session] of this.sessions) {

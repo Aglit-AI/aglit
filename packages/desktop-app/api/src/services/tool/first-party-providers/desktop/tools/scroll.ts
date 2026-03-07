@@ -208,12 +208,17 @@ export class DesktopScrollTool extends BaseDesktopTool {
       }
 
       // Capture app frame after scroll
-      await this.captureAppFrameAfterAction(context, {
+      const postActionCapture = this.captureAppFrameAfterAction(context, {
         appId,
         windowId,
         appName,
         windowName: targetWindow?.title,
       });
+      if (initiatedByUser) {
+        void postActionCapture;
+      } else {
+        await postActionCapture;
+      }
 
       const source = initiatedByUser ? 'user' : 'automation';
 

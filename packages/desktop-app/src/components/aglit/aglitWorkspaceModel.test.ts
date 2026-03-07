@@ -1,0 +1,46 @@
+/// <reference types="jest" />
+
+import { createReferenceWorkspaces } from './aglitWorkspaceModel';
+
+describe('aglitWorkspaceModel primary assistant resolution', () => {
+  it('resolves an imported scoped assistant from primaryAssistantAgentId originalId', () => {
+    const reference = {
+      id: 'aglref_cf676e1914e9',
+      slug: 'aglit-aglit',
+      displayName: 'Aglit',
+      companyId: 'aglit.ai',
+      companyName: 'Aglit AI',
+      primaryAssistantAgentId: 'aglit-lucas-agent',
+      primaryAssistantName: 'Lucas (Aglit)',
+    };
+
+    const agents = [
+      {
+        id: 'importcf676e1914_aglit-cloudflare-security-agent',
+        name: 'Ethan',
+        managedSource: {
+          referenceId: 'aglref_cf676e1914e9',
+          resourceType: 'agent',
+          originalId: 'aglit-cloudflare-security-agent',
+          resourceId: 'importcf676e1914_aglit-cloudflare-security-agent',
+        },
+      },
+      {
+        id: 'importcf676e1914_aglit-lucas-agent',
+        name: 'Lucas (Aglit)',
+        shortDescription: 'Aglit engineering assistant.',
+        managedSource: {
+          referenceId: 'aglref_cf676e1914e9',
+          resourceType: 'agent',
+          originalId: 'aglit-lucas-agent',
+          resourceId: 'importcf676e1914_aglit-lucas-agent',
+        },
+      },
+    ] as any;
+
+    const [workspace] = createReferenceWorkspaces([reference], agents, null);
+
+    expect(workspace.primaryAssistantAgentId).toBe('importcf676e1914_aglit-lucas-agent');
+    expect(workspace.primaryAssistantName).toBe('Lucas (Aglit)');
+  });
+});

@@ -6,8 +6,10 @@ import {
 import { create } from 'zustand';
 
 import { executeTool } from '../hooks/useToolsAPI';
+import { getApiUrl, getRemoteUserAuthHeaders } from '../config/api';
 import { crossWindowSync } from './crossWindowSync';
 import { ensureAgentName } from '../utils/agentName';
+import { buildManagedSourceStableKey, resolveManagedAgentSource } from '../utils/aglitWorkspace';
 import type { ApiAgent, ApiKey } from '../types/api';
 
 // Helper function to get tool context with fallback to default
@@ -171,6 +173,51 @@ const normalizeAgentAssets = (assets: AgentAsset[] | undefined | null): AgentAss
   return normalized;
 };
 
+const toTimestamp = (value: unknown): number => {
+  if (typeof value !== 'string') {
+    return 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const shouldPreferAgent = (candidate: Agent, current: Agent): boolean => {
+  const candidateVersion =
+    typeof (candidate as { version?: unknown }).version === 'number'
+      ? ((candidate as { version?: number }).version ?? 0)
+      : 0;
+  const currentVersion =
+    typeof (current as { version?: unknown }).version === 'number'
+      ? ((current as { version?: number }).version ?? 0)
+      : 0;
+  if (candidateVersion !== currentVersion) {
+    return candidateVersion > currentVersion;
+  }
+
+  const candidateUpdatedAt = toTimestamp((candidate as { updatedAt?: unknown }).updatedAt);
+  const currentUpdatedAt = toTimestamp((current as { updatedAt?: unknown }).updatedAt);
+  if (candidateUpdatedAt !== currentUpdatedAt) {
+    return candidateUpdatedAt > currentUpdatedAt;
+  }
+
+  return candidate.id.localeCompare(current.id) > 0;
+};
+
+const dedupeAgents = (agents: Agent[]): Agent[] => {
+  const deduped = new Map<string, Agent>();
+
+  for (const agent of agents) {
+    const stableKey =
+      buildManagedSourceStableKey(resolveManagedAgentSource(agent), agent.id) || agent.id;
+    const existing = deduped.get(stableKey);
+    if (!existing || shouldPreferAgent(agent, existing)) {
+      deduped.set(stableKey, agent);
+    }
+  }
+
+  return Array.from(deduped.values());
+};
+
 const isRemoteChatEnv = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
@@ -181,17 +228,26 @@ const isRemoteChatEnv = (): boolean => {
   const aglitReferenceIdParam = params.get('aglitReferenceId');
   const hasAglitReferenceId =
     typeof aglitReferenceIdParam === 'string' && aglitReferenceIdParam.trim().length > 0;
+  const chatMode = (window as any).__CHAT_MODE__;
+  const pathname = window.location?.pathname ?? '';
+  const remoteApiBasePath = (window as any).__REMOTE_CHAT_API_BASE_PATH__;
+  const remoteBasePath = (window as any).__REMOTE_CHAT_BASE_PATH__;
+  const isScopedRemoteAglit =
+    hasAglitReferenceId &&
+    (chatMode === 'public' ||
+      chatMode === 'user' ||
+      pathname.includes('/remote-access/') ||
+      (typeof remoteApiBasePath === 'string' && remoteApiBasePath.trim().length > 0) ||
+      (typeof remoteBasePath === 'string' && remoteBasePath.trim().length > 0));
   if (typeof surfaceParam === 'string' && surfaceParam.trim().toLowerCase() === 'home') {
     return false;
   }
-  if (hasAglitReferenceId) {
-    return false;
+  if (isScopedRemoteAglit) {
+    return true;
   }
-  const chatMode = (window as any).__CHAT_MODE__;
   if (chatMode === 'public' || chatMode === 'user') {
     return true;
   }
-  const pathname = window.location?.pathname ?? '';
   const host = window.location?.host ?? '';
   const isAvatarTestMode =
     pathname === '/avatar-test' || Boolean((window as any).__AGLIT_AVATAR_TEST_MODE__);
@@ -205,11 +261,60 @@ const isRemoteChatEnv = (): boolean => {
   );
 };
 
+const loadAgentsFromRemoteApi = async (): Promise<Agent[]> => {
+  if (typeof window === 'undefined') {
+    return [];
+  }
+
+  const chatMode = (window as any).__CHAT_MODE__;
+  const isUserRemote = chatMode === 'user';
+  const candidateUrls = isUserRemote ? [getApiUrl('/agents')] : [getApiUrl('/chat-config')];
+
+  for (const url of candidateUrls) {
+    try {
+      const response = await fetch(url, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(isUserRemote ? getRemoteUserAuthHeaders() : {}),
+        },
+        credentials: 'include',
+      });
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const payload = (await response.json().catch(() => null)) as {
+        agents?: ApiAgent[];
+        agent?: ApiAgent;
+      } | null;
+      const remoteAgents = Array.isArray(payload?.agents)
+        ? payload.agents
+        : payload?.agent
+          ? [payload.agent]
+          : [];
+      const agents = remoteAgents
+        .filter((agent): agent is ApiAgent =>
+          Boolean(agent && typeof agent === 'object' && typeof agent.id === 'string' && agent.id)
+        )
+        .map(agent => mapAgentConfigToAgent(agent));
+
+      if (agents.length > 0) {
+        return dedupeAgents(agents);
+      }
+    } catch (error) {
+      console.warn('[AgentStore] Failed remote agent load:', error);
+    }
+  }
+
+  return [];
+};
+
 // Load agents from backend unified API with fallback
 const loadAgentsFromBackend = async (): Promise<Agent[]> => {
-  // Skip loading in remote chat mode - agent config is injected
   if (isRemoteChatEnv()) {
-    return [];
+    return loadAgentsFromRemoteApi();
   }
 
   try {
@@ -229,10 +334,7 @@ const loadAgentsFromBackend = async (): Promise<Agent[]> => {
       )
       .map(agent => mapAgentConfigToAgent(agent as unknown as ApiAgent & { id: string }));
 
-    // Deduplicate by id to avoid duplicates after migrations
-    const seen = new Set<string>();
-    const unique = agents.filter(a => (seen.has(a.id) ? false : (seen.add(a.id), true)));
-    return unique;
+    return dedupeAgents(agents);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     console.warn('Backend not available, using default agent configuration:', message);
@@ -244,11 +346,6 @@ const initializeAgents = (() => {
   let initialized = false;
   return (set: (updater: (state: AgentState) => Partial<AgentState>) => void) => {
     if (initialized) {
-      return;
-    }
-    // In remote chat we skip agent loading entirely
-    if (isRemoteChatEnv()) {
-      initialized = true;
       return;
     }
     initialized = true;
@@ -500,9 +597,6 @@ export const useAgentStore = create<AgentState>()(
       return get().agents.filter(agent => agent.scope === 'organization');
     },
     refreshAgents: async () => {
-      if (isRemoteChatEnv()) {
-        return;
-      }
       const backendAgents = await loadAgentsFromBackend();
       if (backendAgents.length > 0) {
         // Replace with backend list and ensure uniqueness by id

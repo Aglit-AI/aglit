@@ -1,0 +1,154 @@
+import type { LiveStream } from '@aglit-ai/types';
+
+import type { LiveStreamWindowVariant } from './live-stream-props';
+import type { VisualStreamType } from './useVisualStreamInteraction';
+
+export const extractNumericId = (
+  id: string | null | undefined,
+  options?: { prefix?: string }
+): number | null => {
+  if (typeof id !== 'string') return null;
+  const trimmed = id.trim();
+  if (!trimmed) return null;
+
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  if (options?.prefix) {
+    const match = trimmed.match(new RegExp(`${options.prefix}:(\\d+)(?::|$)`, 'i'));
+    if (match?.[1]) {
+      const parsed = Number(match[1]);
+      return Number.isFinite(parsed) ? parsed : null;
+    }
+  }
+
+  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
+  if (windowMatch?.[1]) {
+    const parsed = Number(windowMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  const displayMatch = trimmed.match(/display:(\d+)(?::|$)/i);
+  if (displayMatch?.[1]) {
+    const parsed = Number(displayMatch[1]);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  return null;
+};
+
+export const isWebRtcVisualStreamType = (streamType: VisualStreamType): boolean =>
+  streamType === 'desktop' || streamType === 'app' || streamType === 'browser';
+
+export const shouldUseDedicatedWebRtcVisualStream = ({
+  variant,
+  status,
+  sessionId,
+  streamId,
+  streamType,
+}: {
+  variant: LiveStreamWindowVariant;
+  status: LiveStream['status'];
+  sessionId?: string | null;
+  streamId?: string | null;
+  streamType: VisualStreamType;
+}): boolean =>
+  variant === 'full' &&
+  status === 'running' &&
+  Boolean(sessionId) &&
+  Boolean(streamId) &&
+  isWebRtcVisualStreamType(streamType);
+
+export const resolveBrowserStreamTarget = ({
+  appId,
+  streamId,
+  windowId,
+  streamType,
+}: {
+  appId?: string | null;
+  streamId?: string | null;
+  windowId?: string | null;
+  streamType: VisualStreamType;
+}): {
+  isExtensionBrowserStream: boolean;
+  browserTabId: number | null;
+  browserInteractionWindowId: string | undefined;
+} => {
+  const normalizedStreamId = typeof streamId === 'string' ? streamId.trim() : '';
+  const normalizedWindowId = typeof windowId === 'string' ? windowId.trim() : '';
+  const isExtensionBrowserStream = normalizedStreamId.startsWith('browser-tab:');
+
+  let browserTabId: number | null = null;
+  if (isExtensionBrowserStream || appId === 'browser') {
+    browserTabId =
+      extractNumericId(normalizedWindowId || null) ??
+      extractNumericId(normalizedStreamId || null, { prefix: 'browser-tab' });
+  }
+
+  if (streamType !== 'browser') {
+    return {
+      isExtensionBrowserStream,
+      browserTabId,
+      browserInteractionWindowId: normalizedWindowId || undefined,
+    };
+  }
+
+  return {
+    isExtensionBrowserStream,
+    browserTabId,
+    browserInteractionWindowId:
+      normalizedStreamId ||
+      normalizedWindowId ||
+      (browserTabId != null ? String(browserTabId) : undefined),
+  };
+};
+
+export const resolveDesktopDisplayId = ({
+  streamType,
+  windowId,
+}: {
+  streamType: VisualStreamType;
+  windowId?: string | null;
+}): number | undefined => {
+  if (streamType !== 'desktop') {
+    return undefined;
+  }
+  const parsed = extractNumericId(windowId, { prefix: 'display' });
+  return parsed == null ? undefined : parsed;
+};
+
+export const hasVisualStreamInteractionContext = ({
+  sessionId,
+  agentId,
+  streamType,
+  appId,
+  browserInteractionWindowId,
+  browserTabId,
+}: {
+  sessionId?: string | null;
+  agentId?: string | null;
+  streamType: VisualStreamType;
+  appId?: string | null;
+  browserInteractionWindowId?: string | null;
+  browserTabId?: number | null;
+}): boolean => {
+  if (!sessionId || !agentId) {
+    return false;
+  }
+
+  const hasWindowId =
+    typeof browserInteractionWindowId === 'string' && browserInteractionWindowId.trim().length > 0;
+
+  switch (streamType) {
+    case 'desktop':
+      return true;
+    case 'app':
+      return Boolean(appId && hasWindowId);
+    case 'browser':
+      return Boolean(hasWindowId || browserTabId != null);
+    default:
+      return false;
+  }
+};

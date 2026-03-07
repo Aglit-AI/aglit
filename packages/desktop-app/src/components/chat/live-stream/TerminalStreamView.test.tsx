@@ -1,98 +1,83 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
-import { createRoot } from 'react-dom/client';
+import { describe, expect, it, jest } from '@jest/globals';
+
+import {
+  findLastAnchorableBufferLine,
+  scrollToLatestMeaningfulLine,
+  trimTrailingInvisibleLines,
+} from './TerminalStreamView';
 
 jest.mock('@xterm/xterm/css/xterm.css', () => ({}));
+jest.mock('@xterm/addon-fit', () => ({ FitAddon: function FitAddonMock() {} }));
+jest.mock('@xterm/addon-unicode11', () => ({
+  Unicode11Addon: function Unicode11AddonMock() {},
+}));
+jest.mock('@xterm/addon-webgl', () => ({ WebglAddon: function WebglAddonMock() {} }));
+jest.mock('@xterm/xterm', () => ({ Terminal: function TerminalMock() {} }));
 
-const webglAddonConstructor = jest.fn();
-jest.mock('@xterm/addon-webgl', () => {
+function createMockTerminal(lines: string[], rows = 4) {
   return {
-    WebglAddon: function WebglAddonMock() {
-      webglAddonConstructor();
-      return {
-        dispose: jest.fn(),
-        onContextLoss: jest.fn(() => ({ dispose: jest.fn() })),
-      };
+    rows,
+    buffer: {
+      active: {
+        length: lines.length,
+        getLine: (index: number) => {
+          const text = lines[index];
+          if (text === undefined) {
+            return undefined;
+          }
+          return {
+            translateToString: () => text,
+          };
+        },
+      },
     },
-  };
-});
+    scrollToBottom: jest.fn(),
+    scrollToLine: jest.fn(),
+  } as any;
+}
 
-jest.mock('@xterm/addon-unicode11', () => {
-  return {
-    Unicode11Addon: function Unicode11AddonMock() {
-      return {};
-    },
-  };
-});
-
-jest.mock('@xterm/addon-fit', () => {
-  return {
-    FitAddon: function FitAddonMock() {
-      return { fit: jest.fn() };
-    },
-  };
-});
-
-jest.mock('@xterm/xterm', () => {
-  class TerminalMock {
-    public options: any = {};
-    public rows = 30;
-    public cols = 80;
-    public unicode = { activeVersion: '11' };
-    public buffer = { active: { length: 100 } };
-
-    loadAddon = jest.fn();
-    open = jest.fn();
-    write = jest.fn();
-    reset = jest.fn();
-    scrollToBottom = jest.fn();
-    focus = jest.fn();
-    dispose = jest.fn();
-    onScroll = jest.fn(() => ({ dispose: jest.fn() }));
-    onData = jest.fn(() => ({ dispose: jest.fn() }));
-  }
-
-  return { Terminal: TerminalMock };
-});
-
-import { TerminalStreamView } from './TerminalStreamView';
-
-describe('TerminalStreamView', () => {
-  beforeEach(() => {
-    webglAddonConstructor.mockClear();
+describe('TerminalStreamView helpers', () => {
+  it('trims trailing invisible lines for compact previews', () => {
+    expect(trimTrailingInvisibleLines('echo hello\nhello\n\n')).toBe('echo hello\nhello');
+    expect(trimTrailingInvisibleLines('value\n\u001b[0m\n')).toBe('value');
   });
 
-  it('does not initialize WebGL in compact variant (preview stability)', async () => {
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const root = createRoot(host);
+  it('anchors to the previous line when the trailing line is an idle shell prompt', () => {
+    const terminal = createMockTerminal([
+      'line 1',
+      'line 2',
+      'line 3',
+      'line 4',
+      'line 5',
+      'line 6',
+      'line 7',
+      '$ ',
+    ]);
 
-    await act(async () => {
-      root.render(<TerminalStreamView content={'hello'} variant="compact" showHeader={false} />);
+    expect(findLastAnchorableBufferLine(terminal)).toEqual({
+      anchorLine: 6,
+      trailingPromptLine: 7,
     });
 
-    expect(webglAddonConstructor).not.toHaveBeenCalled();
-
-    await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+    const anchor = scrollToLatestMeaningfulLine(terminal);
+    expect(anchor.lastContentLine).toBe(6);
+    expect(anchor.trailingPromptLine).toBe(7);
+    expect(anchor.targetTop).toBe(3);
+    expect(terminal.scrollToLine).toHaveBeenCalledWith(3);
   });
 
-  it('initializes WebGL in full variant (performance)', async () => {
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const root = createRoot(host);
+  it('anchors to the last visible line when there is no trailing prompt', () => {
+    const terminal = createMockTerminal(['line 1', 'line 2', 'line 3', 'line 4', 'line 5']);
 
-    await act(async () => {
-      root.render(<TerminalStreamView content={'hello'} variant="full" showHeader={false} />);
+    expect(findLastAnchorableBufferLine(terminal)).toEqual({
+      anchorLine: 4,
+      trailingPromptLine: null,
     });
 
-    expect(webglAddonConstructor).toHaveBeenCalledTimes(1);
-
-    await act(async () => {
-      root.unmount();
-    });
-    host.remove();
+    const anchor = scrollToLatestMeaningfulLine(terminal);
+    expect(anchor.lastContentLine).toBe(4);
+    expect(anchor.trailingPromptLine).toBeNull();
+    expect(anchor.targetTop).toBe(1);
+    expect(terminal.scrollToLine).toHaveBeenCalledWith(1);
   });
 });

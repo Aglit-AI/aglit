@@ -383,6 +383,12 @@ function patternToRegex(pattern: string): RegExp {
  * Check if a request matches an allowed route.
  */
 function isRouteAllowed(method: string, path: string, context: Context): boolean {
+  // Temporary compatibility shim: public remote chat history is implemented on
+  // GET /chats, but dev route generation can lag the mounted router during HMR.
+  if (context === 'public' && method.toUpperCase() === 'GET' && path === '/chats') {
+    return true;
+  }
+
   const routes = context === 'user' ? cachedUserRoutes : cachedPublicRoutes;
   const patterns = context === 'user' ? cachedUserPatterns : cachedPublicPatterns;
 

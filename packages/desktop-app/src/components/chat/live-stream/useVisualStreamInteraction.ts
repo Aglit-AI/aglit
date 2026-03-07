@@ -33,6 +33,10 @@ export interface UseVisualStreamInteractionParams {
   tabId?: number;
   /** Display ID for desktop streams */
   displayId?: number;
+  /** Pixel width of the source frame used for coordinate selection */
+  screenshotWidth?: number;
+  /** Pixel height of the source frame used for coordinate selection */
+  screenshotHeight?: number;
   /** Whether interactions are enabled */
   enabled?: boolean;
 }
@@ -113,6 +117,15 @@ const logInteractionTiming = (label: string, startedAt: number, meta?: Record<st
   console.info(`[VisualStreamInteraction] ${label} took ${elapsedMs.toFixed(1)}ms`, meta ?? {});
 };
 
+const assertToolExecutionSucceeded = (
+  result: Awaited<ReturnType<typeof executeTool>>,
+  action: string
+): void => {
+  if (!result.success || result.isError) {
+    throw new Error(result.error || `${action} failed`);
+  }
+};
+
 // ============================================================================
 // Helper: Determine stream type from appId
 // ============================================================================
@@ -154,6 +167,8 @@ export function useVisualStreamInteraction({
   windowId,
   appId,
   tabId,
+  screenshotWidth,
+  screenshotHeight,
   enabled = true,
 }: UseVisualStreamInteractionParams): UseVisualStreamInteractionResult {
   const normalizedDisplayId = useMemo(
@@ -187,7 +202,7 @@ export function useVisualStreamInteraction({
 
   // Click handler using p1_desktop tool
   const click = useCallback(
-    async ({ x, y, clickType = 'left' }: ClickParams) => {
+    async ({ x, y, clickType = 'left', coordinateSystem }: ClickParams) => {
       if (!isReady) {
         console.warn('[VisualStreamInteraction] Not ready for interactions');
         return;
@@ -205,7 +220,7 @@ export function useVisualStreamInteraction({
               : undefined;
         const startedAt = performance.now();
         try {
-          await executeTool({
+          const result = await executeTool({
             toolName: 'p1_browser',
             args: {
               action: 'click',
@@ -222,6 +237,7 @@ export function useVisualStreamInteraction({
             x_aglit_ai_tool_reason: 'UI: User click on live stream',
             userInitiated: true,
           });
+          assertToolExecutionSucceeded(result, 'Browser click');
         } finally {
           logInteractionTiming('browser click', startedAt, {
             streamType,
@@ -238,7 +254,7 @@ export function useVisualStreamInteraction({
 
       const startedAt = performance.now();
       try {
-        await executeTool({
+        const result = await executeTool({
           toolName: 'p1_desktop',
           args: {
             action: 'click',
@@ -248,6 +264,16 @@ export function useVisualStreamInteraction({
             clickType,
             initiatedBy: 'user',
             source: 'user',
+            ...(coordinateSystem ? { coordinateSystem } : {}),
+            ...(streamType === 'app' &&
+            coordinateSystem !== 'screen' &&
+            typeof screenshotWidth === 'number' &&
+            typeof screenshotHeight === 'number'
+              ? {
+                  screenshotWidth: Math.round(screenshotWidth),
+                  screenshotHeight: Math.round(screenshotHeight),
+                }
+              : {}),
             ...(normalizedDisplayId !== undefined ? { display: normalizedDisplayId } : {}),
             windowId: streamType === 'app' ? numericWindowId : undefined,
           },
@@ -256,6 +282,7 @@ export function useVisualStreamInteraction({
           x_aglit_ai_tool_reason: 'UI: User click on live stream',
           userInitiated: true,
         });
+        assertToolExecutionSucceeded(result, 'Desktop click');
       } catch (error) {
         console.error('[VisualStreamInteraction] Click failed:', error);
         throw error;
@@ -266,7 +293,18 @@ export function useVisualStreamInteraction({
         });
       }
     },
-    [isReady, streamType, appId, windowId, agentId, sessionId, tabId]
+    [
+      agentId,
+      appId,
+      isReady,
+      normalizedDisplayId,
+      screenshotHeight,
+      screenshotWidth,
+      sessionId,
+      streamType,
+      tabId,
+      windowId,
+    ]
   );
 
   // Scroll handler using p1_desktop tool
@@ -301,7 +339,7 @@ export function useVisualStreamInteraction({
               : undefined;
         const startedAt = performance.now();
         try {
-          await executeTool({
+          const result = await executeTool({
             toolName: 'p1_browser',
             args: {
               action: 'scroll',
@@ -321,6 +359,7 @@ export function useVisualStreamInteraction({
             x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
             userInitiated: true,
           });
+          assertToolExecutionSucceeded(result, 'Browser scroll');
         } finally {
           logInteractionTiming('browser scroll', startedAt, {
             streamType,
@@ -337,7 +376,7 @@ export function useVisualStreamInteraction({
 
       const startedAt = performance.now();
       try {
-        await executeTool({
+        const result = await executeTool({
           toolName: 'p1_desktop',
           args: {
             action: 'scroll',
@@ -356,6 +395,7 @@ export function useVisualStreamInteraction({
           x_aglit_ai_tool_reason: 'UI: User scroll on live stream',
           userInitiated: true,
         });
+        assertToolExecutionSucceeded(result, 'Desktop scroll');
       } catch (error) {
         console.error('[VisualStreamInteraction] Scroll failed:', error);
         throw error;
@@ -386,7 +426,7 @@ export function useVisualStreamInteraction({
               : undefined;
         const startedAt = performance.now();
         try {
-          await executeTool({
+          const result = await executeTool({
             toolName: 'p1_browser',
             args: {
               action: 'type_text',
@@ -401,6 +441,7 @@ export function useVisualStreamInteraction({
             x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
             userInitiated: true,
           });
+          assertToolExecutionSucceeded(result, 'Browser type');
         } catch (error) {
           console.error('[VisualStreamInteraction] Browser type failed:', error);
           throw error;
@@ -423,7 +464,7 @@ export function useVisualStreamInteraction({
 
       const startedAt = performance.now();
       try {
-        await executeTool({
+        const result = await executeTool({
           toolName: 'p1_desktop',
           args: {
             action: 'type',
@@ -439,6 +480,7 @@ export function useVisualStreamInteraction({
           x_aglit_ai_tool_reason: reason ?? 'UI: User typing on live stream',
           userInitiated: true,
         });
+        assertToolExecutionSucceeded(result, 'Desktop type');
       } catch (error) {
         console.error('[VisualStreamInteraction] Type failed:', error);
         throw error;
@@ -470,7 +512,7 @@ export function useVisualStreamInteraction({
 
       const startedAt = performance.now();
       try {
-        await executeTool({
+        const result = await executeTool({
           toolName: 'p1_desktop',
           args: {
             action: 'key',
@@ -488,6 +530,7 @@ export function useVisualStreamInteraction({
           x_aglit_ai_tool_reason: reason ?? 'UI: User key press on live stream',
           userInitiated: true,
         });
+        assertToolExecutionSucceeded(result, 'Desktop key');
       } catch (error) {
         console.error('[VisualStreamInteraction] Key failed:', error);
         throw error;

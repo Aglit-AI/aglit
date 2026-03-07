@@ -33,10 +33,15 @@ async function run(): Promise<void> {
     : path.resolve(__dirname, '../dist/defaults');
 
   const { resources } = AGLIT_AGLIT_PACKAGE;
+  const primaryAssistant = resources.agents.find(
+    agent => agent.id === AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId
+  );
   await assertExportSanity({
     packageRoot: path.resolve(__dirname, '..'),
     packageName: AGLIT_AGLIT_PACKAGE.slug,
     companyLogoUrl: AGLIT_AGLIT_PACKAGE.companyLogoUrl,
+    primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,
+    primaryAssistantName: AGLIT_AGLIT_PACKAGE.primaryAssistantName,
     resources,
   });
 
@@ -46,6 +51,34 @@ async function run(): Promise<void> {
     displayName: AGLIT_AGLIT_PACKAGE.displayName,
     companyId: AGLIT_AGLIT_PACKAGE.companyId,
     companyName: AGLIT_AGLIT_PACKAGE.companyName,
+    primaryAssistantAgentId: AGLIT_AGLIT_PACKAGE.primaryAssistantAgentId,
+    primaryAssistantName: AGLIT_AGLIT_PACKAGE.primaryAssistantName,
+    ...(typeof AGLIT_AGLIT_PACKAGE.primaryAssistantShortDescription === 'string' &&
+    AGLIT_AGLIT_PACKAGE.primaryAssistantShortDescription.trim().length > 0
+      ? {
+          primaryAssistantShortDescription:
+            AGLIT_AGLIT_PACKAGE.primaryAssistantShortDescription.trim(),
+        }
+      : typeof primaryAssistant?.shortDescription === 'string' &&
+          primaryAssistant.shortDescription.trim().length > 0
+        ? { primaryAssistantShortDescription: primaryAssistant.shortDescription.trim() }
+        : typeof primaryAssistant?.description === 'string' &&
+            primaryAssistant.description.trim().length > 0
+          ? { primaryAssistantShortDescription: primaryAssistant.description.trim() }
+          : {}),
+    ...(Array.isArray(AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases) &&
+    AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases.length > 0
+      ? { primaryAssistantExamplePhrases: AGLIT_AGLIT_PACKAGE.primaryAssistantExamplePhrases }
+      : Array.isArray(primaryAssistant?.examplePhrases) &&
+          primaryAssistant.examplePhrases.length > 0
+        ? {
+            primaryAssistantExamplePhrases: primaryAssistant.examplePhrases
+              .map(example => example?.phrase)
+              .filter(
+                (phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0
+              ),
+          }
+        : {}),
     ...(AGLIT_AGLIT_PACKAGE.organizationId
       ? { organizationId: AGLIT_AGLIT_PACKAGE.organizationId }
       : {}),

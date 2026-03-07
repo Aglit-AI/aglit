@@ -716,6 +716,10 @@ export class DesktopService {
     if (!agentId || !sessionId || !streamId) {
       return;
     }
+    if (typeof hostPath === 'string' && hostPath.startsWith('data:')) {
+      // Low-latency WebRTC mode should not publish/persist inline frame blobs.
+      return;
+    }
 
     // Derive identity from metadata - appId for apps, displayId for desktop
     const rawAppId = metadata?.appId as string | undefined;
@@ -1178,6 +1182,14 @@ export class DesktopService {
       this.desktopStreamCaptureTargets.set(key, captureTarget);
       this.desktopStreamLabels.set(key, label);
       this.streamLastActivity.set(key, Date.now());
+      await this.ensureDesktopStreamStarted({
+        agentId,
+        sessionId,
+        streamId,
+        label,
+        streamType,
+        captureTarget,
+      });
 
       // Set faster capture interval for interactive mode
       const intervalMs = Math.max(100, params.intervalMs ?? 100); // clamp to avoid capture pipeline overload
@@ -1191,6 +1203,12 @@ export class DesktopService {
 
       // Stop any existing capture loop before starting a new one
       await this.stopDesktopCaptureForStream(key);
+
+      if ((params.streamTransport ?? 'frames') === 'webrtc') {
+        this.liveStreamControllerService.setInteractiveMode(agentId, sessionId, streamId, true);
+        console.log(`✅ [DesktopService] Started interactive WebRTC transport for ${streamId}`);
+        return { success: true };
+      }
 
       // Start capture loop
       void this.startDesktopStreamCaptureLoop({

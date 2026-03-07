@@ -582,18 +582,6 @@ export function UnifiedSetupWizard({
         },
       },
       {
-        key: 'files-and-folders',
-        title: 'Files & Folders',
-        description: 'Used for Desktop/Documents/Downloads file automation.',
-        detail: 'Optional. Requested when tools access protected folders.',
-        status: desktopPermissionsStatus.filesAndFolders,
-        pending: desktopPermissionPending['files-and-folders'],
-        requestLabel: 'Request files & folders access',
-        onRequest: () => {
-          void requestDesktopPermission('files-and-folders');
-        },
-      },
-      {
         key: 'network-volumes',
         title: 'Network Volumes',
         description: 'Used when tools access mounted network drives.',

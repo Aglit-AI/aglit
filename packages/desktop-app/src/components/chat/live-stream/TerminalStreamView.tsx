@@ -8,6 +8,8 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
+import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
+
 type TerminalStreamVariant = 'full' | 'compact';
 
 interface TerminalStreamViewProps {
@@ -60,25 +62,7 @@ const TERMINAL_THEME = {
   brightWhite: '#ffffff',
 } as const;
 
-// eslint-disable-next-line no-control-regex
-const OSC_SEQUENCE_REGEX = /\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
-// eslint-disable-next-line no-control-regex
-const CSI_SEQUENCE_REGEX = /\u001b\[[0-?]*[ -/]*[@-~]/g;
-// eslint-disable-next-line no-control-regex
-const ESC_SEQUENCE_REGEX = /\u001b[@-Z\\-_]/g;
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHARS_REGEX = /[\u0000-\u001f\u007f]/g;
-
-function hasVisibleTerminalText(value: string): boolean {
-  if (!value) return false;
-  const withoutOsc = value.replace(OSC_SEQUENCE_REGEX, '');
-  const withoutCsi = withoutOsc.replace(CSI_SEQUENCE_REGEX, '');
-  const withoutEsc = withoutCsi.replace(ESC_SEQUENCE_REGEX, '');
-  const withoutControls = withoutEsc.replace(CONTROL_CHARS_REGEX, '');
-  return withoutControls.trim().length > 0;
-}
-
-function trimTrailingInvisibleLines(value: string): string {
+export function trimTrailingInvisibleLines(value: string): string {
   if (!value) return value;
   const lines = value.split('\n');
   let end = lines.length;
@@ -97,24 +81,51 @@ interface ScrollAnchorInfo {
   rows: number;
   maxScroll: number;
   lastContentLine: number | null;
+  trailingPromptLine: number | null;
   targetTop: number;
 }
 
-function findLastNonEmptyBufferLine(terminal: Terminal): number | null {
+export function findLastAnchorableBufferLine(terminal: Terminal): {
+  anchorLine: number | null;
+  trailingPromptLine: number | null;
+} {
   const buffer = terminal.buffer.active;
   const bufferLength = buffer?.length ?? 0;
+  let lastVisibleLine: number | null = null;
+
   for (let lineIndex = bufferLength - 1; lineIndex >= 0; lineIndex -= 1) {
     const line = buffer.getLine(lineIndex);
     if (!line) continue;
     const text = line.translateToString(true);
-    if (text.trim().length > 0) {
-      return lineIndex;
+    if (hasVisibleTerminalText(text)) {
+      if (lastVisibleLine === null) {
+        lastVisibleLine = lineIndex;
+        continue;
+      }
+
+      const trailingLine = buffer.getLine(lastVisibleLine);
+      const trailingText = trailingLine?.translateToString(true) ?? '';
+      if (isPromptLikeTerminalLine(trailingText)) {
+        return {
+          anchorLine: lineIndex,
+          trailingPromptLine: lastVisibleLine,
+        };
+      }
+
+      return {
+        anchorLine: lastVisibleLine,
+        trailingPromptLine: null,
+      };
     }
   }
-  return null;
+
+  return {
+    anchorLine: lastVisibleLine,
+    trailingPromptLine: null,
+  };
 }
 
-function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
+export function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
   const buffer = terminal.buffer.active;
   const bufferLength = buffer?.length ?? 0;
   const rows = terminal.rows;
@@ -127,11 +138,13 @@ function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
       rows,
       maxScroll,
       lastContentLine: null,
+      trailingPromptLine: null,
       targetTop: maxScroll,
     };
   }
 
-  const lastContentLine = findLastNonEmptyBufferLine(terminal);
+  const { anchorLine: lastContentLine, trailingPromptLine } =
+    findLastAnchorableBufferLine(terminal);
   if (lastContentLine === null) {
     terminal.scrollToBottom();
     return {
@@ -140,12 +153,13 @@ function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
       rows,
       maxScroll,
       lastContentLine: null,
+      trailingPromptLine: null,
       targetTop: maxScroll,
     };
   }
 
-  // Keep a little space below the latest output so the final line isn't flush to the edge.
-  const targetTop = Math.max(0, Math.min(lastContentLine - rows + 2, maxScroll));
+  const bottomPadding = trailingPromptLine === null ? 2 : 1;
+  const targetTop = Math.max(0, Math.min(lastContentLine - rows + bottomPadding, maxScroll));
   terminal.scrollToLine(targetTop);
   return {
     reason: 'anchored',
@@ -153,6 +167,7 @@ function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
     rows,
     maxScroll,
     lastContentLine,
+    trailingPromptLine,
     targetTop,
   };
 }

@@ -1105,6 +1105,7 @@ let BrowserWindow: any,
   dialog: any,
   app: any,
   ipcMain: any,
+  electronDesktopCapturer: any,
   BrowserView: any,
   protocol: any,
   systemPreferences: any,
@@ -1153,6 +1154,7 @@ try {
   process.env.AGLIT_USER_DATA_PATH = app.getPath('userData');
 
   ipcMain = electron.ipcMain;
+  electronDesktopCapturer = electron.desktopCapturer;
   BrowserView = electron.BrowserView;
   protocol = electron.protocol;
   powerMonitor = electron.powerMonitor;
@@ -1271,6 +1273,91 @@ const rendererConsoleLevelMap: Record<number, 'info' | 'warn' | 'error'> = {
   1: 'warn', // console.warn
   2: 'error', // console.error
   3: 'error',
+};
+
+const parseDesktopCaptureNumericId = (value: string | null | undefined): number | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const direct = Number.parseInt(trimmed, 10);
+  if (Number.isFinite(direct)) {
+    return direct;
+  }
+  const match = trimmed.match(/(\d+)/);
+  if (!match?.[1]) {
+    return null;
+  }
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const resolveDesktopCaptureSourceForStream = async (
+  streamIdRaw: string
+): Promise<{ sourceId: string; sourceName: string; targetType: 'screen' | 'window' } | null> => {
+  if (!electronDesktopCapturer || typeof electronDesktopCapturer.getSources !== 'function') {
+    return null;
+  }
+
+  const streamId = streamIdRaw.trim();
+  if (!streamId) {
+    return null;
+  }
+
+  if (streamId.toLowerCase().startsWith('display-')) {
+    const displayId = streamId.slice('display-'.length).trim();
+    if (!displayId) {
+      return null;
+    }
+    const sources = await electronDesktopCapturer.getSources({
+      types: ['screen'],
+      thumbnailSize: { width: 0, height: 0 },
+      fetchWindowIcons: false,
+    });
+    const match =
+      sources.find((source: any) => {
+        const sourceDisplayId =
+          source?.display_id != null ? String(source.display_id) : String(source?.displayId ?? '');
+        return (
+          sourceDisplayId === displayId ||
+          String(source?.id ?? '') === displayId ||
+          String(source?.name ?? '') === displayId
+        );
+      }) ?? null;
+    return match
+      ? {
+          sourceId: String(match.id),
+          sourceName: String(match.name ?? ''),
+          targetType: 'screen',
+        }
+      : null;
+  }
+
+  const targetNumericId = parseDesktopCaptureNumericId(streamId);
+  const sources = await electronDesktopCapturer.getSources({
+    types: ['window'],
+    thumbnailSize: { width: 0, height: 0 },
+    fetchWindowIcons: false,
+  });
+  const match =
+    sources.find((source: any) => {
+      const sourceId = String(source?.id ?? '');
+      if (sourceId === streamId) {
+        return true;
+      }
+      const sourceNumericId = parseDesktopCaptureNumericId(sourceId);
+      return targetNumericId !== null && sourceNumericId === targetNumericId;
+    }) ?? null;
+  return match
+    ? {
+        sourceId: String(match.id),
+        sourceName: String(match.name ?? ''),
+        targetType: 'window',
+      }
+    : null;
 };
 
 const parseBoolEnv = (value: string | undefined, defaultValue = false): boolean => {
@@ -3424,6 +3511,35 @@ const registerAppLevelIpcHandlers = () => {
       }
 
       return await requestMacOSSetupPermission(permission);
+    }
+  );
+
+  ipcMain.removeHandler('desktop-capture:get-source-id-for-stream');
+  ipcMain.handle(
+    'desktop-capture:get-source-id-for-stream',
+    async (_event: IpcMainInvokeEvent, payload?: { streamId?: string }) => {
+      const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
+      if (!streamId) {
+        return { success: false, error: 'streamId is required' };
+      }
+
+      try {
+        const source = await resolveDesktopCaptureSourceForStream(streamId);
+        if (!source) {
+          return { success: false, error: `No desktop capture source found for ${streamId}` };
+        }
+        return {
+          success: true,
+          sourceId: source.sourceId,
+          sourceName: source.sourceName,
+          targetType: source.targetType,
+        };
+      } catch (error) {
+        return {
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
     }
   );
 

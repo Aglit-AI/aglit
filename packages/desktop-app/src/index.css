@@ -384,13 +384,28 @@ html {
 
 html.remote-chat-mode .startup-screen .startup-content::after,
 body.remote-chat-mode .startup-screen .startup-content::after {
-  width: min(80vw, 560px);
-  height: min(84vh, 1040px);
+  width: min(84vw, 1120px);
+  height: min(72vh, 720px);
 }
 
 html.remote-chat-mode .startup-screen .startup-definition,
 body.remote-chat-mode .startup-screen .startup-definition {
   bottom: 48px;
+}
+
+@media (orientation: portrait), (max-aspect-ratio: 11 / 10) {
+  html.remote-chat-mode .startup-screen .startup-content::after,
+  body.remote-chat-mode .startup-screen .startup-content::after {
+    width: min(80vw, 560px);
+    height: min(84vh, 1040px);
+    transform: translate(-50%, -53%);
+    background: url('/startup-triangle-overlay-vertical.svg');
+    background-size: 100% 100%;
+    background-position: center;
+    background-repeat: no-repeat;
+    mask-image: none;
+    -webkit-mask-image: none;
+  }
 }
 
 html.mobile-embedded-mode.remote-chat-mode .startup-screen,

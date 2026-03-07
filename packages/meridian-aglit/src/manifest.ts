@@ -8,13 +8,19 @@ import {
   MERIDIAN_CONTAINER_PROFILES,
   MERIDIAN_DESKTOP_APP_PROFILES,
 } from './profiles/index.js';
-import { MERIDIAN_AGENTS } from './agents/index.js';
+import { MERIDIAN_AGENTS, MERIDIAN_LUCAS_AGENT, MERIDIAN_LUCAS_AGENT_ID } from './agents/index.js';
 
 export const MERIDIAN_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   slug: 'meridian-ai-aglit',
   displayName: 'Meridian',
   companyId: 'meridian.ai',
   companyName: 'Longitude Labs',
+  primaryAssistantAgentId: MERIDIAN_LUCAS_AGENT_ID,
+  primaryAssistantName: 'Lucas (Meridian)',
+  primaryAssistantShortDescription: MERIDIAN_LUCAS_AGENT.shortDescription,
+  primaryAssistantExamplePhrases: MERIDIAN_LUCAS_AGENT.examplePhrases
+    ?.map(example => example.phrase)
+    .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   organizationId: 'meridian-ai',
   organizationName: 'Meridian AI',
   teamId: 'default-team',

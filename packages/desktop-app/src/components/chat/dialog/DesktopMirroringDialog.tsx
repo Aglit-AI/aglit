@@ -7,6 +7,10 @@ import { AppWindow } from 'lucide-react';
 
 import type { ExecuteToolOptions, ToolExecutionResult } from '../../../hooks/useToolsAPI';
 import { LiveStreamWindow } from '../live-stream/LiveStreamWindow';
+import {
+  getWebRtcLiveStreamKey,
+  requestWebRtcRetryForStream,
+} from '../live-stream/webRtcLiveStreamState';
 
 type RemoteWindowInfo = {
   id: string;
@@ -198,6 +202,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
         return;
       }
       pendingAppOpenRef.current = { appId: app.appId, windowId: targetWindow.id };
+      if (isPublicLayout) {
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, targetWindow.id));
+      }
       if (pendingAppTimeoutRef.current) {
         clearTimeout(pendingAppTimeoutRef.current);
       }
@@ -218,6 +225,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
             windowTitle: targetWindow.title,
             visionMode: 'skip',
             fast: true,
+            ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
           },
           agentId: agentId ?? undefined,
           sessionId: sessionId ?? undefined,
@@ -248,6 +256,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       ensureSessionId,
       executeTool,
       findMatchingStream,
+      isPublicLayout,
       onOpenStream,
       resolvedSessionId,
       showInfo,
@@ -274,6 +283,9 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
       setResolvedSessionId(sessionId);
     }
     setStartingDesktop(true);
+    if (isPublicLayout) {
+      requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, 'display-1'));
+    }
     try {
       const result = await executeTool({
         toolName: 'p1_desktop',
@@ -283,6 +295,7 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
           display: 1,
           visionMode: 'skip',
           fast: true,
+          ...(isPublicLayout ? { streamTransport: 'webrtc' } : {}),
         },
         agentId: agentId ?? undefined,
         sessionId,
@@ -302,7 +315,16 @@ export const DesktopMirroringDialog = memo(function DesktopMirroringDialog({
     } finally {
       setStartingDesktop(false);
     }
-  }, [agentId, allowSessionActions, ensureSessionId, executeTool, resolvedSessionId, showInfo, t]);
+  }, [
+    agentId,
+    allowSessionActions,
+    ensureSessionId,
+    executeTool,
+    isPublicLayout,
+    resolvedSessionId,
+    showInfo,
+    t,
+  ]);
 
   useEffect(() => {
     if (!isOpen || activeStream || startingDesktop) return;

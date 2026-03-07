@@ -3,6 +3,7 @@ import { useTypedTranslation } from '@/i18n';
 import {
   type KeyboardEvent,
   type MouseEvent,
+  type TouchEvent,
   type WheelEvent,
   memo,
   useCallback,
@@ -23,9 +24,10 @@ import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
 import { AppWindow, Keyboard, Loader2 } from 'lucide-react';
 
-import { apiClient } from '../../../api/api-client';
+import { getChatAPI } from '../../../api/chat-api';
 import { isRemoteUserChat } from '../../../config/api';
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
+import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { signUrl } from '../../../utils/requestSigning';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureImage } from '../../shared/SecureMedia';
@@ -41,44 +43,16 @@ import {
 import { useBufferedImageSwap } from './useBufferedImageSwap';
 import { getVisualStreamType, useVisualStreamInteraction } from './useVisualStreamInteraction';
 import { selectFilteredVisualFrames } from './visualFrameFilter';
-
-const extractNumericId = (
-  id: string | null | undefined,
-  options?: { prefix?: string }
-): number | null => {
-  if (typeof id !== 'string') return null;
-  const trimmed = id.trim();
-  if (!trimmed) return null;
-
-  if (/^\d+$/.test(trimmed)) {
-    const parsed = Number(trimmed);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  if (options?.prefix) {
-    const match = trimmed.match(new RegExp(`${options.prefix}:(\\d+)(?::|$)`, 'i'));
-    if (match?.[1]) {
-      const parsed = Number(match[1]);
-      return Number.isFinite(parsed) ? parsed : null;
-    }
-  }
-
-  // Common window identifier format: "window:<cgWindowNumber>:0"
-  const windowMatch = trimmed.match(/window:(\d+)(?::|$)/i);
-  if (windowMatch?.[1]) {
-    const parsed = Number(windowMatch[1]);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  // Common display identifier format: "display:<n>"
-  const displayMatch = trimmed.match(/display:(\d+)(?::|$)/i);
-  if (displayMatch?.[1]) {
-    const parsed = Number(displayMatch[1]);
-    return Number.isFinite(parsed) ? parsed : null;
-  }
-
-  return null;
-};
+import { buildDesktopFocusSelectors } from './visualStreamFocus';
+import {
+  extractNumericId,
+  hasVisualStreamInteractionContext,
+  resolveBrowserStreamTarget,
+  resolveDesktopDisplayId,
+  shouldUseDedicatedWebRtcVisualStream,
+} from './visualStreamIdentity';
+import { getTouchDistance } from './visualStreamTouchUtils';
+import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
 
 const CHROME_APP_ID = 'com.google.Chrome';
 const isChromeAppId = (value: string): boolean =>
@@ -157,7 +131,9 @@ function getVisualFrames(frames: LiveStream['frames']): VisualFrame[] {
   if (!Array.isArray(frames) || frames.length === 0) {
     return [];
   }
-  return frames.filter((frame): frame is VisualFrame => frame.type === 'visual');
+  return frames.filter(
+    (frame): frame is VisualFrame => frame.type === 'visual' && isRenderableFramePath(frame.path)
+  );
 }
 
 /**
@@ -272,9 +248,25 @@ type RemoteAppWindowTarget = {
   isFrontmost: boolean;
 };
 
-const WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS = 5000;
-const WEBRTC_HANDSHAKE_TIMEOUT_MS = 1800;
-const webRtcAttemptByStream = new Map<string, number>();
+type ActiveTouchGestureState =
+  | {
+      kind: 'tap';
+      startX: number;
+      startY: number;
+      moved: boolean;
+    }
+  | {
+      kind: 'pinch';
+      initialDistance: number;
+      initialZoom: number;
+    };
+
+const ZERO_FRAME_RECOVERY_DELAY_MS = 900;
+const ZERO_FRAME_RECOVERY_MAX_ATTEMPTS = 3;
+const zeroFrameRecoveryAttemptsByStream = new Map<string, number>();
+
+const isRenderableFramePath = (path: string | null | undefined): path is string =>
+  typeof path === 'string' && path.length > 0 && !path.startsWith('data:');
 
 const isImageHighlightingAnnotation = (
   annotation: ToolAnnotation | null
@@ -345,6 +337,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   onKeyEvent,
   className,
   startFrame,
+  onChangeStartFrame,
   zIndex,
   compact,
   borderless = false,
@@ -364,22 +357,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     status,
   } = event;
   const { t } = useTypedTranslation();
+  const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
 
-  const isExtensionBrowserStream = useMemo(
-    () => typeof streamId === 'string' && streamId.startsWith('browser-tab:'),
-    [streamId]
+  const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
+    () =>
+      resolveBrowserStreamTarget({
+        appId,
+        streamId,
+        windowId,
+        streamType,
+      }),
+    [appId, streamId, streamType, windowId]
   );
-  const browserTabId = useMemo(() => {
-    if (!isExtensionBrowserStream && appId !== 'browser') {
-      return null;
-    }
-    const fromWindow = extractNumericId(windowId);
-    if (fromWindow != null) {
-      return fromWindow;
-    }
-    const fromStream = extractNumericId(streamId, { prefix: 'browser-tab' });
-    return fromStream ?? null;
-  }, [appId, isExtensionBrowserStream, streamId, windowId]);
 
   const isPreview = variant === 'preview';
   const sideHeight = compact ? PREVIEW_HEIGHT_SIDE_COMPACT : PREVIEW_HEIGHT_SIDE;
@@ -392,52 +381,42 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     ? containerHeight
     : containerHeight - PREVIEW_HEADER_HEIGHT - PREVIEW_FOOTER_HEIGHT;
 
-  // Determine stream type for tool mapping
-  const streamType = useMemo(() => getVisualStreamType(appId), [appId]);
-  const browserInteractionWindowId = useMemo(() => {
-    if (streamType !== 'browser') {
-      return windowId;
-    }
-    if (isExtensionBrowserStream && typeof streamId === 'string' && streamId.trim().length > 0) {
-      return streamId;
-    }
-    if (typeof windowId === 'string' && windowId.trim().length > 0) {
-      return windowId;
-    }
-    if (browserTabId != null) {
-      return String(browserTabId);
-    }
-    return windowId;
-  }, [browserTabId, isExtensionBrowserStream, streamId, streamType, windowId]);
-
-  const desktopDisplayId = useMemo(() => {
-    if (streamType !== 'desktop' || !windowId) {
-      return undefined;
-    }
-    const parsed = extractNumericId(windowId, { prefix: 'display' });
-    return parsed == null ? undefined : parsed;
-  }, [streamType, windowId]);
+  const desktopDisplayId = useMemo(
+    () =>
+      resolveDesktopDisplayId({
+        streamType,
+        windowId,
+      }),
+    [streamType, windowId]
+  );
 
   // Check if we have the required context for interactive mode
   // Allow interaction as long as we have the required identifiers - the resource may still be alive
   // even if the session has stopped. The backend will return an error if the resource is gone.
-  const hasInteractionContext = useMemo(() => {
-    if (!sessionId || !agentId) return false;
-    const hasWindowId =
-      typeof browserInteractionWindowId === 'string' &&
-      browserInteractionWindowId.trim().length > 0;
-    switch (streamType) {
-      case 'desktop':
-        return true; // displayId is optional
-      case 'app':
-        // windowId is an opaque identifier (often "window:<id>:0") and should not be parsed here.
-        return Boolean(appId && hasWindowId);
-      case 'browser':
-        return Boolean(hasWindowId || browserTabId != null);
-      default:
-        return false;
-    }
-  }, [sessionId, agentId, streamType, browserInteractionWindowId, appId, browserTabId]);
+  const hasInteractionContext = useMemo(
+    () =>
+      hasVisualStreamInteractionContext({
+        sessionId,
+        agentId,
+        streamType,
+        appId,
+        browserInteractionWindowId,
+        browserTabId,
+      }),
+    [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
+  );
+  const shouldOfferLiveWebRtc = useMemo(
+    () =>
+      shouldUseDedicatedWebRtcVisualStream({
+        variant,
+        status,
+        sessionId,
+        streamId,
+        streamType,
+      }),
+    [sessionId, status, streamId, streamType, variant]
+  );
+  const canSwitchToLiveWebRtc = shouldOfferLiveWebRtc && typeof onChangeStartFrame === 'function';
 
   // Internal mode state - only used in full variant
   const defaultMode: LiveStreamInteractionMode =
@@ -460,17 +439,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const [typeInput, setTypeInput] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
   const [switchingStream, setSwitchingStream] = useState(false);
-  const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
-  const [webRtcConnected, setWebRtcConnected] = useState(false);
-  const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
   const zoomRef = useRef(1);
   const availableStreamsRef = useRef<LiveStream[]>(availableVisualStreams ?? []);
-  const webRtcPeerRef = useRef<RTCPeerConnection | null>(null);
-  const webRtcPollTimerRef = useRef<number | null>(null);
-  const webRtcSessionIdRef = useRef<string | null>(null);
-  const webRtcSinceRef = useRef(0);
-  const webRtcVideoRef = useRef<HTMLVideoElement | null>(null);
-  const webRtcConnectTimeoutRef = useRef<number | null>(null);
+  const typeInputRef = useRef<HTMLInputElement | null>(null);
+  const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
+  const suppressNextClickRef = useRef(false);
   useEffect(() => {
     availableStreamsRef.current = availableVisualStreams ?? [];
   }, [availableVisualStreams]);
@@ -478,21 +451,8 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const updateZoom = useCallback((nextZoom: number) => {
     const clamped = Math.min(3, Math.max(1, nextZoom));
     zoomRef.current = clamped;
-    setZoom(clamped);
+    setZoom(prev => (prev === clamped ? prev : clamped));
   }, []);
-
-  // Use visual stream interaction hook for click/scroll/type
-  // Only enable when we have all required context
-  const interaction = useVisualStreamInteraction({
-    sessionId: sessionId ?? '',
-    agentId: agentId ?? '',
-    streamType,
-    windowId: browserInteractionWindowId,
-    appId: streamType === 'app' ? appId : undefined,
-    displayId: desktopDisplayId,
-    tabId: browserTabId ?? undefined,
-    enabled: isInteractive && hasInteractionContext,
-  });
 
   // Refs for annotation layout calculation
   const mediaContainerRef = useRef<HTMLDivElement | null>(null);
@@ -528,6 +488,10 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Get visual frames
   const visualFrames = useMemo(() => getVisualFrames(frames), [frames]);
+  const rawVisualFrameCount = useMemo(
+    () => (Array.isArray(frames) ? frames.filter(frame => frame.type === 'visual').length : 0),
+    [frames]
+  );
 
   // Debug: Log when we have no visual frames but have a stream
   useEffect(() => {
@@ -726,13 +690,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     lastFrameCountRef.current = currentCount;
 
     // If stream is running and new frames arrived, re-enable auto-scroll to show latest
-    if (status === 'running' && currentCount > previousCount && currentCount > 0) {
-      // Clear any pinned frame from startFrame prop so we show latest
-      setPinnedFrameTimestamp(null);
+    if (
+      status === 'running' &&
+      currentCount > previousCount &&
+      currentCount > 0 &&
+      pinnedFrameTimestamp === null
+    ) {
       setAutoScrollFrames(true);
       setCurrentFrameIndex(currentCount - 1);
     }
-  }, [filteredFrames.length, status]);
+  }, [filteredFrames.length, pinnedFrameTimestamp, status]);
 
   // Selected frame (from scrubber/pin/startFrame)
   const selectedFrame = useMemo(() => {
@@ -743,9 +710,11 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   // Resolve selected frame source URL
   const rawFrameSrc = useMemo(() => {
-    if (!selectedFrame?.path) return null;
+    if (!isRenderableFramePath(selectedFrame?.path)) {
+      return null;
+    }
     return resolveSessionAssetSrc([selectedFrame.path]) ?? null;
-  }, [selectedFrame]);
+  }, [selectedFrame?.path]);
 
   // Sign session-asset URLs for remote user chat.
   // We use URL signing instead of per-frame fetch-to-data-url so high-frequency streams
@@ -791,23 +760,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       });
   }, [rawFrameSrc]);
 
-  const desiredFrameSrc = useMemo(() => rawFrameSrc ?? undefined, [rawFrameSrc]);
-  const [retryBump, setRetryBump] = useState(0);
-  const retryStateRef = useRef<{ src: string; retried: boolean; timeoutId: number | null }>({
-    src: '',
-    retried: false,
-    timeoutId: null,
-  });
-
-  useEffect(() => {
-    const retryState = retryStateRef.current;
-    if (retryState.timeoutId) {
-      window.clearTimeout(retryState.timeoutId);
-      retryState.timeoutId = null;
+  const desiredFrameSrc = useMemo(() => {
+    if (!rawFrameSrc) {
+      return undefined;
     }
-    retryState.src = desiredFrameSrc ?? '';
-    retryState.retried = false;
-  }, [desiredFrameSrc]);
+    if (!isRemoteUserChat()) {
+      return rawFrameSrc;
+    }
+    return signedFrameSrc ?? undefined;
+  }, [rawFrameSrc, signedFrameSrc]);
 
   useEffect(() => {
     if (!selectedFrame?.path) {
@@ -834,53 +795,16 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     }
   }, [appId, rawFrameSrc, selectedFrame?.path, sessionId, status, streamId]);
 
-  useEffect(() => {
-    if (!selectedFrame?.path || !streamId) return;
-    const payload = {
-      streamId,
-      sessionId,
-      selectedPath: selectedFrame.path,
-      rawFrameSrcType: typeof rawFrameSrc,
-      rawFrameSrc,
-      signedUrlType: typeof signedFrameSrc,
-      signedUrl: signedFrameSrc,
-      desiredFrameSrcType: typeof desiredFrameSrc,
-      desiredFrameSrc,
-    };
-    logLiveStream('info', '[LiveStream] Frame src resolved', payload);
-    console.log(`[VisualLiveStreamWindow] Frame src resolved ${JSON.stringify(payload)}`);
-  }, [desiredFrameSrc, rawFrameSrc, selectedFrame?.path, sessionId, signedFrameSrc, streamId]);
-
-  useEffect(() => {
-    if (rawFrameSrc && !signedFrameSrc) {
-      const payload = {
-        streamId,
-        sessionId,
-        rawFrameSrc: rawFrameSrc.slice(0, 200),
-        chatMode: typeof window !== 'undefined' ? (window as any).__CHAT_MODE__ : null,
-      };
-      logLiveStream('warn', '[LiveStream] Frame URL not signed', payload);
-      console.warn(`[VisualLiveStreamWindow] Frame URL not signed ${JSON.stringify(payload)}`);
-    }
-  }, [rawFrameSrc, sessionId, signedFrameSrc, streamId]);
-
-  const retryingFrameSrc = useMemo(() => {
-    if (!desiredFrameSrc) {
-      return undefined;
-    }
-    if (retryBump === 0) {
-      return desiredFrameSrc;
-    }
-    const joiner = desiredFrameSrc.includes('?') ? '&' : '?';
-    return `${desiredFrameSrc}${joiner}retry=${retryBump}`;
-  }, [desiredFrameSrc, retryBump]);
-
   // Double-buffer <img src> updates to avoid black flashes while the new frame decodes.
   const {
     src: frameSrc,
     value: currentFrame,
     isPending: framePending,
-  } = useBufferedImageSwap(retryingFrameSrc, selectedFrame);
+  } = useBufferedImageSwap(desiredFrameSrc, selectedFrame);
+  const [failedFramePaths, setFailedFramePaths] = useState<string[]>([]);
+  const displayedFramePath = currentFrame?.path ?? null;
+  const displayedFrameFailed =
+    displayedFramePath != null && failedFramePaths.includes(displayedFramePath);
   const [showFramePendingOverlay, setShowFramePendingOverlay] = useState(false);
   const framePendingOverlayTimerRef = useRef<number | null>(null);
 
@@ -940,284 +864,130 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return null;
   }, [annotations, currentFrame, visualFrames, frameToActionMap]);
 
+  const interaction = useVisualStreamInteraction({
+    sessionId: sessionId ?? '',
+    agentId: agentId ?? '',
+    streamType,
+    windowId: browserInteractionWindowId,
+    appId: streamType === 'app' ? appId : undefined,
+    displayId: desktopDisplayId,
+    tabId: browserTabId ?? undefined,
+    screenshotWidth:
+      currentFrame?.captureWidth ??
+      (frameImageNaturalSize.width > 0 ? frameImageNaturalSize.width : undefined),
+    screenshotHeight:
+      currentFrame?.captureHeight ??
+      (frameImageNaturalSize.height > 0 ? frameImageNaturalSize.height : undefined),
+    enabled: isInteractive && hasInteractionContext,
+  });
+
   const footerAnnotation = currentAction ?? latestAnnotation;
   const footerText = useMemo(() => formatFooterText(footerAnnotation), [footerAnnotation]);
 
   const isRunning = status === 'running';
-  const shouldTryWebRtc =
-    isRemoteUserChat() && Boolean(sessionId) && Boolean(streamId) && isRunning;
-  const shouldUseWebRtcTransport =
-    shouldTryWebRtc && (streamType === 'desktop' || streamType === 'app');
-  const showWebRtcVideo = shouldUseWebRtcTransport && webRtcConnected && webRtcRemoteStream != null;
-  const hasContent = showWebRtcVideo || frameSrc != null;
+  const hasContent = frameSrc != null && !displayedFrameFailed;
   const hasAnnotations = annotations && annotations.length > 0;
-
-  const stopWebRtcViewer = useCallback(() => {
-    if (webRtcPollTimerRef.current != null) {
-      window.clearTimeout(webRtcPollTimerRef.current);
-      webRtcPollTimerRef.current = null;
-    }
-    if (webRtcConnectTimeoutRef.current != null) {
-      window.clearTimeout(webRtcConnectTimeoutRef.current);
-      webRtcConnectTimeoutRef.current = null;
-    }
-    webRtcSessionIdRef.current = null;
-    webRtcSinceRef.current = 0;
-    try {
-      webRtcPeerRef.current?.close();
-    } catch {
-      // ignore
-    }
-    webRtcPeerRef.current = null;
-    setWebRtcBootstrapping(false);
-    setWebRtcConnected(false);
-    setWebRtcRemoteStream(null);
-  }, []);
+  const hasOnlyEmptyVisualFrames = rawVisualFrameCount > 0 && visualFrames.length === 0;
 
   useEffect(() => {
-    const video = webRtcVideoRef.current;
-    if (!video) {
+    if (!isRemoteUserChat() || !sessionId || !agentId || !streamId || status !== 'running') {
       return;
     }
-    if (showWebRtcVideo && webRtcRemoteStream) {
-      video.srcObject = webRtcRemoteStream;
-      void video.play().catch(() => {
-        // ignore autoplay race
-      });
+    if (visualFrames.length > 0) {
+      zeroFrameRecoveryAttemptsByStream.delete(`${sessionId}:${streamId}`);
       return;
     }
-    video.srcObject = null;
-  }, [showWebRtcVideo, webRtcRemoteStream]);
 
-  const startWebRtcViewer = useCallback(async () => {
-    if (!shouldUseWebRtcTransport || !sessionId || !streamId) {
+    const recoveryKey = `${sessionId}:${streamId}`;
+    const attempts = zeroFrameRecoveryAttemptsByStream.get(recoveryKey) ?? 0;
+    if (attempts >= ZERO_FRAME_RECOVERY_MAX_ATTEMPTS) {
       return;
     }
-    const now = Date.now();
-    const lastAttempt = webRtcAttemptByStream.get(streamId) ?? 0;
-    if (now - lastAttempt < WEBRTC_STREAM_ATTEMPT_COOLDOWN_MS) {
-      return;
-    }
-    webRtcAttemptByStream.set(streamId, now);
 
-    stopWebRtcViewer();
-    setWebRtcBootstrapping(true);
-    const sessionPath = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
-
-    try {
-      const createPayload = { streamId };
-      const createBody = await apiClient.call<{ sessionId?: string }>({
-        method: 'POST',
-        path: sessionPath,
-        body: createPayload,
-      });
-      const webrtcSessionId =
-        typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
-      if (!webrtcSessionId) {
-        throw new Error('viewer session id missing');
-      }
-      webRtcSessionIdRef.current = webrtcSessionId;
-
-      const peer = new RTCPeerConnection({
-        iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
-      });
-      webRtcPeerRef.current = peer;
-
-      peer.ontrack = event => {
-        const [stream] = event.streams;
-        if (!stream) {
-          return;
-        }
-        if (webRtcConnectTimeoutRef.current != null) {
-          window.clearTimeout(webRtcConnectTimeoutRef.current);
-          webRtcConnectTimeoutRef.current = null;
-        }
-        setWebRtcRemoteStream(stream);
-        setWebRtcConnected(true);
-        setWebRtcBootstrapping(false);
-      };
-
-      peer.onicecandidate = event => {
-        if (!event.candidate || !webRtcSessionIdRef.current) {
-          return;
-        }
-        const payload = {
-          from: 'viewer',
-          candidate: event.candidate.toJSON(),
-        };
-        void (async () => {
-          try {
-            await apiClient.call({
-              method: 'POST',
-              path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current!)}/ice`,
-              body: payload,
-            });
-          } catch (error) {
-            console.warn('[VisualLiveStreamWindow] Failed to submit viewer ICE candidate:', error);
-          }
-        })();
-      };
-
-      const offer = await peer.createOffer({
-        offerToReceiveVideo: true,
-        offerToReceiveAudio: false,
-      });
-      await peer.setLocalDescription(offer);
-
-      const offerPayload = {
-        from: 'viewer',
-        sdp: offer.sdp,
-      };
-      await apiClient.call({
-        method: 'POST',
-        path: `${sessionPath}/${encodeURIComponent(webrtcSessionId)}/offer`,
-        body: offerPayload,
-      });
-      webRtcConnectTimeoutRef.current = window.setTimeout(() => {
-        if (!webRtcConnected) {
-          setWebRtcBootstrapping(false);
-          console.warn('[VisualLiveStreamWindow] WebRTC handshake is taking longer than expected');
-        }
-      }, WEBRTC_HANDSHAKE_TIMEOUT_MS);
-
-      webRtcSinceRef.current = 0;
-      const pollEvents = async (): Promise<void> => {
-        if (!webRtcSessionIdRef.current || !webRtcPeerRef.current) {
-          return;
-        }
+    const timer = window.setTimeout(() => {
+      void (async () => {
         try {
-          const payload = await apiClient.call<{ events?: unknown[] }>({
-            method: 'GET',
-            path: `${sessionPath}/${encodeURIComponent(webRtcSessionIdRef.current)}/events?role=viewer&since=${webRtcSinceRef.current}`,
+          const payload = await getChatAPI().getLiveStreamSnapshots(sessionId, agentId, {
+            includeSnapshots: true,
+            tail: 50,
           });
-          const events = Array.isArray(payload?.events) ? payload.events : [];
-          for (const signalEvent of events) {
-            const ts =
-              typeof (signalEvent as any)?.timestamp === 'number'
-                ? (signalEvent as any).timestamp
-                : webRtcSinceRef.current;
-            webRtcSinceRef.current = Math.max(webRtcSinceRef.current, ts);
-
-            if (
-              (signalEvent as any)?.type === 'answer' &&
-              (signalEvent as any)?.payload?.sdp &&
-              !peer.currentRemoteDescription
-            ) {
-              await peer.setRemoteDescription({
-                type: 'answer',
-                sdp: String((signalEvent as any).payload.sdp),
-              });
-            } else if (
-              (signalEvent as any)?.type === 'ice' &&
-              (signalEvent as any)?.payload?.candidate
-            ) {
-              await peer.addIceCandidate((signalEvent as any).payload.candidate).catch(() => {
-                // ignore race while remote description is being set
-              });
+          const snapshots = payload?.snapshots ? Object.values(payload.snapshots) : [];
+          if (snapshots.length === 0) {
+            return;
+          }
+          const normalized = snapshots.filter((snapshot): snapshot is LiveStream =>
+            Boolean(
+              snapshot &&
+              typeof snapshot === 'object' &&
+              typeof (snapshot as LiveStream).streamId === 'string' &&
+              typeof (snapshot as LiveStream).appId === 'string' &&
+              typeof (snapshot as LiveStream).appName === 'string'
+            )
+          );
+          if (normalized.length === 0) {
+            return;
+          }
+          useLiveStreamStore.getState().hydrateStreams(sessionId, normalized, agentId);
+          console.log(
+            '[VisualLiveStreamWindow] Rehydrated live stream snapshots after zero-frame recovery',
+            {
+              sessionId,
+              streamId,
+              recoveredStreams: normalized.map(entry => ({
+                streamId: entry.streamId,
+                frameCount: Array.isArray(entry.frames) ? entry.frames.length : 0,
+                status: entry.status,
+              })),
             }
-          }
+          );
         } catch (error) {
-          console.warn('[VisualLiveStreamWindow] WebRTC event polling failed:', error);
-        } finally {
-          if (webRtcPeerRef.current && webRtcSessionIdRef.current) {
-            webRtcPollTimerRef.current = window.setTimeout(() => {
-              void pollEvents();
-            }, 160);
-          }
+          console.warn('[VisualLiveStreamWindow] Zero-frame recovery failed', {
+            sessionId,
+            streamId,
+            error: error instanceof Error ? error.message : String(error),
+          });
         }
-      };
-      void pollEvents();
-    } catch (error) {
-      console.warn('[VisualLiveStreamWindow] Failed to start WebRTC viewer:', error);
-      setWebRtcBootstrapping(false);
-      stopWebRtcViewer();
-    }
-  }, [sessionId, shouldUseWebRtcTransport, stopWebRtcViewer, streamId]);
+      })();
+      zeroFrameRecoveryAttemptsByStream.set(recoveryKey, attempts + 1);
+    }, ZERO_FRAME_RECOVERY_DELAY_MS);
 
-  useEffect(() => {
-    if (!shouldUseWebRtcTransport) {
-      stopWebRtcViewer();
-      return;
-    }
-    void startWebRtcViewer();
     return () => {
-      stopWebRtcViewer();
+      window.clearTimeout(timer);
     };
-  }, [shouldUseWebRtcTransport, startWebRtcViewer, stopWebRtcViewer, streamId]);
+  }, [agentId, sessionId, status, streamId, visualFrames.length]);
 
-  useEffect(() => {
-    if (!streamId) return;
-    const payload = {
-      streamId,
-      sessionId,
-      desiredFrameSrc: desiredFrameSrc?.slice(0, 120) ?? null,
-      frameSrc: frameSrc?.slice(0, 120) ?? null,
-      pending: framePending,
-    };
-    if (desiredFrameSrc && !frameSrc) {
-      logLiveStream('warn', '[LiveStream] Frame buffer pending', payload);
-      console.warn(`[VisualLiveStreamWindow] Frame buffer pending ${JSON.stringify(payload)}`);
-      return;
-    }
-    if (frameSrc) {
-      logLiveStream('info', '[LiveStream] Frame buffer ready', payload);
-      console.log(`[VisualLiveStreamWindow] Frame buffer ready ${JSON.stringify(payload)}`);
-    }
-  }, [desiredFrameSrc, framePending, frameSrc, sessionId, streamId]);
-
-  useEffect(() => {
-    if (!frameSrc || !streamId) return;
-    const probe = new Image();
-    probe.onload = () => {
-      logLiveStream('info', '[LiveStream] Probe image loaded', {
-        streamId,
-        sessionId,
-        src: frameSrc.slice(0, 200),
-      });
-      console.log(
-        `[VisualLiveStreamWindow] Probe image loaded ${JSON.stringify({
-          streamId,
-          sessionId,
-          src: frameSrc.slice(0, 120),
-        })}`
-      );
-    };
-    probe.onerror = () => {
-      logLiveStream('warn', '[LiveStream] Probe image failed', {
-        streamId,
-        sessionId,
-        src: frameSrc.slice(0, 200),
-      });
-      console.warn(
-        `[VisualLiveStreamWindow] Probe image failed ${JSON.stringify({
-          streamId,
-          sessionId,
-          src: frameSrc.slice(0, 120),
-        })}`
-      );
-    };
-    probe.src = frameSrc;
-  }, [frameSrc, sessionId, streamId]);
+  const getCurrentMediaElement = useCallback((): HTMLImageElement | null => {
+    return mediaElementRef.current;
+  }, []);
 
   // Measure annotation layout for overlay positioning
   const measureAnnotationLayout = useCallback(() => {
     const container = mediaContainerRef.current;
-    const image = mediaElementRef.current;
-    if (!container || !image) {
-      setAnnotationLayout(prev => ({ ...prev }));
+    const media = getCurrentMediaElement();
+    if (!container || !media) {
       return;
     }
     const containerRect = container.getBoundingClientRect();
-    const imageRect = image.getBoundingClientRect();
-    setAnnotationLayout({
+    const imageRect = media.getBoundingClientRect();
+    const nextLayout = {
       containerWidth: containerRect.width,
       containerHeight: containerRect.height,
       imageWidth: imageRect.width,
       imageHeight: imageRect.height,
       offsetX: imageRect.left - containerRect.left,
       offsetY: imageRect.top - containerRect.top,
-    });
-  }, []);
+    };
+    setAnnotationLayout(prev =>
+      prev.containerWidth === nextLayout.containerWidth &&
+      prev.containerHeight === nextLayout.containerHeight &&
+      prev.imageWidth === nextLayout.imageWidth &&
+      prev.imageHeight === nextLayout.imageHeight &&
+      prev.offsetX === nextLayout.offsetX &&
+      prev.offsetY === nextLayout.offsetY
+        ? prev
+        : nextLayout
+    );
+  }, [getCurrentMediaElement]);
 
   // Observe resize for annotation layout
   useLayoutEffect(() => {
@@ -1228,22 +998,26 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (mediaContainerRef.current) {
       observer.observe(mediaContainerRef.current);
     }
-    if (mediaElementRef.current) {
-      observer.observe(mediaElementRef.current);
+    const mediaElement = getCurrentMediaElement();
+    if (mediaElement) {
+      observer.observe(mediaElement);
     }
     return () => {
       observer.disconnect();
     };
-  }, [measureAnnotationLayout, streamId, frameSrc]);
+  }, [frameSrc, getCurrentMediaElement, measureAnnotationLayout, streamId]);
 
   // Handle image load to get natural dimensions
   const handleImageLoad = useCallback(
     (e: React.SyntheticEvent<HTMLImageElement>) => {
       const img = e.currentTarget;
-      setFrameImageNaturalSize({
-        width: img.naturalWidth || 0,
-        height: img.naturalHeight || 0,
-      });
+      const nextWidth = img.naturalWidth || 0;
+      const nextHeight = img.naturalHeight || 0;
+      setFrameImageNaturalSize(prev =>
+        prev.width === nextWidth && prev.height === nextHeight
+          ? prev
+          : { width: nextWidth, height: nextHeight }
+      );
       measureAnnotationLayout();
     },
     [measureAnnotationLayout]
@@ -1269,13 +1043,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
    */
   const convertToImageCoordinates = useCallback(
     (clientX: number, clientY: number): InteractionCoordinateSet | null => {
-      const frame = currentFrame;
-      const image = mediaElementRef.current;
-      if (!frame || !image) {
+      const media = getCurrentMediaElement();
+      if (!media) {
         return null;
       }
 
-      const rect = image.getBoundingClientRect();
+      const rect = media.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) {
         return null;
       }
@@ -1298,8 +1071,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       const naturalWidth = frameImageNaturalSize.width || rect.width;
       const naturalHeight = frameImageNaturalSize.height || rect.height;
-      const captureWidth = resolveDimension(frame.captureWidth, naturalWidth);
-      const captureHeight = resolveDimension(frame.captureHeight, naturalHeight);
+      const frame = currentFrame;
+      const captureWidth = resolveDimension(frame?.captureWidth, naturalWidth);
+      const captureHeight = resolveDimension(frame?.captureHeight, naturalHeight);
       if (captureWidth === 0 || captureHeight === 0) {
         return null;
       }
@@ -1312,6 +1086,21 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       const clampValue = (value: number, max: number) => Math.min(Math.max(value, 0), max);
 
       const coords: InteractionCoordinateSet = {};
+
+      if (!frame) {
+        const directPoint = {
+          x: Math.round(clampValue((captureX / captureWidth) * captureWidth, captureWidth)),
+          y: Math.round(clampValue((captureY / captureHeight) * captureHeight, captureHeight)),
+        };
+        if (streamType === 'desktop') {
+          coords.display = directPoint;
+        } else if (streamType === 'app') {
+          coords.window = directPoint;
+        } else {
+          coords.viewport = directPoint;
+        }
+        return coords;
+      }
 
       const devicePixelRatio =
         typeof frame.devicePixelRatio === 'number' && frame.devicePixelRatio > 0
@@ -1372,7 +1161,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }
       return null;
     },
-    [currentFrame, frameImageNaturalSize, streamType]
+    [currentFrame, frameImageNaturalSize, getCurrentMediaElement, streamType]
   );
 
   const resolveInteractionPoints = useCallback(
@@ -1416,62 +1205,77 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     [desktopDisplayId, streamType]
   );
 
-  // Handle click on the visual stream
-  const handleClick = useCallback(
-    (e: MouseEvent<HTMLDivElement>) => {
-      if (!isInteractive || !interaction.isReady) return;
+  const triggerInteractionClick = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      clickType: 'left' | 'double' | 'right',
+      mouseEventType: 'click' | 'double_click' | 'right_click',
+      button: number,
+      reason: string
+    ) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
 
-      const coords = convertToImageCoordinates(e.clientX, e.clientY);
+      const coords = convertToImageCoordinates(clientX, clientY);
       const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) return;
-
-      // Determine click type
-      const clickType = e.button === 2 ? 'right' : 'left';
+      if (!target) {
+        return;
+      }
 
       void interaction.click({
         x: target.x,
         y: target.y,
         clickType,
-        reason: 'User click',
+        reason,
         coordinateSystem,
       });
 
-      // Also call prop callback if provided
       onMouseEvent?.({
         x: screen?.x ?? target.x,
         y: screen?.y ?? target.y,
-        button: e.button,
-        type: 'click',
+        button,
+        type: mouseEventType,
       });
     },
-    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
+    [convertToImageCoordinates, interaction, isInteractive, onMouseEvent, resolveInteractionPoints]
+  );
+
+  // Handle click on the visual stream
+  const handleClick = useCallback(
+    (e: MouseEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) return;
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
+      triggerInteractionClick(
+        e.clientX,
+        e.clientY,
+        e.button === 2 ? 'right' : 'left',
+        'click',
+        e.button,
+        'User click'
+      );
+    },
+    [interaction.isReady, isInteractive, triggerInteractionClick]
   );
 
   // Handle double-click on the visual stream
   const handleDoubleClick = useCallback(
     (e: MouseEvent<HTMLDivElement>) => {
       if (!isInteractive || !interaction.isReady) return;
-
-      const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) return;
-
-      void interaction.click({
-        x: target.x,
-        y: target.y,
-        clickType: 'double',
-        reason: 'User double-click',
-        coordinateSystem,
-      });
-
-      onMouseEvent?.({
-        x: screen?.x ?? target.x,
-        y: screen?.y ?? target.y,
-        button: e.button,
-        type: 'double_click',
-      });
+      triggerInteractionClick(
+        e.clientX,
+        e.clientY,
+        'double',
+        'double_click',
+        e.button,
+        'User double-click'
+      );
     },
-    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
+    [interaction.isReady, isInteractive, triggerInteractionClick]
   );
 
   // Handle right-click (context menu)
@@ -1480,27 +1284,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (!isInteractive || !interaction.isReady) return;
 
       e.preventDefault(); // Prevent browser context menu
-
-      const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
-      if (!target) return;
-
-      void interaction.click({
-        x: target.x,
-        y: target.y,
-        clickType: 'right',
-        reason: 'User right-click',
-        coordinateSystem,
-      });
-
-      onMouseEvent?.({
-        x: screen?.x ?? target.x,
-        y: screen?.y ?? target.y,
-        button: 2,
-        type: 'right_click',
-      });
+      triggerInteractionClick(e.clientX, e.clientY, 'right', 'right_click', 2, 'User right-click');
     },
-    [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onMouseEvent]
+    [interaction.isReady, isInteractive, triggerInteractionClick]
   );
 
   // Handle scroll/wheel events
@@ -1536,6 +1322,135 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     },
     [isInteractive, interaction, convertToImageCoordinates, resolveInteractionPoints, onScrollEvent]
   );
+
+  const handleTouchStart = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      interactiveContainerRef.current?.focus();
+
+      if (event.touches.length >= 2) {
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        activeTouchGestureRef.current = {
+          kind: 'pinch',
+          initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialZoom: zoomRef.current,
+        };
+        event.preventDefault();
+        return;
+      }
+
+      const firstTouch = event.touches[0];
+      if (!firstTouch) {
+        return;
+      }
+      activeTouchGestureRef.current = {
+        kind: 'tap',
+        startX: firstTouch.clientX,
+        startY: firstTouch.clientY,
+        moved: false,
+      };
+    },
+    [interaction.isReady, isInteractive]
+  );
+
+  const handleTouchMove = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        return;
+      }
+
+      const activeGesture = activeTouchGestureRef.current;
+      if (!activeGesture) {
+        return;
+      }
+
+      if (activeGesture.kind === 'pinch') {
+        if (event.touches.length < 2) {
+          return;
+        }
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        const nextDistance = getTouchDistance(firstTouch, secondTouch);
+        if (nextDistance > 0 && activeGesture.initialDistance > 0) {
+          updateZoom(activeGesture.initialZoom * (nextDistance / activeGesture.initialDistance));
+        }
+        event.preventDefault();
+        return;
+      }
+
+      const firstTouch = event.touches[0];
+      if (!firstTouch) {
+        return;
+      }
+      const movement = Math.hypot(
+        firstTouch.clientX - activeGesture.startX,
+        firstTouch.clientY - activeGesture.startY
+      );
+      if (movement > 8) {
+        activeTouchGestureRef.current = {
+          ...activeGesture,
+          moved: true,
+        };
+      }
+    },
+    [interaction.isReady, isInteractive, updateZoom]
+  );
+
+  const handleTouchEnd = useCallback(
+    (event: TouchEvent<HTMLDivElement>) => {
+      if (!isInteractive || !interaction.isReady) {
+        activeTouchGestureRef.current = null;
+        return;
+      }
+
+      const activeGesture = activeTouchGestureRef.current;
+      if (!activeGesture) {
+        return;
+      }
+
+      if (event.touches.length >= 2) {
+        const [firstTouch, secondTouch] = Array.from(event.touches);
+        if (!firstTouch || !secondTouch) {
+          return;
+        }
+        activeTouchGestureRef.current = {
+          kind: 'pinch',
+          initialDistance: getTouchDistance(firstTouch, secondTouch),
+          initialZoom: zoomRef.current,
+        };
+        return;
+      }
+
+      if (activeGesture.kind === 'pinch') {
+        activeTouchGestureRef.current = null;
+        return;
+      }
+
+      const touch = event.changedTouches[0] ?? event.touches[0];
+      if (touch && !activeGesture.moved) {
+        suppressNextClickRef.current = true;
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 350);
+        triggerInteractionClick(touch.clientX, touch.clientY, 'left', 'click', 0, 'User tap');
+      }
+      activeTouchGestureRef.current = null;
+      event.preventDefault();
+    },
+    [interaction.isReady, isInteractive, triggerInteractionClick]
+  );
+
+  const handleTouchCancel = useCallback(() => {
+    activeTouchGestureRef.current = null;
+  }, []);
 
   // Handle keyboard events for typing
   const handleKeyDown = useCallback(
@@ -1609,6 +1524,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }
       setTypeInput('');
       setPendingModifier(null);
+      window.setTimeout(() => {
+        typeInputRef.current?.focus();
+      }, 0);
       return;
     }
     void interaction.type({
@@ -1616,7 +1534,44 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       reason: 'User type from live stream key panel',
     });
     setTypeInput('');
+    window.setTimeout(() => {
+      typeInputRef.current?.focus();
+    }, 0);
   }, [interaction, pendingModifier, typeInput]);
+
+  const handleReturnKeySubmit = useCallback(() => {
+    if (!interaction.isReady) {
+      return;
+    }
+
+    void interaction.key({
+      key: 'enter',
+      reason: 'User return key from live stream key panel',
+      modifiers: {
+        command: pendingModifier === 'command' || undefined,
+        option: pendingModifier === 'option' || pendingModifier === 'alt' || undefined,
+        control: pendingModifier === 'control' || undefined,
+        shift: pendingModifier === 'shift' || undefined,
+      },
+    });
+    setPendingModifier(null);
+    window.setTimeout(() => {
+      typeInputRef.current?.focus();
+    }, 0);
+  }, [interaction, pendingModifier]);
+
+  useEffect(() => {
+    if (!showTypePanel) {
+      return;
+    }
+    const focusTimer = window.setTimeout(() => {
+      typeInputRef.current?.focus();
+      typeInputRef.current?.select();
+    }, 0);
+    return () => {
+      window.clearTimeout(focusTimer);
+    };
+  }, [showTypePanel]);
 
   const handleFixedKey = useCallback(
     (key: string) => {
@@ -1752,6 +1707,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     if (!sessionId || !agentId) return;
     setSwitchingStream(true);
     try {
+      requestWebRtcRetryForStream(
+        getWebRtcLiveStreamKey(
+          sessionId,
+          desktopDisplayId != null ? `display-${desktopDisplayId}` : 'display-1'
+        )
+      );
       await p1_desktopTools.desktop(
         {
           action: 'view',
@@ -1786,6 +1747,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       if (!sessionId || !agentId) return;
       setSwitchingStream(true);
       try {
+        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, target.windowId || null));
         const numericWindowId = Number(target.windowId);
         await p1_desktopTools.desktop(
           {
@@ -1938,20 +1900,31 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         return;
       }
       const numericWindowId = extractNumericId(windowId, { prefix: 'window' });
-      await p1_desktopTools.desktop(
-        {
-          action: 'focus',
-          appId,
-          ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
-        },
-        'UI: Focus window from live stream',
-        {
-          agentId: agentId ?? undefined,
-          sessionId: sessionId ?? undefined,
-          source: 'user',
-          userInitiated: true,
+      const focusSelectors = buildDesktopFocusSelectors({
+        appId,
+        appName,
+        windowTitle: windowName,
+        windowId: numericWindowId,
+      });
+
+      for (const selector of focusSelectors) {
+        const result = await p1_desktopTools.desktop(
+          {
+            action: 'focus',
+            ...selector,
+          },
+          'UI: Focus window from live stream',
+          {
+            agentId: agentId ?? undefined,
+            sessionId: sessionId ?? undefined,
+            source: 'user',
+            userInitiated: true,
+          }
+        );
+        if (!result?.isError && result?.success !== false) {
+          return;
         }
-      );
+      }
     } catch (error) {
       console.error('[VisualLiveStreamWindow] Failed to focus window:', error);
     }
@@ -2103,6 +2076,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 </span>
               ) : null}
               <input
+                ref={typeInputRef}
                 value={typeInput}
                 onChange={e => setTypeInput(e.target.value)}
                 onKeyDown={e => {
@@ -2125,6 +2099,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
               >
                 {sendPreviewLabel}
+              </button>
+              <button
+                onClick={handleReturnKeySubmit}
+                className="rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700"
+              >
+                Return
               </button>
             </div>
             <div className="mt-2 grid grid-cols-5 gap-1">
@@ -2255,8 +2235,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     return `${hours}:${minutes}:${seconds}.${ms}`;
   };
 
-  // Show timeline in full variant with multiple frames
-  const showTimeline = !isPreview && hasMultipleFrames;
+  // Show timeline in full variant with multiple frames, or with a Live slot that can switch back to WebRTC.
+  const showTimeline =
+    !isPreview && (hasMultipleFrames || (canSwitchToLiveWebRtc && filteredFrames.length > 0));
 
   return (
     <div
@@ -2295,12 +2276,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           interactiveContainerRef.current = el;
         }}
         className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
-        style={isPreview && !borderless ? { height: `${previewBodyHeight}px` } : undefined}
+        style={{
+          ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
+          ...(isInteractive ? { touchAction: 'none' as const } : {}),
+        }}
         onClick={isInteractive ? handleClick : undefined}
         onPointerDown={isInteractive ? () => interactiveContainerRef.current?.focus() : undefined}
         onDoubleClick={isInteractive ? handleDoubleClick : undefined}
         onContextMenu={isInteractive ? handleContextMenu : undefined}
         onWheel={isInteractive ? handleWheel : undefined}
+        onTouchStart={isInteractive ? handleTouchStart : undefined}
+        onTouchMove={isInteractive ? handleTouchMove : undefined}
+        onTouchEnd={isInteractive ? handleTouchEnd : undefined}
+        onTouchCancel={isInteractive ? handleTouchCancel : undefined}
         onKeyDown={isInteractive ? handleKeyDown : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -2314,87 +2302,54 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <>
             {/* Main image display */}
             <div className="relative flex h-full w-full items-center justify-center p-2">
-              {showWebRtcVideo ? (
-                <video
-                  ref={webRtcVideoRef}
-                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                  style={
-                    zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
-                  }
-                  muted
-                  playsInline
-                  autoPlay
-                />
-              ) : (
-                <SecureImage
-                  ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                  src={frameSrc}
-                  assetId={selectedFrame?.path}
-                  alt={title}
-                  className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                  style={
-                    zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
-                  }
-                  draggable={false}
-                  onLoad={e => {
-                    handleImageLoad(e);
-                    const target = e.currentTarget as HTMLImageElement;
-                    logLiveStream('info', '[LiveStream] Image loaded', {
-                      streamId,
-                      sessionId,
-                      src: frameSrc?.slice(0, 200),
-                      currentSrc: target.currentSrc?.slice(0, 200),
-                      naturalWidth: target.naturalWidth,
-                      naturalHeight: target.naturalHeight,
-                    });
-                    console.log(
-                      `[VisualLiveStreamWindow] Image loaded ${JSON.stringify({
-                        streamId,
-                        sessionId,
-                        src: frameSrc?.slice(0, 120),
-                        currentSrc: target.currentSrc?.slice(0, 120),
-                        naturalWidth: target.naturalWidth,
-                        naturalHeight: target.naturalHeight,
-                      })}`
+              <SecureImage
+                ref={mediaElementRef as React.RefObject<HTMLImageElement>}
+                src={displayedFrameFailed ? undefined : frameSrc}
+                assetId={displayedFramePath ?? undefined}
+                alt={title}
+                className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
+                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                draggable={false}
+                onLoad={e => {
+                  handleImageLoad(e);
+                  if (displayedFramePath) {
+                    setFailedFramePaths(prev =>
+                      prev.includes(displayedFramePath)
+                        ? prev.filter(path => path !== displayedFramePath)
+                        : prev
                     );
-                  }}
-                  onError={e => {
-                    const target = e.currentTarget as HTMLImageElement;
-                    logLiveStream('error', '[LiveStream] Image load error', {
-                      streamId,
-                      sessionId,
-                      src: frameSrc?.slice(0, 200),
-                      currentSrc: target.currentSrc?.slice(0, 200),
-                      complete: target.complete,
-                      naturalWidth: target.naturalWidth,
-                      naturalHeight: target.naturalHeight,
-                      apiBaseUrl:
-                        typeof window !== 'undefined'
-                          ? ((window as any).__API_BASE_URL__ ?? null)
-                          : null,
-                    });
-                    console.error('[VisualLiveStreamWindow] Image load error:', {
-                      src: frameSrc?.slice(0, 80),
-                      currentSrc: target.currentSrc?.slice(0, 80),
-                      complete: target.complete,
-                      naturalWidth: target.naturalWidth,
-                      naturalHeight: target.naturalHeight,
-                    });
-                    const retryState = retryStateRef.current;
-                    if (
-                      desiredFrameSrc &&
-                      retryState.src === desiredFrameSrc &&
-                      !retryState.retried
-                    ) {
-                      retryState.retried = true;
-                      retryState.timeoutId = window.setTimeout(() => {
-                        retryState.timeoutId = null;
-                        setRetryBump(prev => prev + 1);
-                      }, 2000);
-                    }
-                  }}
-                />
-              )}
+                  }
+                }}
+                onError={e => {
+                  const target = e.currentTarget as HTMLImageElement;
+                  if (displayedFramePath) {
+                    setFailedFramePaths(prev =>
+                      prev.includes(displayedFramePath) ? prev : [...prev, displayedFramePath]
+                    );
+                  }
+                  logLiveStream('error', '[LiveStream] Image load error', {
+                    streamId,
+                    sessionId,
+                    path: displayedFramePath,
+                    src: frameSrc?.slice(0, 200),
+                    currentSrc: target.currentSrc?.slice(0, 200),
+                    complete: target.complete,
+                    naturalWidth: target.naturalWidth,
+                    naturalHeight: target.naturalHeight,
+                    apiBaseUrl:
+                      typeof window !== 'undefined'
+                        ? ((window as any).__API_BASE_URL__ ?? null)
+                        : null,
+                  });
+                  console.error('[VisualLiveStreamWindow] Image load error:', {
+                    src: frameSrc?.slice(0, 80),
+                    currentSrc: target.currentSrc?.slice(0, 80),
+                    complete: target.complete,
+                    naturalWidth: target.naturalWidth,
+                    naturalHeight: target.naturalHeight,
+                  });
+                }}
+              />
               {showFramePendingOverlay ? (
                 <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
                   <div className="flex items-center rounded-md border border-slate-700/70 bg-slate-900/85 px-2 py-2 text-xs text-slate-200">
@@ -2402,49 +2357,48 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   </div>
                 </div>
               ) : null}
-              {!showWebRtcVideo &&
-                imageAnnotationOverlays.map(box => {
-                  const borderColor = toRgba(box.color, 0.85);
-                  const fillColor = toRgba(box.color, 0.22);
-                  return (
+              {imageAnnotationOverlays.map(box => {
+                const borderColor = toRgba(box.color, 0.85);
+                const fillColor = toRgba(box.color, 0.22);
+                return (
+                  <div
+                    key={box.id}
+                    className="absolute pointer-events-none z-20"
+                    style={{
+                      left: box.left,
+                      top: box.top,
+                      width: box.width,
+                      height: box.height,
+                    }}
+                  >
                     <div
-                      key={box.id}
-                      className="absolute pointer-events-none z-20"
+                      className="absolute inset-0 rounded-md border-2"
                       style={{
-                        left: box.left,
-                        top: box.top,
-                        width: box.width,
-                        height: box.height,
+                        borderColor,
                       }}
                     >
                       <div
-                        className="absolute inset-0 rounded-md border-2"
+                        className="absolute inset-0 rounded-md animate-pulse"
                         style={{
-                          borderColor,
+                          backgroundColor: fillColor,
                         }}
-                      >
-                        <div
-                          className="absolute inset-0 rounded-md animate-pulse"
-                          style={{
-                            backgroundColor: fillColor,
-                          }}
-                        />
-                      </div>
-                      <div
-                        className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                        title={box.label}
-                        style={{
-                          backgroundColor: borderColor,
-                          color: '#0f172a',
-                        }}
-                      >
-                        {box.label}
-                      </div>
+                      />
                     </div>
-                  );
-                })}
+                    <div
+                      className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                      title={box.label}
+                      style={{
+                        backgroundColor: borderColor,
+                        color: '#0f172a',
+                      }}
+                    >
+                      {box.label}
+                    </div>
+                  </div>
+                );
+              })}
               {/* Click location indicator - only show in full variant */}
-              {!showWebRtcVideo && clickIndicator && !isPreview && (
+              {clickIndicator && !isPreview && (
                 <div
                   className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
                   style={{
@@ -2482,13 +2436,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
             )}
             {isRunning && <Loader2 className="h-6 w-6 animate-spin text-slate-500 mt-4" />}
           </div>
+        ) : hasOnlyEmptyVisualFrames ? (
+          <div className="h-full w-full bg-black" />
         ) : isRunning ? (
           <div className="flex h-full w-full items-center justify-center">
             <div className="flex items-center gap-2 text-slate-400">
               <Loader2 className="h-8 w-8 animate-spin" />
-              {webRtcBootstrapping ? (
-                <span className="text-xs">{t('liveStream.visualWindow.connectingLiveStream')}</span>
-              ) : null}
             </div>
           </div>
         ) : (
@@ -2520,8 +2473,9 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                   key={`${frame.path}-${idx}`}
                   onClick={() => {
                     setCurrentFrameIndex(idx);
-                    // Clear pinned frame when user manually selects a different frame
-                    setPinnedFrameTimestamp(null);
+                    setPinnedFrameTimestamp(frame.timestamp);
+                    setAutoScrollFrames(false);
+                    onChangeStartFrame?.(frame.timestamp);
                   }}
                   className={`flex-shrink-0 cursor-pointer transition-all ${
                     isActive
@@ -2617,6 +2571,30 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
                 </div>
               );
             })}
+            {canSwitchToLiveWebRtc && filteredFrames.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const latestIndex = Math.max(0, filteredFrames.length - 1);
+                  setPinnedFrameTimestamp(null);
+                  setAutoScrollFrames(true);
+                  setCurrentFrameIndex(latestIndex);
+                  onChangeStartFrame?.(null);
+                }}
+                className="flex-shrink-0 transition-all opacity-90 hover:opacity-100 hover:scale-105"
+              >
+                <div className="text-center text-[7px] text-slate-500 mb-0.5 font-mono">LIVE</div>
+                <div
+                  className={`flex h-[35px] w-[56px] items-center justify-center rounded border bg-black text-[10px] font-semibold uppercase tracking-[0.14em] ${
+                    pinnedFrameTimestamp === null
+                      ? 'border-emerald-400 text-emerald-300 ring-1 ring-emerald-400'
+                      : 'border-slate-700 text-slate-400'
+                  }`}
+                >
+                  Live
+                </div>
+              </button>
+            ) : null}
           </div>
         </div>
       )}

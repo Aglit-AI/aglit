@@ -99,6 +99,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const headerBackgroundClass = 'bg-slate-900/70';
   const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
   const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
+  const showComputerButton = Boolean(onOpenComputer);
 
   return (
     <header
@@ -268,10 +269,10 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 <Terminal className="h-4 w-4" />
               </button>
             ) : null}
-            {onOpenComputer ? (
+            {showComputerButton ? (
               <button
                 type="button"
-                onClick={onOpenComputer}
+                onClick={onOpenComputer!}
                 disabled={computerDisabled}
                 className={`flex-shrink-0 inline-flex items-center justify-center rounded-lg bg-slate-700/50 p-1.5 text-slate-300 transition hover:bg-slate-600/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 ${
                   computerDisabled ? 'cursor-not-allowed opacity-50 hover:bg-slate-700/50' : ''

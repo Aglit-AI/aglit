@@ -24,14 +24,20 @@ QA role and goal:
 Steps:
 1. Find bundle id:
    mdls -name kMDItemCFBundleIdentifier -raw /Applications/Meridian.app
-2. Open app:
+2. Before opening Meridian, best-effort quit any already-running Meridian instance so attach does not reuse a stale non-automation process:
+   osascript -e 'tell application "Meridian" to quit' || true
+   pkill -x Meridian || true
+   sleep 2
+3. Open app:
    open -g -a "/Applications/Meridian.app"
-3. Attach debugger with p1_browser navigate:
+4. Attach debugger with p1_browser attach_debugger:
+   action="attach_debugger"
+   electronAutomationAppId="com.meridian.desktop"
+   windowId="electron-automation:com.meridian.desktop"
    runtime="electron-automation"
-   windowId="electron-automation:<bundleId>"
-   electronAutomationAppId="<bundleId>"
-   If that fails once, retry attach one time with app id "meridian".
-4. Create exactly 3 todos and execute these checks:
+   Do not derive the attach target from the bundle id.
+   If attach fails, treat that as an electron-automation configuration blocker instead of inventing alternative app IDs.
+5. Create exactly 3 todos and execute these checks:
    - Create a new file and type "diag-1" in a grid cell.
    - Send exactly "create a checker board".
    - Send exactly "create mock stock price data for the past month".

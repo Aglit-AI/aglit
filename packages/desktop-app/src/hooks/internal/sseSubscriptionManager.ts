@@ -103,12 +103,17 @@ class SSESubscriptionManager {
   // Sessions that user has locally marked as stopped - persists until backend confirms or page refresh
   private localStoppedSessions: Set<string> = new Set();
   private visibilityHandler: (() => void) | null = null;
+  private pageHideHandler: (() => void) | null = null;
+  private pageShowHandler: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
+  private mobileAppStateHandler: (() => void) | null = null;
   private lastVisibilityChange: number = 0;
   private lastEventTime: number = 0;
   private inactivityWatchdogTimer: number | null = null;
   private readonly INACTIVITY_TIMEOUT_MS = 30000; // 30 seconds
   private toolExecutionIds: Map<string, Set<string>> = new Map();
   private toolExecutionAnonCounts: Map<string, number> = new Map();
+  private clientActive = true;
 
   constructor() {
     this.isElectron = typeof window !== 'undefined' && Boolean((window as any).electronAPI);
@@ -123,25 +128,108 @@ class SSESubscriptionManager {
 
     // Handle page visibility changes - Safari/iOS suspends SSE connections when app
     // goes to background. Reconnect when page becomes visible to ensure fresh data.
-    if (typeof document !== 'undefined' && !this.isElectron) {
-      this.visibilityHandler = () => {
-        if (document.visibilityState === 'visible') {
-          const now = Date.now();
-          // Debounce visibility changes - only reconnect if at least 2 seconds have passed
-          if (now - this.lastVisibilityChange < 2000) {
-            return;
-          }
-          this.lastVisibilityChange = now;
+    if (typeof window !== 'undefined' && typeof document !== 'undefined' && !this.isElectron) {
+      this.clientActive = this.computeIsClientActive();
 
-          if (this.listeners.size > 0) {
-            debugLog('👁️ [SSEManager] Page became visible, forcing SSE reconnect...');
-            // Force disconnect and reconnect to get fresh data
-            this.forceReconnect();
-          }
+      const updateClientActivity = (forceInactive: boolean = false) => {
+        const nextActive = forceInactive ? false : this.computeIsClientActive();
+        if (this.clientActive === nextActive) {
+          return;
+        }
+
+        this.clientActive = nextActive;
+        if (!nextActive) {
+          debugLog('⏸️ [SSEManager] Client became inactive, disconnecting active sessions stream');
+          this.disconnect();
+          return;
+        }
+
+        const now = Date.now();
+        if (now - this.lastVisibilityChange < 2000) {
+          return;
+        }
+        this.lastVisibilityChange = now;
+
+        if (this.listeners.size > 0) {
+          debugLog('👁️ [SSEManager] Client became active, forcing SSE reconnect...');
+          this.forceReconnect();
         }
       };
+
+      this.visibilityHandler = () => {
+        updateClientActivity(false);
+      };
+      this.pageHideHandler = () => {
+        updateClientActivity(true);
+      };
+      this.pageShowHandler = () => {
+        updateClientActivity(false);
+      };
+      this.focusHandler = () => {
+        updateClientActivity(false);
+      };
+      this.mobileAppStateHandler = () => {
+        updateClientActivity(false);
+      };
+
       document.addEventListener('visibilitychange', this.visibilityHandler);
+      window.addEventListener('pagehide', this.pageHideHandler);
+      window.addEventListener('pageshow', this.pageShowHandler);
+      window.addEventListener('focus', this.focusHandler);
+      window.addEventListener(
+        'aglitMobileAppStateChange',
+        this.mobileAppStateHandler as unknown as EventListener
+      );
     }
+  }
+
+  private computeIsClientActive(): boolean {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return false;
+    }
+    if (typeof window !== 'undefined') {
+      const mobileState = (window as any).__AGLIT_MOBILE_APP_STATE__;
+      if (typeof mobileState === 'string' && mobileState !== 'active') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private isClientActive(): boolean {
+    return this.isElectron ? true : this.clientActive;
+  }
+
+  private getErrorMessage(error: unknown): string {
+    if (typeof error === 'string') {
+      return error;
+    }
+    if (error instanceof Error) {
+      return error.message;
+    }
+    if (error && typeof error === 'object' && 'message' in error) {
+      const message = (error as { message?: unknown }).message;
+      if (typeof message === 'string') {
+        return message;
+      }
+    }
+    return '';
+  }
+
+  private isTransientStreamLoadFailure(error: unknown): boolean {
+    const message = this.getErrorMessage(error).trim().toLowerCase();
+    if (!message) {
+      return true;
+    }
+    return (
+      message.includes('load failed') ||
+      message.includes('failed to fetch') ||
+      message.includes('network request failed') ||
+      message.includes('network connection was lost') ||
+      message.includes('cancelled') ||
+      message.includes('canceled') ||
+      message.includes('networkerror')
+    );
   }
 
   private getToolExecutionCount(sessionId: string): number {
@@ -518,6 +606,11 @@ class SSESubscriptionManager {
       return;
     }
 
+    if (!this.isClientActive()) {
+      this.updateConnectionState('disconnected');
+      return;
+    }
+
     this.isConnecting = true;
     this.updateConnectionState(this.retryAttempt > 0 ? 'reconnecting' : 'connecting');
     debugLog('🔌 [SSEManager] Connecting to active sessions stream...');
@@ -716,11 +809,19 @@ class SSESubscriptionManager {
       } catch (error) {
         if (controller.signal.aborted) {
           debugLog('🔌 [SSEManager] Connection aborted');
+        } else if (!this.isClientActive()) {
+          debugLog('⏸️ [SSEManager] Stream ended while client was inactive');
+        } else if (this.isTransientStreamLoadFailure(error)) {
+          debugWarn('⚠️ [SSEManager] Transient stream load failure, reconnecting...', error);
         } else {
           console.error('❌ [SSEManager] Stream error:', error);
         }
         this.isConnecting = false;
-        this.scheduleReconnect();
+        if (this.isClientActive()) {
+          this.scheduleReconnect();
+        } else {
+          this.updateConnectionState('disconnected');
+        }
       }
     };
 
@@ -1384,6 +1485,11 @@ class SSESubscriptionManager {
 
   private scheduleReconnect(): void {
     if (this.listeners.size === 0) {
+      this.updateConnectionState('disconnected');
+      return;
+    }
+
+    if (!this.isClientActive()) {
       this.updateConnectionState('disconnected');
       return;
     }

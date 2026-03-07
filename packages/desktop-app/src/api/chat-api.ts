@@ -972,11 +972,7 @@ export class ChatAPI {
     if (targetAgentId && targetAgentId.trim().length > 0 && this.context !== 'public-remote') {
       queryParams.set('agentId', targetAgentId.trim());
     }
-    if (
-      typeof options?.limit === 'number' &&
-      Number.isFinite(options.limit) &&
-      options.limit > 0
-    ) {
+    if (typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0) {
       queryParams.set('limit', String(Math.floor(options.limit)));
     }
 
@@ -1308,7 +1304,7 @@ export class ChatAPI {
     // Desktop/user-remote uses /agents/:agentId/send (requires agentId)
     let path: string;
     if (this.context === 'public-remote') {
-      path = this.getRoutePath(ChatApiEndpoint.SEND_MESSAGE);
+      path = this.getRoutePath(ChatApiEndpoint.SEND_MESSAGE_PUBLIC);
     } else {
       if (!targetAgentId) {
         throw new Error('Agent ID is required for sending messages in non-public context');
@@ -1557,6 +1553,14 @@ export const chatAPI = {
   // Session management methods
   initSession(params: InitSessionParams): Promise<InitSessionResponse> {
     return getChatAPI().initSession(params);
+  },
+
+  sendMessage(
+    message: string,
+    agentId?: string,
+    sessionId?: string
+  ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
+    return getChatAPI().sendMessage(message, agentId, sessionId);
   },
 
   stopChat(sessionId?: string): Promise<StopChatResponse> {

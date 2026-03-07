@@ -16,6 +16,7 @@ import {
 } from 'recharts';
 
 import { typedApi } from '../../api/desktop-api';
+import { getScopedPackageResourceUrl } from '../../config/api';
 import { MarkdownRenderer } from '../MarkdownRenderer';
 
 type WidgetDataDocument = {
@@ -489,6 +490,44 @@ const widgetMatchesScope = (
   return (
     normalizeScopeToken(managedSource.organizationId) === normalizeScopeToken(scopeFilter?.scopeId)
   );
+};
+
+const normalizeWidgetAssetUrl = (
+  url: string | undefined,
+  referenceId?: string | undefined
+): string | undefined => {
+  if (typeof url !== 'string' || url.trim().length === 0) {
+    return undefined;
+  }
+  if (!url.startsWith('/system/package-resources/')) {
+    return url;
+  }
+  return getScopedPackageResourceUrl(url, referenceId);
+};
+
+const normalizeWidgetAssetUrls = (widget: HomeWidgetItem): HomeWidgetItem => {
+  const managedSource = asRecord(widget.managedSource);
+  const referenceId =
+    typeof managedSource?.referenceId === 'string' && managedSource.referenceId.trim().length > 0
+      ? managedSource.referenceId.trim()
+      : undefined;
+
+  return {
+    ...widget,
+    iconUrl: normalizeWidgetAssetUrl(widget.iconUrl, referenceId),
+    media: Array.isArray(widget.media)
+      ? widget.media.map(media => ({
+          ...media,
+          url: normalizeWidgetAssetUrl(media.url, referenceId) ?? media.url,
+          ...(typeof media.thumbnailUrl === 'string'
+            ? {
+                thumbnailUrl:
+                  normalizeWidgetAssetUrl(media.thumbnailUrl, referenceId) ?? media.thumbnailUrl,
+              }
+            : {}),
+        }))
+      : widget.media,
+  };
 };
 
 function MiniLineChart({
@@ -1026,7 +1065,9 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         if (!response?.success) {
           throw new Error(t('home.widgets.loadError'));
         }
-        setWidgets(Array.isArray(response.widgets) ? response.widgets : []);
+        setWidgets(
+          Array.isArray(response.widgets) ? response.widgets.map(normalizeWidgetAssetUrls) : []
+        );
         setError(null);
       } catch (loadError) {
         if (!silent) {

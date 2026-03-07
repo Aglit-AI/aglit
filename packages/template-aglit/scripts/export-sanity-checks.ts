@@ -18,6 +18,8 @@ interface ExportSanityOptions {
   packageRoot: string;
   packageName: string;
   companyLogoUrl?: string;
+  primaryAssistantAgentId: string;
+  primaryAssistantName: string;
   resources: ExportSanityResources;
 }
 
@@ -87,7 +89,14 @@ async function assertFileExists(filePath: string, label: string, errors: string[
 }
 
 export async function assertExportSanity(options: ExportSanityOptions): Promise<void> {
-  const { resources, packageRoot, packageName, companyLogoUrl } = options;
+  const {
+    resources,
+    packageRoot,
+    packageName,
+    companyLogoUrl,
+    primaryAssistantAgentId,
+    primaryAssistantName,
+  } = options;
   const errors: string[] = [];
 
   const agentIds = collectIds('agents', resources.agents || [], errors);
@@ -105,6 +114,36 @@ export async function assertExportSanity(options: ExportSanityOptions): Promise<
     errors
   );
   collectIds('widgets', resources.widgets || [], errors);
+
+  const normalizedPrimaryAssistantAgentId = asTrimmedString(primaryAssistantAgentId);
+  const normalizedPrimaryAssistantName = asTrimmedString(primaryAssistantName);
+  if (!normalizedPrimaryAssistantAgentId) {
+    errors.push('primaryAssistantAgentId is required.');
+  }
+  if (!normalizedPrimaryAssistantName) {
+    errors.push('primaryAssistantName is required.');
+  }
+  if (
+    normalizedPrimaryAssistantAgentId &&
+    !agentIds.has(normalizedPrimaryAssistantAgentId) &&
+    !BUILTIN_AGENT_IDS.has(normalizedPrimaryAssistantAgentId)
+  ) {
+    errors.push(
+      `primaryAssistantAgentId references missing agent: ${normalizedPrimaryAssistantAgentId}`
+    );
+  }
+  if (normalizedPrimaryAssistantAgentId && normalizedPrimaryAssistantName) {
+    const primaryAssistant = resources.agents.find(agentRaw => {
+      const agent = asRecord(agentRaw) || {};
+      return asTrimmedString(agent.id) === normalizedPrimaryAssistantAgentId;
+    });
+    const exportedAgentName = asTrimmedString(asRecord(primaryAssistant)?.name);
+    if (exportedAgentName && exportedAgentName !== normalizedPrimaryAssistantName) {
+      errors.push(
+        `primaryAssistantName "${normalizedPrimaryAssistantName}" does not match agent "${normalizedPrimaryAssistantAgentId}" name "${exportedAgentName}".`
+      );
+    }
+  }
 
   for (const agentRaw of resources.agents || []) {
     const agent = asRecord(agentRaw) || {};

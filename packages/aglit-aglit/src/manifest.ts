@@ -20,6 +20,12 @@ export const AGLIT_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   displayName: 'Aglit',
   companyId: 'aglit.ai',
   companyName: 'Aglit AI',
+  primaryAssistantAgentId: 'aglit-lucas-agent',
+  primaryAssistantName: 'Lucas (Aglit)',
+  primaryAssistantShortDescription: AGLIT_LUCAS_AGENT.shortDescription,
+  primaryAssistantExamplePhrases: AGLIT_LUCAS_AGENT.examplePhrases
+    ?.map(example => example.phrase)
+    .filter((phrase): phrase is string => typeof phrase === 'string' && phrase.trim().length > 0),
   conventions: AGLIT_AGLIT_CONVENTIONS,
   resources: {
     agents: [AGLIT_CLOUDFLARE_SECURITY_AGENT, AGLIT_REDDIT_MODERATION_AGENT, AGLIT_LUCAS_AGENT],

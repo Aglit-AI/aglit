@@ -26,6 +26,14 @@ function run(): void {
   const agent = resources.agents[0];
   assert(agent?.id === MERIDIAN_LUCAS_AGENT_ID, 'Expected Meridian Lucas agent id.');
   assert(agent?.name === 'Lucas (Meridian)', 'Expected Meridian Lucas agent name.');
+  assert(
+    manifest.primaryAssistantAgentId === MERIDIAN_LUCAS_AGENT_ID,
+    'Manifest should define the Meridian Lucas agent as the primary assistant.'
+  );
+  assert(
+    manifest.primaryAssistantName === 'Lucas (Meridian)',
+    'Manifest should define Lucas (Meridian) as the primary assistant.'
+  );
   assert(!agent?.securityConfig, 'Meridian Lucas should not enforce profile constraints.');
   assert(Array.isArray(agent?.toolIds), 'Expected Meridian Lucas toolIds to be configured.');
   const requiredTools = [
@@ -63,10 +71,16 @@ function run(): void {
 
     if (taskTemplate.id === 'meridian-smoke-test-on-demand') {
       assert(
-        /attach debugger|runtime="electron-automation"|windowId="electron-automation/i.test(
+        /attach_debugger|action="attach_debugger"|electronAutomationAppId="com\.meridian\.desktop"|windowId="electron-automation:com\.meridian\.desktop"/i.test(
           message
         ),
-        'Smoke test should explicitly describe CDP debugger attachment.'
+        'Smoke test should explicitly describe attach_debugger with the Meridian automation app id.'
+      );
+      assert(
+        /quit any already-running Meridian instance|osascript -e 'tell application "Meridian" to quit'|pkill -x Meridian/i.test(
+          message
+        ),
+        'Smoke test should require a best-effort Meridian quit before relaunching for attach.'
       );
       assert(
         /create a checker board/i.test(message),

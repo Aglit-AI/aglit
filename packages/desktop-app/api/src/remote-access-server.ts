@@ -371,6 +371,14 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   };
+  const isReferenceScopedRemoteAccess = (req: any): boolean =>
+    req?.apiKeyValidationSource === 'aglit_reference' || Boolean(req?.aglitAccess?.referenceId);
+  const rejectReferenceScopedAccess = (res: any, resourceLabel: string) =>
+    res.status(403).json({
+      error: 'Forbidden',
+      code: 'AGLIT_REFERENCE_SCOPE_ONLY',
+      message: `API key is scoped to a package reference and cannot access ${resourceLabel}.`,
+    });
   const DEMO_DOMAIN_ROOT =
     (process.env.REMOTE_DEMO_DOMAIN_ROOT || 'demo.aglit.ai').trim().toLowerCase() ||
     'demo.aglit.ai';
@@ -602,6 +610,8 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
         });
       }
 
+      req.apiKeyValidationSource = validation.source;
+      req.aglitAccess = validation.aglitAccess ?? null;
       next();
     } catch (error) {
       console.error('❌ [RemoteAccess] API key validation error:', error);
@@ -619,6 +629,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const proxyAgentRoutesToMainServer = async (req: any, res: any) => {
     try {
+      if (isReferenceScopedRemoteAccess(req)) {
+        return rejectReferenceScopedAccess(res, 'agent resources');
+      }
       const agentId = req.params.agentId;
       if (!agentId) {
         return res.status(400).json({ error: 'agentId is required' });
@@ -1241,6 +1254,12 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
 
   const proxyRequestToMainServer = async (req: any, res: any) => {
     try {
+      if (
+        isReferenceScopedRemoteAccess(req) &&
+        !String(req.path || '').startsWith('/system/package-resources/')
+      ) {
+        return rejectReferenceScopedAccess(res, 'non-package API routes');
+      }
       const targetUrl = `${getMainServerUrl()}${req.originalUrl}`;
       const headers: Record<string, string> = {
         ...(req.headers.authorization ? { Authorization: req.headers.authorization } : {}),
@@ -1474,6 +1493,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy root-level /session-assets requests (requires API key)
   app.use('/session-assets', requireApiKey, async (req: any, res: any) => {
     try {
+      if (isReferenceScopedRemoteAccess(req)) {
+        return rejectReferenceScopedAccess(res, 'session assets');
+      }
       const agentId = req.resolvedAgent?.agentId;
       const rawPath = req.path || '/';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
@@ -1883,6 +1905,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Handler for proxying session-live-streams
   const sessionLiveStreamsHandler = async (req: any, res: any) => {
     try {
+      if (isReferenceScopedRemoteAccess(req)) {
+        return rejectReferenceScopedAccess(res, 'session live streams');
+      }
       const agentId = req.resolvedAgent?.agentId;
       if (!agentId) {
         return res.status(400).json({
@@ -2032,6 +2057,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // Proxy /terminal/* endpoints for terminal SSE streams and interactions
   const terminalProxyHandler = async (req: any, res: any) => {
     try {
+      if (isReferenceScopedRemoteAccess(req)) {
+        return rejectReferenceScopedAccess(res, 'terminal resources');
+      }
       const rawPath = req.path || '';
       const normalizedPath = rawPath.startsWith('/') ? rawPath : `/${rawPath}`;
 
@@ -2147,6 +2175,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
   // NOTE: Also keep /provider-invocations for backward compatibility with external clients
   withChatApiPrefixes(prefix => {
     const handleProviderInvocationProxy = async (req: any, res: any) => {
+      if (isReferenceScopedRemoteAccess(req)) {
+        return rejectReferenceScopedAccess(res, 'provider invocation routes');
+      }
       const agentId = req.resolvedAgent?.agentId;
 
       if (!agentId) {
@@ -2300,6 +2331,9 @@ export function createRemoteAccessServer(_config: RemoteAccessServerConfig = {})
     path === '/auth' || path.startsWith('/auth/') || path.endsWith('/history');
 
   const proxySessionRequest = async (req: any, res: any) => {
+    if (isReferenceScopedRemoteAccess(req)) {
+      return rejectReferenceScopedAccess(res, 'chat sessions');
+    }
     const agentId =
       req.resolvedAgent?.agentId ||
       (typeof req.query?.agentId === 'string' && req.query.agentId.trim().length > 0

@@ -25,11 +25,9 @@ interface AglitCardRailProps {
 
 export const AglitCardRail = React.memo(function AglitCardRail({
   items,
-  animationSeconds = 180,
   centerTrack = false,
 }: AglitCardRailProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
-  const [isInteracting, setIsInteracting] = React.useState(false);
   const dragStateRef = React.useRef({
     pointerId: -1,
     startX: 0,
@@ -40,15 +38,10 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     () => items.filter(item => item.title.trim().length > 0),
     [items]
   );
-  const loopItems = React.useMemo(
-    () => (visibleItems.length > 1 ? [...visibleItems, ...visibleItems] : visibleItems),
-    [visibleItems]
-  );
   const beginInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     dragStateRef.current.pointerId = event.pointerId;
     dragStateRef.current.startX = event.clientX;
     dragStateRef.current.startY = event.clientY;
-    setIsInteracting(true);
   }, []);
   const trackInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (dragStateRef.current.pointerId !== event.pointerId) {
@@ -62,7 +55,6 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   }, []);
   const endInteraction = React.useCallback(() => {
     dragStateRef.current.pointerId = -1;
-    setIsInteracting(false);
   }, []);
   const handleItemClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, onClick?: () => void) => {
@@ -87,8 +79,6 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     <div
       ref={scrollRef}
       className="overflow-x-auto pb-1"
-      onMouseEnter={() => setIsInteracting(true)}
-      onMouseLeave={() => setIsInteracting(false)}
       onPointerDown={beginInteraction}
       onPointerMove={trackInteraction}
       onPointerUp={endInteraction}
@@ -102,30 +92,14 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         event.preventDefault();
       }}
     >
-      <style>
-        {`
-          @keyframes aglit-card-rail-loop {
-            from { transform: translateX(0); }
-            to { transform: translateX(-50%); }
-          }
-        `}
-      </style>
-      <div
-        className={`flex w-max gap-3 pr-2 ${centerTrack ? 'mx-auto' : ''}`}
-        style={
-          visibleItems.length > 1 && !isInteracting
-            ? { animation: `aglit-card-rail-loop ${animationSeconds}s linear infinite` }
-            : undefined
-        }
-      >
-        {loopItems.map((item, index) => {
+      <div className={`flex w-max gap-3 pr-2 ${centerTrack ? 'mx-auto' : ''}`}>
+        {visibleItems.map(item => {
           const Icon = item.icon;
           const shouldCenterContent = item.centerContent === true;
           const isCompact = item.compact === true;
           const isItalicTitle = item.italicTitle === true;
           const isSimpleCenteredCard =
             shouldCenterContent && !item.eyebrow && !item.description && !item.actionLabel;
-          const renderKey = `${item.id}-${index}`;
           const baseCardClassName = isCompact
             ? 'h-[3.25rem] w-[15.5rem] px-3 py-1.5'
             : 'h-[5.5rem] w-[14rem] px-3 py-2.5';
@@ -199,7 +173,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
           if (item.onClick) {
             return (
               <button
-                key={renderKey}
+                key={item.id}
                 type="button"
                 onClick={event => handleItemClick(event, item.onClick)}
                 disabled={item.disabled}
@@ -214,7 +188,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
 
           return (
             <div
-              key={renderKey}
+              key={item.id}
               className={`flex ${baseCardClassName} shrink-0 flex-col rounded-2xl border border-slate-400/20 bg-slate-900/35 ${
                 shouldCenterContent ? 'items-center justify-center text-center' : 'text-left'
               }`}

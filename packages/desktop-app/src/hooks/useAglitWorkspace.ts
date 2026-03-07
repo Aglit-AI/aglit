@@ -10,7 +10,7 @@ import { useAglitAccessStore } from '@/stores/aglitAccessStore';
 import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
 import { useAgentStore } from '@/stores/agentStore';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { ROOT_AGENT_ID } from '../components/chat/dialog/types';
 
@@ -19,12 +19,25 @@ type AglitReferencesResponse = {
   references?: AglitReferenceSummary[];
 };
 
+type AglitReferenceSyncResponse = {
+  success?: boolean;
+  error?: string;
+};
+
 const toTrimmedString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
     return undefined;
   }
   const trimmed = value.trim();
   return trimmed.length > 0 ? trimmed : undefined;
+};
+
+const normalizePhraseList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
 };
 
 const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
@@ -66,6 +79,7 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
       primaryAssistantAgentId: toTrimmedString(value.primaryAssistantAgentId),
       primaryAssistantName: toTrimmedString(value.primaryAssistantName),
       primaryAssistantShortDescription: toTrimmedString(value.primaryAssistantShortDescription),
+      primaryAssistantExamplePhrases: normalizePhraseList(value.primaryAssistantExamplePhrases),
     };
 
     if (normalizedReference.id.length === 0 || normalizedReference.slug.length === 0) {
@@ -77,14 +91,68 @@ const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
   return normalized;
 };
 
+const buildReferenceScopeIdentity = (reference: AglitReferenceSummary): string | null => {
+  const slug = reference.slug.trim().toLowerCase();
+  const companyId = (reference.companyId ?? '').trim().toLowerCase();
+  const organizationId = (reference.organizationId ?? '').trim().toLowerCase();
+  const teamId = (reference.teamId ?? '').trim().toLowerCase();
+
+  if (!slug && !companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return `slug=${slug}|company=${companyId}|organization=${organizationId}|team=${teamId}`;
+};
+
+const shouldPreferReference = (
+  candidate: AglitReferenceSummary,
+  current: AglitReferenceSummary
+): boolean => {
+  const candidateHasPrimaryAssistant = Boolean(candidate.primaryAssistantAgentId?.trim());
+  const currentHasPrimaryAssistant = Boolean(current.primaryAssistantAgentId?.trim());
+  if (candidateHasPrimaryAssistant !== currentHasPrimaryAssistant) {
+    return candidateHasPrimaryAssistant;
+  }
+
+  const candidateSpecificity =
+    Number(Boolean(candidate.teamId || candidate.teamName)) * 4 +
+    Number(Boolean(candidate.organizationId || candidate.organizationName)) * 2 +
+    Number(Boolean(candidate.companyId || candidate.companyName));
+  const currentSpecificity =
+    Number(Boolean(current.teamId || current.teamName)) * 4 +
+    Number(Boolean(current.organizationId || current.organizationName)) * 2 +
+    Number(Boolean(current.companyId || current.companyName));
+  if (candidateSpecificity !== currentSpecificity) {
+    return candidateSpecificity > currentSpecificity;
+  }
+
+  return candidate.id.localeCompare(current.id) > 0;
+};
+
+const dedupeReferencesById = (references: AglitReferenceSummary[]): AglitReferenceSummary[] => {
+  const dedupedByScope = new Map<string, AglitReferenceSummary>();
+  for (const reference of references) {
+    const scopeIdentity = buildReferenceScopeIdentity(reference) || reference.id;
+    const existing = dedupedByScope.get(scopeIdentity);
+    if (!existing || shouldPreferReference(reference, existing)) {
+      dedupedByScope.set(scopeIdentity, reference);
+    }
+  }
+  return Array.from(dedupedByScope.values());
+};
+
 const shouldUseDirectRemoteReferenceFetch = (): boolean => {
   if (typeof window === 'undefined') {
     return false;
   }
 
+  const params = new URLSearchParams(window.location.search ?? '');
+  const aglitReferenceId = params.get('aglitReferenceId');
+  const hasAglitReferenceId =
+    typeof aglitReferenceId === 'string' && aglitReferenceId.trim().length > 0;
   const chatMode = (window as any).__CHAT_MODE__;
-  if (chatMode === 'public') {
-    return false;
+  if (hasAglitReferenceId && (chatMode === 'public' || chatMode === 'user')) {
+    return true;
   }
   if (chatMode === 'user' || chatMode === 'two-factor') {
     return true;
@@ -108,6 +176,8 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
     return null;
   }
 
+  const params = new URLSearchParams(window.location.search ?? '');
+  const aglitReferenceId = params.get('aglitReferenceId')?.trim() || '';
   const candidateBases = Array.from(
     new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
   );
@@ -117,8 +187,11 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
 
   for (const baseUrl of candidateBases) {
     try {
+      const queryString = aglitReferenceId
+        ? `?referenceId=${encodeURIComponent(aglitReferenceId)}`
+        : '';
       const response = await fetch(
-        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references`,
+        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references${queryString}`,
         {
           method: 'GET',
           headers: {
@@ -143,8 +216,57 @@ const loadDirectRemoteReferences = async (): Promise<AglitReferenceSummary[] | n
   return null;
 };
 
+const syncDirectRemoteReferences = async (): Promise<boolean> => {
+  if (!shouldUseDirectRemoteReferenceFetch()) {
+    return false;
+  }
+
+  const candidateBases = Array.from(
+    new Set([getDesktopDirectUrl(), window.location.origin].filter(Boolean) as string[])
+  );
+  if (candidateBases.length === 0) {
+    return false;
+  }
+
+  for (const baseUrl of candidateBases) {
+    try {
+      const response = await fetch(
+        `${baseUrl.replace(/\/$/, '')}/system/package-resources/references/sync-server`,
+        {
+          method: 'POST',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            ...getRemoteUserAuthHeaders(),
+          },
+          credentials: 'include',
+          body: JSON.stringify({}),
+        }
+      );
+
+      if (!response.ok) {
+        continue;
+      }
+
+      const payload = (await response
+        .json()
+        .catch(() => null)) as AglitReferenceSyncResponse | null;
+      if (payload?.success === false) {
+        continue;
+      }
+
+      return true;
+    } catch {
+      continue;
+    }
+  }
+
+  return false;
+};
+
 export function useAglitWorkspace(options?: { forcedReferenceId?: string | null }) {
   const agents = useAgentStore(state => state.agents);
+  const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useAglitAccessStore(state => state.activeAccess);
   const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
   const hasPersistedSelectedAglitId = useSelectedAglitStore(
@@ -153,33 +275,85 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadReferences = useCallback(async (): Promise<AglitReferenceSummary[]> => {
+    const remoteReferences = await loadDirectRemoteReferences();
+    const normalized =
+      remoteReferences ??
+      normalizeReferences(
+        (
+          await typedApi.call<AglitReferencesResponse>({
+            method: 'GET',
+            path: '/system/package-resources/references',
+          })
+        )?.references
+      );
+
+    return dedupeReferencesById(normalized);
+  }, []);
+
+  const refreshWorkspaces = useCallback(async () => {
+    setRefreshing(true);
+
+    try {
+      if (shouldUseDirectRemoteReferenceFetch()) {
+        const synced = await syncDirectRemoteReferences();
+        if (!synced) {
+          throw new Error('Failed to sync remote Aglit workspaces.');
+        }
+      } else {
+        const response = await typedApi.call<AglitReferenceSyncResponse>({
+          method: 'POST',
+          path: '/system/package-resources/references/sync-server',
+          body: {},
+        });
+        if (!response?.success) {
+          throw new Error(response?.error || 'Failed to sync Aglit workspaces.');
+        }
+      }
+
+      const [referencesResult, agentsResult] = await Promise.allSettled([
+        loadReferences(),
+        refreshAgents(),
+      ]);
+
+      if (referencesResult.status === 'fulfilled') {
+        setReferences(referencesResult.value);
+      } else {
+        throw referencesResult.reason;
+      }
+
+      if (agentsResult.status === 'rejected') {
+        console.warn(
+          '[useAglitWorkspace] Failed to refresh agents after workspace sync:',
+          agentsResult.reason
+        );
+      }
+    } catch (error) {
+      console.warn(
+        '[useAglitWorkspace] Failed to refresh Aglit workspaces:',
+        error instanceof Error ? error.message : error
+      );
+
+      try {
+        setReferences(await loadReferences());
+      } catch {
+        // Keep existing references when reload also fails.
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [loadReferences, refreshAgents]);
 
   useEffect(() => {
     let cancelled = false;
-
-    const loadReferences = async () => {
+    const loadWorkspaceReferences = async () => {
       setLoading(true);
       try {
-        const remoteReferences = await loadDirectRemoteReferences();
-        const normalized =
-          remoteReferences ??
-          normalizeReferences(
-            (
-              await typedApi.call<AglitReferencesResponse>({
-                method: 'GET',
-                path: '/system/package-resources/references',
-              })
-            )?.references
-          );
-
+        const nextReferences = await loadReferences();
         if (!cancelled) {
-          const dedupedById = new Map<string, AglitReferenceSummary>();
-          for (const reference of normalized) {
-            if (!dedupedById.has(reference.id)) {
-              dedupedById.set(reference.id, reference);
-            }
-          }
-          setReferences(Array.from(dedupedById.values()));
+          setReferences(nextReferences);
         }
       } catch {
         if (!cancelled) {
@@ -192,12 +366,12 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
       }
     };
 
-    void loadReferences();
+    void loadWorkspaceReferences();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [activeAccess?.referenceId, loadReferences, options?.forcedReferenceId]);
 
   const rootAgent = useMemo(
     () => agents.find(agent => agent.id === ROOT_AGENT_ID) ?? null,
@@ -212,7 +386,7 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   const forcedReferenceId = options?.forcedReferenceId?.trim() || null;
   const canShowWorkspaceSelector = useMemo(() => {
     if (forcedReferenceId) {
-      return workspaces.filter(workspace => workspace.kind === 'reference').length > 1;
+      return false;
     }
     return workspaces.length > 1;
   }, [forcedReferenceId, workspaces]);
@@ -273,7 +447,9 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   return {
     canShowWorkspaceSelector,
     loading,
+    refreshing,
     references,
+    refreshWorkspaces,
     workspaces,
     selectedWorkspace,
     setSelectedWorkspaceId: setSelectedAglitId,

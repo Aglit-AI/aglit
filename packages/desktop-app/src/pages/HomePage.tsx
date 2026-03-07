@@ -48,6 +48,16 @@ import {
   Wrench,
 } from 'lucide-react';
 
+import { chatAPI } from '../api/chat-api';
+import { usePageStore } from '../stores/pageStore';
+import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
+import {
+  getChatLaunchError,
+  getChatLaunchSessionId,
+  resolveLatestChatSessionId,
+} from '../utils/chatLaunchResult';
+import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
+
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
@@ -159,7 +169,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [t]);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
-  const { data: tasks = [] } = useTasks();
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const forcedReferenceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -180,9 +191,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     }
     return null;
   }, []);
+  const isScopedRemoteAglit = forcedReferenceId !== null;
+  const { data: tasks = [] } = useTasks();
   const {
     canShowWorkspaceSelector,
     references: availableAglitReferences,
+    refreshing: refreshingWorkspaces,
+    refreshWorkspaces,
     workspaces,
     selectedWorkspace,
     setSelectedWorkspaceId,
@@ -192,6 +207,17 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     [availableAglitReferences]
   );
   const runTaskMutation = useRunTask();
+  const sessionApiConfig = useMemo(() => {
+    if (!forcedReferenceId) {
+      return undefined;
+    }
+    return {
+      buildInitSessionPath: (targetAgentId: string | null | undefined) =>
+        targetAgentId ? `/chats/init?agentId=${encodeURIComponent(targetAgentId)}` : null,
+      buildStopChatPath: (sessionId: string, _agentId: string) =>
+        `/chats/${encodeURIComponent(sessionId)}/stop`,
+    };
+  }, [forcedReferenceId]);
   const setCurrentAgent = useAgentStore(state => state.setCurrentAgent);
   const openSettings = useSettingsStore(state => state.openSettings);
   const [_remoteConfigStatus, setRemoteConfigStatus] = useState<Record<string, boolean>>({});
@@ -199,6 +225,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     provider: Provider;
     model?: string;
   }> => {
+    if (isScopedRemoteAglit) {
+      return {
+        provider: preferredProviderRef.current,
+        model: preferredModelRef.current,
+      };
+    }
+
     try {
       const { chatProvider: provider, chatModel: model } = await fetchProviderSettings();
       const safeModel = model ?? undefined;
@@ -221,7 +254,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         model: preferredModelRef.current,
       };
     }
-  }, []);
+  }, [isScopedRemoteAglit]);
   const [showChatDialog, setShowChatDialog] = useState(false);
   const [sessionAgentId, setSessionAgentId] = useState('');
   const [, setSessionProvider] = useState<Provider>('codex');
@@ -418,7 +451,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   // Check remote configuration status for all agents using individual status endpoints
   // Use deferred execution to not block initial render
   useEffect(() => {
-    if (agents.length === 0) return;
+    if (isScopedRemoteAglit || agents.length === 0) return;
 
     // Use setTimeout to defer the status checks after the initial render
     const deferredCheck = () => {
@@ -486,7 +519,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       clearTimeout(initialCheckTimer);
       clearInterval(interval);
     };
-  }, [scopedAgents]);
+  }, [agents.length, isScopedRemoteAglit, scopedAgents]);
 
   const featuredAgents = useMemo(
     () =>
@@ -529,6 +562,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return;
     }
 
+    if (isScopedRemoteAglit && pendingNavigation.session?.id) {
+      setCurrentView('chat');
+      navigateToRemoteScopedChatSession(pendingNavigation.session.id, { mode: 'text' });
+      consumeNavigation();
+      return;
+    }
+
     applyRootAgentContext(null);
     setSessionAgentId(pendingNavigation.agentId);
     setSessionProvider(pendingNavigation.provider);
@@ -542,7 +582,13 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     setChatDialogKey(prev => prev + 1);
     setShowChatDialog(true);
     consumeNavigation();
-  }, [applyRootAgentContext, consumeNavigation, pendingNavigation]);
+  }, [
+    applyRootAgentContext,
+    consumeNavigation,
+    isScopedRemoteAglit,
+    pendingNavigation,
+    setCurrentView,
+  ]);
 
   const handleLaunchAgent = useCallback(
     async (
@@ -580,6 +626,44 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           timestamp: Date.now(),
           mode: 'session_dialog',
         });
+
+        if (isScopedRemoteAglit && !canUseWindowedOverlay) {
+          const launchResult = await chatAPI.initSession({
+            agentId,
+            aglitReferenceId: forcedReferenceId ?? undefined,
+            userInitiated: true,
+            focus: false,
+          });
+          const resolvedSessionId =
+            getChatLaunchSessionId(launchResult) ??
+            (await resolveLatestChatSessionId(agentId)) ??
+            '';
+          if (!resolvedSessionId) {
+            throw new Error(
+              getChatLaunchError(launchResult, 'Failed to initialize scoped remote chat')
+            );
+          }
+
+          setCurrentView('chat');
+          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: effectiveMode });
+          if (shouldAutoLaunch) {
+            const sendResult = await chatAPI.sendMessage(
+              starterMessage,
+              agentId,
+              resolvedSessionId
+            );
+            if (!sendResult?.success) {
+              throw new Error(sendResult?.error || 'Failed to send message');
+            }
+          }
+          void loadRecentConversations();
+          if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              void loadRecentConversations();
+            }, 1500);
+          }
+          return;
+        }
 
         if (effectiveMode === 'voice') {
           const opened = enableWindowedOverlay(agentId, null, 'voice', {
@@ -637,10 +721,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       AGLIT_ASSISTANT_ID,
       agents,
       applyRootAgentContext,
+      canUseWindowedOverlay,
       enableWindowedOverlay,
       fetchPreferredProvider,
+      forcedReferenceId,
+      isScopedRemoteAglit,
+      loadRecentConversations,
       preferredUIMode,
       sessionExampleTagFilter,
+      setCurrentView,
     ]
   );
 
@@ -689,6 +778,8 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 workspaces={workspaces}
                 selectedId={selectedWorkspace.id}
                 onChange={handleWorkspaceChange}
+                onRefresh={refreshWorkspaces}
+                refreshing={refreshingWorkspaces}
               />
             </div>
           ) : null}
@@ -793,124 +884,128 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
           </section>
 
           {/* Build Something New Section */}
-          <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
-            <div className="flex items-center gap-2 mb-4">
-              <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
-              <div>
-                <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
-                  {t('home.buildSection.title')}
-                </h2>
-                <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
+          {!isScopedRemoteAglit ? (
+            <section className="mb-6 pt-2 sm:mb-8 sm:pt-3">
+              <div className="flex items-center gap-2 mb-4">
+                <Sparkles className="h-3.5 w-3.5 text-sky-400 sm:h-4 sm:w-4" />
+                <div>
+                  <h2 className="chat-title-script text-base font-semibold text-slate-50 sm:text-lg">
+                    {t('home.buildSection.title')}
+                  </h2>
+                  <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
+                </div>
               </div>
-            </div>
-            <div className="overflow-x-auto pb-1">
-              <div className="inline-flex min-w-max gap-3">
-                {/* Build Agents Card */}
-                <button
-                  type="button"
-                  onClick={openBuildAgentDialog}
-                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
-                >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <Bot className="h-3.5 w-3.5 text-slate-50" />
-                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                      {t('builder.agents.title')}
-                    </span>
-                  </div>
-                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                    {t('builder.agents.description')}
-                  </p>
-                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                    <span>{t('home.build')}</span>
-                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
+              <div className="overflow-x-auto pb-1">
+                <div className="inline-flex min-w-max gap-3">
+                  {/* Build Agents Card */}
+                  <button
+                    type="button"
+                    onClick={openBuildAgentDialog}
+                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Bot className="h-3.5 w-3.5 text-slate-50" />
+                      <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                        {t('builder.agents.title')}
+                      </span>
+                    </div>
+                    <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                      {t('builder.agents.description')}
+                    </p>
+                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                      <span>{t('home.build')}</span>
+                      <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
 
-                {/* Build Tools Card */}
-                <button
-                  type="button"
-                  onClick={openBuildToolDialog}
-                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
-                >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <Wrench className="h-3.5 w-3.5 text-slate-50" />
-                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                      {t('builder.tools.title')}
-                    </span>
-                  </div>
-                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                    {t('builder.tools.description')}
-                  </p>
-                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                    <span>{t('home.build')}</span>
-                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
+                  {/* Build Tools Card */}
+                  <button
+                    type="button"
+                    onClick={openBuildToolDialog}
+                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <Wrench className="h-3.5 w-3.5 text-slate-50" />
+                      <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                        {t('builder.tools.title')}
+                      </span>
+                    </div>
+                    <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                      {t('builder.tools.description')}
+                    </p>
+                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                      <span>{t('home.build')}</span>
+                      <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
 
-                {/* Build Tasks Card */}
-                <button
-                  type="button"
-                  onClick={openBuildTaskDialog}
-                  className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
-                >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
-                    <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
-                      {t('builder.tasks.title')}
-                    </span>
-                  </div>
-                  <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
-                    {t('builder.tasks.description')}
-                  </p>
-                  <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
-                    <span>{t('home.build')}</span>
-                    <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
+                  {/* Build Tasks Card */}
+                  <button
+                    type="button"
+                    onClick={openBuildTaskDialog}
+                    className="group flex w-[14.75rem] shrink-0 flex-col rounded-xl border border-sky-400/25 bg-slate-950/70 p-2.5 text-left transition hover:border-sky-400/45 hover:bg-slate-950/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/60 sm:w-[15.5rem] sm:p-3"
+                  >
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <CalendarClock className="h-3.5 w-3.5 text-slate-50" />
+                      <span className="text-[11px] font-semibold text-slate-50 sm:text-xs">
+                        {t('builder.tasks.title')}
+                      </span>
+                    </div>
+                    <p className="mb-2 text-[10px] text-slate-400 line-clamp-2 sm:text-[11px]">
+                      {t('builder.tasks.description')}
+                    </p>
+                    <div className="mt-auto inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-1 text-[10px] font-semibold text-sky-200 transition group-hover:border-sky-400/50 group-hover:bg-sky-500/20 group-hover:text-sky-100 sm:px-2.5 sm:text-[11px]">
+                      <span>{t('home.build')}</span>
+                      <ChevronRight className="h-3 w-3 transition group-hover:translate-x-0.5" />
+                    </div>
+                  </button>
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          ) : null}
 
           {/* Anywhere Access Banner */}
-          <section className="mt-6 sm:mt-8">
-            <button
-              type="button"
-              onClick={() => openSettings()}
-              className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
-            >
-              <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
-                <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
-                  {t('home.anywhereAccess.enablePrompt')}
-                </p>
-                <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 sm:text-xs">
-                  <Smartphone className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
-                  <a
-                    href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                    onClick={e => e.stopPropagation()}
-                  >
-                    {t('home.anywhereAccess.downloadApp')}
-                  </a>
-                  <span>{t('home.anywhereAccess.or')}</span>
-                  <a
-                    href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
-                    onClick={e => e.stopPropagation()}
-                  >
-                    {t('home.anywhereAccess.downloadAndroidApp')}
-                  </a>{' '}
-                  {t('home.anywhereAccess.bestExperience')}
-                </p>
-              </div>
-            </button>
-          </section>
+          {!isScopedRemoteAglit ? (
+            <section className="mt-6 sm:mt-8">
+              <button
+                type="button"
+                onClick={() => openSettings()}
+                className="flex w-full items-center gap-3 rounded-xl border border-sky-400/20 bg-gradient-to-r from-slate-900/80 via-slate-900/60 to-slate-900/80 px-3 py-2.5 text-left transition hover:border-sky-400/40 hover:bg-slate-900/90 cursor-pointer sm:gap-4 sm:px-4 sm:py-3"
+              >
+                <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full border border-sky-400/30 bg-sky-500/20 sm:h-10 sm:w-10">
+                  <Globe className="h-[18px] w-[18px] text-sky-400 sm:h-5 sm:w-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-slate-200 leading-relaxed sm:text-sm">
+                    {t('home.anywhereAccess.enablePrompt')}
+                  </p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400 sm:text-xs">
+                    <Smartphone className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
+                    <a
+                      href="https://apps.apple.com/us/app/aglit-ai/id6754395814"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      {t('home.anywhereAccess.downloadApp')}
+                    </a>
+                    <span>{t('home.anywhereAccess.or')}</span>
+                    <a
+                      href="https://play.google.com/store/apps/details?id=ai.aglit.mobile"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      {t('home.anywhereAccess.downloadAndroidApp')}
+                    </a>{' '}
+                    {t('home.anywhereAccess.bestExperience')}
+                  </p>
+                </div>
+              </button>
+            </section>
+          ) : null}
         </div>
       </div>
 
@@ -935,6 +1030,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             headerVariant="publicChat"
             sessionContext={sessionContext}
             examplePhraseTagFilter={sessionExampleTagFilter}
+            sessionApiConfig={sessionApiConfig}
             voiceInputModeOverride="voice"
             allowAppCapture={true}
           />

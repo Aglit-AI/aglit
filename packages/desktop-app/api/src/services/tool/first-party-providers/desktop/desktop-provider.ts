@@ -288,7 +288,13 @@ export class DesktopProvider {
         'select_menu',
       ]);
       const action = (args as any)?.action as string | undefined;
-      const needsLock = action ? DESKTOP_LOCKED_ACTIONS.has(action) : true;
+      const isUserInitiatedInput =
+        action !== undefined &&
+        ['click', 'key', 'type', 'scroll', 'drag', 'move_cursor'].includes(action) &&
+        ((args as any)?.__userInitiated === true ||
+          (args as any)?.initiatedBy === 'user' ||
+          (args as any)?.source === 'user');
+      const needsLock = action ? DESKTOP_LOCKED_ACTIONS.has(action) && !isUserInitiatedInput : true;
 
       const execute = () => tool.execute(args, context);
       const result = needsLock

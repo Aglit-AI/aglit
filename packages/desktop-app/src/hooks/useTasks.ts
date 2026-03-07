@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { executeTool } from './useToolsAPI';
+import { buildManagedSourceStableKey, resolveManagedTaskSource } from '../utils/aglitWorkspace';
 import { requireTouchId, shouldRequireTouchId } from '../utils/touchId';
 
 const taskKeys = {
@@ -47,6 +48,45 @@ export type RunTaskResponse = {
 export type CreateTaskRequest = ApiCreateTaskRequest;
 export type UpdateTaskRequest = ApiUpdateTaskRequest;
 
+const toTimestamp = (value: unknown): number => {
+  if (typeof value !== 'string') {
+    return 0;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const shouldPreferTask = (candidate: Task, current: Task): boolean => {
+  const candidateUpdatedAt = toTimestamp((candidate as { updatedAt?: unknown }).updatedAt);
+  const currentUpdatedAt = toTimestamp((current as { updatedAt?: unknown }).updatedAt);
+  if (candidateUpdatedAt !== currentUpdatedAt) {
+    return candidateUpdatedAt > currentUpdatedAt;
+  }
+
+  const candidateCreatedAt = toTimestamp((candidate as { createdAt?: unknown }).createdAt);
+  const currentCreatedAt = toTimestamp((current as { createdAt?: unknown }).createdAt);
+  if (candidateCreatedAt !== currentCreatedAt) {
+    return candidateCreatedAt > currentCreatedAt;
+  }
+
+  return candidate.id.localeCompare(current.id) > 0;
+};
+
+const dedupeTasks = (tasks: Task[]): Task[] => {
+  const deduped = new Map<string, Task>();
+
+  for (const task of tasks) {
+    const stableKey =
+      buildManagedSourceStableKey(resolveManagedTaskSource(task), task.id) || task.id;
+    const existing = deduped.get(stableKey);
+    if (!existing || shouldPreferTask(task, existing)) {
+      deduped.set(stableKey, task);
+    }
+  }
+
+  return Array.from(deduped.values());
+};
+
 const normalizeTask = (task: ApiTask): Task => task;
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -61,7 +101,7 @@ const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
   logs: (run as any).logs ?? [],
 });
 
-export function useTasks() {
+export function useTasks(options?: { enabled?: boolean }) {
   return useQuery({
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
@@ -74,8 +114,9 @@ export function useTasks() {
         throw new Error(result.error || 'Failed to list tasks');
       }
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
-      return ((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask);
+      return dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
     },
+    enabled: options?.enabled ?? true,
     staleTime: 60 * 1000,
   });
 }

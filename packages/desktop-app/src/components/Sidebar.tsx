@@ -49,6 +49,7 @@ import { useSessionConversationStore } from '../stores/sessionConversationStore'
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
+import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
 import { RecentConversationContext, RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
@@ -61,6 +62,7 @@ interface SidebarProps {
   className?: string;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
+  remoteScoped?: boolean;
 }
 
 export const Sidebar = memo(function Sidebar({
@@ -69,6 +71,7 @@ export const Sidebar = memo(function Sidebar({
   className = '',
   collapsed = false,
   onToggleCollapse,
+  remoteScoped = false,
 }: SidebarProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('Sidebar');
@@ -161,6 +164,12 @@ export const Sidebar = memo(function Sidebar({
           : 'text'
         : 'voice'; // New sessions default to voice
 
+      if (remoteScoped && sessionId) {
+        navigateToRemoteScopedChatSession(sessionId, { mode });
+        onNavigate?.('chat');
+        return;
+      }
+
       // Open directly in windowed overlay only (no in-app dialog fallback)
       const electronAPI = (
         window as {
@@ -209,7 +218,7 @@ export const Sidebar = memo(function Sidebar({
 
       console.warn('[Sidebar] Avatar overlay API unavailable; session was not opened.');
     },
-    []
+    [onNavigate, remoteScoped]
   );
   const isActiveView = (view: View) => currentView === view && currentView !== 'chat';
   const handleOpenAglitsPage = React.useCallback(() => {
@@ -221,6 +230,12 @@ export const Sidebar = memo(function Sidebar({
       const { isActive, isSynthetic, activeEntry } = context;
       const agentId = summary.agentId || 'root-agent';
       const sessionId = summary.id;
+
+      if (remoteScoped) {
+        navigateToRemoteScopedChatSession(sessionId, { mode: 'text' });
+        onNavigate?.('chat');
+        return;
+      }
 
       const fallbackProvider = normalizeSessionProvider(activeEntry?.provider);
       const sanitizedTitle =
@@ -296,7 +311,7 @@ export const Sidebar = memo(function Sidebar({
         await openChatDialog(buildSyntheticConversation(), fallbackProvider, savedModel, agentId);
       }
     },
-    [openChatDialog, savedModel, t]
+    [onNavigate, openChatDialog, remoteScoped, savedModel, t]
   );
 
   React.useEffect(() => {
@@ -316,6 +331,9 @@ export const Sidebar = memo(function Sidebar({
   }, [pendingNavigation, consumeNavigation, openChatDialog, savedModel]);
 
   const refreshSetupStatus = React.useCallback(async () => {
+    if (remoteScoped) {
+      return;
+    }
     try {
       const [providerStatus, dependencyStatus] = await Promise.all([
         fetchProviderSetupStatus(),
@@ -339,7 +357,7 @@ export const Sidebar = memo(function Sidebar({
     } catch (error) {
       console.error('Failed to refresh setup status:', error);
     }
-  }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
+  }, [remoteScoped, setDependencySetupStatus, setProvider, setProviderSetupStatus, setSavedModel]);
 
   React.useEffect(() => {
     if (typeof window === 'undefined') {
@@ -374,6 +392,10 @@ export const Sidebar = memo(function Sidebar({
 
   // Fetch user settings and agent remote access states on component mount
   React.useEffect(() => {
+    if (remoteScoped) {
+      return;
+    }
+
     const fetchUserSettings = async () => {
       try {
         const response = await typedApi.get('/system/settings');
@@ -404,7 +426,7 @@ export const Sidebar = memo(function Sidebar({
 
     fetchUserSettings();
     void refreshSetupStatus();
-  }, [refreshSetupStatus]); // Fetch once on mount and refresh setup status
+  }, [refreshSetupStatus, remoteScoped]); // Fetch once on mount and refresh setup status
 
   React.useEffect(() => {
     const handleSetupStatusUpdated = (event: Event): void => {
@@ -637,7 +659,8 @@ export const Sidebar = memo(function Sidebar({
     },
   ];
   const visiblePrimaryPillItems = primaryPillItems.filter(
-    item => item.key === 'new-chat' || item.key === 'home' || developerModeEnabled
+    item =>
+      item.key === 'new-chat' || item.key === 'home' || (!remoteScoped && developerModeEnabled)
   );
 
   return (
@@ -772,56 +795,60 @@ export const Sidebar = memo(function Sidebar({
           </nav>
 
           {/* Recent Conversations Panel */}
-          <div
-            className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
-              collapsed ? 'mt-3 opacity-95' : 'mt-3.5 opacity-100'
-            }`}
-          >
-            <RecentConversationsPanel
-              compact={collapsed}
-              hideHeader={collapsed || !developerModeEnabled}
-              onConversationClick={handleRecentConversationClick}
-            />
-          </div>
+          {!remoteScoped ? (
+            <>
+              <div
+                className={`flex-1 overflow-hidden flex flex-col transition-[margin,opacity] duration-500 ease-out ${
+                  collapsed ? 'mt-3 opacity-95' : 'mt-3.5 opacity-100'
+                }`}
+              >
+                <RecentConversationsPanel
+                  compact={collapsed}
+                  hideHeader={collapsed || !developerModeEnabled}
+                  onConversationClick={handleRecentConversationClick}
+                />
+              </div>
 
-          <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
-            <button
-              onClick={() => openSettings()}
-              className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
-              title={collapsed ? 'Settings' : undefined}
-            >
-              <span className="relative inline-flex">
-                <User size={collapsed ? 14 : 16} className="text-current" />
-                {builderAccessEnabled && (
-                  <span className="pointer-events-none absolute -right-1 -top-1 flex h-3 w-3 items-center justify-center">
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.8)]" />
+              <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
+                <button
+                  onClick={() => openSettings()}
+                  className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
+                  title={collapsed ? 'Settings' : undefined}
+                >
+                  <span className="relative inline-flex">
+                    <User size={collapsed ? 14 : 16} className="text-current" />
+                    {builderAccessEnabled && (
+                      <span className="pointer-events-none absolute -right-1 -top-1 flex h-3 w-3 items-center justify-center">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(16,185,129,0.8)]" />
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-              {!collapsed && (
-                <>
-                  <div className="min-w-0 flex-1 text-left">
-                    <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                      {user ? `${user.firstName} ${user.lastName}` : t('common.auth.guest')}
-                    </div>
-                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
-                      {subscription.plan === 'Free'
-                        ? 'Free plan'
-                        : subscription.plan === 'Pro'
-                          ? 'Pro plan'
-                          : subscription.plan === 'Business'
-                            ? 'Business plan'
-                            : subscription.plan === 'Enterprise'
-                              ? 'Enterprise plan'
-                              : 'Free plan'}
-                    </div>
-                  </div>
-                  <Settings size={12} className="text-slate-400 dark:text-slate-300" />
-                </>
-              )}
-            </button>
-          </div>
+                  {!collapsed && (
+                    <>
+                      <div className="min-w-0 flex-1 text-left">
+                        <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
+                          {user ? `${user.firstName} ${user.lastName}` : t('common.auth.guest')}
+                        </div>
+                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
+                          {subscription.plan === 'Free'
+                            ? 'Free plan'
+                            : subscription.plan === 'Pro'
+                              ? 'Pro plan'
+                              : subscription.plan === 'Business'
+                                ? 'Business plan'
+                                : subscription.plan === 'Enterprise'
+                                  ? 'Enterprise plan'
+                                  : 'Free plan'}
+                        </div>
+                      </div>
+                      <Settings size={12} className="text-slate-400 dark:text-slate-300" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </>
+          ) : null}
         </div>
       </aside>
 

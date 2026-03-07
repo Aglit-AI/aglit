@@ -5,6 +5,7 @@ import { pathToFileURL } from 'url';
 import type { AgentConfig, AglitWidgetDefinition, Task, TaskStatus } from '@aglit-ai/types';
 
 import type { FileStorageManager } from '../core/file-storage-manager';
+import { resolveRemoteZipPackageRoots } from './remote-aglit-package-cache';
 
 const PACKAGE_TRACKING_DATABASE = 'package-resources';
 const REFERENCE_KEY_PREFIX = 'reference:';
@@ -806,9 +807,18 @@ async function resolvePackageRootsFromReference(
 }
 
 async function loadPackageContextFromReference(
+  storageManager: FileStorageManager,
   reference: PackageReferenceRecord
 ): Promise<LoadedPackageContext | null> {
-  const roots = await resolvePackageRootsFromReference(reference);
+  let roots = await resolvePackageRootsFromReference(reference);
+  if (!roots && reference.sourceType === 'zip_url') {
+    const session = await getCurrentOAuthSession(storageManager);
+    roots = await resolveRemoteZipPackageRoots({
+      userDataPath: storageManager.userDataPath,
+      reference,
+      accessToken: session.accessToken,
+    });
+  }
   if (!roots) {
     return null;
   }
@@ -825,6 +835,34 @@ async function loadPackageContextFromReference(
       version: loaded.manifest.version ?? fallbackVersion,
     },
   };
+}
+
+async function getCurrentOAuthSession(
+  storageManager: FileStorageManager
+): Promise<{ accessToken: string | null }> {
+  const sessions = await storageManager.get<{
+    userSessions?: Record<
+      string,
+      {
+        session?: { isActive?: boolean };
+        tokens?: { accessToken?: string };
+      }
+    >;
+  }>('oauth', 'sessions');
+
+  if (!sessions?.userSessions) {
+    return { accessToken: null };
+  }
+
+  const activeSession = Object.values(sessions.userSessions).find(
+    entry => entry?.session?.isActive
+  );
+  const accessToken =
+    typeof activeSession?.tokens?.accessToken === 'string' &&
+    activeSession.tokens.accessToken.trim().length > 0
+      ? activeSession.tokens.accessToken.trim()
+      : null;
+  return { accessToken };
 }
 
 function prefixManagedToolReferences(
@@ -1204,16 +1242,12 @@ export async function getManagedResourcesSnapshot(
   const seenWidgetIds = new Map<string, string>();
 
   for (const reference of references) {
-    if (reference.sourceType === 'zip_url') {
-      continue;
-    }
-
     if (!reference.importPrefix || reference.importPrefix.trim().length === 0) {
       continue;
     }
 
     const source = buildManagedSourceDescriptor(reference);
-    const context = await loadPackageContextFromReference(reference);
+    const context = await loadPackageContextFromReference(storageManager, reference);
     if (!context) {
       continue;
     }

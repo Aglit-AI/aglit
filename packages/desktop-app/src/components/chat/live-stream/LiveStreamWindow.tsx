@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
@@ -9,7 +9,11 @@ import { MusicLiveStreamWindow } from './MusicLiveStreamWindow';
 import { SketchLiveStreamWindow } from './SketchLiveStreamWindow';
 import { TerminalLiveStreamWindow } from './TerminalLiveStreamWindow';
 import { VisualLiveStreamWindow } from './VisualLiveStreamWindow';
+import { WebRTCLiveStreamWindow } from './WebRTCLiveStreamWindow';
 import type { LiveStreamWindowBaseProps, StartFrameSpec } from './live-stream-props';
+import { getVisualStreamType } from './useVisualStreamInteraction';
+import { shouldUseDedicatedWebRtcVisualStream } from './visualStreamIdentity';
+import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
 
 export type { LiveStreamWindowVariant, StartFrameSpec };
 
@@ -42,6 +46,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   onTerminalInput,
   className,
   startFrame,
+  onChangeStartFrame,
   zIndex,
   compact,
   borderless,
@@ -49,6 +54,37 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   availableVisualStreams,
 }: LiveStreamWindowProps) {
   const { appId } = event;
+  const visualStreamType = getVisualStreamType(appId);
+  const [selectedStartFrame, setSelectedStartFrame] = useState<StartFrameSpec | null>(
+    startFrame ?? null
+  );
+  const webRtcStreamKey = getWebRtcLiveStreamKey(event.sessionId, event.streamId);
+
+  useEffect(() => {
+    setSelectedStartFrame(startFrame ?? null);
+  }, [event.streamId, startFrame]);
+
+  const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
+    variant,
+    status: event.status,
+    sessionId: event.sessionId,
+    streamId: event.streamId,
+    streamType: visualStreamType,
+  });
+
+  const handleChangeStartFrame = useCallback(
+    (nextStartFrame: StartFrameSpec | null) => {
+      if (nextStartFrame == null && eligibleForDedicatedWebRtcViewer) {
+        requestWebRtcRetryForStream(webRtcStreamKey);
+      }
+      setSelectedStartFrame(nextStartFrame);
+      onChangeStartFrame?.(nextStartFrame);
+    },
+    [eligibleForDedicatedWebRtcViewer, onChangeStartFrame, webRtcStreamKey]
+  );
+
+  const shouldRenderDedicatedWebRtcViewer =
+    eligibleForDedicatedWebRtcViewer && selectedStartFrame == null;
 
   // Discriminate by appId
   switch (appId) {
@@ -64,7 +100,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onInput={onTerminalInput}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
-          startFrame={startFrame}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
@@ -84,7 +121,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
-          startFrame={startFrame}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
@@ -105,7 +143,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
-          startFrame={startFrame}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
@@ -126,7 +165,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           showControls={showControls}
           className={className}
           hideUserActionsFromAgent={hideUserActionsFromAgent}
-          startFrame={startFrame}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}
@@ -135,8 +175,25 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 
     case WELL_KNOWN_APP_IDS.DESKTOP:
     default:
-      // desktop, or any app appId (including browsers) → visual stream
-      return (
+      return shouldRenderDedicatedWebRtcViewer ? (
+        <WebRTCLiveStreamWindow
+          event={event}
+          fitPreviewToContent={fitPreviewToContent}
+          browserProfileId={browserProfileId}
+          hideUserActionsFromAgent={hideUserActionsFromAgent}
+          variant={variant}
+          onClose={onClose}
+          showControls={showControls}
+          className={className}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
+          zIndex={zIndex}
+          compact={compact}
+          borderless={borderless}
+          onOpenStream={onOpenStream}
+          availableVisualStreams={availableVisualStreams}
+        />
+      ) : (
         <VisualLiveStreamWindow
           event={event}
           fitPreviewToContent={fitPreviewToContent}
@@ -146,7 +203,8 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
           onClose={onClose}
           showControls={showControls}
           className={className}
-          startFrame={startFrame}
+          startFrame={selectedStartFrame ?? undefined}
+          onChangeStartFrame={handleChangeStartFrame}
           zIndex={zIndex}
           compact={compact}
           borderless={borderless}

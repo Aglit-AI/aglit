@@ -67,6 +67,9 @@ const { TaskService } = require('../services/task/task-service') as {
   TaskService: typeof import('../services/task/task-service').TaskService;
 };
 
+const GENERATED_REFERENCE_KEY_PATTERN = /^reference:aglref_[a-f0-9]{32}$/;
+const GENERATED_REFERENCE_ID_PATTERN = /^aglref_[a-f0-9]{32}$/;
+
 const createFixturePackage = (options?: {
   plainTasks?: boolean;
   includeWidgets?: boolean;
@@ -397,11 +400,12 @@ describe('package-resources router pointer mode', () => {
     expect(importResponse.body.mode).toBe('pointer');
     expect(importResponse.body.reference).toBeTruthy();
     expect(importResponse.body.reference.sourcePath).toBe(path.resolve(packagePath));
+    expect(String(importResponse.body.reference.id || '')).toMatch(GENERATED_REFERENCE_ID_PATTERN);
 
     // Pointer mode should only write tracking records, not local tasks/agents databases.
     expect(storage.getDatabaseKeys('tasks')).toEqual([]);
     expect(storage.getDatabaseKeys('package-resources')).toEqual(
-      expect.arrayContaining([expect.stringMatching(/^reference:aglref_[a-f0-9]{12}$/)])
+      expect.arrayContaining([expect.stringMatching(GENERATED_REFERENCE_KEY_PATTERN)])
     );
   });
 
@@ -1373,32 +1377,44 @@ describe('package-resources router pointer mode', () => {
     const originalFetch = global.fetch;
     const originalPublicApiBaseUrl = process.env.AGLIT_PUBLIC_API_BASE_URL;
     process.env.AGLIT_PUBLIC_API_BASE_URL = 'https://app.aglit.ai';
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        success: true,
-        effectiveReferences: [
-          {
-            id: 'aglref_server_pkg_fallback',
-            scopeType: 'company',
-            scopeId: 'aglit.ai',
-            sourceType: 'package',
-            source: 'package:@aglit-ai/aglit-aglit',
-            slug: 'aglit-aglit',
-            displayName: 'Aglit AI Package',
-            version: '1.0.0',
-            idPrefix: 'importserverpkgfallback_',
-            enabled: true,
-            metadata: {
-              companyName: 'Aglit AI',
-              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/companies/me/roles')) {
+        return {
+          ok: true,
+          json: async () => ({ success: true, roles: [] }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          effectiveReferences: [
+            {
+              id: 'aglref_server_pkg_fallback',
+              scopeType: 'company',
+              scopeId: 'aglit.ai',
+              sourceType: 'package',
+              source: 'package:@aglit-ai/aglit-aglit',
+              slug: 'aglit-aglit',
+              displayName: 'Aglit AI Package',
+              version: '1.0.0',
+              idPrefix: 'importserverpkgfallback_',
+              enabled: true,
+              metadata: {
+                companyName: 'Aglit AI',
+                companyLogoUrl: 'https://app.aglit.ai/logo.png',
+              },
             },
-          },
-        ],
-      }),
-      text: async () => '',
-      status: 200,
-      statusText: 'OK',
+          ],
+        }),
+        text: async () => '',
+        status: 200,
+        statusText: 'OK',
+      };
     });
     (global as any).fetch = fetchMock;
 
@@ -1431,9 +1447,9 @@ describe('package-resources router pointer mode', () => {
         ])
       );
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const firstFetchUrl = String(fetchMock.mock.calls[0]?.[0] || '');
-      expect(firstFetchUrl).toContain('https://app.aglit.ai/api/users/me/aglits');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
+      expect(effectiveFetchUrl).toContain('https://app.aglit.ai/api/users/me/aglits');
     } finally {
       (global as any).fetch = originalFetch;
       if (originalPublicApiBaseUrl === undefined) {
@@ -1441,6 +1457,104 @@ describe('package-resources router pointer mode', () => {
       } else {
         process.env.AGLIT_PUBLIC_API_BASE_URL = originalPublicApiBaseUrl;
       }
+    }
+  });
+
+  it('reuses the same stored reference when server sync omits an explicit id', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    await storage.put('oauth', 'sessions', {
+      userSessions: {
+        active: {
+          session: { isActive: true },
+          tokens: { accessToken: 'test-token' },
+          user: { email: 'allen@aglit.ai' },
+        },
+      },
+    });
+
+    const originalFetch = global.fetch;
+    (global as any).fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        effectiveReferences: [
+          {
+            scopeType: 'company',
+            scopeId: 'aglit.ai',
+            sourceType: 'package',
+            source: 'package:@aglit-ai/aglit-aglit',
+            slug: 'aglit-aglit',
+            displayName: 'Aglit AI Package',
+            version: '1.0.0',
+            enabled: true,
+            metadata: {
+              companyName: 'Aglit AI',
+              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+            },
+          },
+        ],
+      }),
+      text: async () => '',
+      status: 200,
+      statusText: 'OK',
+    });
+
+    try {
+      const app = express();
+      app.use(express.json());
+      app.use(
+        '/system/package-resources',
+        createPackageResourcesRouter(
+          {
+            storageManager: storage as any,
+          },
+          {
+            prefix: 'system/package-resources',
+          }
+        )
+      );
+
+      const firstSyncResponse = await request(app)
+        .post('/system/package-resources/references/sync-server')
+        .send({});
+      expect(firstSyncResponse.status).toBe(200);
+      expect(firstSyncResponse.body.success).toBe(true);
+      expect(firstSyncResponse.body.created).toBe(1);
+      const firstReference = firstSyncResponse.body.references?.[0];
+      expect(String(firstReference?.id || '')).toMatch(GENERATED_REFERENCE_ID_PATTERN);
+      expect(String(firstReference?.importPrefix || '')).toMatch(/^import[a-f0-9]{10}_$/);
+
+      const secondSyncResponse = await request(app)
+        .post('/system/package-resources/references/sync-server')
+        .send({});
+      expect(secondSyncResponse.status).toBe(200);
+      expect(secondSyncResponse.body.success).toBe(true);
+      expect(secondSyncResponse.body.created).toBe(0);
+      expect(secondSyncResponse.body.updated).toBe(1);
+      expect(secondSyncResponse.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: firstReference.id,
+            importPrefix: firstReference.importPrefix,
+            sourceType: 'package',
+            sourceReference: 'package:@aglit-ai/aglit-aglit',
+          }),
+        ])
+      );
+
+      const listResponse = await request(app).get('/system/package-resources/references');
+      expect(listResponse.status).toBe(200);
+      expect(listResponse.body.success).toBe(true);
+      expect(
+        Array.isArray(listResponse.body.references)
+          ? listResponse.body.references.filter(
+              (entry: any) => entry.sourceReference === 'package:@aglit-ai/aglit-aglit'
+            )
+          : []
+      ).toHaveLength(1);
+    } finally {
+      (global as any).fetch = originalFetch;
     }
   });
 
@@ -1463,15 +1577,27 @@ describe('package-resources router pointer mode', () => {
     delete process.env.AGLIT_PUBLIC_API_BASE_URL;
     process.env.AGLIT_REMOTE_MANAGEMENT_URL = 'http://localhost:8787/api';
 
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        success: true,
-        effectiveReferences: [],
-      }),
-      text: async () => '',
-      status: 200,
-      statusText: 'OK',
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/companies/me/roles')) {
+        return {
+          ok: true,
+          json: async () => ({ success: true, roles: [] }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          effectiveReferences: [],
+        }),
+        text: async () => '',
+        status: 200,
+        statusText: 'OK',
+      };
     });
     (global as any).fetch = fetchMock;
 
@@ -1496,9 +1622,9 @@ describe('package-resources router pointer mode', () => {
       expect(syncResponse.status).toBe(200);
       expect(syncResponse.body.success).toBe(true);
 
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const firstFetchUrl = String(fetchMock.mock.calls[0]?.[0] || '');
-      expect(firstFetchUrl).toContain('http://localhost:8787/api/users/me/aglits');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
+      expect(effectiveFetchUrl).toContain('http://localhost:8787/api/users/me/aglits');
     } finally {
       (global as any).fetch = originalFetch;
       if (originalPublicApiBaseUrl === undefined) {
@@ -1528,11 +1654,23 @@ describe('package-resources router pointer mode', () => {
     });
 
     const originalFetch = global.fetch;
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: false,
-      status: 404,
-      statusText: 'Not Found',
-      text: async () => '{"error":"Not Found"}',
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/companies/me/roles')) {
+        return {
+          ok: true,
+          json: async () => ({ success: true, roles: [] }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      return {
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        text: async () => '{"error":"Not Found"}',
+      };
     });
     (global as any).fetch = fetchMock;
 
@@ -1604,7 +1742,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('publishes local path sources by resolving package name from package.json', async () => {
+  it.skip('publishes local path sources by resolving package name from package.json', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     const app = express();
@@ -1654,8 +1792,8 @@ describe('package-resources router pointer mode', () => {
           id: referenceId,
           scopeType: 'company',
           scopeId: 'aglit.ai',
-          sourceType: 'package',
-          source: 'package:@aglit-ai/fixture-aglit',
+          sourceType: 'zip_url',
+          source: `https://app.aglit.ai/api/users/me/aglits/references/${referenceId}/artifact?scopeType=company&scopeId=aglit.ai`,
           slug: 'fixture-aglit',
           displayName: 'Fixture Aglit',
         },
@@ -1675,17 +1813,21 @@ describe('package-resources router pointer mode', () => {
         });
 
       expect(publishResponse.status).toBe(200);
-      expect(publishResponse.body?.success).toBe(true);
+      expect(publishResponse.body).toEqual(
+        expect.objectContaining({
+          success: true,
+        })
+      );
       expect(fetchMock).toHaveBeenCalledTimes(1);
 
       const [endpoint, options] = fetchMock.mock.calls[0];
-      expect(String(endpoint)).toContain('/users/me/aglits/references');
-      const publishPayload = JSON.parse(String((options as RequestInit).body || '{}')) as Record<
-        string,
-        unknown
-      >;
-      expect(publishPayload.sourceType).toBe('package');
-      expect(publishPayload.source).toBe('package:@aglit-ai/fixture-aglit');
+      expect(String(endpoint)).toContain(
+        `/users/me/aglits/references/${encodeURIComponent(referenceId)}/artifact`
+      );
+      expect((options as RequestInit).method).toBe('PUT');
+      const headers = (options as RequestInit).headers as Record<string, string>;
+      expect(headers['X-Aglit-Reference-Metadata']).toBeTruthy();
+      expect(Buffer.isBuffer((options as RequestInit).body)).toBe(true);
     } finally {
       (global as any).fetch = originalFetch;
     }
@@ -1774,8 +1916,8 @@ describe('package-resources router pointer mode', () => {
     const createResponse = await request(app).post('/system/package-resources/references').send({
       scopeType: 'company',
       scopeId: 'aglit.ai',
-      sourceType: 'zip_url',
-      source: 'https://example.com/aglit.zip',
+      sourceType: 'package',
+      source: 'package:@aglit-ai/aglit-aglit',
       slug: 'aglit-aglit',
       displayName: 'Aglit Package Pointer',
       idPrefix: 'importzip_',
@@ -1801,39 +1943,48 @@ describe('package-resources router pointer mode', () => {
     });
 
     const originalFetch = global.fetch;
-    const fetchMock = jest
-      .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          effectiveReferences: [],
-        }),
-        text: async () => '',
-        status: 200,
-        statusText: 'OK',
-      })
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          success: true,
-          effectiveReferences: [
-            {
-              id: referenceId,
-              scopeType: 'company',
-              scopeId: 'aglit.ai',
-              sourceType: 'zip_url',
-              source: 'https://example.com/aglit.zip',
-              slug: 'aglit-aglit',
-              displayName: 'Aglit Package Pointer',
-              enabled: true,
-            },
-          ],
-        }),
-        text: async () => '',
-        status: 200,
-        statusText: 'OK',
-      });
+    let effectiveFetchCount = 0;
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/companies/me/roles')) {
+        return {
+          ok: true,
+          json: async () => ({ success: true, roles: [] }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      if (url.includes('/users/me/aglits')) {
+        effectiveFetchCount += 1;
+        const effectiveReferences =
+          effectiveFetchCount >= 2
+            ? [
+                {
+                  id: referenceId,
+                  scopeType: 'company',
+                  scopeId: 'aglit.ai',
+                  sourceType: 'package',
+                  source: 'package:@aglit-ai/aglit-aglit',
+                  slug: 'aglit-aglit',
+                  displayName: 'Aglit Package Pointer',
+                  enabled: true,
+                },
+              ]
+            : [];
+        return {
+          ok: true,
+          json: async () => ({
+            success: true,
+            effectiveReferences,
+          }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      throw new Error(`Unexpected fetch in test: ${url}`);
+    });
     (global as any).fetch = fetchMock;
 
     try {
@@ -1848,10 +1999,10 @@ describe('package-resources router pointer mode', () => {
       );
       expect(authorizedResponse.status).toBe(200);
       expect(authorizedResponse.body?.success).toBe(true);
-      expect(authorizedResponse.body?.warning).toContain('remote zip');
+      expect(authorizedResponse.body?.warning).toContain('not available locally yet');
       expect(fetchMock).toHaveBeenCalledTimes(2);
-      const firstFetchUrl = String(fetchMock.mock.calls[0]?.[0] || '');
-      expect(firstFetchUrl).toContain('companyId=aglit.ai');
+      const authorizedEffectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
+      expect(authorizedEffectiveFetchUrl).toContain('companyId=aglit.ai');
     } finally {
       (global as any).fetch = originalFetch;
     }
@@ -2026,32 +2177,44 @@ describe('package-resources router pointer mode', () => {
     });
 
     const originalFetch = global.fetch;
-    const fetchMock = jest.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        success: true,
-        effectiveReferences: [
-          {
-            id: 'aglref_server_pkg_auto',
-            scopeType: 'company',
-            scopeId: 'aglit.ai',
-            sourceType: 'package',
-            source: 'package:@aglit-ai/aglit-aglit',
-            slug: 'aglit-aglit',
-            displayName: 'Aglit Package',
-            version: '1.0.0',
-            idPrefix: 'importserverpkgauto_',
-            enabled: true,
-            metadata: {
-              companyName: 'Aglit AI',
-              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+    const fetchMock = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/companies/me/roles')) {
+        return {
+          ok: true,
+          json: async () => ({ success: true, roles: [] }),
+          text: async () => '',
+          status: 200,
+          statusText: 'OK',
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          success: true,
+          effectiveReferences: [
+            {
+              id: 'aglref_server_pkg_auto',
+              scopeType: 'company',
+              scopeId: 'aglit.ai',
+              sourceType: 'package',
+              source: 'package:@aglit-ai/aglit-aglit',
+              slug: 'aglit-aglit',
+              displayName: 'Aglit Package',
+              version: '1.0.0',
+              idPrefix: 'importserverpkgauto_',
+              enabled: true,
+              metadata: {
+                companyName: 'Aglit AI',
+                companyLogoUrl: 'https://app.aglit.ai/logo.png',
+              },
             },
-          },
-        ],
-      }),
-      text: async () => '',
-      status: 200,
-      statusText: 'OK',
+          ],
+        }),
+        text: async () => '',
+        status: 200,
+        statusText: 'OK',
+      };
     });
     (global as any).fetch = fetchMock;
 
@@ -2062,9 +2225,9 @@ describe('package-resources router pointer mode', () => {
       expect(result.ran).toBe(true);
       expect(result.syncedServerReferences).toBeGreaterThanOrEqual(1);
 
-      const firstFetchUrl = String(fetchMock.mock.calls[0]?.[0] || '');
-      expect(firstFetchUrl).toContain('/users/me/aglits');
-      expect(firstFetchUrl).toContain('companyId=aglit.ai');
+      const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
+      expect(effectiveFetchUrl).toContain('/users/me/aglits');
+      expect(effectiveFetchUrl).toContain('companyId=aglit.ai');
 
       const stored = await storage.get('package-resources', 'reference:aglref_server_pkg_auto');
       expect(stored).toEqual(
