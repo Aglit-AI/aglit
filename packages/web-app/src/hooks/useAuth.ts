@@ -42,6 +42,25 @@ const HOST_COOKIE_DOMAIN = '.aglit.ai';
 
 const isBrowser = typeof window !== 'undefined';
 
+export const getAppProtocolScheme = (): string => {
+  const configuredScheme =
+    typeof import.meta !== 'undefined' ? (import.meta.env?.VITE_APP_SCHEME ?? '').trim() : '';
+  if (configuredScheme.length > 0) {
+    return configuredScheme;
+  }
+
+  if (!isBrowser) {
+    return 'aglit-ai';
+  }
+
+  const { hostname } = window.location;
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '0.0.0.0'
+    ? 'aglit-ai-dev'
+    : 'aglit-ai';
+};
+
+export const getAppProtocolPrefix = (): string => `${getAppProtocolScheme()}://`;
+
 const getCookieDomain = (): string | undefined => {
   if (!isBrowser) {
     return undefined;

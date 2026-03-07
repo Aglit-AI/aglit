@@ -17,6 +17,7 @@ import { API_BASE_URL, APP_CHAT_BASE_URL } from '../config';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
+  getAppProtocolPrefix,
   getAppleOAuthRedirectUri,
   getOAuthRedirectUri,
   useAuth,
@@ -36,6 +37,7 @@ const AppPortalHomePage = lazy(() =>
 );
 
 const USER_SESSION_SYNC_PATH = '/remote-access/user/api/session/sync';
+const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const HERO_BENEFIT_KEYS = [
   'webApp.marketing.heroBenefits.explicitApprovals',
   'webApp.marketing.heroBenefits.scopedAccess',
@@ -378,7 +380,9 @@ function MarketingHomePage() {
           error: googleError,
           state,
         });
-        window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
+        window.location.replace(
+          `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
+        );
         return;
       }
 
@@ -398,7 +402,7 @@ function MarketingHomePage() {
               state,
             });
             window.location.replace(
-              `aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`
+              `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
             );
             return;
           }

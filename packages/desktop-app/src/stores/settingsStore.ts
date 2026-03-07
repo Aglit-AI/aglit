@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { crossWindowSync } from './crossWindowSync';
 
 export type SettingsTab =
+  | 'menu'
   | 'account'
   | 'company'
   | 'preferences'
@@ -23,8 +24,8 @@ export const useSettingsStore = create<SettingsState>()(
     debounceMs: 50,
   })(set => ({
     isOpen: false,
-    defaultTab: 'account',
-    openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'account' }),
+    defaultTab: 'menu',
+    openSettings: (tab?: SettingsTab) => set({ isOpen: true, defaultTab: tab ?? 'menu' }),
     closeSettings: () => set({ isOpen: false }),
   }))
 );

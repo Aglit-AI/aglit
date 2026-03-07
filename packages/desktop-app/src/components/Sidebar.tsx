@@ -7,6 +7,7 @@ import {
 } from '@/utils/setupChecks';
 
 import React, { memo } from 'react';
+import ReactDOM from 'react-dom';
 
 import {
   P1ChatConversationSummary,
@@ -16,9 +17,11 @@ import {
   normalizeSessionProvider,
 } from '@aglit-ai/types';
 import {
+  Accessibility,
   BookOpen,
   Bot,
   Boxes,
+  BrainCircuit,
   CalendarClock,
   ChevronLeft,
   ChevronRight,
@@ -51,9 +54,11 @@ import { useSettingsStore } from '../stores/settingsStore';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
+import { AnchoredDialog } from './AnchoredDialog';
 import { RecentConversationContext, RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
+import { SettingsLoginDialog } from './settings/SettingsLoginDialog';
 import { type SidebarIcon, SidebarNavButton } from './sidebar/SidebarNavButton';
 
 interface SidebarProps {
@@ -85,7 +90,7 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   const { subscription } = useUserContext();
-  const { user } = useAuth();
+  const { user, isSigningIn, signIn, signInWithApple, checkAuth } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
 
   // Use store for centralized agent status management
@@ -118,10 +123,23 @@ export const Sidebar = memo(function Sidebar({
       useAgentStatusStore.getState().refreshAllAgents(agentIds);
     }
   }, [agentIds, agentIdsKey]);
-  const { isOpen: showUserModal, openSettings, closeSettings } = useSettingsStore();
+  const {
+    isOpen: showUserModal,
+    defaultTab: settingsEntry,
+    openSettings,
+    closeSettings,
+  } = useSettingsStore();
+  const [showSettingsLoginDialog, setShowSettingsLoginDialog] = React.useState(false);
   const [_canonicalProvider, setProvider] = React.useState<Provider>('claude');
   const [savedModel, setSavedModel] = React.useState<string | null>(null);
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
+  const settingsButtonRef = React.useRef<HTMLButtonElement | null>(null);
+  const settingsIconRef = React.useRef<HTMLSpanElement | null>(null);
+  const settingsLauncherRef = React.useRef<HTMLDivElement | null>(null);
+  const [settingsLauncherPosition, setSettingsLauncherPosition] = React.useState<{
+    left: number;
+    top: number;
+  } | null>(null);
   const [_providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
@@ -476,6 +494,160 @@ export const Sidebar = memo(function Sidebar({
   }, [setProvider, setDependencySetupStatus, setProviderSetupStatus, setSavedModel]);
 
   const sidebarWidthClass = collapsed ? 'w-[48px]' : 'w-[288px]';
+  const showSettingsLauncher = showUserModal && settingsEntry === 'menu';
+  const showSettingsDialog = showUserModal && settingsEntry !== 'menu';
+  const settingsMenuItems = React.useMemo(
+    () => [
+      {
+        key: 'account',
+        label: 'Account',
+        tab: 'account' as const,
+        Icon: User,
+      },
+      {
+        key: 'preferences',
+        label: 'Preferences',
+        tab: 'preferences' as const,
+        Icon: Settings,
+      },
+      {
+        key: 'ai',
+        label: 'AI Models',
+        tab: 'ai' as const,
+        Icon: BrainCircuit,
+      },
+      {
+        key: 'accessibility',
+        label: 'Accessibility',
+        tab: 'accessibility' as const,
+        Icon: Accessibility,
+      },
+      {
+        key: 'system',
+        label: 'System',
+        tab: 'system' as const,
+        Icon: Earth,
+      },
+    ],
+    []
+  );
+  const settingsDeveloperMenuVisible = developerModeEnabled;
+  const openSettingsDetail = React.useCallback(
+    (tab: 'account' | 'accessibility' | 'ai' | 'preferences' | 'system' | 'developer') => {
+      openSettings(tab);
+    },
+    [openSettings]
+  );
+  const handleGoogleSignIn = React.useCallback(async () => {
+    if (isSigningIn) {
+      return;
+    }
+    try {
+      await signIn();
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
+    }
+  }, [isSigningIn, signIn]);
+  const handleAppleSignIn = React.useCallback(async () => {
+    if (isSigningIn) {
+      return;
+    }
+    try {
+      await signInWithApple();
+    } catch (error) {
+      console.error('Apple sign-in failed:', error);
+    }
+  }, [isSigningIn, signInWithApple]);
+  const updateSettingsLauncherPosition = React.useCallback(() => {
+    const anchor = settingsIconRef.current ?? settingsButtonRef.current;
+    if (!anchor || typeof window === 'undefined') {
+      return;
+    }
+
+    const rect = anchor.getBoundingClientRect();
+    const launcherWidth = 188;
+    const estimatedLauncherHeight =
+      settingsMenuItems.length * 34 + (settingsDeveloperMenuVisible ? 34 : 0) + 8;
+    const viewportPadding = 12;
+    const left = Math.min(
+      window.innerWidth - launcherWidth - viewportPadding,
+      Math.max(viewportPadding, rect.left - 6)
+    );
+    const preferredTop = rect.top - estimatedLauncherHeight - 8;
+    const fallbackTop = rect.bottom + 8;
+    const maxTop = Math.max(
+      viewportPadding,
+      window.innerHeight - estimatedLauncherHeight - viewportPadding
+    );
+    const top =
+      preferredTop >= viewportPadding
+        ? preferredTop
+        : Math.min(maxTop, Math.max(viewportPadding, fallbackTop));
+
+    setSettingsLauncherPosition({ left, top });
+  }, [settingsDeveloperMenuVisible, settingsMenuItems.length]);
+
+  React.useEffect(() => {
+    if (user && showSettingsLoginDialog) {
+      setShowSettingsLoginDialog(false);
+    }
+  }, [showSettingsLoginDialog, user]);
+
+  React.useEffect(() => {
+    if (!showSettingsLoginDialog) {
+      return;
+    }
+    void checkAuth();
+  }, [checkAuth, showSettingsLoginDialog]);
+
+  const handleSettingsButtonClick = React.useCallback(() => {
+    if (!user) {
+      setShowSettingsLoginDialog(true);
+      return;
+    }
+    openSettings();
+  }, [openSettings, user]);
+
+  React.useEffect(() => {
+    if (!showSettingsLauncher) {
+      setSettingsLauncherPosition(null);
+      return;
+    }
+
+    updateSettingsLauncherPosition();
+    const handleReposition = () => updateSettingsLauncherPosition();
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [showSettingsLauncher, updateSettingsLauncherPosition]);
+
+  React.useEffect(() => {
+    if (!showSettingsLauncher || typeof document === 'undefined') {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) {
+        return;
+      }
+      if (settingsLauncherRef.current?.contains(target)) {
+        return;
+      }
+      if (settingsButtonRef.current?.contains(target)) {
+        return;
+      }
+      closeSettings();
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true);
+    };
+  }, [closeSettings, showSettingsLauncher]);
 
   const toolsCategoryItems: Array<{
     view: View;
@@ -809,13 +981,14 @@ export const Sidebar = memo(function Sidebar({
                 />
               </div>
 
-              <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'}`}>
+              <div className={`${collapsed ? 'px-1 pb-4' : 'px-1 pb-4'} relative z-20`}>
                 <button
-                  onClick={() => openSettings()}
+                  ref={settingsButtonRef}
+                  onClick={handleSettingsButtonClick}
                   className={`w-full overflow-hidden rounded-2xl border border-white/20 bg-white/85 text-slate-900 transition-all duration-200 hover:bg-white/95 hover:text-slate-900 ${collapsed ? 'flex justify-center p-2' : 'flex items-center gap-2 px-1.5 py-2.5'} dark:border-white/10 dark:bg-slate-950/70 dark:text-slate-200 dark:hover:bg-slate-900/70 dark:hover:text-white`}
                   title={collapsed ? 'Settings' : undefined}
                 >
-                  <span className="relative inline-flex">
+                  <span ref={settingsIconRef} className="relative inline-flex">
                     <User size={collapsed ? 14 : 16} className="text-current" />
                     {builderAccessEnabled && (
                       <span className="pointer-events-none absolute -right-1 -top-1 flex h-3 w-3 items-center justify-center">
@@ -828,21 +1001,27 @@ export const Sidebar = memo(function Sidebar({
                     <>
                       <div className="min-w-0 flex-1 text-left">
                         <div className="truncate text-xs font-semibold text-slate-900 dark:text-white">
-                          {user ? `${user.firstName} ${user.lastName}` : t('common.auth.guest')}
+                          {user
+                            ? `${user.firstName} ${user.lastName}`.trim() || user.email
+                            : t('common.auth.signIn')}
                         </div>
-                        <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
-                          {subscription.plan === 'Free'
-                            ? 'Free plan'
-                            : subscription.plan === 'Pro'
-                              ? 'Pro plan'
-                              : subscription.plan === 'Business'
-                                ? 'Business plan'
-                                : subscription.plan === 'Enterprise'
-                                  ? 'Enterprise plan'
-                                  : 'Free plan'}
-                        </div>
+                        {user ? (
+                          <div className="truncate text-[11px] text-slate-500 dark:text-slate-300">
+                            {subscription.plan === 'Free'
+                              ? 'Free plan'
+                              : subscription.plan === 'Pro'
+                                ? 'Pro plan'
+                                : subscription.plan === 'Business'
+                                  ? 'Business plan'
+                                  : subscription.plan === 'Enterprise'
+                                    ? 'Enterprise plan'
+                                    : 'Free plan'}
+                          </div>
+                        ) : null}
                       </div>
-                      <Settings size={12} className="text-slate-400 dark:text-slate-300" />
+                      {user ? (
+                        <Settings size={12} className="text-slate-400 dark:text-slate-300" />
+                      ) : null}
                     </>
                   )}
                 </button>
@@ -852,8 +1031,69 @@ export const Sidebar = memo(function Sidebar({
         </div>
       </aside>
 
-      {/* User Settings Modal */}
-      <SettingsDialog isOpen={showUserModal} onClose={closeSettings} />
+      {showSettingsLauncher && settingsLauncherPosition && typeof document !== 'undefined'
+        ? ReactDOM.createPortal(
+            <div className="fixed inset-0 z-[100120]">
+              <div
+                ref={settingsLauncherRef}
+                className="absolute"
+                style={{
+                  left: settingsLauncherPosition.left,
+                  top: settingsLauncherPosition.top,
+                }}
+              >
+                <AnchoredDialog
+                  isOpen={showSettingsLauncher}
+                  onClose={closeSettings}
+                  title=""
+                  widthClassName="w-[188px]"
+                  bodyClassName="px-0 py-0.5"
+                  compact
+                  hideHeader
+                  className="border-slate-600/95 bg-slate-900 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.92)] ring-1 ring-black/45"
+                >
+                  <div>
+                    {settingsMenuItems.map(item => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => openSettingsDetail(item.tab)}
+                        className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
+                      >
+                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
+                          <item.Icon className="h-[11px] w-[11px]" />
+                        </span>
+                        <span className="block min-w-0 text-[10px] font-medium">{item.label}</span>
+                      </button>
+                    ))}
+                    {settingsDeveloperMenuVisible ? (
+                      <button
+                        type="button"
+                        onClick={() => openSettingsDetail('developer')}
+                        className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
+                      >
+                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
+                          <Wrench className="h-[11px] w-[11px]" />
+                        </span>
+                        <span className="block min-w-0 text-[10px] font-medium">Developer</span>
+                      </button>
+                    ) : null}
+                  </div>
+                </AnchoredDialog>
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
+
+      <SettingsLoginDialog
+        isOpen={showSettingsLoginDialog}
+        onClose={() => setShowSettingsLoginDialog(false)}
+        isSigningIn={isSigningIn}
+        onGoogleSignIn={handleGoogleSignIn}
+        onAppleSignIn={handleAppleSignIn}
+      />
+      <SettingsDialog isOpen={showSettingsDialog} onClose={closeSettings} />
     </>
   );
 });

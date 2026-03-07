@@ -47,6 +47,7 @@ import { useActiveSessionsStream } from '../hooks/useActiveSessionsStream';
 import {
   consumeOAuthState,
   ensureHostSessionCookies,
+  getAppProtocolPrefix,
   getOAuthRedirectUri,
   useAuth,
 } from '../hooks/useAuth';
@@ -131,6 +132,7 @@ const builderAgentIds = new Set(BUILDER_AGENT_IDS);
 const CHAT_FETCH_LIMIT = 20;
 const CHAT_FETCH_STEP = 20;
 const CHAT_PAGE_SIZE = 10;
+const APP_PROTOCOL_PREFIX = getAppProtocolPrefix();
 const PRIMARY_BUILD_SHORTCUT_KEYS: BuilderShortcutKey[] = [
   'build-agents',
   'build-tools',
@@ -1394,7 +1396,9 @@ export function AppPortalHomePage() {
           error: googleError,
           state,
         });
-        window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
+        window.location.replace(
+          `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
+        );
         return;
       }
 
@@ -1419,7 +1423,9 @@ export function AppPortalHomePage() {
             code,
             state,
           });
-          window.location.replace(`aglit-ai://oauth/google/callback?${deepLinkParams.toString()}`);
+          window.location.replace(
+            `${APP_PROTOCOL_PREFIX}oauth/google/callback?${deepLinkParams.toString()}`
+          );
           oauthProcessingRef.current = false;
           return;
         }

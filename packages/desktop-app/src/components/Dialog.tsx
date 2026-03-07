@@ -91,10 +91,10 @@ export const Dialog = memo(function Dialog({
     <button
       type="button"
       onClick={onClose}
-      className="p-2 rounded-full bg-slate-800/90 hover:bg-slate-700/90 transition-colors duration-200 border border-slate-600/50 pointer-events-auto"
+      className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white pointer-events-auto"
       aria-label={t('dialogs.closeDialog')}
     >
-      <X className="h-5 w-5 sm:h-6 sm:w-6 text-slate-300" />
+      <X className="h-4 w-4" />
     </button>
   ) : null;
 
@@ -107,10 +107,10 @@ export const Dialog = memo(function Dialog({
         </div>
       ) : null
     ) : title ? (
-      <div className="flex items-center justify-between px-4 sm:px-8 py-3 sm:py-5 bg-slate-950/95 backdrop-blur-xl border-b border-slate-800/70 flex-shrink-0">
+      <div className="flex flex-shrink-0 items-center justify-between border-b border-slate-800/80 px-4 py-4 sm:px-6 sm:py-5">
         <div className="flex items-center gap-3">
           {showHeaderIcon ? (
-            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl bg-slate-900/90 ring-1 ring-slate-700/70 text-cyan-200">
+            <span className="inline-flex h-10 w-10 flex-none items-center justify-center rounded-xl border border-slate-700/70 bg-slate-900/85 text-cyan-200">
               <Sparkles className="h-[18px] w-[18px]" />
             </span>
           ) : null}
@@ -129,7 +129,7 @@ export const Dialog = memo(function Dialog({
 
   const containerBaseClasses =
     variant === 'default'
-      ? 'bg-slate-950 border border-slate-800/70 rounded-3xl shadow-[0_18px_64px_rgba(0,0,0,0.55)]'
+      ? 'overflow-hidden rounded-[28px] border border-slate-700/80 bg-slate-950/96 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl'
       : variant === 'floating-window'
         ? 'bg-slate-900 border-2 border-slate-600/80 rounded-xl shadow-[0_25px_80px_rgba(0,0,0,0.6),0_0_0_1px_rgba(255,255,255,0.1)]'
         : 'bg-transparent border-none shadow-none rounded-none';
@@ -171,13 +171,19 @@ export const Dialog = memo(function Dialog({
           {/* Content */}
           <div
             className={`${contentScrollable ? 'overflow-y-auto' : 'overflow-hidden'} flex-1 min-h-0 ${
-              contentClassName ?? 'px-4 sm:px-8 py-4 sm:py-6'
+              contentClassName ?? 'px-4 py-4 sm:px-6 sm:py-6'
             }`.trim()}
           >
             {children}
           </div>
           {footer ? (
-            <div className={`flex-shrink-0 ${footerClassName ?? ''}`.trim()}>{footer}</div>
+            <div
+              className={`flex-shrink-0 border-t border-slate-700/70 bg-slate-900/95 ${
+                footerClassName ?? ''
+              }`.trim()}
+            >
+              {footer}
+            </div>
           ) : null}
         </div>
       </div>

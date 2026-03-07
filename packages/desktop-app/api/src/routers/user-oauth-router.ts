@@ -266,7 +266,11 @@ export class UserOAuthRouter {
       OAuthStorageHelper.STORAGE_KEY,
       UserOAuthRouter.SPOOF_STORAGE_KEY
     );
-    if (!stored || typeof stored.targetEmail !== 'string' || typeof stored.actorEmail !== 'string') {
+    if (
+      !stored ||
+      typeof stored.targetEmail !== 'string' ||
+      typeof stored.actorEmail !== 'string'
+    ) {
       if (stored) {
         await this.setSpoofState(null);
       }
@@ -295,14 +299,21 @@ export class UserOAuthRouter {
 
   private async setSpoofState(state: SpoofState | null): Promise<void> {
     if (!state) {
-      await this.storageManager.delete(OAuthStorageHelper.STORAGE_KEY, UserOAuthRouter.SPOOF_STORAGE_KEY);
+      await this.storageManager.delete(
+        OAuthStorageHelper.STORAGE_KEY,
+        UserOAuthRouter.SPOOF_STORAGE_KEY
+      );
       return;
     }
-    await this.storageManager.put(OAuthStorageHelper.STORAGE_KEY, UserOAuthRouter.SPOOF_STORAGE_KEY, {
-      actorEmail: state.actorEmail.trim().toLowerCase(),
-      targetEmail: state.targetEmail.trim().toLowerCase(),
-      activatedAt: state.activatedAt,
-    } satisfies SpoofState);
+    await this.storageManager.put(
+      OAuthStorageHelper.STORAGE_KEY,
+      UserOAuthRouter.SPOOF_STORAGE_KEY,
+      {
+        actorEmail: state.actorEmail.trim().toLowerCase(),
+        targetEmail: state.targetEmail.trim().toLowerCase(),
+        activatedAt: state.activatedAt,
+      } satisfies SpoofState
+    );
   }
 
   private async getEffectiveSpoofTargetEmail(session: UserOAuthSession): Promise<string | null> {
@@ -318,18 +329,15 @@ export class UserOAuthRouter {
     accessToken: string,
     actorEmail: string,
     asUserEmail?: string
-  ): Promise<
-    | {
-        id: string;
-        userId: string;
-        email: string;
-        firstName: string;
-        lastName: string;
-        picture?: string;
-        company?: AssociatedCompanyInfo;
-      }
-    | null
-  > {
+  ): Promise<{
+    id: string;
+    userId: string;
+    email: string;
+    firstName: string;
+    lastName: string;
+    picture?: string;
+    company?: AssociatedCompanyInfo;
+  } | null> {
     const normalizedToken = accessToken.startsWith('Bearer ')
       ? accessToken
       : `Bearer ${accessToken}`;
@@ -390,7 +398,8 @@ export class UserOAuthRouter {
 
     return {
       id: user.id,
-      userId: typeof user.userId === 'string' && user.userId.trim().length > 0 ? user.userId : user.id,
+      userId:
+        typeof user.userId === 'string' && user.userId.trim().length > 0 ? user.userId : user.id,
       email: user.email,
       firstName: typeof user.firstName === 'string' ? user.firstName : '',
       lastName: typeof user.lastName === 'string' ? user.lastName : '',
@@ -1094,18 +1103,16 @@ export class UserOAuthRouter {
           )
         : Promise.resolve(null);
 
-      const [membersResponse, joinOptionsResponse, joinRequestsResponse, rolesResponse] = await Promise.all([
-        membersPromise,
-        joinOptionsPromise,
-        joinRequestsPromise,
-        rolesPromise,
-      ]);
-      const [membersParsed, joinOptionsParsed, joinRequestsParsed, rolesParsed] = await Promise.all([
-        parseJsonSafe(membersResponse),
-        parseJsonSafe(joinOptionsResponse),
-        parseJsonSafe(joinRequestsResponse),
-        parseJsonSafe(rolesResponse),
-      ]);
+      const [membersResponse, joinOptionsResponse, joinRequestsResponse, rolesResponse] =
+        await Promise.all([membersPromise, joinOptionsPromise, joinRequestsPromise, rolesPromise]);
+      const [membersParsed, joinOptionsParsed, joinRequestsParsed, rolesParsed] = await Promise.all(
+        [
+          parseJsonSafe(membersResponse),
+          parseJsonSafe(joinOptionsResponse),
+          parseJsonSafe(joinRequestsResponse),
+          parseJsonSafe(rolesResponse),
+        ]
+      );
 
       if (membersResponse && !membersResponse.ok && membersResponse.status < 500) {
         return res
@@ -1196,7 +1203,9 @@ export class UserOAuthRouter {
   private async submitJoinRequest(req: Request, res: Response) {
     const session = await this.getCurrentActiveSession();
     const spoofTargetEmail =
-      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+      session && session.tokens?.accessToken
+        ? await this.getEffectiveSpoofTargetEmail(session)
+        : null;
     return this.proxyCompanyApi(req, res, {
       method: 'POST',
       path: '/companies/join-requests',
@@ -1214,7 +1223,9 @@ export class UserOAuthRouter {
     }
     const session = await this.getCurrentActiveSession();
     const spoofTargetEmail =
-      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+      session && session.tokens?.accessToken
+        ? await this.getEffectiveSpoofTargetEmail(session)
+        : null;
     return this.proxyCompanyApi(req, res, {
       method: 'GET',
       path: `/companies/join-requests/pending?companyId=${encodeURIComponent(companyId)}${
@@ -1230,7 +1241,9 @@ export class UserOAuthRouter {
     }
     const session = await this.getCurrentActiveSession();
     const spoofTargetEmail =
-      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+      session && session.tokens?.accessToken
+        ? await this.getEffectiveSpoofTargetEmail(session)
+        : null;
     return this.proxyCompanyApi(req, res, {
       method: 'POST',
       path: `/companies/join-requests/${encodeURIComponent(requestId)}/approve`,
@@ -1248,7 +1261,9 @@ export class UserOAuthRouter {
     }
     const session = await this.getCurrentActiveSession();
     const spoofTargetEmail =
-      session && session.tokens?.accessToken ? await this.getEffectiveSpoofTargetEmail(session) : null;
+      session && session.tokens?.accessToken
+        ? await this.getEffectiveSpoofTargetEmail(session)
+        : null;
     return this.proxyCompanyApi(req, res, {
       method: 'POST',
       path: `/companies/join-requests/${encodeURIComponent(requestId)}/reject`,
@@ -1297,7 +1312,9 @@ export class UserOAuthRouter {
     }
 
     const userEmail =
-      req.body && typeof req.body.userEmail === 'string' ? req.body.userEmail.trim().toLowerCase() : '';
+      req.body && typeof req.body.userEmail === 'string'
+        ? req.body.userEmail.trim().toLowerCase()
+        : '';
     if (!userEmail || !userEmail.includes('@')) {
       return res.status(400).json({ success: false, error: 'Valid userEmail is required.' });
     }
@@ -1377,7 +1394,11 @@ export class UserOAuthRouter {
         };
       };
       const company = payload?.user?.company;
-      if (!company || typeof company.companyId !== 'string' || company.companyId.trim().length === 0) {
+      if (
+        !company ||
+        typeof company.companyId !== 'string' ||
+        company.companyId.trim().length === 0
+      ) {
         return deriveBuiltinCompanyAssociation(userEmail);
       }
 
@@ -1441,16 +1462,28 @@ export class UserOAuthRouter {
           }
         }
 
-        // Remove the session from unified storage
-        this.unifiedStorage = OAuthStorageHelper.removeSession(
-          this.unifiedStorage,
-          userSession.sessionId
-        );
+        if (sessionId) {
+          this.unifiedStorage = OAuthStorageHelper.removeSession(
+            this.unifiedStorage,
+            userSession.sessionId
+          );
+        } else {
+          const targetEmail = userSession.user.email;
+          for (const existingSession of Object.values(this.unifiedStorage.userSessions)) {
+            if (existingSession.user.email === targetEmail) {
+              this.unifiedStorage = OAuthStorageHelper.removeSession(
+                this.unifiedStorage,
+                existingSession.sessionId
+              );
+            }
+          }
+        }
 
         // Persist the updated storage after logout
         await this.persistUnifiedStorage();
       }
 
+      res.clearCookie('session_id');
       res.json({ success: true, message: 'Logged out successfully' });
     } catch (error) {
       console.error('Logout error:', error);
