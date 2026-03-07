@@ -91,6 +91,7 @@ type NormalizedInput = SunoToolInput & {
   maxResults?: number;
   query?: string;
   continueUrl?: string;
+  forceRelogin: boolean;
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -127,6 +128,7 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
     songUrl: parseString(raw.songUrl),
     songId: parseString(raw.songId),
     continueUrl: parseString((raw as any).continueUrl),
+    forceRelogin: parseBoolean((raw as any).forceRelogin) ?? false,
     windowId: parseString(raw.windowId),
     browserType: parseString(raw.browserType) as SunoToolInput['browserType'],
     displayNumber: parseNumber(raw.displayNumber),
@@ -428,10 +430,12 @@ const clickLoginButton = async (
   return { clicked: false };
 };
 
-const clickContinueWithGoogle = async (
-  windowId: string
+const clickContinueWithProvider = async (
+  windowId: string,
+  provider: 'google' | 'apple' | 'facebook'
 ): Promise<{ clicked: boolean; label?: string | null }> => {
   const script = `(() => {
+  const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
   const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
@@ -441,7 +445,7 @@ const clickContinueWithGoogle = async (
     const title = lower(el.getAttribute?.('title') || '');
     const combined = [t, aria, title].join(' ');
     return (
-      combined.includes('google') &&
+      combined.includes(provider) &&
       (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
     );
   });
@@ -454,11 +458,11 @@ const clickContinueWithGoogle = async (
   } catch {
     return { clicked: false, label: label || null };
   }
-})()`;
+})()`.replace('__PROVIDER__', provider);
   const result = await runBrowserScript(
     windowId,
     script,
-    'Suno login assist: click continue with Google'
+    `Suno login assist: click continue with ${provider}`
   );
   if (result && typeof result === 'object') {
     return {
@@ -469,6 +473,42 @@ const clickContinueWithGoogle = async (
   return { clicked: false };
 };
 
+const clickContinueWithGoogle = async (windowId: string) =>
+  clickContinueWithProvider(windowId, 'google');
+
+const clickSignOutButton = async (
+  windowId: string
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const txt = (el) => String(el?.textContent || '').trim();
+  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const pick = candidates.find((el) => {
+    const t = lower(txt(el));
+    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const title = lower(el.getAttribute?.('title') || '');
+    const combined = [t, aria, title].join(' ');
+    return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
+  });
+  if (!pick) return { clicked: false };
+  const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  try {
+    pick.click();
+    return { clicked: true, label: label || null };
+  } catch {
+    return { clicked: false, label: label || null };
+  }
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Suno login assist: click sign out');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
 const checkSunoLoginState = async (
   windowId: string
 ): Promise<{ loggedOut: boolean; reason?: string }> => {
@@ -569,37 +609,63 @@ const selectGoogleAccountIfVisible = async (
     selectedEmail,
   };
 })()`;
-
   const result = await runBrowserScript(
     windowId,
     script,
-    'Suno login assist: list/select Google account'
+    'Suno login assist: list Google accounts'
   );
   if (result && typeof result === 'object') {
-    const accountsRaw = Array.isArray((result as any).accounts) ? (result as any).accounts : [];
-    const accounts = accountsRaw
-      .map((value: unknown) => parseString(value))
-      .filter((value): value is string => Boolean(value));
     return {
       chooserVisible: (result as any).chooserVisible === true,
-      accountCount: Number((result as any).accountCount) || accounts.length,
-      accounts,
+      accountCount: parseNumber((result as any).accountCount) || 0,
+      accounts: Array.isArray((result as any).accounts)
+        ? (result as any).accounts.map((value: unknown) => String(value))
+        : [],
       selected: (result as any).selected === true,
-      selectedEmail: parseString((result as any).selectedEmail),
+      selectedEmail: parseString((result as any).selectedEmail) || undefined,
     };
   }
-  return { chooserVisible: false, accountCount: 0, accounts: [], selected: false };
+  return {
+    chooserVisible: false,
+    accountCount: 0,
+    accounts: [],
+    selected: false,
+    selectedEmail: undefined,
+  };
 };
 
 const runGoogleLoginAssist = async (
   windowId: string,
-  continueUrl: string
+  continueUrl: string,
+  forceRelogin = false
 ): Promise<Record<string, string>> => {
   const tabsBefore = await listBrowserTabs(windowId);
   const clickedLogin = await clickLoginButton(windowId);
   await sleep(700);
-  const clickedGoogle = await clickContinueWithGoogle(windowId);
-  await sleep(900);
+
+  const signOutResult = forceRelogin
+    ? await clickSignOutButton(windowId).catch(() => ({ clicked: false, label: null }))
+    : { clicked: false, label: null as string | null };
+  if (signOutResult.clicked) {
+    await sleep(900);
+  }
+
+  const providerOrder: Array<'google' | 'apple' | 'facebook'> = ['google', 'apple', 'facebook'];
+  const providerClicks: Record<string, { clicked: boolean; label?: string | null }> = {};
+  let selectedProvider = '';
+  for (const provider of providerOrder) {
+    const result = await clickContinueWithProvider(windowId, provider).catch(() => ({
+      clicked: false,
+      label: null,
+    }));
+    providerClicks[provider] = result;
+    if (result.clicked) {
+      selectedProvider = provider;
+      await sleep(900);
+      break;
+    }
+    await sleep(300);
+  }
 
   const tabsAfter = await listBrowserTabs(windowId);
   const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
@@ -607,9 +673,12 @@ const runGoogleLoginAssist = async (
     .map(tab => tab.url)
     .filter((url): url is string => Boolean(url))
     .filter(url => !beforeSet.has(url));
-  const oauthUrl = newTabUrls.find(url => /accounts\.google\.com|oauth|auth/i.test(url)) || '';
+  const oauthUrl =
+    newTabUrls.find(url =>
+      /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(url)
+    ) || '';
 
-  if (!clickedGoogle.clicked && !oauthUrl) {
+  if (!selectedProvider && !oauthUrl) {
     await runTool({
       toolName: 'p1_browser',
       args: {
@@ -664,12 +733,16 @@ const runGoogleLoginAssist = async (
     pageInfo = await getPageInfo(windowId, 'Suno login assist page info after recovery');
   }
   if (accountPick.selected) {
+    selectedProvider = 'google';
     await sleep(900);
   }
 
   const loginState: { loggedOut: boolean; reason?: string } = await checkSunoLoginState(
     windowId
-  ).catch(() => ({ loggedOut: false, reason: undefined }));
+  ).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
   const needsUserAction =
     loginState.loggedOut ||
     (Boolean(oauthUrl) && !accountPick.selected) ||
@@ -679,8 +752,16 @@ const runGoogleLoginAssist = async (
   return {
     clickedLogin: String(clickedLogin.clicked),
     clickedLoginLabel: clickedLogin.label || '',
-    clickedGoogle: String(clickedGoogle.clicked),
-    clickedGoogleLabel: clickedGoogle.label || '',
+    clickedGoogle: String(providerClicks.google?.clicked === true),
+    clickedGoogleLabel: providerClicks.google?.label || '',
+    clickedApple: String(providerClicks.apple?.clicked === true),
+    clickedAppleLabel: providerClicks.apple?.label || '',
+    clickedFacebook: String(providerClicks.facebook?.clicked === true),
+    clickedFacebookLabel: providerClicks.facebook?.label || '',
+    selectedProvider,
+    forcedRelogin: String(forceRelogin),
+    clickedSignOut: String(signOutResult.clicked),
+    clickedSignOutLabel: signOutResult.label || '',
     oauthUrl,
     currentUrl: pageInfo.url || '',
     currentTitle: pageInfo.title || '',
@@ -1933,7 +2014,11 @@ const run = async () => {
   } else if (input.action === 'list_google_accounts') {
     data = await runListGoogleAccounts(nav.windowId, input.continueUrl || `${BASE_URL}`);
   } else if (input.action === 'google_login_assist') {
-    data = await runGoogleLoginAssist(nav.windowId, input.continueUrl || `${BASE_URL}`);
+    data = await runGoogleLoginAssist(
+      nav.windowId,
+      input.continueUrl || `${BASE_URL}`,
+      input.forceRelogin
+    );
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture Suno view') : undefined;
