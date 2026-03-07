@@ -1861,6 +1861,53 @@ const extractAglitReferenceChangedFields = (
   return changed;
 };
 
+const hasActivePaidAglitUploadPlan = (user: User | null | undefined): boolean => {
+  if (!user) {
+    return false;
+  }
+
+  if (user.plan !== 'Pro' && user.plan !== 'Business' && user.plan !== 'Enterprise') {
+    return false;
+  }
+
+  if (
+    typeof user.planExpirationDate === 'number' &&
+    Number.isFinite(user.planExpirationDate) &&
+    user.planExpirationDate <= Date.now()
+  ) {
+    return false;
+  }
+
+  return true;
+};
+
+const canUploadScopedAglitArtifact = async (
+  userService: UserInformationService,
+  authenticatedUser: AuthenticatedContextUser | undefined
+): Promise<boolean> => {
+  if (!authenticatedUser?.email) {
+    return false;
+  }
+
+  if (isAglitEmail(authenticatedUser.email)) {
+    return true;
+  }
+
+  let userRecord: User | null = null;
+  try {
+    const lookup = await userService.getUser(authenticatedUser.id);
+    userRecord = lookup.user;
+  } catch {
+    try {
+      userRecord = await userService.getUserByEmail(authenticatedUser.email);
+    } catch {
+      userRecord = null;
+    }
+  }
+
+  return hasActivePaidAglitUploadPlan(userRecord);
+};
+
 const listAglitReferencesForScope = async (
   env: Env,
   scopeType: AglitReferenceScopeType,
@@ -7787,10 +7834,21 @@ app.post('/me/aglits/references/:referenceId/refresh', requireAuth, async c => {
 app.put('/me/aglits/references/:referenceId/artifact', requireAuth, async c => {
   try {
     const authenticatedUser = c.get('authenticatedUser') as AuthenticatedContextUser | undefined;
+    const userService = c.get('userService') as UserInformationService;
     const userId = authenticatedUser?.id;
     const userEmail = authenticatedUser?.email;
     if (!userId || !userEmail) {
       return c.json({ success: false, error: 'Missing authentication data' }, 403);
+    }
+    if (!(await canUploadScopedAglitArtifact(userService, authenticatedUser))) {
+      return c.json(
+        {
+          success: false,
+          error:
+            'Uploading scoped aglit artifacts requires a paid subscription or @aglit.ai email.',
+        },
+        403
+      );
     }
 
     const referenceId = (c.req.param('referenceId') || '').trim();

@@ -174,6 +174,46 @@ const putCompanyMembership = async (
   );
 };
 
+const putUserRecord = async (
+  env: ReturnType<typeof createEnv>,
+  user: {
+    id: string;
+    userId?: string;
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    provider?: 'google' | 'apple';
+    plan?: 'Free' | 'Pro' | 'Business' | 'Enterprise';
+    planExpirationDate?: number;
+    subscriptionID?: string;
+    isAutomaticRenewalDisabled?: boolean;
+  }
+): Promise<void> => {
+  const nowIso = new Date().toISOString();
+  const record = {
+    id: user.id,
+    userId: user.userId ?? `${user.id}-public`,
+    email: user.email,
+    firstName: user.firstName ?? 'Test',
+    lastName: user.lastName ?? 'User',
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    provider: user.provider ?? 'google',
+    plan: user.plan ?? 'Free',
+    planExpirationDate: user.planExpirationDate ?? new Date('2099-01-01T00:00:00.000Z').getTime(),
+    ...(user.subscriptionID ? { subscriptionID: user.subscriptionID } : {}),
+    ...(typeof user.isAutomaticRenewalDisabled === 'boolean'
+      ? { isAutomaticRenewalDisabled: user.isAutomaticRenewalDisabled }
+      : {}),
+  };
+
+  await Promise.all([
+    env.USER_REGISTRY.put(`user:${user.id}`, JSON.stringify(record)),
+    env.USER_REGISTRY.put(`user_public:${record.userId}`, user.id),
+    env.EMAIL_TO_USER_ID.put(user.email, user.id),
+  ]);
+};
+
 describe('User management auth routes', () => {
   beforeEach(() => {
     authState.session = null;
@@ -1810,6 +1850,12 @@ describe('User management auth routes', () => {
       given_name: 'Org',
       family_name: 'Admin',
     };
+    await putUserRecord(env, {
+      id: 'google_google-311',
+      email: 'allen@aglit.ai',
+      plan: 'Pro',
+      subscriptionID: 'sub_orgadmin',
+    });
     await putCompanyMembership(env, {
       userId: 'google_google-311',
       userEmail: 'allen@aglit.ai',
@@ -1850,6 +1896,12 @@ describe('User management auth routes', () => {
       given_name: 'Team',
       family_name: 'Admin',
     };
+    await putUserRecord(env, {
+      id: 'google_google-312',
+      email: 'allen@aglit.ai',
+      plan: 'Business',
+      subscriptionID: 'sub_teamadmin',
+    });
     await putCompanyMembership(env, {
       userId: 'google_google-312',
       userEmail: 'allen@aglit.ai',
@@ -1890,6 +1942,98 @@ describe('User management auth routes', () => {
       env
     );
     expect(teamUpload.status).toBe(201);
+  });
+
+  it('rejects scoped aglit artifact uploads for free non-employees and allows @aglit.ai employees', async () => {
+    const env = createEnv();
+    await env.USER_REGISTRY.put(
+      'aglit-company:meridian.ai',
+      JSON.stringify({
+        domain: 'meridian.ai',
+        firstSeenAt: new Date().toISOString(),
+        lastSeenAt: new Date().toISOString(),
+      })
+    );
+
+    const metadataHeader = Buffer.from(
+      JSON.stringify({
+        slug: 'meridian-aglit',
+        displayName: 'Meridian Aglit',
+        version: '1.0.0',
+        metadata: {
+          companyId: 'meridian.ai',
+        },
+      }),
+      'utf8'
+    ).toString('base64');
+
+    authState.bearerUser = {
+      id: 'google-313',
+      email: 'allen@aglit.ai',
+      given_name: 'Free',
+      family_name: 'Admin',
+    };
+    await putUserRecord(env, {
+      id: 'google_google-313',
+      email: 'allen@aglit.ai',
+      plan: 'Free',
+    });
+    await putCompanyMembership(env, {
+      userId: 'google_google-313',
+      userEmail: 'allen@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'meridian.ai',
+      companyId: 'meridian.ai',
+      role: 'company_admin',
+    });
+
+    const freeUpload = await app.request(
+      '/me/aglits/references/aglref_meridian_free/artifact?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/zip',
+          'X-Aglit-Reference-Metadata': metadataHeader,
+        },
+        body: Buffer.from('fake-zip-payload'),
+      },
+      env
+    );
+    expect(freeUpload.status).toBe(403);
+    const freePayload = (await freeUpload.json()) as { success?: boolean; error?: string };
+    expect(freePayload.success).toBe(false);
+    expect(freePayload.error).toContain('paid subscription');
+
+    authState.bearerUser = {
+      id: 'google-314',
+      email: 'employee@aglit.ai',
+      given_name: 'Employee',
+      family_name: 'Aglit',
+    };
+    await putCompanyMembership(env, {
+      userId: 'google_google-314',
+      userEmail: 'employee@aglit.ai',
+      scopeType: 'company',
+      scopeId: 'meridian.ai',
+      companyId: 'meridian.ai',
+      role: 'company_admin',
+    });
+
+    const employeeUpload = await app.request(
+      '/me/aglits/references/aglref_meridian_employee/artifact?scopeType=company&scopeId=meridian.ai',
+      {
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer bearer-token',
+          'Content-Type': 'application/zip',
+          'X-Aglit-Reference-Metadata': metadataHeader,
+        },
+        body: Buffer.from('fake-zip-payload'),
+      },
+      env
+    );
+    expect(employeeUpload.status).toBe(201);
   });
 
   it('enforces exact company, organization, and team read scopes for references and artifacts', async () => {
