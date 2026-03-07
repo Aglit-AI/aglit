@@ -83,6 +83,20 @@ function run(): void {
         'Smoke test should require a best-effort Meridian quit before relaunching for attach.'
       );
       assert(
+        /p1_terminal with action="type"|action="type" \(not query\/read-only mode\)/i.test(message),
+        'Smoke test should require p1_terminal action="type" for the shell command sequence.'
+      );
+      assert(
+        /wait 4-6 seconds after open|first attach attempt times out|retry exactly once/i.test(
+          message
+        ),
+        'Smoke test should explicitly describe the wait-and-retry attach sequence.'
+      );
+      assert(
+        /do not invent alternative app ids|do not invent alternative .*window ids/i.test(message),
+        'Smoke test should forbid alternative attach target ids on retry.'
+      );
+      assert(
         /create a checker board/i.test(message),
         'Smoke test should mention requesting "create a checker board".'
       );
@@ -136,6 +150,12 @@ function run(): void {
       assert(
         /check 2 guardrail[\s\S]*checkerboard pattern[\s\S]*before passing check 2/i.test(message),
         'Smoke test should require visible checkerboard completion before Check 2 can pass.'
+      );
+      assert(
+        /include whether the failure was a timeout waiting for the debugging endpoint or a runtime-not-configured error/i.test(
+          message
+        ),
+        'Smoke test should require blocker reporting to distinguish timeout vs runtime-not-configured attach failures.'
       );
     }
 

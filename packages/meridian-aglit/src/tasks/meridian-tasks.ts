@@ -22,26 +22,30 @@ QA role and goal:
 - Do not optimize for easy pass/fail; use visible evidence and one targeted retry when needed.
 
 Steps:
-1. Find bundle id:
+1. For every shell command in steps 2-5, use p1_terminal with action="type" (not query/read-only mode).
+2. Find bundle id:
    mdls -name kMDItemCFBundleIdentifier -raw /Applications/Meridian.app
-2. Before opening Meridian, best-effort quit any already-running Meridian instance so attach does not reuse a stale non-automation process:
+3. Before opening Meridian, best-effort quit any already-running Meridian instance so attach does not reuse a stale non-automation process. If the prompt context or frontmost windows already show Meridian, still do this full quit-and-relaunch sequence first:
    osascript -e 'tell application "Meridian" to quit' || true
    pkill -x Meridian || true
    sleep 2
-3. Open app:
+4. Open app:
    open -g -a "/Applications/Meridian.app"
-4. Attach debugger with p1_browser attach_debugger:
+5. Wait 4-6 seconds after open so Electron automation has time to expose its debugging endpoint.
+6. Attach debugger with p1_browser attach_debugger:
    action="attach_debugger"
    electronAutomationAppId="com.meridian.desktop"
    windowId="electron-automation:com.meridian.desktop"
    runtime="electron-automation"
    Do not derive the attach target from the bundle id.
-   If attach fails, treat that as an electron-automation configuration blocker instead of inventing alternative app IDs.
-5. Create exactly 3 todos and execute these checks:
+   If the first attach attempt times out or cannot find the endpoint, wait 4-6 seconds and retry exactly once with the same app id, window id, and runtime.
+   Do not invent alternative app IDs, bundle IDs, or window IDs.
+   If both attach attempts fail, treat that as an electron-automation configuration blocker.
+7. Create exactly 3 todos and execute these checks:
    - Create a new file and type "diag-1" in a grid cell.
    - Send exactly "create a checker board".
    - Send exactly "create mock stock price data for the past month".
-5. Return markdown table:
+8. Return markdown table:
    | Test Case | Screenshot | Result | What Was Tested | Improvement Notes |
    - In the Screenshot column, use a real HTML image tag, for example:
      <img src="aglit-ai://session/agents/<agentId>/sessions/<sessionId>/browsers/.../screenshots/<file>.png" alt="Meridian screenshot" width="220" />
@@ -85,6 +89,7 @@ Interaction policy (strict):
 
 Failure policy:
 - If attach fails after both attempts, mark all 3 todos as cancelled with blocker reason.
+- In the blocker notes, include whether the failure was a timeout waiting for the debugging endpoint or a runtime-not-configured error.
 - Still return the markdown table with Result=Fail/Inconclusive and concrete blocker evidence.
 
 Finalization policy (required):
