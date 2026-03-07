@@ -1295,20 +1295,39 @@ const parseDesktopCaptureNumericId = (value: string | null | undefined): number 
   return Number.isFinite(parsed) ? parsed : null;
 };
 
-const resolveDesktopCaptureSourceForStream = async (
-  streamIdRaw: string
-): Promise<{ sourceId: string; sourceName: string; targetType: 'screen' | 'window' } | null> => {
+const resolveDesktopCaptureSourceForStream = async (params: {
+  streamId: string;
+  streamType?: 'desktop' | 'app' | 'browser';
+  appId?: string;
+  windowId?: string;
+  displayId?: number | null;
+}): Promise<{ sourceId: string; sourceName: string; targetType: 'screen' | 'window' } | null> => {
   if (!electronDesktopCapturer || typeof electronDesktopCapturer.getSources !== 'function') {
     return null;
   }
 
-  const streamId = streamIdRaw.trim();
+  const streamId = params.streamId.trim();
   if (!streamId) {
     return null;
   }
 
-  if (streamId.toLowerCase().startsWith('display-')) {
-    const displayId = streamId.slice('display-'.length).trim();
+  const hintedDisplayId =
+    typeof params.displayId === 'number' && Number.isFinite(params.displayId)
+      ? String(params.displayId)
+      : null;
+  const explicitWindowId =
+    typeof params.windowId === 'string' && params.windowId.trim().length > 0
+      ? params.windowId.trim()
+      : null;
+  const explicitAppId =
+    typeof params.appId === 'string' && params.appId.trim().length > 0 ? params.appId.trim() : null;
+
+  if (
+    params.streamType === 'desktop' ||
+    hintedDisplayId ||
+    streamId.toLowerCase().startsWith('display-')
+  ) {
+    const displayId = hintedDisplayId ?? streamId.slice('display-'.length).trim();
     if (!displayId) {
       return null;
     }
@@ -1336,7 +1355,34 @@ const resolveDesktopCaptureSourceForStream = async (
       : null;
   }
 
-  const targetNumericId = parseDesktopCaptureNumericId(streamId);
+  let targetNumericId = parseDesktopCaptureNumericId(explicitWindowId ?? streamId);
+  if (targetNumericId == null && explicitAppId) {
+    try {
+      const desktopService = container.resolve<any>('DesktopService');
+      const resolvedWindows = await desktopService?.getWindows?.(explicitAppId);
+      const appWindows = Array.isArray(resolvedWindows) ? resolvedWindows : [];
+      const candidateWindow =
+        appWindows.find((window: any) => window?.isFrontmost) ??
+        appWindows[0] ??
+        (await desktopService?.getFrontmostWindow?.(explicitAppId)) ??
+        null;
+      const resolvedWindowId =
+        candidateWindow &&
+        typeof candidateWindow.id === 'number' &&
+        Number.isFinite(candidateWindow.id)
+          ? candidateWindow.id
+          : candidateWindow &&
+              typeof candidateWindow.numericId === 'number' &&
+              Number.isFinite(candidateWindow.numericId)
+            ? candidateWindow.numericId
+            : null;
+      if (resolvedWindowId != null) {
+        targetNumericId = resolvedWindowId;
+      }
+    } catch {
+      // Best-effort lookup; fall through to desktop capturer matching below.
+    }
+  }
   const sources = await electronDesktopCapturer.getSources({
     types: ['window'],
     thumbnailSize: { width: 0, height: 0 },
@@ -1346,6 +1392,9 @@ const resolveDesktopCaptureSourceForStream = async (
     sources.find((source: any) => {
       const sourceId = String(source?.id ?? '');
       if (sourceId === streamId) {
+        return true;
+      }
+      if (explicitWindowId && sourceId === explicitWindowId) {
         return true;
       }
       const sourceNumericId = parseDesktopCaptureNumericId(sourceId);
@@ -3517,14 +3566,37 @@ const registerAppLevelIpcHandlers = () => {
   ipcMain.removeHandler('desktop-capture:get-source-id-for-stream');
   ipcMain.handle(
     'desktop-capture:get-source-id-for-stream',
-    async (_event: IpcMainInvokeEvent, payload?: { streamId?: string }) => {
+    async (
+      _event: IpcMainInvokeEvent,
+      payload?: {
+        streamId?: string;
+        streamType?: 'desktop' | 'app' | 'browser';
+        appId?: string;
+        windowId?: string;
+        displayId?: number | null;
+      }
+    ) => {
       const streamId = typeof payload?.streamId === 'string' ? payload.streamId.trim() : '';
       if (!streamId) {
         return { success: false, error: 'streamId is required' };
       }
 
       try {
-        const source = await resolveDesktopCaptureSourceForStream(streamId);
+        const source = await resolveDesktopCaptureSourceForStream({
+          streamId,
+          streamType:
+            payload?.streamType === 'desktop' ||
+            payload?.streamType === 'app' ||
+            payload?.streamType === 'browser'
+              ? payload.streamType
+              : undefined,
+          appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+          windowId: typeof payload?.windowId === 'string' ? payload.windowId : undefined,
+          displayId:
+            typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
+              ? payload.displayId
+              : null,
+        });
         if (!source) {
           return { success: false, error: `No desktop capture source found for ${streamId}` };
         }

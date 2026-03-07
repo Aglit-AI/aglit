@@ -396,7 +396,11 @@ const buildSessionPlaceholderSnapshot = (
     messages: Array.isArray(previous?.messages) ? previous.messages : [],
     toolExecutions: Array.isArray(previous?.toolExecutions) ? previous.toolExecutions : [],
     pausedAction: previous?.pausedAction ?? null,
-    sessionContext: previous?.sessionContext ?? {},
+    sessionContext: {
+      ...(previous?.sessionContext ?? {}),
+      __aglitPlaceholderSnapshot:
+        (previous?.messages?.length ?? 0) === 0 && (previous?.toolExecutions?.length ?? 0) === 0,
+    },
     ...(previous?.liveStreamSnapshots ? { liveStreamSnapshots: previous.liveStreamSnapshots } : {}),
     ...(previous?.followUpSuggestions ? { followUpSuggestions: previous.followUpSuggestions } : {}),
     ...(previous?.bugs ? { bugs: previous.bugs } : {}),

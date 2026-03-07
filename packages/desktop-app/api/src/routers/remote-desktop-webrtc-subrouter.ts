@@ -1,7 +1,10 @@
 import { Response, Router, RequestHandler } from 'express';
 import { container } from 'tsyringe';
 import { RemoteAccessRequest } from '../middleware/remote-api-access-security-middleware.js';
-import { RemoteDesktopWebRtcService } from '../services/core/desktop/remote-desktop-webrtc-service.js';
+import {
+  RemoteDesktopWebRtcService,
+  type RemoteDesktopWebRtcSessionTarget,
+} from '../services/core/desktop/remote-desktop-webrtc-service.js';
 
 export interface RemoteDesktopWebRtcSubrouterOptions {
   securityMiddleware: RequestHandler | RequestHandler[];
@@ -12,6 +15,43 @@ export interface RemoteDesktopWebRtcSubrouterOptions {
 }
 
 const getRemoteDesktopWebRtcService = () => container.resolve(RemoteDesktopWebRtcService);
+
+const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | undefined => {
+  if (!body || typeof body !== 'object') {
+    return undefined;
+  }
+
+  const payload = body as Record<string, unknown>;
+  const streamType =
+    payload.streamType === 'desktop' ||
+    payload.streamType === 'app' ||
+    payload.streamType === 'browser'
+      ? payload.streamType
+      : undefined;
+  const appId =
+    typeof payload.appId === 'string' && payload.appId.trim().length > 0
+      ? payload.appId.trim()
+      : undefined;
+  const windowId =
+    typeof payload.windowId === 'string' && payload.windowId.trim().length > 0
+      ? payload.windowId.trim()
+      : undefined;
+  const displayId =
+    typeof payload.displayId === 'number' && Number.isFinite(payload.displayId)
+      ? payload.displayId
+      : null;
+
+  if (!streamType && !appId && !windowId && displayId == null) {
+    return undefined;
+  }
+
+  return {
+    ...(streamType ? { streamType } : {}),
+    ...(appId ? { appId } : {}),
+    ...(windowId ? { windowId } : {}),
+    ...(displayId != null ? { displayId } : {}),
+  };
+};
 
 export function addRemoteDesktopWebRtcRoutes(
   router: Router,
@@ -50,7 +90,7 @@ export function addRemoteDesktopWebRtcRoutes(
         }
 
         const webrtc = getRemoteDesktopWebRtcService();
-        const session = webrtc.createSession(chatSessionId, streamId);
+        const session = webrtc.createSession(chatSessionId, streamId, getRequestedTarget(req.body));
         console.log(
           `📡 [${logPrefix}] Created remote desktop WebRTC session ${session.sessionId} for ${chatSessionId}/${streamId}`
         );
@@ -59,6 +99,7 @@ export function addRemoteDesktopWebRtcRoutes(
           sessionId: session.sessionId,
           chatSessionId: session.chatSessionId,
           streamId: session.streamId,
+          target: session.target,
           createdAt: session.createdAt,
         });
       } catch (error: any) {

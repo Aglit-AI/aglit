@@ -54,6 +54,7 @@ type WebRTCLiveStreamPlayerProps = {
   webRtcConnected: boolean;
   webRtcRemoteStream: MediaStream | null;
   webRtcBootstrapping: boolean;
+  webRtcUnavailableMessage?: string | null;
   webRtcVideoRef: RefObject<HTMLVideoElement | null>;
   onLoadedMetadata: () => void;
   zoom: number;
@@ -100,6 +101,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
   webRtcConnected,
   webRtcRemoteStream,
   webRtcBootstrapping,
+  webRtcUnavailableMessage,
   webRtcVideoRef,
   onLoadedMetadata,
   zoom,
@@ -185,10 +187,12 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
         ) : (
           <div className="flex h-full w-full items-center justify-center">
             <div className="flex items-center gap-2 text-slate-400">
-              <Loader2 className="h-8 w-8 animate-spin" />
-              {webRtcBootstrapping ? (
-                <span className="text-xs">{t('liveStream.visualWindow.connectingLiveStream')}</span>
-              ) : null}
+              {webRtcBootstrapping ? <Loader2 className="h-8 w-8 animate-spin" /> : null}
+              <span className="text-xs">
+                {webRtcBootstrapping
+                  ? t('liveStream.visualWindow.connectingLiveStream')
+                  : (webRtcUnavailableMessage ?? 'Live stream unavailable.')}
+              </span>
             </div>
           </div>
         )}

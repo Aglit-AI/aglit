@@ -452,6 +452,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const [webRtcRemoteStream, setWebRtcRemoteStream] = useState<MediaStream | null>(null);
   const [webRtcConnected, setWebRtcConnected] = useState(false);
   const [webRtcBootstrapping, setWebRtcBootstrapping] = useState(false);
+  const [webRtcUnavailableMessage, setWebRtcUnavailableMessage] = useState<string | null>(null);
   const [fallbackToFrames, setFallbackToFrames] = useState(() =>
     isWebRtcDisabledForStream(getWebRtcLiveStreamKey(sessionId, streamId))
   );
@@ -494,6 +495,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
   const showTimeline =
     !isPreview && visualFrames.length > 0 && typeof onChangeStartFrame === 'function';
+  const allowFrameFallback = status === 'running';
 
   const formatTimestamp = useCallback((ts: number) => {
     const date = new Date(ts);
@@ -527,6 +529,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       }
       enableWebRtcForStream(webRtcStateKey);
       setFallbackToFrames(false);
+      setWebRtcUnavailableMessage(null);
       webRtcSoftRetryCountRef.current = 0;
       setRestartNonce(version => version + 1);
     };
@@ -744,6 +747,12 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   );
 
   const startFrameFallbackForCurrentStream = useCallback(async () => {
+    if (!allowFrameFallback) {
+      setWebRtcUnavailableMessage(
+        'Live stream unavailable. The app, browser tab, or window is no longer active.'
+      );
+      return;
+    }
     setFallbackToFrames(true);
     disableWebRtcForStream(webRtcStateKey);
     if (!sessionId || !agentId) {
@@ -824,6 +833,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     }
   }, [
     agentId,
+    allowFrameFallback,
     appId,
     browserInteractionWindowId,
     browserTabId,
@@ -874,13 +884,20 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     const instanceToken = webRtcInstanceTokenRef.current;
     webRtcStartingRef.current = true;
     setWebRtcBootstrapping(true);
+    setWebRtcUnavailableMessage(null);
     const sessionPath = `/chats/${encodeURIComponent(sessionId)}/remote-desktop/webrtc/sessions`;
 
     try {
       const createBody = await apiClient.call<{ sessionId?: string }>({
         method: 'POST',
         path: sessionPath,
-        body: { streamId },
+        body: {
+          streamId,
+          streamType,
+          ...(streamType === 'app' && appId ? { appId } : {}),
+          ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
+          ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
+        },
       });
       const webrtcSessionId =
         typeof createBody?.sessionId === 'string' ? createBody.sessionId : null;
@@ -898,6 +915,10 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
             streamId,
             webrtcSessionId,
             chatSessionId: sessionId,
+            streamType,
+            ...(streamType === 'app' && appId ? { appId } : {}),
+            ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
+            ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
           },
           sessionId,
         };
@@ -989,6 +1010,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         webRtcStartingRef.current = false;
         webRtcConnectedRef.current = true;
         webRtcSoftRetryCountRef.current = 0;
+        setWebRtcUnavailableMessage(null);
         setWebRtcRemoteStream(stream);
         setWebRtcConnected(true);
         setWebRtcBootstrapping(false);
@@ -1080,6 +1102,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           if (scheduleWebRtcRestart(timeoutError, 'startup')) {
             return;
           }
+          if (!allowFrameFallback) {
+            setWebRtcUnavailableMessage(
+              'Live stream unavailable. The app, browser tab, or window is no longer active.'
+            );
+            stopWebRtcViewer();
+            return;
+          }
           void startFrameFallbackForCurrentStream();
         }
       }, WEBRTC_HANDSHAKE_TIMEOUT_MS);
@@ -1146,6 +1175,14 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
               '[WebRTCLiveStreamWindow] Stopping WebRTC viewer after polling failure:',
               getWebRtcErrorMessage(error) || error
             );
+            if (!allowFrameFallback) {
+              setWebRtcUnavailableMessage(
+                getWebRtcErrorMessage(error) ||
+                  'Live stream unavailable. The app, browser tab, or window is no longer active.'
+              );
+              stopWebRtcViewer();
+              return;
+            }
             void startFrameFallbackForCurrentStream();
           } else {
             console.warn('[WebRTCLiveStreamWindow] WebRTC event polling failed:', error);
@@ -1174,9 +1211,18 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       if (scheduleWebRtcRestart(error, 'startup')) {
         return;
       }
+      if (!allowFrameFallback) {
+        setWebRtcUnavailableMessage(
+          getWebRtcErrorMessage(error) ||
+            'Live stream unavailable. The app, browser tab, or window is no longer active.'
+        );
+        stopWebRtcViewer();
+        return;
+      }
       void startFrameFallbackForCurrentStream();
     }
   }, [
+    allowFrameFallback,
     fallbackToFrames,
     restartNonce,
     scheduleWebRtcRestart,
@@ -1196,9 +1242,11 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       return;
     }
     if (isRemoteUserChat() && !webRtcRemoteCryptoReady) {
+      setWebRtcUnavailableMessage(null);
       setWebRtcBootstrapping(true);
       return;
     }
+    setWebRtcUnavailableMessage(null);
     void startWebRtcViewer();
     return () => {
       stopWebRtcViewer();
@@ -2287,7 +2335,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`
     : 'flex flex-col overflow-visible rounded-xl border border-slate-800/70 max-h-[85vh]';
 
-  if (!shouldUseDedicatedWebRtc || fallbackToFrames) {
+  if (!shouldUseDedicatedWebRtc || (fallbackToFrames && allowFrameFallback)) {
     return <VisualLiveStreamWindow {...props} />;
   }
 
@@ -2326,6 +2374,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       webRtcConnected={webRtcConnected}
       webRtcRemoteStream={webRtcRemoteStream}
       webRtcBootstrapping={webRtcBootstrapping}
+      webRtcUnavailableMessage={webRtcUnavailableMessage}
       webRtcVideoRef={webRtcVideoRef}
       onLoadedMetadata={handleVideoLoadedMetadata}
       zoom={zoom}

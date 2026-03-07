@@ -3245,7 +3245,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return synthetic;
   }, [sessionForReasoningItems?.toolExecutions]);
 
+  const explicitSessionPlaceholderWaiting = Boolean(
+    sessionId &&
+    initialSession?.sessionContext &&
+    (initialSession.sessionContext as Record<string, unknown>).__aglitPlaceholderSnapshot ===
+      true &&
+    ((currentSession?.messages?.length ?? 0) === 0 ||
+      (currentSession?.id ?? null) !== (sessionId ?? null)) &&
+    (currentSession?.toolExecutions?.length ?? 0) === 0
+  );
+
   const exampleChipsVisible = useMemo(() => {
+    if (explicitSessionPlaceholderWaiting) {
+      return false;
+    }
     // Never show examples while a run is active.
     if (isChatActive) {
       return false;
@@ -3281,6 +3294,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     return true;
   }, [
     awaitingUserMessage,
+    explicitSessionPlaceholderWaiting,
     hydratingSession,
     isChatActive,
     loading,
@@ -6175,7 +6189,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
           allowAudioCapture={resolvedAllowAudioCapture}
           allowVideoCapture={resolvedAllowVideoCapture}
           allowSketchCapture={resolvedAllowSketchCapture}
-          isLoadingOverride={loading || hydratingSession}
+          isLoadingOverride={loading || hydratingSession || explicitSessionPlaceholderWaiting}
           suggestions={{
             suggestedFollowUps: stopAvailable || isChatActive ? [] : visibleFollowUpSuggestions,
             onSuggestionClick: handleFollowUpSuggestionClick,
@@ -6617,17 +6631,28 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
       return null;
     }
 
-    const streamFromList = liveStreams.find(stream => stream.streamId === activeStreamId);
+    const localSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? null;
+    const streamFromStore = localSessionId
+      ? getStreamFromStore(localSessionId, activeStreamId)
+      : null;
+    if (streamFromStore) {
+      return streamFromStore;
+    }
+
+    const streamFromList = liveStreams.find(stream => {
+      if (stream.streamId !== activeStreamId) {
+        return false;
+      }
+      if (localSessionId && stream.sessionId && stream.sessionId !== localSessionId) {
+        return false;
+      }
+      return true;
+    });
     if (streamFromList) {
       return streamFromList;
     }
 
-    const localSessionId = sessionIdForStreams ?? sessionForTimeline.id ?? null;
-    if (!localSessionId) {
-      return null;
-    }
-
-    return getStreamFromStore(localSessionId, activeStreamId);
+    return liveStreams.find(stream => stream.streamId === activeStreamId) ?? null;
   }, [activeStreamId, getStreamFromStore, liveStreams, sessionForTimeline.id, sessionIdForStreams]);
   useEffect(() => {
     if (!activeStreamId) {

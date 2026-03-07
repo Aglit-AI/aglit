@@ -524,6 +524,77 @@ const shouldIgnoreLiveStreamEvent = (event: LiveStream): boolean => {
   return false;
 };
 
+type LiveStreamMatchHints = {
+  sessionId?: string | null;
+  streamId?: string | null;
+  appId?: string | null;
+  windowId?: string | null;
+};
+
+const matchesLiveStreamHints = (event: LiveStream, hints: LiveStreamMatchHints): boolean => {
+  const normalizedStreamId = sanitizeIdentityValue(hints.streamId);
+  const normalizedAppId = sanitizeIdentityValue(hints.appId);
+  const normalizedWindowId = sanitizeIdentityValue(hints.windowId);
+
+  if (normalizedStreamId && sanitizeIdentityValue(event.streamId) === normalizedStreamId) {
+    return true;
+  }
+
+  if (
+    normalizedAppId &&
+    sanitizeIdentityValue(event.appId) === normalizedAppId &&
+    normalizedWindowId &&
+    sanitizeIdentityValue(event.windowId) === normalizedWindowId
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
+export function findBestMatchingLiveStreamAcrossSessions(
+  streamsBySession: Record<string, SessionStreamMap>,
+  hints: LiveStreamMatchHints
+): LiveStream | null {
+  let bestMatch: LiveStream | null = null;
+  let bestScore = Number.NEGATIVE_INFINITY;
+  const normalizedSessionId = sanitizeIdentityValue(hints.sessionId);
+  const normalizedStreamId = sanitizeIdentityValue(hints.streamId);
+  const normalizedAppId = sanitizeIdentityValue(hints.appId);
+  const normalizedWindowId = sanitizeIdentityValue(hints.windowId);
+
+  for (const sessionStreams of Object.values(streamsBySession)) {
+    for (const stream of Object.values(sessionStreams ?? {})) {
+      if (shouldIgnoreLiveStreamEvent(stream) || !matchesLiveStreamHints(stream, hints)) {
+        continue;
+      }
+
+      let score = getStreamSortScore(stream);
+      if (normalizedStreamId && sanitizeIdentityValue(stream.streamId) === normalizedStreamId) {
+        score += 5_000_000_000_000;
+      }
+      if (
+        normalizedAppId &&
+        sanitizeIdentityValue(stream.appId) === normalizedAppId &&
+        normalizedWindowId &&
+        sanitizeIdentityValue(stream.windowId) === normalizedWindowId
+      ) {
+        score += 4_000_000_000_000;
+      }
+      if (normalizedSessionId && sanitizeIdentityValue(stream.sessionId) === normalizedSessionId) {
+        score += 10_000;
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = stream;
+      }
+    }
+  }
+
+  return bestMatch;
+}
+
 // ============================================================================
 // Store
 // ============================================================================

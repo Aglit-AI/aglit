@@ -253,6 +253,8 @@ export interface SessionContext {
   recentPreviewLatestKind?: string;
   /** Whether the latest preview snippet should be rendered as reasoning (italic). */
   recentPreviewLatestIsReasoning?: boolean;
+  /** UI-only marker for placeholder session snapshots while explicit session hydration is pending. */
+  __aglitPlaceholderSnapshot?: boolean;
 }
 
 /**

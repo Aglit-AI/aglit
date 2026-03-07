@@ -2,6 +2,10 @@ import { memo, useCallback, useEffect, useState } from 'react';
 
 import { WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
 
+import {
+  findBestMatchingLiveStreamAcrossSessions,
+  useLiveStreamStore,
+} from '../../../stores/liveStreamStore';
 import { SKETCH_APP_ID } from '../sketch/sketchConstants';
 import { FileLiveStreamWindow } from './FileLiveStreamWindow';
 import { type LiveStreamWindowVariant } from './LiveStreamWindowHeader';
@@ -55,14 +59,43 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
 }: LiveStreamWindowProps) {
   const { appId } = event;
   const visualStreamType = getVisualStreamType(appId);
+  const latestVisualFrameTimestamp =
+    event.frames
+      ?.filter(frame => frame.type === 'visual')
+      .map(frame => frame.timestamp)
+      .sort((a, b) => a - b)
+      .at(-1) ?? null;
+  const defaultStartFrame =
+    startFrame ??
+    (variant === 'full' &&
+    event.status !== 'running' &&
+    (visualStreamType === 'desktop' || visualStreamType === 'app' || visualStreamType === 'browser')
+      ? latestVisualFrameTimestamp
+      : null);
   const [selectedStartFrame, setSelectedStartFrame] = useState<StartFrameSpec | null>(
-    startFrame ?? null
+    defaultStartFrame
   );
-  const webRtcStreamKey = getWebRtcLiveStreamKey(event.sessionId, event.streamId);
+  const liveTargetEvent = useLiveStreamStore(
+    useCallback(
+      state =>
+        findBestMatchingLiveStreamAcrossSessions(state.streams, {
+          sessionId: event.sessionId,
+          streamId: event.streamId,
+          appId: event.appId,
+          windowId: event.windowId,
+        }),
+      [event.appId, event.sessionId, event.streamId, event.windowId]
+    )
+  );
+  const effectiveLiveEvent = liveTargetEvent ?? event;
+  const webRtcStreamKey = getWebRtcLiveStreamKey(
+    effectiveLiveEvent.sessionId ?? event.sessionId,
+    effectiveLiveEvent.streamId ?? event.streamId
+  );
 
   useEffect(() => {
-    setSelectedStartFrame(startFrame ?? null);
-  }, [event.streamId, startFrame]);
+    setSelectedStartFrame(defaultStartFrame);
+  }, [defaultStartFrame, event.streamId]);
 
   const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
     variant,
@@ -91,7 +124,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     case WELL_KNOWN_APP_IDS.TERMINAL:
       return (
         <TerminalLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           variant={variant}
@@ -177,7 +210,7 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
     default:
       return shouldRenderDedicatedWebRtcViewer ? (
         <WebRTCLiveStreamWindow
-          event={event}
+          event={effectiveLiveEvent}
           fitPreviewToContent={fitPreviewToContent}
           browserProfileId={browserProfileId}
           hideUserActionsFromAgent={hideUserActionsFromAgent}

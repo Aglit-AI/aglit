@@ -1,6 +1,14 @@
 import { singleton } from 'tsyringe';
 
 type WebRtcRole = 'host' | 'viewer';
+type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
+
+export interface RemoteDesktopWebRtcSessionTarget {
+  streamType?: RemoteDesktopWebRtcStreamType;
+  appId?: string;
+  windowId?: string;
+  displayId?: number | null;
+}
 
 export interface RemoteDesktopWebRtcSignalEvent {
   type: 'offer' | 'answer' | 'ice' | 'created';
@@ -13,6 +21,7 @@ interface RemoteDesktopWebRtcSession {
   sessionId: string;
   chatSessionId: string;
   streamId: string;
+  target?: RemoteDesktopWebRtcSessionTarget;
   createdAt: number;
   updatedAt: number;
   offerSdp?: string;
@@ -55,13 +64,18 @@ export class RemoteDesktopWebRtcService {
     }
   }
 
-  createSession(chatSessionId: string, streamId: string): RemoteDesktopWebRtcSession {
+  createSession(
+    chatSessionId: string,
+    streamId: string,
+    target?: RemoteDesktopWebRtcSessionTarget
+  ): RemoteDesktopWebRtcSession {
     this.cleanupExpiredSessions();
     const now = Date.now();
     const session: RemoteDesktopWebRtcSession = {
       sessionId: randomId(),
       chatSessionId,
       streamId,
+      target,
       createdAt: now,
       updatedAt: now,
       hostCandidates: [],
@@ -152,7 +166,13 @@ export class RemoteDesktopWebRtcService {
   listSessionsForChat(
     chatSessionId: string,
     since: number
-  ): Array<{ sessionId: string; chatSessionId: string; streamId: string; createdAt: number }> {
+  ): Array<{
+    sessionId: string;
+    chatSessionId: string;
+    streamId: string;
+    createdAt: number;
+    target?: RemoteDesktopWebRtcSessionTarget;
+  }> {
     this.cleanupExpiredSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
@@ -163,12 +183,17 @@ export class RemoteDesktopWebRtcService {
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
         createdAt: session.createdAt,
+        target: session.target,
       }));
   }
 
-  listSessionsSince(
-    since: number
-  ): Array<{ sessionId: string; chatSessionId: string; streamId: string; createdAt: number }> {
+  listSessionsSince(since: number): Array<{
+    sessionId: string;
+    chatSessionId: string;
+    streamId: string;
+    createdAt: number;
+    target?: RemoteDesktopWebRtcSessionTarget;
+  }> {
     this.cleanupExpiredSessions();
     const threshold = Number.isFinite(since) ? since : 0;
     return Array.from(this.sessions.values())
@@ -179,6 +204,7 @@ export class RemoteDesktopWebRtcService {
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
         createdAt: session.createdAt,
+        target: session.target,
       }));
   }
 }

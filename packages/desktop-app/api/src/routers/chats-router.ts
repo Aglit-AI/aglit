@@ -1120,7 +1120,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const proactiveExamplePhrasesHandler = async (req: Request, res: Response) => {
-    const sessionIdParam = typeof req.params?.sessionId === 'string' ? req.params.sessionId : undefined;
+    const sessionIdParam =
+      typeof req.params?.sessionId === 'string' ? req.params.sessionId : undefined;
     const querySessionId =
       typeof req.query?.sessionId === 'string' && req.query.sessionId.trim().length > 0
         ? req.query.sessionId.trim()
@@ -1184,7 +1185,8 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       console.error('❌ [ChatsRouter] Failed to generate proactive example phrases:', error);
       return res.status(500).json({
         success: false,
-        error: error instanceof Error ? error.message : 'Failed to generate proactive example phrases',
+        error:
+          error instanceof Error ? error.message : 'Failed to generate proactive example phrases',
       });
     }
   };
@@ -1400,13 +1402,30 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     try {
       const { sessionId } = req.params;
       const streamId = typeof req.body?.streamId === 'string' ? req.body.streamId.trim() : '';
+      const streamType =
+        req.body?.streamType === 'desktop' ||
+        req.body?.streamType === 'app' ||
+        req.body?.streamType === 'browser'
+          ? req.body.streamType
+          : undefined;
+      const appId = typeof req.body?.appId === 'string' ? req.body.appId.trim() : '';
+      const windowId = typeof req.body?.windowId === 'string' ? req.body.windowId.trim() : '';
+      const displayId =
+        typeof req.body?.displayId === 'number' && Number.isFinite(req.body.displayId)
+          ? req.body.displayId
+          : null;
       if (!sessionId || !streamId) {
         return res
           .status(400)
           .json({ success: false, error: 'sessionId and streamId are required' });
       }
 
-      const session = remoteDesktopWebRtcService.createSession(sessionId, streamId);
+      const session = remoteDesktopWebRtcService.createSession(sessionId, streamId, {
+        ...(streamType ? { streamType } : {}),
+        ...(appId ? { appId } : {}),
+        ...(windowId ? { windowId } : {}),
+        ...(displayId != null ? { displayId } : {}),
+      });
       emitEventToSession(sessionId, {
         type: 'remote_desktop_webrtc_request',
         sessionId,
@@ -1414,6 +1433,10 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
           streamId,
           webrtcSessionId: session.sessionId,
           chatSessionId: sessionId,
+          ...(streamType ? { streamType } : {}),
+          ...(appId ? { appId } : {}),
+          ...(windowId ? { windowId } : {}),
+          ...(displayId != null ? { displayId } : {}),
         },
         timestamp: new Date().toISOString(),
       });
@@ -1422,6 +1445,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         sessionId: session.sessionId,
         chatSessionId: session.chatSessionId,
         streamId: session.streamId,
+        target: session.target,
         createdAt: session.createdAt,
       });
     } catch (error: any) {

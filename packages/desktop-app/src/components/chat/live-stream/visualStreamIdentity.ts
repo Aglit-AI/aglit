@@ -44,7 +44,6 @@ export const isWebRtcVisualStreamType = (streamType: VisualStreamType): boolean 
 
 export const shouldUseDedicatedWebRtcVisualStream = ({
   variant,
-  status,
   sessionId,
   streamId,
   streamType,
@@ -56,7 +55,6 @@ export const shouldUseDedicatedWebRtcVisualStream = ({
   streamType: VisualStreamType;
 }): boolean =>
   variant === 'full' &&
-  status === 'running' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
   isWebRtcVisualStreamType(streamType);

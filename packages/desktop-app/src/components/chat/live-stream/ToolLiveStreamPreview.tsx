@@ -343,7 +343,14 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   const [terminalContent, setTerminalContent] = useState<string | null>(null);
   const [terminalLoading, setTerminalLoading] = useState(false);
   const [isImageLoading, setIsImageLoading] = useState(false);
+  const [hasLoadedImage, setHasLoadedImage] = useState(false);
   const lastDisplayedFrameSrcRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    setHasLoadedImage(false);
+    setIsImageLoading(false);
+    lastDisplayedFrameSrcRef.current = null;
+  }, [streamId, preferredSessionId]);
 
   useEffect(() => {
     if (!displayFrameSrc) {
@@ -351,10 +358,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
       return;
     }
     if (displayFrameSrc !== lastDisplayedFrameSrcRef.current) {
-      setIsImageLoading(true);
       lastDisplayedFrameSrcRef.current = displayFrameSrc;
+      setIsImageLoading(!hasLoadedImage);
     }
-  }, [displayFrameSrc]);
+  }, [displayFrameSrc, hasLoadedImage]);
 
   useEffect(() => {
     if (!displayTerminalFramePath && !terminalContent) {
@@ -479,6 +486,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
               style={maxHeight ? { maxHeight } : undefined}
               draggable={false}
               onLoad={() => {
+                setHasLoadedImage(true);
                 setIsImageLoading(false);
                 logPreview('image-loaded', {
                   streamId: streamId ?? null,
@@ -486,6 +494,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 });
               }}
               onError={() => {
+                setHasLoadedImage(true);
                 setIsImageLoading(false);
                 logPreview('image-error', {
                   streamId: streamId ?? null,
@@ -493,7 +502,7 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
                 });
               }}
             />
-            {isImageLoading ? (
+            {isImageLoading && !hasLoadedImage ? (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/50">
                 <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-slate-900/85 px-2.5 py-1.5 text-xs text-slate-200">
                   <Loader2 size={14} className="animate-spin text-slate-200/85" />

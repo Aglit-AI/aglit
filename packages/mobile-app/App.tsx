@@ -2376,6 +2376,8 @@ function AppContent(): React.JSX.Element {
   const refreshAccessTokenRef = useRef<(() => Promise<void> | void) | undefined>(undefined);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const pendingChatTargetRef = useRef<ActiveChatTarget | null>(null);
+  const selectedChatLandingAgentIdRef = useRef<string | null>(null);
+  const selectedChatLandingAglitIdRef = useRef<string | null>(null);
   const pendingChatInteractionRef = useRef<ReturnType<
     typeof InteractionManager.runAfterInteractions
   > | null>(null);
@@ -9828,6 +9830,7 @@ true;
         let launchedAgentId =
           extractTaskRunAgentId(runResult) ??
           toTrimmedString((task as Record<string, unknown>).agentId) ??
+          selectedChatLandingAgentIdRef.current ??
           null;
         const runId = extractTaskRunId(runResult);
         if (!launchedSessionId && runId) {
@@ -9858,6 +9861,13 @@ true;
             typeof task.name === 'string' && task.name.trim().length > 0
               ? task.name.trim()
               : t('mobileApp.tasks.taskChat');
+          console.log('[mobile task launch] resolved target', {
+            taskId: task.id,
+            sessionId: launchedSessionId,
+            agentId: launchedAgentId,
+            selectedChatLandingAgentId: selectedChatLandingAgentIdRef.current,
+            selectedChatLandingAglitId: selectedChatLandingAglitIdRef.current,
+          });
           const resolvedAgent = resolveAgentTarget(
             launchedAgentId || ROOT_AGENT_ID,
             activeRemoteDeviceIdRef.current
@@ -10857,6 +10867,10 @@ true;
       selectedChatLandingAgentSummary.id,
       ROOT_AGENT_ID
     ) ?? ROOT_AGENT_ID;
+  useEffect(() => {
+    selectedChatLandingAgentIdRef.current = selectedChatLandingAgentId;
+    selectedChatLandingAglitIdRef.current = selectedChatLandingAglit.id;
+  }, [selectedChatLandingAgentId, selectedChatLandingAglit.id]);
   const selectedChatLandingAgentName = useMemo(
     () =>
       firstNonEmptyString(
