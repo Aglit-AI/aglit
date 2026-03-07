@@ -635,19 +635,20 @@ function FormattedToolRequestAndResponseComponent({
   switch (typedToolId) {
     // Consolidated File Tool (p1_file with action parameter)
     case 'p1_file':
-      if (!filePath && fileAction !== 'search') return null;
+      if (!filePath && fileAction !== 'search' && fileAction !== 'patch') return null;
       switch (fileAction) {
         case 'write':
           return (
             <FileWritePreview filePath={filePath!} content={content || ''} language={language} />
           );
         case 'update':
+        case 'patch':
         case 'revert':
           return (
             <FileUpdatePreview
-              filePath={filePath!}
+              filePath={filePath || 'Patch'}
               diff={diff}
-              content={content}
+              content={content || (typeof args.patch === 'string' ? args.patch : undefined)}
               language={language}
             />
           );

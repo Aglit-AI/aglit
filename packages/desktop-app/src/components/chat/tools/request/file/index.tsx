@@ -108,7 +108,13 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
   const { t } = useTypedTranslation();
   const filePath = typeof args.file_path === 'string' ? args.file_path : undefined;
   const content = typeof args.content === 'string' ? args.content : undefined;
-  const mode = typeof args.mode === 'string' ? args.mode : undefined;
+  const patchText = typeof args.patch === 'string' ? args.patch : undefined;
+  const mode =
+    typeof args.mode === 'string'
+      ? args.mode
+      : typeof args.action === 'string' && args.action === 'patch'
+        ? 'patch'
+        : undefined;
   const startLine = typeof args.start_line === 'number' ? args.start_line : undefined;
   const endLine = typeof args.end_line === 'number' ? args.end_line : undefined;
   const lineNumbers = Array.isArray(args.line_numbers) ? args.line_numbers : undefined;
@@ -142,13 +148,18 @@ export const FileUpdateRequest = memo(({ args }: ToolRequestProps) => {
           { label: t('toolRequest.labels.start'), value: startLine },
           { label: t('toolRequest.labels.end'), value: endLine },
           { label: t('toolRequest.labels.lines'), value: lineNumbersDisplay },
-          { label: t('toolRequest.labels.chars'), value: content ? content.length : undefined },
+          {
+            label: t('toolRequest.labels.chars'),
+            value: content ? content.length : patchText ? patchText.length : undefined,
+          },
           { label: t('toolRequest.labels.window'), value: windowId, mono: true },
         ]}
       />
-      {content && (
+      {(content || patchText) && (
         <pre className="px-3 py-2 rounded bg-slate-950 border border-slate-800 text-xs text-slate-300 font-mono overflow-x-auto max-h-[100px]">
-          {content.length > 400 ? content.slice(0, 400) + '\n...' : content}
+          {(content || patchText)!.length > 400
+            ? (content || patchText)!.slice(0, 400) + '\n...'
+            : content || patchText}
         </pre>
       )}
     </div>

@@ -124,31 +124,36 @@ describe('File tools session backups E2E', () => {
       const backupsAfterOverwrite = listBackups(backupDir, fileBase);
       expect(backupsAfterOverwrite.length).toBeGreaterThan(0);
 
-      const updateResult = await harness.executeTool(
+      const patchResult = await harness.executeTool(
         'p1_file',
         {
-          action: 'update',
-          file_path: filePath,
-          start_line: 2,
-          end_line: 2,
-          mode: 'replace',
-          content: 'line two updated',
+          action: 'patch',
+          patch: [
+            '*** Begin Patch',
+            `*** Update File: ${filePath}`,
+            '@@',
+            ' line one',
+            '-line two overwritten',
+            '+line two updated',
+            ' line three',
+            '*** End Patch',
+          ].join('\n'),
         },
         agentId,
         { sessionId }
       );
-      if (!updateResult.success) {
-        console.log(`⚠️ Update failed: ${updateResult.error || updateResult.response}`);
+      if (!patchResult.success) {
+        console.log(`⚠️ Patch failed: ${patchResult.error || patchResult.response}`);
         return;
       }
 
-      const backupsAfterUpdate = listBackups(backupDir, fileBase);
-      expect(backupsAfterUpdate.length).toBeGreaterThan(backupsAfterOverwrite.length);
+      const backupsAfterPatch = listBackups(backupDir, fileBase);
+      expect(backupsAfterPatch.length).toBeGreaterThan(backupsAfterOverwrite.length);
 
-      const updateEventOperation = extractAssetOperation(updateResult.rawResult);
-      expect(updateEventOperation).toBe('file_update');
+      const patchEventOperation = extractAssetOperation(patchResult.rawResult);
+      expect(patchEventOperation).toBe('file_patch');
 
-      const updateEventId = (updateResult.rawResult as Record<string, any> | undefined)?._meta
+      const updateEventId = (patchResult.rawResult as Record<string, any> | undefined)?._meta
         ?.assetEvent?.metadata?.eventId;
 
       const revertResult = await harness.executeTool(
@@ -168,7 +173,7 @@ describe('File tools session backups E2E', () => {
       }
 
       const backupsAfterRevert = listBackups(backupDir, fileBase);
-      expect(backupsAfterRevert.length).toBeGreaterThan(backupsAfterUpdate.length);
+      expect(backupsAfterRevert.length).toBeGreaterThan(backupsAfterPatch.length);
       expect(fs.readFileSync(filePath, 'utf8')).toBe(initialContent);
 
       const revertOperation = extractAssetOperation(revertResult.rawResult);

@@ -1146,7 +1146,7 @@ class CodexInvocationRuntime {
       'Use the MCP terminal tools to run commands instead:',
       '1. Open a terminal with `p1_terminal` `{"action":"open"}`.',
       '2. Send commands via `p1_terminal` `{"action":"type"}` (include \\n for Enter).',
-      '   Use `p1_file_write` or `p1_file_update` to edit files directly.',
+      '   Use `p1_file_write`, `p1_file_update`, or `p1_file` with `action:"patch"` to edit files directly.',
       '3. Read output with `p1_terminal` `{"action":"list"}`.',
       '4. Close terminals with `p1_terminal` `{"action":"close"}` when finished.',
     ];

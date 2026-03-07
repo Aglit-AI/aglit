@@ -160,179 +160,33 @@ export class FileProvider implements FirstPartyToolProvider {
           filePath: meta.filePath,
         });
 
-        // Create file stream if we have file metadata
-        if (meta.filePath && meta.assetEvent) {
-          const streamId = this.generateFileStreamId(meta.filePath);
-          logger.log(`📁 [FileProvider] Creating/updating file stream:`, {
-            streamId,
-            filePath: meta.filePath,
-            agentId: context.agentId,
-            sessionId: context.sessionId,
+        const assetEntries = Array.isArray(meta.assetEvents)
+          ? meta.assetEvents.filter(
+              (entry: unknown) =>
+                entry &&
+                typeof entry === 'object' &&
+                typeof (entry as Record<string, unknown>).filePath === 'string' &&
+                (entry as Record<string, unknown>).assetEvent &&
+                typeof (entry as Record<string, unknown>).assetEvent === 'object'
+            )
+          : meta.filePath && meta.assetEvent
+            ? [{ filePath: meta.filePath, assetEvent: meta.assetEvent }]
+            : [];
+
+        for (let index = 0; index < assetEntries.length; index += 1) {
+          const assetEntry = assetEntries[index] as {
+            filePath: string;
+            assetEvent: Record<string, unknown>;
+          };
+          const streamId = await this.publishFileAssetEvent({
+            baseMeta: meta,
+            filePath: assetEntry.filePath,
+            assetEvent: assetEntry.assetEvent,
+            context,
           });
-
-          // Publish file stream event
-          const fileName = (meta.filePath as string).split('/').pop() || 'File';
-          const now = Date.now();
-
-          const pickNonEmptyString = (value: unknown): string | undefined => {
-            if (typeof value !== 'string') {
-              return undefined;
-            }
-            const trimmed = value.trim();
-            return trimmed.length > 0 ? trimmed : undefined;
-          };
-
-          // Extract operation metadata from the asset event.
-          // Merge critical preview paths from top-level _meta to prevent missing-link regressions.
-          const rawAssetMetadata = meta.assetEvent.metadata as Record<string, unknown> | undefined;
-          const mergedAssetMetadata: Record<string, unknown> = {
-            ...(rawAssetMetadata ?? {}),
-          };
-          const topLevelSessionReadPath = pickNonEmptyString(meta.sessionReadPath);
-          const topLevelSharedPath = pickNonEmptyString(meta.sharedPath);
-          const topLevelSessionReadLinkType = pickNonEmptyString(meta.sessionReadLinkType);
-          const topLevelFilePath = pickNonEmptyString(meta.filePath);
-          if (topLevelSessionReadPath && !pickNonEmptyString(mergedAssetMetadata.sessionReadPath)) {
-            mergedAssetMetadata.sessionReadPath = topLevelSessionReadPath;
+          if (index === 0) {
+            (result._meta as any).windowId = streamId;
           }
-          if (topLevelSharedPath && !pickNonEmptyString(mergedAssetMetadata.sharedPath)) {
-            mergedAssetMetadata.sharedPath = topLevelSharedPath;
-          }
-          if (
-            topLevelSessionReadLinkType &&
-            !pickNonEmptyString(mergedAssetMetadata.sessionReadLinkType)
-          ) {
-            mergedAssetMetadata.sessionReadLinkType = topLevelSessionReadLinkType;
-          }
-          if (topLevelFilePath && !pickNonEmptyString(mergedAssetMetadata.filePath)) {
-            mergedAssetMetadata.filePath = topLevelFilePath;
-          }
-
-          const operation = mergedAssetMetadata.operation as string | undefined;
-          const statusMessage = mergedAssetMetadata.statusMessage as string | undefined;
-          const filePathForStream =
-            typeof meta.filePath === 'string' ? meta.filePath : String(meta.filePath ?? 'file');
-          const rawSnapshotText = (mergedAssetMetadata.snapshotText as string) ?? '';
-          const snapshotText = sanitizeFileStreamText({
-            filePath: filePathForStream,
-            content: rawSnapshotText,
-            metadata: mergedAssetMetadata,
-          });
-          const beforeSnapshotRaw = mergedAssetMetadata.beforeSnapshot as string | undefined;
-          const beforeSnapshot =
-            typeof beforeSnapshotRaw === 'string'
-              ? sanitizeFileStreamText({
-                  filePath: filePathForStream,
-                  content: beforeSnapshotRaw,
-                  metadata: mergedAssetMetadata,
-                })
-              : undefined;
-          const diffTextRaw = mergedAssetMetadata.diffText as string | undefined;
-          const diffText =
-            typeof diffTextRaw === 'string'
-              ? sanitizeFileStreamText({
-                  filePath: filePathForStream,
-                  content: diffTextRaw,
-                  metadata: mergedAssetMetadata,
-                  maxChars: 200_000,
-                })
-              : undefined;
-          const sanitizedAssetMetadata: Record<string, unknown> = {
-            ...mergedAssetMetadata,
-            snapshotText,
-            beforeSnapshot: beforeSnapshot ?? null,
-            diffText: diffText ?? null,
-          };
-          const isImage = mergedAssetMetadata.isImage as boolean | undefined;
-          const imagePath = mergedAssetMetadata.imagePath as string | undefined;
-          const preferredPreviewPath =
-            pickNonEmptyString(sanitizedAssetMetadata.sessionReadPath) ??
-            pickNonEmptyString(sanitizedAssetMetadata.sharedPath) ??
-            filePathForStream;
-
-          // Build frames array based on content type
-          let frames: Array<VisualFrame | FileFrame>;
-
-          if (isImage && imagePath) {
-            // Use visual frame for images
-            const visualFrame: VisualFrame = {
-              type: 'visual',
-              path: imagePath,
-              timestamp: now,
-            };
-            frames = [visualFrame];
-          } else {
-            // Map operation metadata to canonical FileFrame operation type
-            const fileOperation = this.mapFileOperation(operation, sanitizedAssetMetadata);
-
-            const fileFrame: FileFrame = {
-              type: 'file',
-              operation: fileOperation,
-              summary: statusMessage ?? this.getDefaultOperationSummary(fileOperation),
-              before: beforeSnapshot ?? null,
-              after: snapshotText,
-              diff: diffText ?? null,
-              metadata: sanitizedAssetMetadata,
-              timestamp: now,
-            };
-            frames = [fileFrame];
-          }
-
-          // Keep result metadata aligned with what we persist to the stream.
-          if (meta.assetEvent && typeof meta.assetEvent === 'object') {
-            meta.assetEvent = {
-              ...meta.assetEvent,
-              metadata: sanitizedAssetMetadata,
-            };
-          }
-
-          // Build annotation for the file operation
-          const toolReason =
-            statusMessage ||
-            (operation
-              ? `${operation.charAt(0).toUpperCase()}${operation.slice(1).replace(/_/g, ' ')}`
-              : 'File operation');
-          const annotation: ToolAnnotation = {
-            timestamp: now,
-            toolReason,
-            action: operation || 'file',
-            toolId: context.toolId,
-          };
-
-          const snapshot: LiveStream = {
-            streamId,
-            sessionId: context.sessionId,
-            agentId: context.agentId,
-            appId: 'file',
-            appName: 'File',
-            windowId: preferredPreviewPath,
-            windowName: fileName,
-            frames,
-            annotations: [annotation],
-            timestamp: now,
-            updatedAt: now,
-            status: meta.assetEvent.status || 'ended',
-          };
-          await this.liveStreamControllerService.publishEvent(
-            context.agentId,
-            context.sessionId,
-            snapshot
-          );
-
-          // Persist the snapshot to state
-          await this.liveStreamControllerService.persistStreamSnapshot({
-            agentId: context.agentId,
-            sessionId: context.sessionId,
-            streamId,
-            streamType: 'file',
-            snapshot,
-          });
-
-          logger.log(`📁 [FileProvider] Created file stream ${streamId} for ${meta.filePath}`);
-
-          // Update result._meta.windowId to point to the file stream (not terminal)
-          // so agents can use this for todo proofs
-          (result._meta as any).windowId = streamId;
         }
       }
 
@@ -393,8 +247,175 @@ export class FileProvider implements FirstPartyToolProvider {
     if (operation === 'file_revert') {
       return 'revert';
     }
+    if (operation === 'file_patch') {
+      const patchOperation =
+        typeof metadata?.patchOperation === 'string' ? metadata.patchOperation : '';
+      if (patchOperation === 'add') return 'create';
+      if (patchOperation === 'delete') return 'delete';
+      if (patchOperation === 'update') return 'replace';
+      if (patchOperation === 'move') return 'update';
+      return 'update';
+    }
 
     return 'update';
+  }
+
+  private async publishFileAssetEvent(params: {
+    baseMeta: Record<string, unknown>;
+    filePath: string;
+    assetEvent: Record<string, unknown>;
+    context: ToolExecutionContext;
+  }): Promise<string> {
+    const { baseMeta, filePath, assetEvent, context } = params;
+    const streamId = this.generateFileStreamId(filePath);
+    logger.log(`📁 [FileProvider] Creating/updating file stream:`, {
+      streamId,
+      filePath,
+      agentId: context.agentId,
+      sessionId: context.sessionId,
+    });
+
+    const fileName = filePath.replace(/\\/g, '/').split('/').pop() || 'File';
+    const now = Date.now();
+
+    const pickNonEmptyString = (value: unknown): string | undefined => {
+      if (typeof value !== 'string') {
+        return undefined;
+      }
+      const trimmed = value.trim();
+      return trimmed.length > 0 ? trimmed : undefined;
+    };
+
+    const rawAssetMetadata = assetEvent.metadata as Record<string, unknown> | undefined;
+    const mergedAssetMetadata: Record<string, unknown> = {
+      ...(rawAssetMetadata ?? {}),
+    };
+    const topLevelSessionReadPath = pickNonEmptyString(baseMeta.sessionReadPath);
+    const topLevelSharedPath = pickNonEmptyString(baseMeta.sharedPath);
+    const topLevelSessionReadLinkType = pickNonEmptyString(baseMeta.sessionReadLinkType);
+    const topLevelFilePath = pickNonEmptyString(filePath);
+    if (topLevelSessionReadPath && !pickNonEmptyString(mergedAssetMetadata.sessionReadPath)) {
+      mergedAssetMetadata.sessionReadPath = topLevelSessionReadPath;
+    }
+    if (topLevelSharedPath && !pickNonEmptyString(mergedAssetMetadata.sharedPath)) {
+      mergedAssetMetadata.sharedPath = topLevelSharedPath;
+    }
+    if (
+      topLevelSessionReadLinkType &&
+      !pickNonEmptyString(mergedAssetMetadata.sessionReadLinkType)
+    ) {
+      mergedAssetMetadata.sessionReadLinkType = topLevelSessionReadLinkType;
+    }
+    if (topLevelFilePath && !pickNonEmptyString(mergedAssetMetadata.filePath)) {
+      mergedAssetMetadata.filePath = topLevelFilePath;
+    }
+
+    const operation = mergedAssetMetadata.operation as string | undefined;
+    const statusMessage = mergedAssetMetadata.statusMessage as string | undefined;
+    const rawSnapshotText = (mergedAssetMetadata.snapshotText as string) ?? '';
+    const snapshotText = sanitizeFileStreamText({
+      filePath,
+      content: rawSnapshotText,
+      metadata: mergedAssetMetadata,
+    });
+    const beforeSnapshotRaw = mergedAssetMetadata.beforeSnapshot as string | undefined;
+    const beforeSnapshot =
+      typeof beforeSnapshotRaw === 'string'
+        ? sanitizeFileStreamText({
+            filePath,
+            content: beforeSnapshotRaw,
+            metadata: mergedAssetMetadata,
+          })
+        : undefined;
+    const diffTextRaw = mergedAssetMetadata.diffText as string | undefined;
+    const diffText =
+      typeof diffTextRaw === 'string'
+        ? sanitizeFileStreamText({
+            filePath,
+            content: diffTextRaw,
+            metadata: mergedAssetMetadata,
+            maxChars: 200_000,
+          })
+        : undefined;
+    const sanitizedAssetMetadata: Record<string, unknown> = {
+      ...mergedAssetMetadata,
+      snapshotText,
+      beforeSnapshot: beforeSnapshot ?? null,
+      diffText: diffText ?? null,
+    };
+    const isImage = mergedAssetMetadata.isImage as boolean | undefined;
+    const imagePath = mergedAssetMetadata.imagePath as string | undefined;
+    const preferredPreviewPath =
+      pickNonEmptyString(sanitizedAssetMetadata.sessionReadPath) ??
+      pickNonEmptyString(sanitizedAssetMetadata.sharedPath) ??
+      filePath;
+
+    let frames: Array<VisualFrame | FileFrame>;
+    if (isImage && imagePath) {
+      frames = [
+        {
+          type: 'visual',
+          path: imagePath,
+          timestamp: now,
+        },
+      ];
+    } else {
+      const fileOperation = this.mapFileOperation(operation, sanitizedAssetMetadata);
+      frames = [
+        {
+          type: 'file',
+          operation: fileOperation,
+          summary: statusMessage ?? this.getDefaultOperationSummary(fileOperation),
+          before: beforeSnapshot ?? null,
+          after: snapshotText,
+          diff: diffText ?? null,
+          metadata: sanitizedAssetMetadata,
+          timestamp: now,
+        },
+      ];
+    }
+
+    const toolReason =
+      statusMessage ||
+      (operation
+        ? `${operation.charAt(0).toUpperCase()}${operation.slice(1).replace(/_/g, ' ')}`
+        : 'File operation');
+    const annotation: ToolAnnotation = {
+      timestamp: now,
+      toolReason,
+      action: operation || 'file',
+      toolId: context.toolId,
+    };
+
+    const snapshot: LiveStream = {
+      streamId,
+      sessionId: context.sessionId!,
+      agentId: context.agentId!,
+      appId: 'file',
+      appName: 'File',
+      windowId: preferredPreviewPath,
+      windowName: fileName,
+      frames,
+      annotations: [annotation],
+      timestamp: now,
+      updatedAt: now,
+      status: (assetEvent.status as LiveStream['status']) || 'ended',
+    };
+    await this.liveStreamControllerService.publishEvent(
+      context.agentId,
+      context.sessionId,
+      snapshot
+    );
+    await this.liveStreamControllerService.persistStreamSnapshot({
+      agentId: context.agentId,
+      sessionId: context.sessionId,
+      streamId,
+      streamType: 'file',
+      snapshot,
+    });
+
+    logger.log(`📁 [FileProvider] Created file stream ${streamId} for ${filePath}`);
+    return streamId;
   }
 
   private getDefaultOperationSummary(operation: FileFrame['operation']): string {

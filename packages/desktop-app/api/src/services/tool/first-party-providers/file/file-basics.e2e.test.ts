@@ -85,20 +85,25 @@ describe('File tools basics (write/view/update/search/delete) E2E', () => {
       expect(viewResult.response).toContain('line two');
 
       const updatedLine = 'line two updated';
-      const updateResult = await harness.executeTool(
+      const patchResult = await harness.executeTool(
         'p1_file',
         {
-          action: 'update',
-          file_path: TEST_FILE_PATH,
-          start_line: 2,
-          end_line: 2,
-          mode: 'replace',
-          content: updatedLine,
+          action: 'patch',
+          patch: [
+            '*** Begin Patch',
+            `*** Update File: ${TEST_FILE_PATH}`,
+            '@@',
+            ' line one',
+            '-line two',
+            '+line two updated',
+            ' line three',
+            '*** End Patch',
+          ].join('\n'),
         },
         agentId,
         { sessionId }
       );
-      expect(updateResult.success).toBe(true);
+      expect(patchResult.success).toBe(true);
 
       const viewUpdated = await harness.executeTool(
         'p1_file',

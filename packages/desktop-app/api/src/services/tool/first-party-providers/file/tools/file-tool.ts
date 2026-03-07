@@ -9,6 +9,7 @@ import { ImageToTextTool } from './file-image-to-text-tool';
 import { FileAnnotateTool } from './file-annotate-tool';
 import { FileDeleteTool } from './file-delete';
 import { FileOpenTool } from './file-open-tool';
+import { FilePatchTool } from './file-patch-tool';
 import { FileRevertTool } from './file-revert-tool';
 import { FileSearchTool } from './file-search-tool';
 import { FileUpdateTool } from './file-update-tool';
@@ -26,6 +27,7 @@ type FileAction =
   | 'annotate'
   | 'search'
   | 'open'
+  | 'patch'
   | 'session_write'
   | 'revert';
 
@@ -48,6 +50,7 @@ export class FileTool implements FileToolInterface {
   private annotateTool = new FileAnnotateTool();
   private searchTool = new FileSearchTool();
   private openTool = new FileOpenTool();
+  private patchTool = new FilePatchTool();
   private sessionWriteTool = new SessionWriteTool();
   private revertTool = new FileRevertTool();
 
@@ -64,7 +67,7 @@ export class FileTool implements FileToolInterface {
   }
 
   get description(): string {
-    return 'Unified file operations tool. Use action parameter for view, write, update, revert, delete, image_analyze, image_to_text, annotate, search, open, or session_write.';
+    return 'Unified file operations tool. Use action parameter for view, write, update, patch, revert, delete, image_analyze, image_to_text, annotate, search, open, or session_write.';
   }
 
   get inputSchema(): ExtendedJSONSchema {
@@ -115,6 +118,9 @@ export class FileTool implements FileToolInterface {
 
         case 'open':
           return await this.openTool.execute(terminalService, args, context);
+
+        case 'patch':
+          return await this.patchTool.execute(terminalService, args, context);
 
         case 'session_write':
           return await this.sessionWriteTool.execute(terminalService, args, context);
@@ -167,6 +173,8 @@ export class FileTool implements FileToolInterface {
         return getPreview(this.searchTool);
       case 'open':
         return getPreview(this.openTool);
+      case 'patch':
+        return getPreview(this.patchTool);
       case 'session_write':
         return getPreview(this.sessionWriteTool);
       case 'revert':

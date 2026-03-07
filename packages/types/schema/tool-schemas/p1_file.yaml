@@ -33,6 +33,7 @@ p1_file:
           annotate,
           search,
           open,
+          patch,
           session_write,
           revert
         ]
@@ -65,6 +66,9 @@ p1_file:
         type: string
         enum: [ replace, delete, insert_after ]
         description: "For update - how to apply."
+      patch:
+        type: string
+        description: "For patch - apply an Aglit/Codex-style patch block using *** Begin Patch / *** End Patch with Add File, Delete File, and Update File hunks."
       # Image to text specific
       downscaleWidth:
         type: number
