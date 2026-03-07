@@ -66,6 +66,7 @@ type NodePtyModule = {
 interface TerminalStreamChunkPayload {
   chunk: string;
   sequence: number;
+  rawChunk?: string;
 }
 
 let cachedNodePty: NodePtyModule | null = null;
@@ -3754,6 +3755,7 @@ This README is generated once per session and provides guidance for analyzing te
     const payload: TerminalStreamChunkPayload = {
       chunk: normalized,
       sequence: payloadSequence,
+      rawChunk: rawChunk ?? normalized,
     };
 
     for (const [, handler] of session.streamSubscribers) {
@@ -4576,10 +4578,26 @@ This README is generated once per session and provides guidance for analyzing te
       if (shouldReplayBacklog) {
         this.getTerminalHistoryRecord(windowId, sessionId ?? windowId)
           .then(record => {
-            if (record.content && record.content.length > 0) {
+            let replayContent = record.content;
+            if (
+              record.rawContent &&
+              record.rawContentEncoding === 'base64' &&
+              typeof record.rawContent === 'string'
+            ) {
+              try {
+                replayContent = Buffer.from(record.rawContent, 'base64').toString('utf8');
+              } catch (error) {
+                console.warn(
+                  `⚠️ [TerminalService] Failed to decode raw replay backlog for ${windowId}:`,
+                  error
+                );
+              }
+            }
+            if (replayContent && replayContent.length > 0) {
               handler({
-                chunk: record.content,
+                chunk: replayContent,
                 sequence: record.sequence ?? 0,
+                rawChunk: replayContent,
               });
             }
           })
@@ -4599,11 +4617,12 @@ This README is generated once per session and provides guidance for analyzing te
 
     // Immediately replay backlog to new subscribers so history is restored on reopen.
     if (shouldReplayBacklog) {
-      const backlog = this.stripExitMarkers(session.ptyBacklog ?? '');
+      const backlog = this.stripExitMarkers(session.rawPtyBacklog ?? session.ptyBacklog ?? '');
       if (backlog.length > 0) {
         handler({
           chunk: backlog,
           sequence: session.terminalSequence ?? 0,
+          rawChunk: backlog,
         });
       }
     }

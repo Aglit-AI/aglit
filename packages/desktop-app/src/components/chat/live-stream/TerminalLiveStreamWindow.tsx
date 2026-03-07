@@ -366,8 +366,16 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
 
   // Terminal content to display
   const terminalContent = useMemo(() => {
-    if (shouldStreamLiveTerminal && terminalStream.content) {
-      return terminalStream.content;
+    if (shouldStreamLiveTerminal) {
+      if (terminalStream.content && terminalStream.content.length >= loadedFrameContent.length) {
+        return terminalStream.content;
+      }
+      if (loadedFrameContent) {
+        return loadedFrameContent;
+      }
+      if (terminalStream.content) {
+        return terminalStream.content;
+      }
     }
     return loadedFrameContent;
   }, [shouldStreamLiveTerminal, terminalStream.content, loadedFrameContent]);

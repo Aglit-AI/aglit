@@ -301,7 +301,7 @@ export function createTerminalSessionsRouter(
           res.write(
             `data: ${JSON.stringify({
               type: 'output',
-              content: payload.chunk,
+              content: payload.rawChunk ?? payload.chunk,
               sequence: payload.sequence,
             })}\n\n`
           );

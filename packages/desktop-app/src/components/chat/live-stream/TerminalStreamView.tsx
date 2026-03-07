@@ -3,7 +3,6 @@ import type { CSSProperties, TouchEvent, WheelEvent } from 'react';
 
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
-import { WebglAddon } from '@xterm/addon-webgl';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
@@ -38,6 +37,7 @@ const HEADER_CLASSES =
 // overflow-hidden prevents terminal from overflowing container bounds
 const BODY_BASE_CLASSES = 'relative flex-1 min-h-0 overflow-hidden bg-[#181a1e]';
 const CONTROL_COLORS = ['#ff5f56', '#ffbd2e', '#27c93f'];
+const COMPACT_PREVIEW_UPWARD_LINE_OFFSET = 5;
 
 const TERMINAL_THEME = {
   background: '#1e1e1e',
@@ -82,6 +82,7 @@ interface ScrollAnchorInfo {
   maxScroll: number;
   lastContentLine: number | null;
   trailingPromptLine: number | null;
+  upwardLineOffset: number;
   targetTop: number;
 }
 
@@ -125,11 +126,15 @@ export function findLastAnchorableBufferLine(terminal: Terminal): {
   };
 }
 
-export function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorInfo {
+export function scrollToLatestMeaningfulLine(
+  terminal: Terminal,
+  options?: { upwardLineOffset?: number }
+): ScrollAnchorInfo {
   const buffer = terminal.buffer.active;
   const bufferLength = buffer?.length ?? 0;
   const rows = terminal.rows;
   const maxScroll = Math.max(bufferLength - rows, 0);
+  const upwardLineOffset = Math.max(0, Math.trunc(options?.upwardLineOffset ?? 0));
   if (bufferLength <= 0) {
     terminal.scrollToBottom();
     return {
@@ -139,6 +144,7 @@ export function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorIn
       maxScroll,
       lastContentLine: null,
       trailingPromptLine: null,
+      upwardLineOffset,
       targetTop: maxScroll,
     };
   }
@@ -154,12 +160,14 @@ export function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorIn
       maxScroll,
       lastContentLine: null,
       trailingPromptLine: null,
+      upwardLineOffset,
       targetTop: maxScroll,
     };
   }
 
   const bottomPadding = trailingPromptLine === null ? 2 : 1;
-  const targetTop = Math.max(0, Math.min(lastContentLine - rows + bottomPadding, maxScroll));
+  const baseTargetTop = Math.max(0, Math.min(lastContentLine - rows + bottomPadding, maxScroll));
+  const targetTop = Math.max(0, baseTargetTop - upwardLineOffset);
   terminal.scrollToLine(targetTop);
   return {
     reason: 'anchored',
@@ -168,6 +176,7 @@ export function scrollToLatestMeaningfulLine(terminal: Terminal): ScrollAnchorIn
     maxScroll,
     lastContentLine,
     trailingPromptLine,
+    upwardLineOffset,
     targetTop,
   };
 }
@@ -296,7 +305,9 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         // Scroll after fit so the latest non-empty output remains visible in previews.
         if (shouldScroll) {
           try {
-            const anchor = scrollToLatestMeaningfulLine(terminal);
+            const anchor = scrollToLatestMeaningfulLine(terminal, {
+              upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
+            });
             hasScrolledToBottomOnceRef.current = true;
             logPreviewDebug('anchor-after-write', {
               shouldScroll,
@@ -408,7 +419,9 @@ export const TerminalStreamView = memo(function TerminalStreamView({
     const containerNode = containerRef.current;
 
     const terminal = new Terminal({
-      convertEol: true,
+      // Render raw PTY line endings directly. Enabling convertEol here can
+      // double-expand CRLF-heavy terminal output and create large blank gaps.
+      convertEol: false,
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
       scrollback: 2000, // Reduced from 100k to save memory
@@ -429,51 +442,13 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       rows: 30, // Start with reasonable default, FitAddon will adjust
     });
 
-    // Avoid WebGL renderer for compact previews: WebGL canvases can intermittently disappear
-    // when embedded in complex compositing contexts (e.g., backdrop filters in the dock).
-    if (isCompact) {
-      try {
-        (terminal.options as any).rendererType = 'canvas';
-      } catch {
-        // Ignore if not supported by this xterm build
-      }
-    }
-
-    // GPU-accelerated renderer (full view only).
-    // In compact previews we intentionally stick to the canvas renderer for stability.
-    let webglAddon: WebglAddon | null = null;
-    let webglContextLossDisposable: { dispose: () => void } | null = null;
-    if (!isCompact) {
-      try {
-        webglAddon = new WebglAddon();
-        terminal.loadAddon(webglAddon);
-        // If the WebGL context is lost (can happen on resize/visibility changes), fall back to canvas.
-        webglContextLossDisposable = webglAddon.onContextLoss?.(() => {
-          console.warn('[TerminalStreamView] WebGL context lost; falling back to canvas renderer', {
-            streamId: resolvedStreamId,
-          });
-          try {
-            webglAddon?.dispose();
-            // If supported by xterm, explicitly switch renderer.
-            (terminal.options as any).rendererType = 'canvas';
-          } catch (error) {
-            console.warn('[TerminalStreamView] Failed to dispose WebGL addon after context loss', {
-              streamId: resolvedStreamId,
-              error,
-            });
-          }
-        }) as { dispose: () => void } | null;
-      } catch (error) {
-        console.warn(
-          '[TerminalStreamView] Failed to initialize WebGL addon; using canvas renderer',
-          {
-            streamId: resolvedStreamId,
-            error,
-          }
-        );
-        webglAddon = null;
-        webglContextLossDisposable = null;
-      }
+    // Use the canvas renderer for all terminal variants. The fullscreen terminal was
+    // still going blank even though the logs showed both SSE and frame-asset fetches
+    // succeeding, which points to a renderer/compositing failure rather than missing data.
+    try {
+      (terminal.options as any).rendererType = 'canvas';
+    } catch {
+      // Ignore if not supported by this xterm build
     }
 
     // Load Unicode 11 addon for better support of box-drawing chars
@@ -604,8 +579,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       }
       scrollDisposableRef.current?.dispose();
       scrollDisposableRef.current = null;
-      webglContextLossDisposable?.dispose();
-      webglContextLossDisposable = null;
       if (rafHandleRef.current) {
         window.cancelAnimationFrame(rafHandleRef.current);
         rafHandleRef.current = null;
@@ -616,8 +589,6 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       inputDisposableRef.current?.dispose();
       inputDisposableRef.current = null;
       terminalRef.current = null;
-      webglAddon?.dispose();
-      webglAddon = null;
       terminal.dispose();
     };
   }, [variant, resolvedStreamId, isCompact, syncHostSizeFromParent]);
@@ -695,7 +666,9 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       rafHandleRef.current = window.requestAnimationFrame(flushQueue);
     } else if (processedAny && autoScroll) {
       // Only scroll if we actually processed something and autoScroll is enabled
-      const anchor = scrollToLatestMeaningfulLine(terminal);
+      const anchor = scrollToLatestMeaningfulLine(terminal, {
+        upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
+      });
       logPreviewDebug('flush-queue-anchor', { anchor });
     }
   };

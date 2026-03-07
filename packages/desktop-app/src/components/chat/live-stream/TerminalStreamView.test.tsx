@@ -80,4 +80,13 @@ describe('TerminalStreamView helpers', () => {
     expect(anchor.targetTop).toBe(1);
     expect(terminal.scrollToLine).toHaveBeenCalledWith(1);
   });
+
+  it('clamps compact upward offsets to line zero for short buffers', () => {
+    const terminal = createMockTerminal(['line 1', 'line 2', 'line 3'], 6);
+
+    const anchor = scrollToLatestMeaningfulLine(terminal, { upwardLineOffset: 5 });
+    expect(anchor.targetTop).toBe(0);
+    expect(anchor.upwardLineOffset).toBe(5);
+    expect(terminal.scrollToLine).toHaveBeenCalledWith(0);
+  });
 });
