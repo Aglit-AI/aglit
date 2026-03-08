@@ -1,5 +1,13 @@
 /* eslint-disable max-lines */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type RefObject,
+  type WheelEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { ChartColumn, Link2, Loader2, X } from 'lucide-react';
@@ -1045,6 +1053,82 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
   const [expandedWidgetId, setExpandedWidgetId] = useState<string | null>(null);
   const [csvPage, setCsvPage] = useState(0);
   const widgetRefreshInFlightRef = useRef(false);
+  const widgetsRowRef = useRef<HTMLDivElement | null>(null);
+  const getWheelScrollDelta = useCallback((event: WheelEvent<HTMLDivElement>): number => {
+    if (event.shiftKey) {
+      return event.deltaY;
+    }
+
+    const absDeltaX = Math.abs(event.deltaX);
+    const absDeltaY = Math.abs(event.deltaY);
+    if (absDeltaX > 1.2 && absDeltaX >= absDeltaY * 1.2) {
+      return event.deltaX;
+    }
+    return event.deltaY;
+  }, []);
+  const hasHorizontalWheelIntent = useCallback((event: WheelEvent<HTMLDivElement>): boolean => {
+    const absDeltaX = Math.abs(event.deltaX);
+    const absDeltaY = Math.abs(event.deltaY);
+
+    return event.shiftKey || absDeltaX > 1.2 || (absDeltaY > 0 && absDeltaY >= absDeltaX / 1.2);
+  }, []);
+
+  const handleHorizontalWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>, rowRef: RefObject<HTMLDivElement | null>) => {
+      const container = rowRef.current;
+      if (!container) {
+        return;
+      }
+
+      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      if (maxScrollLeft <= 0) {
+        return;
+      }
+
+      const hasHorizontalIntent = hasHorizontalWheelIntent(event);
+      if (!hasHorizontalIntent) {
+        return;
+      }
+
+      const scrollDelta = getWheelScrollDelta(event);
+      if (scrollDelta === 0) {
+        return;
+      }
+
+      const normalizedDelta =
+        event.deltaMode === 1
+          ? scrollDelta * 40
+          : event.deltaMode === 2
+            ? scrollDelta * 400
+            : scrollDelta;
+      if (normalizedDelta === 0) {
+        return;
+      }
+
+      const nextScrollLeft = container.scrollLeft + normalizedDelta;
+      container.scrollLeft = Math.min(Math.max(nextScrollLeft, 0), maxScrollLeft);
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [getWheelScrollDelta, hasHorizontalWheelIntent]
+  );
+  const attachNativeHorizontalWheel = useCallback(() => {
+    const container = widgetsRowRef.current;
+    if (!container) {
+      return undefined;
+    }
+
+    const listener = (event: globalThis.WheelEvent) => {
+      handleHorizontalWheel(event as unknown as WheelEvent<HTMLDivElement>, {
+        current: container,
+      });
+    };
+
+    container.addEventListener('wheel', listener, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', listener);
+    };
+  }, [handleHorizontalWheel]);
 
   const loadWidgets = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -1157,6 +1241,11 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
       .sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999));
   }, [hiddenWidgetIds, scopeFilter, widgets]);
 
+  useEffect(() => {
+    const detach = attachNativeHorizontalWheel();
+    return detach;
+  }, [attachNativeHorizontalWheel, visibleWidgets.length]);
+
   const expandedWidget = useMemo(
     () => visibleWidgets.find(widget => widget.id === expandedWidgetId) ?? null,
     [expandedWidgetId, visibleWidgets]
@@ -1220,7 +1309,11 @@ export function HomeAglitWidgetsRow({ scopeFilter }: { scopeFilter?: HomeWidgets
         </div>
       </div>
 
-      <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
+      <div
+        ref={widgetsRowRef}
+        className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
+        data-home-scroll-row="widgets"
+      >
         {visibleWidgets.map(widget => (
           <article
             key={widget.id}

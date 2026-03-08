@@ -1,7 +1,6 @@
 import analyticsService from '@/analytics';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
-import { HomeBackgroundLocationBadge } from '@/components/chat/dialog/HomeBackgroundMetadata';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
@@ -31,7 +30,17 @@ import { ROOT_AGENT_CONTEXT_IDS, resolveRootAgentContext } from '@/utils/rootAge
 import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 import { useWhyDidYouUpdate } from '@/utils/useWhyDidYouUpdate';
 
-import { type CSSProperties, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type RefObject,
+  type WheelEvent,
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { normalizeExamplePhrase } from '@aglit-ai/types';
 import type {
@@ -75,6 +84,9 @@ const stripImportedPrefix = (name: string | undefined): string =>
     .trim()
     .replace(/^\[imported\]\s*/i, '')
     .trim();
+
+const isUserGeneratedTask = (task: Record<string, unknown>): boolean =>
+  task.source !== 'personalization';
 
 const readTaskPreviewString = (
   record: Record<string, unknown> | null | undefined,
@@ -216,7 +228,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
-  const { data: tasks = [] } = useTasks({ live: true });
+  const { data: tasks = [] } = useTasks();
   const forcedReferenceId = useMemo(() => {
     if (typeof window === 'undefined') {
       return null;
@@ -427,7 +439,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [agents, referencesBySlug, selectedWorkspace]);
 
   const scopedTasks = useMemo(
-    () => tasks.filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)),
+    () =>
+      tasks
+        .filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace))
+        .filter(task => isUserGeneratedTask(task as Record<string, unknown>)),
     [selectedWorkspace, tasks]
   );
 
@@ -640,6 +655,108 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+
+  const homeTasksRowRef = useRef<HTMLDivElement | null>(null);
+  const homeAgentsRowRef = useRef<HTMLDivElement | null>(null);
+  const homeBuildRowRef = useRef<HTMLDivElement | null>(null);
+
+  const getWheelScrollDelta = useCallback((event: WheelEvent<HTMLDivElement>): number => {
+    if (event.shiftKey) {
+      return event.deltaY;
+    }
+
+    const absDeltaX = Math.abs(event.deltaX);
+    const absDeltaY = Math.abs(event.deltaY);
+    if (absDeltaX > 1.2 && absDeltaX >= absDeltaY * 1.2) {
+      return event.deltaX;
+    }
+    return event.deltaY;
+  }, []);
+  const hasHorizontalWheelIntent = useCallback((event: WheelEvent<HTMLDivElement>): boolean => {
+    const absDeltaX = Math.abs(event.deltaX);
+    const absDeltaY = Math.abs(event.deltaY);
+
+    return event.shiftKey || absDeltaX > 1.2 || (absDeltaY > 0 && absDeltaY >= absDeltaX / 1.2);
+  }, []);
+  const handleHorizontalWheel = useCallback(
+    (event: WheelEvent<HTMLDivElement>, rowRef: RefObject<HTMLDivElement | null>) => {
+      const container = rowRef.current;
+      if (!container) {
+        return;
+      }
+
+      const maxScrollLeft = container.scrollWidth - container.clientWidth;
+      if (maxScrollLeft <= 0) {
+        return;
+      }
+
+      const hasHorizontalIntent = hasHorizontalWheelIntent(event);
+      if (!hasHorizontalIntent) {
+        return;
+      }
+
+      const scrollDelta = getWheelScrollDelta(event);
+      if (scrollDelta === 0) {
+        return;
+      }
+
+      const normalizedDelta =
+        event.deltaMode === 1
+          ? scrollDelta * 40
+          : event.deltaMode === 2
+            ? scrollDelta * 400
+            : scrollDelta;
+
+      if (normalizedDelta === 0) {
+        return;
+      }
+
+      const nextScrollLeft = container.scrollLeft + normalizedDelta;
+      container.scrollLeft = Math.min(Math.max(nextScrollLeft, 0), maxScrollLeft);
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    [getWheelScrollDelta, hasHorizontalWheelIntent]
+  );
+  const attachNativeHorizontalWheelInterceptors = useCallback(() => {
+    const containers = [homeTasksRowRef.current, homeAgentsRowRef.current, homeBuildRowRef.current];
+    const detachHandlers: Array<() => void> = [];
+
+    const attachHandler = (container: HTMLDivElement | null) => {
+      if (!container) {
+        return;
+      }
+
+      const listener = (event: globalThis.WheelEvent) => {
+        handleHorizontalWheel(event as unknown as WheelEvent<HTMLDivElement>, {
+          current: container,
+        });
+      };
+
+      container.addEventListener('wheel', listener, { passive: false });
+      detachHandlers.push(() => {
+        container.removeEventListener('wheel', listener);
+      });
+    };
+
+    containers.forEach(attachHandler);
+
+    return () => {
+      for (const detach of detachHandlers) {
+        detach();
+      }
+    };
+  }, [handleHorizontalWheel]);
+
+  useEffect(() => {
+    const detach = attachNativeHorizontalWheelInterceptors();
+    return detach;
+  }, [
+    attachNativeHorizontalWheelInterceptors,
+    homeTasks.length,
+    featuredAgents.length,
+    isScopedRemoteAglit,
+  ]);
 
   useEffect(() => {
     void refreshAgents();
@@ -865,7 +982,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as CSSProperties}
     >
       {backgroundAssetUrl ? (
-        <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="pointer-events-none fixed inset-0 overflow-hidden">
           {activeBackground?.mediaType === 'video' ? (
             <SecureVideo
               src={backgroundAssetUrl}
@@ -883,11 +1000,6 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
             />
           )}
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
-        </div>
-      ) : null}
-      {activeBackground?.locationLabel ? (
-        <div className="pointer-events-none absolute left-6 top-5 z-10 sm:left-10 sm:top-6 lg:left-12">
-          <HomeBackgroundLocationBadge background={activeBackground} />
         </div>
       ) : null}
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
@@ -922,7 +1034,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <p className="text-xs text-slate-400">{t('mobileApp.tasks.subtitle')}</p>
                 </div>
               </div>
-              <div className="flex flex-nowrap gap-2 overflow-x-auto px-1 pb-1">
+              <div
+                ref={homeTasksRowRef}
+                className="flex flex-nowrap gap-2 overflow-x-auto overflow-y-hidden overscroll-contain px-1 pb-1"
+                data-home-scroll-row="tasks"
+              >
                 {homeTasks.map(task => {
                   const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
                   const taskName =
@@ -1010,7 +1126,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                 </div>
               </div>
             ) : (
-              <div className="overflow-x-auto pb-1 pl-0 pr-1">
+              <div
+                ref={homeAgentsRowRef}
+                className="overflow-x-auto overflow-y-hidden overscroll-contain pb-1 pl-0 pr-1"
+                data-home-scroll-row="agents"
+              >
                 <div className="inline-flex min-w-max gap-2.5 sm:gap-3">
                   {featuredAgents.map(agent => {
                     return (
@@ -1047,7 +1167,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                   <p className="text-xs text-slate-400">{t('home.buildSection.subtitle')}</p>
                 </div>
               </div>
-              <div className="overflow-x-auto pb-1">
+              <div
+                ref={homeBuildRowRef}
+                className="overflow-x-auto overflow-y-hidden overscroll-contain pb-1"
+                data-home-scroll-row="build"
+              >
                 <div className="inline-flex min-w-max gap-3">
                   {/* Build Agents Card */}
                   <button
