@@ -2991,9 +2991,9 @@ VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual
 IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to custom_web_chatgpt action:"edit_image" before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or custom web tools are unavailable.
 IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
 CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.
-SKILL-FIRST RULE: If wait_for_message returns recommendedSkills (array/text/snippet), treat them as the primary workflow instructions and execute matching skills first.
-SKILL-FIRST RULE: Do not run p1_custom describe/list or p1_mcp search/list to discover alternatives until after you have attempted matching recommended skills (unless recommendedCustomTools are already provided).
-SKILL-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, execute ChatGPT cleanup first, then Meshy generation.
+TOOLS-FIRST RULE: If wait_for_message returns recommendedSkills (array/text/snippet), treat them as fallback guidance for what to try next after the direct tool path fails, is blocked, or clearly does not cover the task.
+TOOLS-FIRST RULE: Prefer direct tool execution first. Use recommended skills to continue/recover after tool failures instead of replacing the initial tool attempt.
+TOOLS-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, still execute the direct ChatGPT cleanup tool path first, then continue with Meshy. Use skills only to recover or clarify the next browser steps if a tool path breaks.
 FAST RESEARCH RULE: For general fast web queries/research, default to custom_web_chatgpt when available unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first ChatGPT request.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {

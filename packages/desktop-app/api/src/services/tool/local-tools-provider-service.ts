@@ -50,6 +50,7 @@ type StoredToolDefinition = {
   normalizedName?: string;
   description: string;
   appId?: string;
+  appIcon?: string;
   website?: string;
   categories: string[];
   sampleUtterances?: SampleUtteranceConfig[];
@@ -113,6 +114,27 @@ const DEFAULT_CUSTOM_TOOL_CATEGORY = 'Desktop';
 const ACTION_TOOLS_ALLOW_MISSING_APP = new Set<string>(['custom_kdenlive', 'custom_musescore']);
 const ENABLE_BACKGROUND_APP_INSTALL_DETECTION =
   process.env.AGLIT_ENABLE_BACKGROUND_APP_INSTALL_DETECTION === '1';
+
+const resolveWebsiteFaviconUrl = (website: string | undefined): string | undefined => {
+  if (typeof website !== 'string') {
+    return undefined;
+  }
+  const trimmed = website.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const withScheme = /^[a-z]+:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withScheme);
+    const domain = url.hostname.trim().toLowerCase();
+    if (!domain) {
+      return undefined;
+    }
+    return `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+  } catch {
+    return undefined;
+  }
+};
 
 const MAX_CHARACTERS = 4000;
 
@@ -281,6 +303,33 @@ const normalizeIsReadOnlySetting = (value: unknown): boolean | string[] | undefi
   return undefined;
 };
 
+const stripToolExecutionIdSuffix = (value: string): string =>
+  value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+
+const parseSuccessfulToolPayload = (value: string): Record<string, unknown> | null => {
+  const normalized = stripToolExecutionIdSuffix(value).trim();
+  if (!normalized) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(normalized);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const record = parsed as Record<string, unknown>;
+    if (record.success !== true) {
+      return null;
+    }
+    if (record.isError === true) {
+      return null;
+    }
+    return record;
+  } catch {
+    return null;
+  }
+};
+
 /** Metadata structure for action tools from tool packages (web-tools, app-tools, device-tools) */
 interface ActionToolMetadata {
   name: string;
@@ -295,6 +344,7 @@ interface ActionToolMetadata {
   language: string;
   website?: string;
   appId?: string;
+  appIcon?: string;
   sampleUtterances?: SampleUtteranceConfig[];
   dependencyAlias?: string;
   dependencies?: Record<string, unknown>;
@@ -1016,6 +1066,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
             ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
             : {}),
           appId: metadata.appId,
+          appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
           website: metadata.website,
         },
         createdAt: now,
@@ -1076,6 +1127,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
             ? { isReadOnly: normalizeIsReadOnlySetting(metadata.isReadOnly) }
             : {}),
           appId: metadata.appId,
+          appIcon: metadata.appIcon || resolveWebsiteFaviconUrl(metadata.website),
           website: metadata.website,
         },
         createdAt: now,
@@ -1374,6 +1426,12 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
         ? record.tool.sampleUtterances
         : undefined,
       appId: typeof record.tool.appId === 'string' ? record.tool.appId : undefined,
+      appIcon:
+        typeof record.tool.appIcon === 'string'
+          ? record.tool.appIcon
+          : resolveWebsiteFaviconUrl(
+              typeof record.tool.website === 'string' ? record.tool.website : undefined
+            ),
       website: typeof record.tool.website === 'string' ? record.tool.website : undefined,
       inputSchema: ensureObjectSchema(record.tool.inputSchema),
       outputSchema: record.tool.outputSchema
@@ -1633,20 +1691,25 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       };
 
       const result = await TerminalService.executeCommand(command, executionOptions);
+      const primaryOutput = result.output || result.error || 'Command executed with no output';
+      const successfulPayload =
+        result.exitCode !== 0 ? parseSuccessfulToolPayload(primaryOutput) : null;
+      const recoveredFromNonZeroExit = successfulPayload !== null;
 
       let toolResult: CallToolResult = {
         content: [
           {
             type: 'text',
-            text: result.output || result.error || 'Command executed with no output',
+            text: primaryOutput,
           },
         ],
-        isError: result.exitCode !== 0,
+        isError: result.exitCode !== 0 && !recoveredFromNonZeroExit,
         _meta: {
           exitCode: result.exitCode,
           durationMs: result.duration,
           workingDirectory: executionOptions.workingDirectory,
           command,
+          recoveredFromNonZeroExit,
         },
       };
 
@@ -2336,6 +2399,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
           ? existing.tool.website
           : '';
 
+    const appIcon =
+      typeof incomingTool.appIcon === 'string' && incomingTool.appIcon.trim().length > 0
+        ? incomingTool.appIcon.trim()
+        : typeof existing?.tool.appIcon === 'string' && existing.tool.appIcon.trim().length > 0
+          ? existing.tool.appIcon.trim()
+          : resolveWebsiteFaviconUrl(website);
+
     const existingSecurity =
       existing?.tool?.security && typeof existing.tool.security === 'object'
         ? (existing.tool.security as { browserProfileId?: string; terminalProfileId?: string })
@@ -2417,6 +2487,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
       // Preserve desktopAppleBundleId
       ...(desktopAppleBundleId ? { desktopAppleBundleId } : {}),
       ...(appId ? { appId } : {}),
+      ...(appIcon ? { appIcon } : {}),
       ...(website ? { website } : {}),
     };
 
@@ -2896,7 +2967,6 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (typeof toolId !== 'string' || toolId.trim().length === 0) {
       return null;
     }
-
     // Check user-created tools first
     if (version !== undefined) {
       const record = await this.loadToolVersion(toolId, version);

@@ -152,4 +152,50 @@ describe('CustomTool describe ranking', () => {
     expect(payload.success).toBe(true);
     expect(payload.toolId).toBe('custom_web_google_analytics');
   });
+
+  it('treats success payloads recovered from non-zero exit as successful invokes', async () => {
+    const mockLocalToolsProviderService = {
+      getCustomTools: jest.fn().mockResolvedValue([]),
+      getCustomTool: jest.fn().mockResolvedValue({
+        id: 'custom_web_chatgpt',
+        tool: { name: 'ChatGPT' },
+      }),
+      executeTool: jest.fn().mockResolvedValue({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              success: true,
+              downloadedImagePath: '/tmp/chatgpt-edit.png',
+            }),
+          },
+        ],
+        isError: false,
+        _meta: {
+          exitCode: 130,
+          recoveredFromNonZeroExit: true,
+        },
+      }),
+    };
+    const tool = new CustomTool(mockLocalToolsProviderService as any, mockMetricsService as any);
+
+    const result = await tool.execute(
+      {
+        action: 'invoke',
+        x_aglit_tool_name: 'custom_web_chatgpt',
+        payload: { action: 'edit_image' },
+      },
+      { agentId: 'root-agent', sessionId: 'session-1' } as any
+    );
+    const payload = parseFirstResult(result);
+
+    expect(payload.action).toBe('invoke');
+    expect(payload.success).toBe(true);
+    expect(payload.toolId).toBe('custom_web_chatgpt');
+    expect(payload.result).toEqual({
+      success: true,
+      downloadedImagePath: '/tmp/chatgpt-edit.png',
+    });
+    expect(result.isError).toBe(false);
+  });
 });

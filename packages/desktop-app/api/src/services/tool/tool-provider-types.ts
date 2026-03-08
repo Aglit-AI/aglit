@@ -26,6 +26,7 @@ export type ProviderTool = MCPTool & {
   /** Sample utterances with optional fixedInputs for action mapping */
   sampleUtterances?: SampleUtteranceConfig[];
   appId?: string;
+  appIcon?: string;
   website?: string;
   inputSchema?: ExtendedJSONSchema;
   outputSchema?: ExtendedJSONSchema;

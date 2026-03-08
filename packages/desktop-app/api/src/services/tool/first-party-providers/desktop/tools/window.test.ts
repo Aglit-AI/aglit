@@ -82,6 +82,42 @@ describe('DesktopWindowTool app selection', () => {
     expect(text).toContain('No application matched appName');
   });
 
+  it('matches Windows app selectors like Google Chrome to chrome.exe', async () => {
+    const desktopService = {
+      getWindows: jest.fn().mockResolvedValue([
+        makeWindow({
+          id: 20,
+          appId: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          ownerName: 'chrome',
+          isFrontmost: true,
+          zOrderIndex: 0,
+        }),
+      ]),
+      listRunningApplications: jest.fn().mockResolvedValue([
+        {
+          name: 'chrome',
+          appId: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+          frontmost: true,
+          hidden: false,
+        },
+      ]),
+    } as any;
+
+    const tool = new DesktopWindowTool(desktopService);
+    const viewExecute = jest.fn().mockResolvedValue({
+      content: [{ type: 'text', text: 'ok' }],
+      isError: false,
+      _meta: {},
+    });
+    (tool as any).viewTool = { execute: viewExecute };
+
+    await tool.execute({ action: 'view', appName: 'Google Chrome' });
+
+    const [forwardedArgs] = viewExecute.mock.calls[0];
+    expect(forwardedArgs.appId).toContain('chrome.exe');
+    expect(forwardedArgs.windowId).toBe('20');
+  });
+
   it('uses frontmost fallback only when no app selector is provided', async () => {
     const desktopService = {
       getWindows: jest.fn().mockResolvedValue([

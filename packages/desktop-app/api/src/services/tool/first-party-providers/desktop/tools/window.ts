@@ -215,6 +215,64 @@ const normalizeWindowId = (value: unknown): string | undefined => {
   return undefined;
 };
 
+const normalizeAppSelectorToken = (value: string): string =>
+  value.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+const buildAppSelectorCandidates = (value: string | undefined | null): string[] => {
+  if (typeof value !== 'string') {
+    return [];
+  }
+
+  const trimmed = value.trim().toLowerCase();
+  if (!trimmed) {
+    return [];
+  }
+
+  const normalizedPath = trimmed.replace(/\//g, '\\');
+  const basename = normalizedPath.split('\\').pop() ?? normalizedPath;
+  const basenameWithoutExtension = basename.replace(/\.[a-z0-9]+$/i, '');
+  const compact = normalizeAppSelectorToken(trimmed);
+  const basenameCompact = normalizeAppSelectorToken(basenameWithoutExtension);
+  const parts = trimmed
+    .split(/[\s._-]+/)
+    .map(part => part.trim())
+    .filter(Boolean);
+
+  const candidates = new Set<string>([
+    trimmed,
+    normalizedPath,
+    basename,
+    basenameWithoutExtension,
+    compact,
+    basenameCompact,
+  ]);
+
+  if (parts.length > 1) {
+    candidates.add(parts[parts.length - 1]);
+    candidates.add(normalizeAppSelectorToken(parts[parts.length - 1]));
+    candidates.add(parts.slice(1).join(' '));
+    candidates.add(normalizeAppSelectorToken(parts.slice(1).join('')));
+  }
+
+  return Array.from(candidates).filter(Boolean);
+};
+
+const matchesAppSelector = (
+  targetCandidates: string[],
+  ...rawValues: Array<string | undefined | null>
+): boolean => {
+  const haystacks = rawValues.flatMap(value => buildAppSelectorCandidates(value));
+  if (haystacks.length === 0 || targetCandidates.length === 0) {
+    return false;
+  }
+
+  return targetCandidates.some(target =>
+    haystacks.some(
+      candidate => candidate === target || candidate.includes(target) || target.includes(candidate)
+    )
+  );
+};
+
 const AGLIT_APP_ID = 'ai.aglit.desktop';
 const DEV_APP_ID = (process.env.AGLIT_DEV_BUNDLE_ID || '').toLowerCase();
 const ELECTRON_DEV_APP_ID = 'com.github.electron';
@@ -364,21 +422,14 @@ export class DesktopWindowTool extends BaseDesktopTool {
     requestedWindowId?: string
   ): Promise<{ appId: string; windowId?: number } | null> {
     try {
-      const normalizedTarget = appName.trim().toLowerCase();
-      if (!normalizedTarget) {
+      const targetCandidates = buildAppSelectorCandidates(appName);
+      if (targetCandidates.length === 0) {
         return null;
       }
 
       const windows = await this.desktopService.getWindows();
       const matches = windows.filter(window => {
-        const ownerName = (window.ownerName ?? '').toLowerCase();
-        const appId = (window.appId ?? '').toLowerCase();
-        const normalizedAppId = appId.replace(/\//g, '\\');
-        return (
-          ownerName.includes(normalizedTarget) ||
-          appId.includes(normalizedTarget) ||
-          normalizedAppId.includes(normalizedTarget)
-        );
+        return matchesAppSelector(targetCandidates, window.ownerName, window.appId);
       });
 
       if (matches.length > 0) {
@@ -425,9 +476,7 @@ export class DesktopWindowTool extends BaseDesktopTool {
 
       const runningApps = (await this.desktopService.listRunningApplications()) ?? [];
       const matchedApp = runningApps.find(app => {
-        const name = (app.name ?? '').toLowerCase();
-        const appId = (app.appId ?? '').toLowerCase();
-        return name.includes(normalizedTarget) || appId.includes(normalizedTarget);
+        return matchesAppSelector(targetCandidates, app.name, app.appId);
       });
       if (matchedApp?.appId) {
         return { appId: matchedApp.appId };

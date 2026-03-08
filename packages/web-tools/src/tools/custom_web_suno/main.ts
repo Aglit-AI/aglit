@@ -871,7 +871,7 @@ const buildSongUrl = (input: NormalizedInput): string | null => {
 
 const parseSongIdFromUrl = (url: string | undefined): string | undefined => {
   if (!url) return undefined;
-  const match = url.match(/\/song\/([a-zA-Z0-9_-]+)/);
+  const match = url.match(/\/(?:song|tracks)\/([a-zA-Z0-9_-]+)/);
   return match?.[1];
 };
 
@@ -881,18 +881,36 @@ const collectVisibleSongIds = async (windowId: string): Promise<Set<string>> => 
     if (!href) return '';
     try { return new URL(href, location.href).toString(); } catch { return href; }
   };
+  const findWorkspaceRoot = () => {
+    const elements = Array.from(document.querySelectorAll('h1,h2,h3,h4,button,span,div,p'));
+    for (const el of elements) {
+      const text = String(el.textContent || '').trim().toLowerCase();
+      if (!text.includes('my workspace')) continue;
+      const section =
+        el.closest('section, main, article, [role="main"], [data-testid], [class*="workspace" i]') ||
+        el.parentElement ||
+        null;
+      if (section) return section;
+    }
+    return null;
+  };
   const ids = new Set();
   const push = (href) => {
     const resolved = abs(href);
-    const match = resolved.match(/\\/song\\/([a-zA-Z0-9_-]+)/);
+    const match = resolved.match(/\\/(?:song|tracks)\\/([a-zA-Z0-9_-]+)/);
     if (match && match[1]) ids.add(match[1]);
   };
+  const collectFromRoot = (root) => {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const anchors = Array.from(root.querySelectorAll('a[href*="/song/"], a[href*="/tracks/"]'));
+    for (const anchor of anchors) {
+      const rawHref = anchor.getAttribute('href') || '';
+      push(rawHref || (anchor.href || ''));
+    }
+  };
   push(location.href || '');
-  const anchors = Array.from(document.querySelectorAll('a[href*="/song/"]'));
-  for (const anchor of anchors) {
-    const rawHref = anchor.getAttribute('href') || '';
-    push(rawHref || (anchor.href || ''));
-  }
+  collectFromRoot(findWorkspaceRoot());
+  collectFromRoot(document);
   return { ids: Array.from(ids) };
 })()`;
 
@@ -1488,27 +1506,71 @@ const waitForSongResult = async (
     if (!href) return '';
     try { return new URL(href, location.href).toString(); } catch { return href; }
   };
+  const findWorkspaceRoot = () => {
+    const elements = Array.from(document.querySelectorAll('h1,h2,h3,h4,button,span,div,p'));
+    for (const el of elements) {
+      const text = String(el.textContent || '').trim().toLowerCase();
+      if (!text.includes('my workspace')) continue;
+      const section =
+        el.closest('section, main, article, [role="main"], [data-testid], [class*="workspace" i]') ||
+        el.parentElement ||
+        null;
+      if (section) return section;
+    }
+    return null;
+  };
+  const isScrollable = (el) => {
+    if (!el || typeof el.scrollHeight !== 'number' || typeof el.clientHeight !== 'number') return false;
+    return el.scrollHeight > el.clientHeight + 40;
+  };
+  const findScrollTarget = (root) => {
+    let current = root;
+    while (current) {
+      if (isScrollable(current)) return current;
+      current = current.parentElement || null;
+    }
+    return document.scrollingElement || document.documentElement || document.body || null;
+  };
   const songs = [];
   const seen = new Set();
   const pushSong = (href) => {
     const resolved = abs(href);
     if (!resolved) return;
-    const match = resolved.match(/\\/song\\/([a-zA-Z0-9_-]+)/);
+    const match = resolved.match(/\\/(?:song|tracks)\\/([a-zA-Z0-9_-]+)/);
     if (!match || !match[1]) return;
     const songId = match[1];
     if (seen.has(songId)) return;
     seen.add(songId);
     songs.push({ songUrl: resolved, songId });
   };
+  const collectFromRoot = (root) => {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    const anchors = Array.from(root.querySelectorAll('a[href*="/song/"], a[href*="/tracks/"]'));
+    for (const anchor of anchors) {
+      const href = anchor.getAttribute('href') || anchor.href || '';
+      pushSong(href);
+    }
+  };
+  const workspaceRoot = findWorkspaceRoot();
 
   pushSong(location.href || '');
-  const anchors = Array.from(document.querySelectorAll('a[href*=\"/song/\"]'));
-  for (const anchor of anchors) {
-    const href = anchor.getAttribute('href') || anchor.href || '';
-    pushSong(href);
+  collectFromRoot(workspaceRoot);
+  collectFromRoot(document);
+
+  let scrolled = false;
+  const scrollTarget = findScrollTarget(workspaceRoot);
+  if (scrollTarget && typeof scrollTarget.scrollTop === 'number') {
+    const before = scrollTarget.scrollTop;
+    const delta = Math.max(240, Math.floor((scrollTarget.clientHeight || window.innerHeight || 800) * 0.75));
+    const maxTop = Math.max(0, (scrollTarget.scrollHeight || 0) - (scrollTarget.clientHeight || 0));
+    const nextTop = Math.min(maxTop, before + delta);
+    if (nextTop > before + 8) {
+      scrollTarget.scrollTop = nextTop;
+      scrolled = scrollTarget.scrollTop > before;
+    }
   }
 
-  return { songs, url: location.href || '', title: document.title || '' };
+  return { songs, url: location.href || '', title: document.title || '', scrolled };
 })()`;
 
   while (Date.now() - started < maxWaitMs) {
@@ -1551,7 +1613,25 @@ const waitForSongResult = async (
 
 const listSongs = async (windowId: string) => {
   const script = `(() => {
-  const entries = Array.from(document.querySelectorAll('a[href*="/song/"], a[href*="/tracks/"]'));
+  const findWorkspaceRoot = () => {
+    const elements = Array.from(document.querySelectorAll('h1,h2,h3,h4,button,span,div,p'));
+    for (const el of elements) {
+      const text = String(el.textContent || '').trim().toLowerCase();
+      if (!text.includes('my workspace')) continue;
+      const section =
+        el.closest('section, main, article, [role="main"], [data-testid], [class*="workspace" i]') ||
+        el.parentElement ||
+        null;
+      if (section) return section;
+    }
+    return null;
+  };
+  const collectEntries = (root) =>
+    root && typeof root.querySelectorAll === 'function'
+      ? Array.from(root.querySelectorAll('a[href*="/song/"], a[href*="/tracks/"]'))
+      : [];
+  const workspaceRoot = findWorkspaceRoot();
+  const entries = [...collectEntries(workspaceRoot), ...collectEntries(document)];
   const songs = [];
   const seen = new Set();
 
@@ -1964,6 +2044,7 @@ const run = async () => {
   let downloadedAlbumArtUrl: string | undefined;
 
   if (input.action === 'generate_song') {
+    const baselineSongIds = await collectVisibleSongIds(nav.windowId);
     const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 15000);
     if (!submitAttempt.submitted) {
       throw new Error(
@@ -1971,10 +2052,26 @@ const run = async () => {
           `Last form state: ${JSON.stringify(submitAttempt.lastResult || {})}`
       );
     }
+    await sleep(1200);
+
+    const waitMs = input.maxWaitMs ?? 180000;
+    const song = await waitForSongResult(nav.windowId, waitMs, baselineSongIds);
+    resultSongUrl = song.songUrl || undefined;
+    resultSongId = song.songId || parseSongIdFromUrl(resultSongUrl);
+    if (!resultSongUrl || !resultSongId) {
+      throw new Error(
+        'Suno did not surface a newly generated song link after create. ' +
+          'The create request may still be processing or the new song card may not have rendered yet.'
+      );
+    }
+
     data = {
       submitResult: JSON.stringify(submitAttempt.lastResult || {}),
       submitAttempts: String(submitAttempt.attempts),
       submitWaitedMs: String(submitAttempt.waitedMs),
+      baselineSongCount: String(baselineSongIds.size),
+      waitedMs: String(waitMs),
+      resultUrl: resultSongUrl || '',
     } as any;
   } else if (input.action === 'generate_from_audio') {
     const originalAudioPath = input.audioPath || '';

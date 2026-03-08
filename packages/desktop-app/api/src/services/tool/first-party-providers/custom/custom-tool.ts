@@ -19,6 +19,9 @@ const THREE_D_INTENT_REGEX = /\b3d\b|three[-\s]?dimensional/i;
 const IMAGE_TO_3D_CHATGPT_BOOST = 1000;
 const IMAGE_TO_3D_MESHY_BOOST = 900;
 
+const stripToolExecutionIdSuffix = (value: string): string =>
+  value.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+
 interface ParameterInfo {
   name: string;
   type: string;
@@ -352,10 +355,17 @@ export class CustomTool {
 
     // Get the tool's display name for better UI presentation
     let toolDisplayName = toolName;
+    let toolAppIcon: string | undefined;
     try {
       const toolRecord = await this.localToolsProviderService.getCustomTool(toolName);
       if (toolRecord?.tool?.name) {
         toolDisplayName = toolRecord.tool.name;
+      }
+      if (
+        typeof toolRecord?.tool?.appIcon === 'string' &&
+        toolRecord.tool.appIcon.trim().length > 0
+      ) {
+        toolAppIcon = toolRecord.tool.appIcon.trim();
       }
     } catch {
       // Ignore errors, fall back to toolName
@@ -385,7 +395,7 @@ export class CustomTool {
 
       // Strip execution ID suffix that may be appended by tool execution system
       // e.g., "\n\n[Tool Execution ID: xxx]"
-      resultText = resultText.replace(/\n\n\[Tool Execution ID: [^\]]+\]$/, '');
+      resultText = stripToolExecutionIdSuffix(resultText);
 
       let parsedResult: any;
       try {
@@ -404,13 +414,17 @@ export class CustomTool {
           ? metaRecord.exitCode
           : undefined;
       const hasNonZeroExitCode = typeof exitCode === 'number' && exitCode !== 0;
+      const recoveredFromNonZeroExit = metaRecord?.recoveredFromNonZeroExit === true;
       const parsedSuccessFalse =
         parsedResult &&
         typeof parsedResult === 'object' &&
         'success' in (parsedResult as Record<string, unknown>) &&
         (parsedResult as Record<string, unknown>).success === false;
       const invokeFailed =
-        result.isError === true || hasAgentToolError || hasNonZeroExitCode || parsedSuccessFalse;
+        result.isError === true ||
+        hasAgentToolError ||
+        (hasNonZeroExitCode && !recoveredFromNonZeroExit) ||
+        parsedSuccessFalse;
 
       const invokeOutput: Record<string, unknown> = {
         action: 'invoke',
@@ -433,6 +447,7 @@ export class CustomTool {
         _meta: {
           ...result._meta,
           displayName: toolDisplayName,
+          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           resolvedToolId: toolName,
         },
       };
@@ -456,6 +471,7 @@ export class CustomTool {
         isError: true,
         _meta: {
           displayName: toolDisplayName,
+          ...(toolAppIcon ? { appIcon: toolAppIcon } : {}),
           resolvedToolId: toolName,
         },
       };
