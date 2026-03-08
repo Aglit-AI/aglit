@@ -90,13 +90,16 @@ function main() {
   }
 
   const version = readExtensionVersion(extensionSource);
-  const bundleName = 'aglit-chrome-extension';
-  const targetDir = path.join(downloadsDir, bundleName);
-  const zipPath = path.join(downloadsDir, `${bundleName}.zip`);
+  const bundleNames = ['aglit-ai-chrome-extension', 'aglit-chrome-extension'];
+  const targetDir = path.join(downloadsDir, bundleNames[0]);
+  const zipPath = path.join(downloadsDir, `${bundleNames[0]}.zip`);
 
-  fs.rmSync(targetDir, { recursive: true, force: true });
-  fs.mkdirSync(targetDir, { recursive: true });
-  fs.cpSync(extensionSource, targetDir, { recursive: true });
+  for (const bundleName of bundleNames) {
+    const bundleDir = path.join(downloadsDir, bundleName);
+    fs.rmSync(bundleDir, { recursive: true, force: true });
+    fs.mkdirSync(bundleDir, { recursive: true });
+    fs.cpSync(extensionSource, bundleDir, { recursive: true });
+  }
 
   const rootManifest = path.join(targetDir, 'manifest.json');
   const manifests = listManifestFiles(targetDir);

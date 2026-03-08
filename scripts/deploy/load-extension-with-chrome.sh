@@ -9,6 +9,9 @@ set -e
 #
 
 EXTENSION_PATH="$HOME/Downloads/aglit-ai-chrome-extension"
+if [ ! -d "$EXTENSION_PATH" ]; then
+  EXTENSION_PATH="$HOME/Downloads/aglit-chrome-extension"
+fi
 
 # Colors
 GREEN='\033[0;32m'

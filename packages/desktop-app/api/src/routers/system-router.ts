@@ -92,6 +92,16 @@ const CHROME_EXTENSION_TARGET_PATH = path.join(
   PathManager.getUserDataPath(),
   CHROME_EXTENSION_FOLDER_NAME
 );
+const CHROME_EXTENSION_DOWNLOAD_PRIMARY_PATH = path.join(
+  os.homedir(),
+  'Downloads',
+  'aglit-ai-chrome-extension'
+);
+const CHROME_EXTENSION_DOWNLOAD_LEGACY_PATH = path.join(
+  os.homedir(),
+  'Downloads',
+  'aglit-chrome-extension'
+);
 const ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED_ERROR = 'ANYWHERE_ACCESS_ENTITLEMENT_REQUIRED';
 const ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED_ERROR =
   'ANYWHERE_ACCESS_SHARE_UNLOCK_ALREADY_CLAIMED';
@@ -319,6 +329,47 @@ const ensureChromeExtensionBundle = (): { success: boolean; updated: boolean; pa
   } catch (error) {
     console.warn('⚠️ [SystemRouter] Failed to prepare Chrome extension bundle:', error);
     return { success: false, updated: false };
+  }
+};
+
+const deployChromeExtensionBundleToDownloads = (): {
+  success: boolean;
+  path?: string;
+  version?: string;
+  error?: string;
+} => {
+  const result = ensureChromeExtensionBundle();
+  if (!result.success || !result.path) {
+    return { success: false, error: 'Extension bundle not found' };
+  }
+
+  try {
+    const version = readExtensionVersion(result.path);
+    const deployTargets = [
+      CHROME_EXTENSION_DOWNLOAD_PRIMARY_PATH,
+      CHROME_EXTENSION_DOWNLOAD_LEGACY_PATH,
+    ];
+    if (version) {
+      deployTargets.push(
+        path.join(os.homedir(), 'Downloads', `aglit-ai-chrome-extension-${version}`)
+      );
+      deployTargets.push(path.join(os.homedir(), 'Downloads', `aglit-chrome-extension-${version}`));
+    }
+
+    for (const target of deployTargets) {
+      fs.rmSync(target, { recursive: true, force: true });
+      fs.mkdirSync(target, { recursive: true });
+      fs.cpSync(result.path, target, { recursive: true });
+    }
+
+    return {
+      success: true,
+      path: CHROME_EXTENSION_DOWNLOAD_PRIMARY_PATH,
+      ...(version ? { version } : {}),
+    };
+  } catch (error) {
+    console.warn('⚠️ [SystemRouter] Failed to deploy Chrome extension bundle to Downloads:', error);
+    return { success: false, error: 'Failed to copy extension bundle' };
   }
 };
 
@@ -4447,29 +4498,16 @@ export function createSystemRouter(
   });
 
   const chromeExtensionDownloadHandler = async (_req: Request, res: Response) => {
-    const result = ensureChromeExtensionBundle();
+    const result = deployChromeExtensionBundleToDownloads();
     if (!result.success || !result.path) {
       return res.json({ success: false, error: 'Extension bundle not found' });
     }
 
-    try {
-      const version = readExtensionVersion(result.path);
-      const downloadsPath = path.join(os.homedir(), 'Downloads');
-      const targetPath = path.join(downloadsPath, 'aglit-chrome-extension');
-
-      fs.rmSync(targetPath, { recursive: true, force: true });
-      fs.mkdirSync(targetPath, { recursive: true });
-      fs.cpSync(result.path, targetPath, { recursive: true });
-
-      return res.json({
-        success: true,
-        path: targetPath,
-        version,
-      });
-    } catch (error) {
-      console.warn('⚠️ [SystemRouter] Chrome extension download failed:', error);
-      return res.json({ success: false, error: 'Failed to copy extension bundle' });
-    }
+    return res.json({
+      success: true,
+      path: result.path,
+      version: result.version,
+    });
   };
 
   baseRouter.registerRoute({
@@ -4480,9 +4518,9 @@ export function createSystemRouter(
 
   // Chrome Extension install helper (opens extensions page + extension folder)
   const chromeExtensionInstallHandler = async (_req: Request, res: Response) => {
-    const bundleResult = ensureChromeExtensionBundle();
-    const extensionPath = bundleResult.path;
-    if (!bundleResult.success || !extensionPath) {
+    const deployResult = deployChromeExtensionBundleToDownloads();
+    const extensionPath = deployResult.path;
+    if (!deployResult.success || !extensionPath) {
       return res.json({
         success: false,
         error: 'Extension bundle not found',

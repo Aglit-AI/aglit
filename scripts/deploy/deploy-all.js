@@ -136,14 +136,18 @@ function prepareChromeExtensionUpload() {
 
   const version = readExtensionVersion(extensionSource);
   const safeVersion = version ? `-${version}` : '';
-  const bundleName = `aglit-chrome-extension${safeVersion}`;
-  const targetDir = path.join(downloadsDir, bundleName);
-  const zipPath = path.join(downloadsDir, `${bundleName}.zip`);
+  const primaryBundleName = `aglit-ai-chrome-extension${safeVersion}`;
+  const legacyBundleName = `aglit-chrome-extension${safeVersion}`;
+  const targetDir = path.join(downloadsDir, primaryBundleName);
+  const zipPath = path.join(downloadsDir, `${primaryBundleName}.zip`);
 
   try {
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.mkdirSync(targetDir, { recursive: true });
-    fs.cpSync(extensionSource, targetDir, { recursive: true });
+    for (const bundleName of [primaryBundleName, legacyBundleName]) {
+      const bundleDir = path.join(downloadsDir, bundleName);
+      fs.rmSync(bundleDir, { recursive: true, force: true });
+      fs.mkdirSync(bundleDir, { recursive: true });
+      fs.cpSync(extensionSource, bundleDir, { recursive: true });
+    }
   } catch (error) {
     console.warn(`⚠️  Failed to copy extension bundle: ${error.message}`);
     return null;

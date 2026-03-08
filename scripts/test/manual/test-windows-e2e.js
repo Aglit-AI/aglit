@@ -8,6 +8,14 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
+function resolveExtensionPath() {
+    const candidates = [
+        path.join(process.env.USERPROFILE, 'Downloads', 'aglit-ai-chrome-extension'),
+        path.join(process.env.USERPROFILE, 'Downloads', 'aglit-chrome-extension'),
+    ];
+    return candidates.find(candidate => fs.existsSync(candidate)) || candidates[0];
+}
+
 console.log('🧪 Chrome Extension E2E Test (Windows)\n');
 
 let testsRun = 0;
@@ -29,7 +37,7 @@ function runTest(name, fn) {
 
 // Test 1: Check if extension directory exists
 runTest('Checking extension directory', () => {
-    const extPath = path.join(process.env.USERPROFILE, 'Downloads', 'aglit-ai-chrome-extension');
+    const extPath = resolveExtensionPath();
     if (!fs.existsSync(extPath)) {
         throw new Error(`Extension not found at: ${extPath}`);
     }
@@ -39,7 +47,7 @@ runTest('Checking extension directory', () => {
 
 // Test 2: Validate manifest.json
 runTest('Validating manifest.json', () => {
-    const extPath = path.join(process.env.USERPROFILE, 'Downloads', 'aglit-ai-chrome-extension');
+    const extPath = resolveExtensionPath();
     const manifestPath = path.join(extPath, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
     
@@ -71,6 +79,7 @@ runTest('Checking if extension is loaded', () => {
         });
         
         const hasExtension = result.includes('aglit-ai-chrome-extension') || 
+                           result.includes('aglit-chrome-extension') ||
                            result.includes('load-extension');
         
         if (hasExtension) {
@@ -115,7 +124,7 @@ console.log('   1. Open Chrome');
 console.log('   2. Navigate to chrome://extensions');
 console.log('   3. Enable "Developer mode" (top right)');
 console.log('   4. Click "Load unpacked"');
-console.log(`   5. Select: ${path.join(process.env.USERPROFILE, 'Downloads', 'aglit-ai-chrome-extension')}\n`);
+console.log(`   5. Select: ${resolveExtensionPath()}\n`);
 
 if (testsPassed < testsRun) {
     console.log('⚠️  Some tests failed. Check the output above for details.');

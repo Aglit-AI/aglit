@@ -89,6 +89,14 @@ interface ExtensionSetFileInputFilesResult {
   error?: string;
 }
 
+interface ExtensionSetTabNetworkPolicyResult {
+  success: boolean;
+  tabId?: number;
+  allowedOrigins?: string[];
+  active?: boolean;
+  error?: string;
+}
+
 interface ExtensionActionRecordingEvent {
   sequence: number;
   timestamp: number;
@@ -388,8 +396,7 @@ export class ChromeExtensionService {
           if (connectedPort !== null) {
             try {
               const retryResult = await this.sendNativeMessage({ type: 'ping' }, 2000);
-              this.extensionAvailable =
-                retryResult.ok === true && retryResult.message === 'pong';
+              this.extensionAvailable = retryResult.ok === true && retryResult.message === 'pong';
               if (this.extensionAvailable) {
                 console.log(
                   `✅ [ChromeExtensionService] Extension recovered via connected native host port ${connectedPort}`
@@ -1037,6 +1044,10 @@ export class ChromeExtensionService {
     return PathManager.isDevMode();
   }
 
+  private allowCrossInstallNativeHostFallback(): boolean {
+    return !this.isDevUserDataPath();
+  }
+
   private getExpectedUserDataPathForHost(): string {
     return this.normalizePathForComparison(PathManager.getUserDataPath());
   }
@@ -1067,7 +1078,10 @@ export class ChromeExtensionService {
   }
 
   private getNativeHostNamesForInstall(): string[] {
-    return [this.getPreferredNativeHostName(), NATIVE_HOST_NAMES.legacy];
+    if (this.isDevUserDataPath()) {
+      return [NATIVE_HOST_NAMES.dev, NATIVE_HOST_NAMES.legacy, NATIVE_HOST_NAMES.prod];
+    }
+    return [NATIVE_HOST_NAMES.prod, NATIVE_HOST_NAMES.legacy];
   }
 
   private async findHealthyNativeHostPorts(
@@ -1119,12 +1133,10 @@ export class ChromeExtensionService {
             'Content-Type': 'application/json',
           },
         },
-        (
-          res: {
-            on: (event: string, cb: (chunk?: Buffer) => void) => void;
-            statusCode?: number;
-          }
-        ) => {
+        (res: {
+          on: (event: string, cb: (chunk?: Buffer) => void) => void;
+          statusCode?: number;
+        }) => {
           let body = '';
           res.on('data', (chunk?: Buffer) => {
             if (!chunk) {
@@ -1190,6 +1202,10 @@ export class ChromeExtensionService {
     if (sameInstallationMatches.length > 0) {
       const selectedPort = this.chooseDeterministicPort(sameInstallationMatches);
       return sameInstallationMatches.find(match => match.port === selectedPort) ?? null;
+    }
+
+    if (!this.allowCrossInstallNativeHostFallback()) {
+      return null;
     }
 
     const trustedMatches = matches.filter(
@@ -1308,7 +1324,7 @@ export class ChromeExtensionService {
 
     const preferredRange = this.getNativeHostPortRange();
     if (port < preferredRange.start || port > preferredRange.end) {
-      console.warn('⚠️ [ChromeExtensionService] Native host port outside preferred range:', {
+      console.warn('[ChromeExtensionService] Native host port outside preferred range:', {
         port,
         preferredRange,
       });
@@ -1346,8 +1362,22 @@ export class ChromeExtensionService {
       }
 
       if (this.isTrustedAglitUserDataPath(probe.userDataPath)) {
+        if (!this.allowCrossInstallNativeHostFallback()) {
+          console.warn(
+            '[ChromeExtensionService] Native host port file points to a different trusted Aglit userData path during dev; ignoring cross-install fallback',
+            {
+              port,
+              expectedUserDataPath,
+              discoveredUserDataPath: probe.userDataPath,
+              expectedRuntimeNodePath,
+              discoveredRuntimeNodePath: probe.runtimeNodePath ?? null,
+            }
+          );
+          this.clearNativeHostPortFile();
+          return await this.discoverNativeHostPort();
+        }
         console.warn(
-          '⚠️ [ChromeExtensionService] Native host port file points to a different trusted Aglit userData path; using cross-install fallback',
+          '[ChromeExtensionService] Native host port file points to a different trusted Aglit userData path; using cross-install fallback',
           {
             port,
             expectedUserDataPath,
@@ -1432,8 +1462,21 @@ export class ChromeExtensionService {
           }
 
           if (!this.isProbeFromCurrentInstallation(onlyMatch.probe, expectedRuntimeNodePath)) {
+            if (!this.allowCrossInstallNativeHostFallback()) {
+              console.warn(
+                '[ChromeExtensionService] Ignoring preferred native host from trusted cross-installation fallback during dev',
+                {
+                  expectedUserDataPath,
+                  discoveredUserDataPath: onlyMatch.probe.userDataPath,
+                  expectedRuntimeNodePath,
+                  discoveredRuntimeNodePath: onlyMatch.probe.runtimeNodePath ?? null,
+                  port: onlyMatch.port,
+                }
+              );
+              return null;
+            }
             console.warn(
-              '⚠️ [ChromeExtensionService] Using preferred native host from trusted cross-installation fallback',
+              '[ChromeExtensionService] Using preferred native host from trusted cross-installation fallback',
               {
                 expectedUserDataPath,
                 discoveredUserDataPath: onlyMatch.probe.userDataPath,
@@ -1468,7 +1511,7 @@ export class ChromeExtensionService {
         );
       });
 
-      if (trustedPreferredMatches.length > 0) {
+      if (trustedPreferredMatches.length > 0 && this.allowCrossInstallNativeHostFallback()) {
         const selectedMatch = this.chooseTrustedMatchFromCurrentInstallation(
           trustedPreferredMatches,
           expectedRuntimeNodePath
@@ -1584,8 +1627,21 @@ export class ChromeExtensionService {
         }
 
         if (!this.isProbeFromCurrentInstallation(onlyMatch.probe, expectedRuntimeNodePath)) {
+          if (!this.allowCrossInstallNativeHostFallback()) {
+            console.warn(
+              '[ChromeExtensionService] Ignoring fallback native host from trusted cross-installation fallback during dev',
+              {
+                expectedUserDataPath,
+                discoveredUserDataPath: onlyMatch.probe.userDataPath,
+                expectedRuntimeNodePath,
+                discoveredRuntimeNodePath: onlyMatch.probe.runtimeNodePath ?? null,
+                port: onlyMatch.port,
+              }
+            );
+            return null;
+          }
           console.warn(
-            '⚠️ [ChromeExtensionService] Using fallback native host from trusted cross-installation fallback',
+            '[ChromeExtensionService] Using fallback native host from trusted cross-installation fallback',
             {
               expectedUserDataPath,
               discoveredUserDataPath: onlyMatch.probe.userDataPath,
@@ -1595,7 +1651,7 @@ export class ChromeExtensionService {
             }
           );
           console.warn(
-            '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
+            '[ChromeExtensionService] Using fallback native host port outside preferred range:',
             onlyMatch.port
           );
           this.persistNativeHostPort(portFile, onlyMatch.port);
@@ -1614,7 +1670,7 @@ export class ChromeExtensionService {
         );
       }
       console.warn(
-        '⚠️ [ChromeExtensionService] Using fallback native host port outside preferred range:',
+        '[ChromeExtensionService] Using fallback native host port outside preferred range:',
         onlyMatch.port
       );
       this.persistNativeHostPort(portFile, onlyMatch.port);
@@ -1628,7 +1684,7 @@ export class ChromeExtensionService {
       );
     });
 
-    if (trustedLegacyMatches.length > 0) {
+    if (trustedLegacyMatches.length > 0 && this.allowCrossInstallNativeHostFallback()) {
       const selectedMatch = this.chooseTrustedMatchFromCurrentInstallation(
         trustedLegacyMatches,
         expectedRuntimeNodePath
@@ -1894,6 +1950,27 @@ export class ChromeExtensionService {
     }
   }
 
+  private normalizeAllowedOrigins(allowedOrigins?: string[] | null): string[] {
+    if (!Array.isArray(allowedOrigins)) {
+      return [];
+    }
+
+    const normalized = [];
+    const seen = new Set<string>();
+    for (const origin of allowedOrigins) {
+      if (typeof origin !== 'string') {
+        continue;
+      }
+      const trimmed = origin.trim().toLowerCase();
+      if (!trimmed || seen.has(trimmed)) {
+        continue;
+      }
+      seen.add(trimmed);
+      normalized.push(trimmed);
+    }
+    return normalized;
+  }
+
   async listTabs(options?: ExtensionAvailabilityOptions): Promise<
     Array<{
       id: number;
@@ -1913,6 +1990,62 @@ export class ChromeExtensionService {
       return [];
     }
     return response.tabs;
+  }
+
+  async setTabNetworkPolicy(
+    tabId: number,
+    options?: {
+      allowedOrigins?: string[];
+      skipAvailabilityCheck?: boolean;
+    }
+  ): Promise<ExtensionSetTabNetworkPolicyResult> {
+    const available = await this.ensureAvailable(options);
+    if (!available) {
+      return { success: false, error: 'Chrome extension not available' };
+    }
+    if (!Number.isInteger(tabId)) {
+      return { success: false, error: 'tabId must be an integer' };
+    }
+
+    const normalizedOrigins = this.normalizeAllowedOrigins(options?.allowedOrigins);
+    const response = await this.sendNativeMessage(
+      {
+        type: 'setNetworkPolicy',
+        tabId,
+        allowedOrigins: normalizedOrigins,
+      },
+      5000
+    );
+
+    if (response.ok) {
+      return {
+        success: true,
+        tabId,
+        allowedOrigins: Array.isArray(response.allowedOrigins)
+          ? response.allowedOrigins
+          : normalizedOrigins,
+        active: response.active === true,
+      };
+    }
+
+    return {
+      success: false,
+      error: response.error || 'Failed to set network policy',
+    };
+  }
+
+  async clearTabNetworkPolicy(
+    tabId: number,
+    options?: ExtensionAvailabilityOptions
+  ): Promise<{ success: boolean; error?: string }> {
+    const result = await this.setTabNetworkPolicy(tabId, {
+      ...(options || {}),
+      allowedOrigins: [],
+    });
+    if (result.success) {
+      return { success: true };
+    }
+    return { success: false, error: result.error || 'Failed to clear network policy' };
   }
 
   async openTab(
