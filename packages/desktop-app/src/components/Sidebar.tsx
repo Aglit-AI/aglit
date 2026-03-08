@@ -541,7 +541,7 @@ export const Sidebar = memo(function Sidebar({
     ],
     []
   );
-  const settingsDeveloperMenuVisible = developerModeEnabled;
+  const settingsDeveloperMenuVisible = true;
   const openSettingsDetail = React.useCallback(
     (tab: 'account' | 'accessibility' | 'ai' | 'preferences' | 'system' | 'developer') => {
       openSettings(tab);

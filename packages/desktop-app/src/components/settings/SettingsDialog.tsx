@@ -285,7 +285,7 @@ export const SettingsDialog = memo(function SettingsDialog({
   onClose,
 }: SettingsDialogProps) {
   const { t } = useTypedTranslation();
-  const { defaultTab, defaultSection, openSettings: openSettingsDialog } = useSettingsStore();
+  const { defaultTab, defaultSection } = useSettingsStore();
   const { checkForUpdates, updateStatus, isElectron } = useAutoUpdater();
   const { subscription } = useUserContext();
   const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
@@ -308,8 +308,6 @@ export const SettingsDialog = memo(function SettingsDialog({
     setAgentLearningEnabled,
     showHiddenChats,
     setShowHiddenChats,
-    showEnterpriseExtensionSetup,
-    setShowEnterpriseExtensionSetup,
     biometricToolApprovalEnabled,
     setBiometricToolApprovalEnabled,
     speakReasoningEnabled,
@@ -363,26 +361,19 @@ export const SettingsDialog = memo(function SettingsDialog({
   const [spoofInputEmail, setSpoofInputEmail] = useState('');
   const [spoofBusy, setSpoofBusy] = useState(false);
   const [spoofError, setSpoofError] = useState<string | null>(null);
-  const developerTabVisible = developerModeEnabled;
-
-  const resolveSettingsTab = useCallback(
-    (tab: typeof defaultTab): SettingsSidebarTab => {
-      if (
-        tab === 'account' ||
-        tab === 'ai' ||
-        tab === 'preferences' ||
-        tab === 'accessibility' ||
-        tab === 'system'
-      ) {
-        return tab;
-      }
-      if (tab === 'developer' && developerTabVisible) {
-        return 'developer';
-      }
-      return 'preferences';
-    },
-    [developerTabVisible]
-  );
+  const resolveSettingsTab = useCallback((tab: typeof defaultTab): SettingsSidebarTab => {
+    if (
+      tab === 'account' ||
+      tab === 'ai' ||
+      tab === 'preferences' ||
+      tab === 'accessibility' ||
+      tab === 'system' ||
+      tab === 'developer'
+    ) {
+      return tab;
+    }
+    return 'preferences';
+  }, []);
   const [settingsTab, setSettingsTab] = useState<SettingsSidebarTab>(() =>
     resolveSettingsTab(defaultTab)
   );
@@ -427,17 +418,15 @@ export const SettingsDialog = memo(function SettingsDialog({
       },
     ];
 
-    if (developerTabVisible) {
-      tabs.push({
-        id: 'developer',
-        label: t('settingsDialog.tabs.developer'),
-        description: 'Debugging, diagnostics, and internal desktop tools.',
-        Icon: FlaskConical,
-      });
-    }
+    tabs.push({
+      id: 'developer',
+      label: t('settingsDialog.tabs.developer'),
+      description: 'Internal pages, resources, debugging, and desktop tools.',
+      Icon: FlaskConical,
+    });
 
     return tabs;
-  }, [developerTabVisible, t]);
+  }, [t]);
   const [_canonicalProvider, setProvider] = useState<Provider>('claude');
   const [builderAccessEnabled, setBuilderAccessEnabled] = useState(false);
   const [builderAccessTwoFactorEnabled, setBuilderAccessTwoFactorEnabled] = useState(true);
@@ -468,12 +457,6 @@ export const SettingsDialog = memo(function SettingsDialog({
       setSettingsTab(resolveSettingsTab(defaultTab));
     }
   }, [defaultTab, isOpen, resolveSettingsTab]);
-
-  useEffect(() => {
-    if (!developerTabVisible && settingsTab === 'developer') {
-      setSettingsTab('preferences');
-    }
-  }, [developerTabVisible, settingsTab]);
 
   useEffect(() => {
     if (!isOpen) {
@@ -1198,13 +1181,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             Icon: AlertOctagon,
           },
           {
-            id: 'system-developer-mode',
-            label: 'Developer',
-            description: t('settings.developerModeDescription'),
-            Icon: FlaskConical,
-            status: developerModeEnabled ? 'On' : 'Off',
-          },
-          {
             id: 'system-bug-reports',
             label: t('settingsDialog.bugReports'),
             description: t('settingsDialog.bugReportsDescription'),
@@ -1213,6 +1189,13 @@ export const SettingsDialog = memo(function SettingsDialog({
         ];
       case 'developer':
         return [
+          {
+            id: 'developer-mode',
+            label: t('settings.developerMode'),
+            description: t('settings.developerModeDescription'),
+            Icon: FlaskConical,
+            status: developerModeEnabled ? 'On' : 'Off',
+          },
           {
             id: 'developer-stt-debugging',
             label: t('settingsDialog.sttDebugging'),
@@ -1238,7 +1221,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             label: t('settingsDialog.enterpriseExtensionSetup'),
             description: t('settingsDialog.enterpriseExtensionSetupDescription'),
             Icon: Eye,
-            status: showEnterpriseExtensionSetup ? 'On' : 'Off',
           },
           {
             id: 'developer-proactive-learning',
@@ -2646,52 +2628,6 @@ export const SettingsDialog = memo(function SettingsDialog({
             </button>
           </div>
         );
-      case 'system-developer-mode':
-        return (
-          <div className="rounded-xl border border-amber-500/25 bg-amber-500/6 p-4">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-3">
-                <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
-                  <FlaskConical size={18} className="text-amber-300" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-amber-100">
-                    {t('settings.developerMode')}
-                  </p>
-                  <p className="mt-1 text-[11px] leading-5 text-amber-200/80">
-                    {t('settings.developerModeDescription')}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                aria-pressed={developerModeEnabled}
-                onClick={() => {
-                  const nextValue = !developerModeEnabled;
-                  void setDeveloperModeEnabled(nextValue);
-                }}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                  developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
-            {developerModeEnabled ? (
-              <button
-                type="button"
-                onClick={() => openSettingsDialog('developer')}
-                className="mt-5 w-full rounded-lg border border-amber-400/35 bg-amber-500/14 px-3 py-2 text-sm font-medium text-amber-100 transition-colors hover:bg-amber-500/22"
-              >
-                Open developer settings
-              </button>
-            ) : null}
-          </div>
-        );
       case 'system-bug-reports':
         return (
           <div className={settingsCardClassName}>
@@ -2715,6 +2651,46 @@ export const SettingsDialog = memo(function SettingsDialog({
             >
               {t('settingsDialog.viewBugReports')}
             </button>
+          </div>
+        );
+      case 'developer-mode':
+        return (
+          <div className="rounded-xl border border-amber-500/25 bg-amber-500/6 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 items-start gap-3">
+                <div className="mt-0.5 flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/10">
+                  <FlaskConical size={18} className="text-amber-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-amber-100">
+                    {t('settings.developerMode')}
+                  </p>
+                  <p className="mt-1 text-[11px] leading-5 text-amber-200/80">
+                    {t('settings.developerModeDescription')}
+                  </p>
+                  <p className="mt-2 text-[11px] leading-5 text-amber-200/70">
+                    {t('settings.developerModeHint')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-pressed={developerModeEnabled}
+                onClick={() => {
+                  const nextValue = !developerModeEnabled;
+                  void setDeveloperModeEnabled(nextValue);
+                }}
+                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
+                  developerModeEnabled ? 'bg-amber-500' : 'bg-slate-600/60'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+                    developerModeEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         );
       case 'developer-stt-debugging':
@@ -2832,24 +2808,16 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </p>
               </div>
             </div>
-            <div className="mt-5 flex items-center justify-between">
-              <span className="text-xs text-slate-400">
-                {t('settingsDialog.viewEnterpriseExtensionSetup')}
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowEnterpriseExtensionSetup(!showEnterpriseExtensionSetup)}
-                className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition ${
-                  showEnterpriseExtensionSetup ? 'bg-slate-500' : 'bg-slate-600/50'
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
-                    showEnterpriseExtensionSetup ? 'translate-x-4' : 'translate-x-0.5'
-                  }`}
-                />
-              </button>
-            </div>
+            <p className="mt-5 text-[11px] leading-5 text-slate-400">
+              {t('settingsDialog.enterpriseExtensionSetupHint')}
+            </p>
+            <button
+              type="button"
+              onClick={openUnifiedSetup}
+              className="mt-5 w-full rounded-lg border border-slate-600/40 bg-slate-700/50 px-3 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70"
+            >
+              {t('settingsDialog.openAppSetup')}
+            </button>
           </div>
         );
       case 'developer-proactive-learning':

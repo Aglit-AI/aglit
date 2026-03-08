@@ -880,8 +880,8 @@ export const en = {
       toolApprovalReadOnly: 'Auto-approve read-only tools',
       developerMode: 'Developer mode',
       developerModeDescription:
-        'Show advanced workspace pages such as agents, tasks, tools, security, and builders.',
-      developerModeHint: 'Turn on advanced navigation and editing surfaces.',
+        'Show internal pages for making your own agents and resources, plus advanced tools and debugging surfaces.',
+      developerModeHint: 'Enable internal pages for building agents and resources in the app.',
       proactiveAgentMode: 'Proactive Autopilot',
       proactiveAgentModeDescription:
         'Automatically share your frontmost apps and screen context with the agent so it can offer relevant suggestions.',
@@ -1108,8 +1108,10 @@ export const en = {
       showHiddenChats: 'Show hidden chats',
       enterpriseExtensionSetup: 'Enterprise extension setup',
       enterpriseExtensionSetupDescription:
-        'Show setup prompts for enterprise browser extension flows.',
-      viewEnterpriseExtensionSetup: 'View enterprise extension setup',
+        'Use the packaged browser extension flow when company-managed browsers block normal extension installs.',
+      enterpriseExtensionSetupHint:
+        'If your company MDM policy blocks Chrome or Edge extension installs, open app setup and enable the packaged extension option in the app.',
+      openAppSetup: 'Open app setup',
       proactiveLearning: 'Proactive learning',
       proactiveLearningDescription: 'Open proactive learning controls and diagnostics.',
       openProactiveLearningWindow: 'Open proactive learning window',
