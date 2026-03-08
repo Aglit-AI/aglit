@@ -2225,6 +2225,22 @@ export function clearUserCancelledFlag(sessionId: string): void {
   userCancelledSessions.delete(sessionId);
 }
 
+export function skipScheduledRecoveryRestartIfUserCancelled(
+  sessionId: string,
+  onSkip?: () => void
+): boolean {
+  if (!wasSessionUserCancelled(sessionId)) {
+    return false;
+  }
+
+  console.log(
+    `🛑 [ChatOrchestratorService] Skipping scheduled recovery restart for user-stopped session ${sessionId}`
+  );
+  onSkip?.();
+  clearFinalizedFlag(sessionId);
+  return true;
+}
+
 /**
  * Mark a session as properly finalized (p1_system respond_to_user was called).
  */
@@ -3683,6 +3699,10 @@ export class ChatOrchestratorService {
         // Restart the invocation asynchronously
         setImmediate(async () => {
           try {
+            if (skipScheduledRecoveryRestartIfUserCancelled(sessionId, doUnregister)) {
+              return;
+            }
+
             // Load and format conversation history so the agent has context
             const history = loadConversationHistory({ agentId, sessionId, limit: 50 });
             const historyText = formatConversationHistory(history);
