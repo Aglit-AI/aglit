@@ -51,6 +51,8 @@ export type ChatDialogProps = {
    */
   windowed?: boolean;
   initialMessage?: string;
+  initialAttachments?: ChatAttachmentPayload[] | null;
+  initialAutopilotEnabled?: boolean;
   autoLaunch?: boolean;
   onAutoLaunchComplete?: () => void;
   initialSession?: SessionConversation | null;
@@ -178,6 +180,13 @@ export type ChatAgentSummary = {
 export type PendingAttachmentState = SessionMessageAttachment & {
   file: File;
   previewUrl: string | null;
+};
+
+export type ChatAttachmentPayload = SessionMessageAttachment & {
+  mimeType: string;
+  size: number;
+  base64: string;
+  localUri?: string | null;
 };
 
 /** Phoneme timing for TTS lip sync */

@@ -23,7 +23,12 @@ import type {
   ToolExecutionRecord,
 } from '@aglit-ai/types';
 import { isValidToolId, sanitizeBugReports, WELL_KNOWN_APP_IDS } from '@aglit-ai/types';
-import type { ChatAgentSummary, ChatDialogProps, StreamPreferences } from './types';
+import type {
+  ChatAgentSummary,
+  ChatAttachmentPayload,
+  ChatDialogProps,
+  StreamPreferences,
+} from './types';
 import {
   buildPendingApprovalFromToolStart,
   resolveToolApprovalSignal,
@@ -1990,12 +1995,7 @@ type ControllerConfig = Omit<ChatDialogProps, 'messagePlaceholder' | 'allowSessi
   autoApproveToolsOverride?: boolean;
 };
 
-export type AttachmentPayload = SessionMessageAttachment & {
-  mimeType: string;
-  size: number;
-  base64: string;
-  localUri?: string | null;
-};
+export type AttachmentPayload = ChatAttachmentPayload;
 
 const EXCALIDRAW_ATTACHMENT_MIME = 'application/vnd.excalidraw+json';
 
@@ -2110,6 +2110,7 @@ export function useChatDialogController({
   onClose,
   agentId,
   initialMessage = '',
+  initialAttachments = null,
   autoLaunch = false,
   onAutoLaunchComplete,
   initialSession = null,
@@ -4689,7 +4690,10 @@ export function useChatDialogController({
             ...baseConversation,
             title: baseConversation.title || toolChunk.title,
             lastActivity: mergedLastActivity,
-            messages: existingConversation?.messages ?? baseConversation.messages ?? [],
+            messages:
+              (existingConversation?.messages?.length ?? 0) > 0
+                ? existingConversation!.messages
+                : (baseConversation.messages ?? []),
             toolExecutions: mergedTools,
             pausedAction: toolChunk.pausedAction ?? baseConversation.pausedAction ?? null,
             sessionContext: mergedContext,
@@ -6040,8 +6044,7 @@ export function useChatDialogController({
     }
 
     const hasMessages = (currentSession?.messages?.length ?? 0) > 0;
-    const hasTools = (currentSession?.toolExecutions?.length ?? 0) > 0;
-    if (hasMessages || hasTools) {
+    if (hasMessages) {
       hydratedSessionsRef.current.add(targetSessionId);
       return;
     }
@@ -9423,8 +9426,14 @@ export function useChatDialogController({
       return;
     }
     autoLaunchTriggeredRef.current = true;
-    void handleStream({ message: initial });
-  }, [autoLaunch, handleStream, isOpen]);
+    void handleStream({
+      message: initial,
+      attachments:
+        Array.isArray(initialAttachments) && initialAttachments.length > 0
+          ? initialAttachments
+          : undefined,
+    });
+  }, [autoLaunch, handleStream, initialAttachments, isOpen]);
 
   const resolveActivityTimestamp = useCallback((entry: LiveStream): number => {
     // Priority 1: Use latestAnnotationTimestamp (last tool activity time)

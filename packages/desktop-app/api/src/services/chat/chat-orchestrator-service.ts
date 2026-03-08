@@ -2315,6 +2315,22 @@ export function sendDesktopSessionCompletedNotification(
   showSessionNotification(title, body, true, imageUrl);
 }
 
+export function isDesktopAppFocused(): boolean {
+  try {
+    const electron = require('electron') as typeof import('electron');
+    const BrowserWindow = electron?.BrowserWindow;
+    if (!BrowserWindow?.getAllWindows) {
+      return false;
+    }
+    return BrowserWindow.getAllWindows().some(
+      (window: Electron.BrowserWindow) =>
+        !window.isDestroyed() && window.isVisible() && window.isFocused()
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Options for invoking a session via the internal HTTP endpoint.
  * This ensures proper registration in activeProviderInvocations.

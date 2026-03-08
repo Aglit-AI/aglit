@@ -17,6 +17,9 @@ export interface HomeBackgroundPersonalization extends HomePersonalizationMediaA
   mediaType: HomeBackgroundMediaType;
   thumbnailAssetUrl?: string;
   thumbnailFilePath?: string;
+  locationLabel?: string;
+  originalPhotoAssetUrl?: string;
+  originalPhotoFilePath?: string;
   source?: 'generated' | 'photo_edit';
 }
 

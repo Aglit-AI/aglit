@@ -1,5 +1,5 @@
+import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { AglitCardRail } from '@/components/aglit/AglitCardRail';
-import type { AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { AglitSelector, toPrimaryWorkspaceName } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
@@ -20,25 +20,30 @@ import { runPersonalizationRefresh } from '@/utils/personalizationRefresh';
 import React from 'react';
 
 import type { LiveStream, SessionTodoItem } from '@aglit-ai/types';
-import { ListTodo, Loader2, MessageSquare, RefreshCw } from 'lucide-react';
+import { ListTodo, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
 import { ChatDialog } from '../components/chat/dialog/ChatDialog';
 import { HomePersonalizationPanel } from '../components/chat/dialog/HomePersonalizationPanel';
+import type { AttachmentPayload } from '../components/chat/dialog/useChatDialogController';
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
+  type SampledLibraryPhoto,
+  buildPersonalizedSuggestionRailItems,
+  buildRandomSuggestionRailItems,
+  mergeSuggestionStreams,
+  sampleLibraryPhotos,
+} from '../components/chat/new-chat/newChatSuggestions';
+import {
   PENDING_NEW_CHAT_SESSION_KEY,
-  fallbackExamplePhrases,
-  mergeExamplePhrases,
-  normalizeExamplePhrases,
   normalizeTodos,
 } from '../components/chat/new-chat/newChatUtils';
 import { TodoListDialog } from '../components/chat/shared/TodoListDialog';
-import { p1_todoTools } from '../generated/tool-client';
+import { p1_chatTools, p1_todoTools } from '../generated/tool-client';
 import { useToast } from '../hooks/useToast';
 import { useAgentStore } from '../stores/agentStore';
 import { useAglitAccessStore } from '../stores/aglitAccessStore';
-import { useAttachmentStore } from '../stores/attachmentStore';
+import { type PendingAttachmentState, useAttachmentStore } from '../stores/attachmentStore';
 import { useLiveStreamStore } from '../stores/liveStreamStore';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
@@ -91,6 +96,112 @@ const extractTaskPreviewMetadata = (
   };
 };
 
+const EXCLUDED_SUGGESTION_TASK_TITLES = new Set([
+  'continue pending research',
+  'continue pending task',
+  'continue previous task',
+]);
+
+const REQUEST_STYLE_TASK_KEYWORDS = [
+  'brief',
+  'digest',
+  'summary',
+  'recap',
+  'update',
+  'report',
+  'plan',
+  'checklist',
+  'agenda',
+  'timeline',
+  'overview',
+];
+
+const isVagueSuggestionTaskTitle = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  if (EXCLUDED_SUGGESTION_TASK_TITLES.has(normalized)) {
+    return true;
+  }
+  return (
+    [
+      /\bcontinue\b/,
+      /\bresume\b/,
+      /\bpending\b/,
+      /\bprevious\b/,
+      /\bfollow[\s-]?up\b/,
+      /\bresearch\b/,
+      /\btask\b/,
+    ].filter(pattern => pattern.test(normalized)).length >= 2
+  );
+};
+
+const toTaskSuggestionPrompt = (value: string): string | null => {
+  const normalized = value.trim().replace(/[.?!]+$/g, '');
+  if (!normalized) {
+    return null;
+  }
+  const lower = normalized.toLowerCase();
+  if (
+    lower.startsWith('get me ') ||
+    lower.startsWith('give me ') ||
+    lower.startsWith('show me ') ||
+    lower.startsWith('create ') ||
+    lower.startsWith('make ') ||
+    lower.startsWith('summarize ') ||
+    lower.startsWith('turn ') ||
+    lower.startsWith('listen ')
+  ) {
+    return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+  }
+  if (/\btab\b|\bwindow\b|\bagent\b|\bworkflow\b|\btool\b|\bprovider\b|\bgemini\b/.test(lower)) {
+    return null;
+  }
+  if (!REQUEST_STYLE_TASK_KEYWORDS.some(keyword => lower.includes(keyword))) {
+    return null;
+  }
+  if (lower.startsWith('a ') || lower.startsWith('an ') || lower.startsWith('the ')) {
+    return `Get me ${lower}`;
+  }
+  return `Get me a ${lower}`;
+};
+
+const inferImageMimeType = (filePath: string): string => {
+  const normalized = filePath.toLowerCase();
+  if (normalized.endsWith('.png')) {
+    return 'image/png';
+  }
+  if (normalized.endsWith('.webp')) {
+    return 'image/webp';
+  }
+  return 'image/jpeg';
+};
+
+const fileNameFromPath = (filePath: string): string => {
+  const normalized = filePath.replace(/\\/g, '/');
+  const lastSegment = normalized.split('/').pop()?.trim();
+  return lastSegment && lastSegment.length > 0 ? lastSegment : 'attachment';
+};
+
+const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
+  const match = dataUrl.match(/^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,(.+)$/i);
+  if (!match) {
+    throw new Error('Unsupported sampled photo payload');
+  }
+  const [, mimeTypeGroup, base64] = match;
+  const mimeType =
+    typeof mimeTypeGroup === 'string' && mimeTypeGroup.trim().length > 0
+      ? mimeTypeGroup.trim()
+      : fallbackMimeType;
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return new File([bytes], fileName, { type: mimeType });
+};
+
 export const NewChatPage = React.memo(function NewChatPage() {
   const { error: showError, success: showSuccess } = useToast();
   useActiveSessionsStream(true);
@@ -112,7 +223,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ? queryValue.trim()
       : null;
   }, [activeAglitAccess?.referenceId]);
-  const { data: tasks = [] } = useTasks({ live: true });
+  const { data: tasks = [] } = useTasks();
   const runTaskMutation = useRunTask();
   const {
     canShowWorkspaceSelector,
@@ -149,6 +260,16 @@ export const NewChatPage = React.memo(function NewChatPage() {
     () => tasks.filter(task => matchesWorkspace(resolveManagedTaskSource(task), selectedWorkspace)),
     [selectedWorkspace, tasks]
   );
+  const homeTasks = React.useMemo(() => {
+    const statusRank: Record<string, number> = { active: 0, draft: 1, paused: 2 };
+    return [...scopedTasks].sort((a, b) => {
+      const rankDiff = (statusRank[a.status] ?? 99) - (statusRank[b.status] ?? 99);
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      return (a.name || '').localeCompare(b.name || '');
+    });
+  }, [scopedTasks]);
   const sessionApiConfig = React.useMemo(() => {
     if (!forcedReferenceId) {
       return undefined;
@@ -168,51 +289,37 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [launchingVoice, setLaunchingVoice] = React.useState(false);
   const [todoDialogOpen, setTodoDialogOpen] = React.useState(false);
   const [queuedMessages, setQueuedMessages] = React.useState<SessionTodoItem[]>([]);
-  const [proactiveExamplePhrases, setProactiveExamplePhrases] = React.useState<string[]>([]);
   const [refreshingSuggestedTasks, setRefreshingSuggestedTasks] = React.useState(false);
+  const [personalizeDialogOpen, setPersonalizeDialogOpen] = React.useState(false);
+  const [sampledLibraryPhotos, setSampledLibraryPhotos] = React.useState<
+    Awaited<ReturnType<typeof sampleLibraryPhotos>>
+  >([]);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
   const [showChatDialog, setShowChatDialog] = React.useState(false);
   const [chatDialogMode, setChatDialogMode] = React.useState<'text' | 'voice'>('text');
   const [chatDialogInitialMessage, setChatDialogInitialMessage] = React.useState('');
+  const [chatDialogInitialAttachments, setChatDialogInitialAttachments] = React.useState<
+    AttachmentPayload[] | null
+  >(null);
+  const [chatDialogInitialAutopilotEnabled, setChatDialogInitialAutopilotEnabled] =
+    React.useState(false);
   const [chatDialogAutoLaunch, setChatDialogAutoLaunch] = React.useState(false);
   const [chatDialogKey, setChatDialogKey] = React.useState(0);
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(agentId);
-  const hasActiveDailyGlintRun = React.useMemo(() => {
+  const activeDailyGlintSessionEntry = React.useMemo(() => {
     if (agentId !== ROOT_AGENT_ID) {
-      return false;
+      return null;
     }
-    return Object.values(activeSessions).some(
-      session => session.agentId === 'myra-personalization'
+    return (
+      Object.entries(activeSessions).find(
+        ([, session]) => session.agentId === 'myra-personalization'
+      ) ?? null
     );
   }, [activeSessions, agentId]);
-  const configuredExamplePhrases = React.useMemo(() => {
-    const hasDailyGlintContent =
-      agentId === ROOT_AGENT_ID &&
-      ((homePersonalization?.backgrounds?.length ?? 0) > 0 ||
-        (homePersonalization?.music?.length ?? 0) > 0);
-    if (hasDailyGlintContent || hasActiveDailyGlintRun) {
-      return [];
-    }
-    const scopedWorkspacePhrases = normalizeExamplePhrases(
-      selectedWorkspace.kind === 'reference'
-        ? selectedWorkspace.primaryAssistantExamplePhrases
-        : undefined
-    );
-    if (scopedWorkspacePhrases.length > 0) {
-      return scopedWorkspacePhrases;
-    }
-    const normalized = normalizeExamplePhrases(selectedAssistant?.examplePhrases);
-    return normalized.length > 0 ? normalized : fallbackExamplePhrases;
-  }, [
-    agentId,
-    hasActiveDailyGlintRun,
-    homePersonalization?.backgrounds,
-    homePersonalization?.music,
-    selectedAssistant?.examplePhrases,
-    selectedWorkspace.kind,
-    selectedWorkspace.primaryAssistantExamplePhrases,
-  ]);
+  const hasActiveDailyGlintRun = React.useMemo(() => {
+    return activeDailyGlintSessionEntry !== null;
+  }, [activeDailyGlintSessionEntry]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
 
   const theme = homePersonalization?.theme;
@@ -300,57 +407,73 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return Boolean((window as any).electronAPI?.avatarMode?.enable);
   }, []);
-  const examplePhrases = React.useMemo(
-    () => mergeExamplePhrases(proactiveExamplePhrases, configuredExamplePhrases),
-    [configuredExamplePhrases, proactiveExamplePhrases]
-  );
   const taskRailItems = React.useMemo(
     () =>
-      scopedTasks.slice(0, 8).map(task => {
-        const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
-        const taskName = preview.title || task.name?.trim() || 'Untitled Task';
-        const taskSubtitle = preview.subtitle || task.description?.trim() || undefined;
-        const previewImageUrl = preview.imageUrl
-          ? (resolveSessionAssetSrc([preview.imageUrl]) ??
-            (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
-          : undefined;
-        return {
-          id: `task-${task.id}`,
-          title: taskName,
-          description: taskSubtitle,
-          imageUrl: previewImageUrl,
-          icon: ListTodo,
-          centerContent: false,
-          compact: true,
-          disabled: runTaskMutation.isPending,
-          onClick: async () => {
-            try {
-              await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
-              showSuccess(`Launched ${taskName}`);
-            } catch (error) {
-              console.error('[NewChatPage] Failed to launch task:', error);
-              showError(`Failed to launch ${taskName}`);
-            }
-          },
-        };
-      }),
-    [runTaskMutation, scopedTasks, showError, showSuccess]
+      homeTasks
+        .map(task => {
+          const preview = extractTaskPreviewMetadata(task as Record<string, unknown>);
+          const taskName = preview.title || task.name?.trim() || 'Untitled Task';
+          const taskSubtitle = preview.subtitle || task.description?.trim() || undefined;
+          const suggestionTitle = toTaskSuggestionPrompt(taskName);
+          const previewImageUrl = preview.imageUrl
+            ? (resolveSessionAssetSrc([preview.imageUrl]) ??
+              (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
+            : undefined;
+          return {
+            id: `task-${task.id}`,
+            title: suggestionTitle || '',
+            description: taskSubtitle,
+            imageUrl: previewImageUrl,
+            icon: ListTodo,
+            centerContent: false,
+            compact: true,
+            isPersonalized: (task as Record<string, unknown>).source === 'personalization',
+            disabled: runTaskMutation.isPending,
+            onClick: async () => {
+              try {
+                await runTaskMutation.mutateAsync({ taskId: task.id, triggerSource: 'manual' });
+                showSuccess(`Launched ${taskName}`);
+              } catch (error) {
+                console.error('[NewChatPage] Failed to launch task:', error);
+                showError(`Failed to launch ${taskName}`);
+              }
+            },
+          };
+        })
+        .filter(item => {
+          return Boolean(item.title) && !isVagueSuggestionTaskTitle(item.title);
+        }),
+    [homeTasks, runTaskMutation, showError, showSuccess]
   );
-  const handleRefreshSuggestedTasks = React.useCallback(async () => {
+  const refreshRandomSuggestions = React.useCallback(async () => {
+    setRefreshingSuggestedTasks(true);
+    try {
+      const photos = await sampleLibraryPhotos(5);
+      setSampledLibraryPhotos(photos);
+    } catch (error) {
+      console.error('[NewChatPage] Failed to sample library photos:', error);
+      showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
+    } finally {
+      setRefreshingSuggestedTasks(false);
+    }
+  }, [showError]);
+
+  const handlePersonalizeSuggestions = React.useCallback(async () => {
     if (refreshingSuggestedTasks || hasActiveDailyGlintRun) {
       return;
     }
+    setPersonalizeDialogOpen(false);
     setRefreshingSuggestedTasks(true);
     try {
       await runPersonalizationRefresh({
         kind: 'tasks',
         agentId,
       });
-      showSuccess('Suggested tasks refresh started.');
+      showSuccess('Personalized suggestions refresh started.');
     } catch (error) {
-      console.error('[NewChatPage] Failed to start suggested tasks refresh:', error);
+      console.error('[NewChatPage] Failed to start personalized suggestion refresh:', error);
       showError(
-        error instanceof Error ? error.message : 'Failed to start suggested tasks refresh.'
+        error instanceof Error ? error.message : 'Failed to start personalized suggestion refresh.'
       );
     } finally {
       setRefreshingSuggestedTasks(false);
@@ -370,6 +493,78 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return result.sessionId.trim();
   }, [agentId, forcedReferenceId, selectedWorkspace]);
+
+  const enableSessionAutopilot = React.useCallback(
+    async (sessionId: string): Promise<void> => {
+      const result = await p1_chatTools.chat(
+        {
+          action: 'set_agent_mode',
+          sessionId,
+          agentId,
+          autoApproveTools: true,
+        },
+        'UI: Enable autopilot for suggested new-chat task',
+        {
+          agentId: ROOT_AGENT_ID,
+          sessionId,
+          source: 'user',
+          userInitiated: true,
+        }
+      );
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to enable autopilot for the chat session.');
+      }
+    },
+    [agentId]
+  );
+
+  const buildAttachmentPayloadFromPending = React.useCallback(
+    async (attachment: PendingAttachmentState): Promise<AttachmentPayload> => {
+      const base64 = await useAttachmentStore.getState().readAttachmentAsBase64(attachment.file);
+      return {
+        ...attachment,
+        name: attachment.name || attachment.file.name || 'attachment',
+        mimeType: attachment.mimeType || attachment.file.type || 'application/octet-stream',
+        size: attachment.size ?? attachment.file.size,
+        base64,
+        localUri: attachment.previewUrl ?? undefined,
+      };
+    },
+    []
+  );
+
+  const buildSampledPhotoAttachment = React.useCallback(
+    async (
+      photo: SampledLibraryPhoto
+    ): Promise<{ pending: PendingAttachmentState; payload: AttachmentPayload }> => {
+      const fallbackMimeType = inferImageMimeType(photo.filePath);
+      const fileName = fileNameFromPath(photo.filePath);
+      const file = photo.assetUrl.startsWith('data:')
+        ? decodeDataUrlToFile(photo.assetUrl, fileName, fallbackMimeType)
+        : await (async () => {
+            const response = await fetch(photo.assetUrl);
+            if (!response.ok) {
+              throw new Error(`Failed to load sampled photo (${response.status})`);
+            }
+            const blob = await response.blob();
+            const mimeType = blob.type || fallbackMimeType;
+            return new File([blob], fileName, { type: mimeType });
+          })();
+      const mimeType = file.type || fallbackMimeType;
+      const pending: PendingAttachmentState = {
+        file,
+        previewUrl: URL.createObjectURL(file),
+        name: file.name,
+        mimeType,
+        size: file.size,
+      };
+      return {
+        pending,
+        payload: await buildAttachmentPayloadFromPending(pending),
+      };
+    },
+    [buildAttachmentPayloadFromPending]
+  );
 
   const ensureDraftSession = React.useCallback(async (): Promise<string | null> => {
     if (draftSessionId) {
@@ -443,7 +638,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setDraft('');
     setDraftSessionId(null);
     setQueuedMessages([]);
-    setProactiveExamplePhrases([]);
     draftSessionPromiseRef.current = null;
   }, [selectedWorkspace.id]);
 
@@ -459,36 +653,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [draftSessionId, refreshQueuedMessages]);
 
   React.useEffect(() => {
-    let cancelled = false;
-
-    const loadProactiveExamplePhrases = async () => {
-      try {
-        if (typeof window !== 'undefined' && (window as any).__CHAT_MODE__ === 'public') {
-          setProactiveExamplePhrases([]);
-          return;
-        }
-        const result = await chatAPI.getProactiveExamplePhrases(draftSessionId ?? null, {
-          agentId,
-          limit: 8,
-        });
-        if (!result.success || cancelled) {
-          return;
-        }
-        const normalized = normalizeExamplePhrases(result.phrases);
-        if (!cancelled) {
-          setProactiveExamplePhrases(normalized);
-        }
-      } catch (error) {
-        console.warn('[NewChatPage] Failed to load proactive example phrases:', error);
-      }
-    };
-
-    void loadProactiveExamplePhrases();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [agentId, draftSessionId]);
+    void refreshRandomSuggestions();
+  }, [refreshRandomSuggestions, selectedWorkspace.id]);
 
   const openOverlay = React.useCallback(
     async (
@@ -543,83 +709,123 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
 
   const handleExamplePhraseClick = React.useCallback(
-    async (phrase: string) => {
-      const trimmedPhrase = phrase.trim();
-      if (!trimmedPhrase) {
-        return;
-      }
+    async (selection: {
+      message: string;
+      photo?: SampledLibraryPhoto;
+      enableAutopilot?: boolean;
+    }) => {
+      try {
+        const trimmedPhrase = selection.message.trim();
+        if (!trimmedPhrase) {
+          return;
+        }
 
-      if (!canUseWindowedOverlay && forcedReferenceId) {
+        const preparedPhotoAttachment = selection.photo
+          ? await buildSampledPhotoAttachment(selection.photo)
+          : null;
+
+        if (!canUseWindowedOverlay && forcedReferenceId) {
+          setLaunchingText(true);
+          try {
+            const initResult = await chatAPI.initSession({
+              agentId,
+              aglitReferenceId: forcedReferenceId,
+              userInitiated: true,
+              focus: false,
+            });
+            const resolvedSessionId =
+              getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(agentId));
+            if (!resolvedSessionId) {
+              throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
+            }
+            if (selection.enableAutopilot === true) {
+              await enableSessionAutopilot(resolvedSessionId);
+            }
+            setDraft('');
+            setQueuedMessages([]);
+            setDraftSessionId(null);
+            setCurrentView('chat');
+            navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
+            const sendResult = await chatAPI.sendMessage(
+              trimmedPhrase,
+              agentId,
+              resolvedSessionId,
+              {
+                attachments: preparedPhotoAttachment
+                  ? [preparedPhotoAttachment.payload]
+                  : undefined,
+              }
+            );
+            if (!sendResult?.success) {
+              throw new Error(sendResult?.error || 'Failed to send message');
+            }
+            void loadRecentConversations();
+            if (typeof window !== 'undefined') {
+              window.setTimeout(() => {
+                void loadRecentConversations();
+              }, 1500);
+            }
+            void ensureDraftSession();
+          } catch (error) {
+            console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
+            showError('Failed to start a new chat session.');
+          } finally {
+            setLaunchingText(false);
+          }
+          return;
+        }
+
+        if (!canUseWindowedOverlay) {
+          setChatDialogMode('text');
+          setChatDialogInitialMessage(trimmedPhrase);
+          setChatDialogInitialAttachments(
+            preparedPhotoAttachment ? [preparedPhotoAttachment.payload] : null
+          );
+          setChatDialogInitialAutopilotEnabled(selection.enableAutopilot === true);
+          setChatDialogAutoLaunch(true);
+          setChatDialogKey(prev => prev + 1);
+          setShowChatDialog(true);
+          return;
+        }
+
+        const sessionId = await ensureDraftSession();
+        if (!sessionId) {
+          return;
+        }
+
         setLaunchingText(true);
         try {
-          const initResult = await chatAPI.initSession({
-            agentId,
-            aglitReferenceId: forcedReferenceId,
-            userInitiated: true,
-            focus: false,
-          });
-          const resolvedSessionId =
-            getChatLaunchSessionId(initResult) ?? (await resolveLatestChatSessionId(agentId));
-          if (!resolvedSessionId) {
-            throw new Error(getChatLaunchError(initResult, 'Failed to initialize chat'));
+          if (preparedPhotoAttachment) {
+            useAttachmentStore
+              .getState()
+              .setPendingAttachment(sessionId, preparedPhotoAttachment.pending);
+          }
+          if (selection.enableAutopilot === true) {
+            await enableSessionAutopilot(sessionId);
+          }
+          const opened = await openOverlay('text', sessionId, { message: trimmedPhrase });
+          if (!opened) {
+            return;
           }
           setDraft('');
           setQueuedMessages([]);
           setDraftSessionId(null);
-          setCurrentView('chat');
-          navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
-          const sendResult = await chatAPI.sendMessage(trimmedPhrase, agentId, resolvedSessionId);
-          if (!sendResult?.success) {
-            throw new Error(sendResult?.error || 'Failed to send message');
-          }
-          void loadRecentConversations();
-          if (typeof window !== 'undefined') {
-            window.setTimeout(() => {
-              void loadRecentConversations();
-            }, 1500);
-          }
           void ensureDraftSession();
-        } catch (error) {
-          console.error('[NewChatPage] Failed to launch scoped remote phrase:', error);
-          showError('Failed to start a new chat session.');
         } finally {
           setLaunchingText(false);
         }
         return;
-      }
-
-      if (!canUseWindowedOverlay) {
-        setChatDialogMode('text');
-        setChatDialogInitialMessage(trimmedPhrase);
-        setChatDialogAutoLaunch(true);
-        setChatDialogKey(prev => prev + 1);
-        setShowChatDialog(true);
-        return;
-      }
-
-      const sessionId = await ensureDraftSession();
-      if (!sessionId) {
-        return;
-      }
-
-      setLaunchingText(true);
-      try {
-        const opened = await openOverlay('text', sessionId, { message: trimmedPhrase });
-        if (!opened) {
-          return;
-        }
-        setDraft('');
-        setQueuedMessages([]);
-        setDraftSessionId(null);
-        void ensureDraftSession();
-      } finally {
-        setLaunchingText(false);
+      } catch (error) {
+        console.error('[NewChatPage] Failed to prepare example phrase attachment:', error);
+        showError('Failed to prepare the photo attachment.');
       }
     },
     [
       agentId,
+      buildSampledPhotoAttachment,
       canUseWindowedOverlay,
       ensureDraftSession,
+      enableSessionAutopilot,
       forcedReferenceId,
       loadRecentConversations,
       openOverlay,
@@ -628,36 +834,40 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
 
-  const phraseRailItems = React.useMemo(
+  const randomSuggestionRailItems = React.useMemo(
     () =>
-      examplePhrases.slice(0, 8).map((phrase, index) => ({
-        id: `${selectedWorkspace.id}-phrase-${index}`,
-        title: phrase,
-        icon: MessageSquare,
-        centerContent: false,
-        compact: true,
-        italicTitle: false,
-        onClick: () => {
-          void handleExamplePhraseClick(phrase);
+      buildRandomSuggestionRailItems(
+        {
+          photos: sampledLibraryPhotos,
+          taskItems: taskRailItems,
         },
-      })),
-    [examplePhrases, handleExamplePhraseClick, selectedWorkspace.id]
+        selection => {
+          void handleExamplePhraseClick(selection);
+        }
+      ),
+    [handleExamplePhraseClick, sampledLibraryPhotos]
+  );
+  const personalizedSuggestionRailItems = React.useMemo(
+    () =>
+      buildPersonalizedSuggestionRailItems(
+        {
+          personalization: homePersonalization,
+          taskItems: taskRailItems,
+        },
+        selection => {
+          void handleExamplePhraseClick(selection);
+        }
+      ),
+    [handleExamplePhraseClick, homePersonalization, taskRailItems]
   );
   const suggestionRailItems = React.useMemo(() => {
-    const combined: AglitCardRailItem[] = [];
-    const maxLength = Math.max(taskRailItems.length, phraseRailItems.length);
-    for (let index = 0; index < maxLength; index += 1) {
-      const taskItem = taskRailItems[index];
-      const phraseItem = phraseRailItems[index];
-      if (taskItem) {
-        combined.push(taskItem);
-      }
-      if (phraseItem) {
-        combined.push(phraseItem);
-      }
-    }
-    return combined.slice(0, 10);
-  }, [phraseRailItems, taskRailItems]);
+    const merged = mergeSuggestionStreams(
+      personalizedSuggestionRailItems,
+      randomSuggestionRailItems,
+      10
+    );
+    return merged;
+  }, [personalizedSuggestionRailItems, randomSuggestionRailItems]);
   const handleSubmit = React.useCallback(async () => {
     const hasLaunchContent =
       draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
@@ -669,6 +879,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setLaunchingText(true);
       try {
         const trimmedDraft = draft.trim();
+        const initialAttachments =
+          pendingAttachment && trimmedDraft.length > 0
+            ? [await buildAttachmentPayloadFromPending(pendingAttachment)]
+            : undefined;
         const response = await chatAPI.initSession({
           agentId,
           aglitReferenceId: forcedReferenceId,
@@ -686,7 +900,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
         setCurrentView('chat');
         navigateToRemoteScopedChatSession(resolvedSessionId, { mode: 'text' });
         if (trimmedDraft.length > 0) {
-          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId);
+          const sendResult = await chatAPI.sendMessage(trimmedDraft, agentId, resolvedSessionId, {
+            attachments: initialAttachments,
+          });
           if (!sendResult?.success) {
             throw new Error(sendResult?.error || 'Failed to send message');
           }
@@ -708,8 +924,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
 
     if (!canUseWindowedOverlay) {
+      const initialAttachments =
+        pendingAttachment && draft.trim().length > 0
+          ? [await buildAttachmentPayloadFromPending(pendingAttachment)]
+          : null;
       setChatDialogMode('text');
       setChatDialogInitialMessage(draft);
+      setChatDialogInitialAttachments(initialAttachments);
+      setChatDialogInitialAutopilotEnabled(false);
       setChatDialogAutoLaunch(draft.trim().length > 0);
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
@@ -737,6 +959,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [
     canUseWindowedOverlay,
     draft,
+    buildAttachmentPayloadFromPending,
     ensureDraftSession,
     forcedReferenceId,
     agentId,
@@ -768,6 +991,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
     if (!canUseWindowedOverlay) {
       setChatDialogMode('voice');
       setChatDialogInitialMessage('');
+      setChatDialogInitialAttachments(null);
+      setChatDialogInitialAutopilotEnabled(false);
       setChatDialogAutoLaunch(false);
       setChatDialogKey(prev => prev + 1);
       setShowChatDialog(true);
@@ -1014,25 +1239,72 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <div className="min-w-0">
                 <AglitCardRail
                   items={suggestionRailItems}
-                  animationSeconds={56}
+                  animationSeconds={220}
+                  autoScrollPxPerSecond={30}
+                  autoScrollMode="loop"
+                  autoScrollDirection="right"
+                  scrollWithVerticalWheel={true}
                   centerTrack={true}
                 />
               </div>
               <div className="mt-2 flex justify-end">
-                <button
-                  type="button"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                  onClick={() => void handleRefreshSuggestedTasks()}
-                  disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
-                  title="Refresh suggestions"
-                  aria-label="Refresh suggestions"
-                >
-                  {refreshingSuggestedTasks || hasActiveDailyGlintRun ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  )}
-                </button>
+                <div className="relative flex items-center gap-2">
+                  <div className="absolute bottom-full right-0 mb-2">
+                    <AnchoredDialog
+                      isOpen={personalizeDialogOpen}
+                      onClose={() => setPersonalizeDialogOpen(false)}
+                      title="Personalize suggestions"
+                      description="Generate tailored personalized task suggestions for this rail."
+                      widthClassName="w-[304px]"
+                      compact={true}
+                      footer={
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            className="rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white"
+                            onClick={() => setPersonalizeDialogOpen(false)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
+                            onClick={() => void handlePersonalizeSuggestions()}
+                            disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
+                          >
+                            {refreshingSuggestedTasks || hasActiveDailyGlintRun
+                              ? 'Starting...'
+                              : 'Personalize'}
+                          </button>
+                        </div>
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => void refreshRandomSuggestions()}
+                    disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
+                    title="Shuffle suggestions"
+                    aria-label="Shuffle suggestions"
+                  >
+                    {refreshingSuggestedTasks || hasActiveDailyGlintRun ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => setPersonalizeDialogOpen(open => !open)}
+                    disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
+                    title="Personalize suggestions"
+                    aria-label="Personalize suggestions"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             </section>
           ) : null}
@@ -1040,15 +1312,25 @@ export const NewChatPage = React.memo(function NewChatPage() {
       </div>
 
       {activeLiveStream ? (
-        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
-          <div className="h-[min(78vh,720px)] w-[min(92vw,1040px)] overflow-hidden rounded-2xl border border-slate-700/70 bg-slate-950 shadow-[0_30px_120px_rgba(2,6,23,0.65)]">
-            <LiveStreamWindow
-              event={activeLiveStream}
-              attachmentSessionId={draftSessionId ?? undefined}
-              variant="full"
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/62 p-4 backdrop-blur-[3px]">
+          <div className="h-[min(78vh,720px)] w-[min(92vw,1040px)]">
+            <AnchoredDialog
+              isOpen={true}
               onClose={() => setActiveLiveStreamId(null)}
-              className="h-full"
-            />
+              title=""
+              widthClassName="w-full"
+              hideHeader
+              bodyClassName="h-full overflow-hidden p-0"
+              className="h-full border-slate-800 bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_36px_100px_-40px_rgba(0,0,0,0.92)]"
+            >
+              <LiveStreamWindow
+                event={activeLiveStream}
+                attachmentSessionId={draftSessionId ?? undefined}
+                variant="full"
+                onClose={() => setActiveLiveStreamId(null)}
+                className="h-full rounded-none border-0 bg-transparent shadow-none"
+              />
+            </AnchoredDialog>
           </div>
         </div>
       ) : null}
@@ -1079,6 +1361,8 @@ export const NewChatPage = React.memo(function NewChatPage() {
             agentId={agentId}
             mode={chatDialogMode}
             initialMessage={chatDialogInitialMessage}
+            initialAttachments={chatDialogInitialAttachments}
+            initialAutopilotEnabled={chatDialogInitialAutopilotEnabled}
             autoLaunch={chatDialogAutoLaunch}
             onAutoLaunchComplete={() => setChatDialogAutoLaunch(false)}
             allowSessionActions={true}

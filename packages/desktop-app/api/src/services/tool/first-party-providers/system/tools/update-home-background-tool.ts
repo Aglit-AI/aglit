@@ -55,6 +55,15 @@ export class UpdateHomeBackgroundTool extends BaseTool {
                 type: 'string',
                 description: 'Optional absolute thumbnail file path for video backgrounds.',
               },
+              locationLabel: {
+                type: 'string',
+                description: 'Optional short location label for the original photo.',
+              },
+              originalPhotoFilePath: {
+                type: 'string',
+                description:
+                  'Optional absolute file path to the original photo used for this edit.',
+              },
             },
             required: ['filePath', 'mediaType'],
           },
@@ -110,6 +119,14 @@ export class UpdateHomeBackgroundTool extends BaseTool {
           ...(typeof candidate.thumbnailFilePath === 'string' &&
           candidate.thumbnailFilePath.trim().length > 0
             ? { thumbnailFilePath: candidate.thumbnailFilePath.trim() }
+            : {}),
+          ...(typeof candidate.locationLabel === 'string' &&
+          candidate.locationLabel.trim().length > 0
+            ? { locationLabel: candidate.locationLabel.trim() }
+            : {}),
+          ...(typeof candidate.originalPhotoFilePath === 'string' &&
+          candidate.originalPhotoFilePath.trim().length > 0
+            ? { originalPhotoFilePath: candidate.originalPhotoFilePath.trim() }
             : {}),
         };
       });

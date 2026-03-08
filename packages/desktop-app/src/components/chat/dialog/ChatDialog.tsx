@@ -628,6 +628,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     allowAudioCapture,
     allowVideoCapture,
     allowSketchCapture,
+    initialAutopilotEnabled = false,
   } = props;
   const isPublicLayout = layout === 'public';
   const useUniversalWindowedSizing = windowed || isPublicLayout;
@@ -657,7 +658,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     // Unified dialog handles auth-required states.
   }, []);
 
-  const [autoApproveTools, setAutoApproveTools] = useState(false);
+  const [autoApproveTools, setAutoApproveTools] = useState(() => initialAutopilotEnabled === true);
 
   const {
     message,
@@ -744,6 +745,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Track mic mute state - when muted, stays in avatar mode but doesn't send audio
   const [isMicMuted, setIsMicMuted] = useState(false);
   const autoApproveOverrideRef = useRef<{ value: boolean; timestamp: number } | null>(null);
+  const initialAutopilotAppliedRef = useRef(false);
   const lastAutoApproveAuthAtRef = useRef(0);
   const autoApproveSyncRef = useRef<{ sessionId: string; value: boolean } | null>(null);
   // Track voice mode override to avoid UI flicker when toggling
@@ -762,6 +764,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   // Note: TTS voice is now managed by voice-websocket-service.ts
   const avatarModel = useProviderSettingsStore(state => state.avatarModel);
   const setPreferredUIMode = useProviderSettingsStore(state => state.setPreferredUIMode);
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const biometricToolApprovalEnabled = useProviderSettingsStore(
     state => state.biometricToolApprovalEnabled
   );
@@ -1605,6 +1608,20 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   });
 
   // Note: renameDialogOpen sync effect moved to useChatTitleRename hook
+
+  useEffect(() => {
+    if (!isOpen) {
+      initialAutopilotAppliedRef.current = false;
+      return;
+    }
+    if (initialAutopilotEnabled !== true || initialAutopilotAppliedRef.current) {
+      return;
+    }
+    autoApproveOverrideRef.current = { value: true, timestamp: Date.now() };
+    autoApproveSyncRef.current = null;
+    setAutoApproveTools(true);
+    initialAutopilotAppliedRef.current = true;
+  }, [initialAutopilotEnabled, isOpen]);
 
   useEffect(() => {
     const activeSessionId = currentSession?.id ?? null;
@@ -6570,6 +6587,14 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   // Approval reminder removed - now displayed inline in the TextChatTimeline as pending approval banner
   const approvalDialogReminder = null;
+  const overlayAutopilotButtonClass = `cursor-pointer flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[8px] font-semibold uppercase tracking-[0.24em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+    autoApproveTools
+      ? 'border-cyan-300/45 bg-[linear-gradient(135deg,rgba(34,211,238,0.24),rgba(59,130,246,0.2),rgba(16,185,129,0.16))] text-cyan-50 shadow-[0_0_24px_rgba(34,211,238,0.2),inset_0_1px_0_rgba(255,255,255,0.14)]'
+      : 'border-slate-600/70 bg-[linear-gradient(135deg,rgba(15,23,42,0.96),rgba(30,41,59,0.82))] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-cyan-400/35 hover:text-sky-100'
+  }`;
+  const overlayAutopilotSignalClass = `h-2 w-2 rounded-full ${
+    autoApproveTools ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]' : 'bg-slate-500'
+  }`;
 
   const handleCloseAssistantReasoning = useCallback(() => {
     setIsAssistantReasoningOpen(false);
@@ -6904,11 +6929,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                     <button
                       type="button"
                       role="switch"
-                      className={`cursor-pointer flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                        autoApproveTools
-                          ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                          : 'border-slate-600/60 bg-slate-800/60 text-slate-300'
-                      }`}
+                      className={overlayAutopilotButtonClass}
                       aria-checked={autoApproveTools}
                       onClick={() => {
                         void handleAutoApproveToggle(!autoApproveTools, 'overlay_header');
@@ -6926,13 +6947,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       }
                     >
                       {t('chatHeader.autopilot')}
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          autoApproveTools
-                            ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                            : 'bg-slate-500'
-                        }`}
-                      />
+                      <span className={overlayAutopilotSignalClass} />
                     </button>
                   </div>
                 </div>
@@ -6948,22 +6963,23 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
               data-window-drag-ignore="true"
               className="flex items-center gap-2 shrink-0 self-center"
             >
-              {/* Memory button */}
-              <button
-                type="button"
-                onClick={() => {
-                  trackChatInteraction('chat_memory_dialog_opened', {
-                    source: 'overlay_header',
-                  });
-                  setIsMemoryDialogOpen(true);
-                }}
-                className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
-                title={t('chatHeader.agentMemory')}
-                aria-label={t('chatHeader.agentMemory')}
-              >
-                <Brain size={12} />
-              </button>
-              {allowSessionActions ? (
+              {developerModeEnabled ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    trackChatInteraction('chat_memory_dialog_opened', {
+                      source: 'overlay_header',
+                    });
+                    setIsMemoryDialogOpen(true);
+                  }}
+                  className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-lg bg-slate-700/50 text-slate-300 transition-colors hover:bg-slate-600/70 hover:text-white"
+                  title={t('chatHeader.agentMemory')}
+                  aria-label={t('chatHeader.agentMemory')}
+                >
+                  <Brain size={12} />
+                </button>
+              ) : null}
+              {developerModeEnabled && allowSessionActions ? (
                 <button
                   type="button"
                   onClick={handleOpenSettings}

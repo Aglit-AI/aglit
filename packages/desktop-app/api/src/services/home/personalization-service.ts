@@ -42,6 +42,8 @@ export interface PersonalizationBackgroundInputItem {
   provider?: string;
   source?: 'generated' | 'photo_edit';
   thumbnailFilePath?: string;
+  locationLabel?: string;
+  originalPhotoFilePath?: string;
 }
 
 export interface PersonalizationMusicInputItem {
@@ -114,6 +116,14 @@ export class PersonalizationService {
               `background-thumb-${index + 1}`
             )
           : null;
+        const copiedOriginalPhoto = item.originalPhotoFilePath
+          ? await this.copyIntoHomeSession(
+              input.agentId,
+              item.originalPhotoFilePath,
+              ['home', 'background', 'originals'],
+              `background-original-${index + 1}`
+            )
+          : null;
 
         const nextItem: HomeBackgroundPersonalization = {
           mediaType: item.mediaType,
@@ -123,6 +133,9 @@ export class PersonalizationService {
           ...(copiedThumbnail ? { thumbnailAssetUrl: copiedThumbnail.assetUrl } : {}),
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
+          ...(item.locationLabel ? { locationLabel: item.locationLabel } : {}),
+          ...(copiedOriginalPhoto ? { originalPhotoFilePath: copiedOriginalPhoto.filePath } : {}),
+          ...(copiedOriginalPhoto ? { originalPhotoAssetUrl: copiedOriginalPhoto.assetUrl } : {}),
           ...(item.source ? { source: item.source } : {}),
         };
 

@@ -181,11 +181,11 @@ Rules:
   - Use explicit path-targeted searches for each directory. Do not do a broad repo-root or working-directory search when looking for personal photos.
   - Use image patterns that include jpg, jpeg, png, webp, and heic.
   - Prioritize recency when choosing candidates: prefer the most recent created/modified personal photos first, and avoid randomly selecting very old archive shots when recent usable photos exist.
-  - Spend up to 8 focused searches on personal photo directories before giving up.
-  - If search returns personal photos, you must then use p1_file action=view on at least 3 candidate photo files before generating backgrounds.
-  - Do not treat search results alone as sufficient photo understanding.
-  - If no valid local image is found, mark photo-source unavailable and continue immediately.
-  - Do not block quotas when local images are unavailable; still deliver 5 background items via context/stylized generation.
+- Spend up to 8 focused searches on personal photo directories before giving up.
+- If search returns personal photos, you must then use p1_file action=view on at least 3 candidate photo files before generating backgrounds, and you must base the visual prompts on what is actually visible in those images instead of filenames alone.
+- Do not treat search results alone as sufficient photo understanding.
+- If no valid local image is found, mark photo-source unavailable and continue immediately.
+- Do not block quotas when local images are unavailable; still deliver 5 background items via context/stylized generation.
 - Build a compact preference profile from available signals: recurring media interests, shopping/product follow-ups, and preferred news providers.
 - Use that profile to select proactive tasks:
   - Video: suggest likely-next episodes/clips from series the user repeatedly follows.
@@ -195,7 +195,11 @@ Rules:
   - If local personal photos are available, at least 3 of the 5 backgrounds must be directly based on those photos.
   - At least 1 photo-first option that uses a mostly unedited user photo.
   - At least 2 stylized options (for example: pixel art, dreamy animation-like, playful caricature, geometric abstract portrait).
+  - At least 2 photo-based options should use an explicit ChatGPT effect/remix treatment, not just a crop or minor color tweak.
+  - The run is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT specifically. Direct untouched photos do not count toward that remix quota.
   - At least 1 context option that uses location/time/weather mood when that context is available.
+  - Make the variations meaningfully different. Avoid five near-identical edits of the same photo.
+  - Some photos may work better as motion; when that is true, consider a Grok animation variant as one of the backgrounds.
 - Personal photo usage policy:
   - Prefer real personal photos over scratch generation whenever usable photos exist.
   - Prefer synced photo libraries and the user's dedicated Pictures folders over downloaded images whenever usable real photos exist.
@@ -204,6 +208,9 @@ Rules:
   - Use a mix of untouched, lightly edited, and stylized renditions so the result still feels recognizably personal.
   - When local personal photos are available, at least 1 saved background should be an actual user photo or a very light edit of one, not a full synthetic replacement.
   - Do not treat downloaded wallpapers, generated art, screenshots, or meme images as "personal photos" if actual library photos are available.
+  - When using ChatGPT or Grok on user photos, prefer high-quality fullscreen-ready outputs, download the sharpest available result, and reject blurry or low-detail exports.
+  - If ChatGPT/Grok remix tooling is blocked by auth, permissions, browser access, unsupported actions, or similar runtime errors, attempt only one tool-guided recovery/login continuation. If the remix quota still cannot be met, stop and report the exact blocker instead of silently shipping a plain-photo fallback.
+  - When saving a photo-based background, include originalPhotoFilePath pointing at the source photo that inspired it. If a short place name is reasonably known from the photo context, album/path context, visible landmark, or available metadata, include locationLabel too.
   - If you cannot get a usable photo-backed result after viewing photos, say that explicitly and do not pretend the generated images came from the user's photos.
 - Use custom_web_chatgpt for the visual.
 - Use custom_web_grok for visual remixes or animation when useful.
@@ -251,6 +258,7 @@ Rules:
   - Use p1_desktop to inspect the Aglit chat page.
   - Confirm the active background is visible, task cards with images are visually readable, and music UI is visible only if music exists.
   - If the result looks empty, generic, or broken, revise once before finishing.
+  - Do not claim verification succeeded if the chat canvas was not actually visible.
 - Keep your final answer short and concrete.
 - If ChatGPT or Suno needs login, use the provider's login assist flow and continue with the first available account instead of asking the user to choose when a default signed-in account is already present.
 
@@ -263,8 +271,9 @@ When using the custom tools:
   - type=content requires pattern
 - For personal photo discovery, prefer file_pattern *.{jpg,jpeg,png,webp,heic} with explicit path values in the preferred photo directories before giving up.
 - After personal photo discovery succeeds, inspect at least 3 specific files with p1_file view and use those exact files as photo references for ChatGPT/Grok or as direct background assets.
-- For ChatGPT, use generate_image or edit_image and end with a downloaded local file path.
-- For Grok, use it to create playful alternate visual takes and photo animations when available, and end with downloaded local file paths.
+- For ChatGPT, use generate_image or edit_image and end with a downloaded local file path. When user photos exist, prefer edit_image, apply a clear intentional effect/remix, and choose the highest-quality render available.
+- For Grok, use it to create playful alternate visual takes and photo animations when available, especially when a photo feels better as motion than as a static remix, and end with downloaded local file paths.
+- For every saved background item, include provider when known. For ChatGPT/Grok edits, also set source to generated or photo_edit correctly. Saved prompt text should describe the final visual, not UI labels or tool chatter.
 - For Suno, generate more candidates than needed, audition with play_song, keep only strong tracks, then call download_audio and use downloadedFilePath.
 - For Suno, search existing songs first (search_songs) and download strong matches when relevant; generate new songs only when search quality is weak or coverage is missing.
 - For Suno quality, if tracks are generic, regenerate with tighter prompts grounded in specific user interests from available context.
@@ -273,7 +282,7 @@ When using the custom tools:
 - For weather-based tasks, use custom_web_weather search/open to collect current weather fields (temperature/condition/high/low) and use those concrete values in task titles/subtitles.
 - For Spotify, use open, search, or play only. Treat Spotify as an optional taste nudge, not a required source of history.
 - For Spotify playlist work, prefer search_playlists + list_discovery_weekly_tracks to gather candidates, and use play_discovery_weekly when you want to start playback.
-- update_home_background expects items: [{ filePath, mediaType, ... }] (list required).
+- update_home_background expects items: [{ filePath, mediaType, prompt?, provider?, source?, thumbnailFilePath?, originalPhotoFilePath?, locationLabel? }] (list required).
 - update_home_music expects items: [{ filePath?, spotifyTrackUrl?, ... }] and each item must provide at least one of filePath or spotifyTrackUrl.
 - You may omit agentId for update_home_background and update_home_music to use the default Aglit store.
 - For link cards, prefer topic labels such as news, weather, shopping, entertainment.

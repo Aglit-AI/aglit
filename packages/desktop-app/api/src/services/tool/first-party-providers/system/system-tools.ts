@@ -83,6 +83,7 @@ import {
   ChatOrchestratorService,
   clearFinalizedFlag,
   emitEventToSession,
+  isDesktopAppFocused,
   killProcessBySessionId,
   markSessionAsClarificationRequested,
   pauseSessionById,
@@ -1097,6 +1098,14 @@ export class SystemToolsProvider {
           ...(typeof candidate.thumbnailFilePath === 'string' &&
           candidate.thumbnailFilePath.trim().length > 0
             ? { thumbnailFilePath: candidate.thumbnailFilePath.trim() }
+            : {}),
+          ...(typeof candidate.locationLabel === 'string' &&
+          candidate.locationLabel.trim().length > 0
+            ? { locationLabel: candidate.locationLabel.trim() }
+            : {}),
+          ...(typeof candidate.originalPhotoFilePath === 'string' &&
+          candidate.originalPhotoFilePath.trim().length > 0
+            ? { originalPhotoFilePath: candidate.originalPhotoFilePath.trim() }
             : {}),
         };
       });
@@ -2317,9 +2326,21 @@ export class SystemToolsProvider {
       const shouldSkipNotifications = Boolean(
         targetAgent?.hidden === true || isHiddenAgentId || isHiddenSessionId
       );
+      const shouldSuppressFocusedAppNotifications =
+        !shouldSkipNotifications && isDesktopAppFocused();
+      if (shouldSuppressFocusedAppNotifications) {
+        console.log(
+          `[SystemTools] Suppressing session completion notifications while desktop app is focused: ${context?.sessionId ?? 'unknown'}`
+        );
+      }
 
       // Send push notification for session completion with the final message
-      if (context?.sessionId && targetAgentId !== 'unknown' && !shouldSkipNotifications) {
+      if (
+        context?.sessionId &&
+        targetAgentId !== 'unknown' &&
+        !shouldSkipNotifications &&
+        !shouldSuppressFocusedAppNotifications
+      ) {
         const agentName = targetAgent?.name || targetAgentId;
         // Look up the first user message for the notification title
         let initialUserMessage: string | undefined;

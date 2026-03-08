@@ -173,6 +173,18 @@ export interface StopChatResponse {
   error?: string;
 }
 
+export interface SendMessageAttachmentInput {
+  name: string;
+  mimeType: string;
+  size: number;
+  base64: string;
+  appId?: string;
+  appName?: string;
+  windowId?: string;
+  windowName?: string;
+  appIcon?: string | null;
+}
+
 export interface ProactiveExamplePhrasesResponse {
   success: boolean;
   sessionId: string;
@@ -1319,7 +1331,8 @@ export class ChatAPI {
   async sendMessage(
     message: string,
     agentId?: string,
-    sessionId?: string
+    sessionId?: string,
+    options?: { attachments?: SendMessageAttachmentInput[] | null }
   ): Promise<{ success: boolean; sessionId?: string }> {
     const targetAgentId = agentId ?? this.agentId;
     const targetSessionId = sessionId ?? this.sessionId;
@@ -1342,6 +1355,19 @@ export class ChatAPI {
 
     if (targetSessionId) {
       body.sessionId = targetSessionId;
+    }
+    if (Array.isArray(options?.attachments) && options.attachments.length > 0) {
+      body.attachments = options.attachments.map(attachment => ({
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        size: attachment.size,
+        base64: attachment.base64,
+        ...(attachment.appId ? { appId: attachment.appId } : {}),
+        ...(attachment.appName ? { appName: attachment.appName } : {}),
+        ...(attachment.windowId ? { windowId: attachment.windowId } : {}),
+        ...(attachment.windowName ? { windowName: attachment.windowName } : {}),
+        ...(attachment.appIcon ? { appIcon: attachment.appIcon } : {}),
+      }));
     }
 
     return makeRequest<{ success: boolean; sessionId?: string }>(this.context, 'POST', path, body, {
@@ -1582,9 +1608,10 @@ export const chatAPI = {
   sendMessage(
     message: string,
     agentId?: string,
-    sessionId?: string
+    sessionId?: string,
+    options?: { attachments?: SendMessageAttachmentInput[] | null }
   ): Promise<{ success: boolean; sessionId?: string; error?: string }> {
-    return getChatAPI().sendMessage(message, agentId, sessionId);
+    return getChatAPI().sendMessage(message, agentId, sessionId, options);
   },
 
   stopChat(sessionId?: string): Promise<StopChatResponse> {

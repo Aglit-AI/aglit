@@ -678,12 +678,86 @@ const sendPrompt = async (windowId: string, prompt: string) => {
 
 const ensureFileInputVisible = async (windowId: string) => {
   const script = `(() => {
-  const findFileInput = () =>
-    document.querySelector(
-      'input[type="file"], input[type="file"][accept], input[type="file"][multiple]'
-    );
+  const collectRoots = () => {
+    const roots = [document];
+    const seen = new Set();
+    for (let i = 0; i < roots.length; i += 1) {
+      const root = roots[i];
+      let elements = [];
+      try {
+        elements = Array.from(root.querySelectorAll ? root.querySelectorAll('*') : []);
+      } catch {
+        elements = [];
+      }
+      for (const el of elements) {
+        const sr = el && typeof el === 'object' ? el.shadowRoot : null;
+        if (sr && !seen.has(sr)) {
+          seen.add(sr);
+          roots.push(sr);
+        }
+      }
+    }
+    return roots;
+  };
 
-  const before = findFileInput();
+  const collectFileInputs = () => {
+    const inputs = [];
+    for (const root of collectRoots()) {
+      try {
+        for (const input of Array.from(root.querySelectorAll ? root.querySelectorAll('input[type="file"]') : [])) {
+          if (input instanceof HTMLInputElement) inputs.push(input);
+        }
+      } catch {}
+    }
+    return inputs;
+  };
+
+  const isVisible = (el) => {
+    if (!(el instanceof HTMLElement)) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity || '1') === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+
+  const rootContains = (root, el) => {
+    try {
+      return !!root && !!el && typeof root.contains === 'function' && root.contains(el);
+    } catch {
+      return false;
+    }
+  };
+
+  const pickBestInput = (clickedButton, beforeInputs) => {
+    const inputs = collectFileInputs();
+    if (!inputs.length) return null;
+
+    const freshInputs = inputs.filter(input => !beforeInputs.has(input));
+    const clickedRoot =
+      clickedButton &&
+      (clickedButton.closest('form') ||
+        clickedButton.closest('[role="form"]') ||
+        clickedButton.closest('[data-testid*="composer" i]') ||
+        clickedButton.closest('main'));
+    const preferredPool = freshInputs.length ? freshInputs : inputs;
+    const scored = preferredPool.map((input, index) => {
+      let score = 0;
+      if (!input.disabled) score += 8;
+      if (isVisible(input)) score += 16;
+      if (input.multiple) score += 2;
+      if (rootContains(clickedRoot, input)) score += 12;
+      if (/image/i.test(input.accept || '')) score += 6;
+      const rect = typeof input.getBoundingClientRect === 'function' ? input.getBoundingClientRect() : null;
+      if (rect && rect.top >= 0 && rect.top < window.innerHeight) score += 3;
+      return { input, score, index };
+    });
+    scored.sort((a, b) => b.score - a.score || a.index - b.index);
+    return scored[0]?.input || null;
+  };
+
+  const beforeInputs = new Set(collectFileInputs());
 
   // ChatGPT has a few different UIs for attaching files/images. Try the most likely buttons.
   const buttonSelectors = [
@@ -703,24 +777,32 @@ const ensureFileInputVisible = async (windowId: string) => {
   ];
 
   let clickedSelector = null;
+  let clickedButton = null;
   for (const sel of buttonSelectors) {
     const el = document.querySelector(sel);
     if (el instanceof HTMLButtonElement) {
       el.click();
       clickedSelector = sel;
+      clickedButton = el;
       break;
     }
   }
 
-  const after = findFileInput();
+  const after = pickBestInput(clickedButton, beforeInputs);
   if (after && after instanceof HTMLInputElement) {
-    after.setAttribute('data-aglit-chatgpt-upload', '1');
+    const attrValue = String(Date.now()) + '-' + Math.random().toString(36).slice(2, 8);
+    for (const input of collectFileInputs()) {
+      try {
+        input.removeAttribute('data-aglit-chatgpt-upload');
+      } catch {}
+    }
+    after.setAttribute('data-aglit-chatgpt-upload', attrValue);
   }
   return {
-    hadFileInput: !!before,
+    hadFileInput: beforeInputs.size > 0,
     clickedSelector,
     hasFileInput: !!after,
-    selector: after ? 'input[data-aglit-chatgpt-upload="1"]' : null,
+    selector: after ? 'input[data-aglit-chatgpt-upload]' : null,
   };
 })()`;
   return runBrowserScript(windowId, script, 'Ensure ChatGPT file input visible');
@@ -876,7 +958,29 @@ const uploadFile = async (windowId: string, filePath: string, selector?: string 
     reason: 'Upload image file to ChatGPT',
     hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
   });
-  return unwrapToolResult(response) || {};
+  const result = unwrapToolResult(response) || {};
+  const expectedFileName = path.basename(resolvedPath);
+  const verify = await runBrowserScript(
+    windowId,
+    `(() => {
+      const selector = ${JSON.stringify(
+        typeof selector === 'string' && selector.trim().length ? selector : 'input[type="file"]'
+      )};
+      const input = document.querySelector(selector);
+      if (!(input instanceof HTMLInputElement)) {
+        return { found: false, fileCount: 0, fileName: null, matchesExpected: false };
+      }
+      const firstFile = input.files && input.files.length ? input.files[0] : null;
+      return {
+        found: true,
+        fileCount: input.files ? input.files.length : 0,
+        fileName: firstFile ? firstFile.name || null : null,
+        matchesExpected: !!(firstFile && firstFile.name === ${JSON.stringify(expectedFileName)}),
+      };
+    })()`,
+    'Verify ChatGPT file input selection'
+  ).catch(() => null);
+  return { ...(result as Record<string, unknown>), verify };
 };
 
 type MediaExtraction = {
@@ -2228,6 +2332,12 @@ const run = async () => {
           timeoutMs: 60_000,
         });
       }
+    }
+
+    if (!downloadedImagePath) {
+      throw new Error(
+        'ChatGPT image action completed without a downloadedImagePath. Refusing partial success without a local output file.'
+      );
     }
 
     phase = 'capture_screenshot';
