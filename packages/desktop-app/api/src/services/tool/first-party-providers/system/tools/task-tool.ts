@@ -737,6 +737,10 @@ export class TaskTool extends BaseTool {
       args.arguments && typeof args.arguments === 'object' && !Array.isArray(args.arguments)
         ? (args.arguments as Record<string, unknown>)
         : undefined;
+    const runtimeParameters =
+      args.parameters && typeof args.parameters === 'object' && !Array.isArray(args.parameters)
+        ? (args.parameters as Record<string, unknown>)
+        : undefined;
     const toolArguments = {
       ...(baseToolArguments ?? {}),
       ...(topLevelProvider ? { provider: topLevelProvider } : {}),
@@ -749,6 +753,7 @@ export class TaskTool extends BaseTool {
         : undefined;
 
     const runtime = {
+      ...(runtimeParameters ? { parameters: runtimeParameters } : {}),
       ...(toolArguments ? { toolArguments } : {}),
       toolExecutionContext: {
         ...(typeof executionContext?.agentId === 'string'

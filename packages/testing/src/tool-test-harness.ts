@@ -31,6 +31,9 @@ const DEFAULT_SERVER_DELAY_MS = 1000;
 const STRICT_SERVER_ENV = 'AGLIT_E2E_STRICT_SERVER';
 const IPC_HEALTH_ENV = 'AGLIT_E2E_IPC_HEALTH';
 const ROOT_AGENT_ID = 'root-agent';
+const DEFAULT_ELECTRON_BRIDGE_PORTS = ['49221', '49121'];
+
+let cachedElectronBridgeBaseUrl: string | null | undefined;
 
 function readBooleanEnv(name: string, defaultValue: boolean): boolean {
   const raw = process.env[name];
@@ -128,6 +131,40 @@ function isIpcConfigAvailable(): boolean {
   } catch {
     return false;
   }
+}
+
+async function resolveElectronBridgeBaseUrl(): Promise<string | null> {
+  if (cachedElectronBridgeBaseUrl !== undefined) {
+    return cachedElectronBridgeBaseUrl;
+  }
+
+  const requestedPort = process.env.ELECTRON_BRIDGE_PORT?.trim();
+  const candidatePorts = Array.from(
+    new Set([requestedPort, ...DEFAULT_ELECTRON_BRIDGE_PORTS].filter(Boolean) as string[])
+  );
+
+  for (const port of candidatePorts) {
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    try {
+      const response = await fetch(`${baseUrl}/bridge/health`, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        cachedElectronBridgeBaseUrl = baseUrl;
+        return baseUrl;
+      }
+    } catch {
+      // Ignore and continue probing other local bridge ports.
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  cachedElectronBridgeBaseUrl = null;
+  return null;
 }
 
 if (process.env.NODE_ENV !== 'production') {
@@ -1098,6 +1135,10 @@ export class TestHarness {
         : (sessionIdOption ?? undefined);
     const shouldIncludeSessionId = sessionIdOption !== null;
     const timeout = options?.timeout ?? 60000;
+    const bridgeTimeoutMs =
+      process.platform === 'win32' && readBooleanEnv('AGLIT_TEST_PREFER_ELECTRON_BRIDGE', true)
+        ? timeout + Math.min(10000, Math.max(2000, Math.floor(timeout * 0.25)))
+        : timeout;
     const shouldTrackSession = options?.trackSession !== false;
 
     if (shouldTrackSession && sessionId) {
@@ -1109,8 +1150,8 @@ export class TestHarness {
     try {
       const timeoutPromise = new Promise<never>((_, reject) => {
         timeoutId = setTimeout(() => {
-          reject(new Error(`Tool execution timed out after ${timeout}ms`));
-        }, timeout);
+          reject(new Error(`Tool execution timed out after ${bridgeTimeoutMs}ms`));
+        }, bridgeTimeoutMs);
       });
 
       // Cast to Record to allow adding reason property (not in schema types)
@@ -1121,6 +1162,23 @@ export class TestHarness {
 
       if (this.showDebugChats && isChatTool && typeof argsWithReason['hidden'] === 'boolean') {
         argsWithReason['hidden'] = false;
+      }
+
+      const preferElectronBridge =
+        process.platform === 'win32' &&
+        readBooleanEnv('AGLIT_TEST_PREFER_ELECTRON_BRIDGE', true) &&
+        toolName !== 'p1_chat';
+      if (preferElectronBridge) {
+        const bridgeResult = await this.executeToolViaElectronBridge(
+          toolName,
+          argsWithReason,
+          agentId,
+          shouldIncludeSessionId && sessionId ? sessionId : undefined,
+          bridgeTimeoutMs
+        );
+        if (bridgeResult) {
+          return bridgeResult;
+        }
       }
 
       const sdkResultPromise = sdkExecuteTool({
@@ -1150,6 +1208,19 @@ export class TestHarness {
           String(process.env.AGLIT_E2E_ALLOW_HTTP_TOOL_FALLBACK || '')
             .trim()
             .toLowerCase() === 'true';
+
+        if (process.platform === 'win32') {
+          const bridgeFallback = await this.executeToolViaElectronBridge(
+            toolName,
+            argsWithReason,
+            agentId,
+            shouldIncludeSessionId && sessionId ? sessionId : undefined,
+            bridgeTimeoutMs
+          );
+          if (bridgeFallback) {
+            return bridgeFallback;
+          }
+        }
 
         if (allowHttpFallback) {
           // Fall back to HTTP execution if IPC gets stuck (handshake lost, socket wedged, etc.).
@@ -1288,6 +1359,103 @@ export class TestHarness {
         success: !isError,
         response: outText,
         error: isError ? outText : undefined,
+        rawResult: toolResult,
+        sessionId: returnedSessionId,
+      };
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async executeToolViaElectronBridge(
+    toolName: string,
+    argsWithReason: Record<string, unknown>,
+    agentId: string,
+    sessionId: string | undefined,
+    timeoutMs: number
+  ): Promise<ToolExecutionResult | null> {
+    const bridgeBaseUrl = await resolveElectronBridgeBaseUrl();
+    if (!bridgeBaseUrl) {
+      return null;
+    }
+
+    const requestBody: Record<string, unknown> = {
+      jsonrpc: '2.0',
+      id: `tool-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`,
+      params: {
+        name: toolName,
+        arguments: argsWithReason,
+      },
+      ...(sessionId ? { _meta: { sessionId } } : {}),
+    };
+
+    const ipcRequest = {
+      method: 'POST',
+      path: `/agents/${encodeURIComponent(agentId)}/tools/execute`,
+      body: requestBody,
+    };
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(1000, timeoutMs));
+    try {
+      const response = await fetch(`${bridgeBaseUrl}/bridge/execute-js`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          code: `return await window.electronAPI.invoke('api', ${JSON.stringify(ipcRequest)});`,
+          timeout: Math.max(1000, timeoutMs),
+          targetWindow: 'main',
+        }),
+        signal: controller.signal,
+      });
+
+      const parsed = (await response.json().catch(() => null)) as {
+        success?: boolean;
+        result?: any;
+        error?: string;
+      } | null;
+      if (!response.ok || parsed?.success !== true) {
+        return null;
+      }
+
+      const payload = parsed.result;
+      if (payload?.error) {
+        return {
+          success: false,
+          response: '',
+          error: payload.error.message || JSON.stringify(payload.error),
+        };
+      }
+
+      const toolResult = (payload?.result ?? payload) as ToolResultWithMeta | undefined;
+      const content = toolResult?.content;
+      let text = '';
+
+      if (Array.isArray(content)) {
+        text = content
+          .filter((chunk: any) => chunk?.type === 'text' && typeof chunk?.text === 'string')
+          .map((chunk: any) => chunk.text)
+          .join('\n');
+      } else if (typeof toolResult?.text === 'string') {
+        text = toolResult.text;
+      } else if (typeof content === 'string') {
+        text = content;
+      }
+
+      const isError = toolResult?.isError === true;
+      const returnedSessionId: string | undefined =
+        (toolResult?._meta?.sessionId as string | undefined) ?? sessionId;
+
+      if (returnedSessionId) {
+        this.trackSessionId(returnedSessionId);
+      }
+
+      return {
+        success: !isError,
+        response: text,
+        error: isError ? text : undefined,
         rawResult: toolResult,
         sessionId: returnedSessionId,
       };

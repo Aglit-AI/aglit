@@ -950,7 +950,8 @@ const waitForDeferredToolResult = async (params: {
 };
 
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
-  const agentId = request.agentId || resolveAgentId();
+  const internalCustomToolId = toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID);
+  const agentId = request.agentId || (internalCustomToolId ? 'root-agent' : resolveAgentId());
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
   // Child calls from custom tools should stay internal by default so approval/chat UX
@@ -1032,7 +1033,6 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const timeoutMs = Math.min(request.timeoutMs ?? DEFAULT_IPC_TIMEOUT_MS, MAX_IPC_TIMEOUT_MS);
   const isViewToolResultCall =
     request.toolName === 'p1_system' && toNonEmptyString(requestArgs.action) === 'view_tool_result';
-  const internalCustomToolId = toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID);
   const requestMeta: Record<string, unknown> = {
     ...(hiddenFromConversation ? { hiddenFromConversation: true } : {}),
     ...(internalCustomToolId ? { internalCustomToolId } : {}),

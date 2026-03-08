@@ -1411,18 +1411,24 @@ function getAgentId() { return process.env.AGLIT_AGENT_ID || 'root-agent'; }
 function getSessionId() { return process.env.AGLIT_SESSION_ID; }
 function getToolId() { return process.env.AGLIT_TOOL_ID; }
 function getToolDir() { return process.env.AGLIT_TOOL_DIR; }
+function getInternalCustomToolId() { return process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID; }
 
 // Tool invocation helper
 async function invokeTool(toolName, args, reason) {
   const agentId = getAgentId();
   const sessionId = getSessionId();
+  const internalCustomToolId = getInternalCustomToolId();
 
   const request = {
     jsonrpc: '2.0',
     id: \`tool-\${Date.now()}\`,
     params: { name: toolName, arguments: { ...args, x_aglit_ai_tool_reason: reason } },
     context: { sessionId, agentId },
-    _meta: { sessionId, stream: false },
+    _meta: {
+      sessionId,
+      stream: false,
+      ...(internalCustomToolId ? { internalCustomToolId } : {}),
+    },
   };
 
   try {

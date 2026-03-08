@@ -53,7 +53,7 @@ import {
 } from '../core/desktop-automation-service';
 import { FileStorageManager } from '../core/file-storage-manager';
 import { SessionManager } from '../core/session-manager';
-import { ProviderTool } from '../tool/tool-provider-types';
+import { normalizeToolName, ProviderTool } from '../tool/tool-provider-types';
 import { ToolsProviderService } from '../tool/tools-provider-service';
 import { requireBiometricToolApproval } from '../tool/first-party-providers/system/tools/biometric-approval';
 import { AgentLearningService } from './agent-learning-service';
@@ -135,6 +135,58 @@ const safeStringifyForToolLog = (value: unknown, maxLength = MAX_UNKNOWN_TOOL_LO
       error instanceof Error ? error.message : typeof error === 'string' ? error : 'unknown';
     return `[unserializable: ${message}]`;
   }
+};
+
+const normalizeToolIdentifier = (value: string | undefined | null): string => {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  if (!trimmed) {
+    return '';
+  }
+  const direct = normalizeToolName(trimmed);
+  const suffix = trimmed.includes(':') ? normalizeToolName(trimmed.split(':').pop() || '') : '';
+  return suffix || direct;
+};
+
+const toolListIncludesIdentifier = (
+  toolIds: readonly string[] | undefined,
+  candidate: string | undefined | null
+): boolean => {
+  if (!Array.isArray(toolIds) || toolIds.length === 0) {
+    return false;
+  }
+  const normalizedCandidate = normalizeToolIdentifier(candidate);
+  if (!normalizedCandidate) {
+    return false;
+  }
+  return toolIds.some(toolId => normalizeToolIdentifier(toolId) === normalizedCandidate);
+};
+
+const inferCustomToolIdFromBrowserTarget = (
+  args: Record<string, any> | undefined,
+  agentId: string,
+  sessionId: string | undefined
+): string => {
+  if (!args || !sessionId) {
+    return '';
+  }
+  const rawTarget =
+    (typeof args.windowId === 'string' ? args.windowId : '') ||
+    (typeof args.tabId === 'string' ? args.tabId : '');
+  const target = rawTarget.trim().toLowerCase();
+  if (!target.startsWith('web-auto-')) {
+    return '';
+  }
+  const normalizedAgent = agentId.trim().toLowerCase();
+  const normalizedSession = sessionId.trim().toLowerCase();
+  const sessionSuffix = `-${normalizedAgent}-${normalizedSession}`;
+  if (!target.endsWith(sessionSuffix)) {
+    return '';
+  }
+  const middle = target.slice('web-auto-'.length, target.length - sessionSuffix.length).trim();
+  if (!middle) {
+    return '';
+  }
+  return normalizeToolIdentifier(middle.replace(/-/g, '_'));
 };
 
 const replaceToolIdsInText = (value: string, fallbackLabel?: string): string => {
@@ -3295,7 +3347,20 @@ try {
       }
 
       const toolsProviderService = this.requireToolsProviderService();
-      const agenttoolIds = agentConfig.toolIds;
+      const agenttoolIds = Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : [];
+      const sessionToolIds =
+        requestSessionId && requestSessionId.trim().length > 0
+          ? (() => {
+              const sessionPath = path.join(
+                PathManager.getUserDataPath(),
+                'agents',
+                agentId,
+                'sessions',
+                requestSessionId.trim()
+              );
+              return readSessionConfig(sessionPath)?.toolIds ?? [];
+            })()
+          : [];
 
       // Resolve the tool name to get the actual tool
       tool = await toolsProviderService.findTool(toolName);
@@ -3322,12 +3387,20 @@ try {
       const stableId = tool.id;
       const internalCustomToolId =
         typeof _meta?.internalCustomToolId === 'string' ? _meta.internalCustomToolId.trim() : '';
+      const inferredBrowserParentCustomToolId =
+        stableId === 'p1_browser'
+          ? inferCustomToolIdFromBrowserTarget(args, agentId, requestSessionId)
+          : '';
+      const approvedParentCustomToolId = internalCustomToolId || inferredBrowserParentCustomToolId;
       const hasApprovedParentCustomTool =
-        internalCustomToolId.length > 0 && agenttoolIds.includes(internalCustomToolId as ToolId);
+        approvedParentCustomToolId.length > 0 &&
+        (toolListIncludesIdentifier(agenttoolIds, approvedParentCustomToolId) ||
+          toolListIncludesIdentifier(sessionToolIds, approvedParentCustomToolId));
 
       // Check if tool is in agent's static configuration (bypass for root-agent and respond_to_user tool)
       const hasStaticAccess =
-        agenttoolIds.includes(stableId as ToolId) ||
+        toolListIncludesIdentifier(agenttoolIds, stableId) ||
+        toolListIncludesIdentifier(sessionToolIds, stableId) ||
         hasApprovedParentCustomTool ||
         agentId === ROOT_AGENT_ID ||
         isFinalizationTool(stableId);

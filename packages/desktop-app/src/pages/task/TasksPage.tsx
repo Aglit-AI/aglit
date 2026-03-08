@@ -999,6 +999,10 @@ type LambdaRuntimeErrorMessages = {
 type ChatTaskConfig = {
   agentId: string;
   message: string;
+  attachments: Array<{
+    path: string;
+    label?: string;
+  }>;
 };
 
 type TaskEntryPointConfig = {
@@ -1269,8 +1273,57 @@ const parseChatConfig = (node?: ToolActionNode | null): ChatTaskConfig => {
     typeof args.message === 'string' && args.message.trim().length > 0
       ? args.message
       : DEFAULT_CHAT_MESSAGE;
-  return { agentId, message };
+  const attachments = Array.isArray(args.attachments)
+    ? args.attachments
+        .map(raw => {
+          if (!isRecord(raw) || typeof raw.path !== 'string') {
+            return null;
+          }
+          const path = raw.path.trim();
+          if (!path) {
+            return null;
+          }
+          const label =
+            typeof raw.label === 'string' && raw.label.trim().length > 0
+              ? raw.label.trim()
+              : undefined;
+          return {
+            path,
+            ...(label ? { label } : {}),
+          };
+        })
+        .filter((attachment): attachment is { path: string; label?: string } => Boolean(attachment))
+    : [];
+  return { agentId, message, attachments };
 };
+
+const formatChatAttachments = (attachments: ChatTaskConfig['attachments']): string =>
+  attachments
+    .map(attachment =>
+      attachment.label && attachment.label.trim().length > 0
+        ? `${attachment.path} | ${attachment.label.trim()}`
+        : attachment.path
+    )
+    .join('\n');
+
+const parseChatAttachments = (value: string): ChatTaskConfig['attachments'] =>
+  value
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const separatorIndex = line.indexOf('|');
+      if (separatorIndex < 0) {
+        return { path: line };
+      }
+      const path = line.slice(0, separatorIndex).trim();
+      const label = line.slice(separatorIndex + 1).trim();
+      return {
+        path,
+        ...(label ? { label } : {}),
+      };
+    })
+    .filter(attachment => attachment.path.length > 0);
 
 const parseLambdaConfig = (node?: ToolActionNode | null): LambdaTaskConfig => {
   const metadata = isRecord(node?.config?.metadata) ? node?.config?.metadata : null;
@@ -1346,6 +1399,7 @@ const buildChatToolNode = (
         action: 'send_message',
         agent_id: config.agentId.trim() || DEFAULT_CHAT_AGENT_ID,
         message: config.message,
+        ...(config.attachments.length > 0 ? { attachments: config.attachments } : {}),
       },
       metadata,
     } as ToolActionConfig,
@@ -1507,6 +1561,16 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ readOnly, workflow, onCha
     });
   };
 
+  const updateChatAttachments = (attachmentsText: string) => {
+    applyEntryPointConfig({
+      ...entryPointConfig,
+      chat: {
+        ...entryPointConfig.chat,
+        attachments: parseChatAttachments(attachmentsText),
+      },
+    });
+  };
+
   const updateInlineCode = (inlineCode: string) => {
     applyEntryPointConfig({
       ...entryPointConfig,
@@ -1592,6 +1656,22 @@ const TaskActionTab: React.FC<TaskActionTabProps> = ({ readOnly, workflow, onCha
                 rows={6}
                 className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-3 text-sm text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
               />
+              <label className="mt-4 block text-xs font-semibold uppercase tracking-wide text-slate-400">
+                Attachments (optional)
+              </label>
+              <textarea
+                value={formatChatAttachments(entryPointConfig.chat.attachments)}
+                onChange={event => updateChatAttachments(event.target.value)}
+                rows={4}
+                placeholder={
+                  'C:\\\\path\\\\reference.png | Reference image\n{{parameters.imagePath}} | Input image'
+                }
+                className="mt-1 w-full rounded-xl border border-slate-700/60 bg-slate-950/70 px-3 py-3 font-mono text-xs text-slate-100 shadow-inner placeholder:text-slate-500 focus:border-sky-500 focus:outline-none"
+              />
+              <p className="mt-2 text-xs text-slate-500">
+                One attachment per line. Use <code>path | optional label</code>. Paths can use task
+                parameters like <code>{'{{parameters.imagePath}}'}</code>.
+              </p>
             </div>
           ) : mode === 'lambdaInline' ? (
             <div>
@@ -1725,6 +1805,7 @@ function createDefaultToolNode(): ToolActionNode {
     {
       agentId: DEFAULT_CHAT_AGENT_ID,
       message: DEFAULT_CHAT_MESSAGE,
+      attachments: [],
     },
     {
       id: generateNodeId('call-tool'),

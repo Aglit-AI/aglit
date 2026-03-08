@@ -248,9 +248,15 @@ export function useRunTask() {
     mutationFn: async ({
       taskId,
       triggerSource,
+      parameters,
+      arguments: toolArguments,
+      executionContext,
     }: {
       taskId: string;
       triggerSource?: 'manual' | 'scenario';
+      parameters?: Record<string, unknown>;
+      arguments?: Record<string, unknown>;
+      executionContext?: Record<string, unknown>;
     }): Promise<RunTaskResponse> => {
       const result = await executeTool({
         toolName: 'p1_task',
@@ -258,6 +264,9 @@ export function useRunTask() {
           action: 'run',
           taskId,
           ...(triggerSource ? { triggerSource } : {}),
+          ...(parameters ? { parameters } : {}),
+          ...(toolArguments ? { arguments: toolArguments } : {}),
+          ...(executionContext ? { executionContext } : {}),
         },
         x_aglit_ai_tool_reason: 'UI: Run task now',
       });

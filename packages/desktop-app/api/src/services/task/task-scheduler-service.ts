@@ -51,6 +51,7 @@ type WebhookEvent = {
 };
 
 export type TaskExecutionRuntimeOptions = {
+  parameters?: Record<string, unknown>;
   toolArguments?: Record<string, unknown>;
   toolExecutionContext?: {
     agentId?: string;
@@ -238,9 +239,14 @@ function resolveTemplateValue(path: string, context: WorkflowContext): unknown {
       trigger: context.trigger,
       triggerSource: context.triggerSource,
       event: context.event,
+      runtime: context.runtime,
       results: context.results,
     };
     return getValueAtPath(workflowContext, normalized.slice('workflow.'.length));
+  }
+
+  if (normalized.startsWith('parameters.')) {
+    return getValueAtPath(context.runtime?.parameters, normalized.slice('parameters.'.length));
   }
 
   if (normalized.startsWith('results.')) {

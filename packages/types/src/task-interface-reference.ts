@@ -63,11 +63,14 @@ export interface ToolActionConfig {
    * Arguments forwarded to the tool.
    * Task automations should use one of these entry patterns:
    * 1) create-chat: `toolId: "p1_chat"` + `action: "send_message"` + `agent_id` + `message`
+   *    with optional `attachments: [{ path, label? }]`
    * 2) lambda-inline: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
    * 3) lambda-entry-path: `toolId: "p1_system"` + `action: "execute_app_js"` with lambda metadata
    *
    * For lambda modes, automation logic should call tools through the Aglit SDK helper
    * (`aglit.executeTool(...)`) and keep the task session id propagated from workflow context.
+   * Runtime task parameters can be referenced inside strings with `{{parameters.foo}}`
+   * or `{{workflow.runtime.parameters.foo}}`.
    */
   arguments?: Record<string, unknown>;
   /** Key used to store the tool result inside the workflow context. */

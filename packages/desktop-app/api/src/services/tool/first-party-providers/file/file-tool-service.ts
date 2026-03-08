@@ -300,8 +300,8 @@ export async function ensureSessionReadLink(params: {
     process.platform === 'win32'
       ? [
           { type: 'hardlink', create: () => fs.linkSync(normalizedSource, linkPath) },
-          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
           { type: 'copy', create: () => fs.copyFileSync(normalizedSource, linkPath) },
+          { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },
         ]
       : [
           { type: 'symlink', create: () => fs.symlinkSync(normalizedSource, linkPath, 'file') },

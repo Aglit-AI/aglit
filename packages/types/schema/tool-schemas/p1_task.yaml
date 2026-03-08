@@ -330,6 +330,10 @@ p1_task:
           provider:
             type: string
             description: "Optional provider override for tool execution context."
+          parameters:
+            type: object
+            additionalProperties: true
+            description: "Optional runtime parameters available to task templates as {{parameters.foo}} and workflow.runtime.parameters.foo."
           arguments:
             type: object
             additionalProperties: true
