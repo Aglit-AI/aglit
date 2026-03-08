@@ -496,6 +496,11 @@ export class BrowserProvider {
         toolArgs.tabId !== undefined &&
         toolArgs.tabId !== null &&
         String(toolArgs.tabId).trim() !== '';
+      const shouldStartFreshNavigationContext =
+        isBrowserSessionTool &&
+        sessionOperation === 'navigate' &&
+        !suppliedBrowserId &&
+        !suppliedTabId;
       const conversationKey = this.getConversationKey(context);
 
       let resolvedBrowserId: string | undefined;
@@ -505,6 +510,10 @@ export class BrowserProvider {
         if (conversationKey) {
           this.defaultBrowserIds.set(conversationKey, canonicalId);
         }
+      } else if (shouldStartFreshNavigationContext) {
+        // Untargeted navigate should create a fresh browser target rather than inheriting the
+        // conversation's currently active browser/window.
+        resolvedBrowserId = undefined;
       } else if (!shouldResolveImplicitBrowserId) {
         // list_history is profile-scoped and should not latch onto an implicit active tab/window.
         resolvedBrowserId = undefined;
@@ -531,12 +540,16 @@ export class BrowserProvider {
       }
 
       // Add agent context, session ID, and browser profile to args
-      const resolvedSessionId =
+      const explicitToolSessionId =
         typeof toolArgs.sessionId === 'string' && toolArgs.sessionId.trim().length > 0
           ? toolArgs.sessionId.trim()
-          : context.sessionId;
+          : undefined;
+      const resolvedSessionId = shouldStartFreshNavigationContext
+        ? explicitToolSessionId || this.browserService.generateSessionId()
+        : explicitToolSessionId || context.sessionId;
       const shouldEnsureSession =
         Boolean(resolvedSessionId) &&
+        !shouldStartFreshNavigationContext &&
         (requestedAction ? requestedAction !== 'list' && requestedAction !== 'list_history' : true);
       const shouldSkipEnsureForElectronAutomation =
         this.isElectronAutomationWindowId(resolvedBrowserId) &&

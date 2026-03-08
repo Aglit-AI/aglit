@@ -1073,10 +1073,11 @@ export function buildPersonalizedSuggestionRailItems(
         normalizePrompt(item.albumArtAssetUrl) || normalizePrompt(item.albumArtUrl) || undefined;
       const prompt = normalizePrompt(item.prompt);
       const artist = normalizePrompt(item.artist);
+      const ctaTitle = `Play "${musicName}", a song I wrote for you`;
       return {
         id: appendBatchKey(`personalized-music-${index}`, batchKey),
         variant: 'music-wave' as const,
-        title: musicName,
+        title: ctaTitle,
         description: truncate(artist || prompt || 'Open personalized music'),
         imageUrl: albumArtUrl,
         waveformBars: createWaveformBars(musicName),

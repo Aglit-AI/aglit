@@ -203,7 +203,9 @@ export class NavigateTool extends BaseBrowserTool {
       typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
     let sessionId = explicitBrowserTargetProvided
       ? this.browserService.resolveSessionIdForAgent(agentId, contextSessionId, windowId)
-      : undefined;
+      : typeof contextSessionId === 'string' && contextSessionId.startsWith('session-')
+        ? contextSessionId
+        : undefined;
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
     }

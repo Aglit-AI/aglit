@@ -113,7 +113,7 @@ const RailCard = React.memo(function RailCard({
   const isCompact = item.compact === true;
   const isItalicTitle = item.italicTitle === true;
   const isSimpleCenteredCard =
-    shouldCenterContent && !hasImage && !item.eyebrow && !item.description && !item.actionLabel;
+    shouldCenterContent && !hasImage && !item.eyebrow && !item.actionLabel;
   const baseCardClassName = hasImage
     ? isCompact
       ? 'h-[3.25rem] w-[15.5rem] p-0'
@@ -260,7 +260,7 @@ const RailCard = React.memo(function RailCard({
         : [0.3, 0.48, 0.72, 0.58, 0.38, 0.65, 0.54, 0.34, 0.52, 0.4, 0.6, 0.44];
     const musicWaveContent = (
       <div
-        className={`relative flex ${isPreviewMusicCard ? 'h-[74px] w-[248px] rounded-[22px]' : `${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} rounded-[16px]`} overflow-hidden text-slate-100 ${
+        className={`relative flex ${isPreviewMusicCard ? `${SUGGESTION_CARD_HEIGHT_CLASS} w-[248px] rounded-[16px]` : `${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} rounded-[16px]`} overflow-hidden text-slate-100 ${
           useGlassCards || isPreviewMusicCard
             ? glassCardSurfaceClassName
             : 'border border-blue-900/55 bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl'
@@ -316,9 +316,6 @@ const RailCard = React.memo(function RailCard({
               <p className="line-clamp-2 min-w-0 text-[10px] font-medium leading-4 text-slate-100">
                 {item.title}
               </p>
-              {item.description ? (
-                <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-300">{item.description}</p>
-              ) : null}
             </div>
           </div>
         </div>
@@ -688,17 +685,6 @@ const RailCard = React.memo(function RailCard({
             }`}
           >
             {item.title}
-          </p>
-        ) : null}
-        {item.description ? (
-          <p
-            className={`mt-1 text-[10px] leading-4 line-clamp-2 ${
-              hasImage
-                ? 'text-slate-100/88 drop-shadow-[0_1px_4px_rgba(2,6,23,0.6)]'
-                : 'text-slate-400'
-            } ${shouldCenterContent || hasImage ? 'text-center' : ''}`}
-          >
-            {item.description}
           </p>
         ) : null}
         {item.actionLabel ? (

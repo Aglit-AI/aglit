@@ -130,6 +130,7 @@ export function HomePersonalizationPanel({
   const [pendingPlayback, setPendingPlayback] = useState(false);
   const [isAudioReady, setIsAudioReady] = useState(false);
   const [audioLoadFailed, setAudioLoadFailed] = useState(false);
+  const [playbackVisualTimeMs, setPlaybackVisualTimeMs] = useState(0);
   const [isLaunchingBackgroundRemix, setIsLaunchingBackgroundRemix] = useState(false);
   const [isRemovingBackground, setIsRemovingBackground] = useState(false);
   const [isRemovingMusic, setIsRemovingMusic] = useState(false);
@@ -291,7 +292,24 @@ export function HomePersonalizationPanel({
     resumeOnTrackChangeRef.current = false;
     setIsAudioReady(false);
     setAudioLoadFailed(false);
+    setPlaybackVisualTimeMs(0);
   }, [activeTrack?.key]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      return;
+    }
+    let animationFrameId = 0;
+    const updateVisualTime = () => {
+      const currentTimeMs = (audioRef.current?.currentTime ?? 0) * 1000;
+      setPlaybackVisualTimeMs(currentTimeMs);
+      animationFrameId = window.requestAnimationFrame(updateVisualTime);
+    };
+    animationFrameId = window.requestAnimationFrame(updateVisualTime);
+    return () => {
+      window.cancelAnimationFrame(animationFrameId);
+    };
+  }, [isPlaying, activeTrack?.key]);
 
   useEffect(() => {
     if (!pendingPlayback || !isAudioReady || audioLoadFailed) {
@@ -369,6 +387,15 @@ export function HomePersonalizationPanel({
     activeBackground?.specialEventLabel
   );
   const waveformBars = [0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42];
+  const dynamicWaveformHeights = waveformBars.map((baseLevel, index) => {
+    if (!isPlaying) {
+      return Math.round(7 + baseLevel * 12);
+    }
+    const phase = playbackVisualTimeMs / 220 + index * 0.85;
+    const sway = (Math.sin(phase) + Math.sin(phase * 1.7 + index * 0.55)) / 2;
+    const normalized = Math.max(0.18, Math.min(1, baseLevel * 0.72 + (sway + 1) * 0.26));
+    return Math.round(7 + normalized * 12);
+  });
 
   const handleTogglePlayback = async () => {
     const audio = audioRef.current;
@@ -655,11 +682,7 @@ export function HomePersonalizationPanel({
       ) : null}
       {activeTrack ? (
         <div className="pointer-events-auto absolute bottom-4 right-4 z-40 sm:bottom-6 sm:right-6">
-          <div
-            className={`pointer-events-auto transition-transform duration-200 ${
-              isMusicPanelCollapsed ? 'translate-x-[calc(100%-2.5rem)]' : 'translate-x-0'
-            }`}
-          >
+          <div className="pointer-events-auto transition-transform duration-200">
             <div ref={musicDetailsBoundaryRef} className="relative">
               {isMusicDetailsOpen && !isMusicPanelCollapsed ? (
                 <div className="absolute bottom-full right-0 mb-2">
@@ -734,11 +757,19 @@ export function HomePersonalizationPanel({
                   </AnchoredDialog>
                 </div>
               ) : null}
-              <div className="relative flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]">
+              <div
+                className={`relative ${
+                  isMusicPanelCollapsed
+                    ? 'flex h-8 w-8 items-center justify-center'
+                    : 'flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]'
+                }`}
+              >
                 <button
                   type="button"
-                  className={`absolute top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/18 bg-[linear-gradient(135deg,rgba(255,255,255,0.18),rgba(255,255,255,0.06))] text-white/82 shadow-[0_12px_24px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[16px] transition hover:text-white ${
-                    isMusicPanelCollapsed ? '-left-3' : '-right-3'
+                  className={`inline-flex items-center justify-center rounded-full text-white/72 transition hover:text-white ${
+                    isMusicPanelCollapsed
+                      ? 'h-8 w-8 border border-white/8 bg-[linear-gradient(135deg,rgba(255,255,255,0.09),rgba(255,255,255,0.02))] shadow-[0_10px_22px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-[14px]'
+                      : 'absolute top-1/2 h-6 w-6 -translate-y-1/2 border border-white/10 bg-[linear-gradient(135deg,rgba(255,255,255,0.1),rgba(255,255,255,0.03))] shadow-[0_10px_22px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[14px] -right-2'
                   }`}
                   onClick={() => setIsMusicPanelCollapsed(current => !current)}
                   aria-label={
@@ -746,23 +777,12 @@ export function HomePersonalizationPanel({
                   }
                 >
                   {isMusicPanelCollapsed ? (
-                    <ChevronLeft className="h-3.5 w-3.5" />
+                    <ChevronLeft className="h-3 w-3" />
                   ) : (
-                    <ChevronRight className="h-3.5 w-3.5" />
+                    <ChevronRight className="h-3 w-3" />
                   )}
                 </button>
-                {isMusicPanelCollapsed ? (
-                  <>
-                    <div className="flex items-center gap-2">
-                      <div className="inline-flex h-8 w-8 items-center justify-center rounded-[12px] border border-white/10 bg-slate-950/28 text-white/80">
-                        <Music4 className="h-4 w-4" />
-                      </div>
-                      <div className="text-[11px] font-medium text-white/82">
-                        {musicTracks.length} song{musicTracks.length === 1 ? '' : 's'}
-                      </div>
-                    </div>
-                  </>
-                ) : (
+                {isMusicPanelCollapsed ? null : (
                   <>
                     <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
                       {activeTrack.albumArtUrl ? (
@@ -772,7 +792,9 @@ export function HomePersonalizationPanel({
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="h-full w-full bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]" />
+                        <div className="flex h-full w-full items-center justify-center bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]">
+                          <Music4 className="h-4 w-4 text-white/88" />
+                        </div>
                       )}
                     </div>
                     <button
@@ -815,9 +837,9 @@ export function HomePersonalizationPanel({
                         {waveformBars.map((level, index) => (
                           <span
                             key={`${activeTrack.key}-wave-${index}`}
-                            className={`${isPlaying ? 'animate-pulse' : ''} w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92`}
+                            className="w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92 transition-[height,opacity] duration-150 ease-out"
                             style={{
-                              height: `${Math.round(7 + level * 12)}px`,
+                              height: `${dynamicWaveformHeights[index] ?? Math.round(7 + level * 12)}px`,
                               opacity: audioLoadFailed
                                 ? 0.2
                                 : pendingPlayback
