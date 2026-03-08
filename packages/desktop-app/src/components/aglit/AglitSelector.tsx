@@ -1,4 +1,5 @@
 import type { AglitWorkspace } from '@/components/aglit/aglitWorkspaceModel';
+import { getScopedPackageResourceUrl } from '@/config/api';
 import { useEscapeToClose } from '@/hooks/useEscapeToClose';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -70,6 +71,21 @@ const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey 
   return 'company';
 };
 
+const resolveWorkspaceIconSrc = (workspace: AglitWorkspace): string | null => {
+  if (workspace.kind !== 'reference') {
+    return null;
+  }
+  const rawLogo = workspace.companyLogoUrl?.trim() || '';
+  const referenceId = workspace.referenceId?.trim() || '';
+  if (!rawLogo || !referenceId) {
+    return null;
+  }
+  return getScopedPackageResourceUrl(
+    `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`,
+    referenceId
+  );
+};
+
 export function AglitSelector({
   workspaces,
   selectedId,
@@ -122,6 +138,9 @@ export function AglitSelector({
 
   const selectedWorkspace =
     workspaces.find(workspace => workspace.id === selectedId) ?? workspaces[0];
+  const selectedWorkspaceIconSrc = selectedWorkspace
+    ? resolveWorkspaceIconSrc(selectedWorkspace)
+    : null;
 
   if (workspaces.length <= 1 || !selectedWorkspace) {
     return null;
@@ -137,20 +156,28 @@ export function AglitSelector({
         aria-expanded={isOpen}
         aria-label="Select Aglit workspace"
       >
-        <span
-          aria-hidden="true"
-          className="h-[18px] w-[18px] shrink-0 bg-sky-400"
-          style={{
-            WebkitMaskImage: 'url(/logo-icon.png)',
-            maskImage: 'url(/logo-icon.png)',
-            WebkitMaskRepeat: 'no-repeat',
-            maskRepeat: 'no-repeat',
-            WebkitMaskPosition: 'center',
-            maskPosition: 'center',
-            WebkitMaskSize: 'contain',
-            maskSize: 'contain',
-          }}
-        />
+        {selectedWorkspaceIconSrc ? (
+          <img
+            src={selectedWorkspaceIconSrc}
+            alt=""
+            className="h-[18px] w-[18px] shrink-0 rounded object-contain"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="h-[18px] w-[18px] shrink-0 bg-sky-400"
+            style={{
+              WebkitMaskImage: 'url(/logo-icon.png)',
+              maskImage: 'url(/logo-icon.png)',
+              WebkitMaskRepeat: 'no-repeat',
+              maskRepeat: 'no-repeat',
+              WebkitMaskPosition: 'center',
+              maskPosition: 'center',
+              WebkitMaskSize: 'contain',
+              maskSize: 'contain',
+            }}
+          />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
             {toWorkspaceScopeLine(selectedWorkspace) ?? 'Aglit AI'}
@@ -195,6 +222,7 @@ export function AglitSelector({
                 <div className="space-y-1">
                   {section.options.map(workspace => {
                     const isSelected = workspace.id === selectedWorkspace.id;
+                    const workspaceIconSrc = resolveWorkspaceIconSrc(workspace);
                     return (
                       <button
                         key={`${workspace.kind}-${workspace.id}`}
@@ -209,6 +237,13 @@ export function AglitSelector({
                             : 'hover:bg-slate-900/88'
                         }`}
                       >
+                        {workspaceIconSrc ? (
+                          <img
+                            src={workspaceIconSrc}
+                            alt=""
+                            className="h-5 w-5 shrink-0 rounded object-contain"
+                          />
+                        ) : null}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-500/85">
                             {toWorkspaceScopeLine(workspace) ?? 'Aglit AI'}

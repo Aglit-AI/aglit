@@ -1,6 +1,9 @@
 /// <reference types="jest" />
 
-import { createReferenceWorkspaces } from './aglitWorkspaceModel';
+import {
+  createReferenceWorkspaces,
+  getPreferredInitialAglitWorkspaceId,
+} from './aglitWorkspaceModel';
 
 describe('aglitWorkspaceModel primary assistant resolution', () => {
   it('resolves an imported scoped assistant from primaryAssistantAgentId originalId', () => {
@@ -42,5 +45,60 @@ describe('aglitWorkspaceModel primary assistant resolution', () => {
 
     expect(workspace.primaryAssistantAgentId).toBe('importcf676e1914_aglit-lucas-agent');
     expect(workspace.primaryAssistantName).toBe('Lucas (Aglit)');
+  });
+
+  it('prefers a matching company workspace for the authenticated user', () => {
+    const workspaces = createReferenceWorkspaces(
+      [
+        {
+          id: 'company-ref',
+          slug: 'handshake-aglit',
+          displayName: 'Joinhandshake',
+          companyId: 'joinhandshake.com',
+          companyName: 'Handshake',
+        },
+      ],
+      [],
+      null
+    );
+
+    const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
+      companyId: 'joinhandshake.com',
+    });
+
+    expect(preferredId).toBe('company-ref');
+  });
+
+  it('prefers a more specific organization workspace before the company workspace', () => {
+    const workspaces = createReferenceWorkspaces(
+      [
+        {
+          id: 'company-ref',
+          slug: 'handshake-aglit',
+          displayName: 'Joinhandshake',
+          companyId: 'joinhandshake.com',
+          companyName: 'Handshake',
+        },
+        {
+          id: 'org-ref',
+          slug: 'handshake-aglit',
+          displayName: 'Joinhandshake Recruiting',
+          companyId: 'joinhandshake.com',
+          companyName: 'Handshake',
+          organizationId: 'recruiting',
+          organizationName: 'Recruiting',
+          scopeType: 'organization',
+        },
+      ],
+      [],
+      null
+    );
+
+    const preferredId = getPreferredInitialAglitWorkspaceId(workspaces, {
+      companyId: 'joinhandshake.com',
+      organizationId: 'recruiting',
+    });
+
+    expect(preferredId).toBe('org-ref');
   });
 });

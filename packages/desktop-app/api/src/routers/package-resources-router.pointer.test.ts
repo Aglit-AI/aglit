@@ -1026,6 +1026,81 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('auto-discovers local workspace aglit packages from the repo packages directory', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-workspace-'));
+    const workspacePackagesRoot = path.join(workspaceRoot, 'packages');
+    fs.mkdirSync(workspacePackagesRoot, { recursive: true });
+
+    const packagePath = createFixturePackage();
+    const discoveredPackageRoot = path.join(workspacePackagesRoot, 'handshake-aglit');
+    fs.renameSync(packagePath, discoveredPackageRoot);
+    fs.writeFileSync(
+      path.join(discoveredPackageRoot, 'package.json'),
+      JSON.stringify({ name: '@aglit-ai/handshake-aglit', version: '1.0.0' }, null, 2),
+      'utf8'
+    );
+
+    const metadataPath = path.join(discoveredPackageRoot, 'dist', 'defaults', 'metadata.json');
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
+    metadata.slug = 'handshake-aglit';
+    metadata.displayName = 'Joinhandshake';
+    metadata.companyId = 'joinhandshake.com';
+    metadata.companyName = 'Handshake';
+    metadata.companyLogoUrl = 'https://joinhandshake.com/favicon.ico';
+    metadata.organizationId = 'handshake';
+    metadata.organizationName = 'Handshake';
+    metadata.teamId = 'default-team';
+    metadata.teamName = 'Default Team';
+    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
+
+    const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceRoot);
+    try {
+      const response = await request(app).get('/system/package-resources/references');
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            slug: 'handshake-aglit',
+            displayName: 'Joinhandshake',
+            sourceType: 'local_path',
+            sourcePath: discoveredPackageRoot,
+            packageRoot: discoveredPackageRoot,
+            companyId: 'joinhandshake.com',
+            companyName: 'Handshake',
+            companyLogoUrl: 'https://joinhandshake.com/favicon.ico',
+            organizationId: 'handshake',
+            organizationName: 'Handshake',
+            teamId: 'default-team',
+            teamName: 'Default Team',
+          }),
+        ])
+      );
+
+      expect(storage.getDatabaseKeys('package-resources')).toEqual(
+        expect.arrayContaining([expect.stringMatching(GENERATED_REFERENCE_KEY_PATTERN)])
+      );
+    } finally {
+      cwdSpy.mockRestore();
+    }
+  });
+
   it('creates and resolves per-reference API keys using ApiKeyService', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

@@ -15,6 +15,7 @@ export const MERIDIAN_AGLIT_PACKAGE: AglitRepoPackageManifest = {
   displayName: 'Meridian',
   companyId: 'meridian.ai',
   companyName: 'Longitude Labs',
+  companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
   primaryAssistantAgentId: MERIDIAN_LUCAS_AGENT_ID,
   primaryAssistantName: 'Lucas (Meridian)',
   primaryAssistantShortDescription: MERIDIAN_LUCAS_AGENT.shortDescription,

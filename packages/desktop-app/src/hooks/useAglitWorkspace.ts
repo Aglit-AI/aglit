@@ -9,6 +9,7 @@ import { getDesktopDirectUrl, getRemoteUserAuthHeaders } from '@/config/api';
 import { useAglitAccessStore } from '@/stores/aglitAccessStore';
 import { DEFAULT_AGLIT_WORKSPACE_ID, useSelectedAglitStore } from '@/stores/selectedAglitStore';
 import { useAgentStore } from '@/stores/agentStore';
+import { useAuth } from './useAuth';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -22,6 +23,12 @@ type AglitReferencesResponse = {
 type AglitReferenceSyncResponse = {
   success?: boolean;
   error?: string;
+};
+
+type AuthCompanyScope = {
+  companyId?: string;
+  organizationId?: string;
+  teamId?: string;
 };
 
 const toTrimmedString = (value: unknown): string | undefined => {
@@ -38,6 +45,31 @@ const normalizePhraseList = (value: unknown): string[] => {
   }
 
   return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+};
+
+const getAuthCompanyScope = (user: unknown): AuthCompanyScope | null => {
+  if (!user || typeof user !== 'object') {
+    return null;
+  }
+  const company =
+    'company' in user && user.company && typeof user.company === 'object' ? user.company : null;
+  if (!company) {
+    return null;
+  }
+
+  const companyId = toTrimmedString((company as Record<string, unknown>).companyId);
+  const organizationId = toTrimmedString((company as Record<string, unknown>).organizationId);
+  const teamId = toTrimmedString((company as Record<string, unknown>).teamId);
+
+  if (!companyId && !organizationId && !teamId) {
+    return null;
+  }
+
+  return {
+    ...(companyId ? { companyId } : {}),
+    ...(organizationId ? { organizationId } : {}),
+    ...(teamId ? { teamId } : {}),
+  };
 };
 
 const normalizeReferences = (references: unknown): AglitReferenceSummary[] => {
@@ -268,10 +300,9 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
   const activeAccess = useAglitAccessStore(state => state.activeAccess);
+  const { user } = useAuth();
   const selectedAglitId = useSelectedAglitStore(state => state.selectedAglitId);
-  const hasPersistedSelectedAglitId = useSelectedAglitStore(
-    state => state.hasPersistedSelectedAglitId
-  );
+  const selectionMode = useSelectedAglitStore(state => state.selectionMode);
   const setSelectedAglitId = useSelectedAglitStore(state => state.setSelectedAglitId);
   const [references, setReferences] = useState<AglitReferenceSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -391,8 +422,12 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     return workspaces.length > 1;
   }, [forcedReferenceId, workspaces]);
   const preferredWorkspaceId = useMemo(
-    () => getPreferredInitialAglitWorkspaceId(workspaces),
-    [workspaces]
+    () =>
+      getPreferredInitialAglitWorkspaceId(workspaces, {
+        referenceId: activeAccess?.referenceId,
+        ...getAuthCompanyScope(user),
+      }),
+    [activeAccess?.referenceId, user, workspaces]
   );
 
   const selectedWorkspace = useMemo<AglitWorkspace>(() => {
@@ -424,21 +459,21 @@ export function useAglitWorkspace(options?: { forcedReferenceId?: string | null 
     }
     const hasSelectedWorkspace = workspaces.some(workspace => workspace.id === selectedAglitId);
     if (!hasSelectedWorkspace) {
-      setSelectedAglitId(preferredWorkspaceId);
+      setSelectedAglitId(preferredWorkspaceId, { selectionMode: 'auto' });
       return;
     }
 
     if (
-      !hasPersistedSelectedAglitId &&
+      selectionMode !== 'manual' &&
       selectedAglitId === DEFAULT_AGLIT_WORKSPACE_ID &&
       preferredWorkspaceId !== DEFAULT_AGLIT_WORKSPACE_ID
     ) {
-      setSelectedAglitId(preferredWorkspaceId);
+      setSelectedAglitId(preferredWorkspaceId, { selectionMode: 'auto' });
     }
   }, [
     forcedReferenceId,
-    hasPersistedSelectedAglitId,
     preferredWorkspaceId,
+    selectionMode,
     selectedAglitId,
     setSelectedAglitId,
     workspaces,

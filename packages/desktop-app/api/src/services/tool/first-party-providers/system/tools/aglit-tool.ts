@@ -46,7 +46,7 @@ type AglitToolInput = {
   resourceSelection?: Record<string, string[]>;
 };
 
-const DEFAULT_SERVER_PORT = '49117';
+const DEFAULT_SERVER_PORTS = ['49217', '49117'] as const;
 
 const trimToUndefined = (value: unknown): string | undefined => {
   if (typeof value !== 'string') {
@@ -110,20 +110,26 @@ export class AglitTool extends BaseTool {
     }
   }
 
-  private getInternalApiBaseUrl(): string {
+  private getInternalApiBaseUrls(): string[] {
     const explicitBase =
       trimToUndefined(process.env.AGLIT_API_URL) || trimToUndefined(process.env.API_BASE_URL);
     if (explicitBase) {
       try {
         const parsed = new URL(explicitBase);
-        return `${parsed.protocol}//${parsed.host}`;
+        return [`${parsed.protocol}//${parsed.host}`];
       } catch {
         // Ignore malformed env values and fall back to local server port.
       }
     }
-    const port =
-      trimToUndefined(process.env.SERVER_PORT || process.env.PORT) || DEFAULT_SERVER_PORT;
-    return `http://127.0.0.1:${port}`;
+
+    const candidates = [
+      trimToUndefined(process.env.SERVER_PORT || process.env.PORT),
+      ...DEFAULT_SERVER_PORTS,
+    ].filter(
+      (value, index, values): value is string => Boolean(value) && values.indexOf(value) === index
+    );
+
+    return candidates.map(port => `http://127.0.0.1:${port}`);
   }
 
   private async executeAction(action: AglitAction, args: AglitToolInput): Promise<unknown> {
@@ -322,7 +328,7 @@ export class AglitTool extends BaseTool {
         return {
           success: true,
           referenceId,
-          sourceZipUrl: `${this.getInternalApiBaseUrl()}${path}`,
+          sourceZipUrl: `${this.getInternalApiBaseUrls()[0]}${path}`,
         };
       }
 
@@ -336,35 +342,45 @@ export class AglitTool extends BaseTool {
     path: string,
     body?: Record<string, unknown>
   ): Promise<unknown> {
-    const baseUrl = this.getInternalApiBaseUrl();
-    const response = await fetch(`${baseUrl}${path}`, {
-      method,
-      headers:
-        method === 'GET' || method === 'DELETE'
-          ? undefined
-          : {
-              'Content-Type': 'application/json',
-            },
-      body: method === 'GET' || method === 'DELETE' || !body ? undefined : JSON.stringify(body),
-    });
+    const baseUrls = this.getInternalApiBaseUrls();
+    let lastError: Error | null = null;
 
-    const contentType = response.headers.get('content-type') || '';
-    const isJson = contentType.toLowerCase().includes('application/json');
-    const payload = isJson
-      ? await response.json()
-      : { success: response.ok, text: await response.text() };
+    for (const baseUrl of baseUrls) {
+      try {
+        const response = await fetch(`${baseUrl}${path}`, {
+          method,
+          headers:
+            method === 'GET' || method === 'DELETE'
+              ? undefined
+              : {
+                  'Content-Type': 'application/json',
+                },
+          body: method === 'GET' || method === 'DELETE' || !body ? undefined : JSON.stringify(body),
+        });
 
-    if (
-      !response.ok ||
-      (payload && typeof payload === 'object' && (payload as any).success === false)
-    ) {
-      const message =
-        (payload && typeof payload === 'object' && (payload as any).error) ||
-        (payload && typeof payload === 'object' && (payload as any).message) ||
-        `HTTP ${response.status} ${response.statusText}`;
-      throw new Error(String(message));
+        const contentType = response.headers.get('content-type') || '';
+        const isJson = contentType.toLowerCase().includes('application/json');
+        const payload = isJson
+          ? await response.json()
+          : { success: response.ok, text: await response.text() };
+
+        if (
+          !response.ok ||
+          (payload && typeof payload === 'object' && (payload as any).success === false)
+        ) {
+          const message =
+            (payload && typeof payload === 'object' && (payload as any).error) ||
+            (payload && typeof payload === 'object' && (payload as any).message) ||
+            `HTTP ${response.status} ${response.statusText}`;
+          throw new Error(String(message));
+        }
+
+        return payload;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+      }
     }
 
-    return payload;
+    throw lastError || new Error('Internal Aglit API request failed.');
   }
 }

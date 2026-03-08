@@ -1,0 +1,22 @@
+{
+  "name": "@aglit-ai/handshake-aglit",
+  "version": "0.0.1",
+  "description": "Joinhandshake-specific Aglit package resources",
+  "private": true,
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "type-check": "tsc --noEmit",
+    "validate:configs": "node --experimental-strip-types scripts/validate-configs.ts",
+    "export:defaults": "node --experimental-strip-types scripts/export-defaults.ts"
+  },
+  "dependencies": {
+    "@aglit-ai/template-aglit": "workspace:*",
+    "@aglit-ai/types": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

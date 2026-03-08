@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'crypto';
 import { execFileSync } from 'child_process';
-import { promises as fs } from 'fs';
+import { promises as fs, type Dirent } from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 
@@ -82,6 +82,42 @@ interface LoadedPackageContext {
   defaultsRoot: string;
   manifest: PackageResourceManifest;
   source: SourceMode;
+}
+
+function isPackageManifestExportCandidate(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const slug = toOptionalTrimmedString(candidate.slug);
+  const companyId = toOptionalTrimmedString(candidate.companyId);
+  const companyName = toOptionalTrimmedString(candidate.companyName);
+  const resources =
+    candidate.resources && typeof candidate.resources === 'object'
+      ? (candidate.resources as Record<string, unknown>)
+      : null;
+
+  return Boolean(slug && companyId && companyName && resources);
+}
+
+function selectManifestExport(
+  moduleExports: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  const preferredCandidates = [moduleExports.AGLIT_AGLIT_PACKAGE, moduleExports.default];
+  for (const candidate of preferredCandidates) {
+    if (isPackageManifestExportCandidate(candidate)) {
+      return candidate;
+    }
+  }
+
+  for (const candidate of Object.values(moduleExports)) {
+    if (isPackageManifestExportCandidate(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
 }
 
 interface PackageReferenceRecord {
@@ -605,6 +641,10 @@ function createGeneratedReferenceId(): string {
   return `aglref_${randomUUID().replace(/-/g, '')}`;
 }
 
+function createDeterministicReferenceIdFromSeed(seed: string): string {
+  return `aglref_${createHash('sha256').update(seed).digest('hex').slice(0, 32)}`;
+}
+
 function expandHomePath(inputPath: string): string {
   if (!inputPath.startsWith('~/')) {
     return inputPath;
@@ -734,7 +774,11 @@ async function resolvePackageRootsFromPackageSource(
     });
     return resolvePackageRootsFromCandidate(path.dirname(resolvedPackageJson));
   } catch {
-    return null;
+    const workspacePackageRoot = await findWorkspacePackageRootByName(packageName);
+    if (!workspacePackageRoot) {
+      return null;
+    }
+    return resolvePackageRootsFromCandidate(workspacePackageRoot);
   }
 }
 
@@ -770,6 +814,83 @@ async function readPackageNameFromPackageJson(packageRoot: string): Promise<stri
   } catch {
     return undefined;
   }
+}
+
+function isDiscoverableWorkspaceAglitPackageName(packageName: string): boolean {
+  const normalizedPackageName = packageName.trim();
+  return (
+    normalizedPackageName.startsWith('@aglit-ai/') &&
+    normalizedPackageName.endsWith('-aglit') &&
+    normalizedPackageName !== '@aglit-ai/template-aglit'
+  );
+}
+
+async function listWorkspaceAglitPackageRoots(): Promise<
+  Array<{ packageName: string; packageRoot: string }>
+> {
+  const workspacePackagesRoots: string[] = [];
+  let currentDir = process.cwd();
+  for (let depth = 0; depth < 5; depth += 1) {
+    const candidate = path.join(currentDir, 'packages');
+    if (!workspacePackagesRoots.includes(candidate) && (await pathExists(candidate))) {
+      workspacePackagesRoots.push(candidate);
+    }
+
+    const parentDir = path.dirname(currentDir);
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+
+  if (workspacePackagesRoots.length === 0) {
+    return [];
+  }
+
+  const discovered = new Map<string, { packageName: string; packageRoot: string }>();
+  for (const workspacePackagesRoot of workspacePackagesRoots) {
+    let entries: Dirent[] = [];
+    try {
+      entries = await fs.readdir(workspacePackagesRoot, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) {
+        continue;
+      }
+
+      const packageRoot = path.join(workspacePackagesRoot, entry.name);
+      const packageName = await readPackageNameFromPackageJson(packageRoot);
+      if (!packageName || !isDiscoverableWorkspaceAglitPackageName(packageName)) {
+        continue;
+      }
+
+      const roots = await resolvePackageRootsFromCandidate(packageRoot);
+      if (!roots) {
+        continue;
+      }
+
+      discovered.set(normalizePathForComparison(roots.packageRoot), {
+        packageName,
+        packageRoot: roots.packageRoot,
+      });
+    }
+  }
+
+  return Array.from(discovered.values()).sort((a, b) => a.packageName.localeCompare(b.packageName));
+}
+
+async function findWorkspacePackageRootByName(packageName: string): Promise<string | null> {
+  const normalizedPackageName = packageName.trim();
+  if (!isDiscoverableWorkspaceAglitPackageName(normalizedPackageName)) {
+    return null;
+  }
+
+  const workspacePackages = await listWorkspaceAglitPackageRoots();
+  const matched = workspacePackages.find(entry => entry.packageName === normalizedPackageName);
+  return matched?.packageRoot ?? null;
 }
 
 function isLikelyFilesystemPath(value: string): boolean {
@@ -913,9 +1034,7 @@ async function loadPackageManifest(
       const manifestUrl = pathToFileURL(manifestPath);
       manifestUrl.searchParams.set('v', Date.now().toString());
       const moduleExports = (await import(manifestUrl.toString())) as Record<string, unknown>;
-      const rawManifest =
-        (moduleExports.AGLIT_AGLIT_PACKAGE as Record<string, unknown> | undefined) ??
-        (moduleExports.default as Record<string, unknown> | undefined);
+      const rawManifest = selectManifestExport(moduleExports);
 
       const slug =
         typeof rawManifest?.slug === 'string' && rawManifest.slug.trim().length > 0
@@ -2942,6 +3061,8 @@ function buildLocalReferenceDedupKey(record: PackageReferenceRecord): string | n
 async function listReferences(
   storageManager: FileStorageManager
 ): Promise<PackageReferenceRecord[]> {
+  await ensureWorkspacePackageReferencesDiscovered(storageManager);
+
   const keys = await storageManager.list(PACKAGE_TRACKING_DATABASE, REFERENCE_KEY_PREFIX);
   const records = await Promise.all(
     keys.map(async key =>
@@ -2971,6 +3092,7 @@ async function listReferences(
           : defaultScopeType === 'organization'
             ? context.manifest.organizationId
             : context.manifest.companyId;
+      const counts = buildCounts(context);
       const scopeType =
         record.scopeType === 'company' ||
         record.scopeType === 'organization' ||
@@ -2980,6 +3102,11 @@ async function listReferences(
 
       return {
         ...record,
+        slug: context.manifest.slug,
+        displayName: context.manifest.displayName,
+        version: context.manifest.version ?? record.version,
+        source: context.source,
+        counts,
         scopeType,
         scopeId: firstNonEmptyString(record.scopeId, defaultScopeId),
         companyId: context.manifest.companyId,
@@ -3114,6 +3241,48 @@ async function findLatestLocalReferenceByPackageRoot(
   return latest;
 }
 
+async function ensureWorkspacePackageReferencesDiscovered(
+  storageManager: FileStorageManager
+): Promise<void> {
+  const workspacePackages = await listWorkspaceAglitPackageRoots();
+  for (const workspacePackage of workspacePackages) {
+    const existing = await findLatestLocalReferenceByPackageRoot(
+      storageManager,
+      workspacePackage.packageRoot
+    );
+    if (existing) {
+      continue;
+    }
+
+    const context = await loadPackageContext(workspacePackage.packageRoot);
+    if (!context) {
+      continue;
+    }
+
+    const referenceId = createDeterministicReferenceIdFromSeed(
+      `workspace:${normalizePathForComparison(context.packageRoot)}`
+    );
+    const record = await buildReferenceRecordFromContext(context, 'latest', null, {
+      referenceId,
+    });
+    const discoveredRecord = appendReferenceHistory(
+      record,
+      createHistoryEntry({
+        actor: 'system',
+        action: 'reference_auto_discovered',
+        summary: 'Auto-discovered local workspace package.',
+        changedFields: ['sourcePath', 'packageRoot', 'defaultsRoot'],
+      })
+    );
+
+    await storageManager.put(
+      PACKAGE_TRACKING_DATABASE,
+      `${REFERENCE_KEY_PREFIX}${referenceId}`,
+      discoveredRecord
+    );
+  }
+}
+
 async function findExistingScopedReference(
   storageManager: FileStorageManager,
   params: {
@@ -3246,10 +3415,16 @@ function buildCounts(context: LoadedPackageContext): PackageReferenceRecord['cou
 async function buildReferenceRecordFromContext(
   context: LoadedPackageContext,
   updatePreference: UpdatePreference,
-  existing: PackageReferenceRecord | null
+  existing: PackageReferenceRecord | null,
+  options?: {
+    referenceId?: string;
+  }
 ): Promise<PackageReferenceRecord> {
   const nowIso = new Date().toISOString();
-  const referenceId = toOptionalTrimmedString(existing?.id) || createGeneratedReferenceId();
+  const referenceId =
+    toOptionalTrimmedString(existing?.id) ||
+    toOptionalTrimmedString(options?.referenceId) ||
+    createGeneratedReferenceId();
   const fingerprint = await collectFingerprint(context);
   const defaultScopeType: PackageReferenceRecord['scopeType'] = context.manifest.teamId
     ? 'team'
@@ -5948,7 +6123,11 @@ export function createPackageResourcesRouter(
           return;
         }
 
-        const companyLogoUrl = toOptionalTrimmedString(existing.companyLogoUrl);
+        const context = await loadPackageContextFromReference(storageManager, existing);
+        const companyLogoUrl = firstNonEmptyString(
+          toOptionalTrimmedString(existing.companyLogoUrl),
+          toOptionalTrimmedString(context?.manifest.companyLogoUrl)
+        );
         if (!companyLogoUrl) {
           res.status(404).json({
             success: false,
@@ -5976,7 +6155,6 @@ export function createPackageResourcesRouter(
             return;
           }
         } else {
-          const context = await loadPackageContextFromReference(storageManager, existing);
           const iconPath = resolveReferenceIconPath(existing, context, companyLogoUrl);
           if (!iconPath) {
             res.status(404).json({
