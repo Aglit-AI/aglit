@@ -65,6 +65,21 @@ const isMacPlatform = (): boolean => {
   return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
 };
 
+const buildBrowserAppFocusSelector = ({
+  appId,
+  appName,
+}: {
+  appId?: string | null;
+  appName?: string | null;
+}): { appId?: string; appName?: string } => {
+  const normalizedAppId = typeof appId === 'string' ? appId.trim() : '';
+  const normalizedAppName = typeof appName === 'string' ? appName.trim() : '';
+  if (!isMacPlatform()) {
+    return normalizedAppName ? { appName: normalizedAppName } : { appId: normalizedAppId };
+  }
+  return normalizedAppId ? { appId: normalizedAppId } : { appName: normalizedAppName };
+};
+
 const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 
 const fixedDesktopModifierKeyRows = (platform: 'mac' | 'windows') => {
@@ -408,13 +423,15 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   const shouldOfferLiveWebRtc = useMemo(
     () =>
       shouldUseDedicatedWebRtcVisualStream({
+        appId,
         variant,
         status,
         sessionId,
         streamId,
         streamType,
+        windowId,
       }),
-    [sessionId, status, streamId, streamType, variant]
+    [appId, sessionId, status, streamId, streamType, variant, windowId]
   );
   const canSwitchToLiveWebRtc = shouldOfferLiveWebRtc && typeof onChangeStartFrame === 'function';
 
@@ -1196,6 +1213,14 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         };
       }
 
+      if (coordSet.viewport) {
+        return {
+          target: coordSet.viewport,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
       return {
         target: screenPoint,
         screen: screenPoint,
@@ -1304,13 +1329,19 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       }
 
       const coords = convertToImageCoordinates(e.clientX, e.clientY);
-      const { screen } = resolveInteractionPoints(coords);
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      const scrollOrigin =
+        coordinateSystem === 'viewport' ||
+        coordinateSystem === 'window' ||
+        coordinateSystem === 'display'
+          ? target
+          : screen;
 
       void interaction.scroll({
         deltaX: e.deltaX,
         deltaY: e.deltaY,
-        x: screen?.x,
-        y: screen?.y,
+        x: scrollOrigin?.x,
+        y: scrollOrigin?.y,
       });
 
       onScrollEvent?.({
@@ -1820,7 +1851,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         return;
       }
 
-      const baseFocusArgs = { appId } as const;
+      const baseFocusArgs = buildBrowserAppFocusSelector({ appId, appName });
       const titleFocusArgs =
         typeof windowName === 'string' && windowName.trim().length > 0
           ? { windowTitle: windowName.trim() }
@@ -1885,7 +1916,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           await p1_desktopTools.desktop(
             {
               action: 'focus',
-              appId,
+              ...buildBrowserAppFocusSelector({ appId, appName }),
             },
             'UI: Fallback Chrome focus after tab switch failure',
             {

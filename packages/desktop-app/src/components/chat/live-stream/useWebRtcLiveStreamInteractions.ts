@@ -300,6 +300,14 @@ export const useWebRtcLiveStreamInteractions = ({
         };
       }
 
+      if (coordSet.viewport) {
+        return {
+          target: coordSet.viewport,
+          screen: screenPoint,
+          coordinateSystem: 'viewport',
+        };
+      }
+
       return {
         target: screenPoint,
         screen: screenPoint,
@@ -416,13 +424,19 @@ export const useWebRtcLiveStreamInteractions = ({
       }
 
       const coords = convertToVideoCoordinates(event.clientX, event.clientY);
-      const { screen } = resolveInteractionPoints(coords);
+      const { target, screen, coordinateSystem } = resolveInteractionPoints(coords);
+      const scrollOrigin =
+        coordinateSystem === 'viewport' ||
+        coordinateSystem === 'window' ||
+        coordinateSystem === 'display'
+          ? target
+          : screen;
 
       void interaction.scroll({
         deltaX: event.deltaX,
         deltaY: event.deltaY,
-        x: screen?.x,
-        y: screen?.y,
+        x: scrollOrigin?.x,
+        y: scrollOrigin?.y,
       });
 
       onScrollEvent?.({

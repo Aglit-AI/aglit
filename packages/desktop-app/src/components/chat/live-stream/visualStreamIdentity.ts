@@ -42,22 +42,47 @@ export const extractNumericId = (
 export const isWebRtcVisualStreamType = (streamType: VisualStreamType): boolean =>
   streamType === 'desktop' || streamType === 'app' || streamType === 'browser';
 
+export const isWindowsPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  const platform = typeof navigator.platform === 'string' ? navigator.platform : '';
+  const userAgent = typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
+  return /win/i.test(platform) || /windows/i.test(userAgent);
+};
+
+const hasNativeDesktopWindowTarget = (windowId: string | null | undefined): boolean => {
+  if (typeof windowId !== 'string') {
+    return false;
+  }
+  const trimmed = windowId.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return /^\d+$/.test(trimmed) || /^window:\d+(?::|$)/i.test(trimmed);
+};
+
 export const shouldUseDedicatedWebRtcVisualStream = ({
+  appId,
   variant,
   sessionId,
   streamId,
   streamType,
+  windowId,
 }: {
+  appId?: string | null;
   variant: LiveStreamWindowVariant;
   status: LiveStream['status'];
   sessionId?: string | null;
   streamId?: string | null;
   streamType: VisualStreamType;
+  windowId?: string | null;
 }): boolean =>
   variant === 'full' &&
   Boolean(sessionId) &&
   Boolean(streamId) &&
-  isWebRtcVisualStreamType(streamType);
+  isWebRtcVisualStreamType(streamType) &&
+  (streamType !== 'browser' || hasNativeDesktopWindowTarget(windowId) || Boolean(appId));
 
 export const resolveBrowserStreamTarget = ({
   appId,

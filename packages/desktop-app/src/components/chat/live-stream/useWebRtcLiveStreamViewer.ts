@@ -33,6 +33,7 @@ type UseWebRtcLiveStreamViewerOptions = {
   agentId?: string | null;
   allowFrameFallback: boolean;
   appId?: string | null;
+  appName?: string | null;
   browserInteractionWindowId?: string | null;
   browserTabId?: string | number | null;
   desktopDisplayId?: number | null;
@@ -69,6 +70,7 @@ export const useWebRtcLiveStreamViewer = ({
   agentId,
   allowFrameFallback,
   appId,
+  appName,
   browserInteractionWindowId,
   browserTabId,
   desktopDisplayId,
@@ -329,7 +331,11 @@ export const useWebRtcLiveStreamViewer = ({
         body: {
           streamId,
           streamType,
-          ...(streamType === 'app' && appId ? { appId } : {}),
+          ...(appId ? { appId } : {}),
+          ...(appName ? { appName } : {}),
+          ...(typeof windowName === 'string' && windowName.trim().length > 0
+            ? { windowTitle: windowName.trim() }
+            : {}),
           ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
           ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
         },
@@ -351,7 +357,11 @@ export const useWebRtcLiveStreamViewer = ({
             webrtcSessionId,
             chatSessionId: sessionId,
             streamType,
-            ...(streamType === 'app' && appId ? { appId } : {}),
+            ...(appId ? { appId } : {}),
+            ...(appName ? { appName } : {}),
+            ...(typeof windowName === 'string' && windowName.trim().length > 0
+              ? { windowTitle: windowName.trim() }
+              : {}),
             ...(typeof windowId === 'string' && windowId.trim().length > 0 ? { windowId } : {}),
             ...(desktopDisplayId != null ? { displayId: desktopDisplayId } : {}),
           },
@@ -660,6 +670,7 @@ export const useWebRtcLiveStreamViewer = ({
     agentId,
     allowFrameFallback,
     appId,
+    appName,
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,

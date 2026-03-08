@@ -23,6 +23,7 @@ import {
 } from '../api/src/services/sdk/local-sdk-server';
 import { callLocalSdkIpc } from '@aglit-ai/sdk/dist/ipc-client';
 import { applyBundledRuntimeOverrides, setRuntimeMode } from '../shared/runtime-env';
+import { matchDesktopCaptureScreenSource } from './desktop-capture-source-resolver';
 import {
   setupSessionOverlayHandlers,
   enableSessionOverlay,
@@ -33,6 +34,7 @@ import {
 } from './session-overlay';
 import { setupInteractiveLearningHandlers } from './interactive-learning-window';
 import { setupProactiveLearningHandlers } from './proactive-learning-window';
+import { sampleRecentLibraryPhotos } from './new-chat-photo-sampler';
 export const logger = log;
 const execAsync = promisify(exec);
 const DEFAULT_SERVER_PORT = 49117;
@@ -1299,7 +1301,9 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   streamId: string;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
+  appName?: string;
   windowId?: string;
+  windowTitle?: string;
   displayId?: number | null;
 }): Promise<{ sourceId: string; sourceName: string; targetType: 'screen' | 'window' } | null> => {
   if (!electronDesktopCapturer || typeof electronDesktopCapturer.getSources !== 'function') {
@@ -1321,6 +1325,14 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       : null;
   const explicitAppId =
     typeof params.appId === 'string' && params.appId.trim().length > 0 ? params.appId.trim() : null;
+  const explicitAppName =
+    typeof params.appName === 'string' && params.appName.trim().length > 0
+      ? params.appName.trim()
+      : null;
+  const explicitWindowTitle =
+    typeof params.windowTitle === 'string' && params.windowTitle.trim().length > 0
+      ? params.windowTitle.trim()
+      : null;
 
   if (
     params.streamType === 'desktop' ||
@@ -1336,16 +1348,31 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       thumbnailSize: { width: 0, height: 0 },
       fetchWindowIcons: false,
     });
-    const match =
-      sources.find((source: any) => {
-        const sourceDisplayId =
-          source?.display_id != null ? String(source.display_id) : String(source?.displayId ?? '');
-        return (
-          sourceDisplayId === displayId ||
-          String(source?.id ?? '') === displayId ||
-          String(source?.name ?? '') === displayId
-        );
-      }) ?? null;
+    let displays: Array<{ id: string | number; primary: boolean }> = [];
+    try {
+      const electronScreen = require('electron')?.screen;
+      const primaryDisplayId = electronScreen?.getPrimaryDisplay?.()?.id;
+      const allDisplays = electronScreen?.getAllDisplays?.();
+      if (Array.isArray(allDisplays)) {
+        displays = allDisplays
+          .map((display: any) => ({
+            id: display?.id,
+            primary:
+              display?.id != null &&
+              primaryDisplayId != null &&
+              String(display.id) === String(primaryDisplayId),
+          }))
+          .filter(display => display.id != null);
+      }
+    } catch {
+      // Best-effort display metadata lookup for Windows display index mapping.
+    }
+    const match = matchDesktopCaptureScreenSource({
+      sources,
+      requestedDisplayId: displayId,
+      platform: process.platform,
+      displays,
+    });
     return match
       ? {
           sourceId: String(match.id),
@@ -1356,15 +1383,41 @@ const resolveDesktopCaptureSourceForStream = async (params: {
   }
 
   let targetNumericId = parseDesktopCaptureNumericId(explicitWindowId ?? streamId);
-  if (targetNumericId == null && explicitAppId) {
+  if (targetNumericId == null && (explicitAppId || explicitAppName || explicitWindowTitle)) {
     try {
       const desktopService = container.resolve<any>('DesktopService');
-      const resolvedWindows = await desktopService?.getWindows?.(explicitAppId);
-      const appWindows = Array.isArray(resolvedWindows) ? resolvedWindows : [];
+      const candidateIdentifiers = [explicitAppId, explicitAppName].filter(
+        (value): value is string => Boolean(value)
+      );
+      const candidateWindowLists = await Promise.all(
+        (candidateIdentifiers.length > 0 ? candidateIdentifiers : [undefined]).map(identifier =>
+          desktopService?.getWindows?.(identifier)
+        )
+      );
+      const appWindows = candidateWindowLists.flatMap((windows: any) =>
+        Array.isArray(windows) ? windows : []
+      );
+      const normalizedTitle = explicitWindowTitle?.toLowerCase() ?? null;
+      const titleExactMatch = normalizedTitle
+        ? appWindows.find((window: any) => {
+            const title =
+              typeof window?.title === 'string' ? window.title.trim().toLowerCase() : '';
+            return title.length > 0 && title === normalizedTitle;
+          })
+        : null;
+      const titleContainsMatch = normalizedTitle
+        ? appWindows.find((window: any) => {
+            const title =
+              typeof window?.title === 'string' ? window.title.trim().toLowerCase() : '';
+            return title.length > 0 && title.includes(normalizedTitle);
+          })
+        : null;
       const candidateWindow =
+        titleExactMatch ??
+        titleContainsMatch ??
         appWindows.find((window: any) => window?.isFrontmost) ??
         appWindows[0] ??
-        (await desktopService?.getFrontmostWindow?.(explicitAppId)) ??
+        (await desktopService?.getFrontmostWindow?.(explicitAppId ?? explicitAppName)) ??
         null;
       const resolvedWindowId =
         candidateWindow &&
@@ -1388,7 +1441,8 @@ const resolveDesktopCaptureSourceForStream = async (params: {
     thumbnailSize: { width: 0, height: 0 },
     fetchWindowIcons: false,
   });
-  const match =
+  const normalizedWindowTitle = explicitWindowTitle?.trim().toLowerCase() ?? null;
+  const idMatch =
     sources.find((source: any) => {
       const sourceId = String(source?.id ?? '');
       if (sourceId === streamId) {
@@ -1400,6 +1454,23 @@ const resolveDesktopCaptureSourceForStream = async (params: {
       const sourceNumericId = parseDesktopCaptureNumericId(sourceId);
       return targetNumericId !== null && sourceNumericId === targetNumericId;
     }) ?? null;
+  const titleExactMatch =
+    normalizedWindowTitle == null
+      ? null
+      : (sources.find((source: any) => {
+          const sourceName =
+            typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
+          return sourceName.length > 0 && sourceName === normalizedWindowTitle;
+        }) ?? null);
+  const titleContainsMatch =
+    normalizedWindowTitle == null
+      ? null
+      : (sources.find((source: any) => {
+          const sourceName =
+            typeof source?.name === 'string' ? source.name.trim().toLowerCase() : '';
+          return sourceName.length > 0 && sourceName.includes(normalizedWindowTitle);
+        }) ?? null);
+  const match = idMatch ?? titleExactMatch ?? titleContainsMatch ?? null;
   return match
     ? {
         sourceId: String(match.id),
@@ -3477,6 +3548,18 @@ const registerAppLevelIpcHandlers = () => {
     }
   });
 
+  ipcMain.handle(
+    'new-chat:sample-photo-library',
+    async (_event: IpcMainInvokeEvent, args: { count?: number } | undefined) => {
+      const requestedCount =
+        args && typeof args === 'object' && typeof args.count === 'number' ? args.count : undefined;
+      return {
+        success: true,
+        items: sampleRecentLibraryPhotos({ count: requestedCount }),
+      };
+    }
+  );
+
   // Focus handler (for OAuth success page)
   ipcMain.removeHandler('app:focus');
   ipcMain.handle('app:focus', async () => {
@@ -3572,7 +3655,9 @@ const registerAppLevelIpcHandlers = () => {
         streamId?: string;
         streamType?: 'desktop' | 'app' | 'browser';
         appId?: string;
+        appName?: string;
         windowId?: string;
+        windowTitle?: string;
         displayId?: number | null;
       }
     ) => {
@@ -3591,7 +3676,9 @@ const registerAppLevelIpcHandlers = () => {
               ? payload.streamType
               : undefined,
           appId: typeof payload?.appId === 'string' ? payload.appId : undefined,
+          appName: typeof payload?.appName === 'string' ? payload.appName : undefined,
           windowId: typeof payload?.windowId === 'string' ? payload.windowId : undefined,
+          windowTitle: typeof payload?.windowTitle === 'string' ? payload.windowTitle : undefined,
           displayId:
             typeof payload?.displayId === 'number' && Number.isFinite(payload.displayId)
               ? payload.displayId

@@ -39,6 +39,28 @@ import {
 } from './webRtcLiveStreamShared';
 import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
 
+const isMacPlatform = (): boolean => {
+  if (typeof navigator === 'undefined') {
+    return false;
+  }
+  return /Mac|iPhone|iPad|iPod/.test(navigator.platform ?? '');
+};
+
+const buildBrowserAppFocusSelector = ({
+  appId,
+  appName,
+}: {
+  appId?: string | null;
+  appName?: string | null;
+}): { appId?: string; appName?: string } => {
+  const normalizedAppId = typeof appId === 'string' ? appId.trim() : '';
+  const normalizedAppName = typeof appName === 'string' ? appName.trim() : '';
+  if (!isMacPlatform()) {
+    return normalizedAppName ? { appName: normalizedAppName } : { appId: normalizedAppId };
+  }
+  return normalizedAppId ? { appId: normalizedAppId } : { appName: normalizedAppName };
+};
+
 export type WebRTCLiveStreamWindowProps = VisualStreamWindowProps;
 
 export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
@@ -92,11 +114,13 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
   const footerText = useMemo(() => formatFooterText(latestAnnotation), [latestAnnotation]);
   const title = useMemo(() => deriveStreamTitle(appName, windowName), [appName, windowName]);
   const shouldUseDedicatedWebRtc = shouldUseDedicatedWebRtcVisualStream({
+    appId,
     variant,
     status,
     sessionId,
     streamId,
     streamType,
+    windowId,
   });
   const { isExtensionBrowserStream, browserTabId, browserInteractionWindowId } = useMemo(
     () =>
@@ -228,6 +252,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     agentId,
     allowFrameFallback,
     appId,
+    appName,
     browserInteractionWindowId,
     browserTabId,
     desktopDisplayId,
@@ -477,7 +502,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
         return;
       }
 
-      const baseFocusArgs = { appId } as const;
+      const baseFocusArgs = buildBrowserAppFocusSelector({ appId, appName });
       const titleFocusArgs =
         typeof windowName === 'string' && windowName.trim().length > 0
           ? { windowTitle: windowName.trim() }
@@ -540,7 +565,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
           await p1_desktopTools.desktop(
             {
               action: 'focus',
-              appId,
+              ...buildBrowserAppFocusSelector({ appId, appName }),
             },
             'UI: Fallback Chrome focus after tab switch failure',
             {
@@ -590,6 +615,7 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     desktopDisplayId,
     isExtensionBrowserStream,
     sessionId,
+    appName,
     windowId,
     windowName,
   ]);

@@ -42,6 +42,9 @@ namespace NativeAutomation {
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
@@ -51,7 +54,16 @@ namespace NativeAutomation {
     public static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
+    public static extern IntPtr SetActiveWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetFocus(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+
+    [DllImport("user32.dll")]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
@@ -619,10 +631,33 @@ export class WindowsDesktopAutomation implements IDesktopAutomation {
     return this.runPowerShellUser32Script(String.raw`
 $handle = [System.IntPtr]::new([Int64]${handle});
 if ($handle -eq [System.IntPtr]::Zero) { exit 1 }
+$foreground = [NativeAutomation.User32]::GetForegroundWindow()
+$foregroundThread = [uint32]0
+$foregroundPid = 0
+if ($foreground -ne [System.IntPtr]::Zero) {
+  $foregroundThread = [NativeAutomation.User32]::GetWindowThreadProcessId($foreground, [ref]$foregroundPid)
+}
+$targetPid = 0
+$targetThread = [NativeAutomation.User32]::GetWindowThreadProcessId($handle, [ref]$targetPid)
+$attached = $false
+if ($foregroundThread -ne 0 -and $targetThread -ne 0 -and $foregroundThread -ne $targetThread) {
+  $attached = [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $true)
+}
 if ([NativeAutomation.User32]::IsIconic($handle)) {
   [NativeAutomation.User32]::ShowWindow($handle, 9) | Out-Null
+} else {
+  [NativeAutomation.User32]::ShowWindow($handle, 5) | Out-Null
 }
-if (-not [NativeAutomation.User32]::SetForegroundWindow($handle)) {
+[NativeAutomation.User32]::BringWindowToTop($handle) | Out-Null
+$setForeground = [NativeAutomation.User32]::SetForegroundWindow($handle)
+[NativeAutomation.User32]::SetActiveWindow($handle) | Out-Null
+[NativeAutomation.User32]::SetFocus($handle) | Out-Null
+if ($attached) {
+  [NativeAutomation.User32]::AttachThreadInput($foregroundThread, $targetThread, $false) | Out-Null
+}
+Start-Sleep -Milliseconds 50
+$finalForeground = [NativeAutomation.User32]::GetForegroundWindow()
+if (-not $setForeground -and $finalForeground -ne $handle) {
   exit 1
 }
 `);

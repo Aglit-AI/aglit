@@ -6,7 +6,9 @@ type RemoteDesktopWebRtcStreamType = 'desktop' | 'app' | 'browser';
 export interface RemoteDesktopWebRtcSessionTarget {
   streamType?: RemoteDesktopWebRtcStreamType;
   appId?: string;
+  appName?: string;
   windowId?: string;
+  windowTitle?: string;
   displayId?: number | null;
 }
 

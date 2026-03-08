@@ -9,7 +9,9 @@ type RemoteDesktopWebRtcRequest = {
   chatSessionId?: string;
   streamType?: 'desktop' | 'app' | 'browser';
   appId?: string;
+  appName?: string;
   windowId?: string;
+  windowTitle?: string;
   displayId?: number | null;
 };
 
@@ -49,6 +51,20 @@ const buildDesktopCaptureConstraints = (sourceId: string): MediaStreamConstraint
       },
     },
   }) as MediaStreamConstraints;
+
+const getErrorSummary = (error: unknown): Record<string, unknown> => {
+  if (error instanceof Error) {
+    return {
+      name: error.name,
+      message: error.message,
+      stack: error.stack,
+    };
+  }
+  if (error && typeof error === 'object') {
+    return { ...(error as Record<string, unknown>) };
+  }
+  return { value: error == null ? null : String(error) };
+};
 
 const waitForIceGatheringComplete = async (
   peer: RTCPeerConnection,
@@ -203,24 +219,29 @@ export function RemoteDesktopWebRtcHostProvider({
                 streamId: request.streamId,
                 streamType: request.streamType,
                 appId: request.appId,
+                appName: request.appName,
                 windowId: request.windowId,
+                windowTitle: request.windowTitle,
                 displayId: request.displayId,
               })) as DesktopCaptureSourceResult)
             : null;
 
-        const displayStream =
-          sourceResult?.success && typeof sourceResult.sourceId === 'string'
-            ? await navigator.mediaDevices.getUserMedia(
-                buildDesktopCaptureConstraints(sourceResult.sourceId)
-              )
-            : await navigator.mediaDevices.getDisplayMedia({
-                video: {
-                  frameRate: { ideal: 60, max: 60 },
-                  width: { ideal: 1920, max: 2560 },
-                  height: { ideal: 1080, max: 1440 },
-                },
-                audio: false,
-              });
+        console.log('[RemoteDesktopWebRtcHost] Desktop capture source lookup result', {
+          sessionId: currentSessionId,
+          webrtcSessionId: request.webrtcSessionId,
+          streamId: request.streamId,
+          sourceResult,
+        });
+
+        if (!sourceResult?.success || typeof sourceResult.sourceId !== 'string') {
+          throw new Error(
+            sourceResult?.error || `No desktop capture source found for ${request.streamId}`
+          );
+        }
+
+        const displayStream = await navigator.mediaDevices.getUserMedia(
+          buildDesktopCaptureConstraints(sourceResult.sourceId)
+        );
         mediaStreamRef.current = displayStream;
         for (const track of displayStream.getVideoTracks()) {
           track.contentHint = 'detail';
@@ -393,7 +414,7 @@ export function RemoteDesktopWebRtcHostProvider({
           sessionId: currentSessionId,
           webrtcSessionId: request.webrtcSessionId,
           streamId: request.streamId,
-          error,
+          error: getErrorSummary(error),
         });
         return false;
       }
@@ -408,9 +429,6 @@ export function RemoteDesktopWebRtcHostProvider({
     }
 
     try {
-      console.log('[RemoteDesktopWebRtcHost] Polling pending WebRTC sessions', {
-        since: discoverySinceRef.current,
-      });
       const payload = await apiClient.call<{
         sessions?: Array<{
           sessionId?: string;
@@ -432,10 +450,6 @@ export function RemoteDesktopWebRtcHostProvider({
       });
       if (payload) {
         const sessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
-        console.log('[RemoteDesktopWebRtcHost] Pending WebRTC session poll result', {
-          since: discoverySinceRef.current,
-          sessionCount: sessions.length,
-        });
         for (const sessionRecord of sessions) {
           const createdAt =
             typeof sessionRecord?.createdAt === 'number' ? sessionRecord.createdAt : 0;
@@ -458,9 +472,17 @@ export function RemoteDesktopWebRtcHostProvider({
               typeof sessionRecord?.target?.appId === 'string'
                 ? sessionRecord.target.appId
                 : undefined,
+            appName:
+              typeof (sessionRecord?.target as any)?.appName === 'string'
+                ? (sessionRecord?.target as any).appName
+                : undefined,
             windowId:
               typeof sessionRecord?.target?.windowId === 'string'
                 ? sessionRecord.target.windowId
+                : undefined,
+            windowTitle:
+              typeof (sessionRecord?.target as any)?.windowTitle === 'string'
+                ? (sessionRecord?.target as any).windowTitle
                 : undefined,
             displayId:
               typeof sessionRecord?.target?.displayId === 'number'
@@ -492,7 +514,6 @@ export function RemoteDesktopWebRtcHostProvider({
       return;
     }
     if (pendingSessionPollTimerRef.current == null) {
-      console.log('[RemoteDesktopWebRtcHost] Requesting pending-session polling');
       void pollPendingSessions();
     }
   }, [pollPendingSessions]);
@@ -501,15 +522,10 @@ export function RemoteDesktopWebRtcHostProvider({
     if (!canRunLocalWebRtcHost()) {
       return;
     }
-    console.log('[RemoteDesktopWebRtcHost] Host provider mounted', {
-      sessionId,
-      hasMediaCapture: canUseLocalMediaCapture(),
-    });
-    requestPendingSessionPolling();
     return () => {
       stopPendingSessionPolling();
     };
-  }, [requestPendingSessionPolling, sessionId, stopPendingSessionPolling]);
+  }, [stopPendingSessionPolling]);
 
   useEffect(() => {
     const handleSessionEvent = (event: CustomEvent<{ type: string; data?: unknown }>) => {

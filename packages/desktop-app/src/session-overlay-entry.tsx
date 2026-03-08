@@ -18,6 +18,7 @@ import '@fontsource/sora/600.css';
 import '@fontsource/sora/700.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
+import { RemoteDesktopWebRtcHostProvider } from './components/chat/RemoteDesktopWebRtcHost';
 import { WindowedChatApp } from './components/windowed-chat/WindowedChatApp';
 // Initialize i18n before rendering
 import './i18n';
@@ -78,7 +79,9 @@ const root = document.getElementById('root');
 if (root) {
   ReactDOM.createRoot(root).render(
     <QueryClientProvider client={queryClient}>
-      <WindowedChatApp />
+      <RemoteDesktopWebRtcHostProvider sessionId={null}>
+        <WindowedChatApp />
+      </RemoteDesktopWebRtcHostProvider>
     </QueryClientProvider>
   );
 }

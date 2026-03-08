@@ -98,11 +98,13 @@ export const LiveStreamWindow = memo(function LiveStreamWindow({
   }, [defaultStartFrame, event.streamId]);
 
   const eligibleForDedicatedWebRtcViewer = shouldUseDedicatedWebRtcVisualStream({
+    appId: event.appId,
     variant,
     status: event.status,
     sessionId: event.sessionId,
     streamId: event.streamId,
     streamType: visualStreamType,
+    windowId: event.windowId,
   });
 
   const handleChangeStartFrame = useCallback(

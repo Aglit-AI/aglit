@@ -32,23 +32,33 @@ const getRequestedTarget = (body: unknown): RemoteDesktopWebRtcSessionTarget | u
     typeof payload.appId === 'string' && payload.appId.trim().length > 0
       ? payload.appId.trim()
       : undefined;
+  const appName =
+    typeof payload.appName === 'string' && payload.appName.trim().length > 0
+      ? payload.appName.trim()
+      : undefined;
   const windowId =
     typeof payload.windowId === 'string' && payload.windowId.trim().length > 0
       ? payload.windowId.trim()
+      : undefined;
+  const windowTitle =
+    typeof payload.windowTitle === 'string' && payload.windowTitle.trim().length > 0
+      ? payload.windowTitle.trim()
       : undefined;
   const displayId =
     typeof payload.displayId === 'number' && Number.isFinite(payload.displayId)
       ? payload.displayId
       : null;
 
-  if (!streamType && !appId && !windowId && displayId == null) {
+  if (!streamType && !appId && !appName && !windowId && !windowTitle && displayId == null) {
     return undefined;
   }
 
   return {
     ...(streamType ? { streamType } : {}),
     ...(appId ? { appId } : {}),
+    ...(appName ? { appName } : {}),
     ...(windowId ? { windowId } : {}),
+    ...(windowTitle ? { windowTitle } : {}),
     ...(displayId != null ? { displayId } : {}),
   };
 };
