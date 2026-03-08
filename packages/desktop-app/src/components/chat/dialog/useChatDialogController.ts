@@ -8221,6 +8221,7 @@ export function useChatDialogController({
       text: string,
       options: {
         sessionId?: string | null;
+        agentId?: string | null;
         clearInput?: boolean;
         toast?: string;
         noSessionMessage?: string;
@@ -8234,6 +8235,8 @@ export function useChatDialogController({
 
       const activeSessionId =
         options.sessionId ?? sessionIdRef.current ?? sessionId ?? currentSession?.id ?? null;
+      const activeAgentId =
+        options.agentId ?? currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null;
       if (!activeSessionId) {
         console.warn('[ChatDialogController] Queue message aborted: missing session id', {
           toolReason: options.toolReason,
@@ -8343,7 +8346,12 @@ export function useChatDialogController({
       setQueueSubmitting(true);
       try {
         const result = await p1_chatTools.chat(
-          { action: 'queue_message', session_id: activeSessionId, message: trimmed },
+          {
+            action: 'queue_message',
+            session_id: activeSessionId,
+            message: trimmed,
+            ...(activeAgentId ? { agent_id: activeAgentId } : {}),
+          } as any,
           options.toolReason
         );
         if (!result.success) {
@@ -8503,7 +8511,8 @@ export function useChatDialogController({
         }
       }
 
-      const activeSessionId = sessionId || currentSession?.id || null;
+      const activeSessionId =
+        sessionIdRef.current ?? sessionId ?? currentSession?.id ?? initialSession?.id ?? null;
       const awaitingUserMessage = activeSessionId
         ? awaitingUserMessageRef.current[activeSessionId] ||
           hiddenUntilUserMessageRef.current[activeSessionId]
@@ -8515,6 +8524,7 @@ export function useChatDialogController({
         }
         await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           toolReason: 'UI: Queue message for awaiting prewarm session',
           toast: 'Message queued for the prewarmed session.',
         });
@@ -8586,6 +8596,7 @@ export function useChatDialogController({
         });
         await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           toolReason: 'UI: Queue follow-up while session active',
           toast: 'Message queued for the active session.',
           noSessionMessage: 'Start a session before sending another message.',
@@ -8614,6 +8625,7 @@ export function useChatDialogController({
         const activeSessionId = sessionId || currentSession?.id;
         await queueMessageToSession(trimmed, {
           sessionId: activeSessionId,
+          agentId: currentSession?.agentId ?? agentId ?? resolvedAgent?.id ?? null,
           toolReason: 'UI: Queue follow-up while session active',
           toast: 'Message queued for the next tool response.',
           noSessionMessage: 'Start a session before sending another message.',

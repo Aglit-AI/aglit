@@ -233,7 +233,7 @@ export class ChatTool extends ChatInvocationTool {
    * Queue a message to be injected into the next tool response as x_aglit_user_msg
    */
   private async queueMessage(
-    args: { session_id?: string; message?: string },
+    args: { session_id?: string; message?: string; agent_id?: string },
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
     const message = args.message?.trim();
@@ -245,7 +245,7 @@ export class ChatTool extends ChatInvocationTool {
     if (!sessionId) {
       return this.createErrorResult('session_id is required for queue_message action.');
     }
-    const agentId = this.resolveAgentId(undefined, context);
+    const agentId = this.resolveAgentId(args.agent_id, context);
 
     try {
       const pendingMessageService = container.resolve(PendingUserMessageService);
@@ -347,13 +347,17 @@ export class ChatTool extends ChatInvocationTool {
       }
       try {
         const chatHistoryService = container.resolve(ChatHistoryService);
-        await chatHistoryService.logUserMessage(sessionId, context?.agentId ?? 'unknown', {
-          content: message,
-          timestamp: new Date(),
-          metadata: {
-            source: 'queued_user_message',
-          },
-        });
+        await chatHistoryService.logUserMessage(
+          sessionId,
+          agentId ?? context?.agentId ?? 'unknown',
+          {
+            content: message,
+            timestamp: new Date(),
+            metadata: {
+              source: 'queued_user_message',
+            },
+          }
+        );
       } catch (logError) {
         console.warn('⚠️ [ChatTool] Failed to log queued user message:', logError);
       }

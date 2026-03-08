@@ -541,6 +541,7 @@ function configureUserScriptsWorld() {
           }
         } else {
           state.userScriptsConfigured = true;
+          state.userScriptsEnabled = true;
         }
         resolve();
       }
@@ -725,6 +726,9 @@ async function syncUserScriptRegistrations(scripts) {
     return;
   }
   await configureUserScriptsWorld();
+  if (state.userScriptsConfigured === true) {
+    state.userScriptsEnabled = true;
+  }
   const enabledScripts = scripts.filter(script => script?.enabled !== false);
   const registrations = enabledScripts
     .map(buildUserScriptRegistration)
@@ -732,27 +736,28 @@ async function syncUserScriptRegistrations(scripts) {
   try {
     await unregisterAllUserScripts();
     if (registrations.length > 0) {
-      state.userScriptsEnabled = true;
       await registerUserScriptsWithFallback(registrations);
     }
     const registeredCount = await getRegisteredUserScriptCount();
     state.userScriptsRegistered = registeredCount;
-    if (state.userScriptsEnabled !== false) {
-      state.userScriptsLastError = null;
-    }
     if (registrations.length > 0 && registeredCount === 0) {
-      state.userScriptsEnabled = false;
       state.userScriptsLastError = 'User scripts did not register';
+    } else if (state.userScriptsEnabled !== false) {
+      state.userScriptsLastError = null;
     }
   } catch (error) {
     const message = error?.message || String(error);
     console.warn('[Aglit] Failed to register user scripts:', message);
-    state.userScriptsEnabled = false;
     state.userScriptsRegistered = 0;
     if (typeof message === 'string' && message.toLowerCase().includes('user scripts')) {
+      state.userScriptsEnabled = false;
+      state.userScriptsConfigured = false;
       state.userScriptsLastError =
         'User scripts are disabled in Chrome. Enable "Allow User Scripts" or Developer mode.';
     } else {
+      if (state.userScriptsConfigured === true) {
+        state.userScriptsEnabled = true;
+      }
       state.userScriptsLastError = message;
     }
   }
@@ -1385,7 +1390,14 @@ function resetRunStateForScript(scriptId) {
 
 async function listUserScripts() {
   const scripts = await ensureScriptsLoaded();
-  if (supportsUserScripts() && state.userScriptsEnabled === false) {
+  const hasEnabledScripts = scripts.some(script => script?.enabled !== false);
+  if (
+    supportsUserScripts() &&
+    (state.userScriptsEnabled === false ||
+      (state.userScriptsConfigured === true &&
+        hasEnabledScripts &&
+        state.userScriptsRegistered === 0))
+  ) {
     await syncUserScriptRegistrations(state.userScripts);
   }
   const serialized = scripts.map(serializeScriptForList).filter(Boolean);

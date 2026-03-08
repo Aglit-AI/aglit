@@ -151,6 +151,9 @@ p1_chat:
             type: string
             const: queue_message
             description: Action to perform.
+          agent_id:
+            type: string
+            description: "Agent id owning the session."
           session_id:
             type: string
             description: "Session id."

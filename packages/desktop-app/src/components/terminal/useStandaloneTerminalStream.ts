@@ -13,6 +13,12 @@ import {
   type EncryptedPayloadEnvelope,
 } from '@/utils/requestEncryption';
 import { getSigningHeaders } from '@/utils/requestSigning';
+import {
+  appendTerminalChunk,
+  capTerminalContentForVariant,
+} from '@/components/chat/live-stream/terminalContentLimits';
+
+const TERMINAL_CONTENT_VARIANT = 'full' as const;
 
 const DEFAULT_API_PORT = import.meta.env.VITE_API_PORT || '49117';
 const DESKTOP_DEV_PORT = import.meta.env.VITE_DESKTOP_APP_PORT || '5174';
@@ -266,7 +272,7 @@ export function useStandaloneTerminalStream({
               if (chunk && typeof chunk === 'string') {
                 setLastChunk(chunk);
                 setLastChunkRevision(prev => prev + 1);
-                setContent(prev => prev + chunk);
+                setContent(prev => appendTerminalChunk(prev, chunk, TERMINAL_CONTENT_VARIANT));
               }
             } else if (message.type === 'ended') {
               setStatus('ended');
@@ -353,7 +359,7 @@ export function useStandaloneTerminalStream({
   );
 
   return {
-    content,
+    content: capTerminalContentForVariant(content, TERMINAL_CONTENT_VARIANT),
     status,
     lastChunk,
     lastChunkRevision,

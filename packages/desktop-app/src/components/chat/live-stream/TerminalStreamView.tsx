@@ -7,6 +7,7 @@ import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { Loader2 } from 'lucide-react';
 
+import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 import { hasVisibleTerminalText, isPromptLikeTerminalLine } from './terminalTextUtils';
 
 type TerminalStreamVariant = 'full' | 'compact';
@@ -183,8 +184,8 @@ export function scrollToLatestMeaningfulLine(
 
 export const TerminalStreamView = memo(function TerminalStreamView({
   content,
-  chunk: _chunk = null,
-  chunkRevision: _chunkRevision = 0,
+  chunk = null,
+  chunkRevision = 0,
   className,
   style,
   autoScroll = true,
@@ -217,17 +218,30 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   const lastSyncedSizeRef = useRef<{ width: number; height: number } | null>(null);
   const isCompact = variant === 'compact';
   const normalizedContent = useMemo(
-    () => (isCompact ? trimTrailingInvisibleLines(content) : content),
-    [content, isCompact]
+    () =>
+      capTerminalContentForVariant(
+        isCompact ? trimTrailingInvisibleLines(content) : content,
+        variant
+      ),
+    [content, isCompact, variant]
   );
   const memoizedContent = useMemo(() => normalizedContent, [normalizedContent]);
   const resolvedStreamId = streamId ?? 'terminal';
+  const shouldLogPreviewDebug = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return false;
+    }
+    return (
+      (window as unknown as { __AGLIT_DEBUG_TERMINAL_PREVIEW__?: boolean })
+        .__AGLIT_DEBUG_TERMINAL_PREVIEW__ === true
+    );
+  }, []);
   const logPreviewDebug = useCallback(
     (message: string, payload?: Record<string, unknown>) => {
-      if (!isCompact) return;
+      if (!isCompact || !shouldLogPreviewDebug) return;
       console.info(`[TerminalPreviewDebug:${resolvedStreamId}] ${message}`, payload ?? {});
     },
-    [isCompact, resolvedStreamId]
+    [isCompact, resolvedStreamId, shouldLogPreviewDebug]
   );
 
   const syncHostSizeFromParent = useCallback((temporary = false) => {
@@ -265,6 +279,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
   useEffect(() => {
     lastChunkRevisionRef.current = 0;
     hasScrolledToBottomOnceRef.current = false;
+    previousContentRef.current = '';
     // Reset autoscroll state when stream changes to ensure new streams scroll to bottom
     autoScrollRef.current = isCompact ? true : autoScroll;
     logPreviewDebug('stream-reset', {
@@ -282,6 +297,53 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       disableScroll,
     });
   }, [content.length, memoizedContent.length, interactive, disableScroll, logPreviewDebug]);
+
+  useEffect(() => {
+    if (!terminal) {
+      return;
+    }
+
+    if (chunkRevision <= lastChunkRevisionRef.current || !chunk) {
+      return;
+    }
+
+    const previousContent = previousContentRef.current;
+    const nextContent = appendTerminalChunk(previousContent, chunk, variant);
+    const shouldScroll = isCompact || autoScrollRef.current || !hasScrolledToBottomOnceRef.current;
+
+    const applyLayoutAndScroll = () => {
+      const revertSize = syncHostSizeFromParent(true);
+      try {
+        fitAddonRef.current?.fit();
+        if (shouldScroll) {
+          const anchor = scrollToLatestMeaningfulLine(terminal, {
+            upwardLineOffset: isCompact ? COMPACT_PREVIEW_UPWARD_LINE_OFFSET : 0,
+          });
+          hasScrolledToBottomOnceRef.current = true;
+          logPreviewDebug('anchor-after-chunk', {
+            shouldScroll,
+            autoScrollRef: autoScrollRef.current,
+            oldContentLength: previousContent.length,
+            newContentLength: nextContent.length,
+            anchor,
+          });
+        }
+      } catch (error) {
+        console.warn('[TerminalStreamView] Failed to process terminal chunk:', error);
+      } finally {
+        revertSize?.();
+      }
+    };
+
+    previousContentRef.current = nextContent;
+    lastChunkRevisionRef.current = chunkRevision;
+
+    try {
+      terminal.write(chunk, applyLayoutAndScroll);
+    } catch (error) {
+      console.warn('[TerminalStreamView] Failed to write chunk to terminal:', error);
+    }
+  }, [chunk, chunkRevision, isCompact, logPreviewDebug, syncHostSizeFromParent, terminal, variant]);
 
   useEffect(() => {
     if (!terminal) {
@@ -351,6 +413,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
 
       if (shouldReset) {
         terminal.reset();
+        lastChunkRevisionRef.current = chunkRevision;
       }
       previousContentRef.current = memoizedContent;
 
@@ -376,7 +439,14 @@ export const TerminalStreamView = memo(function TerminalStreamView({
         }
       }, 100);
     }
-  }, [isCompact, memoizedContent, resolvedStreamId, terminal, syncHostSizeFromParent]);
+  }, [
+    chunkRevision,
+    isCompact,
+    memoizedContent,
+    resolvedStreamId,
+    terminal,
+    syncHostSizeFromParent,
+  ]);
 
   const outerClasses = useMemo(() => {
     const classes: string[] = [OUTER_BASE_CLASSES];
@@ -424,7 +494,7 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       convertEol: false,
       disableStdin: !interactiveRef.current,
       cursorBlink: Boolean(interactiveRef.current),
-      scrollback: 2000, // Reduced from 100k to save memory
+      scrollback: isCompact ? 250 : 2000,
       fontSize: isCompact ? 11 : 13,
       fontFamily:
         '"Cascadia Code", "Fira Code", "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
@@ -533,28 +603,22 @@ export const TerminalStreamView = memo(function TerminalStreamView({
       resizeObserver.observe(containerNode);
     }
 
-    scrollDisposableRef.current = terminal.onScroll(position => {
-      if (isCompact) {
-        // Preview/compact streams should always keep following the latest content.
-        autoScrollRef.current = true;
-        logPreviewDebug('onScroll-compact-force-autoscroll', {
-          position,
-          bufferLength: terminal.buffer.active?.length ?? 0,
-          rows: terminal.rows,
-        });
-        return;
-      }
-      try {
-        const buffer = terminal.buffer.active;
-        const bufferLength = buffer?.length ?? 0;
-        const maxScroll = Math.max(bufferLength - terminal.rows, 0);
-        // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
-        autoScrollRef.current = position >= maxScroll - 10;
-      } catch (error) {
-        console.warn('[TerminalStreamView] Failed to evaluate scroll position:', error);
-        // Don't disable autoscroll on error - preserve previous state
-      }
-    });
+    if (!isCompact) {
+      scrollDisposableRef.current = terminal.onScroll(position => {
+        try {
+          const buffer = terminal.buffer.active;
+          const bufferLength = buffer?.length ?? 0;
+          const maxScroll = Math.max(bufferLength - terminal.rows, 0);
+          // Allow autoscroll when within 10 rows of bottom (more lenient than 1 row)
+          autoScrollRef.current = position >= maxScroll - 10;
+        } catch (error) {
+          console.warn('[TerminalStreamView] Failed to evaluate scroll position:', error);
+          // Don't disable autoscroll on error - preserve previous state
+        }
+      });
+    } else {
+      autoScrollRef.current = true;
+    }
 
     const handleFocusRequest = () => {
       if (interactiveRef.current) {

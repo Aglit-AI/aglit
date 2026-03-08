@@ -10,6 +10,7 @@ import { useLiveStreamStore } from '../../../stores/liveStreamStore';
 import { SecureImage } from '../../shared/SecureMedia';
 import { StreamFooter } from '../../shared/StreamFooter';
 import { TerminalStreamView } from './TerminalStreamView';
+import { capTerminalContentForVariant } from './terminalContentLimits';
 
 export type ClickOverlay = { xPercent: number; yPercent: number };
 
@@ -108,6 +109,13 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
   );
   const logTerminalPreviewDebug = useCallback(
     (message: string, payload?: Record<string, unknown>) => {
+      if (
+        typeof window === 'undefined' ||
+        (window as unknown as { __AGLIT_DEBUG_TERMINAL_PREVIEW__?: boolean })
+          .__AGLIT_DEBUG_TERMINAL_PREVIEW__ !== true
+      ) {
+        return;
+      }
       console.info(`[ToolTerminalPreviewDebug:${streamId ?? 'unknown'}] ${message}`, payload ?? {});
     },
     [streamId]
@@ -412,7 +420,10 @@ export const ToolLiveStreamPreview = memo(function ToolLiveStreamPreview({
         // the .ansi asset is still being written), or if it contains only control codes (renders blank).
         // Also don't clear on transient fetch issues.
         setTerminalContent(prev => {
-          const normalized = typeof content === 'string' ? content : '';
+          const normalized = capTerminalContentForVariant(
+            typeof content === 'string' ? content : '',
+            'compact'
+          );
           if (!hasVisibleTerminalText(normalized)) {
             return prev && hasVisibleTerminalText(prev) ? prev : null;
           }

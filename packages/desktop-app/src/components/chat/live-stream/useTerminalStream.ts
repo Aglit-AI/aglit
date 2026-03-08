@@ -15,6 +15,7 @@ import {
 } from '../../../utils/requestEncryption';
 import { getSigningHeaders } from '../../../utils/requestSigning';
 import { ENABLE_SESSION_DEBUG_LOGS } from '../../../utils/debugFlags';
+import { appendTerminalChunk, capTerminalContentForVariant } from './terminalContentLimits';
 
 /** Internal status for SSE connection state */
 type InternalStreamStatus = 'connecting' | 'live' | 'replay' | 'ended' | 'error';
@@ -43,6 +44,7 @@ interface UseTerminalStreamResult {
 
 const INITIAL_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 5000;
+const TERMINAL_CONTENT_VARIANT = 'full' as const;
 
 const getGlobalAgentId = (): string | null => {
   if (typeof window === 'undefined') {
@@ -380,7 +382,10 @@ export function useTerminalStream({
 
               const isReplay = parsed.replay === true;
               if (isReplay) {
-                const replayContent = typeof parsed.data === 'string' ? parsed.data : '';
+                const replayContent = capTerminalContentForVariant(
+                  typeof parsed.data === 'string' ? parsed.data : '',
+                  TERMINAL_CONTENT_VARIANT
+                );
                 setContent(replayContent);
                 contentRef.current = replayContent;
                 setLastChunk(null);
@@ -396,11 +401,18 @@ export function useTerminalStream({
                 const chunk = parsed.content ?? parsed.data ?? '';
                 if (chunk.length > 0) {
                   if (isFirstMessageRef.current) {
-                    contentRef.current = chunk;
-                    setContent(chunk);
+                    contentRef.current = capTerminalContentForVariant(
+                      chunk,
+                      TERMINAL_CONTENT_VARIANT
+                    );
+                    setContent(contentRef.current);
                     isFirstMessageRef.current = false;
                   } else {
-                    contentRef.current += chunk;
+                    contentRef.current = appendTerminalChunk(
+                      contentRef.current,
+                      chunk,
+                      TERMINAL_CONTENT_VARIANT
+                    );
                     setContent(contentRef.current);
                   }
                   setLastChunk(chunk);
@@ -467,7 +479,7 @@ export function useTerminalStream({
 
   // Update content ref when content changes
   useEffect(() => {
-    contentRef.current = content;
+    contentRef.current = capTerminalContentForVariant(content, TERMINAL_CONTENT_VARIANT);
   }, [content]);
 
   // Note: User input logging to chat history was previously done via /chats/{sessionId}/user-message

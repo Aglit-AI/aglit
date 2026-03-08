@@ -4865,10 +4865,19 @@ export function createPackageResourcesRouter(
             references,
           });
         } catch (error) {
-          res.status(400).json({
+          const message =
+            error instanceof Error ? error.message : 'Failed to sync server package pointers.';
+          const authError =
+            /401\b/.test(message) ||
+            /unauthorized/i.test(message) ||
+            /expired google access token/i.test(message) ||
+            /active oauth session/i.test(message) ||
+            /sign in to sync server packages/i.test(message);
+
+          res.status(authError ? 200 : 400).json({
             success: false,
-            error:
-              error instanceof Error ? error.message : 'Failed to sync server package pointers.',
+            error: message,
+            ...(authError ? { needsAuthentication: true } : {}),
           });
         }
       },

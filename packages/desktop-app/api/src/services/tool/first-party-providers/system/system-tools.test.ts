@@ -27,6 +27,10 @@ function createProviderWithStubs(options?: {
   agentService?: Partial<{
     approvePendingTool: jest.Mock;
     rejectPendingTool: jest.Mock;
+    getAgent: jest.Mock;
+  }>;
+  sessionTodoService?: Partial<{
+    checkCanFinalize: jest.Mock;
   }>;
   desktopService?: Record<string, unknown>;
   systemSettingsService?: Record<string, unknown>;
@@ -41,7 +45,12 @@ function createProviderWithStubs(options?: {
   const agentService = {
     approvePendingTool: jest.fn().mockResolvedValue({ success: true }),
     rejectPendingTool: jest.fn().mockResolvedValue({ success: true }),
+    getAgent: jest.fn().mockResolvedValue(null),
     ...(options?.agentService ?? {}),
+  };
+  const sessionTodoService = {
+    checkCanFinalize: jest.fn().mockResolvedValue({ canFinalize: true }),
+    ...(options?.sessionTodoService ?? {}),
   };
 
   return new SystemToolsProvider(
@@ -54,7 +63,7 @@ function createProviderWithStubs(options?: {
     {} as any, // TaskWebhookService
     {} as any, // ChatHistoryService
     {} as any, // ConversationSearchService
-    {} as any, // SessionTodoService
+    sessionTodoService as any, // SessionTodoService
     {} as any, // RemoteAccessService
     {} as any, // ApiKeyService
     {} as any, // AgentSyncService
@@ -522,6 +531,51 @@ describe('SystemToolsProvider voice helpers', () => {
 describe('SystemToolsProvider approval gating', () => {
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('persists awaiting-user state after respond_to_user finalization', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `respond-to-user-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-awaiting-followup';
+    const sessionDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(sessionDir, { recursive: true });
+      fs.writeFileSync(
+        path.join(sessionDir, 'session-config.json'),
+        JSON.stringify({ createdAt: new Date().toISOString() }, null, 2),
+        'utf-8'
+      );
+
+      const provider = createProviderWithStubs();
+      const result = await provider.executeTool(
+        'p1_system',
+        {
+          action: 'respond_to_user',
+          finalMessage: 'Need the target workflow before I can continue.',
+          followUpSuggestions: ['Share the target website and workflow'],
+        },
+        {
+          id: 'exec-respond-1',
+          sessionId,
+          agentId,
+        } as any
+      );
+
+      expect(result.isError).toBe(false);
+
+      const sessionConfig = JSON.parse(
+        fs.readFileSync(path.join(sessionDir, 'session-config.json'), 'utf-8')
+      );
+      expect(sessionConfig.respondedAt).toEqual(expect.any(String));
+      expect(sessionConfig.awaitingUserMessage).toBe(true);
+      expect(sessionConfig.hiddenUntilUserMessage).toBe(false);
+      expect(sessionConfig.autoApproveTools).toBe(false);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   it('requires biometric approval for local tool approvals', async () => {

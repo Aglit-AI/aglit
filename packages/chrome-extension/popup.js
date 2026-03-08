@@ -793,7 +793,9 @@ async function loadScripts() {
     const scripts = Array.isArray(response.scripts) ? response.scripts : [];
 
     scriptItems = scripts.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    setScriptsHintVisible(response.userScriptsSupported === true && !response.userScriptsEnabled);
+    setScriptsHintVisible(
+      response.userScriptsSupported === true && response.userScriptsConfigured === false
+    );
     renderScripts();
   } catch {
     scriptsSubtitle.textContent = t('scriptsUnavailable');

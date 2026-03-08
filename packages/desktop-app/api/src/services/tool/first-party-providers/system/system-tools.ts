@@ -2513,6 +2513,10 @@ export class SystemToolsProvider {
           context.sessionId
         );
         await updateSessionAgentMode(sessionPath, { autoApproveTools: false });
+        await updateSessionPrewarmState(sessionPath, {
+          awaitingUserMessage: true,
+          hiddenUntilUserMessage: false,
+        });
         await updateSessionLearningState(sessionPath, {
           respondedAt: new Date().toISOString(),
         });

@@ -321,7 +321,14 @@ export function UnifiedSetupWizard({
         : 'Detected: user scripts are disabled in Chrome.';
     }
 
-    if (status?.userScriptsEnabled === false) {
+    if (status?.userScriptsConfigured === true) {
+      if (status?.userScriptsEnabled === false && lastError) {
+        return `Detected: user scripts are enabled in Chrome, but registration failed. ${lastError}`;
+      }
+      return null;
+    }
+
+    if (status?.userScriptsEnabled === false || status?.userScriptsConfigured === false) {
       return lastError
         ? `Detected: user scripts are not enabled yet. ${lastError}`
         : 'Detected: user scripts are supported, but not enabled yet.';

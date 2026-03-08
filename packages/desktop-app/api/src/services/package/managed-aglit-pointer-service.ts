@@ -48,6 +48,69 @@ interface LoadedPackageContext {
   source: SourceMode;
 }
 
+function buildReferenceCounts(context: LoadedPackageContext): PackageReferenceRecord['counts'] {
+  return {
+    agents: context.manifest.resources.agents.length,
+    tasks: context.manifest.resources.tasks.length,
+    browserProfiles: 0,
+    terminalProfiles: 0,
+    desktopAppProfiles: 0,
+    customTools: context.manifest.resources.customTools.length,
+    skills: context.manifest.resources.skills.length,
+    widgets: context.manifest.resources.widgets.length,
+  };
+}
+
+function buildEffectiveReference(
+  reference: PackageReferenceRecord,
+  context: LoadedPackageContext
+): PackageReferenceRecord {
+  return {
+    ...reference,
+    slug: context.manifest.slug,
+    displayName: context.manifest.displayName ?? reference.displayName,
+    version: context.manifest.version ?? reference.version,
+    source: context.source,
+    counts: buildReferenceCounts(context),
+  };
+}
+
+function isPackageManifestExportCandidate(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  const slug = typeof candidate.slug === 'string' ? candidate.slug.trim() : '';
+  const companyId = typeof candidate.companyId === 'string' ? candidate.companyId.trim() : '';
+  const companyName = typeof candidate.companyName === 'string' ? candidate.companyName.trim() : '';
+  const resources =
+    candidate.resources && typeof candidate.resources === 'object'
+      ? (candidate.resources as Record<string, unknown>)
+      : null;
+
+  return Boolean(slug && companyId && companyName && resources);
+}
+
+function selectManifestExport(
+  moduleExports: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  const preferredCandidates = [moduleExports.AGLIT_AGLIT_PACKAGE, moduleExports.default];
+  for (const candidate of preferredCandidates) {
+    if (isPackageManifestExportCandidate(candidate)) {
+      return candidate;
+    }
+  }
+
+  for (const candidate of Object.values(moduleExports)) {
+    if (isPackageManifestExportCandidate(candidate)) {
+      return candidate;
+    }
+  }
+
+  return undefined;
+}
+
 export interface PackageReferenceRecord {
   id: string;
   slug: string;
@@ -661,9 +724,7 @@ async function loadPackageManifest(
       const manifestUrl = pathToFileURL(manifestPath);
       manifestUrl.searchParams.set('v', Date.now().toString());
       const moduleExports = (await import(manifestUrl.toString())) as Record<string, unknown>;
-      const rawManifest =
-        (moduleExports.AGLIT_AGLIT_PACKAGE as Record<string, unknown> | undefined) ??
-        (moduleExports.default as Record<string, unknown> | undefined);
+      const rawManifest = selectManifestExport(moduleExports);
 
       const slug =
         typeof rawManifest?.slug === 'string' && rawManifest.slug.trim().length > 0
@@ -1246,30 +1307,31 @@ export async function getManagedResourcesSnapshot(
       continue;
     }
 
-    const source = buildManagedSourceDescriptor(reference);
     const context = await loadPackageContextFromReference(storageManager, reference);
     if (!context) {
       continue;
     }
+    const effectiveReference = buildEffectiveReference(reference, context);
+    const source = buildManagedSourceDescriptor(effectiveReference);
 
-    const referenceDedupKey = buildManagedReferenceDedupKey(reference, context);
+    const referenceDedupKey = buildManagedReferenceDedupKey(effectiveReference, context);
     if (referenceDedupKey) {
       const existing = seenReferenceOrigins.get(referenceDedupKey);
-      if (existing && existing.importPrefix !== reference.importPrefix) {
+      if (existing && existing.importPrefix !== effectiveReference.importPrefix) {
         // Slug/import-prefix drift can create duplicate references for the same local package root.
         // Keep the newest reference (already first due listPackageReferences sorting).
         continue;
       }
       if (!existing) {
         seenReferenceOrigins.set(referenceDedupKey, {
-          referenceId: reference.id,
-          importPrefix: reference.importPrefix,
+          referenceId: effectiveReference.id,
+          importPrefix: effectiveReference.importPrefix,
         });
       }
     }
-    effectiveReferences.push(reference);
+    effectiveReferences.push(effectiveReference);
 
-    const selection = normalizeReferenceResourceSelection(reference.resourceSelection);
+    const selection = normalizeReferenceResourceSelection(effectiveReference.resourceSelection);
     const selectedAgents = getSelectionSet(selection, 'agents');
     const selectedTasks = getSelectionSet(selection, 'tasks');
     const selectedCustomTools = getSelectionSet(selection, 'customTools');
@@ -1280,7 +1342,12 @@ export async function getManagedResourcesSnapshot(
     const managedAgentIdsByOriginal = new Map<string, string>();
     const referenceCustomTools: ManagedCustomToolResource[] = [];
     context.manifest.resources.customTools.forEach((rawTool, index) => {
-      const managedTool = toManagedCustomToolRecord(rawTool, source, reference.importPrefix, index);
+      const managedTool = toManagedCustomToolRecord(
+        rawTool,
+        source,
+        effectiveReference.importPrefix,
+        index
+      );
       if (!managedTool) {
         return;
       }
@@ -1295,7 +1362,7 @@ export async function getManagedResourcesSnapshot(
       const managedAgent = toManagedAgentResource(
         rawAgent,
         source,
-        reference.importPrefix,
+        effectiveReference.importPrefix,
         managedCustomToolOriginalIds,
         index
       );
@@ -1321,7 +1388,7 @@ export async function getManagedResourcesSnapshot(
       const managedTask = toManagedTaskResource(
         rawTask,
         source,
-        reference.importPrefix,
+        effectiveReference.importPrefix,
         managedCustomToolOriginalIds,
         managedAgentIdsByOriginal,
         index
@@ -1359,7 +1426,12 @@ export async function getManagedResourcesSnapshot(
     });
 
     context.manifest.resources.skills.forEach((rawSkill, index) => {
-      const managedSkill = toManagedSkillResource(rawSkill, source, reference.importPrefix, index);
+      const managedSkill = toManagedSkillResource(
+        rawSkill,
+        source,
+        effectiveReference.importPrefix,
+        index
+      );
       if (selectedSkills && !selectedSkills.has(managedSkill.originalId)) {
         return;
       }
@@ -1381,7 +1453,7 @@ export async function getManagedResourcesSnapshot(
       const managedWidget = toManagedWidgetResource(
         rawWidget,
         source,
-        reference.importPrefix,
+        effectiveReference.importPrefix,
         index
       );
       if (!managedWidget) {

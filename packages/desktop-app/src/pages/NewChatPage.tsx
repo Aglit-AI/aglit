@@ -10,6 +10,7 @@ import {
   SKETCH_WINDOW_NAME,
   createSketchCanvasId,
 } from '@/components/chat/sketch/sketchConstants';
+import { getScopedPackageResourceUrl } from '@/config/api';
 import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
@@ -217,6 +218,23 @@ const fileNameFromPath = (filePath: string): string => {
   const normalized = filePath.replace(/\\/g, '/');
   const lastSegment = normalized.split('/').pop()?.trim();
   return lastSegment && lastSegment.length > 0 ? lastSegment : 'attachment';
+};
+
+const resolveWorkspaceTaskIconUrl = (
+  workspace: ReturnType<typeof useAglitWorkspace>['selectedWorkspace']
+): string | undefined => {
+  if (workspace.kind !== 'reference') {
+    return undefined;
+  }
+  const rawLogo = workspace.companyLogoUrl?.trim() || '';
+  const referenceId = workspace.referenceId?.trim() || '';
+  if (!rawLogo || !referenceId) {
+    return undefined;
+  }
+  return getScopedPackageResourceUrl(
+    `/system/package-resources/references/${encodeURIComponent(referenceId)}/icon`,
+    referenceId
+  );
 };
 
 const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType: string): File => {
@@ -542,6 +560,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
     }
     return Boolean((window as any).electronAPI?.avatarMode?.enable);
   }, []);
+  const workspaceTaskIconUrl = React.useMemo(
+    () => resolveWorkspaceTaskIconUrl(selectedWorkspace),
+    [selectedWorkspace]
+  );
   const taskRailItems = React.useMemo(
     () =>
       homeTasks
@@ -550,13 +572,14 @@ export const NewChatPage = React.memo(function NewChatPage() {
           const taskName = preview.title || task.name?.trim() || 'Untitled Task';
           const taskSubtitle = preview.subtitle || task.description?.trim() || undefined;
           const suggestionTitle = toTaskSuggestionPrompt(taskName);
+          const title = useWorkspaceTaskRailOnly ? taskName : suggestionTitle || '';
           const previewImageUrl = preview.imageUrl
             ? (resolveSessionAssetSrc([preview.imageUrl]) ??
               (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
-            : undefined;
+            : workspaceTaskIconUrl;
           return {
             id: `task-${task.id}`,
-            title: suggestionTitle || '',
+            title,
             description: taskSubtitle,
             imageUrl: previewImageUrl,
             icon: ListTodo,
@@ -576,9 +599,22 @@ export const NewChatPage = React.memo(function NewChatPage() {
           };
         })
         .filter(item => {
-          return Boolean(item.title) && !isVagueSuggestionTaskTitle(item.title);
+          if (!item.title) {
+            return false;
+          }
+          if (useWorkspaceTaskRailOnly) {
+            return true;
+          }
+          return !isVagueSuggestionTaskTitle(item.title);
         }),
-    [homeTasks, runTaskMutation, showError, showSuccess]
+    [
+      homeTasks,
+      runTaskMutation,
+      showError,
+      showSuccess,
+      useWorkspaceTaskRailOnly,
+      workspaceTaskIconUrl,
+    ]
   );
   const nextSuggestionBatchKey = React.useCallback(
     (prefix: string) =>
@@ -1449,10 +1485,10 @@ export const NewChatPage = React.memo(function NewChatPage() {
               <div className="min-w-0">
                 <AglitCardRail
                   items={suggestionRailItems}
-                  animationSeconds={220}
-                  autoScrollPxPerSecond={30}
-                  autoScrollMode="loop"
-                  autoScrollDirection="right"
+                  animationSeconds={useWorkspaceTaskRailOnly ? undefined : 220}
+                  autoScrollPxPerSecond={useWorkspaceTaskRailOnly ? undefined : 30}
+                  autoScrollMode={useWorkspaceTaskRailOnly ? undefined : 'loop'}
+                  autoScrollDirection={useWorkspaceTaskRailOnly ? undefined : 'right'}
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
                   onNeedMoreItems={() => {

@@ -1179,6 +1179,25 @@ describe('ChatTool', () => {
       );
     });
 
+    it('should prefer explicit agent_id over tool context for queue_message', async () => {
+      const result: CallToolResult = await chatTool.execute(
+        {
+          action: 'queue_message',
+          agent_id: 'handshake-agent',
+          session_id: 'task-session-123',
+          message: 'Use gmail.com',
+        } as any,
+        { agentId: 'root-agent', sessionId: 'task-session-123' }
+      );
+
+      expect(result.isError).toBe(false);
+      expect(mockAgentService.getAgent).toHaveBeenCalledWith('handshake-agent');
+      expect(mockPendingUserMessageService.queue).toHaveBeenCalledWith(
+        'task-session-123',
+        'Use gmail.com'
+      );
+    });
+
     it('should handle queue service errors gracefully', async () => {
       mockPendingUserMessageService.queue.mockImplementationOnce(() => {
         throw new Error('Queue service unavailable');

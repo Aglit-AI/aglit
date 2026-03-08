@@ -1063,8 +1063,8 @@ describe('package-resources router pointer mode', () => {
     metadata.companyId = 'joinhandshake.com';
     metadata.companyName = 'Handshake';
     metadata.companyLogoUrl = 'https://joinhandshake.com/favicon.ico';
-    metadata.organizationId = 'handshake';
-    metadata.organizationName = 'Handshake';
+    metadata.organizationId = 'default-org';
+    metadata.organizationName = 'Default';
     metadata.teamId = 'default-team';
     metadata.teamName = 'Default Team';
     fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
@@ -1085,8 +1085,8 @@ describe('package-resources router pointer mode', () => {
             companyId: 'joinhandshake.com',
             companyName: 'Handshake',
             companyLogoUrl: 'https://joinhandshake.com/favicon.ico',
-            organizationId: 'handshake',
-            organizationName: 'Handshake',
+            organizationId: 'default-org',
+            organizationName: 'Default',
             teamId: 'default-team',
             teamName: 'Default Team',
           }),

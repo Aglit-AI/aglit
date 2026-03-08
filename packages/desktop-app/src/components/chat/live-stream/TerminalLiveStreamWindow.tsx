@@ -62,7 +62,14 @@ export const TerminalLiveStreamWindow = memo(function TerminalLiveStreamWindow({
   const { t } = useTypedTranslation();
   const logTerminalPreviewDebug = useCallback(
     (message: string, payload?: Record<string, unknown>) => {
-      if (variant !== 'preview') return;
+      if (
+        variant !== 'preview' ||
+        typeof window === 'undefined' ||
+        (window as unknown as { __AGLIT_DEBUG_TERMINAL_PREVIEW__?: boolean })
+          .__AGLIT_DEBUG_TERMINAL_PREVIEW__ !== true
+      ) {
+        return;
+      }
       console.info(`[TerminalLivePreviewDebug:${streamId}] ${message}`, payload ?? {});
     },
     [streamId, variant]

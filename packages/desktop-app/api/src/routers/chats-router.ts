@@ -48,6 +48,7 @@ import { ConversationSearchService } from '../services/chat/conversation-search-
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
+import { TaskService } from '../services/task/task-service';
 import { BaseRouter, BaseRouterConfig } from '../utils/base-router';
 import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
@@ -228,6 +229,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const pendingUserMessageService = container.resolve(PendingUserMessageService);
   const agentLearningService = container.resolve(AgentLearningService);
   const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
+  const taskService = container.resolve(TaskService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
@@ -1225,6 +1227,148 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const readTaskPreviewString = (
+    record: Record<string, unknown> | null | undefined,
+    key: string
+  ): string | undefined => {
+    const value = record?.[key];
+    if (typeof value !== 'string') {
+      return undefined;
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  };
+
+  const extractTaskPreviewMetadata = (
+    task: Record<string, unknown>
+  ): { title?: string; description?: string; imageUrl?: string } => {
+    const sequence =
+      task.sequence && typeof task.sequence === 'object'
+        ? (task.sequence as Record<string, unknown>)
+        : null;
+    const tool =
+      sequence?.tool && typeof sequence.tool === 'object'
+        ? (sequence.tool as Record<string, unknown>)
+        : null;
+    const config =
+      tool?.config && typeof tool.config === 'object'
+        ? (tool.config as Record<string, unknown>)
+        : null;
+    const metadata =
+      config?.metadata && typeof config.metadata === 'object'
+        ? (config.metadata as Record<string, unknown>)
+        : null;
+    const preview =
+      metadata?.uiPreview && typeof metadata.uiPreview === 'object'
+        ? (metadata.uiPreview as Record<string, unknown>)
+        : null;
+
+    return {
+      title: readTaskPreviewString(preview, 'title'),
+      description:
+        readTaskPreviewString(preview, 'subtitle') || readTaskPreviewString(preview, 'source'),
+      imageUrl: readTaskPreviewString(preview, 'imageUrl'),
+    };
+  };
+
+  const extractTaskReferenceId = (task: Record<string, unknown>): string | null => {
+    const managedSource =
+      task.managedSource && typeof task.managedSource === 'object'
+        ? (task.managedSource as Record<string, unknown>)
+        : null;
+    const directReferenceId = readTaskPreviewString(managedSource, 'referenceId');
+    if (directReferenceId) {
+      return directReferenceId;
+    }
+    const sourceUrl =
+      typeof task.managedSourceUrl === 'string' && task.managedSourceUrl.trim().length > 0
+        ? task.managedSourceUrl.trim()
+        : typeof managedSource?.sourceUrl === 'string' && managedSource.sourceUrl.trim().length > 0
+          ? managedSource.sourceUrl.trim()
+          : '';
+    if (!sourceUrl) {
+      return null;
+    }
+    try {
+      const url = new URL(sourceUrl);
+      const referenceId = url.searchParams.get('referenceId')?.trim();
+      return referenceId && referenceId.length > 0 ? referenceId : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const railFeedHandler = async (req: Request, res: Response) => {
+    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
+    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
+    const queryReferenceId =
+      typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
+    const bodyReferenceId =
+      typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
+    const agentId = (bodyAgentId ?? queryAgentId ?? '').trim();
+    const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
+    const normalizedReferenceId = referenceId.length > 0 ? referenceId.toLowerCase() : null;
+    const useWorkspaceTaskRailOnly = normalizedReferenceId !== null;
+
+    if (!agentId) {
+      return res.status(400).json({
+        success: false,
+        error: 'agentId is required',
+        personalization: null,
+        taskItems: [],
+      });
+    }
+
+    try {
+      const [personalization, tasks] = await Promise.all([
+        personalizationService.read(agentId),
+        taskService.listTasks(),
+      ]);
+      const scopedTaskItems = tasks
+        .filter(task => {
+          const taskRecord = task as unknown as Record<string, unknown>;
+          const taskReferenceId = extractTaskReferenceId(taskRecord)?.toLowerCase() ?? null;
+          if (normalizedReferenceId) {
+            return taskReferenceId === normalizedReferenceId;
+          }
+          return taskReferenceId === null;
+        })
+        .map(task => {
+          const taskRecord = task as unknown as Record<string, unknown>;
+          const preview = extractTaskPreviewMetadata(taskRecord);
+          const taskName =
+            preview.title || (typeof task.name === 'string' && task.name.trim().length > 0)
+              ? preview.title || task.name.trim()
+              : 'Untitled Task';
+          return {
+            id: task.id,
+            title: taskName,
+            description: preview.description,
+            imageUrl: preview.imageUrl,
+            isPersonalized: taskRecord.source === 'personalization',
+          };
+        });
+
+      return res.status(200).json({
+        success: true,
+        agentId,
+        ...(referenceId ? { referenceId } : {}),
+        useWorkspaceTaskRailOnly,
+        personalization,
+        taskItems: scopedTaskItems,
+      });
+    } catch (error) {
+      return res.status(500).json({
+        success: false,
+        agentId,
+        ...(referenceId ? { referenceId } : {}),
+        error: error instanceof Error ? error.message : 'Failed to load rail feed',
+        personalization: null,
+        taskItems: [],
+      });
+    }
+  };
+
   baseRouter.registerRoutes([
     {
       path: '/init',
@@ -1240,6 +1384,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/home-personalization',
       method: 'GET',
       handler: homePersonalizationHandler,
+    },
+    {
+      path: '/rail-feed',
+      method: 'GET',
+      handler: railFeedHandler,
     },
     {
       path: '/:sessionId/proactive-example-phrases',
