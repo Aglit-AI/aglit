@@ -1,5 +1,5 @@
 import { AnchoredDialog } from '@/components/AnchoredDialog';
-import { AglitCardRail } from '@/components/aglit/AglitCardRail';
+import { AglitCardRail, type AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import { AglitPageHeader } from '@/components/aglit/AglitPageHeader';
 import { AglitSelector, toPrimaryWorkspaceName } from '@/components/aglit/AglitSelector';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
@@ -14,12 +14,22 @@ import { useActiveSessionsStream } from '@/hooks/useActiveSessionsStream';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
+import {
+  MYRA_PERSONALIZATION_AGENT_ID,
+  runPersonalizationRefresh,
+} from '@/personalization/personalization-tasks';
 import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
-import { runPersonalizationRefresh } from '@/utils/personalizationRefresh';
 
 import React from 'react';
 
-import type { LiveStream, SessionTodoItem } from '@aglit-ai/types';
+import type {
+  HomeBackgroundPersonalization,
+  HomeMusicPersonalization,
+  HomePersonalization,
+  HomePersonalizationTheme,
+  LiveStream,
+  SessionTodoItem,
+} from '@aglit-ai/types';
 import { ListTodo, Loader2, RefreshCw, Sparkles } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
@@ -29,9 +39,7 @@ import type { AttachmentPayload } from '../components/chat/dialog/useChatDialogC
 import { NewChatComposer } from '../components/chat/new-chat/NewChatComposer';
 import {
   type SampledLibraryPhoto,
-  buildPersonalizedSuggestionRailItems,
-  buildRandomSuggestionRailItems,
-  mergeSuggestionStreams,
+  buildSuggestionFeedBatch,
   sampleLibraryPhotos,
 } from '../components/chat/new-chat/newChatSuggestions';
 import {
@@ -102,6 +110,21 @@ const EXCLUDED_SUGGESTION_TASK_TITLES = new Set([
   'continue previous task',
 ]);
 
+const BANNED_SUGGESTION_TASK_TITLE_PATTERNS = [
+  /^play my latest local video$/i,
+  /^play a video about the biggest story right now$/i,
+  /^play (a |the )?video\b/i,
+  /^watch (a |the )?video\b/i,
+  /^top headlines$/i,
+  /^weather details$/i,
+  /biggest story right now/i,
+  /latest local video/i,
+];
+
+const INITIAL_SUGGESTION_BATCH_COUNT = 2;
+const SUGGESTION_BATCH_PHOTO_COUNT = 8;
+const MAX_SUGGESTION_FEED_ITEMS = 72;
+
 const REQUEST_STYLE_TASK_KEYWORDS = [
   'brief',
   'digest',
@@ -122,6 +145,17 @@ const isVagueSuggestionTaskTitle = (value: string): boolean => {
     return true;
   }
   if (EXCLUDED_SUGGESTION_TASK_TITLES.has(normalized)) {
+    return true;
+  }
+  if (BANNED_SUGGESTION_TASK_TITLE_PATTERNS.some(pattern => pattern.test(normalized))) {
+    return true;
+  }
+  if (
+    /^(play|watch|open)\b/.test(normalized) &&
+    !/\b(episode|season|song|album|playlist|mix|track|audiobook|book|libby|pdf|download|spotify|youtube|netflix|hulu|max|prime|disney|podcast)\b/.test(
+      normalized
+    )
+  ) {
     return true;
   }
   return (
@@ -200,6 +234,24 @@ const decodeDataUrlToFile = (dataUrl: string, fileName: string, fallbackMimeType
     bytes[index] = binary.charCodeAt(index);
   }
   return new File([bytes], fileName, { type: mimeType });
+};
+
+const mergeSampledPhotoLists = (
+  ...lists: Array<readonly SampledLibraryPhoto[] | null | undefined>
+): SampledLibraryPhoto[] => {
+  const merged: SampledLibraryPhoto[] = [];
+  const seen = new Set<string>();
+  for (const list of lists) {
+    for (const photo of list ?? []) {
+      const key = `${photo.filePath}::${photo.assetUrl}`.trim().toLowerCase();
+      if (!key || seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      merged.push(photo);
+    }
+  }
+  return merged.slice(0, 40);
 };
 
 export const NewChatPage = React.memo(function NewChatPage() {
@@ -294,6 +346,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [sampledLibraryPhotos, setSampledLibraryPhotos] = React.useState<
     Awaited<ReturnType<typeof sampleLibraryPhotos>>
   >([]);
+  const [suggestionRailItems, setSuggestionRailItems] = React.useState<AglitCardRailItem[]>([]);
   const [activeLiveStreamId, setActiveLiveStreamId] = React.useState<string | null>(null);
   const [showChatDialog, setShowChatDialog] = React.useState(false);
   const [chatDialogMode, setChatDialogMode] = React.useState<'text' | 'voice'>('text');
@@ -307,6 +360,72 @@ export const NewChatPage = React.memo(function NewChatPage() {
   const [chatDialogKey, setChatDialogKey] = React.useState(0);
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
     useHomePersonalization(agentId);
+  const { personalization: myraPersonalization } = useHomePersonalization(
+    agentId === MYRA_PERSONALIZATION_AGENT_ID ? agentId : MYRA_PERSONALIZATION_AGENT_ID
+  );
+  const combinedPersonalization = React.useMemo<HomePersonalization | null>(() => {
+    const primary = homePersonalization;
+    const fallback = agentId === MYRA_PERSONALIZATION_AGENT_ID ? null : myraPersonalization;
+
+    if (!primary && !fallback) {
+      return null;
+    }
+
+    const pickRicherList = <T,>(
+      first: readonly T[] | undefined,
+      second: readonly T[] | undefined,
+      score: (item: T) => number
+    ): T[] | undefined => {
+      if (!first?.length) {
+        return second ? [...second] : undefined;
+      }
+      if (!second?.length) {
+        return [...first];
+      }
+      const firstScore = first.reduce((total, item) => total + score(item), 0);
+      const secondScore = second.reduce((total, item) => total + score(item), 0);
+      return firstScore >= secondScore ? [...first] : [...second];
+    };
+
+    const backgroundScore = (item: HomeBackgroundPersonalization): number =>
+      (typeof item.originalPhotoAssetUrl === 'string' &&
+      item.originalPhotoAssetUrl.trim().length > 0
+        ? 3
+        : 0) +
+      (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
+      (typeof item.locationLabel === 'string' && item.locationLabel.trim().length > 0 ? 1 : 0);
+    const musicScore = (item: HomeMusicPersonalization): number =>
+      (typeof item.title === 'string' && item.title.trim().length > 0 ? 3 : 0) +
+      (typeof item.prompt === 'string' && item.prompt.trim().length > 0 ? 2 : 0) +
+      ((typeof item.albumArtAssetUrl === 'string' && item.albumArtAssetUrl.trim().length > 0) ||
+      (typeof item.albumArtUrl === 'string' && item.albumArtUrl.trim().length > 0)
+        ? 1
+        : 0);
+
+    const resolvedBackgrounds = pickRicherList(
+      primary?.backgrounds,
+      fallback?.backgrounds,
+      backgroundScore
+    );
+    const resolvedMusic = pickRicherList(primary?.music, fallback?.music, musicScore);
+
+    const primaryTheme =
+      primary?.theme && Object.keys(primary.theme).length > 0 ? primary.theme : undefined;
+    const fallbackTheme =
+      fallback?.theme && Object.keys(fallback.theme).length > 0 ? fallback.theme : undefined;
+
+    return {
+      version: primary?.version ?? fallback?.version ?? 1,
+      updatedAt:
+        [primary?.updatedAt, fallback?.updatedAt]
+          .filter((value): value is string => Boolean(value))
+          .sort()
+          .at(-1) ?? new Date().toISOString(),
+      ...(resolvedBackgrounds ? { backgrounds: resolvedBackgrounds } : {}),
+      ...(resolvedMusic ? { music: resolvedMusic } : {}),
+      ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
+    };
+  }, [agentId, homePersonalization, myraPersonalization]);
   const activeDailyGlintSessionEntry = React.useMemo(() => {
     if (agentId !== ROOT_AGENT_ID) {
       return null;
@@ -321,8 +440,26 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return activeDailyGlintSessionEntry !== null;
   }, [activeDailyGlintSessionEntry]);
   const draftSessionPromiseRef = React.useRef<Promise<string | null> | null>(null);
+  const suggestionBatchCounterRef = React.useRef(0);
+  const appendingSuggestionBatchRef = React.useRef(false);
+  const sampledLibraryPhotosRef = React.useRef<Awaited<ReturnType<typeof sampleLibraryPhotos>>>([]);
+  const lastPersonalizationUpdateRef = React.useRef<string | null>(null);
+  const handleExamplePhraseClickRef = React.useRef<
+    | ((selection: {
+        message: string;
+        photo?: SampledLibraryPhoto;
+        enableAutopilot?: boolean;
+      }) => void)
+    | null
+  >(null);
+  const refreshRandomSuggestionsRef = React.useRef<(() => Promise<void>) | null>(null);
+  const appendSuggestionBatchRef = React.useRef<(() => Promise<void>) | null>(null);
 
-  const theme = homePersonalization?.theme;
+  React.useEffect(() => {
+    sampledLibraryPhotosRef.current = sampledLibraryPhotos;
+  }, [sampledLibraryPhotos]);
+
+  const theme = React.useMemo<HomePersonalizationTheme | undefined>(() => undefined, []);
   const themeSurfaceClassName = React.useMemo(() => {
     switch (theme?.accentPreset) {
       case 'ocean-mint':
@@ -445,18 +582,84 @@ export const NewChatPage = React.memo(function NewChatPage() {
         }),
     [homeTasks, runTaskMutation, showError, showSuccess]
   );
+  const nextSuggestionBatchKey = React.useCallback(
+    (prefix: string) =>
+      `${prefix}-${Date.now().toString(36)}-${suggestionBatchCounterRef.current++}`,
+    []
+  );
+  const buildSuggestionBatch = React.useCallback(
+    (photos: readonly SampledLibraryPhoto[], batchKey: string) =>
+      buildSuggestionFeedBatch(
+        {
+          batchKey,
+          personalization: combinedPersonalization,
+          photos: [...photos],
+          taskItems: taskRailItems,
+        },
+        selection => {
+          handleExamplePhraseClickRef.current?.(selection);
+        }
+      ),
+    [combinedPersonalization, taskRailItems]
+  );
   const refreshRandomSuggestions = React.useCallback(async () => {
     setRefreshingSuggestedTasks(true);
     try {
-      const photos = await sampleLibraryPhotos(5);
-      setSampledLibraryPhotos(photos);
+      const photoBatches = await Promise.all(
+        Array.from({ length: INITIAL_SUGGESTION_BATCH_COUNT }, () =>
+          sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT)
+        )
+      );
+      const mergedPhotos = mergeSampledPhotoLists(...photoBatches);
+      setSampledLibraryPhotos(mergedPhotos);
+      const nextItems = photoBatches.flatMap((batch, index) =>
+        buildSuggestionBatch(
+          batch.length > 0 ? batch : mergedPhotos,
+          nextSuggestionBatchKey(`refresh-${index}`)
+        )
+      );
+      setSuggestionRailItems(nextItems.slice(0, MAX_SUGGESTION_FEED_ITEMS));
     } catch (error) {
       console.error('[NewChatPage] Failed to sample library photos:', error);
       showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
     } finally {
       setRefreshingSuggestedTasks(false);
     }
-  }, [showError]);
+  }, [buildSuggestionBatch, nextSuggestionBatchKey, showError]);
+
+  const appendSuggestionBatch = React.useCallback(async () => {
+    if (appendingSuggestionBatchRef.current) {
+      return;
+    }
+    appendingSuggestionBatchRef.current = true;
+    try {
+      const freshPhotos = await sampleLibraryPhotos(SUGGESTION_BATCH_PHOTO_COUNT);
+      const combinedPhotos = mergeSampledPhotoLists(sampledLibraryPhotosRef.current, freshPhotos);
+      setSampledLibraryPhotos(combinedPhotos);
+      const batch = buildSuggestionBatch(
+        freshPhotos.length > 0 ? freshPhotos : combinedPhotos,
+        nextSuggestionBatchKey('append')
+      );
+      setSuggestionRailItems(previous => {
+        const combined = [...previous, ...batch];
+        return combined.length > MAX_SUGGESTION_FEED_ITEMS
+          ? combined.slice(combined.length - MAX_SUGGESTION_FEED_ITEMS)
+          : combined;
+      });
+    } catch (error) {
+      console.error('[NewChatPage] Failed to append suggestion batch:', error);
+    } finally {
+      appendingSuggestionBatchRef.current = false;
+    }
+  }, [buildSuggestionBatch, nextSuggestionBatchKey]);
+
+  React.useEffect(() => {
+    refreshRandomSuggestionsRef.current = refreshRandomSuggestions;
+  }, [refreshRandomSuggestions]);
+
+  React.useEffect(() => {
+    appendSuggestionBatchRef.current = appendSuggestionBatch;
+  }, [appendSuggestionBatch]);
 
   const handlePersonalizeSuggestions = React.useCallback(async () => {
     if (refreshingSuggestedTasks || hasActiveDailyGlintRun) {
@@ -466,14 +669,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
     setRefreshingSuggestedTasks(true);
     try {
       await runPersonalizationRefresh({
-        kind: 'tasks',
         agentId,
       });
-      showSuccess('Personalized suggestions refresh started.');
+      showSuccess('Personalization refresh started.');
     } catch (error) {
       console.error('[NewChatPage] Failed to start personalized suggestion refresh:', error);
       showError(
-        error instanceof Error ? error.message : 'Failed to start personalized suggestion refresh.'
+        error instanceof Error ? error.message : 'Failed to start personalization refresh.'
       );
     } finally {
       setRefreshingSuggestedTasks(false);
@@ -653,8 +855,38 @@ export const NewChatPage = React.memo(function NewChatPage() {
   }, [draftSessionId, refreshQueuedMessages]);
 
   React.useEffect(() => {
-    void refreshRandomSuggestions();
-  }, [refreshRandomSuggestions, selectedWorkspace.id]);
+    void refreshRandomSuggestionsRef.current?.();
+  }, [selectedWorkspace.id]);
+
+  React.useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      void appendSuggestionBatchRef.current?.();
+    }, 18000);
+    return () => {
+      window.clearInterval(intervalId);
+    };
+  }, [selectedWorkspace.id]);
+
+  React.useEffect(() => {
+    const updatedAt = combinedPersonalization?.updatedAt ?? null;
+    if (!updatedAt || updatedAt === lastPersonalizationUpdateRef.current) {
+      return;
+    }
+    lastPersonalizationUpdateRef.current = updatedAt;
+    if (sampledLibraryPhotosRef.current.length === 0) {
+      return;
+    }
+    const batch = buildSuggestionBatch(
+      sampledLibraryPhotosRef.current,
+      nextSuggestionBatchKey('personalized')
+    );
+    setSuggestionRailItems(previous => {
+      const combined = [...previous, ...batch];
+      return combined.length > MAX_SUGGESTION_FEED_ITEMS
+        ? combined.slice(combined.length - MAX_SUGGESTION_FEED_ITEMS)
+        : combined;
+    });
+  }, [buildSuggestionBatch, combinedPersonalization?.updatedAt, nextSuggestionBatchKey]);
 
   const openOverlay = React.useCallback(
     async (
@@ -834,40 +1066,12 @@ export const NewChatPage = React.memo(function NewChatPage() {
     ]
   );
 
-  const randomSuggestionRailItems = React.useMemo(
-    () =>
-      buildRandomSuggestionRailItems(
-        {
-          photos: sampledLibraryPhotos,
-          taskItems: taskRailItems,
-        },
-        selection => {
-          void handleExamplePhraseClick(selection);
-        }
-      ),
-    [handleExamplePhraseClick, sampledLibraryPhotos]
-  );
-  const personalizedSuggestionRailItems = React.useMemo(
-    () =>
-      buildPersonalizedSuggestionRailItems(
-        {
-          personalization: homePersonalization,
-          taskItems: taskRailItems,
-        },
-        selection => {
-          void handleExamplePhraseClick(selection);
-        }
-      ),
-    [handleExamplePhraseClick, homePersonalization, taskRailItems]
-  );
-  const suggestionRailItems = React.useMemo(() => {
-    const merged = mergeSuggestionStreams(
-      personalizedSuggestionRailItems,
-      randomSuggestionRailItems,
-      10
-    );
-    return merged;
-  }, [personalizedSuggestionRailItems, randomSuggestionRailItems]);
+  React.useEffect(() => {
+    handleExamplePhraseClickRef.current = selection => {
+      void handleExamplePhraseClick(selection);
+    };
+  }, [handleExamplePhraseClick]);
+
   const handleSubmit = React.useCallback(async () => {
     const hasLaunchContent =
       draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
@@ -1175,7 +1379,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         agentId={agentId}
         sessionId={draftSessionId}
         onPersonalizationChange={setHomePersonalization}
-        personalization={homePersonalization}
+        personalization={combinedPersonalization}
       />
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />

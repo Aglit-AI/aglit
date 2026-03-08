@@ -1,6 +1,6 @@
 import type { AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import type { HomePersonalization } from '@aglit-ai/types';
-import { Newspaper, Sparkles } from 'lucide-react';
+import { Newspaper, Sparkles, Terminal } from 'lucide-react';
 
 export type SampledLibraryPhoto = {
   filePath: string;
@@ -24,6 +24,16 @@ type PersonalizedSuggestionBuilderOptions = {
   personalization: HomePersonalization | null;
   taskItems: AglitCardRailItem[];
 };
+
+type SuggestionFeedBatchOptions = {
+  batchKey: string;
+  personalization: HomePersonalization | null;
+  photos: SampledLibraryPhoto[];
+  taskItems: AglitCardRailItem[];
+};
+
+const PERSONALIZED_TASK_BATCH_LIMIT = 10;
+const PERSONALIZED_TASK_REPEAT_INTERVAL = 5;
 
 type ImageStyleDefinition = {
   id: string;
@@ -51,7 +61,8 @@ type UtilityTaskDefinition = {
   id: string;
   title: string;
   prompt: string;
-  domain: string;
+  domain?: string;
+  icon?: AglitCardRailItem['icon'];
 };
 
 const IMAGE_STYLES: ImageStyleDefinition[] = [
@@ -535,6 +546,93 @@ const UTILITY_TASKS: UtilityTaskDefinition[] = [
   },
 ];
 
+const TERMINAL_UTILITY_TASKS: UtilityTaskDefinition[] = [
+  {
+    id: 'what-is-using-up-disk-space',
+    title: 'What is using up disk space?',
+    prompt: 'What is using up disk space?',
+    icon: Terminal,
+  },
+  {
+    id: 'summarize-latest-pdf',
+    title: 'Summarize the last PDF in my Downloads',
+    prompt: 'Summarize the last PDF in my Downloads.',
+    icon: Terminal,
+  },
+  {
+    id: 'summarize-latest-desktop-pdf',
+    title: 'Summarize the last PDF on my Desktop',
+    prompt: 'Summarize the last PDF on my Desktop.',
+    icon: Terminal,
+  },
+  {
+    id: 'extract-latest-pdf-action-items',
+    title: 'Pull the action items out of the last PDF I downloaded',
+    prompt: 'Pull the action items out of the last PDF I downloaded.',
+    icon: Terminal,
+  },
+  {
+    id: 'compare-latest-pdfs',
+    title: 'Compare the two newest PDFs in Downloads',
+    prompt: 'Compare the two newest PDFs in Downloads.',
+    icon: Terminal,
+  },
+  {
+    id: 'find-recent-contract-pdf',
+    title: 'Find the contract or invoice PDF I downloaded recently',
+    prompt: 'Find the contract or invoice PDF I downloaded recently.',
+    icon: Terminal,
+  },
+  {
+    id: 'find-latest-download',
+    title: 'Find the file I downloaded most recently',
+    prompt: 'Find the file I downloaded most recently.',
+    icon: Terminal,
+  },
+  {
+    id: 'largest-folder-on-laptop',
+    title: 'Open the folder that is taking the most space',
+    prompt: 'Find the folder that is taking the most space and open it.',
+    icon: Terminal,
+  },
+  {
+    id: 'make-the-text-on-my-laptop-larger',
+    title: 'Make the text on my laptop larger',
+    prompt: 'Make the text on my laptop larger.',
+    icon: Terminal,
+  },
+  {
+    id: 'which-apps-are-using-the-most-memory',
+    title: 'Which apps are using the most memory right now?',
+    prompt: 'Which apps are using the most memory right now?',
+    icon: Terminal,
+  },
+  {
+    id: 'which-apps-are-using-the-most-cpu',
+    title: 'Which apps are using the most CPU right now?',
+    prompt: 'Which apps are using the most CPU right now?',
+    icon: Terminal,
+  },
+  {
+    id: 'which-apps-are-using-my-network',
+    title: 'Which apps are using my network right now?',
+    prompt: 'Which apps are using my network right now?',
+    icon: Terminal,
+  },
+  {
+    id: 'what-is-keeping-my-laptop-awake',
+    title: 'What is keeping my laptop awake?',
+    prompt: 'What is keeping my laptop awake?',
+    icon: Terminal,
+  },
+  {
+    id: 'why-is-my-laptop-running-hot',
+    title: 'Why is my laptop running hot?',
+    prompt: 'Why is my laptop running hot?',
+    icon: Terminal,
+  },
+];
+
 const toDomainFaviconUrl = (domain: string): string =>
   `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
 
@@ -617,6 +715,52 @@ export const mergeSuggestionStreams = (
   return uniqueBy([...blended, ...remaining], item => item.id).slice(0, maxItems);
 };
 
+const injectPersonalizedTaskCadence = (
+  baseItems: readonly AglitCardRailItem[],
+  personalizedTaskItems: readonly AglitCardRailItem[],
+  repeatInterval: number,
+  maxItems: number
+): AglitCardRailItem[] => {
+  if (personalizedTaskItems.length === 0 || repeatInterval <= 0) {
+    return baseItems.slice(0, maxItems);
+  }
+
+  const slottedTaskCount = Math.min(
+    personalizedTaskItems.length,
+    Math.floor(maxItems / repeatInterval)
+  );
+  if (slottedTaskCount <= 0) {
+    return baseItems.slice(0, maxItems);
+  }
+
+  const result: AglitCardRailItem[] = [];
+  let baseIndex = 0;
+  let taskIndex = 0;
+
+  for (let slot = 1; slot <= maxItems; slot += 1) {
+    if (slot % repeatInterval === 0 && taskIndex < slottedTaskCount) {
+      result.push(personalizedTaskItems[taskIndex]);
+      taskIndex += 1;
+      continue;
+    }
+
+    if (baseIndex < baseItems.length) {
+      result.push(baseItems[baseIndex]);
+      baseIndex += 1;
+      continue;
+    }
+
+    if (taskIndex < slottedTaskCount) {
+      result.push(personalizedTaskItems[taskIndex]);
+      taskIndex += 1;
+    }
+  }
+
+  const remaining = [...baseItems.slice(baseIndex), ...personalizedTaskItems.slice(taskIndex)];
+
+  return uniqueBy([...result, ...remaining], item => item.id).slice(0, maxItems);
+};
+
 const createWaveformBars = (seed: string): number[] => {
   const codes = seed.split('').map(char => char.charCodeAt(0));
   return Array.from({ length: 20 }, (_, index) => {
@@ -636,12 +780,122 @@ const truncate = (value: string | undefined, max = 88): string | undefined => {
   return normalized.length > max ? `${normalized.slice(0, max - 3).trimEnd()}...` : normalized;
 };
 
+const appendBatchKey = (id: string, batchKey: string): string => `${id}-${batchKey}`;
+
+const normalizePrompt = (value: string | undefined): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.trim().replace(/\s+/g, ' ');
+  return normalized || undefined;
+};
+
+const GENERIC_PERSONALIZED_MUSIC_TITLE_PATTERNS = [
+  /^suno-audio(?:\s*\(\d+\))?$/i,
+  /^music-\d+$/i,
+  /^track(?:\s*\d+)?$/i,
+  /^generated song$/i,
+];
+
+const hasMeaningfulMusicTitle = (value: string | undefined): boolean => {
+  const normalized = normalizePrompt(value);
+  return Boolean(
+    normalized &&
+    !GENERIC_PERSONALIZED_MUSIC_TITLE_PATTERNS.some(pattern => pattern.test(normalized))
+  );
+};
+
+const isStrongPersonalizedMusicItem = (
+  item: NonNullable<HomePersonalization['music']>[number]
+): boolean =>
+  Boolean(
+    normalizePrompt(item.spotifyTrackUrl) ||
+    hasMeaningfulMusicTitle(item.title) ||
+    normalizePrompt(item.prompt) ||
+    normalizePrompt(item.artist) ||
+    normalizePrompt(item.albumArtAssetUrl) ||
+    normalizePrompt(item.albumArtUrl)
+  );
+
+const isStrongPersonalizedBackgroundItem = (
+  item: NonNullable<HomePersonalization['backgrounds']>[number]
+): boolean =>
+  Boolean(
+    normalizePrompt(item.prompt) ||
+    normalizePrompt(item.locationLabel) ||
+    normalizePrompt(item.originalPhotoAssetUrl) ||
+    normalizePrompt(item.originalPhotoFilePath) ||
+    item.source === 'generated' ||
+    item.source === 'photo_edit' ||
+    (normalizePrompt(item.provider) && normalizePrompt(item.provider)?.toLowerCase() !== 'local')
+  );
+
+const FALLBACK_PERSONALIZED_MUSIC_NAMES = [
+  'Late Night Drive',
+  'Fresh Start',
+  'Cloud City',
+  'Sunday Reset',
+  'Neon Focus',
+];
+
+const buildPersonalizedMusicName = (
+  item: NonNullable<HomePersonalization['music']>[number],
+  index: number
+): string => {
+  const normalizedTitle = normalizePrompt(item.title);
+  if (hasMeaningfulMusicTitle(normalizedTitle)) {
+    return normalizedTitle!;
+  }
+  const normalizedPrompt = normalizePrompt(item.prompt);
+  if (normalizedPrompt) {
+    const simplified = normalizedPrompt
+      .replace(/^listen to me sing and /i, '')
+      .replace(/^find the top article from .+? and /i, '')
+      .replace(/^use suno to /i, '')
+      .replace(/\.$/, '')
+      .trim();
+    if (simplified.length >= 4) {
+      return simplified.charAt(0).toUpperCase() + simplified.slice(1);
+    }
+  }
+  return FALLBACK_PERSONALIZED_MUSIC_NAMES[index % FALLBACK_PERSONALIZED_MUSIC_NAMES.length]!;
+};
+
+const buildPersonalizedMusicCardTitle = (name: string): string => `Play "${name}" I made for you`;
+
+const buildPersonalizedMusicPrompt = (
+  item: NonNullable<HomePersonalization['music']>[number],
+  musicName: string
+): string => {
+  const normalizedArtist = normalizePrompt(item.artist);
+  if (normalizedArtist) {
+    return `Play the personalized song "${musicName}" by ${normalizedArtist} from my home music pack.`;
+  }
+  return `Play the personalized song "${musicName}" from my home music pack.`;
+};
+
+const buildBackgroundCardTitle = (
+  prompt: string | undefined,
+  locationLabel: string | undefined
+): string => {
+  const normalizedPrompt = normalizePrompt(prompt);
+  const normalizedLocation = normalizePrompt(locationLabel);
+  if (normalizedPrompt) {
+    return normalizedPrompt;
+  }
+  if (normalizedLocation) {
+    return `Cinematic remix from my ${normalizedLocation} photos`;
+  }
+  return 'Cinematic remix from one of my best recent photos';
+};
+
 const createImageRailItem = (
   photo: SampledLibraryPhoto,
   style: ImageStyleDefinition,
-  index: number
+  index: number,
+  batchKey: string
 ): AglitCardRailItem => ({
-  id: `random-image-${style.id}-${index}`,
+  id: appendBatchKey(`random-image-${style.id}-${index}`, batchKey),
   variant: 'image-pill',
   title: style.prompt,
   description: truncate(photo.caption || 'Random photo from your library'),
@@ -653,9 +907,10 @@ const createImageRailItem = (
 const createMusicRailItem = (
   style: MusicStyleDefinition,
   variant: ResolvedMusicVariant,
-  index: number
+  index: number,
+  batchKey: string
 ): AglitCardRailItem => ({
-  id: `random-music-${style.id}-${variant.id}-${index}`,
+  id: appendBatchKey(`random-music-${style.id}-${variant.id}-${index}`, batchKey),
   variant: 'music-wave',
   title: variant.title,
   description: undefined,
@@ -674,13 +929,17 @@ const resolveMusicVariant = (
   };
 };
 
-const createUtilityRailItem = (task: UtilityTaskDefinition, index: number): AglitCardRailItem => ({
-  id: `utility-task-${task.id}-${index}`,
-  variant: 'news-tile',
-  title: task.prompt,
+const createUtilityRailItem = (
+  task: UtilityTaskDefinition,
+  index: number,
+  batchKey: string
+): AglitCardRailItem => ({
+  id: appendBatchKey(`utility-task-${task.id}-${index}`, batchKey),
+  variant: task.domain || task.icon === Terminal ? 'news-tile' : 'default',
+  title: task.title,
   description: undefined,
-  thumbUrl: toDomainFaviconUrl(task.domain),
-  icon: Newspaper,
+  thumbUrl: task.domain ? toDomainFaviconUrl(task.domain) : undefined,
+  icon: task.icon || Newspaper,
   compact: true,
 });
 
@@ -701,6 +960,7 @@ export const DEFAULT_MUSIC_TASK_TEXT = MUSIC_STYLES.slice(0, 3).flatMap(item =>
   item.variants.map(variant => resolveMusicVariant(variant, UTILITY_TASKS[0]).prompt)
 );
 export const NEWS_SOURCE_TASK_TEXT = UTILITY_TASKS.map(item => item.prompt);
+export const TERMINAL_TASK_TEXT = TERMINAL_UTILITY_TASKS.map(item => item.prompt);
 
 export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhoto[]> {
   const response = await window.electronAPI?.invoke?.('new-chat:sample-photo-library', { count });
@@ -712,7 +972,8 @@ export async function sampleLibraryPhotos(count = 5): Promise<SampledLibraryPhot
 
 export function buildRandomSuggestionRailItems(
   options: SuggestionBuilderOptions,
-  onSelect: (selection: SuggestionSelection) => void
+  onSelect: (selection: SuggestionSelection) => void,
+  batchKey = 'default'
 ): AglitCardRailItem[] {
   const prioritizedTaskItems = uniqueBy(options.taskItems, item => item.id)
     .sort((left, right) => {
@@ -734,42 +995,48 @@ export function buildRandomSuggestionRailItems(
     .slice(0, 4);
   const photos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
   const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(3, photos.length));
-  const musicVariants = uniqueBy(
+  const newsMusicVariants = uniqueBy(
     shuffle(
-      MUSIC_STYLES.flatMap(style => {
-        const providerTask = sampleOne(UTILITY_TASKS);
-        return style.variants.map(variant => ({
+      MUSIC_STYLES.map(style => {
+        const providerTask = sampleOne(UTILITY_TASKS) ?? UTILITY_TASKS[0];
+        return {
           style,
           variant: resolveMusicVariant(
-            variant,
-            variant.id === 'news-provider' ? providerTask : undefined
+            style.variants.find(entry => entry.id === 'news-provider')!,
+            providerTask
           ),
-        }));
+        };
       })
     ),
+    item => `${item.style.id}-${item.variant.id}-${item.variant.title}`
+  ).slice(0, 2);
+  const listenMusicVariants = uniqueBy(
+    shuffle(
+      MUSIC_STYLES.map(style => ({
+        style,
+        variant: resolveMusicVariant(style.variants.find(entry => entry.id === 'listen')!),
+      }))
+    ),
     item => `${item.style.id}-${item.variant.id}`
-  ).slice(0, 3);
-  const utilityTasks = uniqueBy(shuffle(UTILITY_TASKS), task => task.id).slice(
-    0,
-    prioritizedTaskItems.length > 0 ? 1 : 2
-  );
+  ).slice(0, 1);
+  const musicVariants = shuffle([...newsMusicVariants, ...listenMusicVariants]).slice(0, 3);
+  const terminalTasks = uniqueBy(shuffle(TERMINAL_UTILITY_TASKS), task => task.id).slice(0, 3);
 
   const imageItems = photos.map((photo, index) => {
     const style = imageStyles[index] ?? IMAGE_STYLES[index % IMAGE_STYLES.length];
     return {
-      ...createImageRailItem(photo, style, index),
+      ...createImageRailItem(photo, style, index, batchKey),
       onClick: () => onSelect({ message: style.prompt, photo, enableAutopilot: true }),
     };
   });
   const musicItems = musicVariants.map(({ style, variant }, index) => ({
-    ...createMusicRailItem(style, variant, index),
+    ...createMusicRailItem(style, variant, index, batchKey),
     onClick: () =>
       onSelect({
         message: variant.prompt,
         enableAutopilot: true,
       }),
   }));
-  const utilityItems = utilityTasks.map(createUtilityRailItem);
   const homeTaskItems = prioritizedTaskItems.map(item => ({
     ...item,
     compact: true,
@@ -778,7 +1045,16 @@ export function buildRandomSuggestionRailItems(
   return uniqueBy(
     shuffle(
       withMessageHandlers(homeTaskItems, onSelect)
-        .concat(withMessageHandlers(utilityItems, onSelect, { enableAutopilot: true }))
+        .concat(
+          terminalTasks.map((task, index) => ({
+            ...createUtilityRailItem(task, index, batchKey),
+            onClick: () =>
+              onSelect({
+                message: task.prompt,
+                enableAutopilot: true,
+              }),
+          }))
+        )
         .concat(imageItems, musicItems)
     ),
     item => item.id
@@ -787,16 +1063,131 @@ export function buildRandomSuggestionRailItems(
 
 export function buildPersonalizedSuggestionRailItems(
   options: PersonalizedSuggestionBuilderOptions,
-  onSelect: (selection: SuggestionSelection) => void
+  onSelect: (selection: SuggestionSelection) => void,
+  batchKey = 'default'
 ): AglitCardRailItem[] {
-  const utility = uniqueBy(options.taskItems, item => item.id)
-    .filter(item => item.isPersonalized === true)
-    .slice(0, 5)
-    .map(item => ({
-      ...item,
-      eyebrow: item.eyebrow,
-      icon: item.icon || Sparkles,
+  const musicItems = uniqueBy(options.personalization?.music ?? [], item =>
+    [
+      normalizePrompt(item.title),
+      normalizePrompt(item.filePath),
+      normalizePrompt(item.spotifyTrackUrl),
+      normalizePrompt(item.assetUrl),
+    ]
+      .filter(Boolean)
+      .join('::')
+  )
+    .filter(isStrongPersonalizedMusicItem)
+    .slice(0, 3)
+    .map((item, index) => {
+      const musicName = buildPersonalizedMusicName(item, index);
+      return {
+        id: appendBatchKey(`personalized-music-${index}`, batchKey),
+        variant: 'music-wave' as const,
+        title: buildPersonalizedMusicCardTitle(musicName),
+        description: truncate(normalizePrompt(item.artist)),
+        imageUrl:
+          normalizePrompt(item.albumArtAssetUrl) || normalizePrompt(item.albumArtUrl) || undefined,
+        waveformBars: createWaveformBars(musicName),
+        compact: true,
+        isPersonalized: true,
+        icon: Sparkles,
+        onClick: () =>
+          onSelect({
+            message: buildPersonalizedMusicPrompt(item, musicName),
+            enableAutopilot: true,
+          }),
+      };
+    });
+
+  const backgroundItems = uniqueBy(options.personalization?.backgrounds ?? [], item =>
+    [normalizePrompt(item.assetUrl), normalizePrompt(item.filePath)].filter(Boolean).join('::')
+  )
+    .filter(
+      item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
+    )
+    .slice(0, 3)
+    .map((item, index) => ({
+      id: appendBatchKey(`personalized-background-${index}`, batchKey),
+      variant: 'image-pill' as const,
+      title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
+      description: truncate(
+        normalizePrompt(item.locationLabel) ||
+          normalizePrompt(item.provider) ||
+          'From your personalized background pack'
+      ),
+      imageUrl: item.assetUrl,
+      pillLocation: item.locationLabel,
+      compact: true,
+      isPersonalized: true,
+      icon: Sparkles,
+      onClick: () =>
+        onSelect({
+          message:
+            'Use one of my best real photos and create a striking cinematic background remix that feels personal, high-quality, and surprising. Avoid generic wallpaper output.',
+          enableAutopilot: true,
+        }),
     }));
 
-  return uniqueBy(withMessageHandlers(utility, onSelect), item => item.id);
+  return uniqueBy([...musicItems, ...backgroundItems], item => item.id);
+}
+
+const buildPersonalizedTaskRailItems = (
+  options: PersonalizedSuggestionBuilderOptions,
+  onSelect: (selection: SuggestionSelection) => void,
+  batchKey = 'default'
+): AglitCardRailItem[] =>
+  withMessageHandlers(
+    uniqueBy(options.taskItems, item => item.id)
+      .filter(item => item.isPersonalized === true)
+      .slice(0, PERSONALIZED_TASK_BATCH_LIMIT)
+      .map(item => ({
+        ...item,
+        id: appendBatchKey(item.id, batchKey),
+        eyebrow: item.eyebrow,
+        icon: item.icon || Sparkles,
+      })),
+    onSelect
+  );
+
+export function buildSuggestionFeedBatch(
+  options: SuggestionFeedBatchOptions,
+  onSelect: (selection: SuggestionSelection) => void
+): AglitCardRailItem[] {
+  const personalizedTaskItems = shuffle(
+    buildPersonalizedTaskRailItems(
+      {
+        personalization: options.personalization,
+        taskItems: options.taskItems,
+      },
+      onSelect,
+      `${options.batchKey}-personalized-tasks`
+    )
+  );
+
+  const baseItems = mergeSuggestionStreams(
+    buildPersonalizedSuggestionRailItems(
+      {
+        personalization: options.personalization,
+        taskItems: options.taskItems,
+      },
+      onSelect,
+      `${options.batchKey}-personalized-media`
+    ),
+    buildRandomSuggestionRailItems(
+      {
+        photos: options.photos,
+        taskItems: options.taskItems,
+      },
+      onSelect,
+      `${options.batchKey}-random`
+    ),
+    12
+  );
+
+  return injectPersonalizedTaskCadence(
+    baseItems,
+    personalizedTaskItems,
+    PERSONALIZED_TASK_REPEAT_INTERVAL,
+    12
+  );
 }

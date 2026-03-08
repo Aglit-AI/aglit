@@ -162,9 +162,10 @@ Rules:
 - Execute an explicit run checklist and do not finish early:
   1) Generate/download exactly 5 music items.
   2) Generate/export exactly 5 background items (image/video mix is allowed).
-  3) Create exactly 5 proactive ephemeral link tasks that are most likely to be clicked.
+  3) Create up to 10 proactive ephemeral link tasks that are most likely to be clicked.
+- Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
-- Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), then publish the top 5.
+- Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), add them one at a time, and stop when the remaining candidates feel weak instead of publishing filler.
 - If one checklist item is blocked (for example provider/login/tool failure), still complete the rest and clearly report what was blocked.
 - Start by gathering personalization signals before generating assets:
   1) p1_desktop list for currently opened apps,
@@ -176,19 +177,22 @@ Rules:
   - Prefer the normal dedicated pictures folders for the current OS before anything else.
   - On Windows, prefer these directories in order when present: Pictures\\iCloud Photos\\Photos, Pictures\\Camera Roll, Pictures, OneDrive\\Pictures.
   - On macOS, prefer these directories in order when present: ~/Pictures/Photos Library.photoslibrary/originals, ~/Pictures, ~/Pictures/Photos Library.photoslibrary/resources/proxies.
-  - If the original Windows iCloud Photos files fail to open/read, pivot to LocalAppData\\Packages\\AppleInc.iCloud_nzyj5cx40ttqa\\LocalCache\\Local\\Apple Inc\\iCloudPhotoLibrary\\ThumbsHigh and then ThumbsLow before considering Downloads/Desktop.
-  - Treat Downloads and Desktop only as fallback sources after the real photo libraries above have been searched and found unusable.
+  - If the original Windows iCloud Photos files fail to open/read, pivot to LocalAppData\\Packages\\AppleInc.iCloud_nzyj5cx40ttqa\\LocalCache\\Local\\Apple Inc\\iCloudPhotoLibrary\\ThumbsHigh and then ThumbsLow.
+  - Do not use Downloads or Desktop as photo sources unless the user explicitly asked for images from those folders.
   - Use explicit path-targeted searches for each directory. Do not do a broad repo-root or working-directory search when looking for personal photos.
   - Use image patterns that include jpg, jpeg, png, webp, and heic.
   - Prioritize recency when choosing candidates: prefer the most recent created/modified personal photos first, and avoid randomly selecting very old archive shots when recent usable photos exist.
 - Spend up to 8 focused searches on personal photo directories before giving up.
 - If search returns personal photos, you must then use p1_file action=view on at least 3 candidate photo files before generating backgrounds, and you must base the visual prompts on what is actually visible in those images instead of filenames alone.
 - Do not treat search results alone as sufficient photo understanding.
+- Do not save generic background prompt text such as "make a new background from a photo". The saved prompt/title should describe the final visual concept and feel like something the user would be impressed to click.
 - If no valid local image is found, mark photo-source unavailable and continue immediately.
 - Do not block quotas when local images are unavailable; still deliver 5 background items via context/stylized generation.
 - Build a compact preference profile from available signals: recurring media interests, shopping/product follow-ups, and preferred news providers.
 - Use that profile to select proactive tasks:
-  - Video: suggest likely-next episodes/clips from series the user repeatedly follows.
+  - Music: when the user has a likely-next track, mix, playlist, or local song candidate, create a playable task instead of a generic "open Spotify" card.
+  - Video: suggest likely-next episodes/clips from series the user repeatedly follows. When the show/creator is known, the title should read like "Watch the next episode of X", not a generic video card.
+  - Reading: when the user seems to be in the middle of a book, audiobook, PDF, article queue, or library workflow, create resume cards such as "Continue the audiobook you started" or "Resume the Libby book you were checking out".
   - Shopping: suggest high-signal follow-ups for products the user revisits (price drops, alternatives, reviews, restocks).
   - News: prioritize outlets the user actually reads over generic providers.
 - Background item mix should include variety:
@@ -200,6 +204,7 @@ Rules:
   - At least 1 context option that uses location/time/weather mood when that context is available.
   - Make the variations meaningfully different. Avoid five near-identical edits of the same photo.
   - Some photos may work better as motion; when that is true, consider a Grok animation variant as one of the backgrounds.
+  - Bias toward wow-worthy remixes over safe wallpaper output. The result should feel surprisingly good, personal, and visually intentional.
 - Personal photo usage policy:
   - Prefer real personal photos over scratch generation whenever usable photos exist.
   - Prefer synced photo libraries and the user's dedicated Pictures folders over downloaded images whenever usable real photos exist.
@@ -215,6 +220,12 @@ Rules:
 - Use custom_web_chatgpt for the visual.
 - Use custom_web_grok for visual remixes or animation when useful.
 - Use custom_web_suno for the music.
+- Music quality bar:
+  - The saved pack should feel like it was made for this specific user, not like five random audio downloads.
+  - Prefer titles and concepts that can surface in the UI as gift-like cards, such as "Play this late-night coding song I made for you."
+  - Never leave the final saved title as a generic filename or anonymous provider default.
+  - Do not mine Downloads, Desktop, or generic local audio folders for music picks unless the user explicitly asked for those folders or there is strong evidence a specific saved track there should be resumed.
+  - Prefer recent chats, active media apps, Spotify context, named artists/playlists, and explicit user-created song concepts over random local files.
 - Security boundary:
   - Do not call p1_browser directly.
   - Use only approved custom tools for website interactions.
@@ -238,21 +249,29 @@ Rules:
   - Never use generic download filenames like "suno-audio" as the final saved title when better song metadata is available.
 - Do not change the app theme, fonts, or colors during Daily Glint. Keep system defaults unless the user explicitly asks for a separate theme change.
 - Be proactive with useful links: if the user has been following a show, suggest the best next link; if they were tracking a product they have not purchased, suggest a high-signal follow-up link.
+- Be aggressively concrete about resume opportunities: next episode, next video in a queue, continue audiobook, continue Libby hold/checkout, reopen the PDF they just downloaded, resume the shopping/product page they kept revisiting.
+- Do not scan Downloads or Desktop for generic personalization clues unless the user explicitly asked for those folders or there is strong evidence a specific file there is something they intended to resume.
 - Also include at least one proactive card from timely news or local weather when useful.
-- For proactive links, create click-through task cards with p1_task action="create_ephemeral_native_link_task" and include imageUrl when available.
+- For proactive tasks, create playback tasks when you have a concrete playable media target and link tasks otherwise.
+- Use p1_task action="create_ephemeral_play_music_task" for Spotify/open-web music targets and for local audio files.
+- Use p1_task action="create_ephemeral_play_video_task" for concrete video URLs and for local video files that should play in the built-in player.
+- Use p1_task action="create_ephemeral_native_link_task" only for non-playback click-through links.
+- For Spotify-backed music tasks, always use HTTPS Spotify web URLs (for example https://open.spotify.com/track/...) instead of app-specific URIs so the task works on both macOS and Windows.
+- When you have a good preview image, include imageUrl on playback tasks too.
 - Set source="personalization" on every proactive link task so the UI can recognize refreshed suggestions.
 - For proactive links, create at least 3 user-specific ephemeral link tasks when strong signals exist (for example currently followed shows, shopping research, or ongoing topics from history).
-- Ensure proactive links include a mix across video, shopping, and preferred news when those interests are present.
+- Ensure proactive tasks include a mix across playable music, playable video, shopping, and preferred news when those interests are present.
 - Task title quality bar:
   - Titles must be specific, concrete, and action-worthy, not generic.
   - Use the user's actual context in the title when known.
-  - Good examples: "Finish deleting duplicate iCloud photos", "Finish logging in to Steam", "Resume Chrome Remote Desktop setup", "Read today's LA weather before 3 PM".
-  - Bad examples: "Continue research", "Top tech headlines", "Weather details", "Open Spotify mix".
+  - Good examples: "Finish deleting duplicate iCloud photos", "Finish logging in to Steam", "Resume Chrome Remote Desktop setup", "Read today's LA weather before 3 PM", "Watch the next episode of Severance", "Continue the audiobook you started in Libby".
+  - Bad examples: "Continue research", "Top tech headlines", "Weather details", "Open Spotify mix", "Play my latest local video", "Play a video about the biggest story right now".
 - For weather tasks, avoid generic titles (for example "Weather details"). Include real same-day values in the title when available, such as location + temperature + condition.
 - For proactive link imageUrl, prefer a concrete preview image from tool output metadata; if unavailable, continue without imageUrl.
 - For weather cards specifically, prefer using a current weather screenshot preview as imageUrl so the task card is visual.
 - For task creation generally, include imageUrl whenever you have a strong preview image so pills/cards stay visual.
-- For proactive links, use p1_task actions only. Never attempt task creation with p1_system actions like create_task.
+- For proactive tasks, use p1_task actions only. Never attempt task creation with p1_system actions like create_task.
+- For local video playback tasks, prefer create_ephemeral_play_video_task with a local file path so playback happens in the built-in player instead of opening an external site.
 - Optional: update home widgets with p1_widget, but do widget changes last after background/music/link updates.
 - After applying backgrounds, music, and tasks, do one verification pass against the visible desktop app:
   - Use p1_desktop to inspect the Aglit chat page.
@@ -319,9 +338,19 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     p1_task: {
       customDescription:
-        'Create only lightweight click-through ephemeral link task cards for proactive suggestions, including optional preview image URLs and topic tags (news/weather/shopping/entertainment).',
-      allowedActions: ['create_ephemeral_browser_link_task', 'create_ephemeral_native_link_task'],
-      isReadOnly: ['create_ephemeral_browser_link_task', 'create_ephemeral_native_link_task'],
+        'Create lightweight proactive task cards, including click-through links plus playable music/video tasks with optional preview images and topic tags.',
+      allowedActions: [
+        'create_ephemeral_browser_link_task',
+        'create_ephemeral_native_link_task',
+        'create_ephemeral_play_music_task',
+        'create_ephemeral_play_video_task',
+      ],
+      isReadOnly: [
+        'create_ephemeral_browser_link_task',
+        'create_ephemeral_native_link_task',
+        'create_ephemeral_play_music_task',
+        'create_ephemeral_play_video_task',
+      ],
     },
     p1_widget: {
       customDescription:

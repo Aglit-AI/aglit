@@ -51,6 +51,7 @@ interface AglitCardRailProps {
   autoScrollMode?: 'loop' | 'bounce';
   autoScrollDirection?: 'left' | 'right';
   scrollWithVerticalWheel?: boolean;
+  onNeedMoreItems?: () => void;
 }
 
 type RenderedRailItem = {
@@ -157,7 +158,17 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-blue-900/55 bg-slate-900/70 shadow-[0_12px_24px_-18px_rgba(15,23,42,0.95)]">
-              <Music4 className="h-4 w-4 text-cyan-100" />
+              {hasImage ? (
+                <img
+                  src={item.imageUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  loading="lazy"
+                  onError={() => setImageFailed(true)}
+                />
+              ) : (
+                <Music4 className="h-4 w-4 text-cyan-100" />
+              )}
             </div>
             <div className="min-w-0 flex-1">
               <p className="line-clamp-2 min-w-0 text-[10px] font-medium leading-4 text-slate-100">
@@ -445,11 +456,13 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   autoScrollMode = 'loop',
   autoScrollDirection = 'left',
   scrollWithVerticalWheel = false,
+  onNeedMoreItems,
 }: AglitCardRailProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const trackRef = React.useRef<HTMLDivElement | null>(null);
   const autoScrollResumeAtRef = React.useRef(0);
   const isHoveringRef = React.useRef(false);
+  const requestMoreItemsReadyRef = React.useRef(true);
   const dragStateRef = React.useRef({
     pointerId: -1,
     startX: 0,
@@ -524,6 +537,8 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       autoScrollMode === 'loop' && loopCopyCount > 0 ? totalTrackWidth / loopCopyCount : 0;
     const loopRightBoundary =
       autoScrollMode === 'loop' ? Math.min(loopWidth * 2, maxScrollLeft) : maxScrollLeft;
+    const nearingBoundaryThresholdPx =
+      autoScrollMode === 'loop' && loopWidth > 0 ? Math.max(140, loopWidth * 0.18) : 160;
 
     let frameId = 0;
     let lastTimestamp = performance.now();
@@ -539,6 +554,36 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     const forwardDirection = autoScrollDirection === 'right' ? 1 : -1;
     let direction = forwardDirection;
     let virtualScrollLeft = container.scrollLeft;
+    const maybeRequestMoreItems = (scrollLeft: number) => {
+      if (typeof onNeedMoreItems !== 'function') {
+        return;
+      }
+      const isNearBoundary =
+        autoScrollMode === 'loop' && loopWidth > 0
+          ? forwardDirection > 0
+            ? scrollLeft >= loopRightBoundary - nearingBoundaryThresholdPx
+            : scrollLeft <= nearingBoundaryThresholdPx
+          : maxScrollLeft > 0 &&
+            scrollLeft >= Math.max(0, maxScrollLeft - nearingBoundaryThresholdPx);
+
+      if (isNearBoundary) {
+        if (requestMoreItemsReadyRef.current) {
+          requestMoreItemsReadyRef.current = false;
+          onNeedMoreItems();
+        }
+        return;
+      }
+
+      const hasMovedAwayFromBoundary =
+        autoScrollMode === 'loop' && loopWidth > 0
+          ? forwardDirection > 0
+            ? scrollLeft < loopRightBoundary - nearingBoundaryThresholdPx * 1.5
+            : scrollLeft > nearingBoundaryThresholdPx * 1.5
+          : scrollLeft < Math.max(0, maxScrollLeft - nearingBoundaryThresholdPx * 1.5);
+      if (hasMovedAwayFromBoundary) {
+        requestMoreItemsReadyRef.current = true;
+      }
+    };
 
     if (autoScrollMode === 'loop' && loopWidth > 0) {
       const preferredStart = Math.min(loopWidth, maxScrollLeft);
@@ -556,6 +601,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
       container.scrollLeft = forwardDirection > 0 ? 0 : maxScrollLeft;
       virtualScrollLeft = container.scrollLeft;
     }
+    maybeRequestMoreItems(virtualScrollLeft);
 
     const tick = (timestamp: number) => {
       const elapsedMs = Math.min(timestamp - lastTimestamp, 100);
@@ -595,6 +641,8 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         }
       }
 
+      maybeRequestMoreItems(container.scrollLeft);
+
       frameId = window.requestAnimationFrame(tick);
     };
 
@@ -611,6 +659,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     layoutVersion,
     loopCopyCount,
     renderedItems.length,
+    onNeedMoreItems,
   ]);
   const beginInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) {

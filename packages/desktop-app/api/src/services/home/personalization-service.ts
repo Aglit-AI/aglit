@@ -17,6 +17,7 @@ import { PathManager } from '../../utils/path-manager';
 const PERSONALIZATION_FILE_NAME = 'home-personalization.json';
 const MAX_BACKGROUND_ITEMS = 20;
 const MAX_MUSIC_ITEMS = 50;
+const UTF8_BOM = '\uFEFF';
 const GENERIC_AUDIO_TITLE_PATTERNS = [
   /^suno-audio(?:\s*\(\d+\))?$/i,
   /^music-\d+$/i,
@@ -33,6 +34,14 @@ const sanitizeMusicTitle = (value: string | undefined): string | undefined => {
     return undefined;
   }
   return GENERIC_AUDIO_TITLE_PATTERNS.some(pattern => pattern.test(trimmed)) ? undefined : trimmed;
+};
+
+const normalizeOptionalString = (value: string | undefined): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed || undefined;
 };
 
 export interface PersonalizationBackgroundInputItem {
@@ -82,7 +91,7 @@ export class PersonalizationService {
       if (!fs.existsSync(filePath)) {
         return null;
       }
-      const raw = await fsPromises.readFile(filePath, 'utf-8');
+      const raw = stripUtf8Bom(await fsPromises.readFile(filePath, 'utf-8'));
       const parsed = JSON.parse(raw) as HomePersonalization;
       return this.normalizeHomePersonalization(parsed);
     } catch (error) {
@@ -264,6 +273,17 @@ export class PersonalizationService {
   }
 
   private normalizeHomePersonalization(value: HomePersonalization): HomePersonalization {
+    const normalizedBackgrounds = Array.isArray(value?.backgrounds)
+      ? value.backgrounds
+          .map(item => this.normalizeBackgroundItem(item))
+          .filter((item): item is HomeBackgroundPersonalization => item !== null)
+      : undefined;
+    const normalizedMusic = Array.isArray(value?.music)
+      ? value.music
+          .map(item => this.normalizeMusicItem(item))
+          .filter((item): item is HomeMusicPersonalization => item !== null)
+      : undefined;
+
     return {
       version:
         typeof value?.version === 'number' && Number.isFinite(value.version)
@@ -273,9 +293,120 @@ export class PersonalizationService {
         typeof value?.updatedAt === 'string' && value.updatedAt.trim().length > 0
           ? value.updatedAt
           : new Date().toISOString(),
-      ...(Array.isArray(value?.backgrounds) ? { backgrounds: value.backgrounds } : {}),
-      ...(Array.isArray(value?.music) ? { music: value.music } : {}),
+      ...(normalizedBackgrounds ? { backgrounds: normalizedBackgrounds } : {}),
+      ...(normalizedMusic ? { music: normalizedMusic } : {}),
       ...(value?.theme ? { theme: this.normalizeTheme(value.theme) } : {}),
+    };
+  }
+
+  private normalizeBackgroundItem(
+    item: HomeBackgroundPersonalization | null | undefined
+  ): HomeBackgroundPersonalization | null {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+
+    const assetUrl = normalizeOptionalString(item.assetUrl);
+    const filePath = normalizeOptionalString(item.filePath);
+    if (!assetUrl && !filePath) {
+      return null;
+    }
+
+    const prompt = normalizeOptionalString(item.prompt);
+    const locationLabel = normalizeOptionalString(item.locationLabel);
+    const originalPhotoFilePath = normalizeOptionalString(item.originalPhotoFilePath);
+    const originalPhotoAssetUrl = normalizeOptionalString(item.originalPhotoAssetUrl);
+    const provider = normalizeOptionalString(item.provider);
+    const source =
+      item.source === 'generated' || item.source === 'photo_edit' ? item.source : undefined;
+    const thumbnailFilePath = normalizeOptionalString(item.thumbnailFilePath);
+    const thumbnailAssetUrl = normalizeOptionalString(item.thumbnailAssetUrl);
+
+    const hasMeaningfulMetadata =
+      Boolean(prompt) ||
+      Boolean(locationLabel) ||
+      Boolean(originalPhotoFilePath) ||
+      Boolean(originalPhotoAssetUrl) ||
+      Boolean(source) ||
+      (Boolean(provider) && provider?.toLowerCase() !== 'local');
+
+    if (!hasMeaningfulMetadata) {
+      return null;
+    }
+
+    return {
+      ...item,
+      ...(filePath ? { filePath } : {}),
+      ...(assetUrl ? { assetUrl } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(provider ? { provider } : {}),
+      ...(locationLabel ? { locationLabel } : {}),
+      ...(source ? { source } : {}),
+      ...(thumbnailFilePath ? { thumbnailFilePath } : {}),
+      ...(thumbnailAssetUrl ? { thumbnailAssetUrl } : {}),
+      ...(originalPhotoFilePath ? { originalPhotoFilePath } : {}),
+      ...(originalPhotoAssetUrl ? { originalPhotoAssetUrl } : {}),
+    };
+  }
+
+  private normalizeMusicItem(
+    item: HomeMusicPersonalization | null | undefined
+  ): HomeMusicPersonalization | null {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+
+    const filePath = normalizeOptionalString(item.filePath);
+    const assetUrl = normalizeOptionalString(item.assetUrl);
+    const spotifyTrackUrl = this.normalizeSpotifyTrackUrl(item.spotifyTrackUrl);
+    const spotifyEmbedUrl =
+      normalizeOptionalString(item.spotifyEmbedUrl) ?? this.toSpotifyEmbedUrl(spotifyTrackUrl);
+    const title = sanitizeMusicTitle(item.title);
+    const prompt = normalizeOptionalString(item.prompt);
+    const artist = normalizeOptionalString(item.artist);
+    const provider = normalizeOptionalString(item.provider);
+    const albumArtFilePath = normalizeOptionalString(item.albumArtFilePath);
+    const albumArtAssetUrl = normalizeOptionalString(item.albumArtAssetUrl);
+    const albumArtUrl = normalizeOptionalString(item.albumArtUrl);
+    const source =
+      item.source === 'generated' ||
+      item.source === 'spotify' ||
+      item.source === 'mixed' ||
+      item.source === 'local'
+        ? item.source
+        : undefined;
+
+    if (!filePath && !spotifyTrackUrl) {
+      return null;
+    }
+
+    const hasMeaningfulMetadata =
+      Boolean(title) ||
+      Boolean(prompt) ||
+      Boolean(artist) ||
+      Boolean(albumArtFilePath) ||
+      Boolean(albumArtAssetUrl) ||
+      Boolean(albumArtUrl) ||
+      Boolean(spotifyTrackUrl);
+
+    if (!hasMeaningfulMetadata) {
+      return null;
+    }
+
+    return {
+      ...item,
+      ...(filePath ? { filePath } : { filePath: '' }),
+      ...(assetUrl ? { assetUrl } : { assetUrl: '' }),
+      ...(prompt ? { prompt } : {}),
+      ...(provider ? { provider } : {}),
+      ...(title ? { title } : {}),
+      ...(artist ? { artist } : {}),
+      ...(albumArtFilePath ? { albumArtFilePath } : {}),
+      ...(albumArtAssetUrl ? { albumArtAssetUrl } : {}),
+      ...(albumArtUrl ? { albumArtUrl } : {}),
+      ...(spotifyTrackUrl ? { spotifyTrackUrl } : {}),
+      ...(spotifyEmbedUrl ? { spotifyEmbedUrl } : {}),
+      ...(source ? { source } : {}),
     };
   }
 
@@ -458,4 +589,8 @@ export class PersonalizationService {
       assetUrl: `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
     };
   }
+}
+
+function stripUtf8Bom(value: string): string {
+  return value.startsWith(UTF8_BOM) ? value.slice(1) : value;
 }
