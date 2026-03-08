@@ -207,7 +207,7 @@ Rules:
   - Video: suggest likely-next episodes/clips from series the user repeatedly follows. When the show/creator is known, the title should read like "Watch the next episode of X", not a generic video card.
   - Reading: when the user seems to be in the middle of a book, audiobook, PDF, article queue, or library workflow, create resume cards such as "Continue the audiobook you started" or "Resume the Libby book you were checking out".
   - Shopping: suggest high-signal follow-ups for products the user revisits (price drops, alternatives, reviews, restocks).
-  - Food: when lunch or dinner is timely, create up to 5 setup-only food tasks using the best Yelp restaurants for the user's tastes. Use Yelp to pick the restaurants and top dishes first, then use DoorDash only to prepare a checklist-style cart suggestion for that same restaurant.
+  - Food: when lunch or dinner is timely, create up to 5 setup-only food tasks using the best Yelp restaurants for the user's tastes. Use Yelp to pick and rank the restaurants first, then gather top dishes and dish mentions from Yelp reviews, then use DoorDash only to prepare a checklist-style cart suggestion for that same restaurant. Prefer 5 distinct restaurants over duplicate variants from one place, and stop early instead of filling weak food cards.
   - News: prioritize outlets the user actually reads over generic providers.
 - Background item mix should include variety:
   - Each run should add exactly 5 new backgrounds to the existing pack, not rebuild the entire pack from scratch.
@@ -289,6 +289,7 @@ Rules:
   - Use custom_web_yelp action="find_food" first, then action="get_restaurant_details" for the strongest candidates.
   - Limit food suggestions to at most 5 restaurants in a run, and only when the recommendation is genuinely timely.
   - When you have a Yelp-backed restaurant choice, use custom_web_doordash action="make_cart" with Yelp dish suggestions when possible so the result is a DoorDash checklist only.
+  - Treat DoorDash as setup-only. The finished card should be a suggested cart/checklist seeded from Yelp-backed dishes, never a submitted order or checkout attempt.
   - If DoorDash appears signed out, blocked, or weak, still create the setup card from the Yelp-backed restaurant and top dishes only.
 - For Spotify-backed music tasks, always use HTTPS Spotify web URLs (for example https://open.spotify.com/track/...) instead of app-specific URIs so the task works on both macOS and Windows.
 - When you have a good preview image, include imageUrl on playback tasks too.
@@ -355,6 +356,18 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     { phrase: 'Give this page a new Daily Glint based on what I have been listening to lately.' },
     { phrase: 'Use one of my recent photos and remix it into pixel-art energy.' },
     { phrase: 'Make a weather-based Daily Glint from today and where I am.' },
+    {
+      phrase:
+        'Find sushi for lunch on Yelp near me and make setup-only DoorDash cards for the best spots.',
+    },
+    {
+      phrase:
+        'Pick 5 dinner places I would actually like, rank them with Yelp reviews, and build checklist carts only.',
+    },
+    {
+      phrase:
+        'Use my taste preferences to find burgers on Yelp and make DoorDash setup cards without ordering anything.',
+    },
   ],
   introductionPhrases: [],
   toolIdToAgentSpecificToolContext: {

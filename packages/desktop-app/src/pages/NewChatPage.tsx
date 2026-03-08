@@ -428,13 +428,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
     };
   }, [agentId, homePersonalization, myraPersonalization]);
-  const hasBackgroundPersonalization = React.useMemo(
-    () =>
-      Boolean(
-        combinedPersonalization?.backgrounds && combinedPersonalization.backgrounds.length > 0
-      ),
-    [combinedPersonalization?.backgrounds]
-  );
   const activeDailyGlintSessionEntry = React.useMemo(() => {
     if (agentId !== ROOT_AGENT_ID) {
       return null;
@@ -1462,7 +1455,9 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   autoScrollDirection="right"
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
-                  useGlassCards={hasBackgroundPersonalization}
+                  onNeedMoreItems={() => {
+                    void appendSuggestionBatchRef.current?.();
+                  }}
                 />
               </div>
               {!useWorkspaceTaskRailOnly ? (
@@ -1473,7 +1468,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         isOpen={personalizeDialogOpen}
                         onClose={() => setPersonalizeDialogOpen(false)}
                         title="Personalize suggestions"
-                        description="Generate tailored personalized task suggestions for this rail."
+                        description="Generate personalized music, backgrounds, task suggestions, and suggested meals based on your browser history, chat history, and opened apps."
                         widthClassName="w-[304px]"
                         compact={true}
                         secondaryAction={{

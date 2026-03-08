@@ -1,6 +1,6 @@
 import type { AglitCardRailItem } from '@/components/aglit/AglitCardRail';
 import type { HomePersonalization } from '@aglit-ai/types';
-import { Newspaper, Sparkles, Terminal } from 'lucide-react';
+import { CalendarDays, Music4, Newspaper, Sparkles, Terminal, UtensilsCrossed } from 'lucide-react';
 
 export type SampledLibraryPhoto = {
   filePath: string;
@@ -63,6 +63,22 @@ type UtilityTaskDefinition = {
   prompt: string;
   domain?: string;
   icon?: AglitCardRailItem['icon'];
+};
+
+type FoodSuggestionDefinition = {
+  id: string;
+  category: string;
+  doordashTitle: string;
+  doordashPrompt: string;
+  yelpTitle: string;
+  yelpPrompt: string;
+};
+
+type EventSuggestionDefinition = {
+  id: string;
+  category: string;
+  title: string;
+  prompt: string;
 };
 
 const IMAGE_STYLES: ImageStyleDefinition[] = [
@@ -633,12 +649,325 @@ const TERMINAL_UTILITY_TASKS: UtilityTaskDefinition[] = [
   },
 ];
 
+const FOOD_SUGGESTIONS: FoodSuggestionDefinition[] = [
+  {
+    id: 'boba',
+    category: 'Boba',
+    doordashTitle: 'Find the best boba near me and add a milk tea to my cart',
+    doordashPrompt:
+      'Find me the best boba near me and add a milk tea to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best boba near me on Yelp',
+    yelpPrompt: 'Find the best boba near me on Yelp and show me the top-reviewed spots.',
+  },
+  {
+    id: 'coffee',
+    category: 'Coffee',
+    doordashTitle: 'Find the best coffee near me and add a vanilla latte to my cart',
+    doordashPrompt:
+      'Find me the best coffee near me and add a vanilla latte to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best coffee near me on Yelp',
+    yelpPrompt: 'Find the best coffee near me on Yelp and rank the strongest spots.',
+  },
+  {
+    id: 'sushi',
+    category: 'Sushi',
+    doordashTitle: 'Find the best sushi near me and add a spicy tuna roll to my cart',
+    doordashPrompt:
+      'Find me the best sushi near me and add a spicy tuna roll to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best sushi near me on Yelp',
+    yelpPrompt: 'Find the best sushi near me on Yelp and show me the best-reviewed rolls.',
+  },
+  {
+    id: 'ramen',
+    category: 'Ramen',
+    doordashTitle: 'Find the best ramen near me and add a tonkotsu ramen to my cart',
+    doordashPrompt:
+      'Find me the best ramen near me and add a tonkotsu ramen to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best ramen near me on Yelp',
+    yelpPrompt: 'Find the best ramen near me on Yelp and rank the top bowls.',
+  },
+  {
+    id: 'tacos',
+    category: 'Tacos',
+    doordashTitle: 'Find the best tacos near me and add birria tacos to my cart',
+    doordashPrompt:
+      'Find me the best tacos near me and add birria tacos to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best tacos near me on Yelp',
+    yelpPrompt: 'Find the best tacos near me on Yelp and show the top taco spots.',
+  },
+  {
+    id: 'pizza',
+    category: 'Pizza',
+    doordashTitle: 'Find the best pizza near me and add a pepperoni slice to my cart',
+    doordashPrompt:
+      'Find me the best pizza near me and add a pepperoni slice to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best pizza near me on Yelp',
+    yelpPrompt: 'Find the best pizza near me on Yelp and rank the most popular spots.',
+  },
+  {
+    id: 'burgers',
+    category: 'Burgers',
+    doordashTitle: 'Find the best burgers near me and add a cheeseburger to my cart',
+    doordashPrompt:
+      'Find me the best burgers near me and add a cheeseburger to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best burgers near me on Yelp',
+    yelpPrompt: 'Find the best burgers near me on Yelp and show the highest-rated picks.',
+  },
+  {
+    id: 'fried-chicken',
+    category: 'Fried Chicken',
+    doordashTitle:
+      'Find the best fried chicken near me and add a spicy chicken sandwich to my cart',
+    doordashPrompt:
+      'Find me the best fried chicken near me and add a spicy chicken sandwich to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best fried chicken near me on Yelp',
+    yelpPrompt: 'Find the best fried chicken near me on Yelp and rank the crispy favorites.',
+  },
+  {
+    id: 'pho',
+    category: 'Pho',
+    doordashTitle: 'Find the best pho near me and add a brisket pho to my cart',
+    doordashPrompt:
+      'Find me the best pho near me and add a brisket pho to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best pho near me on Yelp',
+    yelpPrompt: 'Find the best pho near me on Yelp and show me the top bowls.',
+  },
+  {
+    id: 'poke',
+    category: 'Poke',
+    doordashTitle: 'Find the best poke near me and add a spicy tuna bowl to my cart',
+    doordashPrompt:
+      'Find me the best poke near me and add a spicy tuna bowl to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best poke near me on Yelp',
+    yelpPrompt: 'Find the best poke near me on Yelp and rank the best bowls.',
+  },
+  {
+    id: 'dumplings',
+    category: 'Dumplings',
+    doordashTitle: 'Find the best dumplings near me and add pork dumplings to my cart',
+    doordashPrompt:
+      'Find me the best dumplings near me and add pork dumplings to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best dumplings near me on Yelp',
+    yelpPrompt: 'Find the best dumplings near me on Yelp and show me the most popular spots.',
+  },
+  {
+    id: 'shawarma',
+    category: 'Mediterranean',
+    doordashTitle:
+      'Find the best Mediterranean food near me and add a chicken shawarma plate to my cart',
+    doordashPrompt:
+      'Find me the best Mediterranean food near me and add a chicken shawarma plate to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best Mediterranean food near me on Yelp',
+    yelpPrompt: 'Find the best Mediterranean food near me on Yelp and rank the strongest places.',
+  },
+  {
+    id: 'indian',
+    category: 'Indian',
+    doordashTitle: 'Find the best Indian food near me and add chicken tikka masala to my cart',
+    doordashPrompt:
+      'Find me the best Indian food near me and add chicken tikka masala to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best Indian food near me on Yelp',
+    yelpPrompt: 'Find the best Indian food near me on Yelp and show the best-reviewed dishes.',
+  },
+  {
+    id: 'thai',
+    category: 'Thai',
+    doordashTitle: 'Find the best Thai food near me and add pad thai to my cart',
+    doordashPrompt:
+      'Find me the best Thai food near me and add pad thai to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best Thai food near me on Yelp',
+    yelpPrompt: 'Find the best Thai food near me on Yelp and rank the top places.',
+  },
+  {
+    id: 'korean',
+    category: 'Korean',
+    doordashTitle: 'Find the best Korean food near me and add a bulgogi bowl to my cart',
+    doordashPrompt:
+      'Find me the best Korean food near me and add a bulgogi bowl to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best Korean food near me on Yelp',
+    yelpPrompt: 'Find the best Korean food near me on Yelp and show me the best-reviewed spots.',
+  },
+  {
+    id: 'bbq',
+    category: 'BBQ',
+    doordashTitle: 'Find the best BBQ near me and add a brisket plate to my cart',
+    doordashPrompt:
+      'Find me the best BBQ near me and add a brisket plate to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best BBQ near me on Yelp',
+    yelpPrompt: 'Find the best BBQ near me on Yelp and rank the top smokehouses.',
+  },
+  {
+    id: 'sandwiches',
+    category: 'Sandwiches',
+    doordashTitle: 'Find the best sandwiches near me and add an Italian sub to my cart',
+    doordashPrompt:
+      'Find me the best sandwiches near me and add an Italian sub to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best sandwiches near me on Yelp',
+    yelpPrompt: 'Find the best sandwiches near me on Yelp and show the strongest delis.',
+  },
+  {
+    id: 'donuts',
+    category: 'Donuts',
+    doordashTitle: 'Find the best donuts near me and add a maple bar to my cart',
+    doordashPrompt:
+      'Find me the best donuts near me and add a maple bar to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best donuts near me on Yelp',
+    yelpPrompt: 'Find the best donuts near me on Yelp and rank the best bakeries.',
+  },
+  {
+    id: 'ice-cream',
+    category: 'Ice Cream',
+    doordashTitle: 'Find the best ice cream near me and add cookies and cream to my cart',
+    doordashPrompt:
+      'Find me the best ice cream near me and add cookies and cream to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best ice cream near me on Yelp',
+    yelpPrompt: 'Find the best ice cream near me on Yelp and show me the top dessert spots.',
+  },
+  {
+    id: 'matcha',
+    category: 'Matcha',
+    doordashTitle: 'Find the best matcha near me and add an iced matcha latte to my cart',
+    doordashPrompt:
+      'Find me the best matcha near me and add an iced matcha latte to my cart. Keep it setup-only and do not place the order.',
+    yelpTitle: 'Find the best matcha near me on Yelp',
+    yelpPrompt: 'Find the best matcha near me on Yelp and rank the best cafes.',
+  },
+];
+
+const EVENT_SUGGESTIONS: EventSuggestionDefinition[] = [
+  {
+    id: 'craft',
+    category: 'Craft',
+    title: 'Find craft events for me this weekend',
+    prompt: 'Find craft events for me this weekend.',
+  },
+  {
+    id: 'art',
+    category: 'Art',
+    title: 'Find art events for me this weekend',
+    prompt: 'Find art events for me this weekend.',
+  },
+  {
+    id: 'convention',
+    category: 'Convention',
+    title: 'Find conventions for me this weekend',
+    prompt: 'Find conventions for me this weekend.',
+  },
+  {
+    id: 'farmers-market',
+    category: 'Farmers Market',
+    title: 'Find farmers markets for me this weekend',
+    prompt: 'Find farmers markets for me this weekend.',
+  },
+  {
+    id: 'comedy',
+    category: 'Comedy',
+    title: 'Find comedy events for me this weekend',
+    prompt: 'Find comedy events for me this weekend.',
+  },
+  {
+    id: 'live-music',
+    category: 'Live Music',
+    title: 'Find live music events for me this weekend',
+    prompt: 'Find live music events for me this weekend.',
+  },
+  {
+    id: 'book',
+    category: 'Book',
+    title: 'Find book events for me this weekend',
+    prompt: 'Find book events for me this weekend.',
+  },
+  {
+    id: 'food-festival',
+    category: 'Food Festival',
+    title: 'Find food festivals for me this weekend',
+    prompt: 'Find food festivals for me this weekend.',
+  },
+  {
+    id: 'wine',
+    category: 'Wine',
+    title: 'Find wine events for me this weekend',
+    prompt: 'Find wine events for me this weekend.',
+  },
+  {
+    id: 'beer',
+    category: 'Beer',
+    title: 'Find beer events for me this weekend',
+    prompt: 'Find beer events for me this weekend.',
+  },
+  {
+    id: 'maker',
+    category: 'Maker',
+    title: 'Find maker events for me this weekend',
+    prompt: 'Find maker events for me this weekend.',
+  },
+  {
+    id: 'vintage',
+    category: 'Vintage',
+    title: 'Find vintage markets for me this weekend',
+    prompt: 'Find vintage markets for me this weekend.',
+  },
+  {
+    id: 'design',
+    category: 'Design',
+    title: 'Find design events for me this weekend',
+    prompt: 'Find design events for me this weekend.',
+  },
+  {
+    id: 'anime',
+    category: 'Anime',
+    title: 'Find anime events for me this weekend',
+    prompt: 'Find anime events for me this weekend.',
+  },
+  {
+    id: 'gaming',
+    category: 'Gaming',
+    title: 'Find gaming events for me this weekend',
+    prompt: 'Find gaming events for me this weekend.',
+  },
+  {
+    id: 'wellness',
+    category: 'Wellness',
+    title: 'Find wellness events for me this weekend',
+    prompt: 'Find wellness events for me this weekend.',
+  },
+  {
+    id: 'hiking',
+    category: 'Hiking',
+    title: 'Find hiking groups for me this weekend',
+    prompt: 'Find hiking groups for me this weekend.',
+  },
+  {
+    id: 'photography',
+    category: 'Photography',
+    title: 'Find photography events for me this weekend',
+    prompt: 'Find photography events for me this weekend.',
+  },
+  {
+    id: 'dance',
+    category: 'Dance',
+    title: 'Find dance events for me this weekend',
+    prompt: 'Find dance events for me this weekend.',
+  },
+  {
+    id: 'tech',
+    category: 'Tech',
+    title: 'Find tech events for me this weekend',
+    prompt: 'Find tech events for me this weekend.',
+  },
+];
+
 const toDomainFaviconUrl = (domain: string): string =>
   `https://www.google.com/s2/favicons?sz=64&domain_url=${encodeURIComponent(`https://${domain}`)}`;
+
+const YELP_ICON_URL = toDomainFaviconUrl('yelp.com');
+const DOORDASH_ICON_URL = toDomainFaviconUrl('doordash.com');
 
 export const SUGGESTION_CATEGORY_LABELS = [
   ...IMAGE_STYLES.map(item => item.label),
   ...MUSIC_STYLES.map(item => item.title),
+  ...FOOD_SUGGESTIONS.map(item => item.category),
+  ...EVENT_SUGGESTIONS.map(item => item.category),
 ];
 
 const shuffle = <T>(items: readonly T[]): T[] => {
@@ -688,7 +1017,7 @@ export const mergeSuggestionStreams = (
     return random.slice(0, maxItems);
   }
 
-  const personalizedTarget = Math.min(personalized.length, Math.max(1, Math.ceil(maxItems * 0.4)));
+  const personalizedTarget = Math.min(personalized.length, Math.max(1, Math.ceil(maxItems * 0.5)));
   const randomTarget = Math.min(random.length, Math.max(1, maxItems - personalizedTarget));
 
   const blended: AglitCardRailItem[] = [];
@@ -781,6 +1110,24 @@ const truncate = (value: string | undefined, max = 88): string | undefined => {
 };
 
 const appendBatchKey = (id: string, batchKey: string): string => `${id}-${batchKey}`;
+
+const interleaveSuggestionBuckets = (
+  buckets: ReadonlyArray<readonly AglitCardRailItem[]>
+): AglitCardRailItem[] => {
+  const result: AglitCardRailItem[] = [];
+  const maxLength = Math.max(...buckets.map(bucket => bucket.length), 0);
+
+  for (let index = 0; index < maxLength; index += 1) {
+    for (const bucket of buckets) {
+      const item = bucket[index];
+      if (item) {
+        result.push(item);
+      }
+    }
+  }
+
+  return result;
+};
 
 const normalizePrompt = (value: string | undefined): string | undefined => {
   if (typeof value !== 'string') {
@@ -903,6 +1250,7 @@ const createMusicRailItem = (
   title: variant.title,
   description: undefined,
   waveformBars: createWaveformBars(style.id),
+  icon: Music4,
 });
 
 const resolveMusicVariant = (
@@ -928,6 +1276,38 @@ const createUtilityRailItem = (
   description: undefined,
   thumbUrl: task.domain ? toDomainFaviconUrl(task.domain) : undefined,
   icon: task.icon || Newspaper,
+  compact: true,
+});
+
+const createFoodRailItem = (
+  id: string,
+  title: string,
+  description: string,
+  imageUrl: string,
+  index: number,
+  batchKey: string
+): AglitCardRailItem => ({
+  id: appendBatchKey(`food-task-${id}-${index}`, batchKey),
+  variant: 'default',
+  title,
+  description,
+  imageUrl,
+  icon: UtensilsCrossed,
+  compact: true,
+});
+
+const createEventRailItem = (
+  id: string,
+  title: string,
+  description: string,
+  index: number,
+  batchKey: string
+): AglitCardRailItem => ({
+  id: appendBatchKey(`event-task-${id}-${index}`, batchKey),
+  variant: 'default',
+  title,
+  description,
+  icon: CalendarDays,
   compact: true,
 });
 
@@ -982,7 +1362,7 @@ export function buildRandomSuggestionRailItems(
     })
     .slice(0, 4);
   const photos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
-  const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(3, photos.length));
+  const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(4, photos.length));
   const newsMusicVariants = uniqueBy(
     shuffle(
       MUSIC_STYLES.map(style => {
@@ -997,7 +1377,7 @@ export function buildRandomSuggestionRailItems(
       })
     ),
     item => `${item.style.id}-${item.variant.id}-${item.variant.title}`
-  ).slice(0, 2);
+  ).slice(0, 1);
   const listenMusicVariants = uniqueBy(
     shuffle(
       MUSIC_STYLES.map(style => ({
@@ -1006,9 +1386,17 @@ export function buildRandomSuggestionRailItems(
       }))
     ),
     item => `${item.style.id}-${item.variant.id}`
-  ).slice(0, 1);
-  const musicVariants = shuffle([...newsMusicVariants, ...listenMusicVariants]).slice(0, 3);
-  const terminalTasks = uniqueBy(shuffle(TERMINAL_UTILITY_TASKS), task => task.id).slice(0, 3);
+  ).slice(0, 3);
+  const musicVariants = shuffle([...listenMusicVariants, ...newsMusicVariants]).slice(0, 4);
+  const terminalTasks = uniqueBy(shuffle(TERMINAL_UTILITY_TASKS), task => task.id).slice(0, 2);
+  const doordashFoodTasks = uniqueBy(shuffle(FOOD_SUGGESTIONS), task => task.id).slice(0, 2);
+  const yelpFoodTasks = uniqueBy(
+    shuffle(
+      FOOD_SUGGESTIONS.filter(task => !doordashFoodTasks.some(selected => selected.id === task.id))
+    ),
+    task => task.id
+  ).slice(0, 2);
+  const eventTasks = uniqueBy(shuffle(EVENT_SUGGESTIONS), task => task.id).slice(0, 1);
 
   const imageItems = photos.map((photo, index) => {
     const style = imageStyles[index] ?? IMAGE_STYLES[index % IMAGE_STYLES.length];
@@ -1029,22 +1417,73 @@ export function buildRandomSuggestionRailItems(
     ...item,
     compact: true,
   }));
+  const foodItems = doordashFoodTasks
+    .map((task, index) => ({
+      ...createFoodRailItem(
+        `${task.id}-doordash`,
+        task.doordashTitle,
+        'DoorDash setup-only cart suggestion',
+        DOORDASH_ICON_URL,
+        index,
+        batchKey
+      ),
+      onClick: () =>
+        onSelect({
+          message: task.doordashPrompt,
+          enableAutopilot: true,
+        }),
+    }))
+    .concat(
+      yelpFoodTasks.map((task, index) => ({
+        ...createFoodRailItem(
+          `${task.id}-yelp`,
+          task.yelpTitle,
+          'Yelp ranking and review search',
+          YELP_ICON_URL,
+          index + doordashFoodTasks.length,
+          batchKey
+        ),
+        onClick: () =>
+          onSelect({
+            message: task.yelpPrompt,
+            enableAutopilot: true,
+          }),
+      }))
+    );
+  const eventItems = eventTasks.map((task, index) => ({
+    ...createEventRailItem(task.id, task.title, 'Weekend event discovery', index, batchKey),
+    onClick: () =>
+      onSelect({
+        message: task.prompt,
+        enableAutopilot: true,
+      }),
+  }));
+  const sourceSuggestionItems = shuffle([...foodItems, ...eventItems]).slice(0, 4);
+  const terminalSuggestionItems = terminalTasks.map((task, index) => ({
+    ...createUtilityRailItem(task, index, batchKey),
+    onClick: () =>
+      onSelect({
+        message: task.prompt,
+        enableAutopilot: true,
+      }),
+  }));
+  const utilitySuggestionItems = shuffle(
+    withMessageHandlers(homeTaskItems, onSelect).concat(terminalSuggestionItems)
+  ).slice(0, 3);
+  const primaryImageItems = imageItems.slice(0, 3);
+  const reserveImageItems = imageItems.slice(3);
+  const primaryMusicItems = musicItems.slice(0, 3);
+  const reserveMusicItems = musicItems.slice(3);
 
   return uniqueBy(
-    shuffle(
-      withMessageHandlers(homeTaskItems, onSelect)
-        .concat(
-          terminalTasks.map((task, index) => ({
-            ...createUtilityRailItem(task, index, batchKey),
-            onClick: () =>
-              onSelect({
-                message: task.prompt,
-                enableAutopilot: true,
-              }),
-          }))
-        )
-        .concat(imageItems, musicItems)
-    ),
+    interleaveSuggestionBuckets([
+      primaryImageItems,
+      primaryMusicItems,
+      sourceSuggestionItems,
+      utilitySuggestionItems,
+      reserveImageItems,
+      reserveMusicItems,
+    ]),
     item => item.id
   );
 }
@@ -1065,7 +1504,7 @@ export function buildPersonalizedSuggestionRailItems(
       .join('::')
   )
     .filter(isStrongPersonalizedMusicItem)
-    .slice(0, 3)
+    .slice(0, 4)
     .map((item, index) => {
       const musicName = buildPersonalizedMusicName(item, index);
       const audioUrl = normalizePrompt(item.assetUrl) || normalizePrompt(item.filePath);
@@ -1104,7 +1543,7 @@ export function buildPersonalizedSuggestionRailItems(
     .filter(
       item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
     )
-    .slice(0, 3)
+    .slice(0, 4)
     .map((item, index) => ({
       id: appendBatchKey(`personalized-background-${index}`, batchKey),
       variant: 'image-pill' as const,

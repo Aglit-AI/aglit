@@ -1,6 +1,6 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo } from 'react';
+import { memo, useEffect, useRef } from 'react';
 
 import { X } from 'lucide-react';
 
@@ -57,6 +57,24 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   secondaryAction,
 }: AnchoredDialogProps) {
   const { t } = useTypedTranslation();
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (dialogRef.current?.contains(target)) {
+        return;
+      }
+      onClose();
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) {
     return null;
@@ -92,6 +110,7 @@ export const AnchoredDialog = memo(function AnchoredDialog({
 
   return (
     <div
+      ref={dialogRef}
       className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-slate-700/85 bg-slate-950/98 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
