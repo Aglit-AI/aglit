@@ -367,7 +367,9 @@ const getPageInfo = async (
 
 const listBrowserTabs = async (
   windowId: string
-): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+): Promise<
+  Array<{ url?: string; title?: string; active?: boolean; tabId?: number; index?: number }>
+> => {
   try {
     const response = await runTool({
       toolName: 'p1_browser',
@@ -383,10 +385,55 @@ const listBrowserTabs = async (
         url: parseString(tab.url),
         title: parseString(tab.title),
         active: tab.active === true,
+        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
+        index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
   } catch {
     return [];
   }
+};
+
+const getUrlHost = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+const matchesContinueUrlHost = (value: string | undefined, continueUrl: string): boolean => {
+  const currentHost = getUrlHost(value);
+  const targetHost = getUrlHost(continueUrl);
+  if (!currentHost || !targetHost) return false;
+  return (
+    currentHost === targetHost ||
+    currentHost.endsWith(`.${targetHost}`) ||
+    targetHost.endsWith(`.${currentHost}`)
+  );
+};
+
+const switchBackToContinueTab = async (windowId: string, continueUrl: string): Promise<boolean> => {
+  const tabs = await listBrowserTabs(windowId);
+  const targetTab = tabs.find(tab => !tab.active && matchesContinueUrlHost(tab.url, continueUrl));
+  if (!targetTab) {
+    return false;
+  }
+
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'switch_tab',
+      windowId,
+      ...(typeof targetTab.tabId === 'number'
+        ? { tabId: targetTab.tabId }
+        : { tabIndex: targetTab.index ?? 0 }),
+    },
+    reason: 'Suno login assist: switch back to provider tab',
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+  }).catch(() => null);
+  await sleep(900);
+  return true;
 };
 
 const clickLoginButton = async (
@@ -735,6 +782,14 @@ const runGoogleLoginAssist = async (
   if (accountPick.selected) {
     selectedProvider = 'google';
     await sleep(900);
+    pageInfo = await getPageInfo(windowId, 'Suno login assist page info after selection');
+    if (
+      /google\./i.test(pageInfo.url || '') &&
+      !matchesContinueUrlHost(pageInfo.url, continueUrl) &&
+      (await switchBackToContinueTab(windowId, continueUrl))
+    ) {
+      pageInfo = await getPageInfo(windowId, 'Suno login assist page info after tab return');
+    }
   }
 
   const loginState: { loggedOut: boolean; reason?: string } = await checkSunoLoginState(
@@ -747,7 +802,8 @@ const runGoogleLoginAssist = async (
     loginState.loggedOut ||
     (Boolean(oauthUrl) && !accountPick.selected) ||
     (accountPick.chooserVisible && accountPick.accountCount === 0) ||
-    /error 400|bad request/i.test(pageInfo.title || '');
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/google\./i.test(pageInfo.url || '') && !matchesContinueUrlHost(pageInfo.url, continueUrl));
 
   return {
     clickedLogin: String(clickedLogin.clicked),

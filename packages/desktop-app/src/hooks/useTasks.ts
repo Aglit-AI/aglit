@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { components } from '@aglit-ai/types/generated/desktop-api-types';
 import { executeTool } from './useToolsAPI';
@@ -103,6 +104,29 @@ const normalizeTaskRunDetail = (run: ApiTaskRunDetail): TaskRunDetail => ({
 
 export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
   const live = options?.live === true;
+  const LIVE_TASKS_POLL_INTERVAL_MS = 10_000;
+  const [isVisible, setIsVisible] = useState(() => {
+    if (typeof document === 'undefined') {
+      return true;
+    }
+    return document.visibilityState !== 'hidden';
+  });
+
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const handleVisibilityChange = (): void => {
+      setIsVisible(document.visibilityState !== 'hidden');
+    };
+    setIsVisible(document.visibilityState !== 'hidden');
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
+
   return useQuery({
     queryKey: taskKeys.list(),
     queryFn: async (): Promise<Task[]> => {
@@ -117,9 +141,9 @@ export function useTasks(options?: { enabled?: boolean; live?: boolean }) {
       // Cast to ApiTask[] since P1SystemTaskOutput.tasks has compatible but structurally different types
       return dedupeTasks(((result.data.tasks ?? []) as ApiTask[]).map(normalizeTask));
     },
-    enabled: options?.enabled ?? true,
+    enabled: isVisible && (options?.enabled ?? true),
     staleTime: live ? 0 : 60 * 1000,
-    refetchInterval: live ? 1500 : false,
+    refetchInterval: live && isVisible ? LIVE_TASKS_POLL_INTERVAL_MS : false,
   });
 }
 

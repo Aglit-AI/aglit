@@ -232,7 +232,9 @@ const getPageInfo = async (
 
 const listBrowserTabs = async (
   windowId: string
-): Promise<Array<{ url?: string; title?: string; active?: boolean }>> => {
+): Promise<
+  Array<{ url?: string; title?: string; active?: boolean; tabId?: number; index?: number }>
+> => {
   try {
     const response = await runTool({
       toolName: 'p1_browser',
@@ -248,10 +250,55 @@ const listBrowserTabs = async (
         url: parseString(tab.url),
         title: parseString(tab.title),
         active: tab.active === true,
+        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
+        index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
   } catch {
     return [];
   }
+};
+
+const getUrlHost = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+const matchesContinueUrlHost = (value: string | undefined, continueUrl: string): boolean => {
+  const currentHost = getUrlHost(value);
+  const targetHost = getUrlHost(continueUrl);
+  if (!currentHost || !targetHost) return false;
+  return (
+    currentHost === targetHost ||
+    currentHost.endsWith(`.${targetHost}`) ||
+    targetHost.endsWith(`.${currentHost}`)
+  );
+};
+
+const switchBackToContinueTab = async (windowId: string, continueUrl: string): Promise<boolean> => {
+  const tabs = await listBrowserTabs(windowId);
+  const targetTab = tabs.find(tab => !tab.active && matchesContinueUrlHost(tab.url, continueUrl));
+  if (!targetTab) {
+    return false;
+  }
+
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'switch_tab',
+      windowId,
+      ...(typeof targetTab.tabId === 'number'
+        ? { tabId: targetTab.tabId }
+        : { tabIndex: targetTab.index ?? 0 }),
+    },
+    reason: 'Grok login assist: switch back to provider tab',
+    timeoutMs: 60000,
+  }).catch(() => null);
+  await sleep(900);
+  return true;
 };
 
 const clickLoginButton = async (
@@ -550,6 +597,7 @@ const runGoogleLoginAssist = async (
         action: 'navigate',
         windowId,
         url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        openInBackground: true,
       },
       reason: 'Grok login assist: open Google Account Chooser',
       timeoutMs: 60000,
@@ -557,7 +605,7 @@ const runGoogleLoginAssist = async (
     await sleep(700);
   }
 
-  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
     () => ({
       chooserVisible: false,
       accountCount: 0,
@@ -566,16 +614,57 @@ const runGoogleLoginAssist = async (
       selectedEmail: undefined as string | undefined,
     })
   );
+  let pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
+  const chooserBadRequest =
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
+      /error/i.test(pageInfo.title || '') &&
+      accountPick.accountCount === 0);
+  if (chooserBadRequest) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: 'https://accounts.google.com/AccountChooser',
+        openInBackground: true,
+      },
+      reason: 'Grok login assist: recover Google AccountChooser from bad request',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    await sleep(700);
+    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    }));
+    pageInfo = await getPageInfo(windowId, 'Grok login assist page info after recovery');
+  }
   if (accountPick.selected) {
     selectedProvider = 'google';
     await sleep(900);
+    pageInfo = await getPageInfo(windowId, 'Grok login assist page info after selection');
+    if (
+      /google\./i.test(pageInfo.url || '') &&
+      !matchesContinueUrlHost(pageInfo.url, continueUrl) &&
+      (await switchBackToContinueTab(windowId, continueUrl))
+    ) {
+      pageInfo = await getPageInfo(windowId, 'Grok login assist page info after tab return');
+    }
   }
 
-  const pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
   const loginState = await checkGrokLoginState(windowId).catch(() => ({
     loggedOut: false,
     reason: undefined,
   }));
+  const needsUserAction =
+    loginState.loggedOut ||
+    (Boolean(oauthUrl) && !accountPick.selected) ||
+    (accountPick.chooserVisible && accountPick.accountCount === 0) ||
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/google\./i.test(pageInfo.url || '') && !matchesContinueUrlHost(pageInfo.url, continueUrl));
 
   return {
     clickedLogin: String(clickedLogin.clicked),
@@ -600,7 +689,7 @@ const runGoogleLoginAssist = async (
     googleAccounts: JSON.stringify(accountPick.accounts),
     selectedGoogleAccount: accountPick.selectedEmail || '',
     selectedGoogleAccountClicked: String(accountPick.selected),
-    needsUserAction: String((Boolean(oauthUrl) && !accountPick.selected) || loginState.loggedOut),
+    needsUserAction: String(needsUserAction),
   };
 };
 
@@ -614,13 +703,14 @@ const runListGoogleAccounts = async (
       action: 'navigate',
       windowId,
       url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+      openInBackground: true,
     },
     reason: 'Grok login assist: open Google Account Chooser for account listing',
     timeoutMs: 60000,
   }).catch(() => null);
   await sleep(700);
 
-  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(
+  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(
     () => ({
       chooserVisible: false,
       accountCount: 0,
@@ -629,7 +719,34 @@ const runListGoogleAccounts = async (
       selectedEmail: undefined as string | undefined,
     })
   );
-  const pageInfo = await getPageInfo(windowId, 'Grok account listing page info');
+  let pageInfo = await getPageInfo(windowId, 'Grok account listing page info');
+  const chooserBadRequest =
+    /error 400|bad request/i.test(pageInfo.title || '') ||
+    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
+      /error/i.test(pageInfo.title || '') &&
+      accountPick.accountCount === 0);
+  if (chooserBadRequest) {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        windowId,
+        url: 'https://accounts.google.com/AccountChooser',
+        openInBackground: true,
+      },
+      reason: 'Grok account listing: recover Google AccountChooser from bad request',
+      timeoutMs: 60000,
+    }).catch(() => null);
+    await sleep(700);
+    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: false }).catch(() => ({
+      chooserVisible: false,
+      accountCount: 0,
+      accounts: [],
+      selected: false,
+      selectedEmail: undefined as string | undefined,
+    }));
+    pageInfo = await getPageInfo(windowId, 'Grok account listing page info after recovery');
+  }
 
   return {
     chooserVisible: String(accountPick.chooserVisible),
