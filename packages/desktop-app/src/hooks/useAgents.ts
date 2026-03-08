@@ -131,6 +131,9 @@ export function useAgents() {
     },
     // Use Zustand store as initial data if available
     initialData: zustandAgents.length > 0 ? (zustandAgents as unknown as ApiAgent[]) : undefined,
+    // Always refetch on mount even when we can render an immediate local snapshot.
+    // This prevents stale cached agent lists from hiding recently-unhidden system agents.
+    initialDataUpdatedAt: 0,
     enabled:
       typeof window === 'undefined' ||
       ((window as any).__CHAT_MODE__ !== 'public' &&

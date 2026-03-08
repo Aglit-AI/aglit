@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "declaration": true,
+    "outDir": "./dist",
+    "rootDir": ".",
+    "baseUrl": "../..",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "typeRoots": ["./src/types", "../../node_modules/@types"],
+    "paths": {
+      "@aglit-ai/types": ["packages/types/dist/index"],
+      "@aglit-ai/types/*": ["packages/types/dist/*"],
+      "@aglit-ai/template-aglit": ["packages/template-aglit/dist/src/index"],
+      "@aglit-ai/template-aglit/*": ["packages/template-aglit/dist/src/*"]
+    }
+  },
+  "include": ["src/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

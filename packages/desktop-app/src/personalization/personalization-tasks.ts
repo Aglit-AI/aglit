@@ -26,44 +26,86 @@ const REFRESH_TASK_NAME = 'Refresh personalization';
 const REFRESH_TASK_DESCRIPTION =
   'Ask Myra to refresh personalized backgrounds, music, and suggestions in one pass.';
 const LEGACY_PERSONALIZATION_REFRESH_KINDS = ['background', 'music', 'tasks'] as const;
+let ensureRefreshTaskPromise: Promise<string> | null = null;
+
+const formatTodayForPrompt = (): string =>
+  new Intl.DateTimeFormat('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(new Date());
+
+const buildTodaySignificanceHint = (): string => {
+  const today = new Date();
+  if (today.getMonth() === 2 && today.getDate() === 8) {
+    return `Today is ${formatTodayForPrompt()}, which is International Women's Day. If you find a genuinely meaningful relevant photo, let one background intentionally honor that significance and save specialEventLabel="International Women's Day". `;
+  }
+  return `Today is ${formatTodayForPrompt()}. If today has a widely recognized observance or significance that fits a real sentimental user photo, let one background reflect it and save a concise specialEventLabel. If there is no strong fit, skip the occasion instead of forcing a theme. `;
+};
 
 const buildPersonalizationRefreshPrompt = (agentId: string): string =>
   `Refresh the full chat-page personalization for agent "${agentId}" in one serialized run. ` +
   'Do not change theme, fonts, or colors. Do not split this into separate runs. ' +
   'Work one slice at a time in this exact order: 1) backgrounds 2) music 3) proactive tasks. Do not work on multiple slices in parallel. ' +
   'Keep a small working set and add or update one thing at a time so you do not overwhelm yourself or the UI with too many half-finished ideas. ' +
-  'Background slice: generate/export exactly 5 background items and finish that slice by calling p1_system action="update_home_background" with the full items list before starting music. ' +
-  'Favor real local personal photos first from the normal dedicated pictures folders on the current OS. On Windows, prioritize Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, and OneDrive\\\\Pictures. On macOS, prioritize ~/Pictures, ~/Pictures/Photos Library.photoslibrary/originals, and ~/Pictures/Photos Library.photoslibrary/resources/proxies. ' +
+  'Start signal collection with the fastest grounded sources only: current desktop app list, recent chats, and focused photo-directory search. Treat Spotify and weather as optional extras, and skip them immediately on auth, permission, missing-app, or tool-runtime errors. ' +
+  'If you use p1_desktop for context, call action="list" first. Only call action="view" after you have a real appId or window target from list. Never call bare p1_desktop view with no resolved target. ' +
+  'Before generating new backgrounds, call p1_system action="get_home_background_history" so you can see which photo/tool combinations were already used recently. Prefer fresh sentimental photos over repeating the same source image with the same tool. ' +
+  'Background slice: create exactly 5 NEW background items on each run. Do not wait for all 5 to finish before saving. As soon as a strong image or video finishes downloading, call p1_system action="update_home_background" with that new addition so the background pack keeps improving during the run. Keep appending as each result lands until you have saved 5 total new additions, then move to music. Do not try to rebuild, replace, or erase the older background pack; the store should keep prior good backgrounds and append these new ones. ' +
+  "Default to the user's own content. Favor real local personal photos first from the normal dedicated pictures folders on the current OS. If usable personal photos exist, use them for the background set instead of scratch generation and instead of any downloaded/generated junk. Only fall back to non-photo generation if you genuinely cannot find usable personal photos after the dedicated photo-library search. On Windows, prioritize Pictures\\\\iCloud Photos\\\\Photos, Pictures\\\\Camera Roll, Pictures, and OneDrive\\\\Pictures. On macOS, prioritize ~/Pictures, ~/Pictures/Photos Library.photoslibrary/originals, and ~/Pictures/Photos Library.photoslibrary/resources/proxies. " +
+  'Do not use screenshots, photos of computer screens, UI captures, memes, receipts, random documents, or app imagery as personalization source photos unless the user explicitly asked for that. ' +
   'If the original iCloud Photos files on Windows exist but fail to open/read, immediately pivot to the local iCloud thumbnail caches at LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsHigh and then ThumbsLow. ' +
   'Do not use Downloads or Desktop as personal-photo sources unless the user explicitly asked for files from those folders. ' +
   'Use p1_file search with an explicit path for each photo directory, one directory at a time, with file_pattern `*.{jpg,jpeg,png,webp,heic}`. Do not do a broad working-directory search. ' +
   'Search order must respect OS-specific dedicated picture folders first. Windows order: 1) Pictures\\\\iCloud Photos\\\\Photos 2) Pictures\\\\Camera Roll 3) Pictures 4) OneDrive\\\\Pictures 5) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsHigh 6) LocalAppData\\\\Packages\\\\AppleInc.iCloud_nzyj5cx40ttqa\\\\LocalCache\\\\Local\\\\Apple Inc\\\\iCloudPhotoLibrary\\\\ThumbsLow. macOS order: 1) ~/Pictures/Photos Library.photoslibrary/originals 2) ~/Pictures 3) ~/Pictures/Photos Library.photoslibrary/resources/proxies. ' +
-  'If personal photos are found in the real photo libraries, inspect at least 3 specific local files with p1_file view before generating anything, and base the image prompts on what you actually see in those photos rather than filenames alone. ' +
+  'If personal photos are found in the real photo libraries, open at least 3 specific local files with p1_file action="view" before generating anything so you have stable session read paths for those photos. ' +
+  'If built-in native image viewing is available in this session, use it on those session read paths. If it is unavailable or fails, do not get stuck trying to describe the unseen photo contents; continue by using the source photos directly in the image-generation tools. ' +
+  'When choosing which photos to use, optimize for sentimental value and emotional meaning, not randomness. Prefer people, family, couples, friends, celebrations, weddings, trips, travel moments, pets, recognizable places, and obviously meaningful life moments over generic scenery or disposable snapshots. Folder names and filenames like wedding, trip, vacation, Shanghai, birthday, family, portrait, ceremony, or event names are strong positive signals. Screenshots folders are strong negative signals. ' +
   'Do not publish generic prompt text like "make a new background from a photo". The saved prompt/title must describe the actual finished visual concept in a way that feels impressive and specific. ' +
-  'Prioritize recency: strongly prefer recent personal photos over random old archive shots unless the recent options are unusable. ' +
-  'If personal photos are available, at least 3 of the 5 saved backgrounds must be based on them, and at least 1 saved background should be an actual user photo or a very light edit. ' +
+  'Primary goal: wow the user. Prefer outputs that feel surprising, playful, culturally aware, and instantly special, not merely tasteful or polished. ' +
+  "Do not settle for weak cinematic-polish prompts that mainly add glow, blur, grain, or color grading to the original photo. Prefer clearly noticeable remixes from the user's existing photos or other already-saved personal assets: anime-inspired illustration, graphic-novel frame, comic-strip panel treatment, cubist/Picasso-like collage, retro game art, claymation-like portrait, surreal travel-poster treatment, bold paper-cut composition, or other unmistakable visual shifts. " +
+  'When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text. ' +
+  'Favor fresh-feeling internet and social-media aesthetics only when they make the result more delightful: bold framing, playful exaggeration, collage energy, visual humor, or short-loop motion that still works as a desktop background rather than a disposable post. ' +
+  'Optimize for backgrounds, not posters or social posts. Avoid adding visible text, captions, title cards, speech bubbles, logos, watermarks, interface chrome, fake magazine covers, date stamps, or other overlaid typography unless the user explicitly asked for that. ' +
+  'Good backgrounds usually have one clear focal subject, readable negative space for desktop UI, strong silhouette, coherent color palette, fullscreen-friendly composition, and enough simplicity that the desktop stays usable. Prefer elegant composition over clutter. ' +
+  'Also avoid split-screen layouts, busy collage overload, meme formatting, fake app screenshots, heavy borders, and tiny repeated details that turn into visual noise on a desktop background. ' +
+  buildTodaySignificanceHint() +
+  'Prioritize sentimental quality over raw recency. Prefer meaningful life photos that look like they matter to the user, even if they are older, rather than random recent low-value shots. Use recency only as a tiebreaker among similarly meaningful options. ' +
+  'If personal photos are available, all 5 saved backgrounds should be based on them, and at least 1 saved background should be an actual user photo or a very light edit. Only use scratch generation if you truly fail to find usable personal photos after the dedicated photo-library search. ' +
+  'At least 2 of those photo-based items should come from photos that look emotionally meaningful or commemorative rather than casual throwaway captures. ' +
   'Do not count downloaded memes, generated images, wallpapers, or app assets as personal photos when real library photos are available. Treat the iCloud thumbnail caches as real personal-photo sources when the original synced files are not readable. ' +
-  'Use a strong mix: at least 1 lightly edited real photo, at least 2 stylized remixes, and at least 1 context-driven option using time, weather, or current activity when available. At least 2 photo-based outputs must apply a clearly visible ChatGPT effect/remix treatment while keeping the person or scene recognizable. Make variations intentionally different from each other instead of minor prompt tweaks, and when a source photo would be stronger as motion, consider a Grok animation variant. ' +
+  'Use a strong mix: at least 1 lightly edited real photo, at least 2 stylized remixes, and at least 1 context-driven option using time, weather, or current activity when available. At least 2 photo-based outputs must apply a clearly visible ChatGPT effect/remix treatment while keeping the person or scene recognizable. Make variations intentionally different from each other instead of minor prompt tweaks, and when a source photo would clearly be stronger as motion, include a Grok animation/video variant instead of defaulting to five stills. ' +
+  'For stylized remixes, make the transformation obvious at first glance. Good examples: anime street-scene remake, bold cel-shaded concert poster, comic-strip memory panel, cubist dinner portrait, playful pixel-art night out, dreamlike hand-painted skyline, surreal magazine-cover composition. Bad examples: "same photo with warmer light", "slight film grain", "soft blur background", or other edits that read like a filter instead of a remix. ' +
+  'If recent chats, tasks, or activity strongly suggest the user repeatedly watches a specific series and that series has a distinctive visual language, prioritize at least one remix that channels those artistic traits through the user photo. Use the show as aesthetic inspiration through palette, framing, production design, costume energy, lighting style, or era cues rather than literal fan art. Do not add copyrighted logos, title text, or exact character copies. ' +
+  'When choosing between candidate remix directions, prefer the one most likely to make the user smile, stare twice, or immediately want to click and show someone else. Humor, novelty, and shareability matter when they still preserve the personal connection to the original photo. ' +
+  "When an occasion like International Women's Day is relevant, do not just add a generic tribute phrase to an otherwise weak prompt. Turn the real user photo into a strong artistic direction that still feels giftable as a background, for example a graceful anime-like portrait scene, a warm illustrated poster, a comic-strip celebration panel, or a cubist memory collage while keeping the people recognizable. " +
   'Quality bar: the background slice is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT specifically. Direct untouched photos do not count toward that remix quota. ' +
-  'When ChatGPT is used for the visual, prefer higher-quality fullscreen-friendly results, reject blurry or low-detail renders, and download the sharpest result available before saving it. Aim for wow-worthy transformations that still feel grounded in the user photo. Avoid generic wallpaper aesthetics. ' +
-  'If custom_web_chatgpt or custom_web_grok fails because of auth, permissions, blocked browser access, unsupported action, or a similar tool/runtime error, try one recovery path only if the tool gives a continuation or login hint. If the remix tool is still unavailable, stop and report the specific blocker instead of filling the set with plain local photos. ' +
-  'For every saved background item, include provider when known. For every ChatGPT or Grok remix/edit, also include source="generated" or source="photo_edit" correctly. For any background derived from a real user photo, pass originalPhotoFilePath with the local source photo path to update_home_background. When you know a concise place name from the photo context, album/path context, visible landmark, or tool metadata, also pass locationLabel. Keep prompt concise because the UI may show it, and make it describe the final visual rather than internal tool chatter. Finish with downloaded local files only, not remote URLs. ' +
+  'When ChatGPT is used for the visual, use action="generate_image". If you have a source photo, include imageFilePath with the local source photo so ChatGPT uses the image-edit flow automatically. Do not invent unsupported image-reference fields. Prefer higher-quality fullscreen-friendly results, reject blurry or low-detail renders, and download the sharpest result available before saving it. Aim for wow-worthy transformations that still feel grounded in the user photo. Avoid generic wallpaper aesthetics. ' +
+  'If the source image appears to be a screenshot, a display capture, or a photo of a monitor/laptop screen, reject it and pick a different source photo. ' +
+  'When Grok is used for motion or alternate visual takes, prefer using it for short ambient background loops from real user photos, not generic news/video filler. Use custom_web_grok action="imagine" with imagineType="video" or imagineType="image" as appropriate. If you have a source still image, pass startImageFilePath with the best local still path. Save finished Grok videos into update_home_background as soon as they are downloaded instead of waiting for the rest of the batch. ' +
+  'If custom_web_chatgpt or custom_web_grok fails because of auth, permissions, blocked browser access, unsupported action, or a similar tool/runtime error, try one recovery path only if the tool gives a continuation or login hint. If Grok appears logged out or blocked behind sign-in, explicitly run custom_web_grok action="sign_in_assist" with signInMethod="auto" or custom_web_grok action="google_login_assist" before giving up on Grok. If the remix tool is still unavailable, stop and report the specific blocker instead of filling the set with plain local photos. ' +
+  'For every saved background item, include provider when known. Also include toolName when you know the tool that produced it, for example custom_web_chatgpt or custom_web_grok, so future runs can avoid repeating the same photo/tool combo. For every ChatGPT or Grok remix/edit, also include source="generated" or source="photo_edit" correctly. For any background derived from a real user photo, pass originalPhotoFilePath with the local source photo path to update_home_background. When you know a concise place name from the photo context, album/path context, visible landmark, or tool metadata, also pass locationLabel. When a background deliberately reflects today\'s significance, also pass specialEventLabel with a short user-facing label. Keep prompt concise because the UI may show it, and make it describe the final visual rather than internal tool chatter. Finish with downloaded local files only, not remote URLs. ' +
   'After applying backgrounds, inspect the visible Aglit chat page with p1_desktop and revise once if the background still looks generic, empty, or unreadable behind chat content. Do not claim visual verification succeeded unless the actual chat canvas was visible in the inspection. ' +
   'Music slice: after the backgrounds are saved, generate or download exactly 5 music items and finish that slice by calling p1_system action="update_home_music" with the full items list before starting proactive tasks. ' +
   'Use Suno search first, then generate only when search quality is weak or coverage is missing. At least 3 of the 5 final picks should feel like songs made specifically for this user rather than generic catalog filler unless strong evidence says otherwise. ' +
-  'Use Spotify only as a taste nudge when the supported tool actions help. Prefer playlist search and Discovery Weekly tracks when available. Ground the picks in current user interests from recent chats, opened apps, and available Spotify context. Avoid generic tracks. ' +
+  'Use Spotify only as a taste nudge when the supported tool actions help. Prefer playlist search and Discovery Weekly tracks when available. If Spotify reports the app is missing, unsupported, or unavailable, skip it immediately and continue with chat/app-context-driven music choices. Ground the picks in current user interests from recent chats and opened apps. Avoid generic tracks. ' +
   'Do not mine Downloads, Desktop, or generic filesystem audio caches for music picks unless the user explicitly asked for those folders or there is clear evidence they intentionally created or saved a specific track there for reuse. Do not treat random recent local audio files as personalization by default. Prefer named songs, playlists, artists, listening context, active media apps, or strong chat history signals first. ' +
   'For generated Suno tracks, preserve the actual Suno song title and album art whenever available. Use albumArtFilePath or albumArtUrl, never thumbnailFilePath. Never save generic filenames like "suno-audio" as final titles. If Suno metadata is weak, regenerate or rename based on the actual concept before saving. ' +
   'The resulting music cards should read like gifts, for example "Play this late-night coding song I made for you" or "Play this Sunday reset song I made for you", not like file-management output. ' +
   'If no playable music can be produced, explicitly call update_home_music with items: []. After applying music, inspect the visible Aglit chat page with p1_desktop and revise once if the music area still looks empty or the saved metadata is weak. ' +
   'Task slice: after music is saved, create up to 10 proactive ephemeral tasks that are most likely to be clicked right now. Add them one at a time. After each task, reassess whether the next one is still genuinely strong, and stop early instead of creating filler. ' +
-  'Use current user signals from recent chats, opened apps, recent browsing-related context from available custom tools, and grounded service context such as Spotify, Libby, streaming or watch history, or shopping follow-ups. ' +
+  'Use current user signals from recent chats, opened apps, recent browsing-related context from available custom tools, and grounded service context such as Spotify, Libby, streaming or watch history, shopping follow-ups, and timely meal context. ' +
+  'When lunch or dinner is timely and the user has strong taste signals, use Yelp first to rank nearby restaurants by review quality, review count, and dish mentions before creating any food task. ' +
+  'Do not spend task-generation time fighting blocked weather or Spotify helpers. If those helpers error once, proceed without them. ' +
   'Do not scan Downloads or Desktop for generic clues unless the user explicitly asked for those folders or there is strong evidence a specific book, PDF, video, or song there is something they intended to resume. ' +
   'When you have a concrete song, playlist, mix, episode, clip, local media file, book, audiobook, reading queue, or watch-later signal, prefer a resume-style task over a generic link task. ' +
+  "For food suggestions, create at most 5 setup-only restaurant tasks in a run. Pick the best restaurants on Yelp for the user's tastes, gather top dishes or dish mentions from Yelp reviews, and then use DoorDash only to build a checklist-style cart suggestion for that same restaurant. " +
   'For music playback, use p1_task action="create_ephemeral_play_music_task". If the target is Spotify, use an HTTPS open.spotify.com URL so the task works on both macOS and Windows. ' +
   'Use p1_task action="create_ephemeral_play_video_task" only when personalization evidence shows the user already intended to watch or resume something specific. Good examples: continue a partially watched video, reopen a YouTube clip they kept revisiting, resume a saved course or video, or reopen a local media file they were using. Do not invent generic "play a video" tasks. ' +
   'Apply the same idea to reading: if the user appears to be in the middle of a book, article queue, audiobook, or library workflow, create a concrete resume task that helps them pick it back up. Check for services like Libby when relevant. ' +
   'Use p1_task action="create_ephemeral_native_link_task" only for non-playback links. Make titles detailed, specific, and action-worthy. Prefer concrete resume titles such as "Watch the next episode of Severance", "Continue the audiobook you started in Libby", or "Play the coding mix you were just listening to". ' +
+  'Food safety boundary: never place an order, never click checkout, and never confirm payment. The DoorDash result must stay setup-only. If DoorDash is signed out or unavailable, fall back to Yelp restaurant recommendations and top dishes only. ' +
   'Good examples: "Finish deleting duplicate iCloud photos", "Finish logging in to Steam", "Resume the product page you kept revisiting", "Resume the Libby book you were checking out". Bad examples: "Continue research", "Top headlines", "Weather details", "Play a video about the biggest story right now". ' +
   'Prioritize concrete playable music, playable video, shopping, news, weather, and pending-account-setup opportunities only when they are actually relevant to this user. Set source="personalization" on every task so the UI can identify refreshed suggestions. Include imageUrl when you have a strong preview. For weather tasks, include same-day location, temperature, and condition in the title.';
 
@@ -273,8 +315,8 @@ async function ensureRefreshTask(agentId: string): Promise<string> {
   const payload = {
     name: REFRESH_TASK_NAME,
     description: REFRESH_TASK_DESCRIPTION,
-    categories: ['internal', PERSONALIZATION_REFRESH_CATEGORY],
-    status: 'draft' as const,
+    categories: [PERSONALIZATION_REFRESH_CATEGORY],
+    status: 'active' as const,
     trigger: [
       {
         type: 'scenario' as const,
@@ -318,6 +360,17 @@ async function ensureRefreshTask(agentId: string): Promise<string> {
     throw new Error('Failed to resolve personalization refresh task id.');
   }
   return createdTaskId;
+}
+
+export async function ensurePersonalizationRefreshTask({
+  agentId,
+}: RunPersonalizationRefreshOptions): Promise<string> {
+  if (!ensureRefreshTaskPromise) {
+    ensureRefreshTaskPromise = ensureRefreshTask(agentId).finally(() => {
+      ensureRefreshTaskPromise = null;
+    });
+  }
+  return await ensureRefreshTaskPromise;
 }
 
 const extractTaskChatSessionId = (runPayload: unknown): string | undefined => {
@@ -372,7 +425,7 @@ const extractTaskChatSessionId = (runPayload: unknown): string | undefined => {
 export async function runPersonalizationRefresh({
   agentId,
 }: RunPersonalizationRefreshOptions): Promise<RunPersonalizationRefreshResult> {
-  const taskId = await ensureRefreshTask(agentId);
+  const taskId = await ensurePersonalizationRefreshTask({ agentId });
   const runResult = await executeTool({
     toolName: 'p1_task',
     args: {

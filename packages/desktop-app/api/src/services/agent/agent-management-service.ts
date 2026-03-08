@@ -176,13 +176,17 @@ const inferCustomToolIdFromBrowserTarget = (
   if (!target.startsWith('web-auto-')) {
     return '';
   }
+  const runMarkerIndex = target.indexOf('--run-');
+  const normalizedTarget = runMarkerIndex >= 0 ? target.slice(0, runMarkerIndex) : target;
   const normalizedAgent = agentId.trim().toLowerCase();
   const normalizedSession = sessionId.trim().toLowerCase();
   const sessionSuffix = `-${normalizedAgent}-${normalizedSession}`;
-  if (!target.endsWith(sessionSuffix)) {
+  if (!normalizedTarget.endsWith(sessionSuffix)) {
     return '';
   }
-  const middle = target.slice('web-auto-'.length, target.length - sessionSuffix.length).trim();
+  const middle = normalizedTarget
+    .slice('web-auto-'.length, normalizedTarget.length - sessionSuffix.length)
+    .trim();
   if (!middle) {
     return '';
   }
@@ -658,8 +662,10 @@ export class AgentManagementService {
   private activeToolExecutions: Map<string, Map<string, AbortController>> = new Map();
   private agentsReloadInFlight: Promise<void> | null = null;
   private rootAgentSyncInFlight: Promise<void> | null = null;
+  private systemAgentsSyncInFlight: Promise<void> | null = null;
   private lastAgentsReloadAt = 0;
   private lastRootAgentSyncCheckAt = 0;
+  private lastSystemAgentsSyncCheckAt = 0;
   private deferredAutoContinueRequests = new Map<
     string,
     { agentId: string; sessionId: string; sessionPath: string; resumeMessage: string }
@@ -1498,6 +1504,73 @@ try {
     await this.rootAgentSyncInFlight;
   }
 
+  private async ensureNonRootSystemAgentsUpToDateIfStale(): Promise<void> {
+    const now = Date.now();
+    if (now - this.lastSystemAgentsSyncCheckAt < ROOT_AGENT_SYNC_CHECK_INTERVAL_MS) {
+      if (this.systemAgentsSyncInFlight) {
+        await this.systemAgentsSyncInFlight;
+      }
+      return;
+    }
+    this.lastSystemAgentsSyncCheckAt = now;
+    if (this.systemAgentsSyncInFlight) {
+      await this.systemAgentsSyncInFlight;
+      return;
+    }
+
+    this.systemAgentsSyncInFlight = this.ensureNonRootSystemAgentsUpToDate()
+      .catch(error => {
+        console.warn('⚠️ [AgentManagement] Non-root system-agent sync check failed:', error);
+      })
+      .finally(() => {
+        this.systemAgentsSyncInFlight = null;
+      });
+
+    await this.systemAgentsSyncInFlight;
+  }
+
+  private async ensureNonRootSystemAgentsUpToDate(): Promise<void> {
+    const { getSystemAgents } = await import('./system-agents');
+    const systemAgents = getSystemAgents().filter(agent => agent.id !== ROOT_AGENT_ID);
+    let changed = false;
+
+    for (const packagedAgent of systemAgents) {
+      const current = this.userCreatedAgents.get(packagedAgent.id);
+      if (!current) {
+        this.userCreatedAgents.set(packagedAgent.id, packagedAgent);
+        changed = true;
+        continue;
+      }
+
+      const shouldRefresh =
+        current.hidden !== packagedAgent.hidden ||
+        current.name !== packagedAgent.name ||
+        current.description !== packagedAgent.description ||
+        current.shortDescription !== packagedAgent.shortDescription ||
+        current.systemPrompt !== packagedAgent.systemPrompt ||
+        JSON.stringify(current.categories ?? []) !==
+          JSON.stringify(packagedAgent.categories ?? []) ||
+        JSON.stringify(current.toolIds ?? []) !== JSON.stringify(packagedAgent.toolIds ?? []);
+
+      if (shouldRefresh) {
+        this.userCreatedAgents.set(packagedAgent.id, {
+          ...packagedAgent,
+          remoteMcpEnabled: current.remoteMcpEnabled,
+          remotePublicChatEnabled: current.remotePublicChatEnabled,
+          remotePublicChatDomain: current.remotePublicChatDomain,
+          remotePublicChatUrl: current.remotePublicChatUrl,
+          remoteAccessPublicKey: current.remoteAccessPublicKey,
+        });
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      await this.saveAgentsToDisk();
+      resolvedAgentCache.clear();
+    }
+  }
+
   /**
    * Ensure the packaged system agent (root-agent) is refreshed when its version increases
    * or when its stored prompt drifts from packaged defaults.
@@ -1951,6 +2024,7 @@ try {
 
   // Get all agents (excludes hidden agents by default)
   async getAllAgents(includeHidden: boolean = false): Promise<AgentConfig[]> {
+    await this.ensureNonRootSystemAgentsUpToDateIfStale();
     // Merge defaults with user-specific overrides; prefer overrides when IDs collide
     const agentMap = new Map<string, AgentConfig>();
     if (process.env.AGLIT_AGENT_DEBUG === '1') {

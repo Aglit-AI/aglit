@@ -16,6 +16,7 @@ import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import { useRunTask, useTasks } from '@/hooks/useTasks';
 import {
   MYRA_PERSONALIZATION_AGENT_ID,
+  ensurePersonalizationRefreshTask,
   runPersonalizationRefresh,
 } from '@/personalization/personalization-tasks';
 import { matchesWorkspace, resolveManagedTaskSource } from '@/utils/aglitWorkspace';
@@ -322,6 +323,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       return (a.name || '').localeCompare(b.name || '');
     });
   }, [scopedTasks]);
+  const useWorkspaceTaskRailOnly = selectedWorkspace.kind === 'reference';
   const sessionApiConfig = React.useMemo(() => {
     if (!forcedReferenceId) {
       return undefined;
@@ -426,6 +428,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
       ...(primaryTheme || fallbackTheme ? { theme: primaryTheme ?? fallbackTheme } : {}),
     };
   }, [agentId, homePersonalization, myraPersonalization]);
+  const hasBackgroundPersonalization = React.useMemo(
+    () =>
+      Boolean(
+        combinedPersonalization?.backgrounds && combinedPersonalization.backgrounds.length > 0
+      ),
+    [combinedPersonalization?.backgrounds]
+  );
   const activeDailyGlintSessionEntry = React.useMemo(() => {
     if (agentId !== ROOT_AGENT_ID) {
       return null;
@@ -485,23 +494,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
     return undefined;
   }, [theme?.bodyFont, theme?.bodyFontFamily]);
   const titleStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return undefined;
-    }
     return {
-      ...(theme.titleFontFamily ? { fontFamily: theme.titleFontFamily } : {}),
-      ...(theme.titleColor ? { color: theme.titleColor } : {}),
+      ...(theme?.titleFontFamily ? { fontFamily: theme.titleFontFamily } : {}),
+      color: '#ffffff',
+      textShadow: '0 10px 30px rgba(2, 6, 23, 0.78)',
     };
-  }, [theme]);
+  }, [theme?.titleFontFamily]);
   const descriptionStyle = React.useMemo<React.CSSProperties | undefined>(() => {
-    if (!theme) {
-      return undefined;
-    }
     return {
-      ...(theme.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
-      ...(theme.subtitleColor ? { color: theme.subtitleColor } : {}),
+      ...(theme?.bodyFontFamily ? { fontFamily: theme.bodyFontFamily } : {}),
+      color: 'rgba(241, 245, 249, 0.92)',
+      textShadow: '0 8px 24px rgba(2, 6, 23, 0.72)',
     };
-  }, [theme]);
+  }, [theme?.bodyFontFamily]);
   const pageSurfaceStyle = React.useMemo<React.CSSProperties | undefined>(() => {
     if (!theme) {
       return bodyFontStyle;
@@ -681,6 +686,15 @@ export const NewChatPage = React.memo(function NewChatPage() {
       setRefreshingSuggestedTasks(false);
     }
   }, [agentId, hasActiveDailyGlintRun, refreshingSuggestedTasks, showError, showSuccess]);
+
+  React.useEffect(() => {
+    if (selectedWorkspace.kind !== 'default') {
+      return;
+    }
+    void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
+      console.error('[NewChatPage] Failed to ensure personalization refresh task:', error);
+    });
+  }, [selectedWorkspace.kind]);
 
   const createSession = React.useCallback(async (): Promise<string> => {
     const result = await chatAPI.initSession({
@@ -1071,7 +1085,6 @@ export const NewChatPage = React.memo(function NewChatPage() {
       void handleExamplePhraseClick(selection);
     };
   }, [handleExamplePhraseClick]);
-
   const handleSubmit = React.useCallback(async () => {
     const hasLaunchContent =
       draft.trim().length > 0 || Boolean(pendingAttachment) || queuedMessages.length > 0;
@@ -1449,67 +1462,72 @@ export const NewChatPage = React.memo(function NewChatPage() {
                   autoScrollDirection="right"
                   scrollWithVerticalWheel={true}
                   centerTrack={true}
+                  useGlassCards={hasBackgroundPersonalization}
                 />
               </div>
-              <div className="mt-2 flex justify-end">
-                <div className="relative flex items-center gap-2">
-                  <div className="absolute bottom-full right-0 mb-2">
-                    <AnchoredDialog
-                      isOpen={personalizeDialogOpen}
-                      onClose={() => setPersonalizeDialogOpen(false)}
+              {!useWorkspaceTaskRailOnly ? (
+                <div className="mt-2 flex justify-end">
+                  <div className="relative flex items-center gap-2">
+                    <div className="absolute bottom-full right-0 mb-2">
+                      <AnchoredDialog
+                        isOpen={personalizeDialogOpen}
+                        onClose={() => setPersonalizeDialogOpen(false)}
+                        title="Personalize suggestions"
+                        description="Generate tailored personalized task suggestions for this rail."
+                        widthClassName="w-[304px]"
+                        compact={true}
+                        footer={
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              className="rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white"
+                              onClick={() => setPersonalizeDialogOpen(false)}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
+                              onClick={() => void handlePersonalizeSuggestions()}
+                              disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
+                            >
+                              {refreshingSuggestedTasks
+                                ? 'Starting...'
+                                : hasActiveDailyGlintRun
+                                  ? 'Running...'
+                                  : 'Personalize'}
+                            </button>
+                          </div>
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => void refreshRandomSuggestions()}
+                      disabled={refreshingSuggestedTasks}
+                      title="Shuffle suggestions"
+                      aria-label="Shuffle suggestions"
+                    >
+                      {refreshingSuggestedTasks ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => setPersonalizeDialogOpen(open => !open)}
+                      disabled={refreshingSuggestedTasks}
                       title="Personalize suggestions"
-                      description="Generate tailored personalized task suggestions for this rail."
-                      widthClassName="w-[304px]"
-                      compact={true}
-                      footer={
-                        <div className="flex items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            className="rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white"
-                            onClick={() => setPersonalizeDialogOpen(false)}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
-                            onClick={() => void handlePersonalizeSuggestions()}
-                            disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
-                          >
-                            {refreshingSuggestedTasks || hasActiveDailyGlintRun
-                              ? 'Starting...'
-                              : 'Personalize'}
-                          </button>
-                        </div>
-                      }
-                    />
+                      aria-label="Personalize suggestions"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    onClick={() => void refreshRandomSuggestions()}
-                    disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
-                    title="Shuffle suggestions"
-                    aria-label="Shuffle suggestions"
-                  >
-                    {refreshingSuggestedTasks || hasActiveDailyGlintRun ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-300/20 bg-slate-950/76 text-sky-100 shadow-[0_10px_28px_-18px_rgba(56,189,248,0.9),inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl transition hover:border-sky-200/35 hover:bg-slate-900/82 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
-                    onClick={() => setPersonalizeDialogOpen(open => !open)}
-                    disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
-                    title="Personalize suggestions"
-                    aria-label="Personalize suggestions"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" />
-                  </button>
                 </div>
-              </div>
+              ) : null}
             </section>
           ) : null}
         </div>

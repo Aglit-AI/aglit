@@ -44,6 +44,13 @@ export type AglitWorkspace = {
   primaryAssistantExamplePhrases: string[];
 };
 
+type PreferredWorkspaceScope = {
+  referenceId?: string | null;
+  companyId?: string | null;
+  organizationId?: string | null;
+  teamId?: string | null;
+};
+
 const DEFAULT_ASSISTANT_DESCRIPTION =
   'Your desktop AI assistant for work across apps, files, and the web.';
 
@@ -305,8 +312,55 @@ export const buildAglitWorkspaces = (
 ];
 
 export const getPreferredInitialAglitWorkspaceId = (
-  workspaces: readonly AglitWorkspace[]
+  workspaces: readonly AglitWorkspace[],
+  preferredScope?: PreferredWorkspaceScope | null
 ): string => {
+  const normalizedReferenceId = preferredScope?.referenceId?.trim().toLowerCase() || '';
+  if (normalizedReferenceId) {
+    const exactReferenceWorkspace = workspaces.find(
+      workspace =>
+        workspace.kind === 'reference' &&
+        workspace.referenceId?.trim().toLowerCase() === normalizedReferenceId
+    );
+    if (exactReferenceWorkspace) {
+      return exactReferenceWorkspace.id;
+    }
+  }
+
+  const normalizedCompanyId = preferredScope?.companyId?.trim().toLowerCase() || '';
+  const normalizedOrganizationId = preferredScope?.organizationId?.trim().toLowerCase() || '';
+  const normalizedTeamId = preferredScope?.teamId?.trim().toLowerCase() || '';
+
+  const matchingScopedWorkspace = workspaces.find(workspace => {
+    if (workspace.kind !== 'reference') {
+      return false;
+    }
+    if (!normalizedCompanyId) {
+      return false;
+    }
+    const workspaceCompanyId = workspace.companyId?.trim().toLowerCase() || '';
+    if (workspaceCompanyId !== normalizedCompanyId) {
+      return false;
+    }
+    if (normalizedTeamId) {
+      const workspaceTeamId = workspace.teamId?.trim().toLowerCase() || '';
+      if (workspaceTeamId === normalizedTeamId) {
+        return true;
+      }
+    }
+    if (normalizedOrganizationId) {
+      const workspaceOrganizationId = workspace.organizationId?.trim().toLowerCase() || '';
+      if (workspaceOrganizationId === normalizedOrganizationId) {
+        return true;
+      }
+    }
+    return !workspace.organizationId && !workspace.teamId;
+  });
+
+  if (matchingScopedWorkspace) {
+    return matchingScopedWorkspace.id;
+  }
+
   const preferredTeamWorkspace = workspaces.find(
     workspace =>
       workspace.kind === 'reference' &&

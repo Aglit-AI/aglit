@@ -1026,6 +1026,81 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
+  it('auto-discovers local workspace aglit packages from the repo packages directory', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'aglit-workspace-'));
+    const workspacePackagesRoot = path.join(workspaceRoot, 'packages');
+    fs.mkdirSync(workspacePackagesRoot, { recursive: true });
+
+    const packagePath = createFixturePackage();
+    const discoveredPackageRoot = path.join(workspacePackagesRoot, 'handshake-aglit');
+    fs.renameSync(packagePath, discoveredPackageRoot);
+    fs.writeFileSync(
+      path.join(discoveredPackageRoot, 'package.json'),
+      JSON.stringify({ name: '@aglit-ai/handshake-aglit', version: '1.0.0' }, null, 2),
+      'utf8'
+    );
+
+    const metadataPath = path.join(discoveredPackageRoot, 'dist', 'defaults', 'metadata.json');
+    const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
+    metadata.slug = 'handshake-aglit';
+    metadata.displayName = 'Joinhandshake';
+    metadata.companyId = 'joinhandshake.com';
+    metadata.companyName = 'Handshake';
+    metadata.companyLogoUrl = 'https://joinhandshake.com/favicon.ico';
+    metadata.organizationId = 'handshake';
+    metadata.organizationName = 'Handshake';
+    metadata.teamId = 'default-team';
+    metadata.teamName = 'Default Team';
+    fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
+
+    const cwdSpy = jest.spyOn(process, 'cwd').mockReturnValue(workspaceRoot);
+    try {
+      const response = await request(app).get('/system/package-resources/references');
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            slug: 'handshake-aglit',
+            displayName: 'Joinhandshake',
+            sourceType: 'local_path',
+            sourcePath: discoveredPackageRoot,
+            packageRoot: discoveredPackageRoot,
+            companyId: 'joinhandshake.com',
+            companyName: 'Handshake',
+            companyLogoUrl: 'https://joinhandshake.com/favicon.ico',
+            organizationId: 'handshake',
+            organizationName: 'Handshake',
+            teamId: 'default-team',
+            teamName: 'Default Team',
+          }),
+        ])
+      );
+
+      expect(storage.getDatabaseKeys('package-resources')).toEqual(
+        expect.arrayContaining([expect.stringMatching(GENERATED_REFERENCE_KEY_PATTERN)])
+      );
+    } finally {
+      cwdSpy.mockRestore();
+    }
+  });
+
   it('creates and resolves per-reference API keys using ApiKeyService', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
@@ -1271,7 +1346,7 @@ describe('package-resources router pointer mode', () => {
     );
   });
 
-  it('syncs package pointers from server effective references', async () => {
+  it('syncs customer package pointers from server effective references', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     await storage.put('oauth', 'sessions', {
@@ -1293,17 +1368,19 @@ describe('package-resources router pointer mode', () => {
           {
             id: 'aglref_server_pkg',
             scopeType: 'company',
-            scopeId: 'aglit.ai',
-            sourceType: 'package',
-            source: 'package:@aglit-ai/aglit-aglit',
-            slug: 'aglit-aglit',
-            displayName: 'Aglit AI Package',
+            scopeId: 'meridian.ai',
+            sourceType: 'zip_url',
+            source:
+              'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
+            slug: 'meridian-ai-aglit',
+            displayName: 'Meridian Package',
             version: '1.0.0',
             idPrefix: 'importserverpkg_',
             enabled: true,
             metadata: {
-              companyName: 'Aglit AI',
-              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+              companyId: 'meridian.ai',
+              companyName: 'Longitude Labs',
+              companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
             },
           },
         ],
@@ -1337,10 +1414,11 @@ describe('package-resources router pointer mode', () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: 'aglref_server_pkg',
-            sourceType: 'package',
-            sourceReference: 'package:@aglit-ai/aglit-aglit',
+            sourceType: 'zip_url',
+            sourceReference:
+              'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg/artifact?scopeType=company&scopeId=meridian.ai',
             scopeType: 'company',
-            scopeId: 'aglit.ai',
+            scopeId: 'meridian.ai',
           }),
         ])
       );
@@ -1352,7 +1430,7 @@ describe('package-resources router pointer mode', () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: 'aglref_server_pkg',
-            sourceType: 'package',
+            sourceType: 'zip_url',
           }),
         ])
       );
@@ -1396,17 +1474,19 @@ describe('package-resources router pointer mode', () => {
             {
               id: 'aglref_server_pkg_fallback',
               scopeType: 'company',
-              scopeId: 'aglit.ai',
-              sourceType: 'package',
-              source: 'package:@aglit-ai/aglit-aglit',
-              slug: 'aglit-aglit',
-              displayName: 'Aglit AI Package',
+              scopeId: 'meridian.ai',
+              sourceType: 'zip_url',
+              source:
+                'https://app.aglit.ai/api/users/me/aglits/references/aglref_server_pkg_fallback/artifact?scopeType=company&scopeId=meridian.ai',
+              slug: 'meridian-ai-aglit',
+              displayName: 'Meridian Package',
               version: '1.0.0',
               idPrefix: 'importserverpkgfallback_',
               enabled: true,
               metadata: {
-                companyName: 'Aglit AI',
-                companyLogoUrl: 'https://app.aglit.ai/logo.png',
+                companyId: 'meridian.ai',
+                companyName: 'Longitude Labs',
+                companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
               },
             },
           ],
@@ -1442,7 +1522,7 @@ describe('package-resources router pointer mode', () => {
         expect.arrayContaining([
           expect.objectContaining({
             id: 'aglref_server_pkg_fallback',
-            sourceType: 'package',
+            sourceType: 'zip_url',
           }),
         ])
       );
@@ -1481,16 +1561,18 @@ describe('package-resources router pointer mode', () => {
         effectiveReferences: [
           {
             scopeType: 'company',
-            scopeId: 'aglit.ai',
-            sourceType: 'package',
-            source: 'package:@aglit-ai/aglit-aglit',
-            slug: 'aglit-aglit',
-            displayName: 'Aglit AI Package',
+            scopeId: 'meridian.ai',
+            sourceType: 'zip_url',
+            source:
+              'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
+            slug: 'meridian-ai-aglit',
+            displayName: 'Meridian Package',
             version: '1.0.0',
             enabled: true,
             metadata: {
-              companyName: 'Aglit AI',
-              companyLogoUrl: 'https://app.aglit.ai/logo.png',
+              companyId: 'meridian.ai',
+              companyName: 'Longitude Labs',
+              companyLogoUrl: 'https://www.meridian.ai/favicons/fav-256.png',
             },
           },
         ],
@@ -1537,8 +1619,9 @@ describe('package-resources router pointer mode', () => {
           expect.objectContaining({
             id: firstReference.id,
             importPrefix: firstReference.importPrefix,
-            sourceType: 'package',
-            sourceReference: 'package:@aglit-ai/aglit-aglit',
+            sourceType: 'zip_url',
+            sourceReference:
+              'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai',
           }),
         ])
       );
@@ -1549,7 +1632,9 @@ describe('package-resources router pointer mode', () => {
       expect(
         Array.isArray(listResponse.body.references)
           ? listResponse.body.references.filter(
-              (entry: any) => entry.sourceReference === 'package:@aglit-ai/aglit-aglit'
+              (entry: any) =>
+                entry.sourceReference ===
+                'https://app.aglit.ai/api/users/me/aglits/references/aglref_meridian_generated/artifact?scopeType=company&scopeId=meridian.ai'
             )
           : []
       ).toHaveLength(1);
@@ -2163,7 +2248,7 @@ describe('package-resources router pointer mode', () => {
     expect(updated?.version).toBe('1.0.1');
   });
 
-  it('auto-refresh syncs company scope from @aglit.ai email', async () => {
+  it('auto-refresh skips internal aglit.ai company scope from @aglit.ai email', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
     await storage.put('oauth', 'sessions', {
@@ -2223,21 +2308,13 @@ describe('package-resources router pointer mode', () => {
         force: true,
       });
       expect(result.ran).toBe(true);
-      expect(result.syncedServerReferences).toBeGreaterThanOrEqual(1);
-
-      const effectiveFetchUrl = String(fetchMock.mock.calls[1]?.[0] || '');
-      expect(effectiveFetchUrl).toContain('/users/me/aglits');
-      expect(effectiveFetchUrl).toContain('companyId=aglit.ai');
+      expect(result.syncedServerReferences).toBe(0);
+      expect(
+        fetchMock.mock.calls.some(call => String(call[0] || '').includes('/users/me/aglits'))
+      ).toBe(false);
 
       const stored = await storage.get('package-resources', 'reference:aglref_server_pkg_auto');
-      expect(stored).toEqual(
-        expect.objectContaining({
-          id: 'aglref_server_pkg_auto',
-          sourceType: 'package',
-          scopeType: 'company',
-          scopeId: 'aglit.ai',
-        })
-      );
+      expect(stored).toBeNull();
     } finally {
       (global as any).fetch = originalFetch;
     }

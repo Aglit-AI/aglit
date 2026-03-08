@@ -1,4 +1,5 @@
 /// <reference types="jest" />
+/** @jest-environment node */
 /**
  * session-recovery.test.ts
  *
@@ -13,6 +14,13 @@
 // Import reflect-metadata for tsyringe DI (required before importing services)
 import 'reflect-metadata';
 
+import { ReadableStream } from 'node:stream/web';
+import { MessageChannel, MessagePort } from 'node:worker_threads';
+
+(globalThis as any).ReadableStream = (globalThis as any).ReadableStream || ReadableStream;
+(globalThis as any).MessagePort = (globalThis as any).MessagePort || MessagePort;
+(globalThis as any).MessageChannel = (globalThis as any).MessageChannel || MessageChannel;
+
 import {
   clearFinalizedFlag,
   clearUserCancelledFlag,
@@ -25,6 +33,7 @@ import {
   registerProviderInvocation,
   shouldRetryOnError,
   shouldRestartForFinalization,
+  skipScheduledRecoveryRestartIfUserCancelled,
   unregisterProviderInvocation,
   wasSessionFinalized,
   wasSessionUserCancelled,
@@ -279,6 +288,40 @@ describe('Session Recovery Mechanism', () => {
         unregisterProviderInvocation(testStreamId, { persist: false });
       }
 
+      expect(isSessionActive(testSessionId)).toBe(false);
+    });
+
+    it('should skip a scheduled recovery restart after a user stop arrives', () => {
+      registerProviderInvocation(
+        testStreamId,
+        {
+          sessionId: testSessionId,
+          agentId: 'test-agent',
+          provider: 'mock',
+          status: 'active',
+          startTime: Date.now(),
+        },
+        { persist: false }
+      );
+
+      const shouldRestart =
+        !wasSessionFinalized(testSessionId) &&
+        !wasSessionUserCancelled(testSessionId) &&
+        shouldRestartForFinalization(testSessionId);
+
+      expect(shouldRestart).toBe(true);
+      expect(isSessionActive(testSessionId)).toBe(true);
+
+      markSessionAsUserCancelled(testSessionId);
+
+      const onSkip = jest.fn(() => {
+        unregisterProviderInvocation(testStreamId, { persist: false });
+      });
+
+      const skipped = skipScheduledRecoveryRestartIfUserCancelled(testSessionId, onSkip);
+
+      expect(skipped).toBe(true);
+      expect(onSkip).toHaveBeenCalledTimes(1);
       expect(isSessionActive(testSessionId)).toBe(false);
     });
 
