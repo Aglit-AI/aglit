@@ -13,6 +13,7 @@ import { Bot, Loader2, MessageCircle, Paperclip, User } from 'lucide-react';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { SESSION_ASSET_SCHEME, resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import MarkdownRenderer from '../../MarkdownRenderer';
+import { SecureImage } from '../../shared/SecureMedia';
 import { stripPastedTags } from '../PastedContentInput';
 import { normalizeToolIdentifier, resolveToolExecutionKey } from '../toolIdentifiers';
 import {
@@ -103,6 +104,35 @@ const isChatSendMessageTool = (tool: ToolExecutionRecord | null | undefined): bo
   return action === 'send_message' || action === 'send_messages';
 };
 
+const resolveToolAction = (tool: ToolExecutionRecord): string => {
+  const toolArgs =
+    tool.arguments && typeof tool.arguments === 'object'
+      ? (tool.arguments as Record<string, unknown>)
+      : null;
+  const metadata =
+    tool.metadata && typeof tool.metadata === 'object'
+      ? (tool.metadata as Record<string, unknown>)
+      : null;
+  const action =
+    typeof toolArgs?.action === 'string'
+      ? toolArgs.action.trim().toLowerCase()
+      : typeof metadata?.action === 'string'
+        ? metadata.action.trim().toLowerCase()
+        : '';
+  return action;
+};
+
+const shouldHideToolPill = (tool: ToolExecutionRecord | null | undefined): boolean => {
+  if (!tool) {
+    return false;
+  }
+  const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
+  if (normalizedToolId === 'p1_avatar' && resolveToolAction(tool) === 'speak') {
+    return true;
+  }
+  return normalizedToolId === 'p1_system' || normalizedToolId.startsWith('p1_system_');
+};
+
 const formatAttachmentUrl = (
   session: SessionConversation,
   attachment: SessionMessageAttachment
@@ -142,6 +172,94 @@ const formatAttachmentSize = (bytes?: number): string | null => {
   return `${formatted} ${units[unitIndex]}`;
 };
 
+const IMAGE_ATTACHMENT_EXTENSIONS = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'bmp',
+  'svg',
+  'avif',
+  'heic',
+  'heif',
+  'tif',
+  'tiff',
+]);
+
+const looksLikeOpaqueAttachmentName = (value: string): boolean => {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return true;
+  }
+  const basename = trimmed.split(/[\\/]/).pop() ?? trimmed;
+  const withoutExtension = basename.replace(/\.[a-z0-9]+$/i, '');
+  return (
+    /^[0-9a-f]{32,}$/i.test(withoutExtension) ||
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      withoutExtension
+    )
+  );
+};
+
+const getAttachmentBasename = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const normalized = trimmed.split('?')[0]?.split('#')[0] ?? trimmed;
+  const basename = normalized.split(/[\\/]/).pop()?.trim() ?? '';
+  return basename || null;
+};
+
+const isImageAttachment = (attachment: SessionMessageAttachment): boolean => {
+  if (
+    typeof attachment.mimeType === 'string' &&
+    attachment.mimeType.toLowerCase().startsWith('image/')
+  ) {
+    return true;
+  }
+  const basename =
+    getAttachmentBasename(attachment.name) ??
+    getAttachmentBasename(attachment.relativePath) ??
+    getAttachmentBasename(attachment.localUri) ??
+    getAttachmentBasename(attachment.sessionAssetUri);
+  if (!basename) {
+    return false;
+  }
+  const extension = basename.split('.').pop()?.toLowerCase() ?? '';
+  return IMAGE_ATTACHMENT_EXTENSIONS.has(extension);
+};
+
+const resolveAttachmentDisplayName = (
+  attachment: SessionMessageAttachment,
+  attachmentIdx: number
+): string => {
+  const candidateNames = [
+    attachment.name,
+    getAttachmentBasename(attachment.relativePath),
+    getAttachmentBasename(attachment.localUri),
+    getAttachmentBasename(attachment.sessionAssetUri),
+  ];
+  for (const candidate of candidateNames) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (looksLikeOpaqueAttachmentName(trimmed)) {
+      continue;
+    }
+    return trimmed;
+  }
+  return `${isImageAttachment(attachment) ? 'Image' : 'Attachment'} ${attachmentIdx + 1}`;
+};
+
 export type AssistantChainMessage = SessionConversation['messages'][number] & {
   tools?: ToolExecutionRecord[];
 };
@@ -179,16 +297,45 @@ const AttachmentList = ({
       <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-thin scrollbar-thumb-slate-700/40 scrollbar-track-transparent">
         {attachments.map((attachment, attachmentIdx) => {
           const href = formatAttachmentUrl(session, attachment);
-          const displayName = attachment.name || `Attachment ${attachmentIdx + 1}`;
+          const displayName = resolveAttachmentDisplayName(attachment, attachmentIdx);
           const sizeLabel = formatAttachmentSize(attachment.size);
           const metaLabel = [sizeLabel, attachment.mimeType].filter(Boolean).join(' · ');
+          const imageAttachment = isImageAttachment(attachment);
           const pillClass = [
             'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors shrink-0',
             href
               ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
               : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
           ].join(' ');
-          const commonContent = (
+          const imageCardClass = [
+            'inline-flex items-center gap-2 rounded-2xl border p-1.5 text-xs transition-colors shrink-0',
+            href
+              ? 'border-slate-600/60 bg-slate-900/50 text-slate-200 hover:border-sky-500/60 hover:text-sky-100'
+              : 'border-slate-700/70 bg-slate-800/50 text-slate-400 cursor-not-allowed',
+          ].join(' ');
+          const commonContent = imageAttachment ? (
+            <>
+              <div className="h-14 w-14 overflow-hidden rounded-xl border border-slate-700/60 bg-slate-950/70">
+                {href ? (
+                  <SecureImage
+                    src={href}
+                    alt={displayName}
+                    className="h-full w-full object-cover"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-[10px] text-slate-500">
+                    IMG
+                  </div>
+                )}
+              </div>
+              <div className="flex min-w-0 flex-col pr-1 text-left">
+                <span className="max-w-[10rem] truncate font-medium">{displayName}</span>
+                {metaLabel ? <span className="text-[10px] text-slate-400">{metaLabel}</span> : null}
+              </div>
+            </>
+          ) : (
             <>
               <Paperclip size={11} className="text-slate-400" />
               <span className="font-medium">
@@ -205,7 +352,7 @@ const AttachmentList = ({
                 href={href}
                 rel="noreferrer"
                 download
-                className={pillClass}
+                className={imageAttachment ? imageCardClass : pillClass}
                 title={`Download ${displayName}`}
                 onClick={event => {
                   if (openExternalUrl(href)) {
@@ -218,7 +365,11 @@ const AttachmentList = ({
             );
           }
           return (
-            <span key={key} className={pillClass} title={`${displayName} (unavailable)`}>
+            <span
+              key={key}
+              className={imageAttachment ? imageCardClass : pillClass}
+              title={`${displayName} (unavailable)`}
+            >
               {commonContent}
             </span>
           );
@@ -430,42 +581,8 @@ export const MessageItem = memo(function MessageItem({
       if (!tool) {
         return false;
       }
-      if (isChatSendMessageTool(tool)) {
+      if (isChatSendMessageTool(tool) || shouldHideToolPill(tool)) {
         return false;
-      }
-      const normalizedToolId = normalizeToolIdentifier(tool.toolId || tool.toolName || '');
-      const toolArgs = tool.arguments as Record<string, unknown> | undefined;
-      const toolAction =
-        typeof toolArgs?.action === 'string'
-          ? toolArgs.action
-          : typeof (tool.metadata as Record<string, unknown> | undefined)?.action === 'string'
-            ? ((tool.metadata as Record<string, unknown>)?.action as string)
-            : '';
-      if (normalizedToolId === 'p1_system' && toolAction === 'respond_to_user') {
-        const finalMessage =
-          typeof toolArgs?.finalMessage === 'string'
-            ? toolArgs.finalMessage.trim()
-            : typeof (tool.result as Record<string, unknown> | undefined)?.finalMessage === 'string'
-              ? ((tool.result as Record<string, unknown>)?.finalMessage as string).trim()
-              : '';
-        if (
-          finalMessage &&
-          typeof message.content === 'string' &&
-          message.content.trim() === finalMessage
-        ) {
-          return false;
-        }
-        const executionStatus = tool.toolExecutionContext?.status;
-        const rawExecuting = (tool as any).metadata?.isExecuting === true;
-        const isPendingRespondToUser =
-          !finalMessage &&
-          (rawExecuting ||
-            executionStatus === 'executing' ||
-            executionStatus === 'pending' ||
-            tool.approvalStatus === 'pending');
-        if (isPendingRespondToUser) {
-          return false;
-        }
       }
       const key = resolveToolExecutionKey(
         tool,
