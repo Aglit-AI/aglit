@@ -1,8 +1,8 @@
+import { AnchoredDialog } from '@/components/AnchoredDialog';
 import { Dialog } from '@/components/Dialog';
-import { Stepper } from '@/components/Stepper';
 import { useTypedTranslation } from '@/i18n';
 
-import { useMemo } from 'react';
+import { X } from 'lucide-react';
 
 import type { UnifiedSetupStepDefinition, UnifiedSetupStepKey } from './types';
 
@@ -22,6 +22,17 @@ type SetupWizardDialogProps = {
   children: React.ReactNode;
 };
 
+type StepStatus = 'completed' | 'optional' | 'upcoming';
+
+const stepStatusClasses: Record<StepStatus, string> = {
+  completed: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100',
+  optional: 'border-slate-600/80 bg-slate-900/70 text-slate-300',
+  upcoming: 'border-slate-700/70 bg-slate-950/80 text-slate-400',
+};
+
+const footerButtonClass =
+  'inline-flex items-center justify-center rounded-lg border border-slate-600/40 bg-slate-700/50 px-4 py-2 text-sm font-medium text-slate-100 transition-colors hover:bg-slate-700/70 disabled:cursor-not-allowed disabled:opacity-40';
+
 export function SetupWizardDialog({
   isOpen,
   onClose,
@@ -38,97 +49,139 @@ export function SetupWizardDialog({
   children,
 }: SetupWizardDialogProps) {
   const { t } = useTypedTranslation();
-  const { stepStatuses } = useMemo(() => {
-    const currentIndex = steps.findIndex(step => step.key === currentStepKey);
-    const statuses: Record<string, 'completed' | 'current' | 'upcoming'> = {};
 
-    steps.forEach((step, index) => {
-      if (completedSteps.has(step.key) || index < currentIndex) {
-        statuses[step.key] = 'completed';
-      } else if (step.key === currentStepKey) {
-        statuses[step.key] = 'current';
-      } else {
-        statuses[step.key] = 'upcoming';
-      }
-    });
+  const getStepStatus = (step: UnifiedSetupStepDefinition): StepStatus | null => {
+    if (completedSteps.has(step.key)) {
+      return 'completed';
+    }
+    if (step.optional) {
+      return 'optional';
+    }
+    return 'upcoming';
+  };
 
-    return { stepStatuses: statuses };
-  }, [completedSteps, currentStepKey, steps]);
-
-  const stepperSteps = useMemo(
-    () =>
-      steps.map((step, index) => ({
-        key: step.key,
-        label: `${index + 1}. ${step.label}${step.optional ? ' (Optional)' : ''}`,
-        clickable: true,
-      })),
-    [steps]
-  );
+  const getStepBadgeLabel = (status: StepStatus): string => {
+    if (status === 'completed') {
+      return 'Done';
+    }
+    if (status === 'optional') {
+      return 'Optional';
+    }
+    return 'Required';
+  };
 
   return (
     <Dialog
       isOpen={isOpen}
       onClose={onClose}
-      title={t('setupWizard.dialog.title')}
-      maxWidth="3xl"
-      contentClassName="p-0"
+      variant="chromeless"
+      maxWidth="6xl"
+      showCloseButton={false}
+      headerContent={null}
       contentScrollable={false}
-      footerClassName="relative z-10 border-t border-slate-700/70 bg-slate-900/95 px-4 py-3"
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            disabled={!canGoBack || nextPending}
-            className="inline-flex items-center justify-center rounded-full border border-slate-600/80 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800/80 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {t('setupWizard.dialog.back')}
-          </button>
-
-          {nextValidationMessage ? (
-            <p className="flex-1 text-center text-xs text-amber-200">{nextValidationMessage}</p>
-          ) : (
-            <div className="flex-1" />
-          )}
-
-          <button
-            type="button"
-            onClick={onNext}
-            disabled={nextPending}
-            className="inline-flex items-center justify-center rounded-full border border-cyan-400/60 bg-cyan-500/20 px-6 py-2 text-xs font-semibold text-cyan-50 transition hover:border-cyan-300/80 hover:bg-cyan-500/30"
-          >
-            {nextPending
-              ? t('setupWizard.dialog.checking')
-              : isLastStep
-                ? t('setupWizard.dialog.finishSetup')
-                : t('setupWizard.dialog.continue')}
-          </button>
-        </div>
-      }
+      contentClassName="overflow-visible p-0"
+      overlayClassName="bg-black/72 backdrop-blur-sm"
+      overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
+      className="!max-w-[940px]"
     >
-      <div className="flex max-h-[80vh] min-h-[440px] flex-col sm:min-h-[520px]">
-        <div className="border-b border-slate-700/60 px-4 py-2.5">
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1 overflow-x-auto py-1">
-              <Stepper
-                steps={stepperSteps}
-                currentStepKey={currentStepKey}
-                onStepClick={stepKey => onSelectStep(stepKey as UnifiedSetupStepKey)}
-                stepStatuses={stepStatuses}
-                orientation="horizontal"
-                size="sm"
-                className="justify-start"
-              />
-            </div>
-          </div>
-        </div>
+      <AnchoredDialog
+        isOpen={isOpen}
+        onClose={onClose}
+        title=""
+        hideHeader
+        widthClassName="w-full"
+        bodyClassName="p-0"
+        className="border-slate-800 bg-slate-950 shadow-[0_36px_100px_-36px_rgba(0,0,0,0.92)]"
+      >
+        <div className="relative grid max-h-[76vh] min-h-[540px] grid-cols-1 overflow-hidden bg-slate-950 md:grid-cols-[248px,minmax(0,1fr)]">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('dialogs.closeDialog')}
+            className="absolute right-3 top-3 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900 text-slate-300 transition hover:border-slate-500 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+          <aside className="border-b border-slate-800/90 bg-slate-900/95 px-4 py-4 md:border-b-0 md:border-r md:px-4 md:py-5">
+            <div className="space-y-1.5">
+              {steps.map((step, index) => {
+                const status = getStepStatus(step);
+                const selected = step.key === currentStepKey;
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <div className="rounded-lg border border-slate-700/70 bg-slate-950/55 p-4">
-            {children}
-          </div>
+                return (
+                  <button
+                    key={step.key}
+                    type="button"
+                    onClick={() => onSelectStep(step.key)}
+                    className={`flex w-full items-start gap-3 rounded-2xl border px-3 py-3 text-left transition-colors ${
+                      selected
+                        ? 'border-slate-700 bg-slate-900 text-white'
+                        : 'border-transparent text-slate-400 hover:border-slate-800 hover:bg-slate-900/70 hover:text-slate-200'
+                    }`}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[12px] font-medium">
+                          {index + 1}. {step.label}
+                        </span>
+                        {status ? (
+                          <span
+                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                              stepStatusClasses[status]
+                            }`}
+                          >
+                            {getStepBadgeLabel(status)}
+                          </span>
+                        ) : null}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+
+          <section className="flex min-h-0 flex-col bg-slate-950/92">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-5 md:px-6">
+              <div className="mx-auto max-w-3xl">{children}</div>
+            </div>
+
+            <div className="border-t border-slate-700/80 bg-slate-900/96 px-4 py-4 sm:px-5 md:px-6">
+              <div className="mx-auto flex max-w-3xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <button
+                  type="button"
+                  onClick={onBack}
+                  disabled={!canGoBack || nextPending}
+                  className={footerButtonClass}
+                >
+                  Previous step
+                </button>
+
+                {nextValidationMessage ? (
+                  <p className="flex-1 text-center text-xs text-amber-200">
+                    {nextValidationMessage}
+                  </p>
+                ) : (
+                  <div className="flex-1" />
+                )}
+
+                <button
+                  type="button"
+                  onClick={onNext}
+                  disabled={nextPending}
+                  className={footerButtonClass}
+                >
+                  {nextPending
+                    ? t('setupWizard.dialog.checking')
+                    : isLastStep
+                      ? t('setupWizard.dialog.finishSetup')
+                      : 'Next step'}
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
-      </div>
+      </AnchoredDialog>
     </Dialog>
   );
 }

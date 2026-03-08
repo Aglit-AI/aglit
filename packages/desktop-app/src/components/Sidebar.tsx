@@ -29,6 +29,7 @@ import {
   Earth,
   Home,
   LayoutGrid,
+  LogOut,
   Plus,
   Puzzle,
   Settings,
@@ -51,6 +52,7 @@ import { useProviderSettingsStore } from '../stores/providerSettingsStore';
 import { useSessionConversationStore } from '../stores/sessionConversationStore';
 import { useSessionNavigationStore } from '../stores/sessionNavigationStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
@@ -90,7 +92,7 @@ export const Sidebar = memo(function Sidebar({
 
   const { agents } = useAgentStore();
   const { subscription } = useUserContext();
-  const { user, isSigningIn, signIn, signInWithApple, checkAuth } = useAuth();
+  const { user, isSigningIn, signIn, signInWithApple, signOut, checkAuth } = useAuth();
   const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
 
   // Use store for centralized agent status management
@@ -496,14 +498,17 @@ export const Sidebar = memo(function Sidebar({
   const sidebarWidthClass = collapsed ? 'w-[48px]' : 'w-[288px]';
   const showSettingsLauncher = showUserModal && settingsEntry === 'menu';
   const showSettingsDialog = showUserModal && settingsEntry !== 'menu';
-  const settingsMenuItems = React.useMemo(
+  const settingsAccountItem = React.useMemo(
+    () => ({
+      key: 'account',
+      label: 'Account',
+      tab: 'account' as const,
+      Icon: User,
+    }),
+    []
+  );
+  const settingsPreferenceItems = React.useMemo(
     () => [
-      {
-        key: 'account',
-        label: 'Account',
-        tab: 'account' as const,
-        Icon: User,
-      },
       {
         key: 'preferences',
         label: 'Preferences',
@@ -522,6 +527,11 @@ export const Sidebar = memo(function Sidebar({
         tab: 'accessibility' as const,
         Icon: Accessibility,
       },
+    ],
+    []
+  );
+  const settingsSystemItems = React.useMemo(
+    () => [
       {
         key: 'system',
         label: 'System',
@@ -537,6 +547,21 @@ export const Sidebar = memo(function Sidebar({
       openSettings(tab);
     },
     [openSettings]
+  );
+  const handleSettingsLauncherLogout = React.useCallback(async () => {
+    closeSettings();
+    try {
+      await signOut();
+    } catch (error) {
+      console.error('Sign-out failed:', error);
+    }
+  }, [closeSettings, signOut]);
+  const openSettingsExternalLink = React.useCallback(
+    (url: string) => {
+      closeSettings();
+      openExternalUrl(url);
+    },
+    [closeSettings]
   );
   const handleGoogleSignIn = React.useCallback(async () => {
     if (isSigningIn) {
@@ -565,10 +590,16 @@ export const Sidebar = memo(function Sidebar({
     }
 
     const rect = anchor.getBoundingClientRect();
-    const launcherWidth = 188;
-    const estimatedLauncherHeight =
-      settingsMenuItems.length * 34 + (settingsDeveloperMenuVisible ? 34 : 0) + 8;
+    const launcherWidth = 220;
+    const totalRows =
+      1 +
+      settingsPreferenceItems.length +
+      settingsSystemItems.length +
+      (user ? 1 : 0) +
+      (settingsDeveloperMenuVisible ? 1 : 0);
+    const estimatedLauncherHeight = totalRows * 34 + 92;
     const viewportPadding = 12;
+    const verticalNudgeUp = 10;
     const left = Math.min(
       window.innerWidth - launcherWidth - viewportPadding,
       Math.max(viewportPadding, rect.left - 6)
@@ -583,9 +614,15 @@ export const Sidebar = memo(function Sidebar({
       preferredTop >= viewportPadding
         ? preferredTop
         : Math.min(maxTop, Math.max(viewportPadding, fallbackTop));
+    const nudgedTop = Math.max(viewportPadding, top - verticalNudgeUp);
 
-    setSettingsLauncherPosition({ left, top });
-  }, [settingsDeveloperMenuVisible, settingsMenuItems.length]);
+    setSettingsLauncherPosition({ left, top: nudgedTop });
+  }, [
+    settingsDeveloperMenuVisible,
+    settingsPreferenceItems.length,
+    settingsSystemItems.length,
+    user,
+  ]);
 
   React.useEffect(() => {
     if (user && showSettingsLoginDialog) {
@@ -1046,38 +1083,117 @@ export const Sidebar = memo(function Sidebar({
                   isOpen={showSettingsLauncher}
                   onClose={closeSettings}
                   title=""
-                  widthClassName="w-[188px]"
+                  widthClassName="w-[220px]"
                   bodyClassName="px-0 py-0.5"
                   compact
                   hideHeader
                   className="border-slate-600/95 bg-slate-900 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.92)] ring-1 ring-black/45"
                 >
-                  <div>
-                    {settingsMenuItems.map(item => (
+                  <div className="pb-1">
+                    <div className="px-1">
                       <button
-                        key={item.key}
+                        key={settingsAccountItem.key}
                         type="button"
-                        onClick={() => openSettingsDetail(item.tab)}
+                        onClick={() => openSettingsDetail(settingsAccountItem.tab)}
                         className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
                       >
                         <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                          <item.Icon className="h-[11px] w-[11px]" />
+                          <settingsAccountItem.Icon className="h-[11px] w-[11px]" />
                         </span>
-                        <span className="block min-w-0 text-[10px] font-medium">{item.label}</span>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-[10px] font-medium">
+                            {settingsAccountItem.label}
+                          </span>
+                          {user?.email ? (
+                            <span className="truncate text-[9px] text-slate-500">{user.email}</span>
+                          ) : null}
+                        </span>
                       </button>
-                    ))}
-                    {settingsDeveloperMenuVisible ? (
+                    </div>
+
+                    <div className="my-1 border-t border-slate-700/70" />
+
+                    <div className="px-1">
+                      {settingsPreferenceItems.map(item => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => openSettingsDetail(item.tab)}
+                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
+                            <item.Icon className="h-[11px] w-[11px]" />
+                          </span>
+                          <span className="block min-w-0 text-[10px] font-medium">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="my-1 border-t border-slate-700/70" />
+
+                    <div className="px-1">
+                      {settingsSystemItems.map(item => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => openSettingsDetail(item.tab)}
+                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
+                            <item.Icon className="h-[11px] w-[11px]" />
+                          </span>
+                          <span className="block min-w-0 text-[10px] font-medium">
+                            {item.label}
+                          </span>
+                        </button>
+                      ))}
+                      {settingsDeveloperMenuVisible ? (
+                        <button
+                          type="button"
+                          onClick={() => openSettingsDetail('developer')}
+                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
+                        >
+                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
+                            <Wrench className="h-[11px] w-[11px]" />
+                          </span>
+                          <span className="block min-w-0 text-[10px] font-medium">Developer</span>
+                        </button>
+                      ) : null}
                       <button
                         type="button"
-                        onClick={() => openSettingsDetail('developer')}
+                        onClick={() => void handleSettingsLauncherLogout()}
                         className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
                       >
                         <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                          <Wrench className="h-[11px] w-[11px]" />
+                          <LogOut className="h-[11px] w-[11px]" />
                         </span>
-                        <span className="block min-w-0 text-[10px] font-medium">Developer</span>
+                        <span className="block min-w-0 text-[10px] font-medium">
+                          {t('common.auth.signOut')}
+                        </span>
                       </button>
-                    ) : null}
+                    </div>
+
+                    <div className="mt-1 border-t border-slate-700/70 px-3 pt-1.5">
+                      <div className="flex items-center gap-1 text-[9px] font-medium text-slate-400">
+                        <button
+                          type="button"
+                          onClick={() => openSettingsExternalLink('https://aglit.ai/privacy')}
+                          className="bg-transparent px-0 py-1 transition hover:text-slate-100"
+                        >
+                          Privacy Policy
+                        </button>
+                        <span className="text-slate-500">•</span>
+                        <button
+                          type="button"
+                          onClick={() => openSettingsExternalLink('https://aglit.ai/terms')}
+                          className="bg-transparent px-0 py-1 transition hover:text-slate-100"
+                        >
+                          Terms of Service
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </AnchoredDialog>
               </div>

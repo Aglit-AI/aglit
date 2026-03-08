@@ -1271,7 +1271,7 @@ export function UnifiedSetupWizard({
     switch (currentStepKey) {
       case 'provider-selection':
         return (
-          <div className="flex h-full flex-col gap-5">
+          <div className="flex h-full flex-col gap-4">
             <ProviderSelectionStep
               selectedProvider={selectedProvider}
               providerOptions={providerOptions}
@@ -1284,7 +1284,6 @@ export function UnifiedSetupWizard({
                 geminiAutoLaunchAttemptedRef.current = false;
               }}
             />
-            <div className="h-px w-full bg-slate-700/70" />
             <GeminiQuickStartStep
               provider={selectedProvider}
               requiresAuth={selectedProviderRequiresCliAuth}

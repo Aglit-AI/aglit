@@ -1,5 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
+import { SetupStepCard, SetupStepLayout } from '../SetupStepPrimitives';
+
 type SmartSummonsPermissionMode = 'all' | 'read_only';
 
 type SmartSummonsStepProps = {
@@ -29,100 +31,98 @@ export function SmartSummonsStep({
   const readOnlyModeSelected = approvalMode === 'read_only';
 
   return (
-    <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
-      <div>
-        <p className="text-lg font-semibold text-slate-100">
-          {t('setupWizard.steps.smartSummons.title')}
-        </p>
-        <p className="mt-1 text-slate-300">{t('setupWizard.steps.smartSummons.subtitle')}</p>
-      </div>
+    <SetupStepLayout
+      title={t('setupWizard.steps.smartSummons.title')}
+      subtitle={t('setupWizard.steps.smartSummons.subtitle')}
+    >
+      <SetupStepCard>
+        <div className="space-y-3">
+          <section className="grid gap-3 pb-3 md:grid-cols-[1fr_auto] md:items-center">
+            <div>
+              <p className="text-sm font-semibold text-slate-100">
+                {t('setupWizard.steps.smartSummons.wakeWord.title')}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {t('setupWizard.steps.smartSummons.wakeWord.description')}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onWakeWordEnabledChange(true)}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(wakeWordEnabled)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.on')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onWakeWordEnabledChange(false)}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!wakeWordEnabled)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.off')}
+              </button>
+            </div>
+          </section>
 
-      <div className="space-y-3">
-        <section className="grid gap-3 pb-3 md:grid-cols-[1fr_auto] md:items-center">
-          <div>
-            <p className="text-sm font-semibold text-slate-100">
-              {t('setupWizard.steps.smartSummons.wakeWord.title')}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {t('setupWizard.steps.smartSummons.wakeWord.description')}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onWakeWordEnabledChange(true)}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(wakeWordEnabled)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.on')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onWakeWordEnabledChange(false)}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!wakeWordEnabled)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.off')}
-            </button>
-          </div>
-        </section>
+          <div className="h-px bg-slate-700/70" />
 
-        <div className="h-px bg-slate-700/70" />
+          <section className="grid gap-3 py-3 md:grid-cols-[1fr_auto] md:items-center">
+            <div>
+              <p className="text-sm font-semibold text-slate-100">
+                {t('setupWizard.steps.smartSummons.toolApproval.title')}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {t('setupWizard.steps.smartSummons.toolApproval.description')}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onApprovalModeChange('read_only')}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.readOnly')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onApprovalModeChange('all')}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.askAlways')}
+              </button>
+            </div>
+          </section>
 
-        <section className="grid gap-3 py-3 md:grid-cols-[1fr_auto] md:items-center">
-          <div>
-            <p className="text-sm font-semibold text-slate-100">
-              {t('setupWizard.steps.smartSummons.toolApproval.title')}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {t('setupWizard.steps.smartSummons.toolApproval.description')}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onApprovalModeChange('read_only')}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(readOnlyModeSelected)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.readOnly')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onApprovalModeChange('all')}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!readOnlyModeSelected)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.askAlways')}
-            </button>
-          </div>
-        </section>
+          <div className="h-px bg-slate-700/70" />
 
-        <div className="h-px bg-slate-700/70" />
-
-        <section className="grid gap-3 pt-3 md:grid-cols-[1fr_auto] md:items-center">
-          <div>
-            <p className="text-sm font-semibold text-slate-100">
-              {t('setupWizard.steps.smartSummons.agentLearning.title')}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {t('setupWizard.steps.smartSummons.agentLearning.description')}
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => onAgentLearningEnabledChange(true)}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(agentLearningEnabled)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.on')}
-            </button>
-            <button
-              type="button"
-              onClick={() => onAgentLearningEnabledChange(false)}
-              className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!agentLearningEnabled)}`}
-            >
-              {t('setupWizard.steps.smartSummons.options.off')}
-            </button>
-          </div>
-        </section>
-      </div>
-    </div>
+          <section className="grid gap-3 pt-3 md:grid-cols-[1fr_auto] md:items-center">
+            <div>
+              <p className="text-sm font-semibold text-slate-100">
+                {t('setupWizard.steps.smartSummons.agentLearning.title')}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {t('setupWizard.steps.smartSummons.agentLearning.description')}
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => onAgentLearningEnabledChange(true)}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(agentLearningEnabled)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.on')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onAgentLearningEnabledChange(false)}
+                className={`rounded-full border px-4 py-2 text-center text-xs font-medium transition ${optionClass(!agentLearningEnabled)}`}
+              >
+                {t('setupWizard.steps.smartSummons.options.off')}
+              </button>
+            </div>
+          </section>
+        </div>
+      </SetupStepCard>
+    </SetupStepLayout>
   );
 }

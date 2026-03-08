@@ -8,6 +8,7 @@ import { Check, ChevronLeft, ChevronRight, Copy, Download, MoreVertical } from '
 import { p1_profileTools } from '../../../generated/tool-client';
 import { useToast } from '../../../hooks/useToast';
 import { isDeferredToolExecutionResult } from '../../../hooks/useToolsAPI';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { openExternalUrl } from '../../../utils/externalLinks';
 import { Dialog } from '../../Dialog';
 import { SecureImage } from '../../shared/SecureMedia';
@@ -664,7 +665,12 @@ export const LiveStreamDebugButton = memo(function LiveStreamDebugButton({
   browserProfileId?: string;
 }) {
   const { t } = useTypedTranslation();
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const [isOpen, setIsOpen] = useState(false);
+
+  if (!developerModeEnabled) {
+    return null;
+  }
 
   return (
     <>

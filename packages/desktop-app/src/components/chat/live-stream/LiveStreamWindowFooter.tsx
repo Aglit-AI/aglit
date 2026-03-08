@@ -25,7 +25,9 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
 
   // Preview uses semi-transparent bg for glass effect with backdrop-blur
   // Full uses opaque bg since there's no backdrop-blur
-  const bgClass = isPreview ? 'bg-slate-900/80' : 'bg-slate-900';
+  const bgClass = isPreview
+    ? 'bg-slate-900/80'
+    : 'bg-[linear-gradient(180deg,rgba(2,6,23,0.68),rgba(2,6,23,0.94))] backdrop-blur-xl';
 
   // Match header padding: py-1.5 for preview, py-2 for full
   // No rounded corners needed - container's overflow-hidden handles clipping
@@ -33,7 +35,7 @@ export const LiveStreamWindowFooter = memo(function LiveStreamWindowFooter({
 
   return (
     <StreamFooter
-      className={`truncate ${bgClass} ${paddingClass} ${
+      className={`truncate border-t ${isPreview ? 'border-slate-800/70' : 'border-slate-700/85'} ${bgClass} ${paddingClass} ${
         isPreview ? 'text-[10.5px]' : 'text-[11.5px]'
       } ${isPreview ? '' : 'min-h-[28px]'}`}
       style={isPreview ? { height: `${PREVIEW_FOOTER_HEIGHT}px` } : undefined}

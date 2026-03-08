@@ -4,7 +4,16 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { FileFrame, LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
 import { deriveStreamTitle } from '@aglit-ai/types';
-import { File, FileText, Pause, Play, RotateCcw, Save } from 'lucide-react';
+import {
+  File,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+} from 'lucide-react';
 
 import { p1_fileTools } from '../../../generated/tool-client';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
@@ -394,10 +403,24 @@ function isAudioMimeType(mimeType?: string | null): boolean {
 function inferFileCategory(
   filePath?: string | null,
   windowName?: string | null,
-  mimeType?: string | null
+  mimeType?: string | null,
+  appName?: string | null
 ): FileCategory {
   const pathToCheck = filePath || windowName || '';
   const lower = pathToCheck.toLowerCase();
+  const normalizedAppName = (appName || '').trim().toLowerCase();
+  const normalizedWindowName = (windowName || '').trim().toLowerCase();
+
+  if (
+    lower.startsWith('p1_image:') ||
+    normalizedAppName === 'image' ||
+    normalizedAppName === 'p1_image' ||
+    normalizedWindowName.includes('generating image') ||
+    normalizedWindowName.includes('image inpaint') ||
+    normalizedWindowName.includes('image upscale')
+  ) {
+    return 'image';
+  }
 
   // Image extensions
   if (/\.(jpg|jpeg|png|gif|webp|bmp|svg|ico|tiff?)$/i.test(lower)) {
@@ -788,8 +811,8 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
   // Determine file category for rendering
   const fileCategory = useMemo(
-    () => inferFileCategory(filePath, windowName, latestFrameMimeType),
-    [filePath, windowName, latestFrameMimeType]
+    () => inferFileCategory(filePath, windowName, latestFrameMimeType, appName),
+    [appName, filePath, windowName, latestFrameMimeType]
   );
 
   const resolvedAppIcon = useMemo(
@@ -982,6 +1005,9 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
     () => currentFrame?.summary ?? formatFooterText(latestAnnotation),
     [currentFrame?.summary, latestAnnotation]
   );
+  const imageGenerationLabel =
+    latestAnnotation?.toolReason ||
+    (status === 'running' ? 'Generating image preview...' : 'Image preview unavailable');
 
   const textSpanLineHighlights = useMemo(() => {
     if (!textSpanMetadataList.length || !displayContent) {
@@ -1376,6 +1402,42 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
               className="max-h-full max-w-full object-contain object-left-top rounded"
             />
           </div>
+        ) : fileCategory === 'image' ? (
+          <div
+            className={`flex h-full w-full flex-col bg-slate-950/90 ${
+              isPreview
+                ? 'items-start justify-start px-3 py-3 text-left'
+                : 'items-center justify-center px-5 py-6 text-center'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-3 rounded-2xl border border-fuchsia-400/20 bg-slate-900/90 text-slate-100 shadow-[0_18px_48px_-28px_rgba(217,70,239,0.6)] ${
+                isPreview ? 'px-3 py-2' : 'px-4 py-3'
+              }`}
+            >
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-fuchsia-400/25 bg-fuchsia-500/10 text-fuchsia-200">
+                {status === 'running' ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <ImageIcon className="h-4 w-4" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <div className="truncate text-sm font-medium text-white">
+                  {windowName || 'Image'}
+                </div>
+                <div className="mt-0.5 text-xs leading-5 text-slate-300">
+                  {imageGenerationLabel}
+                </div>
+              </div>
+            </div>
+            {!isPreview ? (
+              <p className="mt-3 max-w-sm text-xs leading-5 text-slate-400">
+                This stream is still rendering. The preview will switch to the final image as soon
+                as the first artifact lands.
+              </p>
+            ) : null}
+          </div>
         ) : fileCategory === 'video' && latestVideoSrc ? (
           /* Video files */
           <div
@@ -1580,7 +1642,7 @@ export const FileLiveStreamWindow = memo(function FileLiveStreamWindow({
 
       {/* Frame history strip (full variant only, at bottom like visual streams) */}
       {!isPreview && (
-        <div className="border-t border-slate-800/50 bg-slate-900/40">
+        <div className="border-t border-slate-800/60 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.9))] backdrop-blur-xl">
           {/* Header row */}
           <div className="flex items-center justify-between px-4 py-2 border-b border-slate-800/30">
             <span className="text-[11px] text-slate-400">

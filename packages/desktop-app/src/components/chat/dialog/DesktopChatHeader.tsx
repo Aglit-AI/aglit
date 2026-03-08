@@ -1,8 +1,9 @@
-import { memo, useCallback, useState } from 'react';
+import { memo, useCallback, useEffect, useState } from 'react';
 
 import { Bot, Brain, Maximize2, Monitor, Settings, Terminal } from 'lucide-react';
 
 import { useTypedTranslation } from '../../../i18n';
+import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import type { ApiAgent } from '../../../types/api';
 import { DocsButton } from '../../DocsButton';
 import { GradientButton } from '../../GradientButton';
@@ -34,6 +35,7 @@ type DesktopChatHeaderBarProps = {
   onOpenTerminal?: () => void;
   terminalDisabled?: boolean;
   onExpand?: () => void;
+  showDeveloperControls: boolean;
 };
 
 const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
@@ -58,11 +60,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   onOpenTerminal,
   terminalDisabled = false,
   onExpand,
+  showDeveloperControls,
 }: DesktopChatHeaderBarProps) {
   const { t } = useTypedTranslation();
   const avatarSrc = agent?.picture || null;
   const agentDisplayName = agent?.name ?? agentId;
-  const showSettingsButton = typeof onOpenSettings === 'function';
+  const showSettingsButton = showDeveloperControls && typeof onOpenSettings === 'function';
+  const showMemoryButton = showDeveloperControls && typeof onOpenMemory === 'function';
   const settingsLabel = chatTitle
     ? t('chatHeader.settingsForChat', { chatTitle })
     : t('chatHeader.settings');
@@ -100,6 +104,16 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
   const dragStyle = isWindowed ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : undefined;
   const noDrag = isWindowed ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : undefined;
   const showComputerButton = Boolean(onOpenComputer);
+  const autopilotButtonClass = `group cursor-pointer flex-shrink-0 inline-flex items-center gap-2 overflow-hidden rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-[0.22em] transition disabled:cursor-not-allowed disabled:opacity-50 ${
+    autopilotEnabled
+      ? 'border-cyan-300/45 bg-[linear-gradient(135deg,rgba(34,211,238,0.24),rgba(59,130,246,0.2),rgba(16,185,129,0.16))] text-cyan-50 shadow-[0_0_28px_rgba(34,211,238,0.22),inset_0_1px_0_rgba(255,255,255,0.16)]'
+      : 'border-slate-700/70 bg-[linear-gradient(135deg,rgba(15,23,42,0.96),rgba(30,41,59,0.82))] text-slate-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] hover:border-cyan-400/35 hover:text-sky-100'
+  }`;
+  const autopilotSignalClass = `h-2 w-2 rounded-full ${
+    autopilotEnabled
+      ? 'bg-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.95)]'
+      : 'bg-slate-500 group-hover:bg-sky-300'
+  }`;
 
   return (
     <header
@@ -168,11 +182,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     aria-checked={autopilotEnabled}
                     onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
                     disabled={!allowSessionActions}
-                    className={`cursor-pointer flex-shrink-0 inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[8px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                      autopilotEnabled
-                        ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                        : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
-                    }`}
+                    className={autopilotButtonClass}
                     title={
                       autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
                     }
@@ -181,14 +191,8 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                     }
                     style={noDrag}
                   >
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full ${
-                        autopilotEnabled
-                          ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                          : 'bg-slate-500'
-                      }`}
-                    />
                     {t('chatHeader.autopilot')}
+                    <span className={autopilotSignalClass} />
                   </button>
                 ) : null}
                 {/* Settings button for non-public chat variants (public chat shows it on the right) */}
@@ -230,7 +234,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
         {/* Right side controls */}
         {isPublicChat ? (
           <div className="flex items-center gap-1.5 shrink-0">
-            {onOpenMemory ? (
+            {showMemoryButton ? (
               <button
                 type="button"
                 onClick={onOpenMemory}
@@ -352,11 +356,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 aria-checked={autopilotEnabled}
                 onClick={() => onAutopilotToggle?.(!autopilotEnabled)}
                 disabled={!allowSessionActions}
-                className={`cursor-pointer flex-shrink-0 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wide transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                  autopilotEnabled
-                    ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-100'
-                    : 'border-slate-700/60 bg-slate-900/60 text-slate-300'
-                }`}
+                className={autopilotButtonClass}
                 title={
                   autopilotEnabled ? t('chatHeader.autopilotOn') : t('chatHeader.autopilotOff')
                 }
@@ -365,19 +365,13 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
                 }
                 style={noDrag}
               >
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    autopilotEnabled
-                      ? 'bg-emerald-300 shadow-[0_0_6px_rgba(16,185,129,0.6)]'
-                      : 'bg-slate-500'
-                  }`}
-                />
                 {t('chatHeader.autopilot')}
+                <span className={autopilotSignalClass} />
               </button>
             ) : null}
 
             {/* Memory button - between Autopilot and Settings */}
-            {onOpenMemory ? (
+            {showMemoryButton ? (
               <button
                 type="button"
                 onClick={onOpenMemory}
@@ -409,7 +403,7 @@ const DesktopChatHeaderBar = memo(function DesktopChatHeaderBar({
 
 type DesktopChatHeaderProps = Omit<
   DesktopChatHeaderBarProps,
-  'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings'
+  'publishLoading' | 'onPublish' | 'onDocsClick' | 'onOpenSettings' | 'showDeveloperControls'
 > & {
   loadPublishAgent: () => Promise<ApiAgent | null>;
   docsBaseUrl?: string | null;
@@ -447,6 +441,28 @@ export function DesktopChatHeader({
   const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
 
   const openSettings = useChatSettingsStore(state => state.openSettings);
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
+  const providerSettingsInitialized = useProviderSettingsStore(state => state.isInitialized);
+  const refreshProviderSettings = useProviderSettingsStore(state => state.refresh);
+
+  useEffect(() => {
+    if (providerSettingsInitialized || typeof window === 'undefined') {
+      return;
+    }
+
+    const isRemoteScoped =
+      (window as any).__CHAT_MODE__ === 'public' ||
+      (window as any).__CHAT_MODE__ === 'user' ||
+      window.location?.pathname?.includes('/remote-access/');
+
+    if (!isRemoteScoped) {
+      return;
+    }
+
+    void refreshProviderSettings().catch(error => {
+      console.warn('[DesktopChatHeader] Failed to refresh provider settings:', error);
+    });
+  }, [providerSettingsInitialized, refreshProviderSettings]);
 
   const handlePublish = useCallback(async () => {
     if (!allowSessionActions) return;
@@ -502,6 +518,7 @@ export function DesktopChatHeader({
         onOpenTerminal={onOpenTerminal}
         terminalDisabled={terminalDisabled}
         onExpand={onExpand}
+        showDeveloperControls={developerModeEnabled}
       />
 
       <ChatPublishDialog

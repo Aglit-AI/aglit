@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { useLiveStreamStore } from '../../stores/liveStreamStore';
+import { AnchoredDialog } from '../AnchoredDialog';
 import { LiveStreamWindow } from '../chat/live-stream/LiveStreamWindow';
 
 // Local type for the dialog overlay API (avoids global type conflicts)
@@ -106,49 +107,16 @@ export function DialogOverlayApp() {
 
   // Render dialog based on type
   return (
-    <div
-      className="w-full h-full flex flex-col overflow-hidden"
-      style={{
-        background: 'rgba(15, 23, 42, 0.95)',
-        borderRadius: '12px',
-        border: '1px solid rgba(148, 163, 184, 0.25)',
-        boxShadow: '0 4px 24px rgba(0, 0, 0, 0.4)',
-      }}
+    <AnchoredDialog
+      isOpen={true}
+      onClose={handleClose}
+      title=""
+      widthClassName="w-full h-full"
+      hideHeader
+      bodyClassName="h-full overflow-hidden p-0"
+      className="border-slate-800 bg-[radial-gradient(circle_at_top,rgba(56,189,248,0.08),transparent_36%),linear-gradient(180deg,rgba(2,6,23,0.92),rgba(2,6,23,0.98))] shadow-[0_24px_60px_-28px_rgba(0,0,0,0.78)]"
     >
-      {/* Header with close button - matches stream dock styling */}
-      <div
-        className="flex items-center justify-between px-3 py-2 border-b border-slate-700/60 drag-region"
-        style={{ background: 'rgba(30, 41, 59, 0.8)' }}
-      >
-        <span className="text-slate-300 text-sm font-medium no-drag">
-          {dialogState.dialogType === 'live-stream' && 'Live Stream'}
-          {dialogState.dialogType === 'settings' && 'Settings'}
-          {dialogState.dialogType === 'rename' && 'Rename Session'}
-          {!['live-stream', 'settings', 'rename'].includes(dialogState.dialogType ?? '') &&
-            dialogState.dialogType}
-        </span>
-        <button
-          onClick={handleClose}
-          className="no-drag p-1 rounded hover:bg-slate-700/60 transition-colors"
-        >
-          <svg
-            className="w-4 h-4 text-slate-400"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M6 18L18 6M6 6l12 12"
-            />
-          </svg>
-        </button>
-      </div>
-
-      {/* Content area */}
-      <div className="flex-1 overflow-auto p-2">
+      <div className="h-full overflow-auto p-2">
         {dialogState.dialogType === 'live-stream' && (
           <ExpandedLiveStream
             sessionId={dialogState.dialogProps?.sessionId as string}
@@ -161,7 +129,7 @@ export function DialogOverlayApp() {
           </div>
         )}
       </div>
-    </div>
+    </AnchoredDialog>
   );
 }
 
@@ -192,6 +160,7 @@ function ExpandedLiveStream({ sessionId, streamId }: { sessionId: string; stream
         variant="full"
         showControls={true}
         compact={false}
+        className="h-full rounded-none border-0 bg-transparent shadow-none"
       />
     </div>
   );

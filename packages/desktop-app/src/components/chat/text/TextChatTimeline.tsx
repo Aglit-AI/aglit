@@ -2552,6 +2552,8 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     enabled: shouldVirtualizeTimeline,
   });
   const virtualItems = rowVirtualizer.getVirtualItems();
+  const shouldRenderVirtualFallback =
+    shouldVirtualizeTimeline && displayItems.length > 0 && virtualItems.length === 0;
 
   const hidePrewarmStreaming =
     !showHiddenMessages &&
@@ -2948,7 +2950,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
               </div>
             </div>
           ) : null}
-          {shouldVirtualizeTimeline ? (
+          {shouldVirtualizeTimeline && !shouldRenderVirtualFallback ? (
             <div
               className="relative w-full"
               style={{ height: `${Math.max(rowVirtualizer.getTotalSize(), 1)}px` }}

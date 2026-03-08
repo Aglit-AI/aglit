@@ -1,5 +1,13 @@
 import { useTypedTranslation } from '@/i18n';
 
+import {
+  SetupStepBanner,
+  SetupStepCard,
+  SetupStepLayout,
+  setupPrimaryButtonClass,
+  setupSuccessButtonClass,
+} from '../SetupStepPrimitives';
+
 export type DesktopPermissionStatus =
   | 'not-determined'
   | 'granted'
@@ -71,7 +79,7 @@ function PermissionCard({
   const isGranted = status === 'granted';
 
   return (
-    <section className="rounded-lg border border-slate-700/70 bg-slate-900/45 p-3">
+    <SetupStepCard>
       <div className="flex items-start justify-between gap-3">
         <div>
           <p className="text-sm font-semibold text-slate-100">{title}</p>
@@ -94,12 +102,12 @@ function PermissionCard({
           type="button"
           onClick={onRequest}
           disabled={pending}
-          className="inline-flex items-center justify-center rounded-full border border-cyan-400/70 bg-cyan-500/25 px-4 py-2 text-xs font-semibold text-cyan-50 transition hover:border-cyan-300 hover:bg-cyan-500/35 disabled:cursor-not-allowed disabled:opacity-50"
+          className={setupPrimaryButtonClass}
         >
           {pending ? t('setupWizard.steps.desktopPermissions.actions.working') : requestLabel}
         </button>
       </div>
-    </section>
+    </SetupStepCard>
   );
 }
 
@@ -114,26 +122,27 @@ export function DesktopPermissionsStep({
   const grantedCount = permissions.filter(permission => permission.status === 'granted').length;
 
   return (
-    <div className="flex h-full flex-col gap-4 text-sm text-slate-200">
-      <div>
-        <p className="text-lg font-semibold text-slate-100">
-          {t('setupWizard.steps.desktopPermissions.title')}
-        </p>
-        <p className="mt-1 text-slate-300">{t('setupWizard.steps.desktopPermissions.subtitle')}</p>
-      </div>
-
-      <div
-        className={`rounded-lg border px-3 py-2 text-xs ${
-          complete
-            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-100'
-            : 'border-amber-500/40 bg-amber-500/10 text-amber-100'
-        }`}
-      >
-        {complete && requiredPermissions.length > 0
-          ? t('setupWizard.steps.desktopPermissions.completion.ready')
-          : `${t('setupWizard.steps.desktopPermissions.completion.incomplete')} (${grantedCount}/${permissions.length} granted)`}
-      </div>
-
+    <SetupStepLayout
+      title={t('setupWizard.steps.desktopPermissions.title')}
+      subtitle={t('setupWizard.steps.desktopPermissions.subtitle')}
+      summary={
+        <SetupStepBanner tone={complete ? 'success' : 'warning'}>
+          {complete && requiredPermissions.length > 0
+            ? t('setupWizard.steps.desktopPermissions.completion.ready')
+            : `${t('setupWizard.steps.desktopPermissions.completion.incomplete')} (${grantedCount}/${permissions.length} granted)`}
+        </SetupStepBanner>
+      }
+      footer={
+        <>
+          <button type="button" onClick={onRefreshStatus} className={setupSuccessButtonClass}>
+            {t('setupWizard.steps.desktopPermissions.actions.recheckPermissions')}
+          </button>
+          <p className="text-[11px] text-slate-400">
+            {t('setupWizard.steps.desktopPermissions.recheckHint')}
+          </p>
+        </>
+      }
+    >
       {permissions.map(permission => (
         <PermissionCard
           key={permission.key}
@@ -147,20 +156,7 @@ export function DesktopPermissionsStep({
         />
       ))}
 
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={onRefreshStatus}
-          className="inline-flex items-center justify-center rounded-full border border-emerald-500/50 bg-emerald-500/15 px-4 py-2 text-xs font-semibold text-emerald-100 transition hover:border-emerald-400/70 hover:bg-emerald-500/25"
-        >
-          {t('setupWizard.steps.desktopPermissions.actions.recheckPermissions')}
-        </button>
-        <p className="text-[11px] text-slate-400">
-          {t('setupWizard.steps.desktopPermissions.recheckHint')}
-        </p>
-      </div>
-
-      {statusMessage ? <p className="text-xs text-amber-200">{statusMessage}</p> : null}
-    </div>
+      {statusMessage ? <SetupStepBanner tone="warning">{statusMessage}</SetupStepBanner> : null}
+    </SetupStepLayout>
   );
 }

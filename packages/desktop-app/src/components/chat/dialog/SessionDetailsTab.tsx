@@ -10,12 +10,13 @@ import {
   normalizeProviderInput,
   providerDisplayLabel,
 } from '@aglit-ai/types';
-import { Bot, ChevronDown } from 'lucide-react';
+import { Bot } from 'lucide-react';
 
 import analyticsService from '../../../analytics';
 import { useProviderSettingsStore } from '../../../stores/providerSettingsStore';
 import { getAssetPath } from '../../../utils/assets';
 import { getDefaultModelForProvider } from '../../../utils/providerSettings';
+import { GlassSelectMenu } from '../../shared/GlassSelectMenu';
 import { stripPastedTags } from '../PastedContentInput';
 
 export interface SessionConfigSummary {
@@ -171,13 +172,46 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
   }, [providerDirty, sessionProviderSettings]);
 
   const availableProviders = useMemo(() => Object.keys(PROVIDER_MODELS) as Provider[], []);
+  const providerOptions = useMemo(
+    () =>
+      availableProviders.map(provider => ({
+        value: provider,
+        label: providerDisplayLabel(provider),
+        icon: (
+          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-white/90 p-0.5 shadow-sm">
+            <img
+              src={getAssetPath(getProviderLogoFile(provider))}
+              alt=""
+              className="h-full w-full object-contain"
+            />
+          </span>
+        ),
+      })),
+    [availableProviders]
+  );
+  const approvalModeOptions = useMemo(
+    () => [
+      {
+        value: 'approve-all',
+        label: t('common.sessionSettings.approveAll'),
+      },
+      {
+        value: 'read_only',
+        label: t('common.sessionSettings.perToolConfig'),
+      },
+      {
+        value: 'manual',
+        label: t('common.sessionSettings.manual'),
+      },
+    ],
+    [t]
+  );
 
   const chatModelSuggestions = useMemo(
     () => getProviderModels(chatProvider).map(model => model.id),
     [chatProvider]
   );
-  const handleChatProviderChange = (value: string) => {
-    const nextProvider = (value || null) as Provider | null;
+  const handleChatProviderChange = (nextProvider: Provider) => {
     analyticsService.trackEvent('chat_provider_selector_changed', {
       session_id: displaySessionId,
       target: 'chat_provider',
@@ -187,8 +221,9 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
     setProviderDirty(true);
     setProviderError(null);
     if (!chatModel.trim()) {
+      const nextProviderModels = getProviderModels(nextProvider).map(model => model.id);
       const fallback =
-        getDefaultModelForProvider(nextProvider ?? undefined) ?? chatModelSuggestions[0];
+        getDefaultModelForProvider(nextProvider ?? undefined) ?? nextProviderModels[0];
       if (fallback) {
         setChatModel(fallback);
       }
@@ -301,41 +336,39 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
             <span className="text-[11px] sm:text-xs text-slate-400">
               {t('common.sessionSettings.chatAiProvider')}
             </span>
-            <div className="flex items-center gap-1.5">
-              {(() => {
+            <GlassSelectMenu
+              value={chatProvider}
+              options={providerOptions}
+              onChange={handleChatProviderChange}
+              disabled={providerSettingsDisabled}
+              ariaLabel={t('common.sessionSettings.chatAiProvider')}
+              placeholder={sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
+              buttonClassName="w-full text-[11px] sm:text-xs"
+              renderValue={selectedOption => {
                 const iconProvider =
                   chatProvider ??
                   sessionConfigSummary.providerRaw ??
                   normalizeProviderInput(sessionConfigSummary.provider ?? undefined);
-                if (!iconProvider) {
-                  return null;
-                }
                 return (
-                  <div className="h-4 w-4 rounded bg-white/90 p-0.5 flex items-center justify-center shrink-0">
-                    <img
-                      src={getAssetPath(getProviderLogoFile(iconProvider))}
-                      alt=""
-                      className="h-full w-full object-contain"
-                    />
-                  </div>
+                  <span className="flex min-w-0 items-center gap-2">
+                    {iconProvider ? (
+                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-white/90 p-0.5 shadow-sm">
+                        <img
+                          src={getAssetPath(getProviderLogoFile(iconProvider))}
+                          alt=""
+                          className="h-full w-full object-contain"
+                        />
+                      </span>
+                    ) : null}
+                    <span className="truncate">
+                      {selectedOption?.label ??
+                        sessionConfigSummary.provider ??
+                        t('common.sessionSettings.provider')}
+                    </span>
+                  </span>
                 );
-              })()}
-              <select
-                value={chatProvider ?? ''}
-                onChange={event => handleChatProviderChange(event.target.value)}
-                disabled={providerSettingsDisabled}
-                className="flex-1 min-w-0 appearance-none rounded-md border border-slate-700/70 bg-slate-950/60 px-2 py-1 text-[11px] sm:text-xs text-slate-100 focus:border-sky-400/60 focus:outline-none focus:ring-1 focus:ring-sky-500/50 disabled:opacity-60 cursor-pointer"
-              >
-                <option value="">
-                  {sessionConfigSummary.provider ?? t('common.sessionSettings.provider')}
-                </option>
-                {availableProviders.map((provider: Provider) => (
-                  <option key={provider} value={provider}>
-                    {providerDisplayLabel(provider)}
-                  </option>
-                ))}
-              </select>
-            </div>
+              }}
+            />
             <input
               type="text"
               value={chatModel}
@@ -388,32 +421,16 @@ export const SessionDetailsTab = memo(function SessionDetailsTab({
           <span className="text-[11px] sm:text-xs text-slate-400 shrink-0">
             {t('common.sessionSettings.approvalMode')}
           </span>
-          <div className="relative inline-flex items-center">
-            <select
-              value={approvalModeValue}
-              onChange={e => handleApprovalModeChange(e.target.value)}
-              className={`z-0 appearance-none rounded-md border bg-slate-900 px-2.5 py-1 pr-7 text-[11px] sm:text-xs font-medium text-white transition focus:outline-none focus:ring-1 ${
-                autoApproveTools
-                  ? 'border-sky-500/50 focus:ring-sky-500/50'
-                  : 'border-slate-700/70 focus:border-slate-600 focus:ring-slate-500/50'
-              }`}
-            >
-              <option value="approve-all" className="bg-slate-900 text-slate-100">
-                {t('common.sessionSettings.approveAll')}
-              </option>
-              <option value="read_only" className="bg-slate-900 text-slate-100">
-                {t('common.sessionSettings.perToolConfig')}
-              </option>
-              <option value="manual" className="text-slate-900">
-                {t('common.sessionSettings.manual')}
-              </option>
-            </select>
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-2 top-1/2 z-10 -translate-y-1/2 text-slate-400"
-              aria-hidden="true"
-            />
-          </div>
+          <GlassSelectMenu
+            value={approvalModeValue}
+            options={approvalModeOptions}
+            onChange={handleApprovalModeChange}
+            ariaLabel={t('common.sessionSettings.approvalMode')}
+            align="end"
+            buttonClassName={`min-w-[11rem] justify-between px-2.5 py-1 text-[11px] sm:text-xs font-medium ${
+              autoApproveTools ? 'border-sky-400/30 bg-sky-400/10 text-sky-50' : 'text-white'
+            }`}
+          />
         </div>
         {/* Session ID row */}
         <div className="flex items-center justify-between gap-2 px-3 py-2">

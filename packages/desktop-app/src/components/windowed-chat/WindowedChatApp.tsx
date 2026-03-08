@@ -15,6 +15,9 @@ import { useTypedTranslation } from '@/i18n';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import type { P1ChatConversation } from '@aglit-ai/types';
+
+import { executeTool } from '../../hooks/useToolsAPI';
 import type { Agent } from '../../stores/agentStore';
 import type { ApiAgent } from '../../types/api';
 import { ChatDialog } from '../chat/dialog/ChatDialog';
@@ -81,15 +84,72 @@ export function WindowedChatApp() {
   const [summonedViaWakeWord, setSummonedViaWakeWord] = useState(false);
   const [wakeWords, setWakeWords] = useState<string[] | undefined>();
   const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
+  const [preloadedSession, setPreloadedSession] = useState<P1ChatConversation | null>(null);
+  const [sessionBootstrapPending, setSessionBootstrapPending] = useState(false);
   const sessionIdRef = useRef<string | null>(null);
   const initialSessionRef = useMemo(
-    () => (sessionId ? ({ id: sessionId } as any) : null),
-    [sessionId]
+    () =>
+      preloadedSession && preloadedSession.id === sessionId
+        ? preloadedSession
+        : sessionId
+          ? ({ id: sessionId } as any)
+          : null,
+    [preloadedSession, sessionId]
+  );
+  const chatDialogKey = useMemo(
+    () => `${agentId ?? 'no-agent'}:${sessionId ?? 'no-session'}:${mode}`,
+    [agentId, mode, sessionId]
   );
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    if (!agentId || !sessionId) {
+      setPreloadedSession(null);
+      setSessionBootstrapPending(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setSessionBootstrapPending(true);
+    setPreloadedSession(prev => (prev?.id === sessionId ? prev : null));
+
+    void executeTool({
+      toolName: 'p1_chat',
+      agentId: 'root-agent',
+      args: { action: 'get', sessionId, agentId },
+      x_aglit_ai_tool_reason: 'UI: Preload windowed chat conversation',
+    })
+      .then(result => {
+        if (cancelled) {
+          return;
+        }
+        const conversation = (result.data as { conversation?: P1ChatConversation } | undefined)
+          ?.conversation;
+        if (result.success && conversation?.id === sessionId) {
+          setPreloadedSession(conversation);
+        }
+      })
+      .catch(error => {
+        if (!cancelled) {
+          console.warn('[WindowedChat] Failed to preload conversation:', error);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSessionBootstrapPending(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [agentId, sessionId]);
 
   // Handle minimize (X button minimizes to dock instead of closing)
   const handleMinimize = useCallback(() => {
@@ -322,7 +382,7 @@ export function WindowedChatApp() {
   // Loading state - wait for both agentId AND mode to be initialized from onInit
   // This prevents rendering ChatDialog with wrong mode due to race conditions
   // Uses inline styles to ensure visibility even if Tailwind CSS hasn't loaded
-  if (!agentId || !modeInitialized) {
+  if (!agentId || !modeInitialized || (sessionId && sessionBootstrapPending && !preloadedSession)) {
     return (
       <div
         style={{
@@ -349,6 +409,7 @@ export function WindowedChatApp() {
   return (
     <div className="w-full h-full">
       <ChatDialog
+        key={chatDialogKey}
         isOpen={true}
         onClose={handleMinimize}
         agentId={agentId}

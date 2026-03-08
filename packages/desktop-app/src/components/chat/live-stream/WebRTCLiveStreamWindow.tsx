@@ -1,8 +1,7 @@
 import { useTypedTranslation } from '@/i18n';
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useMemo } from 'react';
 
-import type { LiveStream } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 
 import { p1_browserTools, p1_desktopTools } from '../../../generated/tool-client';
@@ -30,14 +29,11 @@ import {
   shouldUseDedicatedWebRtcVisualStream,
 } from './visualStreamIdentity';
 import {
-  type RemoteAppWindowTarget,
-  type RemoteApplicationInfo,
   formatFooterText,
   getLatestAnnotation,
   getVisualFrames,
   isChromeAppId,
 } from './webRtcLiveStreamShared';
-import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
 
 const isMacPlatform = (): boolean => {
   if (typeof navigator === 'undefined') {
@@ -81,8 +77,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     zIndex,
     compact,
     borderless = false,
-    onOpenStream,
-    availableVisualStreams,
   } = props;
   const {
     streamId,
@@ -153,12 +147,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     [agentId, appId, browserInteractionWindowId, browserTabId, sessionId, streamType]
   );
 
-  const [showAppsPanel, setShowAppsPanel] = useState(false);
-  const [appsLoading, setAppsLoading] = useState(false);
-  const [appsError, setAppsError] = useState<string | null>(null);
-  const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
-  const [switchingStream, setSwitchingStream] = useState(false);
-  const availableStreamsRef = useRef<LiveStream[]>(availableVisualStreams ?? []);
   const showTimeline =
     !isPreview && visualFrames.length > 0 && typeof onChangeStartFrame === 'function';
   const allowFrameFallback = status === 'running';
@@ -245,9 +233,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     return `${hours}:${minutes}:${seconds}.${ms}`;
   }, []);
 
-  useEffect(() => {
-    availableStreamsRef.current = availableVisualStreams ?? [];
-  }, [availableVisualStreams]);
   useWebRtcLiveStreamViewer({
     agentId,
     allowFrameFallback,
@@ -284,189 +269,6 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
     windowId,
     windowName,
   });
-
-  const windowIdsMatch = useCallback(
-    (left: string | null | undefined, right: string | null | undefined) => {
-      if (!left || !right) {
-        return false;
-      }
-      if (left === right) {
-        return true;
-      }
-      const leftNumeric = extractNumericId(left, { prefix: 'window' }) ?? extractNumericId(left);
-      const rightNumeric = extractNumericId(right, { prefix: 'window' }) ?? extractNumericId(right);
-      return leftNumeric != null && rightNumeric != null && leftNumeric === rightNumeric;
-    },
-    []
-  );
-
-  const findMatchingStream = useCallback(
-    (nextAppId: string, nextWindowId?: string) => {
-      const normalizedAppId = nextAppId.trim().toLowerCase();
-      const candidates = availableStreamsRef.current;
-      const byWindow = nextWindowId
-        ? candidates.find(
-            stream =>
-              stream.appId?.toLowerCase() === normalizedAppId &&
-              windowIdsMatch(String(stream.windowId ?? ''), nextWindowId)
-          )
-        : null;
-      if (byWindow) return byWindow;
-      return candidates.find(stream => stream.appId?.toLowerCase() === normalizedAppId) ?? null;
-    },
-    [windowIdsMatch]
-  );
-
-  const waitForStreamAndOpen = useCallback(
-    async (nextAppId: string, nextWindowId?: string) => {
-      if (!onOpenStream) {
-        return;
-      }
-      const maxAttempts = 12;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const match = findMatchingStream(nextAppId, nextWindowId);
-        if (match?.streamId && match?.sessionId) {
-          onOpenStream(match.sessionId, match.streamId, 'header_apps');
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
-    },
-    [findMatchingStream, onOpenStream]
-  );
-
-  const fetchRemoteApps = useCallback(async () => {
-    if (!sessionId || !agentId) return;
-    setAppsLoading(true);
-    setAppsError(null);
-    try {
-      const result = await p1_desktopTools.desktop(
-        { action: 'list' } as any,
-        'UI: List running desktop apps for stream switcher',
-        {
-          agentId,
-          sessionId,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-      if ((result as any)?.isError || (result as any)?.success === false) {
-        throw new Error((result as any)?.error || 'Failed to list applications');
-      }
-      const apps = ((result as any)?.data?.apps ?? (result as any)?.apps ?? []) as Array<{
-        appId?: string;
-        appName?: string;
-        name?: string;
-        frontmost?: boolean;
-        icon?: string | null;
-        windows?: Array<{
-          windowId?: string | number;
-          id?: string | number;
-          title?: string;
-          isFrontmost?: boolean;
-        }>;
-      }>;
-      const normalized = apps
-        .filter(app => app?.appId || app?.appName || app?.name)
-        .map(app => ({
-          name: app.appName || app.name || app.appId || 'Unknown App',
-          appId: app.appId || app.appName || app.name || 'unknown',
-          frontmost: Boolean(app.frontmost),
-          windows: (app.windows || [])
-            .map(window => ({
-              id: String(window.windowId ?? window.id ?? ''),
-              title: window.title || '',
-              isFrontmost: Boolean(window.isFrontmost),
-            }))
-            .filter(window => window.id.length > 0),
-          icon: app.icon ?? null,
-        }))
-        .filter(app => app.windows.length > 0);
-      setRemoteApps(normalized);
-    } catch (error) {
-      console.warn('[WebRTCLiveStreamWindow] Failed to fetch app list:', error);
-      setAppsError('Unable to load applications.');
-    } finally {
-      setAppsLoading(false);
-    }
-  }, [agentId, sessionId]);
-
-  const handleSwitchDesktop = useCallback(async () => {
-    if (!sessionId || !agentId) return;
-    setSwitchingStream(true);
-    try {
-      requestWebRtcRetryForStream(
-        getWebRtcLiveStreamKey(
-          sessionId,
-          desktopDisplayId != null ? `display-${desktopDisplayId}` : 'display-1'
-        )
-      );
-      setFallbackToFrames(false);
-      await p1_desktopTools.desktop(
-        {
-          action: 'view',
-          appId: 'desktop',
-          ...(desktopDisplayId != null ? { display: desktopDisplayId } : { display: 1 }),
-          visionMode: 'skip',
-          fast: true,
-          streamTransport: 'webrtc',
-        } as any,
-        'UI: Switch to desktop stream from stream header',
-        {
-          agentId,
-          sessionId,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-      await waitForStreamAndOpen(
-        'desktop',
-        desktopDisplayId != null ? `display-${desktopDisplayId}` : undefined
-      );
-      setShowAppsPanel(false);
-    } catch (error) {
-      console.warn('[WebRTCLiveStreamWindow] Failed to switch to desktop stream:', error);
-    } finally {
-      setSwitchingStream(false);
-    }
-  }, [agentId, desktopDisplayId, sessionId, waitForStreamAndOpen]);
-
-  const handleSwitchAppWindow = useCallback(
-    async (target: RemoteAppWindowTarget) => {
-      if (!sessionId || !agentId) return;
-      setSwitchingStream(true);
-      try {
-        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, target.windowId || null));
-        setFallbackToFrames(false);
-        const numericWindowId = extractNumericId(target.windowId, { prefix: 'window' });
-        await p1_desktopTools.desktop(
-          {
-            action: 'view',
-            appId: target.appId,
-            ...(numericWindowId != null ? { windowId: numericWindowId } : {}),
-            windowTitle: target.windowTitle || undefined,
-            visionMode: 'skip',
-            fast: true,
-            streamTransport: 'webrtc',
-          } as any,
-          'UI: Switch app stream from stream header',
-          {
-            agentId,
-            sessionId,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        await waitForStreamAndOpen(target.appId, target.windowId || undefined);
-        setShowAppsPanel(false);
-      } catch (error) {
-        console.warn('[WebRTCLiveStreamWindow] Failed to switch app stream:', error);
-      } finally {
-        setSwitchingStream(false);
-      }
-    },
-    [agentId, sessionId, waitForStreamAndOpen]
-  );
 
   const handleFocusWindow = useCallback(async () => {
     if (!appId) {
@@ -632,46 +434,27 @@ export const WebRTCLiveStreamWindow = memo(function WebRTCLiveStreamWindow(
       text: typeInput || '...',
     });
   }, [pendingModifierLabel, t, typeInput]);
-  const appWindowTargets = useMemo<RemoteAppWindowTarget[]>(() => {
-    return remoteApps.flatMap(app =>
-      app.windows.map(window => ({
-        appId: app.appId,
-        appName: app.name,
-        windowId: window.id,
-        windowTitle: window.title || app.name,
-        isFrontmost: window.isFrontmost || app.frontmost,
-      }))
-    );
-  }, [remoteApps]);
 
-  const headerRightContent = (
+  const keyboardActionControl = (
     <WebRtcLiveStreamHeaderControls
-      appWindowTargets={appWindowTargets}
-      appsError={appsError}
-      appsLoading={appsLoading}
-      fetchRemoteApps={fetchRemoteApps}
       handleFixedKey={handleFixedKey}
       handleReturnKeySubmit={handleReturnKeySubmit}
-      handleSwitchAppWindow={handleSwitchAppWindow}
-      handleSwitchDesktop={handleSwitchDesktop}
       handleTypeSubmit={handleTypeSubmit}
       isInteractive={isInteractive}
       isPreview={isPreview}
       modifierPanelRows={modifierPanelRows}
       pendingModifier={pendingModifier}
       pendingModifierLabel={pendingModifierLabel}
-      remoteAppsCount={remoteApps.length}
       sendPreviewLabel={sendPreviewLabel}
-      setShowAppsPanel={setShowAppsPanel}
       setShowTypePanel={setShowTypePanel}
       setTypeInput={setTypeInput}
-      showAppsPanel={showAppsPanel}
       showTypePanel={showTypePanel}
-      switchingStream={switchingStream}
       typeInput={typeInput}
       typeInputRef={typeInputRef}
     />
   );
+
+  const headerRightContent = keyboardActionControl;
 
   const containerClasses = isPreview
     ? `relative rounded-xl border border-slate-800/70 shadow-[0_20px_40px_rgba(8,15,28,0.5)] backdrop-blur-2xl overflow-hidden flex flex-col${borderless ? ' h-full' : ''}`

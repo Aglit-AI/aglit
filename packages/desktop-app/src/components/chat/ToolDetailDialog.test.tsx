@@ -21,6 +21,27 @@ jest.mock('../Dialog', () => ({
   ),
 }));
 
+jest.mock('../AnchoredDialog', () => ({
+  AnchoredDialog: ({
+    title,
+    description,
+    children,
+    footer,
+  }: {
+    title?: string;
+    description?: string;
+    children?: React.ReactNode;
+    footer?: React.ReactNode;
+  }) => (
+    <div>
+      {title}
+      {description}
+      {children}
+      {footer}
+    </div>
+  ),
+}));
+
 jest.mock('../shared/SecureMedia', () => ({
   SecureImage: ({ alt }: { alt?: string }) => <img alt={alt ?? ''} />,
 }));

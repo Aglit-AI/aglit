@@ -149,15 +149,6 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive ? { touchAction: 'none' as const } : {}),
         }}
-        onClick={onClick}
-        onPointerDown={onPointerDown}
-        onDoubleClick={onDoubleClick}
-        onContextMenu={onContextMenu}
-        onWheel={onWheel}
-        onTouchStart={onTouchStart}
-        onTouchMove={onTouchMove}
-        onTouchEnd={onTouchEnd}
-        onTouchCancel={onTouchCancel}
         onKeyDown={onKeyDown}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -169,20 +160,36 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       >
         {webRtcConnected && webRtcRemoteStream ? (
           <div className="relative flex h-full w-full items-center justify-center p-2">
-            <video
-              ref={webRtcVideoRef}
-              className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-              style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
-              muted
-              playsInline
-              autoPlay
-              onLoadedMetadata={onLoadedMetadata}
-            />
-            {latestAnnotationReason && !isPreview ? (
-              <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
-                {latestAnnotationReason}
-              </div>
-            ) : null}
+            <div
+              className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
+                isInteractive ? 'cursor-crosshair' : ''
+              }`}
+              style={isInteractive ? { touchAction: 'none' as const } : undefined}
+              onClick={onClick}
+              onPointerDown={onPointerDown}
+              onDoubleClick={onDoubleClick}
+              onContextMenu={onContextMenu}
+              onWheel={onWheel}
+              onTouchStart={onTouchStart}
+              onTouchMove={onTouchMove}
+              onTouchEnd={onTouchEnd}
+              onTouchCancel={onTouchCancel}
+            >
+              <video
+                ref={webRtcVideoRef}
+                className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
+                muted
+                playsInline
+                autoPlay
+                onLoadedMetadata={onLoadedMetadata}
+              />
+              {latestAnnotationReason && !isPreview ? (
+                <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
+                  {latestAnnotationReason}
+                </div>
+              ) : null}
+            </div>
           </div>
         ) : (
           <div className="flex h-full w-full items-center justify-center">
@@ -199,7 +206,7 @@ export const WebRTCLiveStreamPlayer = memo(function WebRTCLiveStreamPlayer({
       </div>
 
       {showTimeline ? (
-        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
+        <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
           <div className="flex gap-1 overflow-x-auto px-2 py-2.5 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-slate-900">
             {visualFrames.map((frame, idx) => {
               const thumbSrc = resolveSessionAssetSrc([frame.path]);

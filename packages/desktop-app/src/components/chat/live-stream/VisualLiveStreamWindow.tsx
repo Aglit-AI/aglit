@@ -22,7 +22,7 @@ import type {
 } from '@aglit-ai/types';
 import { WELL_KNOWN_APP_IDS, deriveStreamTitle } from '@aglit-ai/types';
 import log from 'electron-log/renderer';
-import { AppWindow, Keyboard, Loader2 } from 'lucide-react';
+import { Keyboard, Loader2 } from 'lucide-react';
 
 import { getChatAPI } from '../../../api/chat-api';
 import { isRemoteUserChat } from '../../../config/api';
@@ -52,7 +52,6 @@ import {
   shouldUseDedicatedWebRtcVisualStream,
 } from './visualStreamIdentity';
 import { getTouchDistance } from './visualStreamTouchUtils';
-import { getWebRtcLiveStreamKey, requestWebRtcRetryForStream } from './webRtcLiveStreamState';
 
 const CHROME_APP_ID = 'com.google.Chrome';
 const isChromeAppId = (value: string): boolean =>
@@ -241,28 +240,6 @@ type ImageAnnotationOverlay = {
   height: number;
 };
 
-type RemoteWindowInfo = {
-  id: string;
-  title: string;
-  isFrontmost: boolean;
-};
-
-type RemoteApplicationInfo = {
-  name: string;
-  appId: string;
-  frontmost: boolean;
-  windows: RemoteWindowInfo[];
-  icon?: string | null;
-};
-
-type RemoteAppWindowTarget = {
-  appId: string;
-  appName: string;
-  windowId: string;
-  windowTitle: string;
-  isFrontmost: boolean;
-};
-
 type ActiveTouchGestureState =
   | {
       kind: 'tap';
@@ -356,8 +333,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
   zIndex,
   compact,
   borderless = false,
-  onOpenStream,
-  availableVisualStreams,
 }: VisualLiveStreamWindowProps) {
   const {
     streamId,
@@ -449,21 +424,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
   const [zoom, setZoom] = useState(1);
   const [showTypePanel, setShowTypePanel] = useState(false);
-  const [showAppsPanel, setShowAppsPanel] = useState(false);
-  const [appsLoading, setAppsLoading] = useState(false);
-  const [appsError, setAppsError] = useState<string | null>(null);
-  const [remoteApps, setRemoteApps] = useState<RemoteApplicationInfo[]>([]);
   const [typeInput, setTypeInput] = useState('');
   const [pendingModifier, setPendingModifier] = useState<string | null>(null);
-  const [switchingStream, setSwitchingStream] = useState(false);
   const zoomRef = useRef(1);
-  const availableStreamsRef = useRef<LiveStream[]>(availableVisualStreams ?? []);
   const typeInputRef = useRef<HTMLInputElement | null>(null);
   const activeTouchGestureRef = useRef<ActiveTouchGestureState | null>(null);
   const suppressNextClickRef = useRef(false);
-  useEffect(() => {
-    availableStreamsRef.current = availableVisualStreams ?? [];
-  }, [availableVisualStreams]);
 
   const updateZoom = useCallback((nextZoom: number) => {
     const clamped = Math.min(3, Math.max(1, nextZoom));
@@ -1626,189 +1592,6 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
     [interaction, pendingModifier]
   );
 
-  const windowIdsMatch = useCallback(
-    (left: string | null | undefined, right: string | null | undefined) => {
-      if (!left || !right) {
-        return false;
-      }
-      if (left === right) {
-        return true;
-      }
-      const leftNumeric = extractNumericId(left, { prefix: 'window' }) ?? extractNumericId(left);
-      const rightNumeric = extractNumericId(right, { prefix: 'window' }) ?? extractNumericId(right);
-      return leftNumeric != null && rightNumeric != null && leftNumeric === rightNumeric;
-    },
-    []
-  );
-
-  const findMatchingStream = useCallback(
-    (nextAppId: string, nextWindowId?: string) => {
-      const normalizedAppId = nextAppId.trim().toLowerCase();
-      const candidates = availableStreamsRef.current;
-      const byWindow = nextWindowId
-        ? candidates.find(
-            stream =>
-              stream.appId?.toLowerCase() === normalizedAppId &&
-              windowIdsMatch(String(stream.windowId ?? ''), nextWindowId)
-          )
-        : null;
-      if (byWindow) return byWindow;
-      return candidates.find(stream => stream.appId?.toLowerCase() === normalizedAppId) ?? null;
-    },
-    [windowIdsMatch]
-  );
-
-  const waitForStreamAndOpen = useCallback(
-    async (nextAppId: string, nextWindowId?: string) => {
-      if (!onOpenStream) {
-        return;
-      }
-      const maxAttempts = 12;
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        const match = findMatchingStream(nextAppId, nextWindowId);
-        if (match?.streamId && match?.sessionId) {
-          onOpenStream(match.sessionId, match.streamId, 'header_apps');
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
-    },
-    [findMatchingStream, onOpenStream]
-  );
-
-  const fetchRemoteApps = useCallback(async () => {
-    if (!sessionId || !agentId) return;
-    setAppsLoading(true);
-    setAppsError(null);
-    try {
-      const result = await p1_desktopTools.desktop(
-        {
-          action: 'list',
-        } as any,
-        'UI: List running desktop apps for stream switcher',
-        {
-          agentId: agentId ?? undefined,
-          sessionId: sessionId ?? undefined,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-      if ((result as any)?.isError || (result as any)?.success === false) {
-        throw new Error((result as any)?.error || 'Failed to list applications');
-      }
-      const apps = ((result as any)?.data?.apps ?? (result as any)?.apps ?? []) as Array<{
-        appId?: string;
-        appName?: string;
-        name?: string;
-        frontmost?: boolean;
-        icon?: string | null;
-        windows?: Array<{
-          windowId?: string | number;
-          id?: string | number;
-          title?: string;
-          isFrontmost?: boolean;
-        }>;
-      }>;
-      const normalized = apps
-        .filter(app => app?.appId || app?.appName || app?.name)
-        .map(app => ({
-          name: app.appName || app.name || app.appId || 'Unknown App',
-          appId: app.appId || app.appName || app.name || 'unknown',
-          frontmost: Boolean(app.frontmost),
-          windows: (app.windows || [])
-            .map(window => ({
-              id: String(window.windowId ?? window.id ?? ''),
-              title: window.title || '',
-              isFrontmost: Boolean(window.isFrontmost),
-            }))
-            .filter(window => window.id.length > 0),
-          icon: app.icon ?? null,
-        }))
-        .filter(app => app.windows.length > 0);
-      setRemoteApps(normalized);
-    } catch (error) {
-      console.warn('[VisualLiveStreamWindow] Failed to fetch app list:', error);
-      setAppsError('Unable to load applications.');
-    } finally {
-      setAppsLoading(false);
-    }
-  }, [agentId, sessionId]);
-
-  const handleSwitchDesktop = useCallback(async () => {
-    if (!sessionId || !agentId) return;
-    setSwitchingStream(true);
-    try {
-      requestWebRtcRetryForStream(
-        getWebRtcLiveStreamKey(
-          sessionId,
-          desktopDisplayId != null ? `display-${desktopDisplayId}` : 'display-1'
-        )
-      );
-      await p1_desktopTools.desktop(
-        {
-          action: 'view',
-          appId: 'desktop',
-          ...(desktopDisplayId != null ? { display: desktopDisplayId } : { display: 1 }),
-          visionMode: 'skip',
-          fast: true,
-          streamTransport: 'webrtc',
-        } as any,
-        'UI: Switch to desktop stream from stream header',
-        {
-          agentId: agentId ?? undefined,
-          sessionId: sessionId ?? undefined,
-          source: 'user',
-          userInitiated: true,
-        }
-      );
-      await waitForStreamAndOpen(
-        'desktop',
-        desktopDisplayId != null ? `display-${desktopDisplayId}` : undefined
-      );
-      setShowAppsPanel(false);
-    } catch (error) {
-      console.warn('[VisualLiveStreamWindow] Failed to switch to desktop stream:', error);
-    } finally {
-      setSwitchingStream(false);
-    }
-  }, [agentId, desktopDisplayId, sessionId, waitForStreamAndOpen]);
-
-  const handleSwitchAppWindow = useCallback(
-    async (target: RemoteAppWindowTarget) => {
-      if (!sessionId || !agentId) return;
-      setSwitchingStream(true);
-      try {
-        requestWebRtcRetryForStream(getWebRtcLiveStreamKey(sessionId, target.windowId || null));
-        const numericWindowId = Number(target.windowId);
-        await p1_desktopTools.desktop(
-          {
-            action: 'view',
-            appId: target.appId,
-            ...(Number.isFinite(numericWindowId) ? { windowId: numericWindowId } : {}),
-            windowTitle: target.windowTitle || undefined,
-            visionMode: 'skip',
-            fast: true,
-            streamTransport: 'webrtc',
-          } as any,
-          'UI: Switch app stream from stream header',
-          {
-            agentId: agentId ?? undefined,
-            sessionId: sessionId ?? undefined,
-            source: 'user',
-            userInitiated: true,
-          }
-        );
-        await waitForStreamAndOpen(target.appId, target.windowId || undefined);
-        setShowAppsPanel(false);
-      } catch (error) {
-        console.warn('[VisualLiveStreamWindow] Failed to switch app stream:', error);
-      } finally {
-        setSwitchingStream(false);
-      }
-    },
-    [agentId, sessionId, waitForStreamAndOpen]
-  );
-
   // Focus the interactive container when entering interact mode
   useEffect(() => {
     if (isInteractive && interactiveContainerRef.current) {
@@ -1995,94 +1778,18 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
       text: typeInput || '...',
     });
   }, [pendingModifierLabel, t, typeInput]);
-  const appWindowTargets = useMemo<RemoteAppWindowTarget[]>(() => {
-    return remoteApps.flatMap(app =>
-      app.windows.map(window => ({
-        appId: app.appId,
-        appName: app.name,
-        windowId: window.id,
-        windowTitle: window.title || app.name,
-        isFrontmost: window.isFrontmost || app.frontmost,
-      }))
-    );
-  }, [remoteApps]);
-  const headerRightContent =
+  const keyboardActionControl =
     !isPreview && isInteractive ? (
       <div className="relative flex items-center gap-1">
-        <div className="relative">
-          <button
-            onClick={() => {
-              setShowTypePanel(false);
-              setShowAppsPanel(value => {
-                const next = !value;
-                if (next) {
-                  void fetchRemoteApps();
-                }
-                return next;
-              });
-            }}
-            className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
-            title={t('liveStream.visualWindow.switchAppStreamTitle')}
-          >
-            <AppWindow className="h-4 w-4" />
-          </button>
-          {showAppsPanel ? (
-            <div className="absolute right-0 top-8 z-40 w-80 max-h-80 overflow-auto rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
-              <button
-                onClick={() => void handleSwitchDesktop()}
-                disabled={switchingStream}
-                className="mb-2 flex w-full items-center justify-between rounded border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-60"
-              >
-                <span>{t('liveStream.visualWindow.desktop')}</span>
-                {switchingStream ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              </button>
-              {appsLoading ? (
-                <div className="py-3 text-center text-xs text-slate-300">
-                  {t('liveStream.visualWindow.loadingApps')}
-                </div>
-              ) : null}
-              {appsError ? <div className="py-2 text-xs text-amber-200">{appsError}</div> : null}
-              {!appsLoading && remoteApps.length === 0 && !appsError ? (
-                <div className="py-3 text-center text-xs text-slate-400">
-                  {t('liveStream.visualWindow.noAppWindowsAvailable')}
-                </div>
-              ) : null}
-              <div className="flex flex-col gap-1">
-                {appWindowTargets.map(target => (
-                  <button
-                    key={`${target.appId}:${target.windowId || target.windowTitle}`}
-                    onClick={() => void handleSwitchAppWindow(target)}
-                    disabled={switchingStream}
-                    className="flex w-full items-center justify-between rounded border border-slate-700 bg-slate-800 px-2 py-1 text-left text-xs text-slate-100 hover:bg-slate-700 disabled:opacity-60"
-                    title={`${target.appName} - ${target.windowTitle}`}
-                  >
-                    <span className="truncate">
-                      {target.appName}
-                      {target.windowTitle ? ` - ${target.windowTitle}` : ''}
-                    </span>
-                    {target.isFrontmost ? (
-                      <span className="text-[10px] text-emerald-300">
-                        {t('liveStream.visualWindow.active')}
-                      </span>
-                    ) : null}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-        </div>
         <button
-          onClick={() => {
-            setShowAppsPanel(false);
-            setShowTypePanel(value => !value);
-          }}
+          onClick={() => setShowTypePanel(value => !value)}
           className="p-1 hover:bg-slate-700 text-slate-300 hover:text-white rounded transition-colors text-xs font-semibold"
           title={t('liveStream.visualWindow.typeAndKeysTitle')}
         >
           <Keyboard className="h-4 w-4" />
         </button>
         {showTypePanel ? (
-          <div className="absolute right-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
+          <div className="absolute left-0 top-8 z-40 w-72 rounded-lg border border-slate-700 bg-slate-900/95 p-2 shadow-2xl">
             <div className="mb-2 grid grid-cols-[repeat(13,minmax(0,1fr))] gap-1">
               <button
                 onClick={() => handleFixedKey('escape')}
@@ -2158,6 +1865,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
         ) : null}
       </div>
     ) : undefined;
+  const headerRightContent = keyboardActionControl;
 
   // Container classes based on variant
   // Full variant: max-h-[85vh] ensures it fits in viewport, flex-col for proper layout
@@ -2302,24 +2010,12 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Visual content body */}
       <div
-        ref={el => {
-          mediaContainerRef.current = el;
-          interactiveContainerRef.current = el;
-        }}
+        ref={interactiveContainerRef}
         className={`${isPreview ? (borderless ? 'flex-1' : '') : 'min-h-[200px] flex-1'} ${isInteractive ? 'cursor-crosshair' : ''} relative flex items-center justify-center bg-black outline-none overflow-hidden`}
         style={{
           ...(isPreview && !borderless ? { height: `${previewBodyHeight}px` } : {}),
           ...(isInteractive ? { touchAction: 'none' as const } : {}),
         }}
-        onClick={isInteractive ? handleClick : undefined}
-        onPointerDown={isInteractive ? () => interactiveContainerRef.current?.focus() : undefined}
-        onDoubleClick={isInteractive ? handleDoubleClick : undefined}
-        onContextMenu={isInteractive ? handleContextMenu : undefined}
-        onWheel={isInteractive ? handleWheel : undefined}
-        onTouchStart={isInteractive ? handleTouchStart : undefined}
-        onTouchMove={isInteractive ? handleTouchMove : undefined}
-        onTouchEnd={isInteractive ? handleTouchEnd : undefined}
-        onTouchCancel={isInteractive ? handleTouchCancel : undefined}
         onKeyDown={isInteractive ? handleKeyDown : undefined}
         tabIndex={isInteractive ? 0 : undefined}
         role={isInteractive ? 'application' : undefined}
@@ -2333,118 +2029,139 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
           <>
             {/* Main image display */}
             <div className="relative flex h-full w-full items-center justify-center p-2">
-              <SecureImage
-                ref={mediaElementRef as React.RefObject<HTMLImageElement>}
-                src={displayedFrameFailed ? undefined : frameSrc}
-                assetId={displayedFramePath ?? undefined}
-                alt={title}
-                className={`max-h-full max-w-full select-none object-contain transition-opacity duration-150 ${isInteractive ? 'pointer-events-none' : ''}`}
-                style={zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}}
-                draggable={false}
-                onLoad={e => {
-                  handleImageLoad(e);
-                  if (displayedFramePath) {
-                    setFailedFramePaths(prev =>
-                      prev.includes(displayedFramePath)
-                        ? prev.filter(path => path !== displayedFramePath)
-                        : prev
-                    );
+              <div
+                ref={mediaContainerRef}
+                className={`relative inline-flex max-h-full max-w-full items-center justify-center ${
+                  isInteractive ? 'cursor-crosshair' : ''
+                }`}
+                style={isInteractive ? { touchAction: 'none' as const } : undefined}
+                onClick={isInteractive ? handleClick : undefined}
+                onPointerDown={
+                  isInteractive ? () => interactiveContainerRef.current?.focus() : undefined
+                }
+                onDoubleClick={isInteractive ? handleDoubleClick : undefined}
+                onContextMenu={isInteractive ? handleContextMenu : undefined}
+                onWheel={isInteractive ? handleWheel : undefined}
+                onTouchStart={isInteractive ? handleTouchStart : undefined}
+                onTouchMove={isInteractive ? handleTouchMove : undefined}
+                onTouchEnd={isInteractive ? handleTouchEnd : undefined}
+                onTouchCancel={isInteractive ? handleTouchCancel : undefined}
+              >
+                <SecureImage
+                  ref={mediaElementRef as React.RefObject<HTMLImageElement>}
+                  src={displayedFrameFailed ? undefined : frameSrc}
+                  assetId={displayedFramePath ?? undefined}
+                  alt={title}
+                  className="max-h-full max-w-full select-none object-contain transition-opacity duration-150"
+                  style={
+                    zoom !== 1 ? { transform: `scale(${zoom})`, transformOrigin: 'center' } : {}
                   }
-                }}
-                onError={e => {
-                  const target = e.currentTarget as HTMLImageElement;
-                  if (displayedFramePath) {
-                    setFailedFramePaths(prev =>
-                      prev.includes(displayedFramePath) ? prev : [...prev, displayedFramePath]
-                    );
-                  }
-                  logLiveStream('error', '[LiveStream] Image load error', {
-                    streamId,
-                    sessionId,
-                    path: displayedFramePath,
-                    src: frameSrc?.slice(0, 200),
-                    currentSrc: target.currentSrc?.slice(0, 200),
-                    complete: target.complete,
-                    naturalWidth: target.naturalWidth,
-                    naturalHeight: target.naturalHeight,
-                    apiBaseUrl:
-                      typeof window !== 'undefined'
-                        ? ((window as any).__API_BASE_URL__ ?? null)
-                        : null,
-                  });
-                  console.error('[VisualLiveStreamWindow] Image load error:', {
-                    src: frameSrc?.slice(0, 80),
-                    currentSrc: target.currentSrc?.slice(0, 80),
-                    complete: target.complete,
-                    naturalWidth: target.naturalWidth,
-                    naturalHeight: target.naturalHeight,
-                  });
-                }}
-              />
-              {showFramePendingOverlay ? (
-                <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
-                  <div className="flex items-center rounded-md border border-slate-700/70 bg-slate-900/85 px-2 py-2 text-xs text-slate-200">
-                    <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
+                  draggable={false}
+                  onLoad={e => {
+                    handleImageLoad(e);
+                    if (displayedFramePath) {
+                      setFailedFramePaths(prev =>
+                        prev.includes(displayedFramePath)
+                          ? prev.filter(path => path !== displayedFramePath)
+                          : prev
+                      );
+                    }
+                  }}
+                  onError={e => {
+                    const target = e.currentTarget as HTMLImageElement;
+                    if (displayedFramePath) {
+                      setFailedFramePaths(prev =>
+                        prev.includes(displayedFramePath) ? prev : [...prev, displayedFramePath]
+                      );
+                    }
+                    logLiveStream('error', '[LiveStream] Image load error', {
+                      streamId,
+                      sessionId,
+                      path: displayedFramePath,
+                      src: frameSrc?.slice(0, 200),
+                      currentSrc: target.currentSrc?.slice(0, 200),
+                      complete: target.complete,
+                      naturalWidth: target.naturalWidth,
+                      naturalHeight: target.naturalHeight,
+                      apiBaseUrl:
+                        typeof window !== 'undefined'
+                          ? ((window as any).__API_BASE_URL__ ?? null)
+                          : null,
+                    });
+                    console.error('[VisualLiveStreamWindow] Image load error:', {
+                      src: frameSrc?.slice(0, 80),
+                      currentSrc: target.currentSrc?.slice(0, 80),
+                      complete: target.complete,
+                      naturalWidth: target.naturalWidth,
+                      naturalHeight: target.naturalHeight,
+                    });
+                  }}
+                />
+                {showFramePendingOverlay ? (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/45 backdrop-blur-[1px]">
+                    <div className="flex items-center rounded-md border border-slate-700/70 bg-slate-900/85 px-2 py-2 text-xs text-slate-200">
+                      <Loader2 className="h-4 w-4 animate-spin text-slate-200/85" />
+                    </div>
                   </div>
-                </div>
-              ) : null}
-              {imageAnnotationOverlays.map(box => {
-                const borderColor = toRgba(box.color, 0.85);
-                const fillColor = toRgba(box.color, 0.22);
-                return (
-                  <div
-                    key={box.id}
-                    className="absolute pointer-events-none z-20"
-                    style={{
-                      left: box.left,
-                      top: box.top,
-                      width: box.width,
-                      height: box.height,
-                    }}
-                  >
+                ) : null}
+                {imageAnnotationOverlays.map(box => {
+                  const borderColor = toRgba(box.color, 0.85);
+                  const fillColor = toRgba(box.color, 0.22);
+                  return (
                     <div
-                      className="absolute inset-0 rounded-md border-2"
+                      key={box.id}
+                      className="absolute pointer-events-none z-20"
                       style={{
-                        borderColor,
+                        left: box.left,
+                        top: box.top,
+                        width: box.width,
+                        height: box.height,
                       }}
                     >
                       <div
-                        className="absolute inset-0 rounded-md animate-pulse"
+                        className="absolute inset-0 rounded-md border-2"
                         style={{
-                          backgroundColor: fillColor,
+                          borderColor,
                         }}
-                      />
+                      >
+                        <div
+                          className="absolute inset-0 rounded-md animate-pulse"
+                          style={{
+                            backgroundColor: fillColor,
+                          }}
+                        />
+                      </div>
+                      <div
+                        className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                        title={box.label}
+                        style={{
+                          backgroundColor: borderColor,
+                          color: '#0f172a',
+                        }}
+                      >
+                        {box.label}
+                      </div>
                     </div>
-                    <div
-                      className="absolute -top-5 left-0 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                      title={box.label}
-                      style={{
-                        backgroundColor: borderColor,
-                        color: '#0f172a',
-                      }}
-                    >
-                      {box.label}
-                    </div>
+                  );
+                })}
+                {/* Click location indicator - only show in full variant */}
+                {clickIndicator && !isPreview && (
+                  <div
+                    className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
+                    style={{
+                      left: clickIndicator.left,
+                      top: clickIndicator.top,
+                      transform: 'translate(-50%, -50%)',
+                    }}
+                  />
+                )}
+                {/* Action description overlay */}
+                {currentAction?.toolReason && !isPreview && (
+                  <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
+                    {currentAction.toolReason}
                   </div>
-                );
-              })}
-              {/* Click location indicator - only show in full variant */}
-              {clickIndicator && !isPreview && (
-                <div
-                  className="pointer-events-none absolute h-6 w-6 rounded-full border-4 border-red-500 bg-red-500/30 animate-pulse z-30"
-                  style={{
-                    left: clickIndicator.left,
-                    top: clickIndicator.top,
-                    transform: 'translate(-50%, -50%)',
-                  }}
-                />
-              )}
-              {/* Action description overlay */}
-              {currentAction?.toolReason && !isPreview && (
-                <div className="absolute bottom-3 left-3 rounded-md bg-slate-900/90 px-3 py-1.5 text-xs text-slate-200 border border-slate-700/60 z-20">
-                  {currentAction.toolReason}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </>
         ) : hasAnnotations && !isPreview ? (
@@ -2484,7 +2201,7 @@ export const VisualLiveStreamWindow = memo(function VisualLiveStreamWindow({
 
       {/* Frame timeline (full variant only, with multiple frames) */}
       {showTimeline && (
-        <div className="flex-shrink-0 border-t border-slate-700 bg-slate-900">
+        <div className="flex-shrink-0 border-t border-slate-700/85 bg-[linear-gradient(180deg,rgba(15,23,42,0.74),rgba(2,6,23,0.92))] backdrop-blur-xl">
           {/* Frame thumbnails */}
           <div
             ref={frameStripRef}

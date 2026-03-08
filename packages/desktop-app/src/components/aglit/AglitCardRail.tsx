@@ -1,7 +1,21 @@
 import React from 'react';
 
 import type { LucideIcon } from 'lucide-react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, Music4, Sparkles } from 'lucide-react';
+
+import { HomeBackgroundOverlayCard } from '../chat/dialog/HomeBackgroundMetadata';
+
+const SUGGESTION_CARD_WIDTH_CLASS = 'w-[232px]';
+const SUGGESTION_CARD_HEIGHT_CLASS = 'h-[60px]';
+const FALLBACK_AUTO_SCROLL_PX_PER_SECOND = 1.2;
+const LOOP_COPY_COUNT = 3;
+
+const isInteractiveEventTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return Boolean(target.closest('button, a, input, select, textarea, [role="button"]'));
+};
 
 type RailCardProps = {
   item: AglitCardRailItem;
@@ -16,19 +30,33 @@ export interface AglitCardRailItem {
   eyebrow?: string;
   actionLabel?: string;
   imageUrl?: string;
+  thumbUrl?: string;
   icon?: LucideIcon;
   centerContent?: boolean;
   compact?: boolean;
   italicTitle?: boolean;
   disabled?: boolean;
+  variant?: 'default' | 'image-pill' | 'music-wave' | 'news-tile';
+  pillLocation?: string;
+  waveformBars?: number[];
+  isPersonalized?: boolean;
   onClick?: () => void;
 }
 
 interface AglitCardRailProps {
   items: readonly AglitCardRailItem[];
   animationSeconds?: number;
+  autoScrollPxPerSecond?: number;
   centerTrack?: boolean;
+  autoScrollMode?: 'loop' | 'bounce';
+  autoScrollDirection?: 'left' | 'right';
+  scrollWithVerticalWheel?: boolean;
 }
+
+type RenderedRailItem = {
+  item: AglitCardRailItem;
+  key: string;
+};
 
 const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: RailCardProps) {
   const Icon = item.icon;
@@ -47,6 +75,242 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     : isCompact
       ? 'h-[3.25rem] w-[15.5rem] px-3 py-1.5'
       : 'h-[5.5rem] w-[14rem] px-3 py-2.5';
+  const isImagePill = item.variant === 'image-pill';
+  const isMusicWave = item.variant === 'music-wave';
+  const isNewsTile = item.variant === 'news-tile';
+  const personalizedBadge = item.isPersonalized ? (
+    <div className="pointer-events-none absolute right-1.5 top-1.5 z-20 inline-flex h-4 w-4 items-center justify-center rounded-full bg-slate-950/78 text-sky-200 shadow-[0_10px_20px_-14px_rgba(14,165,233,0.8)] backdrop-blur-xl">
+      <Sparkles className="h-2.5 w-2.5" />
+    </div>
+  ) : null;
+
+  if (isImagePill) {
+    const imagePillContent = (
+      <div className="relative inline-flex">
+        {personalizedBadge}
+        <HomeBackgroundOverlayCard
+          background={{
+            mediaType: 'image',
+            filePath: '',
+            assetUrl: hasImage ? (item.imageUrl as string) : '',
+            prompt: item.title,
+          }}
+          multilinePrompt={true}
+          promptLines={2}
+          className={`${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} max-w-none`}
+        />
+      </div>
+    );
+
+    if (item.onClick) {
+      return (
+        <button
+          key={`${item.id}-${index}`}
+          type="button"
+          onClick={event => handleItemClick(event, item.onClick)}
+          disabled={item.disabled}
+          className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {imagePillContent}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        key={`${item.id}-${index}`}
+        className="inline-flex shrink-0 bg-transparent p-0 text-left"
+      >
+        {imagePillContent}
+      </div>
+    );
+  }
+
+  if (isMusicWave) {
+    const waveformBars =
+      Array.isArray(item.waveformBars) && item.waveformBars.length > 0
+        ? item.waveformBars
+        : [0.3, 0.48, 0.72, 0.58, 0.38, 0.65, 0.54, 0.34, 0.52, 0.4, 0.6, 0.44];
+    const musicWaveContent = (
+      <div
+        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] border border-blue-900/55 bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+      >
+        {personalizedBadge}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(34,211,238,0.14),transparent_36%),linear-gradient(135deg,rgba(2,6,23,0.88),rgba(15,23,42,0.92))]" />
+        <div className="absolute inset-0 flex items-center justify-center gap-[2px] overflow-hidden px-3 py-2 opacity-70">
+          {waveformBars.map((level, waveIndex) => (
+            <span
+              key={`${item.id}-wave-${waveIndex}`}
+              className="w-[4px] rounded-full bg-gradient-to-t from-blue-600 via-sky-400 to-cyan-100 shadow-[0_0_10px_rgba(56,189,248,0.55)]"
+              style={{
+                height: `${Math.round(12 + level * 24)}px`,
+                opacity: 0.55 + level * 0.35,
+              }}
+            />
+          ))}
+        </div>
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(2,6,23,0.88),rgba(2,6,23,0.52),rgba(2,6,23,0.88))]" />
+        <div
+          className={`relative flex min-w-0 flex-1 items-center py-1.5 pl-3 ${
+            item.isPersonalized ? 'pr-6' : 'pr-3'
+          }`}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-blue-900/55 bg-slate-900/70 shadow-[0_12px_24px_-18px_rgba(15,23,42,0.95)]">
+              <Music4 className="h-4 w-4 text-cyan-100" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="line-clamp-2 min-w-0 text-[10px] font-medium leading-4 text-slate-100">
+                {item.title}
+              </p>
+              {item.description ? (
+                <p className="mt-0.5 line-clamp-1 text-[10px] text-slate-300">{item.description}</p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+
+    if (item.onClick) {
+      return (
+        <button
+          key={`${item.id}-${index}`}
+          type="button"
+          onClick={event => handleItemClick(event, item.onClick)}
+          disabled={item.disabled}
+          className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {musicWaveContent}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        key={`${item.id}-${index}`}
+        className="inline-flex shrink-0 bg-transparent p-0 text-left"
+      >
+        {musicWaveContent}
+      </div>
+    );
+  }
+
+  if (isNewsTile) {
+    const newsContent = (
+      <div
+        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+      >
+        {personalizedBadge}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(96,165,250,0.2),transparent_36%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(30,41,59,0.92))]" />
+        <div className="absolute -right-2 -top-3 h-14 w-14 rounded-full bg-sky-400/10 blur-xl" />
+        <div className="absolute -bottom-4 left-10 h-12 w-12 rounded-full bg-blue-500/10 blur-xl" />
+        <div
+          className={`relative flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 ${
+            item.isPersonalized ? 'pr-6' : 'pr-3'
+          }`}
+        >
+          <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-slate-800/75 bg-slate-900/78 shadow-[0_12px_24px_-18px_rgba(15,23,42,0.95)]">
+            {typeof item.thumbUrl === 'string' && item.thumbUrl.trim().length > 0 ? (
+              <img
+                src={item.thumbUrl}
+                alt=""
+                className="h-full w-full object-cover"
+                loading="lazy"
+              />
+            ) : Icon ? (
+              <Icon className="h-4 w-4 text-sky-200" />
+            ) : null}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 text-[10px] font-medium leading-4 text-slate-100">
+              {item.title}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+
+    if (item.onClick) {
+      return (
+        <button
+          key={`${item.id}-${index}`}
+          type="button"
+          onClick={event => handleItemClick(event, item.onClick)}
+          disabled={item.disabled}
+          className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {newsContent}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        key={`${item.id}-${index}`}
+        className="inline-flex shrink-0 bg-transparent p-0 text-left"
+      >
+        {newsContent}
+      </div>
+    );
+  }
+  if (isCompact) {
+    const compactContent = (
+      <div
+        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] border border-slate-700/60 bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+      >
+        {personalizedBadge}
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.16),transparent_34%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(15,23,42,0.94))]" />
+        <div
+          className={`relative flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 ${
+            item.isPersonalized ? 'pr-6' : 'pr-3'
+          }`}
+        >
+          <div className="inline-flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] border border-white/16 bg-slate-900/70 shadow-[0_12px_24px_-18px_rgba(15,23,42,0.95)]">
+            {hasImage ? (
+              <img
+                src={item.imageUrl}
+                alt=""
+                className="h-full w-full object-cover"
+                loading="lazy"
+                onError={() => setImageFailed(true)}
+              />
+            ) : Icon ? (
+              <Icon className="h-4 w-4 text-sky-200" />
+            ) : null}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="line-clamp-2 text-[10px] font-medium leading-4 text-slate-100">
+              {item.title}
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+
+    if (item.onClick) {
+      return (
+        <button
+          key={`${item.id}-${index}`}
+          type="button"
+          onClick={event => handleItemClick(event, item.onClick)}
+          disabled={item.disabled}
+          className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {compactContent}
+        </button>
+      );
+    }
+
+    return (
+      <div
+        key={`${item.id}-${index}`}
+        className="inline-flex shrink-0 bg-transparent p-0 text-left"
+      >
+        {compactContent}
+      </div>
+    );
+  }
   const content = isSimpleCenteredCard ? (
     <div className="flex h-full w-full items-center justify-center">
       <div className="flex w-full max-w-[13.25rem] items-center justify-center gap-2 text-center">
@@ -176,11 +440,16 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
 export const AglitCardRail = React.memo(function AglitCardRail({
   items,
   animationSeconds,
+  autoScrollPxPerSecond,
   centerTrack = false,
+  autoScrollMode = 'loop',
+  autoScrollDirection = 'left',
+  scrollWithVerticalWheel = false,
 }: AglitCardRailProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const trackRef = React.useRef<HTMLDivElement | null>(null);
   const autoScrollResumeAtRef = React.useRef(0);
+  const isHoveringRef = React.useRef(false);
   const dragStateRef = React.useRef({
     pointerId: -1,
     startX: 0,
@@ -192,11 +461,46 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     () => items.filter(item => item.title.trim().length > 0),
     [items]
   );
-  const isAnimatedCarousel = Boolean(animationSeconds && visibleItems.length > 1);
-  const renderedItems = React.useMemo(
-    () => (isAnimatedCarousel ? visibleItems.concat(visibleItems) : visibleItems),
-    [isAnimatedCarousel, visibleItems]
+  const isAnimatedCarousel = Boolean(
+    (animationSeconds || autoScrollPxPerSecond) && visibleItems.length > 1
   );
+  const loopCopyCount = isAnimatedCarousel && autoScrollMode === 'loop' ? LOOP_COPY_COUNT : 1;
+  const renderedItems = React.useMemo<RenderedRailItem[]>(() => {
+    if (!isAnimatedCarousel || autoScrollMode !== 'loop') {
+      return visibleItems.map((item, index) => ({
+        item,
+        key: `${item.id}-${index}`,
+      }));
+    }
+    return Array.from({ length: loopCopyCount }, (_, copyIndex) =>
+      visibleItems.map((item, itemIndex) => ({
+        item,
+        key: `${item.id}-${copyIndex}-${itemIndex}`,
+      }))
+    ).flat();
+  }, [autoScrollMode, isAnimatedCarousel, loopCopyCount, visibleItems]);
+  const [layoutVersion, setLayoutVersion] = React.useState(0);
+
+  React.useEffect(() => {
+    const container = scrollRef.current;
+    const track = trackRef.current;
+    if (!container || !track || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    let frameId = 0;
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(frameId);
+      frameId = window.requestAnimationFrame(() => {
+        setLayoutVersion(version => version + 1);
+      });
+    });
+    observer.observe(container);
+    observer.observe(track);
+    return () => {
+      window.cancelAnimationFrame(frameId);
+      observer.disconnect();
+    };
+  }, [renderedItems.length]);
 
   React.useEffect(() => {
     if (!isAnimatedCarousel) {
@@ -209,27 +513,85 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     }
 
     const totalTrackWidth = track.scrollWidth;
-    const loopWidth = totalTrackWidth / 2;
-    if (!Number.isFinite(loopWidth) || loopWidth <= 0) {
+    if (!Number.isFinite(totalTrackWidth) || totalTrackWidth <= 0) {
       return;
     }
+    const maxScrollLeft = Math.max(0, totalTrackWidth - container.clientWidth);
+    if (maxScrollLeft <= 0) {
+      return;
+    }
+    const loopWidth =
+      autoScrollMode === 'loop' && loopCopyCount > 0 ? totalTrackWidth / loopCopyCount : 0;
+    const loopRightBoundary =
+      autoScrollMode === 'loop' ? Math.min(loopWidth * 2, maxScrollLeft) : maxScrollLeft;
 
     let frameId = 0;
     let lastTimestamp = performance.now();
-    const speedPxPerSecond = loopWidth / Math.max(animationSeconds ?? 1, 1);
+    const speedDistancePx = autoScrollMode === 'loop' && loopWidth > 0 ? loopWidth : maxScrollLeft;
+    const speedPxPerSecond =
+      typeof autoScrollPxPerSecond === 'number' && autoScrollPxPerSecond > 0
+        ? autoScrollPxPerSecond
+        : animationSeconds && animationSeconds > 0
+          ? speedDistancePx / animationSeconds
+          : FALLBACK_AUTO_SCROLL_PX_PER_SECOND;
+    // 'right' = new items enter from the right = scrollLeft increases (content moves left)
+    // 'left'  = new items enter from the left  = scrollLeft decreases (content moves right)
+    const forwardDirection = autoScrollDirection === 'right' ? 1 : -1;
+    let direction = forwardDirection;
+    let virtualScrollLeft = container.scrollLeft;
 
-    if (container.scrollLeft >= loopWidth) {
-      container.scrollLeft = container.scrollLeft % loopWidth;
+    if (autoScrollMode === 'loop' && loopWidth > 0) {
+      const preferredStart = Math.min(loopWidth, maxScrollLeft);
+      // Only reset if the position is clearly invalid (negative or beyond max).
+      // Don't reset just because it's outside the preferred range — that causes
+      // random jumps when the effect re-runs due to items changing.
+      if (container.scrollLeft < 0 || container.scrollLeft > maxScrollLeft) {
+        container.scrollLeft = preferredStart;
+      } else if (container.scrollLeft === 0 && forwardDirection > 0) {
+        // Fresh mount: start at the preferred position so the loop has runway in both directions
+        container.scrollLeft = preferredStart;
+      }
+      virtualScrollLeft = container.scrollLeft;
+    } else if (autoScrollMode === 'bounce' && maxScrollLeft > 0) {
+      container.scrollLeft = forwardDirection > 0 ? 0 : maxScrollLeft;
+      virtualScrollLeft = container.scrollLeft;
     }
 
     const tick = (timestamp: number) => {
-      const elapsedMs = timestamp - lastTimestamp;
+      const elapsedMs = Math.min(timestamp - lastTimestamp, 100);
       lastTimestamp = timestamp;
+      const paused = isHoveringRef.current || Date.now() < autoScrollResumeAtRef.current;
+      if (paused) {
+        virtualScrollLeft = container.scrollLeft;
+      }
 
-      if (Date.now() >= autoScrollResumeAtRef.current) {
-        container.scrollLeft += (speedPxPerSecond * elapsedMs) / 1000;
-        if (container.scrollLeft >= loopWidth) {
-          container.scrollLeft -= loopWidth;
+      if (!paused) {
+        if (Math.abs(container.scrollLeft - virtualScrollLeft) > 1) {
+          virtualScrollLeft = container.scrollLeft;
+        }
+        if (autoScrollMode === 'loop' && loopWidth > 0) {
+          virtualScrollLeft += (forwardDirection * (speedPxPerSecond * elapsedMs)) / 1000;
+          if (forwardDirection > 0 && virtualScrollLeft >= loopRightBoundary) {
+            virtualScrollLeft -= loopWidth;
+          } else if (forwardDirection < 0 && virtualScrollLeft <= 0) {
+            virtualScrollLeft += loopWidth;
+          }
+          if (virtualScrollLeft < 0) {
+            virtualScrollLeft = 0;
+          } else if (virtualScrollLeft > maxScrollLeft) {
+            virtualScrollLeft = maxScrollLeft;
+          }
+          container.scrollLeft = virtualScrollLeft;
+        } else if (maxScrollLeft > 0) {
+          virtualScrollLeft += (direction * (speedPxPerSecond * elapsedMs)) / 1000;
+          if (virtualScrollLeft >= maxScrollLeft) {
+            virtualScrollLeft = maxScrollLeft;
+            direction = -1;
+          } else if (virtualScrollLeft <= 0) {
+            virtualScrollLeft = 0;
+            direction = 1;
+          }
+          container.scrollLeft = virtualScrollLeft;
         }
       }
 
@@ -240,8 +602,24 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [animationSeconds, isAnimatedCarousel, renderedItems.length]);
+  }, [
+    animationSeconds,
+    autoScrollDirection,
+    autoScrollMode,
+    autoScrollPxPerSecond,
+    isAnimatedCarousel,
+    layoutVersion,
+    loopCopyCount,
+    renderedItems.length,
+  ]);
   const beginInteraction = React.useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) {
+      return;
+    }
+    if (isInteractiveEventTarget(event.target)) {
+      autoScrollResumeAtRef.current = Date.now() + 900;
+      return;
+    }
     const container = scrollRef.current;
     dragStateRef.current.pointerId = event.pointerId;
     dragStateRef.current.startX = event.clientX;
@@ -277,6 +655,27 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     dragStateRef.current.pointerId = -1;
     autoScrollResumeAtRef.current = Date.now() + 1400;
   }, []);
+  const getWheelScrollDelta = React.useCallback(
+    (event: React.WheelEvent<HTMLDivElement>) => {
+      if (event.shiftKey) {
+        return event.deltaY;
+      }
+
+      const absDeltaX = Math.abs(event.deltaX);
+      const absDeltaY = Math.abs(event.deltaY);
+      if (absDeltaX > 2 && absDeltaX >= absDeltaY * 2) {
+        return event.deltaX;
+      }
+      if (scrollWithVerticalWheel) {
+        return event.deltaY;
+      }
+      if (absDeltaY > 0) {
+        return 0;
+      }
+      return event.deltaX;
+    },
+    [scrollWithVerticalWheel]
+  );
   const handleItemClick = React.useCallback(
     (event: React.MouseEvent<HTMLButtonElement>, onClick?: () => void) => {
       if (!onClick) {
@@ -300,42 +699,57 @@ export const AglitCardRail = React.memo(function AglitCardRail({
     <div
       ref={scrollRef}
       className="scrollbar-hide overflow-x-auto pb-1"
+      onMouseEnter={() => {
+        isHoveringRef.current = true;
+      }}
+      onMouseLeave={() => {
+        isHoveringRef.current = false;
+      }}
       onPointerDown={beginInteraction}
       onPointerMove={trackInteraction}
       onPointerUp={event => endInteraction(event)}
       onPointerCancel={event => endInteraction(event)}
-      onPointerEnter={() => {
-        autoScrollResumeAtRef.current = Date.now() + 900;
-      }}
-      onPointerLeave={() => {
-        autoScrollResumeAtRef.current = Date.now() + 1200;
-      }}
       onWheel={event => {
         const container = scrollRef.current;
-        if (!container || container.scrollWidth <= container.clientWidth) {
+        if (!container) {
           return;
         }
-        const dominantDelta =
-          Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-        if (dominantDelta === 0) {
+        const maxScrollLeft = container.scrollWidth - container.clientWidth;
+        if (maxScrollLeft <= 0) {
+          return;
+        }
+        const scrollDelta = getWheelScrollDelta(event);
+        if (scrollDelta === 0) {
+          return;
+        }
+        if (
+          (scrollDelta < 0 && container.scrollLeft <= 0) ||
+          (scrollDelta > 0 && container.scrollLeft >= maxScrollLeft)
+        ) {
+          return;
+        }
+        // Normalize deltaMode: 0=pixels (default), 1=lines (~40px), 2=pages
+        const pixelDelta =
+          event.deltaMode === 1
+            ? scrollDelta * 40
+            : event.deltaMode === 2
+              ? scrollDelta * 400
+              : scrollDelta;
+        if (pixelDelta === 0) {
           return;
         }
         autoScrollResumeAtRef.current = Date.now() + 1800;
-        container.scrollLeft += dominantDelta;
+        container.scrollLeft += pixelDelta;
         event.preventDefault();
+        event.stopPropagation();
       }}
     >
       <div
         ref={trackRef}
         className={`flex w-max gap-3 pr-2 ${centerTrack && !isAnimatedCarousel ? 'mx-auto' : ''}`}
       >
-        {renderedItems.map((item, index) => (
-          <RailCard
-            key={`${item.id}-${index}`}
-            item={item}
-            index={index}
-            handleItemClick={handleItemClick}
-          />
+        {renderedItems.map(({ item, key }, index) => (
+          <RailCard key={key} item={item} index={index} handleItemClick={handleItemClick} />
         ))}
       </div>
     </div>

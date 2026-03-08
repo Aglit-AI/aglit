@@ -2,10 +2,38 @@ import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 
-import { describe, expect, it, jest } from '@jest/globals';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import type { ApiAgent } from '../../../types/api';
 import { DesktopChatHeader } from './DesktopChatHeader';
+
+const providerSettingsState = {
+  developerModeEnabled: false,
+  isInitialized: true,
+  refresh: jest.fn<() => Promise<void>>(() => Promise.resolve()),
+};
+
+jest.mock('../../../stores/providerSettingsStore', () => ({
+  useProviderSettingsStore: (selector?: (state: typeof providerSettingsState) => unknown) =>
+    selector ? selector(providerSettingsState) : providerSettingsState,
+}));
+
+jest.mock('../ChatPublishDialog', () => ({
+  ChatPublishDialog: () => null,
+}));
+
+jest.mock('./AgentMemoryDialog', () => ({
+  AgentMemoryDialog: () => null,
+}));
+
+jest.mock('./ChatDocsDialog', () => ({
+  ChatDocsDialog: () => null,
+}));
+
+jest.mock('./chatSettingsStore', () => ({
+  useChatSettingsStore: (selector?: (state: { openSettings: jest.Mock }) => unknown) =>
+    selector ? selector({ openSettings: jest.fn() }) : { openSettings: jest.fn() },
+}));
 
 const renderHeader = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -28,8 +56,15 @@ const renderHeader = async (element: ReactElement) => {
 };
 
 describe('DesktopChatHeader', () => {
+  beforeEach(() => {
+    providerSettingsState.developerModeEnabled = false;
+    providerSettingsState.isInitialized = true;
+    providerSettingsState.refresh.mockClear();
+  });
+
   it('renders agent info and action buttons in default mode', async () => {
     // Default headers should include publish + docs actions.
+    providerSettingsState.developerModeEnabled = true;
     const onAgentClick = jest.fn();
     const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() =>
       Promise.resolve({
@@ -72,6 +107,31 @@ describe('DesktopChatHeader', () => {
       });
     }
     expect(loadPublishAgent).toHaveBeenCalled();
+
+    await cleanup();
+  });
+
+  it('hides settings and memory controls when developer mode is disabled', async () => {
+    const loadPublishAgent = jest.fn<() => Promise<ApiAgent | null>>(() => Promise.resolve(null));
+    const { host, cleanup } = await renderHeader(
+      <DesktopChatHeader
+        agent={{
+          id: 'agent-1',
+          name: 'Atlas',
+          picture: null,
+          description: 'Primary agent',
+          shortDescription: 'Short',
+        }}
+        agentId="agent-1"
+        allowSessionActions={true}
+        variant="publicChat"
+        loadPublishAgent={loadPublishAgent}
+        sessionId="session-1"
+      />
+    );
+
+    expect(host.querySelector('button[aria-label="Agent memory"]')).toBeNull();
+    expect(host.querySelector('button[aria-label^="Chat settings"]')).toBeNull();
 
     await cleanup();
   });

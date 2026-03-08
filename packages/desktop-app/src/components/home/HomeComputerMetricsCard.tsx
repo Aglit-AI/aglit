@@ -29,6 +29,23 @@ const formatBytes = (value: number | null | undefined): string => {
   return `${size.toFixed(digits)} ${units[unitIndex]}`;
 };
 
+const formatCount = (value: number | null | undefined): string =>
+  typeof value === 'number' && Number.isFinite(value)
+    ? String(Math.max(0, Math.round(value)))
+    : '--';
+
+const formatSource = (
+  value: ComputerMetricsToolResult['aglit']['source'] | null | undefined
+): string => {
+  if (value === 'electron-app') {
+    return 'Electron';
+  }
+  if (value === 'node-process') {
+    return 'Node';
+  }
+  return '--';
+};
+
 type MetricCardProps = {
   title: string;
   totalValue: string;
@@ -46,7 +63,7 @@ const MetricCard = ({
   totalLabel,
   aglitLabel,
 }: MetricCardProps) => (
-  <article className="min-w-[180px] flex-1 rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-3">
+  <article className="rounded-xl border border-slate-800/80 bg-slate-950/75 px-3 py-3">
     <div className="flex items-center gap-2">
       <Icon className="h-3.5 w-3.5 text-sky-300" />
       <h3 className="text-xs font-semibold text-slate-100">{title}</h3>
@@ -128,7 +145,7 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
           <p className="text-xs text-slate-400">{t('home.computerMetrics.subtitle')}</p>
         </div>
       </div>
-      <div className="flex gap-3 overflow-x-auto pb-1 md:overflow-visible">
+      <div className="grid grid-cols-2 gap-3">
         <MetricCard
           title={t('home.computerMetrics.cpuUtilization')}
           icon={Cpu}
@@ -152,6 +169,14 @@ export function ComputerMetricsCards({ containerClassName = 'mb-8' }: ComputerMe
           aglitValue={formatBytes(metrics?.aglit.diskUsedBytes)}
           totalLabel={t('home.computerMetrics.total')}
           aglitLabel={t('home.computerMetrics.aglit')}
+        />
+        <MetricCard
+          title="Processes"
+          icon={Cpu}
+          totalValue={formatSource(metrics?.aglit.source)}
+          aglitValue={formatCount(metrics?.aglit.processCount)}
+          totalLabel="Runtime"
+          aglitLabel="Count"
         />
       </div>
     </section>

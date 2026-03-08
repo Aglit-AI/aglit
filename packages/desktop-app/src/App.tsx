@@ -1853,13 +1853,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
               summary?: RemoteSessionSummary;
             };
             if (payload?.summary) {
-              console.log(
-                '🔐 [App] Remote sessions SSE received update:',
-                payload.summary.challenges?.length ?? 0,
-                'challenges,',
-                payload.summary.sessions?.length ?? 0,
-                'sessions'
-              );
               void processChallengeSummary(payload.summary);
             }
           } catch (parseError) {

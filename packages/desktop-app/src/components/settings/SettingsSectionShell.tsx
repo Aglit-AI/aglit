@@ -28,7 +28,7 @@ export function SettingsSectionShell({
   children,
 }: SettingsSectionShellProps) {
   return (
-    <div className="relative grid max-h-[76vh] overflow-hidden bg-slate-950 md:grid-cols-[220px,minmax(0,1fr)]">
+    <div className="relative grid max-h-[76vh] grid-cols-[224px,minmax(0,1fr)] overflow-hidden bg-slate-950 sm:grid-cols-[236px,minmax(0,1fr)]">
       <button
         type="button"
         onClick={onClose}
@@ -37,7 +37,7 @@ export function SettingsSectionShell({
       >
         <X className="h-4 w-4" />
       </button>
-      <aside className="border-b border-slate-800 bg-slate-950 p-4 md:border-b-0 md:border-r">
+      <aside className="border-r border-slate-800/90 bg-slate-900/95 p-3.5 sm:p-4">
         <p className="px-3 pb-2 text-[11px] font-medium text-slate-500">{sectionLabel}</p>
 
         <div className="space-y-1">
@@ -76,7 +76,7 @@ export function SettingsSectionShell({
         </div>
       </aside>
 
-      <div className="max-h-[60vh] overflow-y-auto bg-slate-950 px-5 py-5 md:max-h-[72vh] md:px-6">
+      <div className="max-h-[72vh] overflow-y-auto bg-slate-950/92 px-4 py-5 sm:px-5 md:px-6">
         {children}
       </div>
     </div>

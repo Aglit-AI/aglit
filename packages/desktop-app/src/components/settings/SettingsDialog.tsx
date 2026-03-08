@@ -1075,38 +1075,21 @@ export const SettingsDialog = memo(function SettingsDialog({
         return [
           {
             id: 'preferences-language',
-            label: t('settings.language'),
+            label: 'Language',
             description: t('settings.languageDescription'),
             Icon: Globe,
-            status: currentLanguageLabel,
           },
           {
             id: 'preferences-tool-approval',
-            label: t('settings.toolApprovalMode'),
+            label: 'Approval Mode',
             description: t('settings.toolApprovalModeDescription'),
             Icon: Bot,
-            status:
-              toolApprovalMode === 'read_only'
-                ? t('settings.toolApprovalReadOnly')
-                : t('settings.toolApprovalAll'),
           },
           {
             id: 'preferences-wake-word',
-            label: t('settings.wakeWordSummon'),
+            label: 'Smart Summons',
             description: t('settings.wakeWordSummonDescription'),
             Icon: Mic,
-            status: wakeWordSummonEnabled
-              ? wakeWordSummonMode === 'voice'
-                ? t('settingsDialog.voiceMode')
-                : t('settingsDialog.textMode')
-              : 'Off',
-          },
-          {
-            id: 'preferences-proactive',
-            label: t('settings.proactiveAgentMode'),
-            description: t('settings.proactiveAgentModeDescription'),
-            Icon: Eye,
-            status: proactiveAgentModeEnabled ? 'On' : 'Off',
           },
           {
             id: 'preferences-learning',
@@ -1187,14 +1170,13 @@ export const SettingsDialog = memo(function SettingsDialog({
         return [
           {
             id: 'system-health',
-            label: 'Desktop health',
+            label: 'Computer Metrics',
             description: 'Local system metrics and emergency controls.',
             Icon: Earth,
-            status: appVersion ? `v${appVersion}` : undefined,
           },
           {
             id: 'system-updates',
-            label: t('settingsDialog.appUpdates'),
+            label: 'Version',
             description: 'Check for and download desktop updates.',
             Icon: Download,
             status: updateStatus.version
@@ -1205,19 +1187,19 @@ export const SettingsDialog = memo(function SettingsDialog({
           },
           {
             id: 'system-guided-setup',
-            label: t('settingsDialog.guidedSetup'),
+            label: 'Setup',
             description: t('settingsDialog.guidedSetupDescription'),
             Icon: BrainCircuit,
           },
           {
             id: 'system-session-data',
-            label: t('settingsDialog.clearSessionData'),
+            label: 'Data',
             description: t('settingsDialog.clearSessionDataDescription'),
             Icon: AlertOctagon,
           },
           {
             id: 'system-developer-mode',
-            label: t('settings.developerMode'),
+            label: 'Developer',
             description: t('settings.developerModeDescription'),
             Icon: FlaskConical,
             status: developerModeEnabled ? 'On' : 'Off',
@@ -2915,7 +2897,7 @@ export const SettingsDialog = memo(function SettingsDialog({
         contentClassName="p-0 overflow-visible"
         overlayClassName="bg-black/72 backdrop-blur-sm"
         overlayPaddingClassName="px-3 py-4 sm:px-6 sm:py-8"
-        className="!max-w-[760px]"
+        className="!max-w-[700px]"
       >
         <AnchoredDialog
           isOpen={isOpen}
