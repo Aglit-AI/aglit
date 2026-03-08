@@ -190,6 +190,83 @@ const SECTION_ROWS_RETURN_FORMAT = `{
   ]
 }`;
 
+const CHATGPT_SHARED_GUIDANCE = [
+  'Use this skill when ChatGPT work should be driven through direct browser/desktop steps instead of the custom web wrapper.',
+  'Reuse the current ChatGPT tab when possible. Stay in the same conversation or Images workspace unless the page is clearly broken.',
+  'Work in Chrome when possible. ChatGPT upload flows, images mode, and Google account chooser handling are most stable there.',
+  'Treat login gates, consent dialogs, and plan or upsell prompts separately. Clear only obvious consent UI; do not accept upgrade prompts unless the user asked for that.',
+  'For visible blockers, inspect controls under `button`, `a`, `[role="button"]`, `[role="link"]`, `[aria-label]`, and controls inside `[role="dialog"]`.',
+  'If ChatGPT is logged out, search for controls whose text, `aria-label`, or `title` contains `log in`, `login`, `sign in`, or `continue`.',
+  'For Google provider login, click a control whose text, `aria-label`, or `title` contains `google` and one of `continue`, `sign in`, `log in`, or `login`.',
+  'For Google AccountChooser pages, scan `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and extract emails from attributes or visible text.',
+  'If Google AccountChooser lands on a bad-request page, recover by navigating to `https://accounts.google.com/AccountChooser` and retrying the selection.',
+  'For uploads, click the visible add/upload/attach/photo control first so the real file input is mounted before selecting a file.',
+  'After a file select, verify attachment evidence exists before submitting: a mounted file input with `files.length > 0`, an attachment chip, a thumbnail, or a pending upload indicator.',
+  'For image output, do not treat an in-progress placeholder as success. Wait for the assistant turn and the final image element or downloadable asset.',
+].join('\n');
+
+const CHATGPT_PROMPT_GUIDANCE = [
+  'Open `https://chatgpt.com` or reuse the current ChatGPT conversation if it already matches the request.',
+  'If the composer is not visible, click `New chat` first or recover by opening `https://chatgpt.com/`.',
+  'Find the main composer using the first matching selector: `textarea`, `[contenteditable="true"]`, or `div[role="textbox"]`.',
+  'Enter the prompt exactly once. If the composer already contains stale text unrelated to the current request, clear it before typing.',
+  'Submit using Enter only when the composer supports it without adding a newline. Otherwise click the first enabled send button whose text or `aria-label` contains `send`.',
+  'Wait for the assistant response to finish before reporting success.',
+].join('\n');
+
+const CHATGPT_IMAGE_UPLOAD_GUIDANCE = [
+  'Start in a fresh or clearly relevant ChatGPT conversation and clear login or consent blockers first.',
+  'If an Images mode toggle or model picker is visible for image generation/editing, enable the images-focused mode before submitting.',
+  'Click a visible upload trigger before attaching the file. Search `button`, `[role="button"]`, `label`, `[data-testid]`, and `[aria-label]` for text containing `upload`, `attach`, `image`, `photo`, `file`, `plus`, or `add`.',
+  'Then search for file inputs in this order: `input[data-aglit-chatgpt-upload]`, `input[type="file"][accept*="image" i]`, `input[type="file"][accept*="png" i]`, `input[type="file"][accept*="jpeg" i]`, `input[type="file"][data-testid*="upload" i]`, then `input[type="file"]`.',
+  'Prefer native file selection first. Only use a JS/DataTransfer fallback when a real file input exists and the file is small enough for that fallback to be safe.',
+  'After attaching the file, verify attachment evidence before continuing: matching file input with `files.length > 0`, attachment thumbnail, upload chip, or a clear pending-upload state in the composer.',
+  'If ChatGPT rejects the image as duplicate or the attachment disappears, clear stale attachments and retry once in the same chat before starting over.',
+].join('\n');
+
+const SUNO_SHARED_GUIDANCE = [
+  'Use this skill when Suno work should be driven through direct browser/desktop steps instead of the custom web wrapper.',
+  'Reuse the existing Suno tab or window whenever possible. Keep working in the same song, create, or library tab instead of starting over unless the page is clearly broken.',
+  'Work in Chrome when possible. Suno flows and Google account chooser handling are most stable there.',
+  'Treat login, consent, and upgrade blockers separately: a sign-in gate should trigger the login actions; a TOS or consent modal should be dismissed only if it is a clear Suno consent step; an upgrade or paywall should not be accepted silently.',
+  'For visible blockers, inspect buttons and links under `button`, `a`, `[role="button"]`, `[role="link"]`, and buttons inside `[role="dialog"]`. Match text, `aria-label`, and `title`.',
+  'For TOS and consent banners, prefer buttons whose combined text contains `accept`, `agree`, `continue`, `got it`, or `dismiss`, but only when the surrounding dialog is clearly Suno consent, cookie, or TOS UI.',
+  'If Suno shows a sign-in gate, search for a visible control whose text, `aria-label`, or `title` contains `log in`, `login`, or `sign in`.',
+  'For Google provider login, click a control whose text, `aria-label`, or `title` contains both `google` and one of `continue`, `sign in`, `log in`, or `login`.',
+  'For Google account chooser pages, scan `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and extract emails from `data-identifier`, `data-email`, `aria-label`, or visible text.',
+  'If Google AccountChooser lands on a bad-request page, recover by navigating to `https://accounts.google.com/AccountChooser` and retrying the account selection.',
+  'For upload flows, do not rely on bare `input[type="file"]` immediately. First click the visible Audio Input, Upload, Add, or File control so the real file input is mounted.',
+  'Before audio upload, prefer a cropped music-only clip with spoken commands removed. If the clip is large, re-encode to MP3 first.',
+].join('\n');
+
+const SUNO_SONG_FORM_GUIDANCE = [
+  'Open `https://suno.com/create`.',
+  'Fill the main prompt field using the first matching selector: `textarea`, `[contenteditable="true"]`, or `input[type="text"]`.',
+  'If lyrics are provided, target `textarea[placeholder*="lyrics" i]`, `textarea[aria-label*="lyrics" i]`, or `[contenteditable="true"][aria-label*="lyrics" i]`.',
+  'If style is provided, target `input[placeholder*="style" i]`, `input[aria-label*="style" i]`, or `textarea[placeholder*="style" i]`.',
+  'If title is provided, target `input[placeholder*="title" i]` or `input[aria-label*="title" i]`.',
+  'If instrumental mode is requested, click a `button` or `[role="button"]` whose visible text is exactly `instrumental`.',
+  'Submit by finding buttons whose text or `aria-label` contains `create` or `generate`. Prefer the first candidate that is not `disabled` and does not have `aria-disabled="true"`.',
+  'If the submit button exists but stays disabled, wait and retry instead of refreshing immediately.',
+].join('\n');
+
+const SUNO_AUDIO_UPLOAD_GUIDANCE = [
+  'Start on `https://suno.com/create` and clear login or consent blockers first.',
+  'Click a visible upload trigger before attaching the file. Search `button`, `[role="button"]`, `label`, `[data-testid]`, and `[aria-label]` for text containing `audio`, `upload`, `input`, `add`, `file`, or `local`.',
+  'Then search for file inputs in this order: `input[data-aglit-suno-upload="1"]`, `input[type="file"][accept*="audio" i]`, `input[type="file"][accept*="video" i]`, `input[type="file"][name*="audio" i]`, `input[type="file"][data-testid*="upload" i]`, then `input[type="file"]`.',
+  'If the first file-select attempt is blocked by navigation or permissions, re-navigate the current Suno page in the same background tab and retry the same selector order.',
+  'After attaching the file, verify that at least one matching file input now has `files.length > 0` before continuing.',
+  'Only use a JS or DataTransfer fallback if a real file input exists and the file is small enough for that path to be safe. Prefer native file selection first.',
+  'Once the file is attached, use the standard create or generate submit-button search and wait for a new `/song/<id>` link to appear on the page.',
+].join('\n');
+
+const SUNO_LIBRARY_GUIDANCE = [
+  'Open `https://suno.com/library`.',
+  'Treat anchors matching `a[href*="/song/"]` and `a[href*="/tracks/"]` as the canonical song cards.',
+  'Use anchor text as the title first. If empty, walk up to the closest `article`, `[data-testid]`, or card-like container and read `h1`, `h2`, `h3`, or `[class*="title" i]`.',
+  'For cover art, inspect `img` inside the closest song card container.',
+].join('\n');
+
 const buildWebsiteActionDescription = (spec: BasicWebsiteSeedSpec, action: string): string => {
   switch (action) {
     case 'open':
@@ -620,59 +697,74 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
   {
     id: 'seed_custom_web_chatgpt',
     name: 'ChatGPT',
-    description: 'Seeded ChatGPT actions.',
+    description:
+      'Direct UI runbook for ChatGPT actions including login, conversation search, new chat, prompting, image generation, image editing, and settings navigation.',
     kind: 'website',
     website: 'chatgpt.com',
     tags: [
       'chatgpt',
+      'openai',
       'ai',
       'image',
       'image-editing',
-      'edit',
-      'cleanup',
-      'remove-background',
-      'transparent-png',
-      'isolate-subject',
-      '3d',
-      'image-to-3d',
-      'model-prep',
+      'editing',
+      'login',
+      'oauth',
+      'conversations',
+      'search',
     ],
-    content: `Primary ChatGPT workflow recipe.
-
-Use this for text prompts, image generation, image cleanup for 3D pipelines, and account/login routing.
-
-Execution style: prefer one active ChatGPT tab, minimal tool calls, and deterministic checkpoints. Avoid repeated list_tabs/query loops once a valid upload/download path is identified.`,
+    content: [
+      'Use this skill for ChatGPT when button-by-button browser automation is more reliable than the custom web wrapper.',
+      CHATGPT_SHARED_GUIDANCE,
+      'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
+      'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',
+    ].join('\n\n'),
     actions: [
       {
         id: 'action_open',
         name: 'open',
-        description: 'Open ChatGPT workspace',
-        content:
-          'If already on an interactive ChatGPT tab, reuse it. Otherwise navigate once to https://chatgpt.com and confirm the composer is ready.',
+        description: 'Open or recover a usable ChatGPT tab',
+        content: [
+          'Navigate to `https://chatgpt.com` or reuse the current ChatGPT tab if one is already open.',
+          'If ChatGPT redirects to a specific conversation and that page still fits the task, keep it instead of forcing a new chat.',
+          'Clear only obvious consent or cookie dialogs. Do not accept plan or upgrade prompts unless the user explicitly asked for that.',
+          'If a sign-in gate is visible, hand off to `google_login_assist` or `list_google_accounts` instead of improvising.',
+        ].join('\n'),
         tags: ['chatgpt', 'open', 'workspace'],
       },
       {
         id: 'action_ask',
         name: 'ask',
-        description: 'Send a normal text prompt and capture assistant response',
-        content:
-          'Type the prompt in the composer, submit, wait for completion, and extract the latest assistant text.',
+        description: 'Send a text prompt in ChatGPT and wait for the assistant response',
+        content: [
+          CHATGPT_PROMPT_GUIDANCE,
+          'After submission, wait for the assistant turn to finish and then capture the latest visible assistant text or result artifact.',
+        ].join('\n'),
         tags: ['chatgpt', 'prompt', 'response', 'chat'],
       },
       {
         id: 'action_generate_image',
         name: 'generate_image',
-        description: 'Generate an image from text',
-        content:
-          'Send an image-generation prompt, wait for render completion, and download output.',
+        description: 'Generate an image in ChatGPT from a prompt',
+        content: [
+          CHATGPT_PROMPT_GUIDANCE,
+          'Prefer ChatGPT Images mode when visible before submitting the prompt.',
+          'After submit, wait for the final generated image to appear. Ignore interim placeholders, progress text, or partial thumbnails.',
+          'Return the strongest final image URL or downloaded image artifact only after the image is clearly complete.',
+        ].join('\n'),
         tags: ['chatgpt', 'image', 'generate', 'text-to-image', 'create'],
       },
       {
         id: 'action_edit_image',
         name: 'edit_image',
-        description: 'Edit uploaded image with explicit cleanup instructions',
-        content:
-          'Reuse a single ChatGPT tab. Upload source image once, then send one explicit cleanup prompt: "Remove background and output transparent PNG. Keep only the subject. Remove non-subject accessories/straps/text overlays. Keep full body visible and centered. Normalize to neutral front-facing pose if character/plush/humanoid." After submit, wait for completion and download once. Verify one concrete downloaded file path (latest matching image) and proceed. Avoid repeated tab switching, repeated list_tabs calls, and repeated download-button probing once a valid control is found.',
+        description: 'Upload an image to ChatGPT and request an edited output',
+        content: [
+          'Use a fresh or clearly relevant ChatGPT conversation for the edit flow.',
+          CHATGPT_IMAGE_UPLOAD_GUIDANCE,
+          'After the image is attached, enter the edit prompt in the main composer. For cleanup or 3D-prep requests, be explicit about removing the background, isolating the subject, preserving the full body, and keeping the framing centered when applicable.',
+          'Submit only after attachment verification succeeds.',
+          'After submit, wait for the final edited image to appear and prefer a real downloaded file or final image URL over a thumbnail-only result.',
+        ].join('\n'),
         tags: [
           'chatgpt',
           'edit_image',
@@ -692,31 +784,341 @@ Execution style: prefer one active ChatGPT tab, minimal tool calls, and determin
       {
         id: 'action_search_conversations',
         name: 'search_conversations',
-        description: 'Find and optionally open a matching conversation',
-        content: 'Search sidebar by query and open first relevant match when needed.',
+        description: 'Search ChatGPT conversations by title and optionally open the best match',
+        content: [
+          'Use the ChatGPT sidebar or search UI to find existing conversations before opening arbitrary chats.',
+          'Treat conversation anchors or buttons in the sidebar as canonical results. Prefer exact or near-exact title matches first.',
+          'If no matching conversation is visible, report that explicitly instead of fabricating a hit.',
+          'If the task requires opening a result, open only the strongest matching conversation and verify the title after navigation.',
+        ].join('\n'),
         tags: ['chatgpt', 'search', 'conversations', 'history'],
       },
       {
         id: 'action_new_chat',
         name: 'new_chat',
-        description: 'Start a fresh conversation thread',
-        content: 'Use New Chat before prompting when stale context could interfere.',
+        description: 'Start a fresh ChatGPT conversation',
+        content: [
+          'From any ChatGPT page, click the visible `New chat` control in the sidebar or header.',
+          'Verify the composer is empty or reset for a new conversation before sending any prompt.',
+          'If the current page is already a clean new chat with an empty composer, reuse it instead of creating another one.',
+        ].join('\n'),
         tags: ['chatgpt', 'new_chat', 'reset-context'],
       },
       {
         id: 'action_open_settings',
         name: 'open_settings',
-        description: 'Open ChatGPT account settings',
-        content: 'Navigate profile menu and open settings/preferences UI.',
+        description: 'Open the ChatGPT settings UI',
+        content: [
+          'Open the ChatGPT profile menu or overflow menu from the current page.',
+          'Click the first visible control whose text or `aria-label` contains `settings`.',
+          'Stay inside settings and report the visible settings section instead of navigating away immediately.',
+        ].join('\n'),
         tags: ['chatgpt', 'settings', 'preferences', 'account'],
       },
       {
         id: 'action_google_login_assist',
         name: 'google_login_assist',
-        description: 'Assist Google sign-in return flow for ChatGPT',
-        content:
-          'Open Google Account Chooser with continue URL back to chatgpt.com and guide user through final auth steps.',
+        description: 'Drive ChatGPT sign-in through Google account selection',
+        content: [
+          'On the current ChatGPT page, click a visible `log in` / `login` / `sign in` control.',
+          'Then click the first provider control whose combined text, `aria-label`, or `title` contains both `google` and one of `continue`, `sign in`, `log in`, or `login`.',
+          'If the Google chooser opens, extract emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and auto-pick the first visible account unless the user named a different email.',
+          'If the chooser is broken with a bad-request page, navigate to `https://accounts.google.com/AccountChooser` and retry.',
+          'If ChatGPT still shows login controls after the chooser step, return `needs user action` instead of pretending login finished.',
+        ].join('\n'),
         tags: ['chatgpt', 'google', 'oauth', 'login', 'signin', 'auth'],
+      },
+      {
+        id: 'action_list_google_accounts',
+        name: 'list_google_accounts',
+        description:
+          'Open Google AccountChooser and list visible account emails for ChatGPT sign-in',
+        content: [
+          'Navigate to `https://accounts.google.com/AccountChooser` with the ChatGPT return URL when available.',
+          'Read visible account emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button`.',
+          'If the chooser is broken with a bad-request page, reload plain `https://accounts.google.com/AccountChooser` and retry.',
+          'Return the visible emails and whether manual user action is still required.',
+        ].join('\n'),
+        tags: ['chatgpt', 'google', 'oauth', 'accounts', 'login'],
+      },
+    ],
+  },
+  {
+    id: 'seed_custom_web_suno',
+    name: 'Suno',
+    description:
+      'Direct UI runbook for Suno actions including login, consent handling, audio upload, generation, library search, playback, and download.',
+    kind: 'website',
+    website: 'suno.com',
+    tags: ['suno', 'music', 'audio', 'songwriting', 'web', 'login', 'google'],
+    content: [
+      'Use this skill for Suno when button-by-button browser automation is more reliable than the custom web wrapper.',
+      SUNO_SHARED_GUIDANCE,
+      'Prefer these page targets by action: `https://suno.com/create` for generation and audio upload, `https://suno.com/library` for browsing or searching existing songs, and `https://suno.com/song/<id>` for play, edit, remix, extend, and download flows.',
+      'If the current Suno tab is already on the right page, continue in that tab rather than opening a new one.',
+    ].join('\n\n'),
+    actions: [
+      {
+        id: 'action_open',
+        name: 'open',
+        description: 'Open or recover a usable Suno tab',
+        content: [
+          'Navigate to `https://suno.com` or reuse the current Suno tab if one is already open.',
+          'If Suno redirects to a deeper page like `/create`, `/library`, or `/song/...`, keep that page if it matches the user intent.',
+          'Clear only obvious consent, cookie, or TOS popups. Do not click upgrade or subscription prompts unless the user asked for that.',
+          'If a sign-in gate is visible, hand off to `google_login_assist` or `list_google_accounts` instead of improvising.',
+        ].join('\n'),
+        tags: ['suno', 'open', 'navigation'],
+      },
+      {
+        id: 'action_generate_song',
+        name: 'generate_song',
+        description: 'Create a new Suno song from prompt, lyrics, style, and title fields',
+        content: [
+          SUNO_SONG_FORM_GUIDANCE,
+          'After submit, stay on the page and wait for either a new song card or a `/song/<id>` result page to appear.',
+        ].join('\n'),
+        tags: ['suno', 'generate', 'song', 'lyrics'],
+      },
+      {
+        id: 'action_generate_from_audio',
+        name: 'generate_from_audio',
+        description: 'Upload an audio clip to Suno and create a new song from it',
+        content: [
+          'Prepare the clip first: crop out spoken commands and long silence; convert to MP3 if the file is large.',
+          SUNO_AUDIO_UPLOAD_GUIDANCE,
+          'Capture the set of visible `/song/<id>` links before submit so you can distinguish the new result from older songs already on the page.',
+          'If Suno never surfaces a new `/song/<id>` link after upload, treat that as an incomplete generation rather than silently succeeding.',
+        ].join('\n'),
+        tags: ['suno', 'generate', 'audio-upload', 'humming', 'song'],
+      },
+      {
+        id: 'action_extend_song',
+        name: 'extend_song',
+        description: 'Open a song page and run Suno Extend',
+        content: [
+          'Open the target song page (`/song/<id>`).',
+          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `extend`.',
+          'After opening the extend UI, reuse the same prompt, lyrics, style, and title selectors from `generate_song`.',
+          'Submit via the first enabled `create` or `generate` button and then watch the page URL and visible `/song/<id>` links for the resulting track.',
+        ].join('\n'),
+        tags: ['suno', 'extend', 'song-edit'],
+      },
+      {
+        id: 'action_remix_song',
+        name: 'remix_song',
+        description: 'Open a song page and run Suno Remix',
+        content: [
+          'Open the target song page (`/song/<id>`).',
+          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `remix`.',
+          'After the remix UI opens, fill prompt, lyrics, style, and title using the same selectors as `generate_song`.',
+          'Submit via the first enabled `create` or `generate` button and keep the resulting song URL.',
+        ].join('\n'),
+        tags: ['suno', 'remix', 'song-edit'],
+      },
+      {
+        id: 'action_edit_song',
+        name: 'edit_song',
+        description: 'Open a song page and run Suno Edit',
+        content: [
+          'Open the target song page (`/song/<id>`).',
+          'Search `button`, `a`, `[role="button"]`, and `[role="link"]` for the first non-disabled control whose text or `aria-label` contains `edit`. If there is no dedicated edit control, fall back to the first matching `remix` or `extend` control only if the user intent still fits.',
+          'After the edit UI opens, fill prompt, lyrics, style, and title using the same selectors as `generate_song`.',
+          'Submit via the first enabled `create` or `generate` button and record the resulting song URL.',
+        ].join('\n'),
+        tags: ['suno', 'edit', 'song-edit'],
+      },
+      {
+        id: 'action_list_songs',
+        name: 'list_songs',
+        description: 'List songs from the Suno library page',
+        content: [
+          SUNO_LIBRARY_GUIDANCE,
+          'Return at most the strongest visible matches first and include title, URL, and cover image when present.',
+        ].join('\n'),
+        tags: ['suno', 'library', 'browse'],
+      },
+      {
+        id: 'action_search_songs',
+        name: 'search_songs',
+        description: 'Search the visible Suno library page by title or song URL',
+        content: [
+          SUNO_LIBRARY_GUIDANCE,
+          'Filter visible library songs by case-insensitive substring match against the normalized query in the song title or URL.',
+          'If no matches are visible, keep the session on the library page and report that nothing matched instead of fabricating results.',
+        ].join('\n'),
+        tags: ['suno', 'library', 'search'],
+      },
+      {
+        id: 'action_play_song',
+        name: 'play_song',
+        description: 'Play a Suno song from its song page',
+        content: [
+          'Open the target `/song/<id>` page.',
+          'Search enabled `button` elements for the first control whose text or `aria-label` contains `play` but not `playlist`.',
+          'Click once and verify either playback UI changes or an `<audio>` element begins exposing a `src` or `currentSrc`.',
+        ].join('\n'),
+        tags: ['suno', 'playback', 'audio'],
+      },
+      {
+        id: 'action_download_audio',
+        name: 'download_audio',
+        description: 'Download the audio file for a Suno song',
+        content: [
+          'Open the target song page. If only a query is available, search the library first and open the strongest matching song URL.',
+          'If no `<audio>` source is present yet, click the play button first and poll `audio.currentSrc`, `audio.src`, or `audio source.src` until a real URL appears.',
+          'Prefer a direct browser download once the audio URL is known. Use the song title to derive the filename when possible.',
+          'If direct download is unsupported, fall back to fetching the audio into a data URL and save that file instead.',
+          'When available, also capture song title and cover art from `meta[property="og:title"]`, `meta[name="twitter:title"]`, `meta[property="og:image"]`, `meta[name="twitter:image"]`, or the main song heading or image.',
+        ].join('\n'),
+        tags: ['suno', 'download', 'audio'],
+      },
+      {
+        id: 'action_google_login_assist',
+        name: 'google_login_assist',
+        description: 'Drive Suno sign-in through Google account selection',
+        content: [
+          'On the current Suno page, click a visible `log in` / `login` / `sign in` control.',
+          'Then click the first provider control whose combined text, `aria-label`, or `title` contains both `google` and one of `continue`, `sign in`, `log in`, or `login`.',
+          'If the Google chooser opens, extract emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button` and auto-pick the first visible account unless the user named a different email.',
+          'If the chooser is broken with a bad-request page, navigate to `https://accounts.google.com/AccountChooser` and retry.',
+          'If the page still shows Suno login buttons after the chooser step, return `needs user action` instead of pretending login finished.',
+        ].join('\n'),
+        tags: ['suno', 'login', 'google', 'oauth'],
+      },
+      {
+        id: 'action_list_google_accounts',
+        name: 'list_google_accounts',
+        description: 'Open Google AccountChooser and list visible account emails for Suno sign-in',
+        content: [
+          'Navigate to `https://accounts.google.com/AccountChooser` with the Suno return URL when available.',
+          'Read visible account emails from `[data-identifier], [data-email], div[role="link"], a[role="link"], li[role="link"], div[role="button"], button`.',
+          'If the chooser is broken with a bad-request page, reload plain `https://accounts.google.com/AccountChooser` and retry.',
+          'Return the visible emails and whether manual user action is still required.',
+        ].join('\n'),
+        tags: ['suno', 'login', 'google', 'accounts'],
+      },
+    ],
+  },
+  {
+    id: 'seed_custom_web_google_search_console',
+    name: 'Google Search Console',
+    description:
+      'Direct UI runbook for Google Search Console property navigation, sitemap submission, and URL inspection workflows.',
+    kind: 'website',
+    website: 'search.google.com',
+    tags: ['google-search-console', 'seo', 'marketing', 'sitemaps', 'indexing'],
+    content: [
+      'Use this skill for Google Search Console when the work should be done through the browser UI instead of the custom web wrapper.',
+      'Work in one Search Console tab when possible. Keep the selected property stable across sitemap and inspection steps instead of bouncing between properties.',
+      'Prefer explicit property selection before any mutating action. If the requested property is not visible, stop and report that instead of guessing.',
+      'For sitemap submission, use the property-scoped Sitemaps page and verify both the property and sitemap value before clicking submit.',
+      'For URL inspection, use the property-scoped inspection bar and wait for the inspection state to settle before reporting status.',
+    ].join('\n\n'),
+    actions: [
+      {
+        id: 'action_open',
+        name: 'open',
+        description: 'Open Google Search Console',
+        content: [
+          'Navigate to `https://search.google.com/search-console` or reuse the current Search Console tab.',
+          'If a property picker or dashboard is already open, keep that page and confirm the account is signed in.',
+          'If Search Console shows a login gate, stop and report that sign-in is required.',
+        ].join('\n'),
+        tags: ['search-console', 'open', 'navigation'],
+      },
+      {
+        id: 'action_open_sitemaps',
+        name: 'open_sitemaps',
+        description: 'Open the Sitemaps page for a specific property',
+        content: [
+          'Open Search Console and select the requested property exactly.',
+          'Navigate to the property-scoped Sitemaps page.',
+          'Verify the visible property matches the requested property before continuing.',
+        ].join('\n'),
+        tags: ['search-console', 'sitemaps', 'navigation'],
+      },
+      {
+        id: 'action_submit_sitemap',
+        name: 'submit_sitemap',
+        description: 'Submit a sitemap for a specific Search Console property',
+        content: [
+          'Open the property-scoped Sitemaps page for the requested property.',
+          'Find the `Add a new sitemap` input, enter the requested sitemap path or full URL, and verify the value before submission.',
+          'If this is a dry run, stop after confirming the input is populated and the submit control is ready.',
+          'If not a dry run, click submit once and wait for the visible submission status or confirmation text before reporting success.',
+        ].join('\n'),
+        tags: ['search-console', 'sitemap', 'submit', 'indexing'],
+      },
+      {
+        id: 'action_inspect_url',
+        name: 'inspect_url',
+        description: 'Inspect a URL in Google Search Console for a specific property',
+        content: [
+          'Open Search Console under the requested property.',
+          'Use the URL Inspection field or bar, enter the requested URL exactly, and start the inspection.',
+          'Wait for the inspection result state to load, then report the visible indexing or status summary.',
+        ].join('\n'),
+        tags: ['search-console', 'inspection', 'url', 'indexing'],
+      },
+    ],
+  },
+  {
+    id: 'seed_custom_web_reddit',
+    name: 'Reddit',
+    description:
+      'Direct UI runbook for Reddit opening, searching, subreddit navigation, and popular-feed browsing.',
+    kind: 'website',
+    website: 'reddit.com',
+    tags: ['reddit', 'community', 'social', 'search', 'subreddit'],
+    content: [
+      'Use this skill for Reddit when browser-native site navigation is enough and the custom web wrapper is unnecessary.',
+      'Reuse the current Reddit tab when possible. Keep the search or subreddit context stable instead of opening multiple tabs for the same task.',
+      'Treat subreddit routes like `/r/<name>` as canonical destinations. Prefer direct subreddit navigation when the target community is known.',
+      'For search results, return the strongest visible posts or communities rather than scraping every result on the page.',
+    ].join('\n\n'),
+    actions: [
+      {
+        id: 'action_open',
+        name: 'open',
+        description: 'Open Reddit',
+        content: [
+          'Navigate to `https://www.reddit.com` or reuse the current Reddit tab.',
+          'If a consent or login gate appears, clear only obvious consent UI; do not force sign-in unless the task requires it.',
+        ].join('\n'),
+        tags: ['reddit', 'open', 'navigation'],
+      },
+      {
+        id: 'action_search',
+        name: 'search',
+        description: 'Search Reddit for a query',
+        content: [
+          'Use Reddit search in the current tab and submit the requested query.',
+          'Prefer the top visible post or community matches first and include titles and URLs in the result.',
+          'If no relevant visible results appear, report that explicitly instead of fabricating a hit.',
+        ].join('\n'),
+        tags: ['reddit', 'search', 'posts'],
+      },
+      {
+        id: 'action_open_subreddit',
+        name: 'open_subreddit',
+        description: 'Open a specific subreddit',
+        content: [
+          'Normalize the requested subreddit name by removing any leading `r/` if present.',
+          'Navigate directly to `https://www.reddit.com/r/<subreddit>` in the current tab.',
+          'Verify the visible subreddit header matches the requested community before continuing.',
+        ].join('\n'),
+        tags: ['reddit', 'subreddit', 'navigation'],
+      },
+      {
+        id: 'action_view_popular',
+        name: 'view_popular',
+        description: 'Open Reddit popular',
+        content: [
+          'Navigate to `https://www.reddit.com/r/popular/` or the equivalent Popular feed in the current Reddit tab.',
+          'Return the strongest visible post titles and URLs from the feed when the user asked for results.',
+        ].join('\n'),
+        tags: ['reddit', 'popular', 'feed'],
       },
     ],
   },
@@ -2200,24 +2602,6 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     website: 'crunchyroll.com',
     tags: ['smart-tv', 'streaming', 'anime'],
     actions: ['discover', 'launch', 'play', 'macro'],
-  }),
-  createBasicWebsiteSeedSkill({
-    id: 'seed_custom_web_suno',
-    name: 'Suno',
-    website: 'suno.com',
-    tags: ['music', 'ai'],
-    actions: [
-      'open',
-      'generate_song',
-      'generate_from_audio',
-      'extend_song',
-      'remix_song',
-      'edit_song',
-      'list_songs',
-      'play_song',
-      'download_audio',
-      'google_login_assist',
-    ],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_vercel',
