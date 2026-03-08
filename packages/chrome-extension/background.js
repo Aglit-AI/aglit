@@ -3,6 +3,8 @@ const state = {
   networkLogs: [],
   maxNetworkLogs: 500,
   downloads: new Map(), // Map<downloadId, {streamId, url, fileName, startTime, status}>
+  networkPolicies: new Map(), // Map<tabId, string[]>
+  networkPolicyRuleIds: new Map(), // Map<tabId, number[]>
   userScripts: [],
   scriptsLoaded: false,
   scriptRuns: new Map(), // Map<tabId, { url, ranStart: Set<string>, ranIdle: Set<string> }>
@@ -17,6 +19,7 @@ const state = {
   userScriptsConfigured: false,
   actionRecording: null,
 };
+let nextNetworkPolicyRuleId = 1;
 
 const SCRIPT_STORAGE_KEY = 'aglitUserScripts';
 const SCRIPT_BADGE_COLOR = '#2563EB';
@@ -144,6 +147,224 @@ function wildcardToRegex(pattern) {
   return regex;
 }
 
+function normalizeAllowedOrigins(rawOrigins) {
+  if (!Array.isArray(rawOrigins)) {
+    return [];
+  }
+  const normalized = [];
+  const seen = new Set();
+  for (const entry of rawOrigins) {
+    if (typeof entry !== 'string') {
+      continue;
+    }
+    const trimmed = entry.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const lowered = trimmed.toLowerCase();
+    if (seen.has(lowered)) {
+      continue;
+    }
+    seen.add(lowered);
+    normalized.push(lowered);
+  }
+  return normalized;
+}
+
+function escapeRegexLiteral(value) {
+  return String(value || '').replace(/[|\\{}()[\]^$+?.]/g, '\\$&');
+}
+
+function patternToRegexFilter(pattern) {
+  const normalized = String(pattern || '')
+    .trim()
+    .toLowerCase();
+  if (!normalized || normalized === '<all_urls>') {
+    return '^https?://';
+  }
+
+  let regex = '^';
+  for (let index = 0; index < normalized.length; index += 1) {
+    const nextPair = normalized.slice(index, index + 2);
+    if (nextPair === ':*') {
+      regex += '(?::[0-9]+)?';
+      index += 1;
+      continue;
+    }
+    const char = normalized[index];
+    if (char === '*') {
+      regex += '.*';
+      continue;
+    }
+    regex += escapeRegexLiteral(char);
+  }
+
+  if (!normalized.includes('*')) {
+    regex += '(?:$|[/?#].*)';
+  } else if (!regex.endsWith('.*')) {
+    regex += '$';
+  }
+
+  return regex;
+}
+
+async function updateTabScopedNetRequestRules(ops) {
+  if (!chrome.declarativeNetRequest) {
+    throw new Error('declarativeNetRequest is not available in this extension context');
+  }
+
+  if (typeof chrome.declarativeNetRequest.updateSessionRules === 'function') {
+    await new Promise((resolve, reject) => {
+      chrome.declarativeNetRequest.updateSessionRules(ops, () => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve();
+      });
+    });
+    return;
+  }
+
+  if (typeof chrome.declarativeNetRequest.updateDynamicRules === 'function') {
+    await new Promise((resolve, reject) => {
+      chrome.declarativeNetRequest.updateDynamicRules(ops, () => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+          reject(new Error(err.message));
+          return;
+        }
+        resolve();
+      });
+    });
+    return;
+  }
+
+  throw new Error(
+    'No supported declarativeNetRequest update API is available in this extension context'
+  );
+}
+
+async function applyNetworkPolicyRulesForTab(tabId, allowedOrigins) {
+  const previousRuleIds = state.networkPolicyRuleIds.get(tabId) || [];
+  if (!allowedOrigins || allowedOrigins.length === 0) {
+    if (previousRuleIds.length === 0) {
+      return;
+    }
+    await updateTabScopedNetRequestRules({
+      removeRuleIds: previousRuleIds,
+    });
+    state.networkPolicyRuleIds.delete(tabId);
+    return;
+  }
+
+  const allowedRules = [];
+  const newRuleIds = [];
+  for (const allowed of allowedOrigins) {
+    const regexFilter = patternToRegexFilter(allowed);
+    if (!regexFilter) {
+      continue;
+    }
+    const ruleId = nextNetworkPolicyRuleId++;
+    allowedRules.push({
+      id: ruleId,
+      priority: 100,
+      action: { type: 'allow' },
+      condition: {
+        regexFilter,
+        tabIds: [tabId],
+      },
+    });
+    newRuleIds.push(ruleId);
+  }
+
+  const blockRuleId = nextNetworkPolicyRuleId++;
+  const blockRule = {
+    id: blockRuleId,
+    priority: 10,
+    action: { type: 'block' },
+    condition: {
+      regexFilter: '^https?://',
+      tabIds: [tabId],
+    },
+  };
+
+  const rulesToAdd = [...allowedRules, blockRule];
+  newRuleIds.push(blockRuleId);
+
+  if (rulesToAdd.length === 1) {
+    return;
+  }
+
+  await updateTabScopedNetRequestRules({
+    removeRuleIds: previousRuleIds,
+    addRules: rulesToAdd,
+  });
+
+  state.networkPolicyRuleIds.set(tabId, newRuleIds);
+}
+
+function isRequestAllowedByNetworkPolicy(url, allowedOrigins) {
+  if (!allowedOrigins || allowedOrigins.length === 0) {
+    return true;
+  }
+  if (!url || typeof url !== 'string') {
+    return false;
+  }
+  if (
+    url.startsWith('about:') ||
+    url.startsWith('data:') ||
+    url.startsWith('blob:') ||
+    url.startsWith('file:') ||
+    url.startsWith('chrome:') ||
+    url.startsWith('chrome-extension:')
+  ) {
+    return true;
+  }
+
+  let parsedOrigin = '';
+  try {
+    const parsedUrl = new URL(url);
+    parsedOrigin = `${parsedUrl.protocol}//${parsedUrl.hostname}${
+      parsedUrl.port ? `:${parsedUrl.port}` : ''
+    }`;
+  } catch {
+    return false;
+  }
+
+  for (const allowedPattern of allowedOrigins) {
+    const pattern = String(allowedPattern || '').trim();
+    if (!pattern) {
+      continue;
+    }
+    const patternsToTest = [pattern];
+    if (pattern.includes(':*')) {
+      patternsToTest.push(pattern.replace(':*', ''));
+    }
+
+    for (const candidate of patternsToTest) {
+      if (candidate.includes('*')) {
+        let testRegex;
+        try {
+          testRegex = wildcardToRegex(candidate);
+        } catch {
+          continue;
+        }
+        if (testRegex.test(url) || (parsedOrigin && testRegex.test(parsedOrigin))) {
+          return true;
+        }
+        continue;
+      }
+      if (parsedOrigin === candidate || url.startsWith(candidate)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
 function urlMatchesPattern(url, pattern) {
   if (!pattern) {
     return false;
@@ -193,6 +414,7 @@ const SHARED_SCRIPT_REQUEST_TIMEOUT_MS = 5000;
 const sharedScriptRequests = new Map();
 let sharedScriptsHydrated = false;
 let sharedScriptsHydrating = null;
+const UPLOAD_FETCH_TIMEOUT_MS = 30000;
 
 function describeDebuggerException(details) {
   if (!details) {
@@ -561,6 +783,105 @@ function sendSharedScriptRequest(type, payload = {}) {
 
     nativePort.postMessage({ type, requestId, ...payload });
   });
+}
+
+function shouldRetryFileUploadViaNativeFetch(attempts) {
+  if (!Array.isArray(attempts) || attempts.length === 0) {
+    return false;
+  }
+  return attempts.every(attempt => {
+    const errorText = String(attempt?.error || '').toLowerCase();
+    return attempt?.ok !== true && errorText.includes('"message":"not allowed"');
+  });
+}
+
+function normalizePreparedUploadFiles(preparedFiles) {
+  if (!Array.isArray(preparedFiles)) {
+    return [];
+  }
+  return preparedFiles
+    .map(file => ({
+      url: typeof file?.url === 'string' ? file.url : '',
+      fileName:
+        typeof file?.fileName === 'string' && file.fileName.trim()
+          ? file.fileName.trim()
+          : 'upload.bin',
+      mimeType:
+        typeof file?.mimeType === 'string' && file.mimeType.trim()
+          ? file.mimeType.trim()
+          : 'application/octet-stream',
+    }))
+    .filter(file => file.url);
+}
+
+async function injectUploadFilesViaNativeFetch(tabId, selector, preparedFiles) {
+  const files = normalizePreparedUploadFiles(preparedFiles);
+  if (files.length === 0) {
+    return { ok: false, error: 'native_upload_prepare_failed' };
+  }
+
+  const code = `async () => {
+    const selector = ${JSON.stringify(selector)};
+    const files = ${JSON.stringify(files)};
+    const timeoutMs = ${UPLOAD_FETCH_TIMEOUT_MS};
+    const input = document.querySelector(selector);
+    if (!input) {
+      return { ok: false, error: 'File input not found for selector: ' + selector };
+    }
+    if (String(input.tagName || '').toUpperCase() !== 'INPUT' || String(input.type || '').toLowerCase() !== 'file') {
+      return { ok: false, error: 'Resolved element is not an input[type=file]' };
+    }
+    if (files.length > 1 && !input.multiple && !input.webkitdirectory) {
+      return { ok: false, error: 'Input does not accept multiple files' };
+    }
+
+    const loadFile = async fileInfo => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+      try {
+        const response = await fetch(fileInfo.url, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: controller ? controller.signal : undefined,
+        });
+        if (!response.ok) {
+          throw new Error('Fetch failed with status ' + response.status);
+        }
+        const blob = await response.blob();
+        return new File([blob], fileInfo.fileName, {
+          type: fileInfo.mimeType || blob.type || 'application/octet-stream',
+          lastModified: Date.now(),
+        });
+      } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
+      }
+    };
+
+    const dataTransfer = new DataTransfer();
+    for (const fileInfo of files) {
+      dataTransfer.items.add(await loadFile(fileInfo));
+    }
+
+    input.files = dataTransfer.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return {
+      ok: true,
+      fileCount: input.files.length,
+      fileNames: Array.from(input.files).map(file => file.name),
+    };
+  }`;
+
+  const result = await executeScriptWithFallback(tabId, code);
+  if (!result?.ok) {
+    return { ok: false, error: result?.error || 'native_fetch_injection_failed' };
+  }
+  if (result?.result?.ok === true) {
+    return result.result;
+  }
+  return { ok: false, error: result?.result?.error || 'native_fetch_injection_failed' };
 }
 
 async function hydrateScriptsFromSharedStore(localScripts) {
@@ -2113,6 +2434,38 @@ async function handleSetFileInputFiles(message) {
         } catch {}
       }
 
+      if (!setSucceeded && shouldRetryFileUploadViaNativeFetch(attempts)) {
+        const preparedUpload = await sendSharedScriptRequest('uploadFiles:prepare', {
+          files: normalizedPaths,
+        });
+        if (preparedUpload?.ok === true && Array.isArray(preparedUpload.files)) {
+          const injectedUpload = await injectUploadFilesViaNativeFetch(
+            tab.id,
+            selector,
+            preparedUpload.files
+          );
+          if (injectedUpload?.ok === true) {
+            setSucceeded = true;
+            attempts.push({
+              mode: 'nativeFetchInjection',
+              ok: true,
+            });
+          } else {
+            attempts.push({
+              mode: 'nativeFetchInjection',
+              ok: false,
+              error: String(injectedUpload?.error || 'native_fetch_injection_failed'),
+            });
+          }
+        } else {
+          attempts.push({
+            mode: 'nativeFetchPrepare',
+            ok: false,
+            error: String(preparedUpload?.error || 'native_upload_prepare_failed'),
+          });
+        }
+      }
+
       if (!setSucceeded) {
         throw new Error(
           JSON.stringify({
@@ -2432,9 +2785,68 @@ async function handleNavigateTab(message) {
   }
 }
 
+async function handleSetNetworkPolicy(message) {
+  const tabId = Number.isFinite(message?.tabId) ? Number(message.tabId) : null;
+  if (tabId === null || !Number.isInteger(tabId)) {
+    return { ok: false, error: 'tabId is required' };
+  }
+
+  let tab = null;
+  try {
+    tab = await getTabById(tabId);
+  } catch {
+    // Ignore and fall through to a direct allowlist update.
+  }
+  if (!tab || !tab.id) {
+    return { ok: false, error: 'No tab found for tabId.' };
+  }
+
+  const allowedOrigins = normalizeAllowedOrigins(message?.allowedOrigins);
+  if (allowedOrigins.length === 0) {
+    state.networkPolicies.delete(tabId);
+    try {
+      await applyNetworkPolicyRulesForTab(tabId, []);
+    } catch (error) {
+      console.warn(`Failed to clear network policy rules for tab ${tabId}:`, error);
+      return {
+        ok: false,
+        error: error instanceof Error ? error.message : 'Failed to clear network policy rules.',
+      };
+    }
+    return {
+      ok: true,
+      tabId,
+      allowedOrigins: [],
+      active: false,
+    };
+  }
+
+  state.networkPolicies.set(tabId, allowedOrigins);
+  try {
+    await applyNetworkPolicyRulesForTab(tabId, allowedOrigins);
+  } catch (error) {
+    console.warn(`Failed to apply network policy rules for tab ${tabId}:`, error);
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : 'Failed to apply network policy rules.',
+    };
+  }
+  return {
+    ok: true,
+    tabId,
+    allowedOrigins,
+    active: true,
+  };
+}
+
 async function handleCloseTab(message) {
   if (!message?.tabId) {
     return { ok: false, error: 'tabId is required' };
+  }
+  try {
+    await applyNetworkPolicyRulesForTab(message.tabId, []);
+  } catch (error) {
+    console.warn(`Failed to clear network policy rules for tab ${message.tabId}:`, error);
   }
   await chrome.tabs.remove(message.tabId);
   return { ok: true };
@@ -2491,6 +2903,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         return handleListTabs();
       case 'openTab':
         return handleOpenTab(message);
+      case 'setNetworkPolicy':
+        return handleSetNetworkPolicy(message);
       case 'navigateTab':
         return handleNavigateTab(message);
       case 'closeTab':
@@ -2638,6 +3052,10 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
 
 chrome.tabs.onRemoved.addListener(tabId => {
   state.scriptRuns.delete(tabId);
+  state.networkPolicies.delete(tabId);
+  void applyNetworkPolicyRulesForTab(tabId, []).catch(error => {
+    console.warn(`Failed to clear network policy rules for removed tab ${tabId}:`, error);
+  });
   const recording = state.actionRecording;
   if (recording?.trackedTabIds?.has(tabId)) {
     recording.trackedTabIds.delete(tabId);
@@ -3064,6 +3482,8 @@ async function handleNativeMessage(message) {
 
     case 'openTab':
       return handleOpenTab(message);
+    case 'setNetworkPolicy':
+      return handleSetNetworkPolicy(message);
 
     case 'navigateTab':
       return handleNavigateTab(message);

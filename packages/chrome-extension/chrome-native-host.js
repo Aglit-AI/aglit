@@ -825,6 +825,16 @@ function handleMessage(message) {
       });
       break;
 
+    case 'setNetworkPolicy':
+      sendMessage({
+        type: 'setNetworkPolicy',
+        tabId: message.tabId,
+        allowedOrigins: message.allowedOrigins,
+        requestId: message.requestId,
+        auth: createMessageAuth('setNetworkPolicy'),
+      });
+      break;
+
     case 'closeTab':
       sendMessage({
         type: 'closeTab',

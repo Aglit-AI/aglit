@@ -1,6 +1,3 @@
-const statusIndicator = document.getElementById('statusIndicator');
-const statusText = document.getElementById('statusText');
-const statusDescription = document.getElementById('statusDescription');
 const statusBadge = document.getElementById('statusBadge');
 const scriptsList = document.getElementById('scriptsList');
 const scriptsEmpty = document.getElementById('scriptsEmpty');
@@ -23,11 +20,533 @@ const scriptsPage = document.getElementById('scriptsPage');
 const scriptsPrev = document.getElementById('scriptsPrev');
 const scriptsNext = document.getElementById('scriptsNext');
 const scriptsRefresh = document.getElementById('scriptsRefresh');
+const popupSubtitle = document.getElementById('popupSubtitle');
+const scriptsTitle = document.getElementById('scriptsTitle');
+const scriptsCreateHint = document.getElementById('scriptsCreateHint');
+const scriptsNameLabel = document.getElementById('scriptsNameLabel');
+const scriptsMatchesLabel = document.getElementById('scriptsMatchesLabel');
+const scriptsExcludeLabel = document.getElementById('scriptsExcludeLabel');
+const scriptsRunAtLabel = document.getElementById('scriptsRunAtLabel');
+const scriptsRunAtIdle = document.getElementById('scriptsRunAtIdle');
+const scriptsRunAtStart = document.getElementById('scriptsRunAtStart');
+const scriptsEnabledLabel = document.getElementById('scriptsEnabledLabel');
+const scriptsObserveLabel = document.getElementById('scriptsObserveLabel');
+const scriptsCodeLabel = document.getElementById('scriptsCodeLabel');
+const logoImage = document.getElementById('logoImage');
 
 const SCRIPT_PAGE_SIZE = 5;
 let scriptItems = [];
 let currentPage = 1;
 let editingScriptId = null;
+
+const UI_STRINGS = {
+  en: {
+    popupSubtitle: 'Control tabs, uploads, and page scripts from Aglit AI.',
+    statusChecking: 'Checking',
+    statusConnected: 'Connected',
+    statusDisconnected: 'Disconnected',
+    statusError: 'Error',
+    scriptsTitle: 'User scripts',
+    loading: 'Loading...',
+    add: 'Add',
+    closeEditor: 'Close Editor',
+    edit: 'Edit',
+    save: 'Save',
+    refresh: 'Refresh',
+    createHint: 'One match pattern per line. Use <all_urls> only when you need it.',
+    name: 'Name',
+    matches: 'Matches',
+    excludeMatches: 'Exclude Matches',
+    runAt: 'Run at',
+    documentIdle: 'Document idle',
+    documentStart: 'Document start',
+    enabled: 'Enabled',
+    disabled: 'Disabled',
+    observeDom: 'Observe DOM',
+    code: 'Code',
+    reset: 'Reset',
+    remove: 'Remove',
+    scriptsUnavailable: 'Scripts unavailable',
+    empty:
+      'No scripts yet. Ask Aglit AI to change this page and it can save the result here for reuse.',
+    prev: 'Prev',
+    next: 'Next',
+  },
+  zh: {
+    popupSubtitle: '使用 Aglit AI 控制标签页、上传和页面脚本。',
+    statusChecking: '检查中',
+    statusConnected: '已连接',
+    statusDisconnected: '未连接',
+    statusError: '错误',
+    scriptsTitle: '用户脚本',
+    loading: '加载中...',
+    add: '添加',
+    closeEditor: '关闭编辑器',
+    edit: '编辑',
+    save: '保存',
+    refresh: '刷新',
+    createHint: '每行一个匹配模式。仅在确有需要时使用 <all_urls>。',
+    name: '名称',
+    matches: '匹配规则',
+    excludeMatches: '排除匹配',
+    runAt: '运行时机',
+    documentIdle: '文档空闲时',
+    documentStart: '文档开始时',
+    enabled: '已启用',
+    disabled: '已禁用',
+    observeDom: '观察 DOM',
+    code: '代码',
+    reset: '重置',
+    remove: '移除',
+    scriptsUnavailable: '脚本不可用',
+    empty: '还没有脚本。让 Aglit AI 修改此页面后，它可以把结果保存在这里以便复用。',
+    prev: '上一页',
+    next: '下一页',
+  },
+  ja: {
+    popupSubtitle: 'Aglit AI からタブ、アップロード、ページスクリプトを操作します。',
+    statusChecking: '確認中',
+    statusConnected: '接続済み',
+    statusDisconnected: '未接続',
+    statusError: 'エラー',
+    scriptsTitle: 'ユーザースクリプト',
+    loading: '読み込み中...',
+    add: '追加',
+    closeEditor: 'エディターを閉じる',
+    edit: '編集',
+    save: '保存',
+    refresh: '更新',
+    createHint:
+      '一致パターンは1行に1つずつ入力します。<all_urls> は必要な場合のみ使用してください。',
+    name: '名前',
+    matches: '一致パターン',
+    excludeMatches: '除外パターン',
+    runAt: '実行タイミング',
+    documentIdle: 'document idle',
+    documentStart: 'document start',
+    enabled: '有効',
+    disabled: '無効',
+    observeDom: 'DOM を監視',
+    code: 'コード',
+    reset: 'リセット',
+    remove: '削除',
+    scriptsUnavailable: 'スクリプトを利用できません',
+    empty:
+      'まだスクリプトはありません。Aglit AI にこのページを変更させると、再利用用にここへ保存できます。',
+    prev: '前へ',
+    next: '次へ',
+  },
+  ko: {
+    popupSubtitle: 'Aglit AI에서 탭, 업로드 및 페이지 스크립트를 제어합니다.',
+    statusChecking: '확인 중',
+    statusConnected: '연결됨',
+    statusDisconnected: '연결 안 됨',
+    statusError: '오류',
+    scriptsTitle: '사용자 스크립트',
+    loading: '불러오는 중...',
+    add: '추가',
+    closeEditor: '편집기 닫기',
+    edit: '편집',
+    save: '저장',
+    refresh: '새로고침',
+    createHint: '한 줄에 하나의 매치 패턴을 입력하세요. 꼭 필요할 때만 <all_urls>를 사용하세요.',
+    name: '이름',
+    matches: '매치 패턴',
+    excludeMatches: '제외 패턴',
+    runAt: '실행 시점',
+    documentIdle: '문서 유휴 시',
+    documentStart: '문서 시작 시',
+    enabled: '사용',
+    disabled: '사용 안 함',
+    observeDom: 'DOM 관찰',
+    code: '코드',
+    reset: '재설정',
+    remove: '삭제',
+    scriptsUnavailable: '스크립트를 사용할 수 없습니다',
+    empty:
+      '아직 스크립트가 없습니다. Aglit AI에 이 페이지 변경을 요청하면 재사용할 수 있도록 여기에 저장됩니다.',
+    prev: '이전',
+    next: '다음',
+  },
+  hi: {
+    popupSubtitle: 'Aglit AI से टैब, अपलोड और पेज स्क्रिप्ट नियंत्रित करें।',
+    statusChecking: 'जांच हो रही है',
+    statusConnected: 'कनेक्टेड',
+    statusDisconnected: 'डिस्कनेक्टेड',
+    statusError: 'त्रुटि',
+    scriptsTitle: 'यूज़र स्क्रिप्ट्स',
+    loading: 'लोड हो रहा है...',
+    add: 'जोड़ें',
+    closeEditor: 'एडिटर बंद करें',
+    edit: 'संपादित करें',
+    save: 'सहेजें',
+    refresh: 'रिफ्रेश',
+    createHint:
+      'हर पंक्ति में एक मैच पैटर्न लिखें। <all_urls> केवल तभी उपयोग करें जब सच में ज़रूरी हो।',
+    name: 'नाम',
+    matches: 'मैच पैटर्न',
+    excludeMatches: 'बहिष्कृत मैच',
+    runAt: 'चलाने का समय',
+    documentIdle: 'डॉक्यूमेंट आइडल',
+    documentStart: 'डॉक्यूमेंट स्टार्ट',
+    enabled: 'सक्षम',
+    disabled: 'अक्षम',
+    observeDom: 'DOM देखें',
+    code: 'कोड',
+    reset: 'रीसेट',
+    remove: 'हटाएं',
+    scriptsUnavailable: 'स्क्रिप्ट उपलब्ध नहीं हैं',
+    empty:
+      'अभी कोई स्क्रिप्ट नहीं है। Aglit AI से इस पेज को बदलने के लिए कहें, और वह पुन: उपयोग के लिए परिणाम यहां सहेज सकता है।',
+    prev: 'पिछला',
+    next: 'अगला',
+  },
+  es: {
+    popupSubtitle: 'Controla pestañas, cargas y scripts de página desde Aglit AI.',
+    statusChecking: 'Comprobando',
+    statusConnected: 'Conectado',
+    statusDisconnected: 'Desconectado',
+    statusError: 'Error',
+    scriptsTitle: 'Scripts de usuario',
+    loading: 'Cargando...',
+    add: 'Agregar',
+    closeEditor: 'Cerrar editor',
+    edit: 'Editar',
+    save: 'Guardar',
+    refresh: 'Actualizar',
+    createHint: 'Usa un patrón por línea. Usa <all_urls> solo cuando realmente lo necesites.',
+    name: 'Nombre',
+    matches: 'Coincidencias',
+    excludeMatches: 'Excluir coincidencias',
+    runAt: 'Ejecutar en',
+    documentIdle: 'Documento inactivo',
+    documentStart: 'Inicio del documento',
+    enabled: 'Activado',
+    disabled: 'Desactivado',
+    observeDom: 'Observar DOM',
+    code: 'Código',
+    reset: 'Restablecer',
+    remove: 'Eliminar',
+    scriptsUnavailable: 'Scripts no disponibles',
+    empty:
+      'Todavía no hay scripts. Pídele a Aglit AI que cambie esta página y podrá guardar aquí el resultado para reutilizarlo.',
+    prev: 'Anterior',
+    next: 'Siguiente',
+  },
+  fr: {
+    popupSubtitle:
+      'Contrôlez les onglets, les téléversements et les scripts de page depuis Aglit AI.',
+    statusChecking: 'Vérification',
+    statusConnected: 'Connecté',
+    statusDisconnected: 'Déconnecté',
+    statusError: 'Erreur',
+    scriptsTitle: 'Scripts utilisateur',
+    loading: 'Chargement...',
+    add: 'Ajouter',
+    closeEditor: 'Fermer l’éditeur',
+    edit: 'Modifier',
+    save: 'Enregistrer',
+    refresh: 'Actualiser',
+    createHint:
+      'Un motif de correspondance par ligne. Utilisez <all_urls> uniquement si nécessaire.',
+    name: 'Nom',
+    matches: 'Correspondances',
+    excludeMatches: 'Exclure les correspondances',
+    runAt: 'Exécuter à',
+    documentIdle: 'Document inactif',
+    documentStart: 'Début du document',
+    enabled: 'Activé',
+    disabled: 'Désactivé',
+    observeDom: 'Observer le DOM',
+    code: 'Code',
+    reset: 'Réinitialiser',
+    remove: 'Supprimer',
+    scriptsUnavailable: 'Scripts indisponibles',
+    empty:
+      'Aucun script pour le moment. Demandez à Aglit AI de modifier cette page et il pourra enregistrer ici le résultat pour le réutiliser.',
+    prev: 'Préc.',
+    next: 'Suiv.',
+  },
+  de: {
+    popupSubtitle: 'Steuere Tabs, Uploads und Seitenskripte mit Aglit AI.',
+    statusChecking: 'Prüfen',
+    statusConnected: 'Verbunden',
+    statusDisconnected: 'Getrennt',
+    statusError: 'Fehler',
+    scriptsTitle: 'Benutzerskripte',
+    loading: 'Wird geladen...',
+    add: 'Hinzufügen',
+    closeEditor: 'Editor schließen',
+    edit: 'Bearbeiten',
+    save: 'Speichern',
+    refresh: 'Aktualisieren',
+    createHint: 'Ein Muster pro Zeile. Verwende <all_urls> nur, wenn es wirklich nötig ist.',
+    name: 'Name',
+    matches: 'Treffer',
+    excludeMatches: 'Treffer ausschließen',
+    runAt: 'Ausführen bei',
+    documentIdle: 'Dokument im Leerlauf',
+    documentStart: 'Dokumentstart',
+    enabled: 'Aktiviert',
+    disabled: 'Deaktiviert',
+    observeDom: 'DOM beobachten',
+    code: 'Code',
+    reset: 'Zurücksetzen',
+    remove: 'Entfernen',
+    scriptsUnavailable: 'Skripte nicht verfügbar',
+    empty:
+      'Noch keine Skripte. Bitte Aglit AI, diese Seite zu ändern, dann kann das Ergebnis hier zur Wiederverwendung gespeichert werden.',
+    prev: 'Zurück',
+    next: 'Weiter',
+  },
+  it: {
+    popupSubtitle: 'Controlla schede, caricamenti e script di pagina da Aglit AI.',
+    statusChecking: 'Controllo in corso',
+    statusConnected: 'Connesso',
+    statusDisconnected: 'Disconnesso',
+    statusError: 'Errore',
+    scriptsTitle: 'Script utente',
+    loading: 'Caricamento...',
+    add: 'Aggiungi',
+    closeEditor: 'Chiudi editor',
+    edit: 'Modifica',
+    save: 'Salva',
+    refresh: 'Aggiorna',
+    createHint: 'Un pattern di corrispondenza per riga. Usa <all_urls> solo quando serve davvero.',
+    name: 'Nome',
+    matches: 'Corrispondenze',
+    excludeMatches: 'Escludi corrispondenze',
+    runAt: 'Esegui a',
+    documentIdle: 'Documento inattivo',
+    documentStart: 'Inizio documento',
+    enabled: 'Abilitato',
+    disabled: 'Disabilitato',
+    observeDom: 'Osserva DOM',
+    code: 'Codice',
+    reset: 'Reimposta',
+    remove: 'Rimuovi',
+    scriptsUnavailable: 'Script non disponibili',
+    empty:
+      'Nessuno script ancora. Chiedi ad Aglit AI di modificare questa pagina e potrà salvare qui il risultato per riutilizzarlo.',
+    prev: 'Prec.',
+    next: 'Succ.',
+  },
+  pt: {
+    popupSubtitle: 'Controle abas, uploads e scripts da página com o Aglit AI.',
+    statusChecking: 'Verificando',
+    statusConnected: 'Conectado',
+    statusDisconnected: 'Desconectado',
+    statusError: 'Erro',
+    scriptsTitle: 'Scripts do usuário',
+    loading: 'Carregando...',
+    add: 'Adicionar',
+    closeEditor: 'Fechar editor',
+    edit: 'Editar',
+    save: 'Salvar',
+    refresh: 'Atualizar',
+    createHint: 'Use um padrão por linha. Use <all_urls> somente quando realmente precisar.',
+    name: 'Nome',
+    matches: 'Correspondências',
+    excludeMatches: 'Excluir correspondências',
+    runAt: 'Executar em',
+    documentIdle: 'Documento ocioso',
+    documentStart: 'Início do documento',
+    enabled: 'Ativado',
+    disabled: 'Desativado',
+    observeDom: 'Observar DOM',
+    code: 'Código',
+    reset: 'Redefinir',
+    remove: 'Remover',
+    scriptsUnavailable: 'Scripts indisponíveis',
+    empty:
+      'Ainda não há scripts. Peça ao Aglit AI para alterar esta página e ele poderá salvar o resultado aqui para reutilização.',
+    prev: 'Anterior',
+    next: 'Próxima',
+  },
+  ru: {
+    popupSubtitle: 'Управляйте вкладками, загрузками и скриптами страницы через Aglit AI.',
+    statusChecking: 'Проверка',
+    statusConnected: 'Подключено',
+    statusDisconnected: 'Отключено',
+    statusError: 'Ошибка',
+    scriptsTitle: 'Пользовательские скрипты',
+    loading: 'Загрузка...',
+    add: 'Добавить',
+    closeEditor: 'Закрыть редактор',
+    edit: 'Редактировать',
+    save: 'Сохранить',
+    refresh: 'Обновить',
+    createHint: 'По одному шаблону на строку. Используйте <all_urls> только при необходимости.',
+    name: 'Название',
+    matches: 'Совпадения',
+    excludeMatches: 'Исключить совпадения',
+    runAt: 'Выполнять при',
+    documentIdle: 'Простой документа',
+    documentStart: 'Начало документа',
+    enabled: 'Включено',
+    disabled: 'Выключено',
+    observeDom: 'Наблюдать DOM',
+    code: 'Код',
+    reset: 'Сбросить',
+    remove: 'Удалить',
+    scriptsUnavailable: 'Скрипты недоступны',
+    empty:
+      'Пока нет скриптов. Попросите Aglit AI изменить эту страницу, и результат можно будет сохранить здесь для повторного использования.',
+    prev: 'Назад',
+    next: 'Далее',
+  },
+  pl: {
+    popupSubtitle: 'Steruj kartami, przesyłaniem plików i skryptami strony z poziomu Aglit AI.',
+    statusChecking: 'Sprawdzanie',
+    statusConnected: 'Połączono',
+    statusDisconnected: 'Rozłączono',
+    statusError: 'Błąd',
+    scriptsTitle: 'Skrypty użytkownika',
+    loading: 'Ładowanie...',
+    add: 'Dodaj',
+    closeEditor: 'Zamknij edytor',
+    edit: 'Edytuj',
+    save: 'Zapisz',
+    refresh: 'Odśwież',
+    createHint:
+      'Jeden wzorzec dopasowania na linię. Używaj <all_urls> tylko wtedy, gdy to konieczne.',
+    name: 'Nazwa',
+    matches: 'Dopasowania',
+    excludeMatches: 'Wyklucz dopasowania',
+    runAt: 'Uruchom przy',
+    documentIdle: 'Bezczynność dokumentu',
+    documentStart: 'Start dokumentu',
+    enabled: 'Włączone',
+    disabled: 'Wyłączone',
+    observeDom: 'Obserwuj DOM',
+    code: 'Kod',
+    reset: 'Resetuj',
+    remove: 'Usuń',
+    scriptsUnavailable: 'Skrypty niedostępne',
+    empty:
+      'Nie ma jeszcze skryptów. Poproś Aglit AI o zmianę tej strony, a wynik może zostać zapisany tutaj do ponownego użycia.',
+    prev: 'Wstecz',
+    next: 'Dalej',
+  },
+  nl: {
+    popupSubtitle: 'Bedien tabbladen, uploads en paginascripts vanuit Aglit AI.',
+    statusChecking: 'Controleren',
+    statusConnected: 'Verbonden',
+    statusDisconnected: 'Niet verbonden',
+    statusError: 'Fout',
+    scriptsTitle: 'Gebruikersscripts',
+    loading: 'Laden...',
+    add: 'Toevoegen',
+    closeEditor: 'Editor sluiten',
+    edit: 'Bewerken',
+    save: 'Opslaan',
+    refresh: 'Vernieuwen',
+    createHint:
+      'Gebruik één matchpatroon per regel. Gebruik <all_urls> alleen als het echt nodig is.',
+    name: 'Naam',
+    matches: 'Matches',
+    excludeMatches: 'Matches uitsluiten',
+    runAt: 'Uitvoeren op',
+    documentIdle: 'Document idle',
+    documentStart: 'Document start',
+    enabled: 'Ingeschakeld',
+    disabled: 'Uitgeschakeld',
+    observeDom: 'DOM observeren',
+    code: 'Code',
+    reset: 'Resetten',
+    remove: 'Verwijderen',
+    scriptsUnavailable: 'Scripts niet beschikbaar',
+    empty:
+      'Nog geen scripts. Vraag Aglit AI om deze pagina te wijzigen, dan kan het resultaat hier voor hergebruik worden opgeslagen.',
+    prev: 'Vorige',
+    next: 'Volgende',
+  },
+  yue: {
+    popupSubtitle: '用 Aglit AI 控制分頁、上傳同頁面腳本。',
+    statusChecking: '檢查中',
+    statusConnected: '已連線',
+    statusDisconnected: '未連線',
+    statusError: '錯誤',
+    scriptsTitle: '使用者腳本',
+    loading: '載入中...',
+    add: '新增',
+    closeEditor: '關閉編輯器',
+    edit: '編輯',
+    save: '儲存',
+    refresh: '重新整理',
+    createHint: '每行一個符合模式。只喺真係需要嗰陣先用 <all_urls>。',
+    name: '名稱',
+    matches: '符合規則',
+    excludeMatches: '排除符合',
+    runAt: '執行時機',
+    documentIdle: '文件閒置時',
+    documentStart: '文件開始時',
+    enabled: '已啟用',
+    disabled: '已停用',
+    observeDom: '觀察 DOM',
+    code: '程式碼',
+    reset: '重設',
+    remove: '移除',
+    scriptsUnavailable: '腳本不可用',
+    empty: '而家仲未有腳本。叫 Aglit AI 修改呢個頁面，佢可以將結果存喺度方便重用。',
+    prev: '上一頁',
+    next: '下一頁',
+  },
+};
+
+function normalizeLanguageCode(code) {
+  const lower = String(code || '')
+    .trim()
+    .toLowerCase();
+  const base = lower.split(/[-_]/)[0];
+  if (UI_STRINGS[lower]) {
+    return lower;
+  }
+  if (UI_STRINGS[base]) {
+    return base;
+  }
+  return 'en';
+}
+
+const currentLanguage = normalizeLanguageCode(
+  typeof chrome?.i18n?.getUILanguage === 'function'
+    ? chrome.i18n.getUILanguage()
+    : navigator.language
+);
+const strings = UI_STRINGS[currentLanguage] || UI_STRINGS.en;
+
+function t(key) {
+  return strings[key] || UI_STRINGS.en[key] || key;
+}
+
+function applyStaticTranslations() {
+  document.documentElement.lang = currentLanguage;
+  if (logoImage) {
+    logoImage.alt = 'Aglit AI';
+  }
+  if (popupSubtitle) popupSubtitle.textContent = t('popupSubtitle');
+  if (statusBadge) statusBadge.textContent = t('statusChecking');
+  if (scriptsTitle) scriptsTitle.textContent = t('scriptsTitle');
+  if (scriptsSubtitle) scriptsSubtitle.textContent = t('loading');
+  if (scriptsToggleAdd) scriptsToggleAdd.textContent = t('add');
+  if (scriptsRefresh) scriptsRefresh.textContent = t('refresh');
+  if (scriptsCreateTitle) scriptsCreateTitle.textContent = t('add');
+  if (scriptsCreateHint) scriptsCreateHint.textContent = t('createHint');
+  if (scriptsNameLabel) scriptsNameLabel.textContent = t('name');
+  if (scriptsMatchesLabel) scriptsMatchesLabel.textContent = t('matches');
+  if (scriptsExcludeLabel) scriptsExcludeLabel.textContent = t('excludeMatches');
+  if (scriptsRunAtLabel) scriptsRunAtLabel.textContent = t('runAt');
+  if (scriptsRunAtIdle) scriptsRunAtIdle.textContent = t('documentIdle');
+  if (scriptsRunAtStart) scriptsRunAtStart.textContent = t('documentStart');
+  if (scriptsEnabledLabel) scriptsEnabledLabel.textContent = t('enabled');
+  if (scriptsObserveLabel) scriptsObserveLabel.textContent = t('observeDom');
+  if (scriptsCodeLabel) scriptsCodeLabel.textContent = t('code');
+  if (scriptsReset) scriptsReset.textContent = t('reset');
+  if (scriptsAdd) scriptsAdd.textContent = t('add');
+  if (scriptsEmpty) scriptsEmpty.textContent = t('empty');
+  if (scriptsPrev) scriptsPrev.textContent = t('prev');
+  if (scriptsNext) scriptsNext.textContent = t('next');
+}
 
 function sendMessage(message) {
   return new Promise((resolve, reject) => {
@@ -43,23 +562,11 @@ function sendMessage(message) {
 }
 
 function updateStatus(state, text, description) {
-  // Remove all status classes
-  statusIndicator.classList.remove('connected', 'disconnected', 'error');
-
-  // Add the appropriate class
-  if (state) {
-    statusIndicator.classList.add(state);
-  }
-
   if (statusBadge) {
     statusBadge.classList.remove('connected', 'disconnected', 'error', 'checking');
     statusBadge.classList.add(state || 'checking');
     statusBadge.textContent = text;
   }
-  if (statusText) {
-    statusText.textContent = 'Desktop app connection';
-  }
-  statusDescription.textContent = description;
 }
 
 function setScriptsEmptyVisible(visible) {
@@ -100,8 +607,8 @@ function splitPatterns(value) {
 
 function resetScriptForm() {
   editingScriptId = null;
-  if (scriptsCreateTitle) scriptsCreateTitle.textContent = 'Add Script';
-  if (scriptsAdd) scriptsAdd.textContent = 'Add Script';
+  if (scriptsCreateTitle) scriptsCreateTitle.textContent = t('add');
+  if (scriptsAdd) scriptsAdd.textContent = t('add');
   if (scriptsName) scriptsName.value = '';
   if (scriptsMatches) {
     scriptsMatches.value = '*://linkedin.com/*\n*://*.linkedin.com/*\n*://linked.com/*';
@@ -120,17 +627,17 @@ function setCreateVisible(visible) {
   }
   scriptsCreate.classList.toggle('is-visible', visible);
   if (scriptsToggleAdd) {
-    scriptsToggleAdd.textContent = visible ? 'Hide' : 'Add Script';
+    scriptsToggleAdd.textContent = visible ? t('closeEditor') : t('add');
   }
 }
 
 function setEditScript(script) {
   editingScriptId = script?.id || null;
   if (scriptsCreateTitle) {
-    scriptsCreateTitle.textContent = editingScriptId ? 'Edit Script' : 'Add Script';
+    scriptsCreateTitle.textContent = editingScriptId ? t('edit') : t('add');
   }
   if (scriptsAdd) {
-    scriptsAdd.textContent = editingScriptId ? 'Save Script' : 'Add Script';
+    scriptsAdd.textContent = editingScriptId ? t('save') : t('add');
   }
 }
 
@@ -185,7 +692,7 @@ function renderScripts() {
   const total = scriptItems.length;
   scriptsSubtitle.textContent =
     total === 0
-      ? 'No scripts yet. Say "Hey Lucas, make this website capybara themed" (Requires the Aglit AI Desktop app and smart summons enabled)'
+      ? 'Reusable page changes saved from Aglit AI actions will show up here.'
       : `${total} script${total === 1 ? '' : 's'}`;
 
   const totalPages = Math.max(1, Math.ceil(total / SCRIPT_PAGE_SIZE));
@@ -223,7 +730,7 @@ function renderScripts() {
 
     const toggle = document.createElement('button');
     toggle.className = `script-toggle${script.enabled ? '' : ' off'}`;
-    toggle.textContent = script.enabled ? 'Enabled' : 'Disabled';
+    toggle.textContent = script.enabled ? t('enabled') : t('disabled');
     toggle.addEventListener('click', async () => {
       toggle.disabled = true;
       await toggleScript(script.id, !script.enabled);
@@ -232,14 +739,14 @@ function renderScripts() {
 
     const edit = document.createElement('button');
     edit.className = 'script-edit';
-    edit.textContent = 'Edit';
+    edit.textContent = t('edit');
     edit.addEventListener('click', () => {
       populateScriptForm(script);
     });
 
     const remove = document.createElement('button');
     remove.className = 'script-delete';
-    remove.textContent = 'Remove';
+    remove.textContent = t('remove');
     remove.addEventListener('click', async () => {
       remove.disabled = true;
       await deleteScript(script.id);
@@ -273,11 +780,11 @@ async function loadScripts() {
   if (!scriptsSubtitle) {
     return;
   }
-  scriptsSubtitle.textContent = 'Loading...';
+  scriptsSubtitle.textContent = t('loading');
   try {
     const response = await sendMessage({ type: 'listScripts' });
     if (!response?.ok) {
-      scriptsSubtitle.textContent = 'Scripts unavailable';
+      scriptsSubtitle.textContent = t('scriptsUnavailable');
       setScriptsEmptyVisible(true);
       setScriptsHintVisible(false);
       return;
@@ -288,8 +795,8 @@ async function loadScripts() {
     scriptItems = scripts.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
     setScriptsHintVisible(response.userScriptsSupported === true && !response.userScriptsEnabled);
     renderScripts();
-  } catch (error) {
-    scriptsSubtitle.textContent = 'Scripts unavailable';
+  } catch {
+    scriptsSubtitle.textContent = t('scriptsUnavailable');
     setScriptsEmptyVisible(true);
     setScriptsHintVisible(false);
   }
@@ -355,7 +862,8 @@ async function handleAddScript() {
   setScriptsAddStatus(editingScriptId ? 'Saving script...' : 'Adding script...', null);
 
   try {
-    const response = editingScriptId
+    const isEditing = !!editingScriptId;
+    const response = isEditing
       ? await sendMessage({
           type: 'updateScript',
           scriptId: editingScriptId,
@@ -379,13 +887,13 @@ async function handleAddScript() {
         });
 
     if (!response?.ok) {
-      const fallback = editingScriptId ? 'Failed to update script.' : 'Failed to add script.';
+      const fallback = isEditing ? 'Failed to update script.' : 'Failed to add script.';
       setScriptsAddStatus(response?.error || fallback, 'error');
       return;
     }
 
     resetScriptForm();
-    setScriptsAddStatus(editingScriptId ? 'Script updated.' : 'Script added.', 'success');
+    setScriptsAddStatus(isEditing ? 'Script updated.' : 'Script added.', 'success');
     currentPage = 1;
     await loadScripts();
     setCreateVisible(false);
@@ -402,28 +910,39 @@ async function checkConnection() {
     const response = await sendMessage({ type: 'status' });
 
     if (!response || !response.ok) {
-      updateStatus('error', 'Error', response?.error || 'Failed to connect to background service');
+      updateStatus(
+        'error',
+        t('statusError'),
+        response?.error || 'Failed to connect to background service'
+      );
       return;
     }
 
-    // Check if native messaging is connected
     const nativeStatus = await sendMessage({ type: 'getNativeStatus' });
 
     if (nativeStatus && nativeStatus.ok && nativeStatus.connected) {
-      updateStatus('connected', 'Connected', 'Desktop app can control this browser');
+      updateStatus(
+        'connected',
+        t('statusConnected'),
+        'Desktop app connected. Agents can control this browser.'
+      );
     } else {
       updateStatus(
         'disconnected',
-        'Disconnected',
-        'Extension loaded but desktop app not connected'
+        t('statusDisconnected'),
+        'Extension loaded. Open the desktop app to enable live browser control.'
       );
     }
   } catch (error) {
-    updateStatus('error', 'Error', error.message || 'Unable to communicate with extension');
+    updateStatus(
+      'error',
+      t('statusError'),
+      error.message || 'Unable to communicate with extension'
+    );
   }
 }
 
-// Check connection on popup open
+applyStaticTranslations();
 checkConnection();
 loadScripts();
 resetScriptForm();
@@ -473,5 +992,4 @@ if (scriptsReset) {
   });
 }
 
-// Refresh status every 5 seconds
 setInterval(checkConnection, 5000);

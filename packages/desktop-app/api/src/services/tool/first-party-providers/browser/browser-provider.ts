@@ -255,6 +255,39 @@ export class BrowserProvider {
   /**
    * Get browser profile from agent security configuration
    */
+  private async getBrowserProfileFromSession(
+    context?: ToolExecutionContext
+  ): Promise<string | undefined> {
+    if (!context?.agentId || !context?.sessionId) {
+      return undefined;
+    }
+
+    try {
+      const sessionPath = this.sessionManager.getSessionPath(context.agentId, context.sessionId);
+      const configPath = path.join(sessionPath, 'session-config.json');
+      if (!fs.existsSync(configPath)) {
+        return undefined;
+      }
+
+      const raw = await fs.promises.readFile(configPath, 'utf-8');
+      const parsed = JSON.parse(raw) as {
+        profiles?: {
+          browserProfileId?: unknown;
+        };
+      };
+      const browserProfileId = parsed?.profiles?.browserProfileId;
+      return typeof browserProfileId === 'string' && browserProfileId.trim().length > 0
+        ? browserProfileId.trim()
+        : undefined;
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserProvider] Failed to read session browser profile for ${context.sessionId}:`,
+        error
+      );
+      return undefined;
+    }
+  }
+
   private async getBrowserProfileFromAgent(
     context?: ToolExecutionContext,
     userSpecifiedProfile?: string
@@ -266,7 +299,9 @@ export class BrowserProvider {
 
     let profileId: string | undefined;
 
-    if (context?.agentId) {
+    profileId = await this.getBrowserProfileFromSession(context);
+
+    if (!profileId && context?.agentId) {
       try {
         // Lazily resolve AgentManagementService from the container
         const agentManagementService = container.resolve(

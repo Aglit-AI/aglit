@@ -383,15 +383,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
 
-    // Enforce profile security policy for all browser actions:
-    // if a session/window is tied to a restricted profile (allowedOrigins), never use extension.
     const extensionSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
-    const extensionProfilePreference = await this.resolveDesktopPreferenceFromProfile(
-      extensionSession?.browserProfileId
-    );
-    if (extensionProfilePreference === false) {
-      return false;
+    if (extensionSession) {
+      return true;
     }
+
     const playwrightSession = windowId ? this.getSessionByWindowIdentifier(windowId) : null;
     const playwrightProfilePreference = await this.resolveDesktopPreferenceFromProfile(
       playwrightSession?.browserProfileId
@@ -773,6 +769,120 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
   }
 
+  private normalizeAllowedOrigins(origins?: string[] | null): string[] {
+    if (!Array.isArray(origins)) {
+      return [];
+    }
+    const normalized = origins
+      .map(origin => (typeof origin === 'string' ? origin.trim() : ''))
+      .filter(origin => origin.length > 0);
+    const seen = new Set<string>();
+    const result = [];
+    for (const origin of normalized) {
+      const lowered = origin.toLowerCase();
+      if (seen.has(lowered)) {
+        continue;
+      }
+      seen.add(lowered);
+      result.push(lowered);
+    }
+    return result;
+  }
+
+  private expandExtensionAllowedOrigins(allowedOrigins: string[]): string[] {
+    const normalized = [...allowedOrigins];
+    const lowerOrigins = new Set(normalized.map(origin => origin.toLowerCase()));
+    const hasRedditScope = Array.from(lowerOrigins).some(origin =>
+      /^https:\/\/(?:\*\.)?(?:www\.)?reddit\.com\/\*/.test(origin)
+    );
+    if (hasRedditScope) {
+      const redditDependencies = [
+        'https://*.reddit.com/*',
+        'https://redditstatic.com/*',
+        'https://*.redditstatic.com/*',
+        'https://redd.it/*',
+        'https://*.redd.it/*',
+        'https://redditmedia.com/*',
+        'https://*.redditmedia.com/*',
+      ];
+      for (const dependency of redditDependencies) {
+        const lowered = dependency.toLowerCase();
+        if (!lowerOrigins.has(lowered)) {
+          normalized.push(dependency);
+          lowerOrigins.add(lowered);
+        }
+      }
+    }
+    return Array.from(new Set(normalized));
+  }
+
+  private async resolveChromeExtensionAllowedOrigins(
+    options: BrowserSecurityOptions
+  ): Promise<string[] | null> {
+    const explicit = this.normalizeAllowedOrigins(options.allowedOrigins);
+    if (explicit.length > 0) {
+      return this.expandExtensionAllowedOrigins(explicit);
+    }
+
+    const profileId = options.browserProfileId;
+    if (!profileId) {
+      return null;
+    }
+
+    try {
+      const profile = await this.browserProfileServiceRef.getProfile(profileId);
+      const profileOrigins = this.normalizeAllowedOrigins(
+        profile?.settings?.securitySettings?.allowedOrigins
+      );
+      if (profileOrigins.length === 0) {
+        return null;
+      }
+      console.log(
+        `[BrowserAutomationService] Using allowed origins from profile ${profileId}: ${profileOrigins.join(', ')}`
+      );
+      return this.expandExtensionAllowedOrigins(profileOrigins);
+    } catch (error) {
+      console.warn(
+        `[BrowserAutomationService] Failed to resolve allowed origins for extension policy (profile ${profileId}):`,
+        error
+      );
+      return null;
+    }
+  }
+
+  private async applyChromeExtensionNetworkPolicy(
+    tabId: number | undefined,
+    allowedOrigins: string[] | null | undefined
+  ): Promise<void> {
+    if (typeof tabId !== 'number') {
+      return;
+    }
+
+    if (Array.isArray(allowedOrigins) && allowedOrigins.length > 0) {
+      const result = await this.chromeExtensionService.setTabNetworkPolicy(tabId, {
+        allowedOrigins,
+        skipAvailabilityCheck: true,
+      });
+      if (!result.success) {
+        console.warn(
+          `[BrowserAutomationService] Failed to apply Chrome extension network policy for tab ${tabId}:`,
+          result.error || 'unknown error'
+        );
+      }
+      return;
+    }
+
+    const result = await this.chromeExtensionService.clearTabNetworkPolicy(tabId, {
+      skipAvailabilityCheck: true,
+    });
+    if (!result.success) {
+      console.warn(
+        `[BrowserAutomationService] Failed to clear Chrome extension network policy for tab ${tabId}:`,
+        result.error || 'unknown error'
+      );
+    }
+  }
+
   private async shouldUseDesktopAutomation(options?: BrowserSecurityOptions): Promise<boolean> {
     if (options?.forcePlaywright) {
       return false;
@@ -807,19 +917,6 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return false;
     }
 
-    const profilePreference = await this.resolveDesktopPreferenceFromProfile(
-      options?.browserProfileId
-    );
-    if (profilePreference === false) {
-      return false;
-    }
-
-    const allowedOrigins = options?.allowedOrigins;
-    const hasSandboxRestrictions = Array.isArray(allowedOrigins) && allowedOrigins.length > 0;
-    if (hasSandboxRestrictions) {
-      return false;
-    }
-
     return true;
   }
 
@@ -840,12 +937,24 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
   ): Promise<BrowserNavigationResult> {
     const requestedRuntime = options.runtime;
     if (requestedRuntime === 'electron-automation' || requestedRuntime === 'aglit-self') {
+      const extensionSession = this.getExtensionSession(sessionId);
+      if (typeof extensionSession?.tabId === 'number') {
+        await this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+          skipAvailabilityCheck: true,
+        });
+      }
       this.untrackDesktopSession(sessionId);
       this.untrackExtensionSession(sessionId);
       return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
     }
 
     if (options.forcePlaywright) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      if (typeof extensionSession?.tabId === 'number') {
+        await this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+          skipAvailabilityCheck: true,
+        });
+      }
       this.untrackDesktopSession(sessionId);
       this.untrackExtensionSession(sessionId);
       return super.navigateToUrl(sessionId, windowId, url, options, agentId, retryAttempt);
@@ -879,6 +988,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       return this.navigateWithDesktopAutomation(sessionId, windowId, url, options, agentId);
     }
 
+    const extensionSession = this.getExtensionSession(sessionId);
+    if (typeof extensionSession?.tabId === 'number') {
+      await this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+        skipAvailabilityCheck: true,
+      });
+    }
     this.untrackDesktopSession(sessionId);
     this.untrackExtensionSession(sessionId);
     const playwrightResult = await super.navigateToUrl(
@@ -1189,6 +1304,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     agentId: string
   ): Promise<BrowserNavigationResult> {
     const timeoutMs = Math.min(options.timeoutMs ?? 12000, 20000);
+    const allowedOrigins = await this.resolveChromeExtensionAllowedOrigins(options);
     const isFileUrl = url.startsWith('file://');
     let payload: { url?: string; title?: string } = {};
     let tabId: number | undefined;
@@ -1320,6 +1436,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       payload = { url: navigation.url ?? url, title: navigation.title ?? '' };
       tabId = navigation.tabId ?? targetTabId;
     }
+    await this.applyChromeExtensionNetworkPolicy(tabId, allowedOrigins).catch(error => {
+      console.warn(
+        '[BrowserAutomationService] Failed to apply Chrome extension network policy:',
+        error instanceof Error ? error.message : String(error)
+      );
+    });
 
     if (isFileUrl && typeof payload.url === 'string' && !payload.url.startsWith('file://')) {
       return {
@@ -1641,6 +1763,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (this.isExtensionAutomationSession(sessionId, agentId, windowId)) {
+      const extensionSession = this.getExtensionSession(sessionId);
+      if (typeof extensionSession?.tabId === 'number') {
+        await this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+          skipAvailabilityCheck: true,
+        });
+      }
       this.untrackExtensionSession(sessionId);
       return {};
     }
@@ -1652,6 +1780,15 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
   async closeAllSessions(): Promise<void> {
     await Promise.all([super.closeAllSessions(), this.desktopProvider.closeAllSessions()]);
+    await Promise.all(
+      Array.from(this.extensionSessions.values()).map(extensionSession =>
+        typeof extensionSession.tabId === 'number'
+          ? this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+              skipAvailabilityCheck: true,
+            })
+          : Promise.resolve({ success: true })
+      )
+    );
     this.desktopSessions.clear();
     this.desktopSessionsByWindowId.clear();
     this.extensionSessions.clear();
@@ -1683,6 +1820,12 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
 
     const extensionSessionId = this.extensionSessionsByWindowId.get(windowId.trim());
     if (extensionSessionId) {
+      const extensionSession = this.getExtensionSession(extensionSessionId);
+      if (typeof extensionSession?.tabId === 'number') {
+        await this.chromeExtensionService.clearTabNetworkPolicy(extensionSession.tabId, {
+          skipAvailabilityCheck: true,
+        });
+      }
       this.untrackExtensionSession(extensionSessionId);
       return true;
     }
@@ -2678,6 +2821,87 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         };
       } catch (error) {
         const cdpError = error instanceof Error ? error.message : String(error);
+        const canUseJsFallback = specialKeys.length === 0;
+        if (canUseJsFallback) {
+          try {
+            this.chromeExtensionService.refreshAvailability();
+            const escapedText = JSON.stringify(text);
+            const code = `(() => {
+  const target =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : document.querySelector('textarea, input, [contenteditable="true"], [role="textbox"]');
+  if (!(target instanceof HTMLElement)) {
+    return { ok: false, error: 'No editable target found' };
+  }
+  target.focus();
+  const clearBeforeType = ${shouldClear ? 'true' : 'false'};
+  const pressEnter = ${pressEnter ? 'true' : 'false'};
+  const nextValue = ${escapedText};
+  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    if (clearBeforeType) {
+      target.value = '';
+    }
+    target.value = nextValue;
+    target.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: clearBeforeType ? 'insertReplacementText' : 'insertText' }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+  } else {
+    if (clearBeforeType) {
+      target.textContent = '';
+    }
+    target.textContent = nextValue;
+    target.dispatchEvent(new InputEvent('input', { bubbles: true, data: nextValue, inputType: clearBeforeType ? 'insertReplacementText' : 'insertText' }));
+    target.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  if (pressEnter) {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      const form = target.form;
+      if (form) {
+        form.requestSubmit?.();
+      }
+    }
+  }
+  return { ok: true };
+})();`;
+            const jsFallback = await this.chromeExtensionService.executeJavaScript(code, {
+              tabId: resolvedTabId,
+              skipAvailabilityCheck: true,
+            });
+            updateResolvedTabId(jsFallback.tabId);
+            if (jsFallback.success && jsFallback.result?.ok !== false) {
+              return {
+                success: true,
+                typedText: text,
+                typingMethod: 'extension-js-fallback',
+              };
+            }
+            const jsError =
+              jsFallback.error ||
+              (jsFallback.result &&
+              typeof jsFallback.result === 'object' &&
+              'error' in jsFallback.result &&
+              typeof (jsFallback.result as Record<string, unknown>).error === 'string'
+                ? ((jsFallback.result as Record<string, unknown>).error as string)
+                : 'Extension JS fallback failed');
+            return {
+              success: false,
+              error: `${cdpError || 'CDP typing failed'}; JS fallback failed: ${jsError}`,
+              typedText: text,
+              typingMethod: 'cdp-failed',
+            };
+          } catch (fallbackError) {
+            const jsError =
+              fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+            return {
+              success: false,
+              error: `${cdpError || 'CDP typing failed'}; JS fallback failed: ${jsError}`,
+              typedText: text,
+              typingMethod: 'cdp-failed',
+            };
+          }
+        }
         return {
           success: false,
           error: cdpError || 'CDP typing failed',

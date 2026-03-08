@@ -4,121 +4,118 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Aglit AI</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div id="app">
-      <div class="header">
-        <img src="icons/icon-48x48.png" alt="Aglit AI" class="logo" />
-        <div class="header-text">
-          <div class="header-title">
-            <h1>Aglit AI</h1>
-            <span class="status-badge checking" id="statusBadge">Checking</span>
+      <div class="popup-shell">
+        <div class="header">
+          <img src="icons/icon-48x48.png" alt="Aglit AI" class="logo" id="logoImage" />
+          <div class="header-text">
+            <div class="header-title">
+              <h1>Aglit AI</h1>
+              <span class="status-badge checking" id="statusBadge">Checking</span>
+            </div>
+            <p class="subtitle" id="popupSubtitle">Control tabs, uploads, and page scripts from Aglit AI.</p>
           </div>
-          <p class="subtitle">Aglit AI Browser Extension to enable agents to control your browser</p>
         </div>
-      </div>
 
-      <div class="status-card">
-        <div class="status-indicator" id="statusIndicator">
-          <div class="status-dot"></div>
-          <span id="statusText">Desktop app connection</span>
-        </div>
-        <p class="status-description" id="statusDescription">
-          Connecting to Aglit AI desktop app
-        </p>
-      </div>
+        <div class="scripts-card">
+          <div class="scripts-header">
+            <div>
+              <h2 id="scriptsTitle">User scripts</h2>
+              <p class="scripts-subtitle" id="scriptsSubtitle">Loading...</p>
+            </div>
+            <div class="scripts-header-actions">
+              <button class="scripts-refresh" id="scriptsToggleAdd" type="button">Add</button>
+              <button class="scripts-refresh" id="scriptsRefresh" type="button">Refresh</button>
+            </div>
+          </div>
 
-      <div class="scripts-card">
-        <div class="scripts-header">
-          <div>
-            <h2>Scripts</h2>
-            <p class="scripts-subtitle" id="scriptsSubtitle">Loading...</p>
-          </div>
-          <div class="scripts-header-actions">
-            <button class="scripts-refresh" id="scriptsToggleAdd">Add Script</button>
-            <button class="scripts-refresh" id="scriptsRefresh">Refresh</button>
-          </div>
-        </div>
-        <div class="scripts-create" id="scriptsCreate">
-          <div class="scripts-create-header">
-            <h3 id="scriptsCreateTitle">Add Script</h3>
-            <span class="scripts-create-hint">One match pattern per line (e.g. &lt;all_urls&gt;).</span>
-          </div>
-          <div class="scripts-create-form">
-            <div class="scripts-field">
-              <label for="scriptsName">Name</label>
-              <input id="scriptsName" class="scripts-input" type="text" placeholder="Cloud to Butt" />
+          <div class="scripts-create" id="scriptsCreate">
+            <div class="scripts-create-header">
+              <h3 id="scriptsCreateTitle">Add</h3>
+              <span class="scripts-create-hint" id="scriptsCreateHint">
+                One match pattern per line. Use <code>&lt;all_urls&gt;</code> only when you need it.
+              </span>
             </div>
-            <div class="scripts-field">
-              <label for="scriptsMatches">Matches</label>
-              <textarea
-                id="scriptsMatches"
-                class="scripts-textarea"
-                rows="2"
-                placeholder="*://linkedin.com/*&#10;*://*.linkedin.com/*&#10;*://linked.com/*"
-              ></textarea>
-            </div>
-            <div class="scripts-field">
-              <label for="scriptsExclude">Exclude Matches (optional)</label>
-              <textarea
-                id="scriptsExclude"
-                class="scripts-textarea"
-                rows="2"
-                placeholder="https://example.com/*"
-              ></textarea>
-            </div>
-            <div class="scripts-field scripts-row">
+            <div class="scripts-create-form">
               <div class="scripts-field">
-                <label for="scriptsRunAt">Run At</label>
-                <select id="scriptsRunAt" class="scripts-select">
-                  <option value="document_idle">Document idle</option>
-                  <option value="document_start">Document start</option>
-                </select>
+                <label for="scriptsName" id="scriptsNameLabel">Name</label>
+                <input id="scriptsName" class="scripts-input" type="text" placeholder="Cloud to Butt" />
               </div>
-              <label class="scripts-checkbox">
-                <input id="scriptsEnabled" type="checkbox" checked />
-                Enabled
-              </label>
-              <label class="scripts-checkbox">
-                <input id="scriptsObserve" type="checkbox" checked />
-                Observe DOM
-              </label>
-            </div>
-            <div class="scripts-field">
-              <label for="scriptsCode">Code</label>
-              <textarea
-                id="scriptsCode"
-                class="scripts-textarea"
-                rows="6"
-                placeholder="document.body.innerHTML = document.body.innerHTML.replace(/cloud/gi, 'butt');"
-              ></textarea>
-            </div>
-            <div class="scripts-actions">
-              <span class="scripts-status" id="scriptsAddStatus"></span>
-              <div class="scripts-actions-buttons">
-                <button class="scripts-secondary" id="scriptsReset" type="button">Reset</button>
-                <button class="scripts-primary" id="scriptsAdd" type="button">Add Script</button>
+              <div class="scripts-field">
+                <label for="scriptsMatches" id="scriptsMatchesLabel">Matches</label>
+                <textarea
+                  id="scriptsMatches"
+                  class="scripts-textarea"
+                  rows="2"
+                  placeholder="*://linkedin.com/*&#10;*://*.linkedin.com/*&#10;*://linked.com/*"
+                ></textarea>
+              </div>
+              <div class="scripts-field">
+                <label for="scriptsExclude" id="scriptsExcludeLabel">Exclude Matches</label>
+                <textarea
+                  id="scriptsExclude"
+                  class="scripts-textarea"
+                  rows="2"
+                  placeholder="https://example.com/*"
+                ></textarea>
+              </div>
+              <div class="scripts-field scripts-row">
+                <div class="scripts-field">
+                  <label for="scriptsRunAt" id="scriptsRunAtLabel">Run at</label>
+                  <select id="scriptsRunAt" class="scripts-select">
+                    <option value="document_idle" id="scriptsRunAtIdle">Document idle</option>
+                    <option value="document_start" id="scriptsRunAtStart">Document start</option>
+                  </select>
+                </div>
+                <label class="scripts-checkbox">
+                  <input id="scriptsEnabled" type="checkbox" checked />
+                  <span id="scriptsEnabledLabel">Enabled</span>
+                </label>
+                <label class="scripts-checkbox">
+                  <input id="scriptsObserve" type="checkbox" checked />
+                  <span id="scriptsObserveLabel">Observe DOM</span>
+                </label>
+              </div>
+              <div class="scripts-field">
+                <label for="scriptsCode" id="scriptsCodeLabel">Code</label>
+                <textarea
+                  id="scriptsCode"
+                  class="scripts-textarea scripts-code"
+                  rows="6"
+                  placeholder="document.body.innerHTML = document.body.innerHTML.replace(/cloud/gi, 'butt');"
+                ></textarea>
+              </div>
+              <div class="scripts-actions">
+                <span class="scripts-status" id="scriptsAddStatus"></span>
+                <div class="scripts-actions-buttons">
+                  <button class="scripts-secondary" id="scriptsReset" type="button">Reset</button>
+                  <button class="scripts-primary" id="scriptsAdd" type="button">Add</button>
+                </div>
               </div>
             </div>
           </div>
+
+          <div class="scripts-hint" id="scriptsHint">
+            Tip: For best compatibility, enable "Allow User Scripts" in chrome://extensions -> Aglit AI -> Details.
+          </div>
+          <div class="scripts-list" id="scriptsList"></div>
+          <div class="scripts-empty" id="scriptsEmpty">
+            No scripts yet. Ask Aglit AI to change this page and it can save the result here for reuse.
+          </div>
         </div>
-        <div class="scripts-hint" id="scriptsHint">
-          Tip: For best compatibility, enable "Allow User Scripts" in
-          chrome://extensions -> Aglit AI -> Details.
-        </div>
-        <div class="scripts-list" id="scriptsList"></div>
-        <div class="scripts-empty" id="scriptsEmpty">
-          No scripts yet. Say &quot;Hey Lucas, make this website capybara themed&quot;
-          (Requires the Aglit AI Desktop app and smart summons enabled)
-        </div>
-        <div class="scripts-footer">
-          <button class="pager-btn" id="scriptsPrev">Prev</button>
-          <span class="scripts-page" id="scriptsPage">0 / 0</span>
-          <button class="pager-btn" id="scriptsNext">Next</button>
+
+        <div class="popup-footer">
+          <div class="scripts-footer">
+            <button class="pager-btn" id="scriptsPrev" type="button">Prev</button>
+            <span class="scripts-page" id="scriptsPage">0 / 0</span>
+            <button class="pager-btn" id="scriptsNext" type="button">Next</button>
+          </div>
         </div>
       </div>
     </div>
