@@ -18,8 +18,26 @@ export interface HomeBackgroundPersonalization extends HomePersonalizationMediaA
   thumbnailAssetUrl?: string;
   thumbnailFilePath?: string;
   locationLabel?: string;
+  specialEventLabel?: string;
   originalPhotoAssetUrl?: string;
   originalPhotoFilePath?: string;
+  originalPhotoTimestamp?: string;
+  sourcePhotoFingerprint?: string;
+  toolName?: string;
+  source?: 'generated' | 'photo_edit';
+}
+
+export interface HomeBackgroundProcessingHistoryEntry {
+  fingerprint: string;
+  processedAt: string;
+  mediaType: HomeBackgroundMediaType;
+  originalPhotoFilePath?: string;
+  originalPhotoAssetUrl?: string;
+  originalPhotoTimestamp?: string;
+  sourcePhotoFingerprint?: string;
+  prompt?: string;
+  provider?: string;
+  toolName?: string;
   source?: 'generated' | 'photo_edit';
 }
 
@@ -38,6 +56,8 @@ export interface HomeMusicPersonalization {
   albumArtFilePath?: string;
   albumArtAssetUrl?: string;
   albumArtUrl?: string;
+  originalAudioFilePath?: string;
+  originalAudioAssetUrl?: string;
 }
 
 export interface HomePersonalizationTheme {
@@ -61,6 +81,7 @@ export interface HomePersonalization {
   version: number;
   updatedAt: string;
   backgrounds?: HomeBackgroundPersonalization[];
+  backgroundHistory?: HomeBackgroundProcessingHistoryEntry[];
   music?: HomeMusicPersonalization[];
   theme?: HomePersonalizationTheme;
 }

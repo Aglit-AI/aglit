@@ -661,10 +661,18 @@ export class SystemToolsProvider {
             return this.viewAppLogsTool.execute(args, context);
           case 'emulate_voice_input':
             return this.emulateVoiceInputTool.execute(args, context);
+          case 'get_home_background_history':
+            return this.handleGetHomeBackgroundHistory(args, context);
+          case 'get_current_home_background':
+            return this.handleGetCurrentHomeBackground(args, context);
           case 'update_home_background':
             return this.handleUpdateHomeBackground(args, context);
+          case 'remove_home_background':
+            return this.handleRemoveHomeBackground(args, context);
           case 'update_home_music':
             return this.handleUpdateHomeMusic(args, context);
+          case 'remove_home_music':
+            return this.handleRemoveHomeMusic(args, context);
           case 'update_home_theme':
             return this.handleUpdateHomeTheme(args, context);
           case 'chat_history': {
@@ -1092,6 +1100,11 @@ export class SystemToolsProvider {
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
             : {}),
+          ...(typeof candidate.toolName === 'string' && candidate.toolName.trim().length > 0
+            ? { toolName: candidate.toolName.trim() }
+            : typeof candidate.tool === 'string' && candidate.tool.trim().length > 0
+              ? { toolName: candidate.tool.trim() }
+              : {}),
           ...(candidate.source === 'generated' || candidate.source === 'photo_edit'
             ? { source: candidate.source }
             : {}),
@@ -1102,6 +1115,10 @@ export class SystemToolsProvider {
           ...(typeof candidate.locationLabel === 'string' &&
           candidate.locationLabel.trim().length > 0
             ? { locationLabel: candidate.locationLabel.trim() }
+            : {}),
+          ...(typeof candidate.specialEventLabel === 'string' &&
+          candidate.specialEventLabel.trim().length > 0
+            ? { specialEventLabel: candidate.specialEventLabel.trim() }
             : {}),
           ...(typeof candidate.originalPhotoFilePath === 'string' &&
           candidate.originalPhotoFilePath.trim().length > 0
@@ -1126,6 +1143,140 @@ export class SystemToolsProvider {
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home background.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleGetHomeBackgroundHistory(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : ROOT_AGENT_ID;
+    const originalPhotoFilePath =
+      typeof args.originalPhotoFilePath === 'string' && args.originalPhotoFilePath.trim().length > 0
+        ? args.originalPhotoFilePath.trim()
+        : typeof args.filePath === 'string' && args.filePath.trim().length > 0
+          ? args.filePath.trim()
+          : undefined;
+    const provider =
+      typeof args.provider === 'string' && args.provider.trim().length > 0
+        ? args.provider.trim()
+        : undefined;
+    const toolName =
+      typeof args.toolName === 'string' && args.toolName.trim().length > 0
+        ? args.toolName.trim()
+        : typeof args.tool === 'string' && args.tool.trim().length > 0
+          ? args.tool.trim()
+          : undefined;
+    const limit =
+      typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : undefined;
+
+    try {
+      const entries = await this.personalizationService.getBackgroundHistory(agentId, {
+        originalPhotoFilePath,
+        provider,
+        toolName,
+        limit,
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'get_home_background_history',
+          agentId,
+          hasBeenProcessed: entries.length > 0,
+          count: entries.length,
+          entries,
+        },
+        `Retrieved home background history for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to read home background history.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleRemoveHomeBackground(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : ROOT_AGENT_ID;
+    const filePath =
+      typeof args.filePath === 'string' && args.filePath.trim().length > 0
+        ? args.filePath.trim()
+        : undefined;
+    const assetUrl =
+      typeof args.assetUrl === 'string' && args.assetUrl.trim().length > 0
+        ? args.assetUrl.trim()
+        : undefined;
+
+    if (!filePath && !assetUrl) {
+      return this.createErrorResult('filePath or assetUrl is required.', {
+        windowId: 'system',
+        agentId,
+      });
+    }
+
+    try {
+      const personalization = await this.personalizationService.removeHomeBackground({
+        agentId,
+        ...(filePath ? { filePath } : {}),
+        ...(assetUrl ? { assetUrl } : {}),
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          backgrounds: personalization.backgrounds ?? [],
+          personalization,
+        },
+        `Removed home background for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to remove home background.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleGetCurrentHomeBackground(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : ROOT_AGENT_ID;
+
+    try {
+      const background = await this.personalizationService.getCurrentBackground(agentId);
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          action: 'get_current_home_background',
+          agentId,
+          background,
+          hasBackground: background !== null,
+        },
+        background
+          ? `Retrieved current home background for ${agentId}.`
+          : `No current home background is set for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to read current home background.',
         { windowId: 'system', agentId }
       );
     }
@@ -1182,17 +1333,21 @@ export class SystemToolsProvider {
             'Each music item requires either filePath (downloaded audio) or spotifyTrackUrl.'
           );
         }
+        const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+        const prompt = typeof candidate.prompt === 'string' ? candidate.prompt.trim() : '';
+        if (filePath && !title) {
+          throw new Error('Each generated/local music item requires title.');
+        }
+        if (filePath && !prompt) {
+          throw new Error('Each generated/local music item requires prompt.');
+        }
         return {
           ...(filePath ? { filePath } : {}),
-          ...(typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
-            ? { prompt: candidate.prompt.trim() }
-            : {}),
+          ...(prompt ? { prompt } : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
             : {}),
-          ...(typeof candidate.title === 'string' && candidate.title.trim().length > 0
-            ? { title: candidate.title.trim() }
-            : {}),
+          ...(title ? { title } : {}),
           ...(typeof candidate.artist === 'string' && candidate.artist.trim().length > 0
             ? { artist: candidate.artist.trim() }
             : {}),
@@ -1209,6 +1364,10 @@ export class SystemToolsProvider {
             : {}),
           ...(albumArtFilePath ? { albumArtFilePath } : {}),
           ...(albumArtUrl ? { albumArtUrl } : {}),
+          ...(typeof candidate.originalAudioFilePath === 'string' &&
+          candidate.originalAudioFilePath.trim().length > 0
+            ? { originalAudioFilePath: candidate.originalAudioFilePath.trim() }
+            : {}),
         };
       });
       const personalization = await this.personalizationService.setHomeMusic({
@@ -1228,6 +1387,54 @@ export class SystemToolsProvider {
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home music.',
+        { windowId: 'system', agentId }
+      );
+    }
+  }
+
+  private async handleRemoveHomeMusic(
+    args: Record<string, any>,
+    context?: ToolExecutionContext
+  ): Promise<CallToolResult> {
+    const agentId =
+      typeof args.agentId === 'string' && args.agentId.trim().length > 0
+        ? args.agentId.trim()
+        : ROOT_AGENT_ID;
+    const filePath =
+      typeof args.filePath === 'string' && args.filePath.trim().length > 0
+        ? args.filePath.trim()
+        : undefined;
+    const assetUrl =
+      typeof args.assetUrl === 'string' && args.assetUrl.trim().length > 0
+        ? args.assetUrl.trim()
+        : undefined;
+
+    if (!filePath && !assetUrl) {
+      return this.createErrorResult('filePath or assetUrl is required.', {
+        windowId: 'system',
+        agentId,
+      });
+    }
+
+    try {
+      const personalization = await this.personalizationService.removeHomeMusic({
+        agentId,
+        ...(filePath ? { filePath } : {}),
+        ...(assetUrl ? { assetUrl } : {}),
+      });
+
+      return this.createSuccessResult(
+        {
+          success: true,
+          agentId,
+          music: personalization.music ?? [],
+          personalization,
+        },
+        `Removed home music for ${agentId}.`
+      );
+    } catch (error) {
+      return this.createErrorResult(
+        error instanceof Error ? error.message : 'Failed to remove home music.',
         { windowId: 'system', agentId }
       );
     }
@@ -4406,6 +4613,14 @@ export class SystemToolsProvider {
           ? metadata.resolvedToolId
           : 'unknown';
 
+    const stillRunningNotice = isExecuting
+      ? [
+          'Tool is still executing. This is not a completed result.',
+          'Next step: call p1_system action="wait" with the same tool_execution_id, then call action="view_tool_result" again after wait returns.',
+          'Do not start a duplicate fallback for the same user request unless this tool later finishes with an actual error or the user asks for an alternate approach.',
+        ].join(' ')
+      : null;
+
     const resultPayload: Record<string, unknown> = {
       action: 'view_tool_result',
       success: true,
@@ -4416,7 +4631,8 @@ export class SystemToolsProvider {
       isExecuting,
       isError,
       toolUseFilePath,
-      responsePreview: previewText,
+      responsePreview: isExecuting ? stillRunningNotice : previewText,
+      ...(stillRunningNotice ? { nextStepHint: stillRunningNotice } : {}),
       ...(assistantMessage ? { assistantMessage } : {}),
       ...(parsedPayload ? { responsePayload: parsedPayload } : {}),
     };

@@ -131,7 +131,7 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
     'view_incidents',
     'search_logs',
   ],
-  seed_custom_web_doordash: ['open', 'find_food'],
+  seed_custom_web_doordash: ['open', 'find_food', 'make_cart'],
   seed_custom_web_facebook: [
     'open',
     'view_timeline',
@@ -216,6 +216,7 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
   seed_custom_web_weather: ['open', 'search'],
   seed_custom_web_wikipedia: ['open', 'search'],
   seed_custom_web_yahoo: ['open', 'search', 'search_news', 'latest_news'],
+  seed_custom_web_yelp: ['open', 'find_food', 'get_restaurant_details'],
 };
 
 describe('global-skills-service seed skills', () => {

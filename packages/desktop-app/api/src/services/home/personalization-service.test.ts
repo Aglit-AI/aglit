@@ -54,7 +54,7 @@ describe('PersonalizationService', () => {
     });
   });
 
-  it('drops weak personalization entries and sanitizes generic music titles on read', async () => {
+  it('keeps playable music entries while sanitizing generic titles on read', async () => {
     const filePath = path.join(
       mockUserDataPath,
       'agents',
@@ -128,6 +128,11 @@ describe('PersonalizationService', () => {
       ],
       music: [
         {
+          filePath: 'C:\\tmp\\suno-audio.m4a',
+          assetUrl: '/session-assets/root-agent/home-personalization/home/music/suno-audio.m4a',
+          provider: 'suno',
+        },
+        {
           filePath: 'C:\\tmp\\gift-track.m4a',
           assetUrl: '/session-assets/root-agent/home-personalization/home/music/gift-track.m4a',
           provider: 'suno',
@@ -137,5 +142,122 @@ describe('PersonalizationService', () => {
         },
       ],
     });
+  });
+
+  it('appends new backgrounds ahead of existing ones instead of replacing the pack', async () => {
+    const sourceDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-background-source-'));
+    const firstSourcePath = path.join(sourceDir, 'first.png');
+    const secondSourcePath = path.join(sourceDir, 'second.png');
+
+    await fsPromises.writeFile(firstSourcePath, 'first-background', 'utf-8');
+    await fsPromises.writeFile(secondSourcePath, 'second-background', 'utf-8');
+
+    try {
+      await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: firstSourcePath,
+            mediaType: 'image',
+            prompt: 'First sentimental wallpaper remix',
+            provider: 'chatgpt',
+            source: 'photo_edit',
+          },
+        ],
+      });
+
+      const secondWrite = await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: secondSourcePath,
+            mediaType: 'image',
+            prompt: 'Second sentimental wallpaper remix',
+            provider: 'chatgpt',
+            source: 'photo_edit',
+          },
+        ],
+      });
+
+      expect(secondWrite.backgrounds).toHaveLength(2);
+      expect(secondWrite.backgrounds?.[0]).toMatchObject({
+        mediaType: 'image',
+        prompt: 'Second sentimental wallpaper remix',
+        provider: 'chatgpt',
+        source: 'photo_edit',
+      });
+      expect(secondWrite.backgrounds?.[1]).toMatchObject({
+        mediaType: 'image',
+        prompt: 'First sentimental wallpaper remix',
+        provider: 'chatgpt',
+        source: 'photo_edit',
+      });
+    } finally {
+      await fsPromises.rm(sourceDir, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks processed photo/tool history and filters exact same photo-tool remixes', async () => {
+    const sourceDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-history-source-'));
+    const sourcePhotoPath = path.join(sourceDir, 'wedding-photo.jpg');
+    const firstOutputPath = path.join(sourceDir, 'first-output.png');
+    const secondOutputPath = path.join(sourceDir, 'second-output.png');
+
+    await fsPromises.writeFile(sourcePhotoPath, 'source-photo', 'utf-8');
+    await fsPromises.writeFile(firstOutputPath, 'first-output', 'utf-8');
+    await fsPromises.writeFile(secondOutputPath, 'second-output', 'utf-8');
+
+    try {
+      const firstWrite = await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: firstOutputPath,
+            mediaType: 'image',
+            prompt: 'Cubist wedding memory collage',
+            provider: 'chatgpt',
+            toolName: 'custom_web_chatgpt',
+            source: 'photo_edit',
+            originalPhotoFilePath: sourcePhotoPath,
+          },
+        ],
+      });
+
+      expect(firstWrite.backgrounds).toHaveLength(1);
+      expect(firstWrite.backgroundHistory).toHaveLength(1);
+      expect(firstWrite.backgroundHistory?.[0]).toMatchObject({
+        originalPhotoFilePath: expect.stringContaining('background-original-1-'),
+        provider: 'chatgpt',
+        toolName: 'custom_web_chatgpt',
+        source: 'photo_edit',
+        mediaType: 'image',
+      });
+
+      const secondWrite = await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: secondOutputPath,
+            mediaType: 'image',
+            prompt: 'Anime wedding memory collage',
+            provider: 'chatgpt',
+            toolName: 'custom_web_chatgpt',
+            source: 'photo_edit',
+            originalPhotoFilePath: sourcePhotoPath,
+          },
+        ],
+      });
+
+      expect(secondWrite.backgrounds).toHaveLength(1);
+      expect(secondWrite.backgroundHistory).toHaveLength(1);
+
+      const history = await service.getBackgroundHistory('root-agent', {
+        toolName: 'custom_web_chatgpt',
+      });
+      expect(history).toHaveLength(1);
+      expect(history[0]?.fingerprint).toContain('custom_web_chatgpt');
+    } finally {
+      await fsPromises.rm(sourceDir, { recursive: true, force: true });
+    }
   });
 });

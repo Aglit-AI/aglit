@@ -17,6 +17,7 @@ import {
   getActiveProviderInvocations,
   GlobalSessionEventSubscriber,
   killProcessBySessionId,
+  markSessionAsUserCancelled,
   removePersistedInvocationsForSession,
   removeSessionEventSubscriber,
   removeSubscriber,
@@ -867,6 +868,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
         );
       }
 
+      markSessionAsUserCancelled(sessionId);
       const killed = killProcessBySessionId(sessionId, 'SIGTERM');
       const cancelledTools = agentManagementService.cancelActiveToolExecutions(
         sessionId,

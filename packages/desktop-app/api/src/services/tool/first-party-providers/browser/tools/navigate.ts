@@ -187,23 +187,23 @@ export class NavigateTool extends BaseBrowserTool {
       return { result, skipAutomaticCapture: true };
     }
 
-    const windowId =
-      typeof args.windowId === 'string' && args.windowId.trim().length > 0
+    const explicitWindowIdProvided =
+      (typeof args.windowId === 'string' && args.windowId.trim().length > 0) ||
+      typeof args.windowId === 'number';
+    const windowId = explicitWindowIdProvided
+      ? typeof args.windowId === 'string'
         ? args.windowId.trim()
-        : typeof args.windowId === 'number'
-          ? String(args.windowId)
-          : context?.windowId && context.windowId.trim().length > 0
-            ? context.windowId.trim()
-            : undefined;
+        : String(args.windowId)
+      : undefined;
     const tabId = this.getTabId(args);
+    const explicitTabIdProvided = args.tabId !== undefined && tabId !== undefined;
+    const explicitBrowserTargetProvided = explicitWindowIdProvided || explicitTabIdProvided;
     const contextSessionId = context?.sessionId;
     const isTaskSession =
       typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');
-    let sessionId = this.browserService.resolveSessionIdForAgent(
-      agentId,
-      contextSessionId,
-      windowId
-    );
+    let sessionId = explicitBrowserTargetProvided
+      ? this.browserService.resolveSessionIdForAgent(agentId, contextSessionId, windowId)
+      : undefined;
     if (!sessionId) {
       sessionId = this.browserService.generateSessionId();
     }
@@ -278,10 +278,7 @@ export class NavigateTool extends BaseBrowserTool {
             : Boolean(args.forcePlaywright),
       electronAutomationAppId,
       tabId,
-      openInNewTab:
-        args.__aglitOpenInNewTab === true &&
-        args.__aglitBrowserTargetProvided === false &&
-        tabId === undefined,
+      openInNewTab: !explicitBrowserTargetProvided,
       openInBackground,
     };
 

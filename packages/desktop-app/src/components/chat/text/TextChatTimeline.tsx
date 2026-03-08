@@ -1736,6 +1736,9 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   ]);
   const previousItemCountRef = useRef(displayItems.length);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const isAtBottomRef = useRef(true);
+  const scrollUpdateFrameRef = useRef<number | null>(null);
+  const olderHistoryLoadPendingRef = useRef(false);
   const [selectedTool, setSelectedTool] = useState<ToolExecutionRecord | null>(null);
   const [assistantDialogPayload, setAssistantDialogPayload] =
     useState<AssistantChainDialogPayload | null>(null);
@@ -1746,6 +1749,14 @@ export const TextChatTimeline = memo(function TextChatTimeline({
   const lastRenderedAssistantKeyRef = useRef<string | null>(null);
   const thinkingBannerVisibleRef = useRef(false);
   const streamingPreviewVisibleRef = useRef(false);
+  useEffect(() => {
+    isAtBottomRef.current = isAtBottom;
+  }, [isAtBottom]);
+  useEffect(() => {
+    if (!loadingOlderHistory) {
+      olderHistoryLoadPendingRef.current = false;
+    }
+  }, [loadingOlderHistory]);
   useEffect(() => {
     const isOpen = Boolean(assistantDialogPayload);
     if (isOpen && !assistantDialogOpenRef.current) {
@@ -2489,6 +2500,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
       if (scrollContainerRef.current && updateIsAtBottomRef.current) {
         scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
       }
+      if (scrollUpdateFrameRef.current !== null) {
+        cancelAnimationFrame(scrollUpdateFrameRef.current);
+        scrollUpdateFrameRef.current = null;
+      }
 
       scrollContainerRef.current = node;
 
@@ -2496,26 +2511,40 @@ export const TextChatTimeline = memo(function TextChatTimeline({
         return;
       }
 
-      const handleScroll = () => {
+      const updateScrollState = () => {
+        scrollUpdateFrameRef.current = null;
         const threshold = 200;
         const distanceFromBottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-        setIsAtBottom(distanceFromBottom <= threshold);
+        const nextIsAtBottom = distanceFromBottom <= threshold;
+        if (isAtBottomRef.current !== nextIsAtBottom) {
+          isAtBottomRef.current = nextIsAtBottom;
+          setIsAtBottom(nextIsAtBottom);
+        }
 
         if (
           node.scrollTop <= TIMELINE_OLDER_HISTORY_TRIGGER_PX &&
           hasOlderHistory &&
           onLoadOlderHistory &&
-          !loadingOlderHistory
+          !loadingOlderHistory &&
+          !olderHistoryLoadPendingRef.current
         ) {
+          olderHistoryLoadPendingRef.current = true;
           void handleLoadOlderHistory();
         }
+      };
+
+      const handleScroll = () => {
+        if (scrollUpdateFrameRef.current !== null) {
+          return;
+        }
+        scrollUpdateFrameRef.current = requestAnimationFrame(updateScrollState);
       };
 
       updateIsAtBottomRef.current = handleScroll;
       node.addEventListener('scroll', handleScroll, { passive: true } as EventListenerOptions);
 
       requestAnimationFrame(() => {
-        handleScroll();
+        updateScrollState();
       });
     },
     [handleLoadOlderHistory, hasOlderHistory, loadingOlderHistory, onLoadOlderHistory]
@@ -2525,6 +2554,10 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     return () => {
       if (scrollContainerRef.current && updateIsAtBottomRef.current) {
         scrollContainerRef.current.removeEventListener('scroll', updateIsAtBottomRef.current);
+      }
+      if (scrollUpdateFrameRef.current !== null) {
+        cancelAnimationFrame(scrollUpdateFrameRef.current);
+        scrollUpdateFrameRef.current = null;
       }
     };
   }, []);

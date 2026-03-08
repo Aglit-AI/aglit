@@ -1,7 +1,11 @@
+import { AnchoredDialog } from '@/components/AnchoredDialog';
+import { SecureAudio, SecureImage } from '@/components/shared/SecureMedia';
+import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
+
 import React from 'react';
 
 import type { LucideIcon } from 'lucide-react';
-import { ChevronRight, Music4, Sparkles } from 'lucide-react';
+import { ChevronRight, Music4, Pause, Play, Sparkles } from 'lucide-react';
 
 import { HomeBackgroundOverlayCard } from '../chat/dialog/HomeBackgroundMetadata';
 
@@ -21,6 +25,7 @@ type RailCardProps = {
   item: AglitCardRailItem;
   index: number;
   handleItemClick: (event: React.MouseEvent<HTMLButtonElement>, onClick?: () => void) => void;
+  useGlassCards: boolean;
 };
 
 export interface AglitCardRailItem {
@@ -39,6 +44,14 @@ export interface AglitCardRailItem {
   variant?: 'default' | 'image-pill' | 'music-wave' | 'news-tile';
   pillLocation?: string;
   waveformBars?: number[];
+  musicPreview?: {
+    title: string;
+    prompt?: string;
+    artist?: string;
+    audioUrl: string;
+    albumArtUrl?: string;
+  };
+  surfaceStyle?: 'default' | 'terminal';
   isPersonalized?: boolean;
   onClick?: () => void;
 }
@@ -52,6 +65,7 @@ interface AglitCardRailProps {
   autoScrollDirection?: 'left' | 'right';
   scrollWithVerticalWheel?: boolean;
   onNeedMoreItems?: () => void;
+  useGlassCards?: boolean;
 }
 
 type RenderedRailItem = {
@@ -59,9 +73,40 @@ type RenderedRailItem = {
   key: string;
 };
 
-const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: RailCardProps) {
+const resolveCardMediaUrl = (...candidates: Array<string | undefined>): string | undefined => {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string') {
+      continue;
+    }
+    const normalized = candidate.trim();
+    if (!normalized) {
+      continue;
+    }
+    return resolveSessionAssetSrc([normalized]) ?? normalized;
+  }
+  return undefined;
+};
+
+const glassCardSurfaceClassName =
+  'bg-white/[0.08] shadow-[0_24px_60px_-34px_rgba(0,0,0,0.88)] backdrop-blur-[22px]';
+const glassCardOverlayClassName =
+  'bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.18),transparent_34%),radial-gradient(circle_at_bottom_right,rgba(125,211,252,0.14),transparent_28%),linear-gradient(135deg,rgba(15,23,42,0.38),rgba(15,23,42,0.16))]';
+const solidCardSurfaceClassName =
+  'border border-slate-700/60 bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl';
+
+const RailCard = React.memo(function RailCard({
+  item,
+  index,
+  handleItemClick,
+  useGlassCards,
+}: RailCardProps) {
   const Icon = item.icon;
   const [imageFailed, setImageFailed] = React.useState(false);
+  const [isMusicPreviewOpen, setIsMusicPreviewOpen] = React.useState(false);
+  const [isPlaying, setIsPlaying] = React.useState(false);
+  const [isAudioReady, setIsAudioReady] = React.useState(false);
+  const [audioLoadFailed, setAudioLoadFailed] = React.useState(false);
+  const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const hasImage =
     !imageFailed && typeof item.imageUrl === 'string' && item.imageUrl.trim().length > 0;
   const shouldCenterContent = item.centerContent === true;
@@ -79,11 +124,90 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   const isImagePill = item.variant === 'image-pill';
   const isMusicWave = item.variant === 'music-wave';
   const isNewsTile = item.variant === 'news-tile';
+  const isTerminalSurface = item.surfaceStyle === 'terminal';
+  const compactSurfaceClassName = useGlassCards
+    ? isTerminalSurface
+      ? 'bg-white/[0.07] shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-[18px]'
+      : glassCardSurfaceClassName
+    : solidCardSurfaceClassName;
+  const compactOverlayClassName = useGlassCards
+    ? glassCardOverlayClassName
+    : 'bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.16),transparent_34%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(15,23,42,0.94))]';
+  const defaultSurfaceClassName = useGlassCards
+    ? isTerminalSurface
+      ? 'bg-white/[0.07] shadow-[0_18px_44px_-30px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-[18px] hover:bg-white/[0.10]'
+      : `${glassCardSurfaceClassName} hover:bg-white/[0.13]`
+    : 'border border-slate-400/20 bg-slate-900/35 hover:border-sky-300/35 hover:bg-slate-900/55';
+  const musicPreview = React.useMemo(() => {
+    if (!item.musicPreview) {
+      return null;
+    }
+    const audioUrl = resolveCardMediaUrl(item.musicPreview.audioUrl);
+    if (!audioUrl) {
+      return null;
+    }
+    return {
+      ...item.musicPreview,
+      audioUrl,
+      albumArtUrl: resolveCardMediaUrl(item.musicPreview.albumArtUrl),
+      prompt: item.musicPreview.prompt?.trim() || undefined,
+      artist: item.musicPreview.artist?.trim() || undefined,
+    };
+  }, [item.musicPreview]);
   const personalizedBadge = item.isPersonalized ? (
-    <div className="pointer-events-none absolute right-1.5 top-1.5 z-20 inline-flex h-4 w-4 items-center justify-center rounded-full bg-slate-950/78 text-sky-200 shadow-[0_10px_20px_-14px_rgba(14,165,233,0.8)] backdrop-blur-xl">
+    <div className="pointer-events-none absolute right-1.5 top-1.5 z-0 inline-flex h-4 w-4 items-center justify-center rounded-full bg-slate-950/78 text-sky-200 shadow-[0_10px_20px_-14px_rgba(14,165,233,0.8)] backdrop-blur-xl">
       <Sparkles className="h-2.5 w-2.5" />
     </div>
   ) : null;
+
+  React.useEffect(() => {
+    if (!isMusicPreviewOpen) {
+      audioRef.current?.pause();
+      setIsPlaying(false);
+      setIsAudioReady(false);
+      setAudioLoadFailed(false);
+    }
+  }, [isMusicPreviewOpen]);
+
+  React.useEffect(() => {
+    if (!isMusicPreviewOpen) {
+      return;
+    }
+    setIsAudioReady(false);
+    setAudioLoadFailed(false);
+  }, [isMusicPreviewOpen, musicPreview?.audioUrl]);
+
+  React.useEffect(() => {
+    return () => {
+      audioRef.current?.pause();
+    };
+  }, []);
+
+  const handleCloseMusicPreview = React.useCallback(() => {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    setIsAudioReady(false);
+    setAudioLoadFailed(false);
+    setIsMusicPreviewOpen(false);
+  }, []);
+
+  const handleTogglePlayback = React.useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio || !isAudioReady || audioLoadFailed) {
+      return;
+    }
+    if (audio.paused) {
+      try {
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setIsPlaying(false);
+      }
+      return;
+    }
+    audio.pause();
+    setIsPlaying(false);
+  }, [audioLoadFailed, isAudioReady]);
 
   if (isImagePill) {
     const imagePillContent = (
@@ -98,6 +222,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
           }}
           multilinePrompt={true}
           promptLines={2}
+          useGlassStyle={useGlassCards}
           className={`${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} max-w-none`}
         />
       </div>
@@ -128,29 +253,46 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   }
 
   if (isMusicWave) {
+    const isPreviewMusicCard = Boolean(musicPreview);
     const waveformBars =
       Array.isArray(item.waveformBars) && item.waveformBars.length > 0
         ? item.waveformBars
         : [0.3, 0.48, 0.72, 0.58, 0.38, 0.65, 0.54, 0.34, 0.52, 0.4, 0.6, 0.44];
     const musicWaveContent = (
       <div
-        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] border border-blue-900/55 bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+        className={`relative flex ${isPreviewMusicCard ? 'h-[74px] w-[248px] rounded-[22px]' : `${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} rounded-[16px]`} overflow-hidden text-slate-100 ${
+          useGlassCards || isPreviewMusicCard
+            ? glassCardSurfaceClassName
+            : 'border border-blue-900/55 bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl'
+        }`}
       >
         {personalizedBadge}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(34,211,238,0.14),transparent_36%),linear-gradient(135deg,rgba(2,6,23,0.88),rgba(15,23,42,0.92))]" />
+        <div
+          className={`absolute inset-0 ${
+            useGlassCards || isPreviewMusicCard
+              ? glassCardOverlayClassName
+              : 'bg-[radial-gradient(circle_at_top_left,rgba(34,211,238,0.14),transparent_36%),linear-gradient(135deg,rgba(2,6,23,0.88),rgba(15,23,42,0.92))]'
+          }`}
+        />
         <div className="absolute inset-0 flex items-center justify-center gap-[2px] overflow-hidden px-3 py-2 opacity-70">
           {waveformBars.map((level, waveIndex) => (
             <span
               key={`${item.id}-wave-${waveIndex}`}
-              className="w-[4px] rounded-full bg-gradient-to-t from-blue-600 via-sky-400 to-cyan-100 shadow-[0_0_10px_rgba(56,189,248,0.55)]"
+              className="w-[4px] rounded-full bg-gradient-to-t from-slate-950/96 via-sky-900/88 to-sky-500/70 shadow-[0_0_8px_rgba(8,47,73,0.32)]"
               style={{
                 height: `${Math.round(12 + level * 24)}px`,
-                opacity: 0.55 + level * 0.35,
+                opacity: 0.42 + level * 0.28,
               }}
             />
           ))}
         </div>
-        <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(2,6,23,0.88),rgba(2,6,23,0.52),rgba(2,6,23,0.88))]" />
+        <div
+          className={`absolute inset-0 ${
+            useGlassCards || isPreviewMusicCard
+              ? 'bg-[linear-gradient(90deg,rgba(15,23,42,0.34),rgba(15,23,42,0.08),rgba(15,23,42,0.34))]'
+              : 'bg-[linear-gradient(90deg,rgba(2,6,23,0.88),rgba(2,6,23,0.52),rgba(2,6,23,0.88))]'
+          }`}
+        />
         <div
           className={`relative flex min-w-0 flex-1 items-center py-1.5 pl-3 ${
             item.isPersonalized ? 'pr-6' : 'pr-3'
@@ -183,6 +325,145 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
       </div>
     );
 
+    if (musicPreview) {
+      return (
+        <div
+          key={`${item.id}-${index}`}
+          className={`relative inline-flex shrink-0 bg-transparent p-0 text-left ${isMusicPreviewOpen ? 'z-[80]' : 'z-0'}`}
+        >
+          {isMusicPreviewOpen ? (
+            <div className="absolute bottom-full left-0 z-[90] mb-2">
+              <AnchoredDialog
+                isOpen={true}
+                onClose={handleCloseMusicPreview}
+                title={musicPreview.title}
+                description={musicPreview.artist || 'Personalized music from your library'}
+                widthClassName="w-[320px]"
+                bodyClassName="space-y-3 bg-slate-900 px-4 py-4"
+                headerClassName="bg-slate-900 px-4"
+                className="border-slate-600/95 bg-slate-900 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.92)] ring-1 ring-black/45"
+                compact={true}
+                uniformSurface
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start gap-3">
+                    <div className="inline-flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-700/80 bg-slate-900/88 shadow-[0_18px_34px_-24px_rgba(14,165,233,0.95)]">
+                      {musicPreview.albumArtUrl ? (
+                        <SecureImage
+                          src={musicPreview.albumArtUrl}
+                          alt={musicPreview.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Music4 className="h-6 w-6 text-sky-200" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.18em] text-sky-300/75">
+                        Custom music
+                      </div>
+                      <div className="mt-1 text-sm font-semibold text-white">
+                        {musicPreview.title}
+                      </div>
+                      {musicPreview.artist ? (
+                        <div className="mt-1 text-[11px] text-slate-300">{musicPreview.artist}</div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="rounded-[20px] border border-slate-800/90 bg-slate-900/78 px-3 py-3">
+                    <SecureAudio
+                      ref={audioRef}
+                      src={musicPreview.audioUrl}
+                      preload="metadata"
+                      controls
+                      className="mb-3 w-full"
+                      onEnded={() => setIsPlaying(false)}
+                      onPause={() => setIsPlaying(false)}
+                      onPlay={() => setIsPlaying(true)}
+                      onCanPlay={() => {
+                        setIsAudioReady(true);
+                        setAudioLoadFailed(false);
+                      }}
+                      onLoadedMetadata={() => {
+                        setIsAudioReady(true);
+                        setAudioLoadFailed(false);
+                      }}
+                      onError={() => {
+                        setAudioLoadFailed(true);
+                        setIsAudioReady(false);
+                        setIsPlaying(false);
+                      }}
+                    />
+                    <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-sky-200/35 bg-sky-300/12 text-sky-100 transition hover:border-sky-100 hover:bg-sky-300/20 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                        onClick={() => void handleTogglePlayback()}
+                        disabled={!isAudioReady || audioLoadFailed}
+                        aria-label={
+                          isPlaying ? `Pause ${musicPreview.title}` : `Play ${musicPreview.title}`
+                        }
+                      >
+                        {isPlaying ? (
+                          <Pause className="h-4 w-4" />
+                        ) : (
+                          <Play className="ml-[1px] h-4 w-4" />
+                        )}
+                      </button>
+                      <div className="flex min-w-0 flex-1 items-end gap-1">
+                        {waveformBars.map((level, waveIndex) => (
+                          <span
+                            key={`${item.id}-preview-wave-${waveIndex}`}
+                            className={`w-[5px] rounded-full bg-gradient-to-t from-slate-950/96 via-sky-900/88 to-sky-500/72 ${
+                              isPlaying ? 'animate-pulse' : ''
+                            }`}
+                            style={{
+                              height: `${Math.round(10 + level * 20)}px`,
+                              opacity: 0.42 + level * 0.3,
+                              animationDelay: `${waveIndex * 70}ms`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="mt-2 text-[10px] text-slate-300/85">
+                      {audioLoadFailed
+                        ? 'Audio unavailable'
+                        : isAudioReady
+                          ? 'Ready to play'
+                          : 'Loading audio...'}
+                    </div>
+                  </div>
+
+                  {musicPreview.prompt ? (
+                    <div className="rounded-[18px] border border-slate-800/85 bg-slate-900/58 px-3 py-3">
+                      <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-sky-300/72">
+                        Prompt
+                      </div>
+                      <p className="mt-2 text-[12px] leading-5 text-slate-200">
+                        {musicPreview.prompt}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </AnchoredDialog>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={event =>
+              handleItemClick(event, () => setIsMusicPreviewOpen(current => !current))
+            }
+            disabled={item.disabled}
+            className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {musicWaveContent}
+          </button>
+        </div>
+      );
+    }
+
     if (item.onClick) {
       return (
         <button
@@ -210,10 +491,20 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   if (isNewsTile) {
     const newsContent = (
       <div
-        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] text-slate-100 ${
+          useGlassCards
+            ? glassCardSurfaceClassName
+            : 'bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl'
+        }`}
       >
         {personalizedBadge}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(96,165,250,0.2),transparent_36%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(30,41,59,0.92))]" />
+        <div
+          className={`absolute inset-0 ${
+            useGlassCards
+              ? glassCardOverlayClassName
+              : 'bg-[radial-gradient(circle_at_top_left,rgba(96,165,250,0.2),transparent_36%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(30,41,59,0.92))]'
+          }`}
+        />
         <div className="absolute -right-2 -top-3 h-14 w-14 rounded-full bg-sky-400/10 blur-xl" />
         <div className="absolute -bottom-4 left-10 h-12 w-12 rounded-full bg-blue-500/10 blur-xl" />
         <div
@@ -268,10 +559,10 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   if (isCompact) {
     const compactContent = (
       <div
-        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] border border-slate-700/60 bg-slate-950/86 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl`}
+        className={`relative flex ${SUGGESTION_CARD_HEIGHT_CLASS} ${SUGGESTION_CARD_WIDTH_CLASS} overflow-hidden rounded-[16px] text-slate-100 ${compactSurfaceClassName}`}
       >
         {personalizedBadge}
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.16),transparent_34%),linear-gradient(135deg,rgba(15,23,42,0.9),rgba(15,23,42,0.94))]" />
+        <div className={`absolute inset-0 ${compactOverlayClassName}`} />
         <div
           className={`relative flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 ${
             item.isPersonalized ? 'pr-6' : 'pr-3'
@@ -427,7 +718,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
         type="button"
         onClick={event => handleItemClick(event, item.onClick)}
         disabled={item.disabled}
-        className={`group flex ${baseCardClassName} shrink-0 flex-col rounded-2xl border border-slate-400/20 bg-slate-900/35 transition hover:border-sky-300/35 hover:bg-slate-900/55 disabled:cursor-not-allowed disabled:opacity-60 ${
+        className={`group flex ${baseCardClassName} shrink-0 flex-col rounded-2xl transition disabled:cursor-not-allowed disabled:opacity-60 ${defaultSurfaceClassName} ${
           shouldCenterContent ? 'items-center justify-center text-center' : 'text-left'
         }`}
       >
@@ -439,7 +730,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   return (
     <div
       key={`${item.id}-${index}`}
-      className={`flex ${baseCardClassName} shrink-0 flex-col rounded-2xl border border-slate-400/20 bg-slate-900/35 ${
+      className={`flex ${baseCardClassName} shrink-0 flex-col rounded-2xl ${useGlassCards ? (isTerminalSurface ? 'bg-white/[0.07] shadow-[0_18px_44px_-30px_rgba(0,0,0,0.8),inset_0_1px_0_rgba(255,255,255,0.07)] backdrop-blur-[18px]' : glassCardSurfaceClassName) : 'border border-slate-400/20 bg-slate-900/35'} ${
         shouldCenterContent ? 'items-center justify-center text-center' : 'text-left'
       }`}
     >
@@ -457,6 +748,7 @@ export const AglitCardRail = React.memo(function AglitCardRail({
   autoScrollDirection = 'left',
   scrollWithVerticalWheel = false,
   onNeedMoreItems,
+  useGlassCards = false,
 }: AglitCardRailProps) {
   const scrollRef = React.useRef<HTMLDivElement | null>(null);
   const trackRef = React.useRef<HTMLDivElement | null>(null);
@@ -798,7 +1090,13 @@ export const AglitCardRail = React.memo(function AglitCardRail({
         className={`flex w-max gap-3 pr-2 ${centerTrack && !isAnimatedCarousel ? 'mx-auto' : ''}`}
       >
         {renderedItems.map(({ item, key }, index) => (
-          <RailCard key={key} item={item} index={index} handleItemClick={handleItemClick} />
+          <RailCard
+            key={key}
+            item={item}
+            index={index}
+            handleItemClick={handleItemClick}
+            useGlassCards={useGlassCards}
+          />
         ))}
       </div>
     </div>

@@ -58,7 +58,7 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).not.toContain('ROOT PRIORITY OVERRIDES (HIGHEST PRIORITY)');
   });
 
-  it('includes clip discovery and Suno-first guidance for audio-to-song requests', () => {
+  it('includes clip discovery and recommended-skill guidance for audio-to-song requests', () => {
     const prompt = buildSystemPromptWithAssets({
       id: ROOT_AGENT_ID,
       name: 'Root Agent',
@@ -69,8 +69,35 @@ describe('agent system prompt tool approval guidance', () => {
     expect(prompt).toContain('AUDIO CLIP WORKFLOW');
     expect(prompt).toContain('Do NOT call p1_terminal or p1_file search/list just to locate clips');
     expect(prompt).toContain('tagsAny that includes has_midi, basic_pitch_ready');
-    expect(prompt).toContain('use custom_web_suno first when available');
-    expect(prompt).toContain('do NOT call p1_music action="create"/"edit"');
+    expect(prompt).toContain('prefer the primary matching tool path first');
+    expect(prompt).toContain('use recommended skills to guide the exact workflow');
+  });
+
+  it('requires reading full article context and preserving lyrics for article-to-song work', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('ARTICLE-TO-CREATIVE WORKFLOW');
+    expect(prompt).toContain('open and read the actual source content');
+    expect(prompt).toContain('rather than relying only on a headline or search snippet');
+    expect(prompt).toContain('preserve those lyrics closely');
+  });
+
+  it('tells root agent to read recommended skills early', () => {
+    const prompt = buildSystemPromptWithAssets({
+      id: ROOT_AGENT_ID,
+      name: 'Root Agent',
+      systemPrompt: '',
+      toolIds: [],
+    } as any);
+
+    expect(prompt).toContain('RECOMMENDED SKILLS');
+    expect(prompt).toContain('read them early');
+    expect(prompt).toContain('instead of improvising brand-specific instructions from memory');
   });
 
   it('includes recommended custom read-only actions in read-only macro output', () => {

@@ -62,6 +62,7 @@ import {
 } from 'lucide-react';
 
 import { chatAPI } from '../api/chat-api';
+import { ensurePersonalizationRefreshTask } from '../personalization/personalization-tasks';
 import { usePageStore } from '../stores/pageStore';
 import { useSessionHistoryStore } from '../stores/sessionHistoryStore';
 import {
@@ -445,6 +446,15 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         .filter(task => isUserGeneratedTask(task as Record<string, unknown>)),
     [selectedWorkspace, tasks]
   );
+
+  useEffect(() => {
+    if (selectedWorkspace.kind !== 'default') {
+      return;
+    }
+    void ensurePersonalizationRefreshTask({ agentId: ROOT_AGENT_ID }).catch(error => {
+      console.error('[HomePage] Failed to ensure personalization refresh task:', error);
+    });
+  }, [selectedWorkspace.kind]);
 
   const handleWorkspaceChange = useCallback(
     (workspaceId: string) => {

@@ -1,9 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { chatAPI } from '@/api/chat-api';
+import { AnchoredDialog, anchoredDialogTopSectionClassName } from '@/components/AnchoredDialog';
+import { useToast } from '@/hooks/useToast';
+import { executeTool } from '@/hooks/useToolsAPI';
+import { usePageStore } from '@/stores/pageStore';
+import { navigateToRemoteScopedChatSession } from '@/utils/remoteScopedNavigation';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { HomePersonalization } from '@aglit-ai/types';
+import {
+  ChevronLeft,
+  ChevronRight,
+  MapPin,
+  Music4,
+  Pause,
+  Play,
+  StepForward,
+  X,
+} from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
+import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
+import { sanitizeDisplayLocationLabel } from './HomeBackgroundMetadata';
 
 interface HomePersonalizationPanelProps {
   agentId: string;
@@ -15,12 +33,29 @@ interface HomePersonalizationPanelProps {
 }
 
 const BACKGROUND_ROTATE_INTERVAL_MS = 22000;
-const BACKGROUND_FADE_DURATION_MS = 900;
+const BACKGROUND_FADE_DURATION_MS = 1600;
 
 type ResolvedBackgroundLayer = {
   key: string;
   assetUrl: string;
+  filePath?: string;
   mediaType: 'image' | 'video';
+  prompt?: string;
+  locationLabel?: string;
+  specialEventLabel?: string;
+  originalPhotoAssetUrl?: string;
+};
+
+type ResolvedMusicTrack = {
+  key: string;
+  title: string;
+  artist?: string;
+  prompt?: string;
+  audioUrl: string;
+  filePath?: string;
+  assetUrl?: string;
+  albumArtUrl?: string;
+  originalAudioUrl?: string;
 };
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {
@@ -31,18 +66,98 @@ const toResolvedAssetUrl = (raw?: string | null): string | null => {
   return resolveSessionAssetSrc([trimmed]) ?? trimmed;
 };
 
-export function HomePersonalizationPanel({ personalization }: HomePersonalizationPanelProps) {
+const normalizeText = (value?: string | null): string | undefined => {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  return normalized || undefined;
+};
+
+const buildBackgroundTitle = (background: ResolvedBackgroundLayer | null): string => {
+  const directTitle =
+    normalizeText(background?.specialEventLabel) ||
+    normalizeText(background?.prompt)?.split(/[.!?]/)[0]?.trim();
+  return directTitle || 'Background Remix';
+};
+
+const buildBackgroundRemixPrompt = (background: ResolvedBackgroundLayer | null): string => {
+  const prompt = normalizeText(background?.prompt);
+  const location = normalizeText(background?.locationLabel);
+  const title = buildBackgroundTitle(background);
+
+  return [
+    `Launch a task to remix my current home background image.`,
+    `Choose a random art style that would be ideal for this image.`,
+    `Do any cleanup needed so the final image looks polished and usable as a background.`,
+    `Preserve the core subject and composition unless cleanup requires small corrections.`,
+    `Current image title: ${title}.`,
+    prompt ? `Current background prompt: ${prompt}.` : null,
+    location ? `Location/context: ${location}.` : null,
+  ]
+    .filter(Boolean)
+    .join(' ');
+};
+
+const createSeededRng = (seedInput: string): (() => number) => {
+  let seed = 0;
+  for (let index = 0; index < seedInput.length; index += 1) {
+    seed = (seed * 31 + seedInput.charCodeAt(index)) >>> 0;
+  }
+  return () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+};
+
+export function HomePersonalizationPanel({
+  agentId,
+  sessionId,
+  onPersonalizationChange,
+  personalization,
+}: HomePersonalizationPanelProps) {
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
+  const [activeTrackIndex, setActiveTrackIndex] = useState(0);
+  const [isMusicPanelCollapsed, setIsMusicPanelCollapsed] = useState(false);
+  const [isBackgroundDetailsOpen, setIsBackgroundDetailsOpen] = useState(false);
+  const [isMusicDetailsOpen, setIsMusicDetailsOpen] = useState(false);
   const [currentBackgroundLayer, setCurrentBackgroundLayer] =
     useState<ResolvedBackgroundLayer | null>(null);
   const [previousBackgroundLayer, setPreviousBackgroundLayer] =
     useState<ResolvedBackgroundLayer | null>(null);
   const [currentBackgroundVisible, setCurrentBackgroundVisible] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [pendingPlayback, setPendingPlayback] = useState(false);
+  const [isAudioReady, setIsAudioReady] = useState(false);
+  const [audioLoadFailed, setAudioLoadFailed] = useState(false);
+  const [isLaunchingBackgroundRemix, setIsLaunchingBackgroundRemix] = useState(false);
+  const [isRemovingBackground, setIsRemovingBackground] = useState(false);
+  const [isRemovingMusic, setIsRemovingMusic] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const resumeOnTrackChangeRef = useRef(false);
+  const backgroundDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
+  const musicDetailsBoundaryRef = useRef<HTMLDivElement | null>(null);
+  const toast = useToast();
+  const setCurrentView = usePageStore(state => state.setCurrentView);
 
   const backgroundItems = useMemo(() => {
     const candidates = personalization?.backgrounds ?? [];
-    return candidates.filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)));
-  }, [personalization?.backgrounds]);
+    const filtered = candidates.filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)));
+    if (filtered.length <= 1) {
+      return filtered;
+    }
+    const rng = createSeededRng(
+      `${personalization?.updatedAt ?? 'backgrounds'}:${filtered
+        .map(item => `${item.assetUrl ?? ''}:${item.filePath ?? ''}`)
+        .join('|')}`
+    );
+    const shuffled = [...filtered];
+    for (let index = shuffled.length - 1; index > 0; index -= 1) {
+      const swapIndex = Math.floor(rng() * (index + 1));
+      [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+    }
+    return shuffled;
+  }, [personalization?.backgrounds, personalization?.updatedAt]);
   const activeBackground = backgroundItems[activeBackgroundIndex] ?? null;
 
   const backgroundAssetUrl = useMemo(
@@ -56,9 +171,51 @@ export function HomePersonalizationPanel({ personalization }: HomePersonalizatio
     return {
       key: `${activeBackground.mediaType}:${backgroundAssetUrl}`,
       assetUrl: backgroundAssetUrl,
+      filePath: activeBackground.filePath,
       mediaType: activeBackground.mediaType,
+      prompt: normalizeText(activeBackground.prompt),
+      locationLabel: sanitizeDisplayLocationLabel(activeBackground.locationLabel) ?? undefined,
+      specialEventLabel: normalizeText(activeBackground.specialEventLabel),
+      originalPhotoAssetUrl:
+        toResolvedAssetUrl(activeBackground.originalPhotoAssetUrl) ?? undefined,
     };
   }, [activeBackground, backgroundAssetUrl]);
+  const musicTracks = useMemo<ResolvedMusicTrack[]>(() => {
+    const candidates = personalization?.music ?? [];
+    const resolved = candidates
+      .map<ResolvedMusicTrack | null>((item, index) => {
+        const audioUrl = toResolvedAssetUrl(item.assetUrl || item.filePath);
+        if (!audioUrl) {
+          return null;
+        }
+        const title =
+          normalizeText(item.title) ||
+          normalizeText(item.prompt) ||
+          normalizeText(item.artist) ||
+          `Song ${index + 1}`;
+        const albumArtUrl = toResolvedAssetUrl(item.albumArtAssetUrl || item.albumArtUrl);
+        return {
+          key: `${title}:${audioUrl}:${index}`,
+          title,
+          artist: normalizeText(item.artist),
+          prompt: normalizeText(item.prompt),
+          audioUrl,
+          filePath: normalizeText(item.filePath),
+          assetUrl: normalizeText(item.assetUrl),
+          ...(albumArtUrl ? { albumArtUrl } : {}),
+          ...(toResolvedAssetUrl(item.originalAudioAssetUrl || item.originalAudioFilePath)
+            ? {
+                originalAudioUrl:
+                  toResolvedAssetUrl(item.originalAudioAssetUrl || item.originalAudioFilePath) ??
+                  undefined,
+              }
+            : {}),
+        };
+      })
+      .filter((item): item is ResolvedMusicTrack => item !== null);
+    return resolved;
+  }, [personalization?.music]);
+  const activeTrack = musicTracks[activeTrackIndex] ?? null;
 
   useEffect(() => {
     if (backgroundItems.length === 0) {
@@ -67,6 +224,17 @@ export function HomePersonalizationPanel({ personalization }: HomePersonalizatio
     }
     setActiveBackgroundIndex(current => (current < backgroundItems.length ? current : 0));
   }, [backgroundItems.length]);
+
+  useEffect(() => {
+    if (musicTracks.length === 0) {
+      setActiveTrackIndex(0);
+      setIsPlaying(false);
+      setPendingPlayback(false);
+      audioRef.current?.pause();
+      return;
+    }
+    setActiveTrackIndex(current => (current < musicTracks.length ? current : 0));
+  }, [musicTracks.length]);
 
   useEffect(() => {
     if (backgroundItems.length <= 1) {
@@ -116,24 +284,247 @@ export function HomePersonalizationPanel({ personalization }: HomePersonalizatio
     };
   }, [currentBackgroundLayer, resolvedActiveBackground]);
 
-  if (!currentBackgroundLayer) {
+  useEffect(() => {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    setPendingPlayback(resumeOnTrackChangeRef.current);
+    resumeOnTrackChangeRef.current = false;
+    setIsAudioReady(false);
+    setAudioLoadFailed(false);
+  }, [activeTrack?.key]);
+
+  useEffect(() => {
+    if (!pendingPlayback || !isAudioReady || audioLoadFailed) {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    void audio.play().then(
+      () => {
+        setPendingPlayback(false);
+        setIsPlaying(true);
+      },
+      () => {
+        setIsPlaying(false);
+      }
+    );
+  }, [audioLoadFailed, isAudioReady, pendingPlayback, activeTrack?.audioUrl]);
+
+  useEffect(() => {
+    if (!isBackgroundDetailsOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const boundary = backgroundDetailsBoundaryRef.current;
+      if (!boundary || boundary.contains(event.target as Node)) {
+        return;
+      }
+      setIsBackgroundDetailsOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [isBackgroundDetailsOpen]);
+
+  useEffect(() => {
+    if (!isMusicDetailsOpen) {
+      return;
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const boundary = musicDetailsBoundaryRef.current;
+      if (!boundary || boundary.contains(event.target as Node)) {
+        return;
+      }
+      setIsMusicDetailsOpen(false);
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+    };
+  }, [isMusicDetailsOpen]);
+
+  if (!currentBackgroundLayer && !activeTrack) {
     return null;
   }
 
+  const visibleBackgroundLayer =
+    !currentBackgroundVisible && previousBackgroundLayer
+      ? previousBackgroundLayer
+      : currentBackgroundLayer;
+  const detailsBackgroundLayer = visibleBackgroundLayer ?? resolvedActiveBackground;
+  const captionPrompt = visibleBackgroundLayer?.prompt;
+  const hasCaption = Boolean(captionPrompt);
+  const hasBackgroundDetails = Boolean(
+    activeBackground?.prompt ||
+    activeBackground?.originalPhotoAssetUrl ||
+    activeBackground?.originalPhotoFilePath ||
+    activeBackground?.locationLabel ||
+    activeBackground?.specialEventLabel
+  );
+  const waveformBars = [0.38, 0.6, 0.82, 0.54, 0.28, 0.7, 0.44, 0.76, 0.5, 0.34, 0.68, 0.42];
+
+  const handleTogglePlayback = async () => {
+    const audio = audioRef.current;
+    if (!audio) {
+      setPendingPlayback(true);
+      return;
+    }
+    if (!isAudioReady) {
+      setPendingPlayback(true);
+      setAudioLoadFailed(false);
+      audio.load();
+      return;
+    }
+    if (audioLoadFailed) {
+      return;
+    }
+    if (audio.paused) {
+      setPendingPlayback(false);
+      try {
+        await audio.play();
+        setIsPlaying(true);
+      } catch {
+        setPendingPlayback(true);
+        setIsPlaying(false);
+      }
+      return;
+    }
+    setPendingPlayback(false);
+    audio.pause();
+    setIsPlaying(false);
+  };
+
+  const handleNextTrack = async () => {
+    if (musicTracks.length <= 1) {
+      return;
+    }
+    const shouldResume = isPlaying;
+    audioRef.current?.pause();
+    setIsPlaying(false);
+    setPendingPlayback(false);
+    resumeOnTrackChangeRef.current = shouldResume;
+    setActiveTrackIndex(current => (current + 1) % musicTracks.length);
+  };
+
+  const handleBackgroundRemix = async () => {
+    const remixPrompt = buildBackgroundRemixPrompt(detailsBackgroundLayer);
+    setIsLaunchingBackgroundRemix(true);
+    try {
+      let targetSessionId = normalizeText(sessionId) ?? undefined;
+      if (!targetSessionId) {
+        const initResult = await chatAPI.initSession({
+          agentId,
+          userInitiated: true,
+        });
+        targetSessionId = initResult.sessionId;
+      }
+      if (!targetSessionId) {
+        throw new Error('Failed to create a remix session');
+      }
+
+      const sendResult = await chatAPI.sendMessage(remixPrompt, agentId, targetSessionId);
+      if (!sendResult?.success) {
+        throw new Error(sendResult?.error || 'Failed to send remix request');
+      }
+
+      setIsBackgroundDetailsOpen(false);
+      setCurrentView('chat');
+      navigateToRemoteScopedChatSession(targetSessionId, { mode: 'text' });
+      toast.success('Started background remix.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to start background remix.');
+    } finally {
+      setIsLaunchingBackgroundRemix(false);
+    }
+  };
+
+  const handleRemoveBackground = async () => {
+    if (!detailsBackgroundLayer) {
+      return;
+    }
+    setIsRemovingBackground(true);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'remove_home_background',
+          agentId,
+          ...(detailsBackgroundLayer.filePath ? { filePath: detailsBackgroundLayer.filePath } : {}),
+          ...(detailsBackgroundLayer.assetUrl ? { assetUrl: detailsBackgroundLayer.assetUrl } : {}),
+        },
+        x_aglit_ai_tool_reason: 'UI: Remove saved home background personalization item',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to remove background.');
+      }
+      const nextPersonalization =
+        (result.data as { personalization?: HomePersonalization } | undefined)?.personalization ??
+        null;
+      onPersonalizationChange?.(nextPersonalization);
+      setIsBackgroundDetailsOpen(false);
+      toast.success('Removed background.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove background.');
+    } finally {
+      setIsRemovingBackground(false);
+    }
+  };
+
+  const handleRemoveMusic = async () => {
+    if (!activeTrack) {
+      return;
+    }
+    setIsRemovingMusic(true);
+    try {
+      const result = await executeTool({
+        toolName: 'p1_system',
+        args: {
+          action: 'remove_home_music',
+          agentId,
+          ...(activeTrack.filePath ? { filePath: activeTrack.filePath } : {}),
+          ...(activeTrack.assetUrl ? { assetUrl: activeTrack.assetUrl } : {}),
+        },
+        x_aglit_ai_tool_reason: 'UI: Remove saved home music personalization item',
+      });
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to remove music.');
+      }
+      const nextPersonalization =
+        (result.data as { personalization?: HomePersonalization } | undefined)?.personalization ??
+        null;
+      onPersonalizationChange?.(nextPersonalization);
+      setIsMusicDetailsOpen(false);
+      toast.success('Removed song.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove song.');
+    } finally {
+      setIsRemovingMusic(false);
+    }
+  };
+
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]">
+    <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
       {previousBackgroundLayer ? (
         <div
-          className="absolute inset-0 transition-opacity ease-out"
+          className="pointer-events-none absolute inset-0 ease-out"
           style={{
             opacity: currentBackgroundVisible ? 0 : 1,
             transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+            transform: currentBackgroundVisible ? 'scale(1.012)' : 'scale(1)',
+            transitionProperty: 'opacity, transform',
           }}
         >
           {previousBackgroundLayer.mediaType === 'video' ? (
             <SecureVideo
               src={previousBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-24"
+              className="h-full w-full object-cover opacity-38"
               muted
               autoPlay
               loop
@@ -142,37 +533,344 @@ export function HomePersonalizationPanel({ personalization }: HomePersonalizatio
           ) : (
             <SecureImage
               src={previousBackgroundLayer.assetUrl}
-              className="h-full w-full object-cover opacity-20"
+              className="h-full w-full object-cover opacity-34"
               alt=""
             />
           )}
         </div>
       ) : null}
-      <div
-        className="absolute inset-0 transition-opacity ease-out"
-        style={{
-          opacity: currentBackgroundVisible ? 1 : 0,
-          transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
-        }}
-      >
-        {currentBackgroundLayer.mediaType === 'video' ? (
-          <SecureVideo
-            src={currentBackgroundLayer.assetUrl}
-            className="h-full w-full object-cover opacity-26"
-            muted
-            autoPlay
-            loop
-            playsInline
-          />
-        ) : (
-          <SecureImage
-            src={currentBackgroundLayer.assetUrl}
-            className="h-full w-full object-cover opacity-20"
-            alt=""
-          />
-        )}
-      </div>
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
+      {currentBackgroundLayer ? (
+        <div
+          className="pointer-events-none absolute inset-0 ease-out"
+          style={{
+            opacity: currentBackgroundVisible ? 1 : 0,
+            transitionDuration: `${BACKGROUND_FADE_DURATION_MS}ms`,
+            transform: currentBackgroundVisible ? 'scale(1)' : 'scale(1.015)',
+            transitionProperty: 'opacity, transform',
+          }}
+        >
+          {currentBackgroundLayer.mediaType === 'video' ? (
+            <SecureVideo
+              src={currentBackgroundLayer.assetUrl}
+              className="h-full w-full object-cover opacity-48"
+              muted
+              autoPlay
+              loop
+              playsInline
+            />
+          ) : (
+            <SecureImage
+              src={currentBackgroundLayer.assetUrl}
+              className="h-full w-full object-cover opacity-42"
+              alt=""
+            />
+          )}
+        </div>
+      ) : null}
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.1),transparent_34%),linear-gradient(180deg,rgba(15,23,42,0.08),rgba(15,23,42,0.56))]" />
+      {hasCaption ? (
+        <div className="pointer-events-auto absolute bottom-5 left-5 z-30 max-w-[min(38rem,calc(100%-2.75rem))] pr-4 sm:bottom-6 sm:left-6">
+          <div ref={backgroundDetailsBoundaryRef} className="relative inline-block max-w-full">
+            {hasBackgroundDetails && isBackgroundDetailsOpen ? (
+              <div className="absolute bottom-full left-0 mb-2">
+                <AnchoredDialog
+                  isOpen={true}
+                  onClose={() => setIsBackgroundDetailsOpen(false)}
+                  title=""
+                  widthClassName="w-[320px]"
+                  compact
+                  hideHeader
+                  bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
+                  secondaryAction={{
+                    label: isRemovingBackground ? 'Removing...' : 'Remove',
+                    onClick: () => void handleRemoveBackground(),
+                    disabled: isRemovingBackground,
+                  }}
+                  primaryAction={{
+                    label: isLaunchingBackgroundRemix ? 'Starting...' : 'Remix',
+                    onClick: () => void handleBackgroundRemix(),
+                    disabled: isLaunchingBackgroundRemix || isRemovingBackground,
+                  }}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="dashboard-title text-sm font-semibold text-white">
+                          {buildBackgroundTitle(detailsBackgroundLayer)}
+                        </div>
+                        {detailsBackgroundLayer?.locationLabel ? (
+                          <div className="mt-1 inline-flex items-center gap-1.5 text-[11px] text-slate-300">
+                            <MapPin className="h-3.5 w-3.5 text-sky-300/90" />
+                            <span>{detailsBackgroundLayer.locationLabel}</span>
+                          </div>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
+                        onClick={() => setIsBackgroundDetailsOpen(false)}
+                        aria-label="Close dialog"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    {detailsBackgroundLayer?.originalPhotoAssetUrl ? (
+                      <div className="overflow-hidden rounded-[16px] border border-slate-800/85 bg-slate-950/65">
+                        <SecureImage
+                          src={detailsBackgroundLayer.originalPhotoAssetUrl}
+                          className="h-36 w-full object-contain bg-slate-950/35"
+                          alt="Original photo"
+                        />
+                      </div>
+                    ) : null}
+                    {detailsBackgroundLayer?.prompt ? (
+                      <div>
+                        <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-sky-300/90">
+                          Prompt
+                        </div>
+                        <p className="mt-1.5 text-[12px] leading-5 text-slate-200">
+                          {detailsBackgroundLayer.prompt}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                </AnchoredDialog>
+              </div>
+            ) : null}
+            <button
+              type="button"
+              className="max-w-full text-left"
+              onClick={() => {
+                if (hasBackgroundDetails) {
+                  setIsBackgroundDetailsOpen(open => !open);
+                }
+              }}
+            >
+              <p className="line-clamp-3 text-[clamp(10px,0.9vw,12px)] font-normal italic leading-[1.65] text-white/88 underline decoration-white/25 underline-offset-4 transition hover:text-white [text-shadow:0_8px_26px_rgba(2,6,23,0.82)]">
+                {captionPrompt}
+              </p>
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {activeTrack ? (
+        <div className="pointer-events-auto absolute bottom-4 right-4 z-40 sm:bottom-6 sm:right-6">
+          <div
+            className={`pointer-events-auto transition-transform duration-200 ${
+              isMusicPanelCollapsed ? 'translate-x-[calc(100%-2.5rem)]' : 'translate-x-0'
+            }`}
+          >
+            <div ref={musicDetailsBoundaryRef} className="relative">
+              {isMusicDetailsOpen && !isMusicPanelCollapsed ? (
+                <div className="absolute bottom-full right-0 mb-2">
+                  <AnchoredDialog
+                    isOpen={true}
+                    onClose={() => setIsMusicDetailsOpen(false)}
+                    title=""
+                    widthClassName="w-[340px]"
+                    compact
+                    hideHeader
+                    bodyClassName={`${anchoredDialogTopSectionClassName} px-3 py-3`}
+                    secondaryAction={{
+                      label: isRemovingMusic ? 'Removing...' : 'Remove',
+                      onClick: () => void handleRemoveMusic(),
+                      disabled: isRemovingMusic,
+                    }}
+                  >
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-semibold text-white">
+                            {activeTrack.title}
+                          </div>
+                          {activeTrack.artist ? (
+                            <div className="mt-1 text-[11px] text-slate-300">
+                              {activeTrack.artist}
+                            </div>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/85 text-slate-300 transition hover:border-slate-500 hover:text-white"
+                          onClick={() => setIsMusicDetailsOpen(false)}
+                          aria-label="Close dialog"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                      {activeTrack.albumArtUrl ? (
+                        <div className="overflow-hidden rounded-[18px] border border-slate-800/85 bg-slate-950/65">
+                          <SecureImage
+                            src={activeTrack.albumArtUrl}
+                            className="h-32 w-full object-cover"
+                            alt={activeTrack.title}
+                          />
+                        </div>
+                      ) : null}
+                      {activeTrack.prompt ? (
+                        <div>
+                          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
+                            Prompt
+                          </div>
+                          <p className="mt-2 text-[12px] leading-5 text-slate-200">
+                            {activeTrack.prompt}
+                          </p>
+                        </div>
+                      ) : null}
+                      {activeTrack.originalAudioUrl ? (
+                        <div>
+                          <div className="text-[11px] font-medium uppercase tracking-[0.16em] text-sky-300/90">
+                            Original audio clip
+                          </div>
+                          <SecureAudio
+                            src={activeTrack.originalAudioUrl}
+                            controls
+                            preload="metadata"
+                            className="mt-3 w-full"
+                          />
+                        </div>
+                      ) : null}
+                    </div>
+                  </AnchoredDialog>
+                </div>
+              ) : null}
+              <div className="relative flex min-w-[248px] max-w-[312px] items-center gap-3 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.18))] px-3 py-2.5 shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px]">
+                <button
+                  type="button"
+                  className={`absolute top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/18 bg-[linear-gradient(135deg,rgba(255,255,255,0.18),rgba(255,255,255,0.06))] text-white/82 shadow-[0_12px_24px_-16px_rgba(2,6,23,0.95),inset_0_1px_0_rgba(255,255,255,0.1)] backdrop-blur-[16px] transition hover:text-white ${
+                    isMusicPanelCollapsed ? '-left-3' : '-right-3'
+                  }`}
+                  onClick={() => setIsMusicPanelCollapsed(current => !current)}
+                  aria-label={
+                    isMusicPanelCollapsed ? 'Expand music player' : 'Collapse music player'
+                  }
+                >
+                  {isMusicPanelCollapsed ? (
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {isMusicPanelCollapsed ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <div className="inline-flex h-8 w-8 items-center justify-center rounded-[12px] border border-white/10 bg-slate-950/28 text-white/80">
+                        <Music4 className="h-4 w-4" />
+                      </div>
+                      <div className="text-[11px] font-medium text-white/82">
+                        {musicTracks.length} song{musicTracks.length === 1 ? '' : 's'}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-[12px] border border-white/10 bg-slate-950/28">
+                      {activeTrack.albumArtUrl ? (
+                        <SecureImage
+                          src={activeTrack.albumArtUrl}
+                          alt={activeTrack.title}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="h-full w-full bg-[radial-gradient(circle_at_top_left,rgba(125,211,252,0.35),transparent_40%),linear-gradient(135deg,rgba(15,23,42,0.75),rgba(30,41,59,0.42))]" />
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/28 text-white/82 transition hover:bg-slate-950/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => void handleTogglePlayback()}
+                      disabled={audioLoadFailed}
+                      aria-label={
+                        isPlaying ? `Pause ${activeTrack.title}` : `Play ${activeTrack.title}`
+                      }
+                    >
+                      {isPlaying ? (
+                        <Pause className="h-3.5 w-3.5" />
+                      ) : (
+                        <Play className="ml-[1px] h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    {musicTracks.length > 1 ? (
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/10 bg-slate-950/24 text-white/62 transition hover:bg-slate-950/36 hover:text-white/88"
+                        onClick={() => void handleNextTrack()}
+                        aria-label="Next generated song"
+                      >
+                        <StepForward className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      onClick={() => setIsMusicDetailsOpen(open => !open)}
+                    >
+                      <div className="truncate text-[11px] font-semibold text-white/92 underline decoration-white/20 underline-offset-4">
+                        {activeTrack.title}
+                      </div>
+                      <div
+                        className="mt-1.5 flex h-[16px] items-end gap-[3px]"
+                        aria-label={activeTrack.title}
+                      >
+                        {waveformBars.map((level, index) => (
+                          <span
+                            key={`${activeTrack.key}-wave-${index}`}
+                            className={`${isPlaying ? 'animate-pulse' : ''} w-[3px] rounded-full bg-gradient-to-t from-sky-950/65 via-sky-300/80 to-white/92`}
+                            style={{
+                              height: `${Math.round(7 + level * 12)}px`,
+                              opacity: audioLoadFailed
+                                ? 0.2
+                                : pendingPlayback
+                                  ? 0.45
+                                  : 0.62 + level * 0.28,
+                              animationDelay: `${index * 55}ms`,
+                            }}
+                          />
+                        ))}
+                      </div>
+                    </button>
+                  </>
+                )}
+                <SecureAudio
+                  ref={audioRef}
+                  src={activeTrack.audioUrl}
+                  preload="auto"
+                  className="pointer-events-none absolute h-0 w-0 opacity-0"
+                  onEnded={() => setIsPlaying(false)}
+                  onPause={() => setIsPlaying(false)}
+                  onPlay={() => setIsPlaying(true)}
+                  onLoadedMetadata={() => {
+                    setIsAudioReady(true);
+                    setAudioLoadFailed(false);
+                  }}
+                  onCanPlay={() => {
+                    setIsAudioReady(true);
+                    setAudioLoadFailed(false);
+                    if (!pendingPlayback) {
+                      return;
+                    }
+                    void audioRef.current?.play().then(
+                      () => {
+                        setPendingPlayback(false);
+                        setIsPlaying(true);
+                      },
+                      () => {
+                        setIsPlaying(false);
+                      }
+                    );
+                  }}
+                  onError={() => {
+                    setAudioLoadFailed(true);
+                    setIsAudioReady(false);
+                    setPendingPlayback(false);
+                    setIsPlaying(false);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

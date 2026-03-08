@@ -253,13 +253,14 @@ export class ChatTool extends ChatInvocationTool {
 
       if (agentId) {
         try {
-          const { getActiveProviderInvocations, invokeSession } =
+          const { getActiveProviderInvocations, invokeSession, wasSessionUserCancelled } =
             await import('../../../../chat/chat-orchestrator-service');
           const hasRunningInvocation = getActiveProviderInvocations(true).some(
             entry => entry.sessionId === sessionId && entry.status === 'active'
           );
+          const manuallyStopped = wasSessionUserCancelled(sessionId);
 
-          if (!hasRunningInvocation) {
+          if (!hasRunningInvocation && !manuallyStopped) {
             const agentConfig = await this.agentService.getAgent(agentId);
             const sessionPath = path.join(
               PathManager.getUserDataPath(),
@@ -312,6 +313,10 @@ export class ChatTool extends ChatInvocationTool {
                 `⚠️ [ChatTool] Session ${sessionId} inactive, but no provider resolved. Falling back to queue_message behavior.`
               );
             }
+          } else if (manuallyStopped) {
+            console.log(
+              `⏸️ [ChatTool] Session ${sessionId} was manually stopped; queue_message will remain queued until an explicit user follow-up`
+            );
           }
         } catch (resumeError) {
           console.warn('⚠️ [ChatTool] Failed to inspect active session state:', resumeError);

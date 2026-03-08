@@ -146,6 +146,9 @@ const navigateTo = async (
     args: {
       action: 'navigate',
       url,
+      openInBackground: true,
+      background: true,
+      active: false,
       ...(input.windowId ? { windowId: input.windowId } : {}),
       ...(input.browserProfileId ? { browserProfileId: input.browserProfileId } : {}),
       ...(input.browserType ? { browserType: input.browserType } : {}),

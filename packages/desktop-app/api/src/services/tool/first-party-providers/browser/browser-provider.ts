@@ -496,13 +496,6 @@ export class BrowserProvider {
         toolArgs.tabId !== undefined &&
         toolArgs.tabId !== null &&
         String(toolArgs.tabId).trim() !== '';
-      const browserTargetProvided = Boolean(suppliedBrowserId) || suppliedTabId;
-      if (isSessionNavigationOperation) {
-        // Preserve whether targeting was explicitly provided by the user.
-        toolArgs.__aglitBrowserTargetProvided = browserTargetProvided;
-        // For extension-backed navigation, open a new tab when no explicit target was provided.
-        toolArgs.__aglitOpenInNewTab = !browserTargetProvided;
-      }
       const conversationKey = this.getConversationKey(context);
 
       let resolvedBrowserId: string | undefined;

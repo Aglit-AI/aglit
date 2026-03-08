@@ -4,6 +4,19 @@ import { memo } from 'react';
 
 import { X } from 'lucide-react';
 
+export const anchoredDialogTopSectionClassName = 'border-b border-slate-800/85 bg-slate-950/45';
+export const anchoredDialogFooterSectionClassName = 'border-t border-slate-700/80 bg-slate-900/98';
+export const anchoredDialogSecondaryButtonClassName =
+  'rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+export const anchoredDialogPrimaryButtonClassName =
+  'rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50';
+
+export interface AnchoredDialogAction {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
 interface AnchoredDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -18,7 +31,10 @@ interface AnchoredDialogProps {
   hideHeader?: boolean;
   uniformSurface?: boolean;
   children?: React.ReactNode;
+  content?: React.ReactNode;
   footer?: React.ReactNode;
+  primaryAction?: AnchoredDialogAction;
+  secondaryAction?: AnchoredDialogAction;
 }
 
 export const AnchoredDialog = memo(function AnchoredDialog({
@@ -35,7 +51,10 @@ export const AnchoredDialog = memo(function AnchoredDialog({
   hideHeader = false,
   uniformSurface = false,
   children,
+  content,
   footer,
+  primaryAction,
+  secondaryAction,
 }: AnchoredDialogProps) {
   const { t } = useTypedTranslation();
 
@@ -43,13 +62,41 @@ export const AnchoredDialog = memo(function AnchoredDialog({
     return null;
   }
 
+  const resolvedContent = content ?? children;
+  const resolvedFooter =
+    footer ??
+    (primaryAction || secondaryAction ? (
+      <div className="flex items-center justify-end gap-2">
+        {secondaryAction ? (
+          <button
+            type="button"
+            className={anchoredDialogSecondaryButtonClassName}
+            onClick={secondaryAction.onClick}
+            disabled={secondaryAction.disabled}
+          >
+            {secondaryAction.label}
+          </button>
+        ) : null}
+        {primaryAction ? (
+          <button
+            type="button"
+            className={anchoredDialogPrimaryButtonClassName}
+            onClick={primaryAction.onClick}
+            disabled={primaryAction.disabled}
+          >
+            {primaryAction.label}
+          </button>
+        ) : null}
+      </div>
+    ) : null);
+
   return (
     <div
       className={`${widthClassName} overflow-hidden ${compact ? 'rounded-[22px]' : 'rounded-[28px]'} border border-slate-700/85 bg-slate-950/98 shadow-[0_28px_84px_-38px_rgba(0,0,0,0.82)] backdrop-blur-xl ${className ?? ''}`.trim()}
     >
       {!hideHeader ? (
         <div
-          className={`relative ${uniformSurface ? '' : 'border-b border-slate-800/85 bg-slate-950/45'} ${compact ? 'px-3 py-3' : 'px-4 py-4'} ${headerClassName ?? ''}`.trim()}
+          className={`relative ${uniformSurface ? '' : anchoredDialogTopSectionClassName} ${compact ? 'px-3 py-3' : 'px-4 py-4'} ${headerClassName ?? ''}`.trim()}
         >
           <button
             type="button"
@@ -73,12 +120,14 @@ export const AnchoredDialog = memo(function AnchoredDialog({
           ) : null}
         </div>
       ) : null}
-      {children ? <div className={bodyClassName ?? 'px-4 py-4'}>{children}</div> : null}
-      {footer ? (
+      {resolvedContent ? (
+        <div className={bodyClassName ?? 'px-4 py-4'}>{resolvedContent}</div>
+      ) : null}
+      {resolvedFooter ? (
         <div
-          className={`${uniformSurface ? '' : 'border-t border-slate-700/80 bg-slate-900/98'} px-4 py-4 ${footerClassName ?? ''}`.trim()}
+          className={`${uniformSurface ? '' : anchoredDialogFooterSectionClassName} px-4 py-4 ${footerClassName ?? ''}`.trim()}
         >
-          {footer}
+          {resolvedFooter}
         </div>
       ) : null}
     </div>

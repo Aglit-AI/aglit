@@ -191,7 +191,7 @@ const SECTION_ROWS_RETURN_FORMAT = `{
 }`;
 
 const CHATGPT_SHARED_GUIDANCE = [
-  'Use this skill when ChatGPT work should be driven through direct browser/desktop steps instead of the custom web wrapper.',
+  'Prefer `custom_web_chatgpt` first for ChatGPT tasks when that tool is available. Use this skill to continue or recover with direct browser/desktop steps when the custom tool needs help.',
   'Reuse the current ChatGPT tab when possible. Stay in the same conversation or Images workspace unless the page is clearly broken.',
   'Work in Chrome when possible. ChatGPT upload flows, images mode, and Google account chooser handling are most stable there.',
   'Treat login gates, consent dialogs, and plan or upsell prompts separately. Clear only obvious consent UI; do not accept upgrade prompts unless the user asked for that.',
@@ -203,6 +203,7 @@ const CHATGPT_SHARED_GUIDANCE = [
   'For uploads, click the visible add/upload/attach/photo control first so the real file input is mounted before selecting a file.',
   'After a file select, verify attachment evidence exists before submitting: a mounted file input with `files.length > 0`, an attachment chip, a thumbnail, or a pending upload indicator.',
   'For image output, do not treat an in-progress placeholder as success. Wait for the assistant turn and the final image element or downloadable asset.',
+  'ChatGPT image generation and edits often take a while. If `custom_web_chatgpt` already returned a `windowId` or tab, keep checking that same returned tab/window for the final image before declaring failure or starting a duplicate fallback flow.',
 ].join('\n');
 
 const CHATGPT_PROMPT_GUIDANCE = [
@@ -225,9 +226,10 @@ const CHATGPT_IMAGE_UPLOAD_GUIDANCE = [
 ].join('\n');
 
 const SUNO_SHARED_GUIDANCE = [
-  'Use this skill when Suno work should be driven through direct browser/desktop steps instead of the custom web wrapper.',
+  'Prefer `custom_web_suno` first for Suno tasks when that tool is available. Use this skill to continue or recover with direct browser/desktop steps when the custom tool needs help.',
   'Reuse the existing Suno tab or window whenever possible. Keep working in the same song, create, or library tab instead of starting over unless the page is clearly broken.',
   'Work in Chrome when possible. Suno flows and Google account chooser handling are most stable there.',
+  'If the song is based on an article, news story, webpage, or attached text, read the source content first and carry forward concrete facts, names, places, stakes, and tone. Do not generate from a headline or search snippet alone when fuller source text is available.',
   'Treat login, consent, and upgrade blockers separately: a sign-in gate should trigger the login actions; a TOS or consent modal should be dismissed only if it is a clear Suno consent step; an upgrade or paywall should not be accepted silently.',
   'For visible blockers, inspect buttons and links under `button`, `a`, `[role="button"]`, `[role="link"]`, and buttons inside `[role="dialog"]`. Match text, `aria-label`, and `title`.',
   'For TOS and consent banners, prefer buttons whose combined text contains `accept`, `agree`, `continue`, `got it`, or `dismiss`, but only when the surrounding dialog is clearly Suno consent, cookie, or TOS UI.',
@@ -237,16 +239,21 @@ const SUNO_SHARED_GUIDANCE = [
   'If Google AccountChooser lands on a bad-request page, recover by navigating to `https://accounts.google.com/AccountChooser` and retrying the account selection.',
   'For upload flows, do not rely on bare `input[type="file"]` immediately. First click the visible Audio Input, Upload, Add, or File control so the real file input is mounted.',
   'Before audio upload, prefer a cropped music-only clip with spoken commands removed. If the clip is large, re-encode to MP3 first.',
+  'Suno generation can take a while to surface below `My Workspace`. If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window and the workspace area before declaring failure or starting a duplicate fallback flow.',
 ].join('\n');
 
 const SUNO_SONG_FORM_GUIDANCE = [
   'Open `https://suno.com/create`.',
-  'Fill the main prompt field using the first matching selector: `textarea`, `[contenteditable="true"]`, or `input[type="text"]`.',
-  'If lyrics are provided, target `textarea[placeholder*="lyrics" i]`, `textarea[aria-label*="lyrics" i]`, or `[contenteditable="true"][aria-label*="lyrics" i]`.',
-  'If style is provided, target `input[placeholder*="style" i]`, `input[aria-label*="style" i]`, or `textarea[placeholder*="style" i]`.',
-  'If title is provided, target `input[placeholder*="title" i]` or `input[aria-label*="title" i]`.',
+  'If the workflow needs lyrics, style, or title fields, switch Suno into `Advanced` mode first.',
+  'If lyrics are provided, click the `Lyric` control so the lyrics-oriented form is visible before filling any fields.',
+  'In lyric mode, treat the textarea whose placeholder mentions `Write some lyrics` or `leave blank for instrumental` as the canonical lyrics field.',
+  'When lyrics are provided by the user or prepared earlier in the workflow, treat them as the source text to preserve. Keep the lyrics substantially intact unless the user explicitly asked for a rewrite, shortening, or a different lyrical treatment.',
+  'When lyrics are present, use the prompt and style fields to guide arrangement, genre, instrumentation, and mood around those lyrics rather than replacing the lyrical content.',
+  'Treat the other visible descriptive textarea in `Advanced` mode as the style/direction field, and the input with placeholder `Song Title (Optional)` as the title field.',
+  'If the workflow has no lyrics, use the main visible prompt textarea for the concept and mood description instead.',
   'If instrumental mode is requested, click a `button` or `[role="button"]` whose visible text is exactly `instrumental`.',
-  'Submit by finding buttons whose text or `aria-label` contains `create` or `generate`. Prefer the first candidate that is not `disabled` and does not have `aria-disabled="true"`.',
+  'After filling fields, verify the visible values actually stuck before submitting. If the form rerendered and lost the text, refill it instead of pressing submit.',
+  'Submit by preferring the real bottom `Create` button whose `aria-label` mentions `Create song`. Exclude workspace-management controls such as `Create New Workspace` and helper controls such as `Generate random song description`.',
   'If the submit button exists but stays disabled, wait and retry instead of refreshing immediately.',
 ].join('\n');
 
@@ -305,6 +312,10 @@ const buildWebsiteActionDescription = (spec: BasicWebsiteSeedSpec, action: strin
       return `Search logs in ${spec.name}`;
     case 'find_food':
       return `Find food on ${spec.name}`;
+    case 'get_restaurant_details':
+      return `Get restaurant details from ${spec.name}`;
+    case 'make_cart':
+      return `Make setup-only cart on ${spec.name}`;
     case 'imagine':
       return `Create image in ${spec.name}`;
     case 'compose':
@@ -516,6 +527,46 @@ Search text templates:
     );
   }
 
+  if (action === 'get_restaurant_details') {
+    return withReturnDataFormat(
+      'Open the requested restaurant page, collect ratings/review context/top dishes, and return concise restaurant details.',
+      `{
+  "restaurant": {
+    "title": "<restaurant name>",
+    "url": "<restaurant url>",
+    "rating": "<rating>",
+    "reviewCount": "<review count>",
+    "price": "<price range>",
+    "topDishes": ["<dish>"],
+    "reviewSnippets": ["<short review excerpt>"]
+  }
+}`
+    );
+  }
+
+  if (action === 'make_cart') {
+    return withReturnDataFormat(
+      'Open the best matching DoorDash restaurant, but do not place an order. Return a checklist-only cart suggestion and top dishes when sign-in is unavailable.',
+      `{
+  "restaurant": {
+    "title": "<restaurant name>",
+    "url": "<restaurant url>"
+  },
+  "loginState": "signed_in | signed_out | unknown",
+  "mode": "checklist_only | top_dishes_only",
+  "cartChecklist": [
+    {
+      "name": "<item name>",
+      "selected": false,
+      "source": "suggested | top_dish | menu"
+    }
+  ],
+  "topDishes": ["<dish>"],
+  "note": "<confirmation that nothing was ordered>"
+}`
+    );
+  }
+
   if (action === 'compose') {
     return 'Open compose UI, fill requested fields, and leave draft ready unless explicit send is requested.';
   }
@@ -714,7 +765,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
       'search',
     ],
     content: [
-      'Use this skill for ChatGPT when button-by-button browser automation is more reliable than the custom web wrapper.',
+      'Prefer `custom_web_chatgpt` first. Use this skill when button-by-button browser automation is needed to continue or recover after the custom tool path.',
       CHATGPT_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://chatgpt.com/` for asking and image generation/editing, existing conversation URLs for follow-up work, and the ChatGPT sidebar or search UI for conversation lookup.',
       'If the current ChatGPT tab is already on the right conversation or workspace, continue there rather than opening a new tab.',
@@ -750,6 +801,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           CHATGPT_PROMPT_GUIDANCE,
           'Prefer ChatGPT Images mode when visible before submitting the prompt.',
           'After submit, wait for the final generated image to appear. Ignore interim placeholders, progress text, or partial thumbnails.',
+          'If `custom_web_chatgpt` already returned a `windowId` or tab, inspect that same returned tab/window while the image is still rendering instead of switching to a separate flow too early.',
           'Return the strongest final image URL or downloaded image artifact only after the image is clearly complete.',
         ].join('\n'),
         tags: ['chatgpt', 'image', 'generate', 'text-to-image', 'create'],
@@ -763,6 +815,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           CHATGPT_IMAGE_UPLOAD_GUIDANCE,
           'After the image is attached, enter the edit prompt in the main composer. For cleanup or 3D-prep requests, be explicit about removing the background, isolating the subject, preserving the full body, and keeping the framing centered when applicable.',
           'Submit only after attachment verification succeeds.',
+          'Edits can take a while. If `custom_web_chatgpt` already returned a `windowId` or tab, keep checking that same returned tab/window before assuming the edit failed.',
           'After submit, wait for the final edited image to appear and prefer a real downloaded file or final image URL over a thumbnail-only result.',
         ].join('\n'),
         tags: [
@@ -852,7 +905,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
     website: 'suno.com',
     tags: ['suno', 'music', 'audio', 'songwriting', 'web', 'login', 'google'],
     content: [
-      'Use this skill for Suno when button-by-button browser automation is more reliable than the custom web wrapper.',
+      'Prefer `custom_web_suno` first. Use this skill when button-by-button browser automation is needed to continue or recover after the custom tool path.',
       SUNO_SHARED_GUIDANCE,
       'Prefer these page targets by action: `https://suno.com/create` for generation and audio upload, `https://suno.com/library` for browsing or searching existing songs, and `https://suno.com/song/<id>` for play, edit, remix, extend, and download flows.',
       'If the current Suno tab is already on the right page, continue in that tab rather than opening a new one.',
@@ -876,6 +929,9 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
         description: 'Create a new Suno song from prompt, lyrics, style, and title fields',
         content: [
           SUNO_SONG_FORM_GUIDANCE,
+          'When converting an article into a song, first prepare the article-grounded lyrics or source text outside Suno, then paste those lyrics into the lyrics field and keep them substantially intact.',
+          'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window after submit; new songs often appear lower in `My Workspace` rather than in the first visible area.',
+          'Do not accept an old workspace song as success just because a `/song/<id>` link is visible. Capture the pre-submit song IDs first, then require a genuinely new result or a returned song page whose title still matches the requested title closely.',
           'After submit, stay on the page and wait for either a new song card or a `/song/<id>` result page to appear.',
         ].join('\n'),
         tags: ['suno', 'generate', 'song', 'lyrics'],
@@ -888,7 +944,8 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'Prepare the clip first: crop out spoken commands and long silence; convert to MP3 if the file is large.',
           SUNO_AUDIO_UPLOAD_GUIDANCE,
           'Capture the set of visible `/song/<id>` links before submit so you can distinguish the new result from older songs already on the page.',
-          'If Suno never surfaces a new `/song/<id>` link after upload, treat that as an incomplete generation rather than silently succeeding.',
+          'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window and scroll the `My Workspace` area before assuming the upload flow failed.',
+          'If Suno never surfaces a new `/song/<id>` link after upload, or it only surfaces an older unrelated workspace song, treat that as an incomplete generation rather than silently succeeding.',
         ].join('\n'),
         tags: ['suno', 'generate', 'audio-upload', 'humming', 'song'],
       },
@@ -2445,7 +2502,14 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
     name: 'DoorDash',
     website: 'doordash.com',
     tags: ['delivery', 'food'],
-    actions: ['open', 'find_food'],
+    actions: ['open', 'find_food', 'make_cart'],
+  }),
+  createBasicWebsiteSeedSkill({
+    id: 'seed_custom_web_yelp',
+    name: 'Yelp',
+    website: 'yelp.com',
+    tags: ['reviews', 'food', 'restaurants'],
+    actions: ['open', 'find_food', 'get_restaurant_details'],
   }),
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_facebook',

@@ -39,6 +39,29 @@ const getPromptClampClassName = (promptLines: 1 | 2 | 3): string => {
   }
 };
 
+export const sanitizeDisplayLocationLabel = (value?: string | null): string | null => {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const normalized = value.replace(/\s+/g, ' ').trim();
+  if (!normalized) {
+    return null;
+  }
+  if (
+    /[\\/]/.test(normalized) ||
+    /^[A-Za-z]:/.test(normalized) ||
+    /icloud|packages|thumbshigh|thumbslow|localcache|appdata|onedrive/i.test(normalized) ||
+    /_[a-z0-9]{8,}/i.test(normalized)
+  ) {
+    return null;
+  }
+  const digitCount = (normalized.match(/\d/g) || []).length;
+  if (digitCount >= 6 || normalized.length > 48) {
+    return null;
+  }
+  return normalized;
+};
+
 export function HomeBackgroundLocationBadge({
   background,
   className,
@@ -46,8 +69,7 @@ export function HomeBackgroundLocationBadge({
   background?: HomeBackgroundPersonalization | null;
   className?: string;
 }) {
-  const locationLabel =
-    typeof background?.locationLabel === 'string' ? background.locationLabel.trim() : '';
+  const locationLabel = sanitizeDisplayLocationLabel(background?.locationLabel);
   if (!locationLabel) {
     return null;
   }
@@ -112,16 +134,17 @@ export function HomeBackgroundOverlayCard({
   multilinePrompt = false,
   leadingIcon: LeadingIcon,
   promptLines = 1,
+  useGlassStyle = false,
 }: {
   background?: HomeBackgroundPersonalization | null;
   className?: string;
   multilinePrompt?: boolean;
   leadingIcon?: LucideIcon;
   promptLines?: 1 | 2 | 3;
+  useGlassStyle?: boolean;
 }) {
   const prompt = truncatePrompt(background?.prompt, 92);
-  const locationLabel =
-    typeof background?.locationLabel === 'string' ? background.locationLabel.trim() : '';
+  const locationLabel = sanitizeDisplayLocationLabel(background?.locationLabel);
   const previewAssetUrl =
     toResolvedAssetUrl(background?.assetUrl) || toResolvedAssetUrl(background?.thumbnailAssetUrl);
   const overlayBackdropAssetUrl = previewAssetUrl;
@@ -132,7 +155,11 @@ export function HomeBackgroundOverlayCard({
 
   return (
     <div
-      className={`pointer-events-none relative flex max-w-[208px] items-center gap-2 overflow-hidden rounded-[16px] bg-slate-950/86 p-1.5 text-slate-100 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl ${className ?? ''}`.trim()}
+      className={`pointer-events-none relative flex max-w-[208px] items-center gap-2 overflow-hidden rounded-[16px] p-1.5 text-slate-100 ${
+        useGlassStyle
+          ? 'bg-white/[0.10] shadow-[0_24px_60px_-34px_rgba(0,0,0,0.88)] backdrop-blur-[22px]'
+          : 'bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl'
+      } ${className ?? ''}`.trim()}
     >
       {overlayBackdropAssetUrl ? (
         <>
@@ -143,7 +170,13 @@ export function HomeBackgroundOverlayCard({
               alt=""
             />
           </div>
-          <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(2,6,23,0.42),rgba(2,6,23,0.82))]" />
+          <div
+            className={`absolute inset-0 ${
+              useGlassStyle
+                ? 'bg-[radial-gradient(circle_at_top_left,rgba(255,255,255,0.14),transparent_34%),linear-gradient(135deg,rgba(2,6,23,0.22),rgba(2,6,23,0.56))]'
+                : 'bg-[linear-gradient(135deg,rgba(2,6,23,0.42),rgba(2,6,23,0.82))]'
+            }`}
+          />
         </>
       ) : null}
 

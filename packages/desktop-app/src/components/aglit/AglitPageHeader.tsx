@@ -59,6 +59,9 @@ export function AglitPageHeader({
   const textBlockClassName = centerText
     ? 'min-w-0 flex flex-col items-center text-center'
     : 'min-w-0';
+  const titleRowClassName = centerText
+    ? 'mx-auto flex w-full max-w-[640px] items-center justify-center gap-2 sm:gap-3'
+    : 'flex items-center gap-3';
   const titleFontClassName = useCursiveTitle ? 'chat-title-script' : '';
 
   return (
@@ -97,17 +100,19 @@ export function AglitPageHeader({
           )
         ) : null}
         <div className={textBlockClassName}>
-          <h1
-            className={`${titleClassName} ${titleTrackingClassName} ${titleFontClassName} font-semibold leading-tight text-slate-50`}
-            style={
-              titleStyle ??
-              (useManropeTitle
-                ? { fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif' }
-                : undefined)
-            }
-          >
-            {title}
-          </h1>
+          <div className={titleRowClassName}>
+            <h1
+              className={`${titleClassName} ${titleTrackingClassName} ${titleFontClassName} font-semibold leading-tight text-slate-50`}
+              style={
+                titleStyle ??
+                (useManropeTitle
+                  ? { fontFamily: '"Sora", "Manrope", "Segoe UI", sans-serif' }
+                  : undefined)
+              }
+            >
+              {title}
+            </h1>
+          </div>
           {description ? (
             <p
               className={`mt-1 max-w-2xl ${compactText ? 'text-xs' : 'text-sm'} text-slate-400 ${centerText ? 'mx-auto' : ''}`}

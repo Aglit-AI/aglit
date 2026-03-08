@@ -1,9 +1,68 @@
 #!/usr/bin/env -S npx ts-node
-import type { DoordashToolInput, DoordashToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
 import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
 
-type DoordashAction = DoordashToolInput['action'];
+type BrowserType = 'chrome' | 'safari' | 'firefox' | 'edge';
+type DoordashAction = 'open' | 'find_food' | 'make_cart';
+type LoginState = 'signed_in' | 'signed_out' | 'unknown';
+type CartMode = 'cart_created' | 'checklist_only' | 'top_dishes_only';
+
+type DoorDashRestaurant = {
+  title: string;
+  url?: string | null;
+  rating?: number | null;
+  price?: string | null;
+  deliveryTime?: string | null;
+  imageUrl?: string | null;
+};
+
+type DoorDashMenuItem = {
+  name: string;
+  price?: string | null;
+};
+
+type DoorDashCartItemResult = {
+  requestedName: string;
+  added: boolean;
+  matchedName?: string | null;
+  price?: string | null;
+  reason?: string;
+};
+
+type DoorDashToolOutput = {
+  success: boolean;
+  action: DoordashAction;
+  query?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+    indexPath?: string;
+    indexUri?: string;
+    windowId?: string;
+  };
+  data?: {
+    page?: number;
+    restaurants?: DoorDashRestaurant[];
+    restaurant?: {
+      title?: string;
+      url?: string;
+      imageUrl?: string | null;
+    };
+    loginState?: LoginState;
+    mode?: CartMode;
+    menuItems?: DoorDashMenuItem[];
+    topDishes?: string[];
+    cartChecklist?: Array<{ name: string; selected: boolean; source: string }>;
+    itemsAdded?: DoorDashCartItemResult[];
+    itemsSkipped?: DoorDashCartItemResult[];
+    note?: string;
+  };
+  error?: string;
+};
 
 type NavigationResult = {
   windowId: string;
@@ -18,6 +77,20 @@ type ViewSummary = {
   indexPath?: string;
   indexUri?: string;
   windowId?: string;
+};
+
+type NormalizedInput = {
+  action: DoordashAction;
+  query?: string;
+  restaurantName?: string;
+  restaurantUrl?: string;
+  items: string[];
+  maxItems: number;
+  page: number;
+  windowId?: string;
+  browserType?: BrowserType;
+  displayNumber?: number;
+  returnView: boolean;
 };
 
 const BASE_URL = 'https://www.doordash.com';
@@ -42,35 +115,39 @@ const parseBoolean = (value: unknown): boolean | undefined => {
   return value;
 };
 
+const normalizeStringList = (value: unknown): string[] => {
+  if (!Array.isArray(value)) return [];
+  return value.map(entry => (typeof entry === 'string' ? entry.trim() : '')).filter(Boolean);
+};
+
 const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.toLowerCase();
   return normalized.includes('timed out') || normalized.includes('timeout');
 };
 
-type NormalizedInput = DoordashToolInput & {
-  action: DoordashAction;
-  returnView: boolean;
-  page: number;
-};
-
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
   const action = (parseString(raw.action) || 'open') as DoordashAction;
-  const allowed: DoordashAction[] = ['open', 'find_food'];
+  const allowed: DoordashAction[] = ['open', 'find_food', 'make_cart'];
   if (!allowed.includes(action)) {
     throw new Error(`Unsupported action "${action}".`);
   }
 
   const page = parseNumber(raw.page);
+  const maxItems = parseNumber(raw.maxItems);
 
   return {
     action,
     query: parseString(raw.query),
+    restaurantName: parseString(raw.restaurantName),
+    restaurantUrl: parseString(raw.restaurantUrl),
+    items: normalizeStringList(raw.items),
+    maxItems: maxItems && maxItems > 0 ? Math.min(Math.floor(maxItems), 12) : 5,
+    page: page && page > 0 ? Math.floor(page) : 1,
     windowId: parseString(raw.windowId),
-    browserType: parseString(raw.browserType) as DoordashToolInput['browserType'],
+    browserType: parseString(raw.browserType) as BrowserType | undefined,
     displayNumber: parseNumber(raw.displayNumber),
     returnView: parseBoolean(raw.returnView) ?? false,
-    page: page && page > 0 ? Math.floor(page) : 1,
   };
 };
 
@@ -88,6 +165,9 @@ const navigateTo = async (
         action: 'navigate',
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+        background: true,
+        active: false,
         ...(input.windowId ? { windowId: input.windowId } : {}),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -121,6 +201,17 @@ const navigateTo = async (
   };
 };
 
+const runBrowserScript = async (windowId: string, code: string, reason: string) => {
+  const response = await runTool({
+    toolName: 'p1_browser',
+    args: { action: 'execute_javascript', windowId, code },
+    reason,
+    timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+  });
+  const result = unwrapToolResult(response);
+  return result?.returnValue ?? result?.structuredResponse?.result ?? result?.result ?? result;
+};
+
 const captureView = async (appId: string | undefined, reason: string): Promise<ViewSummary> => {
   if (!appId) return {};
   const response = await runTool({
@@ -140,17 +231,14 @@ const captureView = async (appId: string | undefined, reason: string): Promise<V
 };
 
 const clickNextPage = async (windowId: string | undefined, page: number): Promise<boolean> => {
-  // Use JavaScript-only approach for pagination (less invasive than native clicks)
   const jsCode = `(() => {
-  // Try multiple selectors for next page button
   const selectors = [
     '[aria-label="Next"]',
     '[aria-label="Next page"]',
     'a[rel="next"]',
     'button[aria-label*="next" i]',
     '[data-testid="pagination-next"]',
-    '.pagination-next',
-    'a:has(svg[aria-label*="next" i])'
+    '.pagination-next'
   ];
 
   for (const selector of selectors) {
@@ -161,7 +249,6 @@ const clickNextPage = async (windowId: string | undefined, page: number): Promis
     }
   }
 
-  // Fallback: find any element with "next" in its accessible name
   const allButtons = Array.from(document.querySelectorAll('button, a, [role="button"]'));
   for (const btn of allButtons) {
     const label = btn.getAttribute('aria-label')?.toLowerCase() || '';
@@ -177,21 +264,19 @@ const clickNextPage = async (windowId: string | undefined, page: number): Promis
   return { success: false };
 })()`;
 
-  const response = await runTool({
-    toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code: jsCode },
-    reason: `Navigate to DoorDash page ${page}`,
-  });
-  const result = unwrapToolResult(response);
-  const jsResult = result?.result ?? result;
-  return Boolean(jsResult?.success);
+  const result = await runBrowserScript(
+    windowId || '',
+    jsCode,
+    `Navigate to DoorDash page ${page}`
+  );
+  return Boolean(result?.success);
 };
 
 const buildSearchUrl = (query: string): string => {
   return `${BASE_URL}/search/store/${encodeURIComponent(query)}`;
 };
 
-const collectRestaurants = async (windowId: string) => {
+const collectRestaurants = async (windowId: string): Promise<DoorDashRestaurant[]> => {
   const script = `(() => {
   const normalize = value => (value || '').toString().trim().replace(/\\s+/g, ' ');
   const toNumber = value => {
@@ -202,12 +287,11 @@ const collectRestaurants = async (windowId: string) => {
   };
   const pushResult = (results, seen, entry) => {
     if (!entry || !entry.title) return;
-    const key = entry.title.toLowerCase();
+    const key = (entry.url || entry.title).toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     results.push(entry);
   };
-
   const addFromItem = (results, seen, item) => {
     if (!item || typeof item !== 'object') return;
     const title = normalize(
@@ -248,81 +332,19 @@ const collectRestaurants = async (windowId: string) => {
       rating,
       price: price || null,
       deliveryTime: deliveryTime || null,
+      imageUrl: normalize(item.imageUrl || item.coverImgUrl || item.storeHeaderImageUrl) || null
     });
   };
 
   const results = [];
   const seen = new Set();
+  const globals = [
+    window.__NEXT_DATA__,
+    window.__INITIAL_STATE__,
+    window.__PRELOADED_STATE__,
+    window.__APOLLO_STATE__
+  ];
 
-  const ldScripts = Array.from(document.querySelectorAll('script[type=\"application/ld+json\"]'));
-  for (const script of ldScripts) {
-    try {
-      const data = JSON.parse(script.textContent || '{}');
-      const items = Array.isArray(data) ? data : [data];
-      for (const entry of items) {
-        if (!entry || typeof entry !== 'object') continue;
-        if (entry['@type'] === 'ItemList' && Array.isArray(entry.itemListElement)) {
-          for (const item of entry.itemListElement) {
-            addFromItem(results, seen, item.item || item);
-          }
-        }
-        if (entry['@type'] === 'Restaurant') {
-          addFromItem(results, seen, entry);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  const nextDataEl = document.getElementById('__NEXT_DATA__');
-  const nextDataRaw = nextDataEl?.textContent || null;
-  const nextDataObj = window.__NEXT_DATA__ || null;
-  const nextCandidates = [nextDataRaw, nextDataObj];
-  for (const candidate of nextCandidates) {
-    if (!candidate) continue;
-    try {
-      const nextData = typeof candidate === 'string' ? JSON.parse(candidate) : candidate;
-      const stack = [nextData];
-      let scanned = 0;
-      while (stack.length && scanned < 4000) {
-        const node = stack.pop();
-        scanned += 1;
-        if (!node || typeof node !== 'object') continue;
-        if (Array.isArray(node)) {
-          for (const item of node) stack.push(item);
-          continue;
-        }
-        if (Array.isArray(node.storeResults)) {
-          for (const item of node.storeResults) {
-            addFromItem(results, seen, item.store || item);
-          }
-        }
-        if (Array.isArray(node.stores)) {
-          for (const item of node.stores) {
-            addFromItem(results, seen, item.store || item);
-          }
-        }
-        if (Array.isArray(node.results)) {
-          for (const item of node.results) {
-            addFromItem(results, seen, item.store || item);
-          }
-        }
-        const embedded =
-          node.store || node.storeInfo || node.merchant || node.business || node.restaurant || node;
-        if (embedded && typeof embedded === 'object') {
-          addFromItem(results, seen, embedded);
-        }
-        for (const value of Object.values(node)) {
-          stack.push(value);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  const globals = [window.__APOLLO_STATE__, window.__PRELOADED_STATE__, window.__INITIAL_STATE__];
   for (const global of globals) {
     if (!global || typeof global !== 'object') continue;
     const stack = [global];
@@ -351,169 +373,407 @@ const collectRestaurants = async (windowId: string) => {
     }
   }
 
-  const scriptTags = Array.from(document.querySelectorAll('script'));
-  for (const tag of scriptTags) {
-    const text = tag.textContent || '';
-    if (!text) continue;
-    const match =
-      text.match(/__APOLLO_STATE__\\s*=\\s*(\\{.*\\});?/s) ||
-      text.match(/__PRELOADED_STATE__\\s*=\\s*(\\{.*\\});?/s) ||
-      text.match(/__INITIAL_STATE__\\s*=\\s*(\\{.*\\});?/s);
-    if (!match) continue;
-    try {
-      let parsed;
-      try {
-        parsed = JSON.parse(match[1]);
-      } catch {
-        parsed = Function('return ' + match[1])();
-      }
-      const stack = [parsed];
-      let scanned = 0;
-      while (stack.length && scanned < 4000) {
-        const node = stack.pop();
-        scanned += 1;
-        if (!node || typeof node !== 'object') continue;
-        if (Array.isArray(node)) {
-          for (const item of node) stack.push(item);
-          continue;
-        }
-        if (node.store || node.storeInfo || node.merchant || node.business) {
-          addFromItem(results, seen, node.store || node.storeInfo || node.merchant || node.business);
-        } else {
-          addFromItem(results, seen, node);
-        }
-        for (const value of Object.values(node)) {
-          stack.push(value);
-        }
-      }
-    } catch {
-      // ignore
-    }
-  }
+  const cards = Array.from(
+    document.querySelectorAll(
+      '[data-testid*="store"], [data-anchor-id*="Store"], [data-store-id], a[href*="/store/"]'
+    )
+  );
 
-  const collectFromRoot = root => {
-    const list = Array.from(
-      root.querySelectorAll(
-        '[data-testid*=\"store\"], [data-anchor-id*=\"Store\"], [data-anchor-id*=\"store\"], [data-store-id], [data-storeid], [data-store], [role=\"link\"], a[href^=\"/store/\"], a[href*=\"/store/\"]'
-      )
-    );
-    return list.map(el => el.closest('a') || el).filter(Boolean);
-  };
-  const cards = collectFromRoot(document);
-  const nodes = Array.from(document.querySelectorAll('*'));
-  for (const node of nodes) {
-    const shadow = node.shadowRoot;
-    if (shadow) {
-      cards.push(...collectFromRoot(shadow));
-    }
-  }
-  const frames = Array.from(document.querySelectorAll('iframe'));
-  for (const frame of frames) {
-    try {
-      const doc = frame.contentDocument;
-      if (doc) {
-        cards.push(...collectFromRoot(doc));
-      }
-    } catch {
-      // ignore cross-origin frames
-    }
-  }
-  for (const card of cards) {
+  for (const rawCard of cards) {
+    const card = rawCard.closest('a') || rawCard;
     if (!(card instanceof HTMLElement)) continue;
-    const altTitle = normalize(card.querySelector('img[alt]')?.getAttribute('alt'));
-    const baseTitle =
+    const text = normalize(card.textContent);
+    const title =
+      normalize(card.querySelector('[role="heading"]')?.textContent) ||
+      normalize(card.querySelector('h1, h2, h3, h4')?.textContent) ||
       normalize(card.getAttribute('aria-label')) ||
-      normalize(card.querySelector('[data-testid=\"store-name\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid=\"store-title\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"store-name\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"store-title\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"storeName\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"storeTitle\"]')?.textContent) ||
-      normalize(card.querySelector('[role=\"heading\"]')?.textContent) ||
-      normalize(card.querySelector('h3, h2, h1')?.textContent) ||
-      altTitle;
-    const attrUrl =
-      card.getAttribute('href') ||
-      card.getAttribute('data-href') ||
-      card.getAttribute('data-url') ||
-      card.getAttribute('data-store-url') ||
-      card.getAttribute('data-storeurl') ||
-      null;
+      text.split('•')[0]?.trim();
+    if (!title) continue;
     const url =
       (card instanceof HTMLAnchorElement ? card.href : null) ||
       card.querySelector('a')?.href ||
-      (attrUrl ? (attrUrl.startsWith('http') ? attrUrl : location.origin + attrUrl) : null);
-    const ratingText =
-      normalize(card.querySelector('[data-testid=\"store-rating\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"rating\"]')?.textContent);
-    const priceText =
-      normalize(card.querySelector('[data-testid=\"store-price-range\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"price\"]')?.textContent);
-    const deliveryText =
-      normalize(card.querySelector('[data-testid=\"store-delivery-time\"]')?.textContent) ||
-      normalize(card.querySelector('[data-testid*=\"delivery\"]')?.textContent);
-    const metaText = normalize(card.textContent);
-    const fallbackTitle = metaText.split('•')[0]?.split('·')[0]?.split('|')[0]?.trim() || '';
-    const title = baseTitle || fallbackTitle;
-    if (!title) continue;
-    const cleanedTitle =
-      title.split('•')[0]?.split('·')[0]?.split('|')[0]?.trim() || title;
-    const ratingMatch = metaText.match(/\\b([0-9]\\.?[0-9]?)\\s*\\(?[0-9]*\\)?\\s*\\b/);
+      null;
     const rating =
-      toNumber(ratingText) ||
-      (ratingMatch ? parseFloat(ratingMatch[1]) : null);
-    const priceMatch = metaText.match(/\\$+/);
-    const price = normalize(priceText) || (priceMatch ? priceMatch[0] : null);
-    const deliveryMatch = metaText.match(/(\\d+\\s*-\\s*\\d+\\s*min|\\d+\\s*min)/i);
-    const deliveryTime = normalize(deliveryText) || (deliveryMatch ? deliveryMatch[0] : null);
-    pushResult(results, seen, { title: cleanedTitle, url, rating, price, deliveryTime });
+      toNumber(card.querySelector('[data-testid*="rating"]')?.textContent) ||
+      (() => {
+        const match = text.match(/\\b([0-9]\\.?[0-9]?)\\b/);
+        return match ? parseFloat(match[1]) : null;
+      })();
+    const price = normalize(card.querySelector('[data-testid*="price"]')?.textContent) || null;
+    const deliveryTime =
+      normalize(card.querySelector('[data-testid*="delivery"]')?.textContent) ||
+      (() => {
+        const match = text.match(/(\\d+\\s*-\\s*\\d+\\s*min|\\d+\\s*min)/i);
+        return match ? match[0] : null;
+      })();
+    const imageUrl = (card.querySelector('img') && card.querySelector('img').src) || null;
+    pushResult(results, seen, { title, url, rating, price, deliveryTime, imageUrl });
     if (results.length >= 24) break;
-  }
-
-  if (results.length === 0) {
-    const html = document.documentElement?.innerHTML || '';
-    const hrefMatches = html.match(/href=\"([^\"]*\\/store\\/[^\"]+)\"/g) || [];
-    for (const raw of hrefMatches.slice(0, 50)) {
-      const hrefMatch = raw.match(/href=\"([^\"]+)\"/);
-      const href = hrefMatch ? hrefMatch[1] : null;
-      if (!href) continue;
-      const url = href.startsWith('http') ? href : location.origin + href;
-      const labelMatch = html.match(
-        new RegExp(
-          'href=\"' +
-            href.replace(/[-/\\\\^$*+?.()|[\\]{}]/g, '\\\\$&') +
-            '\"[^>]*aria-label=\"([^\"]+)\"'
-        )
-      );
-      const title = labelMatch ? normalize(labelMatch[1]) : null;
-      if (title) {
-        pushResult(results, seen, { title, url, rating: null, price: null, deliveryTime: null });
-      }
-      if (results.length >= 24) break;
-    }
   }
 
   return { restaurants: results };
 })()`;
 
   const attempts = 3;
-  let lastData: { restaurants?: unknown[] } | null = null;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    const response = await runTool({
-      toolName: 'p1_browser',
-      args: { action: 'execute_javascript', windowId, code: script },
-      reason: 'Collect DoorDash restaurants',
-    });
-    const scrapeResult = unwrapToolResult(response);
-    const data = (scrapeResult?.result ?? scrapeResult) || {};
-    lastData = data;
-    if (Array.isArray(data.restaurants) && data.restaurants.length > 0) {
-      return data;
+    const data = await runBrowserScript(windowId, script, 'Collect DoorDash restaurants');
+    if (Array.isArray(data?.restaurants) && data.restaurants.length > 0) {
+      return data.restaurants;
     }
     await sleep(800);
   }
+  return [];
+};
 
-  return lastData || { restaurants: [] };
+const detectLoginState = async (windowId: string): Promise<LoginState> => {
+  const script = `(() => {
+  const normalize = value => (value || '').toString().trim().toLowerCase();
+  const texts = Array.from(document.querySelectorAll('button, a, [role="button"]')).map(node =>
+    normalize(node.getAttribute('aria-label') || node.textContent)
+  );
+  const hasSignedOutSignal = texts.some(text => text.includes('sign in') || text.includes('log in'));
+  const hasSignedInSignal = texts.some(
+    text =>
+      text.includes('account') ||
+      text.includes('profile') ||
+      text.includes('orders') ||
+      text.includes('addresses')
+  );
+  if (hasSignedInSignal) return { loginState: 'signed_in' };
+  if (hasSignedOutSignal) return { loginState: 'signed_out' };
+  return { loginState: 'unknown' };
+})()`;
+  const result = await runBrowserScript(windowId, script, 'Detect DoorDash login state');
+  return (result?.loginState as LoginState | undefined) || 'unknown';
+};
+
+const collectRestaurantMenu = async (
+  windowId: string
+): Promise<{
+  restaurant?: { title?: string; url?: string; imageUrl?: string | null };
+  menuItems: DoorDashMenuItem[];
+  topDishes: string[];
+}> => {
+  const script = `(() => {
+  const normalize = value => (value || '').toString().trim().replace(/\\s+/g, ' ');
+  const dedupe = values => {
+    const seen = new Set();
+    const out = [];
+    for (const value of values) {
+      const normalized = normalize(value);
+      if (!normalized) continue;
+      const key = normalized.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(normalized);
+    }
+    return out;
+  };
+  const title =
+    normalize(document.querySelector('h1')?.textContent) ||
+    normalize(document.title.replace(/\\s*\\|.*$/, ''));
+  const imageUrl = (document.querySelector('img') && document.querySelector('img').src) || null;
+  const menuItems = [];
+  const pushItem = item => {
+    if (!item || !item.name) return;
+    if (menuItems.some(existing => existing.name.toLowerCase() === item.name.toLowerCase())) return;
+    menuItems.push(item);
+  };
+
+  const nodes = Array.from(document.querySelectorAll('button, [role="button"], li, article, section, div'));
+  for (const node of nodes) {
+    const text = normalize(node.textContent);
+    if (!text || text.length < 3 || text.length > 180) continue;
+    const heading =
+      normalize(node.querySelector('[role="heading"]')?.textContent) ||
+      normalize(node.querySelector('h2, h3, h4')?.textContent) ||
+      '';
+    const priceMatch = text.match(/\\$\\s?\\d+(?:\\.\\d{2})?/);
+    const nameCandidate = heading || text.split('$')[0]?.split('Add')[0]?.trim();
+    if (!nameCandidate) continue;
+    if (/sign in|checkout|delivery|pickup|schedule|cart/i.test(nameCandidate)) continue;
+    if (nameCandidate.length > 80) continue;
+    pushItem({
+      name: nameCandidate,
+      price: priceMatch ? priceMatch[0].replace(/\\s+/g, '') : null
+    });
+    if (menuItems.length >= 24) break;
+  }
+
+  const topDishes = dedupe(menuItems.map(item => item.name)).slice(0, 8);
+  return {
+    restaurant: { title, url: location.href, imageUrl },
+    menuItems,
+    topDishes
+  };
+})()`;
+
+  const result = await runBrowserScript(windowId, script, 'Collect DoorDash menu');
+  return {
+    restaurant: result?.restaurant,
+    menuItems: Array.isArray(result?.menuItems) ? result.menuItems : [],
+    topDishes: Array.isArray(result?.topDishes) ? result.topDishes : [],
+  };
+};
+
+const buildDesiredItems = (
+  requestedItems: string[],
+  topDishes: string[],
+  menuItems: DoorDashMenuItem[],
+  maxItems: number
+): string[] =>
+  buildChecklist(requestedItems, topDishes, menuItems, maxItems).map(entry => entry.name);
+
+const addMenuItemToCart = async (
+  windowId: string,
+  requestedName: string
+): Promise<DoorDashCartItemResult> => {
+  const script = `(() => {
+  const normalize = value => (value || '').toString().trim().replace(/\\s+/g, ' ');
+  const normalizeForMatch = value => normalize(value).toLowerCase();
+  const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const visible = el => {
+    if (!(el instanceof Element)) return false;
+    const style = window.getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    return style.visibility !== 'hidden' && style.display !== 'none' && rect.width > 1 && rect.height > 1;
+  };
+  const clickElement = el => {
+    if (!(el instanceof HTMLElement)) return false;
+    el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    el.click();
+    return true;
+  };
+  const parsePrice = text => {
+    const match = normalize(text).match(/\\$\\s?\\d+(?:\\.\\d{2})?/);
+    return match ? match[0].replace(/\\s+/g, '') : null;
+  };
+  const getCartCount = () => {
+    const sources = Array.from(document.querySelectorAll(
+      '[data-testid*="cart"], [aria-label*="cart" i], a[href*="/cart"], button[aria-label*="cart" i]'
+    ));
+    for (const node of sources) {
+      const text = normalize((node.getAttribute && node.getAttribute('aria-label')) || node.textContent);
+      const match = text.match(/(\\d+)/);
+      if (match) {
+        const parsed = parseInt(match[1], 10);
+        if (Number.isFinite(parsed)) return parsed;
+      }
+    }
+    return null;
+  };
+  const getDialog = () =>
+    Array.from(document.querySelectorAll('[role="dialog"], dialog, [aria-modal="true"], [data-testid*="modal"]'))
+      .filter(visible)
+      .reverse()[0] || null;
+  const chooseRequiredOptions = async root => {
+    const groups = Array.from(root.querySelectorAll('fieldset, [role="radiogroup"], [role="group"]'));
+    for (const group of groups) {
+      const groupText = normalize(group.textContent).toLowerCase();
+      const isRequired = /required|choose 1|select 1|must choose|pick 1/.test(groupText);
+      const checked = group.querySelector('input:checked, [aria-checked="true"], [data-selected="true"]');
+      if (checked) continue;
+      const candidates = Array.from(group.querySelectorAll('label, button, [role="radio"], [role="checkbox"], input'))
+        .filter(visible)
+        .filter(node => !(node instanceof HTMLInputElement && node.disabled))
+        .filter(node => {
+          const text = normalize(node.textContent || (node.getAttribute && node.getAttribute('aria-label')) || '');
+          return text && !/remove|minus|decrease|close|cancel/i.test(text);
+        });
+      if (!isRequired && candidates.length === 0) continue;
+      const target = candidates[0];
+      if (target instanceof HTMLElement) {
+        clickElement(target.closest('label, button, [role="radio"], [role="checkbox"]') || target);
+        await wait(120);
+      }
+    }
+  };
+  const findSubmitButton = root => {
+    const buttons = Array.from(root.querySelectorAll('button, [role="button"]')).filter(visible);
+    return buttons.find(button => {
+      const text = normalize(button.textContent || (button.getAttribute && button.getAttribute('aria-label')) || '');
+      return /add to cart|add to order|update item|save item|add item/i.test(text);
+    }) || null;
+  };
+  const itemName = ${JSON.stringify(requestedName)};
+  const itemKey = normalizeForMatch(itemName);
+  const itemTokens = itemKey.split(/\\s+/).filter(token => token.length >= 3);
+  const candidates = Array.from(document.querySelectorAll('button, [role="button"], a, article, li, section, div'))
+    .filter(visible)
+    .map(node => {
+      const text = normalize((node.getAttribute && node.getAttribute('aria-label')) || node.textContent);
+      if (!text || text.length < 3 || text.length > 220) return null;
+      const normalized = text.toLowerCase();
+      let score = 0;
+      if (normalized.includes(itemKey)) score += 10;
+      for (const token of itemTokens) {
+        if (normalized.includes(token)) score += 2;
+      }
+      if (/\\$\\s?\\d/.test(text)) score += 1;
+      if (/add|customize|choose/i.test(text)) score += 1;
+      if (/checkout|delivery|pickup|cart|group order|schedule/i.test(normalized)) score -= 6;
+      if (score <= 0) return null;
+      const clickable =
+        node.closest('button, [role="button"], a') ||
+        node.querySelector('button, [role="button"], a') ||
+        node;
+      return {
+        node,
+        clickable,
+        text,
+        score,
+        price: parsePrice(text),
+      };
+    })
+    .filter(Boolean)
+    .sort((left, right) => {
+      if (right.score !== left.score) return right.score - left.score;
+      return left.text.length - right.text.length;
+    });
+  const best = candidates[0];
+  if (!best || !(best.clickable instanceof HTMLElement)) {
+    return { added: false, requestedName: itemName, reason: 'item_not_found' };
+  }
+
+  const beforeCount = getCartCount();
+  clickElement(best.clickable);
+  await wait(700);
+
+  const dialog = getDialog();
+  if (dialog) {
+    await chooseRequiredOptions(dialog);
+    await wait(150);
+    const submit = findSubmitButton(dialog);
+    if (submit instanceof HTMLElement) {
+      clickElement(submit);
+    }
+  } else {
+    const nearbyAddButton = Array.from(
+      (best.node instanceof Element ? best.node : document).querySelectorAll('button, [role="button"]')
+    )
+      .filter(visible)
+      .find(button => /add to cart|add to order|add item/i.test(normalize(button.textContent)));
+    if (nearbyAddButton instanceof HTMLElement) {
+      clickElement(nearbyAddButton);
+    }
+  }
+
+  await wait(1200);
+  const afterCount = getCartCount();
+  const bodyText = normalize(document.body && document.body.textContent).toLowerCase();
+  const added =
+    (typeof beforeCount === 'number' && typeof afterCount === 'number' && afterCount > beforeCount) ||
+    /added to cart|added to order|added your item|item added/i.test(bodyText) ||
+    !getDialog();
+
+  return {
+    requestedName: itemName,
+    added,
+    matchedName: normalize(best.text.split('$')[0] || itemName) || itemName,
+    price: best.price,
+    reason: added ? undefined : 'add_action_not_confirmed',
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    `Add "${requestedName}" to DoorDash cart`
+  );
+  return {
+    requestedName,
+    added: result?.added === true,
+    matchedName: typeof result?.matchedName === 'string' ? result.matchedName : null,
+    price: typeof result?.price === 'string' ? result.price : null,
+    reason: typeof result?.reason === 'string' ? result.reason : undefined,
+  };
+};
+
+const addItemsToCart = async (
+  windowId: string,
+  itemNames: string[]
+): Promise<{ itemsAdded: DoorDashCartItemResult[]; itemsSkipped: DoorDashCartItemResult[] }> => {
+  const itemsAdded: DoorDashCartItemResult[] = [];
+  const itemsSkipped: DoorDashCartItemResult[] = [];
+
+  for (const itemName of itemNames) {
+    const result = await addMenuItemToCart(windowId, itemName);
+    if (result.added) {
+      itemsAdded.push(result);
+    } else {
+      itemsSkipped.push(result);
+    }
+    await sleep(700);
+  }
+
+  return { itemsAdded, itemsSkipped };
+};
+
+const scoreRestaurantMatch = (
+  restaurant: DoorDashRestaurant,
+  query?: string,
+  restaurantName?: string
+): number => {
+  const title = restaurant.title.toLowerCase();
+  let score = 0;
+  if (restaurantName && title.includes(restaurantName.toLowerCase())) score += 5;
+  if (query) {
+    for (const token of query.toLowerCase().split(/\s+/).filter(Boolean)) {
+      if (title.includes(token)) score += 1;
+    }
+  }
+  if (typeof restaurant.rating === 'number') score += restaurant.rating / 10;
+  return score;
+};
+
+const selectRestaurant = (
+  restaurants: DoorDashRestaurant[],
+  input: NormalizedInput
+): DoorDashRestaurant | undefined => {
+  return [...restaurants].sort(
+    (left, right) =>
+      scoreRestaurantMatch(right, input.query, input.restaurantName) -
+      scoreRestaurantMatch(left, input.query, input.restaurantName)
+  )[0];
+};
+
+const buildChecklist = (
+  requestedItems: string[],
+  topDishes: string[],
+  menuItems: DoorDashMenuItem[],
+  maxItems: number
+) => {
+  const deduped = new Set<string>();
+  const out: Array<{ name: string; selected: boolean; source: string }> = [];
+
+  for (const name of requestedItems) {
+    const key = name.toLowerCase();
+    if (deduped.has(key)) continue;
+    deduped.add(key);
+    out.push({ name, selected: false, source: 'suggested' });
+    if (out.length >= maxItems) return out;
+  }
+
+  for (const name of topDishes) {
+    const key = name.toLowerCase();
+    if (deduped.has(key)) continue;
+    deduped.add(key);
+    out.push({ name, selected: false, source: 'top_dish' });
+    if (out.length >= maxItems) return out;
+  }
+
+  for (const item of menuItems) {
+    const key = item.name.toLowerCase();
+    if (deduped.has(key)) continue;
+    deduped.add(key);
+    out.push({ name: item.name, selected: false, source: 'menu' });
+    if (out.length >= maxItems) return out;
+  }
+
+  return out;
 };
 
 const run = async () => {
@@ -527,13 +787,21 @@ const run = async () => {
     }
     targetUrl = buildSearchUrl(input.query);
   }
+  if (input.action === 'make_cart' && input.restaurantUrl) {
+    targetUrl = input.restaurantUrl;
+  }
+  if (input.action === 'make_cart' && !input.restaurantUrl) {
+    if (!input.query) {
+      throw new Error('query or restaurantUrl is required for make_cart action.');
+    }
+    targetUrl = buildSearchUrl(input.query);
+  }
 
-  const nav = await navigateTo(targetUrl, input, 'Open DoorDash', input.action === 'open');
-
+  let nav = await navigateTo(targetUrl, input, 'Open DoorDash', input.action === 'open');
   await sleep(DEFAULT_WAIT_MS);
 
-  // Note: data field is defined in OpenAPI spec but generated types may be out of date
-  let data: { page: number; restaurants: unknown[] } | undefined;
+  let data: DoorDashToolOutput['data'] | undefined;
+
   if (input.action === 'find_food') {
     if (input.page > 1) {
       for (let currentPage = 2; currentPage <= input.page; currentPage += 1) {
@@ -544,18 +812,95 @@ const run = async () => {
         await sleep(PAGE_WAIT_MS);
       }
     }
-    const scrapeResponse = await collectRestaurants(nav.windowId);
-    const scrapeResult = unwrapToolResult(scrapeResponse);
     data = {
       page: input.page,
-      restaurants: (scrapeResult?.result ?? scrapeResult)?.restaurants ?? [],
+      restaurants: await collectRestaurants(nav.windowId),
+    };
+  }
+
+  if (input.action === 'make_cart') {
+    let selectedRestaurant = input.restaurantUrl
+      ? {
+          title: input.restaurantName || '',
+          url: input.restaurantUrl,
+        }
+      : undefined;
+
+    if (!selectedRestaurant) {
+      const restaurants = await collectRestaurants(nav.windowId);
+      const picked = selectRestaurant(restaurants, input);
+      if (!picked?.url) {
+        throw new Error('Unable to resolve a DoorDash restaurant for make_cart.');
+      }
+      selectedRestaurant = {
+        title: picked.title,
+        url: picked.url,
+      };
+      nav = await navigateTo(
+        picked.url,
+        { ...input, windowId: nav.windowId },
+        'Open DoorDash restaurant'
+      );
+      await sleep(DEFAULT_WAIT_MS);
+    }
+
+    if (!selectedRestaurant) {
+      throw new Error('Unable to resolve a DoorDash restaurant for make_cart.');
+    }
+
+    const loginState = await detectLoginState(nav.windowId);
+    const menu = await collectRestaurantMenu(nav.windowId);
+    const desiredItems = buildDesiredItems(
+      input.items,
+      menu.topDishes,
+      menu.menuItems,
+      input.maxItems
+    );
+    const cartChecklist = buildChecklist(
+      input.items,
+      menu.topDishes,
+      menu.menuItems,
+      input.maxItems
+    );
+    let mode: CartMode = loginState === 'signed_in' ? 'checklist_only' : 'top_dishes_only';
+    let note =
+      loginState === 'signed_in'
+        ? 'Attempted to add suggested items to the DoorDash cart without placing any order.'
+        : 'Signed-in DoorDash session not detected. Returning top dishes/checklist only and not attempting any order flow.';
+    let itemsAdded: DoorDashCartItemResult[] = [];
+    let itemsSkipped: DoorDashCartItemResult[] = [];
+
+    if (loginState === 'signed_in' && desiredItems.length > 0) {
+      const cartResults = await addItemsToCart(nav.windowId, desiredItems);
+      itemsAdded = cartResults.itemsAdded;
+      itemsSkipped = cartResults.itemsSkipped;
+      mode = itemsAdded.length > 0 ? 'cart_created' : 'checklist_only';
+      if (itemsAdded.length === 0) {
+        note =
+          'DoorDash sign-in was detected, but no items could be confidently added. Returning a checklist only and not placing any order.';
+      }
+    }
+
+    data = {
+      restaurant: {
+        title: menu.restaurant?.title || selectedRestaurant.title,
+        url: menu.restaurant?.url || selectedRestaurant.url,
+        imageUrl: menu.restaurant?.imageUrl || null,
+      },
+      loginState,
+      mode,
+      menuItems: menu.menuItems,
+      topDishes: menu.topDishes,
+      cartChecklist,
+      itemsAdded,
+      itemsSkipped,
+      note,
     };
   }
 
   const view = input.returnView ? await captureView(nav.appId, 'Capture DoorDash view') : undefined;
 
-  // Use type assertion since OpenAPI spec includes 'data' but generated types may lag
-  const output = {
+  const output: DoorDashToolOutput = {
     success: true,
     action: input.action,
     query: input.query,
@@ -567,7 +912,7 @@ const run = async () => {
     screenshotPath: nav.screenshotPath,
     view,
     data,
-  } as DoordashToolOutput;
+  };
 
   console.log(JSON.stringify(finalizeWebToolOutput(output), null, 2));
   process.exit(0);
@@ -575,7 +920,7 @@ const run = async () => {
 
 run().catch(error => {
   console.error('[custom_web_doordash] Failed:', error);
-  const output: DoordashToolOutput = {
+  const output: DoorDashToolOutput = {
     success: false,
     action: 'open',
     error: error instanceof Error ? error.message : String(error),

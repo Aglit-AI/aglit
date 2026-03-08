@@ -3394,7 +3394,7 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
   );
   const timelineContainerRef = useRef<HTMLDivElement | null>(null);
   const attachmentSessionId =
-    sessionIdForStreams ?? sessionForTimeline.id ?? agentId ?? 'pending-session';
+    sessionIdForStreams ?? sessionForTimeline.id ?? sessionId ?? agentId ?? 'pending-session';
   const getPendingAttachment = useAttachmentStore(state => state.getPendingAttachment);
   const clearPendingAttachment = useAttachmentStore(state => state.clearPendingAttachment);
   const readAttachmentAsBase64 = useAttachmentStore(state => state.readAttachmentAsBase64);

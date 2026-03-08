@@ -256,12 +256,19 @@ const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
 
   const waitMs = parseNumber(raw.waitMs);
   const resultWaitMs = parseNumber(raw.resultWaitMs);
-  const imageFilePath = parseString((raw as any).imagePath) || parseString(raw.imageFilePath);
+  const referenceImagePaths = Array.isArray((raw as any).referenceImagePaths)
+    ? ((raw as any).referenceImagePaths as unknown[])
+        .map(value => parseString(value))
+        .filter((value): value is string => Boolean(value))
+    : [];
+  const imageFilePath =
+    parseString((raw as any).imagePath) || parseString(raw.imageFilePath) || referenceImagePaths[0];
 
   return {
     action,
     prompt: parseString(raw.prompt),
     imageFilePath,
+    referenceImagePaths,
     query: parseString(raw.query),
     continueUrl: parseString((raw as any).continueUrl),
     forceRelogin: parseBoolean((raw as any).forceRelogin) ?? false,
@@ -288,6 +295,9 @@ const navigateTo = async (
     args: {
       action: 'navigate',
       url,
+      openInBackground: true,
+      background: true,
+      active: false,
       ...(input.windowId ? { windowId: input.windowId } : {}),
       ...(input.browserType ? { browserType: input.browserType } : {}),
       ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -386,6 +396,7 @@ type ComposerState = {
   inputLength: number;
   sendButtonFound: boolean;
   sendButtonDisabled: boolean;
+  sendButtonAriaDisabled: boolean;
   pendingUpload: boolean;
   attachmentCount: number;
   duplicateUploadWarning: boolean;
@@ -469,6 +480,7 @@ const getComposerState = async (windowId: string): Promise<ComposerState> => {
     inputLength,
     sendButtonFound: !!button,
     sendButtonDisabled: !!button?.disabled,
+    sendButtonAriaDisabled: button?.getAttribute('aria-disabled') === 'true',
     pendingUpload,
     attachmentCount,
     duplicateUploadWarning,
@@ -485,6 +497,7 @@ const getComposerState = async (windowId: string): Promise<ComposerState> => {
     inputLength: typeof record.inputLength === 'number' ? record.inputLength : 0,
     sendButtonFound: !!record.sendButtonFound,
     sendButtonDisabled: !!record.sendButtonDisabled,
+    sendButtonAriaDisabled: !!record.sendButtonAriaDisabled,
     pendingUpload: !!record.pendingUpload,
     attachmentCount: typeof record.attachmentCount === 'number' ? record.attachmentCount : 0,
     duplicateUploadWarning: !!record.duplicateUploadWarning,
@@ -533,11 +546,27 @@ const setComposerPrompt = async (windowId: string, prompt: string) => {
       input.value = ${JSON.stringify(prompt)};
     }
   } else {
-    input.textContent = ${JSON.stringify(prompt)};
+    try {
+      const selection = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(input);
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+      if (document.execCommand) {
+        document.execCommand('selectAll', false);
+        document.execCommand('insertText', false, ${JSON.stringify(prompt)});
+      } else {
+        input.textContent = ${JSON.stringify(prompt)};
+      }
+    } catch {
+      input.textContent = ${JSON.stringify(prompt)};
+    }
   }
 
+  input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, data: ${JSON.stringify(prompt)} }));
   input.dispatchEvent(new InputEvent('input', { bubbles: true, data: ${JSON.stringify(prompt)} }));
   input.dispatchEvent(new Event('change', { bubbles: true }));
+  input.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true }));
 
   const observed =
     input instanceof HTMLTextAreaElement
@@ -571,12 +600,24 @@ const clickComposerSend = async (windowId: string) => {
   const input =
     document.getElementById('prompt-textarea') ||
     document.querySelector('textarea, div[contenteditable="true"][role="textbox"], [contenteditable="true"]');
+  const form =
+    (button && button.closest('form')) ||
+    (input instanceof Element ? input.closest('form') : null);
   if (button && !button.disabled) {
     button.click();
     return { sent: true, method: 'button' };
   }
+  if (button && button.getAttribute('aria-disabled') !== 'true') {
+    button.click();
+    return { sent: true, method: 'button-aria' };
+  }
+  if (form && typeof form.requestSubmit === 'function') {
+    form.requestSubmit();
+    return { sent: true, method: 'requestSubmit' };
+  }
   if (input) {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, keyCode: 13, which: 13 }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, ctrlKey: true, keyCode: 13, which: 13 }));
     return { sent: true, method: 'enter' };
   }
   return { sent: false, error: 'send_unavailable' };
@@ -611,8 +652,9 @@ const didPromptSubmit = (
 };
 
 const sendPrompt = async (windowId: string, prompt: string) => {
-  const attemptLimit = 4;
+  const attemptLimit = 3;
   let lastState: ComposerState | null = null;
+  const promptNeedle = normalizeForMatch(prompt).slice(0, 48);
 
   for (let attempt = 1; attempt <= attemptLimit; attempt += 1) {
     const baseline = await getComposerState(windowId);
@@ -625,23 +667,32 @@ const sendPrompt = async (windowId: string, prompt: string) => {
     await setComposerPrompt(windowId, prompt);
     await sleep(200);
 
-    const readyDeadline = Date.now() + 25_000;
+    const readyDeadline = Date.now() + 9_000;
     let readyState = await getComposerState(windowId);
     while (Date.now() < readyDeadline) {
       lastState = readyState;
-      const hasPrompt = normalizeForMatch(readyState.inputText).includes(
-        normalizeForMatch(prompt).slice(0, 32)
-      );
+      const hasPrompt = normalizeForMatch(readyState.inputText).includes(promptNeedle);
       if (
         hasPrompt &&
         !readyState.pendingUpload &&
-        ((!readyState.sendButtonFound && readyState.inputLength > 0) ||
-          (readyState.sendButtonFound && !readyState.sendButtonDisabled))
+        readyState.inputLength > 0 &&
+        ((!readyState.sendButtonFound && readyState.attachmentCount >= baseline.attachmentCount) ||
+          (readyState.sendButtonFound &&
+            (!readyState.sendButtonDisabled || !readyState.sendButtonAriaDisabled)))
       ) {
         break;
       }
       await sleep(700);
       readyState = await getComposerState(windowId);
+    }
+
+    if (
+      !readyState.pendingUpload &&
+      normalizeForMatch(readyState.inputText).includes(promptNeedle) &&
+      readyState.inputLength > 0
+    ) {
+      // Best-effort forward progress even when ChatGPT keeps the send control visually disabled.
+      lastState = readyState;
     }
 
     const sendResult = await clickComposerSend(windowId);
@@ -650,7 +701,7 @@ const sendPrompt = async (windowId: string, prompt: string) => {
       continue;
     }
 
-    const verifyDeadline = Date.now() + 18_000;
+    const verifyDeadline = Date.now() + 12_000;
     while (Date.now() < verifyDeadline) {
       const state = await getComposerState(windowId);
       lastState = state;
@@ -2163,7 +2214,8 @@ const run = async () => {
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   lastRequestedAction = input.action;
-  const resumeExistingEdit = input.action === 'edit_image' && !input.imageFilePath;
+  const usesReferenceImage = Boolean(input.imageFilePath);
+  const resumeExistingEdit = input.action === 'edit_image' && !usesReferenceImage;
 
   const targetUrl =
     input.action === 'open_settings'
@@ -2234,7 +2286,7 @@ const run = async () => {
         : null;
     await sleep(250);
 
-    if (input.action === 'edit_image' && input.imageFilePath) {
+    if (usesReferenceImage) {
       phase = 'upload_file';
       const clearedAttachments = await clearComposerAttachments(nav.windowId);
       if (clearedAttachments.removed > 0) {
@@ -2292,7 +2344,7 @@ const run = async () => {
     // For edit flows, ChatGPT often emits an initial assistant turn like "Analyzing image" that
     // includes the original image (the upload) before producing the edited result. Treat that
     // first candidate as baseline so we wait for the *new* image.
-    if (!resumeExistingEdit && input.action === 'edit_image' && remainingForGeneration > 10_000) {
+    if (!resumeExistingEdit && usesReferenceImage && remainingForGeneration > 10_000) {
       phase = 'wait_for_edit_baseline';
       const warm = await waitForGeneratedImage(
         nav.windowId,
@@ -2318,7 +2370,7 @@ const run = async () => {
       nav.windowId,
       remainingForGeneration,
       waitedBaseline,
-      input.action === 'edit_image'
+      usesReferenceImage
         ? { settleMs: 9000, idleMs: 2000, requireGenerationIdle: true }
         : { settleMs: 8000, idleMs: 3000, requireGenerationIdle: true }
     );
@@ -2378,8 +2430,7 @@ const run = async () => {
     }
 
     if (candidate?.src) {
-      const fileNameHint =
-        input.action === 'edit_image' ? 'chatgpt-edit.png' : 'chatgpt-generate.png';
+      const fileNameHint = usesReferenceImage ? 'chatgpt-edit.png' : 'chatgpt-generate.png';
       // Don't tie download time to `resultWaitMs` (image generation can consume most of it).
       // Instead, allocate a bounded chunk of the remaining hard timeout for downloading.
       const remainingHardMs = Math.max(1000, hardDeadline - Date.now() - 2000);
@@ -2404,36 +2455,65 @@ const run = async () => {
       phase = 'download_file';
       if (downloadCandidates.length > 0) {
         const downloadErrors: string[] = [];
-        for (const urlToDownload of downloadCandidates) {
-          const downloadStartedAt = Date.now();
+        const attemptedUrls = new Set<string>();
+        const tryDownloadCandidates = async (candidates: string[]) => {
+          for (const urlToDownload of candidates) {
+            if (!urlToDownload || attemptedUrls.has(urlToDownload)) {
+              continue;
+            }
+            attemptedUrls.add(urlToDownload);
+            const downloadStartedAt = Date.now();
+            try {
+              const downloadedPath = await downloadFileToSession({
+                windowId: nav.windowId,
+                url: urlToDownload,
+                fileName: fileNameHint,
+                timeoutMs: downloadBudgetMs,
+              });
+              const extension = path.extname(downloadedPath).toLowerCase();
+              if (extension === '.json') {
+                throw new Error(`downloaded metadata file instead of image: ${downloadedPath}`);
+              }
+              const ready = await waitForFileReady(downloadedPath, 90000, {
+                minMtimeMs: downloadStartedAt,
+              });
+              if (!ready) {
+                throw new Error(`image download did not finish writing: ${downloadedPath}`);
+              }
+              downloadedImagePath = downloadedPath;
+              downloadedImageSource = 'download_file';
+              return;
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error);
+              downloadErrors.push(`${urlToDownload.slice(0, 160)} -> ${message}`);
+            }
+          }
+        };
+
+        await tryDownloadCandidates(downloadCandidates);
+
+        if (!downloadedImagePath) {
+          await sleep(5000);
           try {
-            const downloadedPath = await downloadFileToSession({
-              windowId: nav.windowId,
-              url: urlToDownload,
-              fileName: fileNameHint,
-              timeoutMs: downloadBudgetMs,
+            const refreshedMedia = await extractMedia(nav.windowId);
+            const refreshedCandidate =
+              (await extractLatestAssistantImageCandidate(nav.windowId))?.candidate || candidate;
+            const refreshedCandidates = resolveChatgptDownloadCandidates({
+              candidate: refreshedCandidate,
+              imageUrls: refreshedMedia.imageUrls,
             });
-            const extension = path.extname(downloadedPath).toLowerCase();
-            if (extension === '.json') {
-              throw new Error(`downloaded metadata file instead of image: ${downloadedPath}`);
+            if (refreshedCandidates.length > 0) {
+              imageUrls = refreshedMedia.imageUrls;
+              await tryDownloadCandidates(refreshedCandidates);
             }
-            const ready = await waitForFileReady(downloadedPath, 90000, {
-              minMtimeMs: downloadStartedAt,
-            });
-            if (!ready) {
-              throw new Error(`image download did not finish writing: ${downloadedPath}`);
-            }
-            downloadedImagePath = downloadedPath;
-            downloadedImageSource = 'download_file';
-            break;
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
-            downloadErrors.push(`${urlToDownload.slice(0, 160)} -> ${message}`);
+          } catch {
+            // Ignore refresh failures and fall through to the accumulated download error.
           }
         }
+
         if (!downloadedImagePath) {
           throw new Error(
-            `ChatGPT image download failed for all candidate URLs. ${downloadErrors.slice(-3).join(' | ')}`
+            `ChatGPT image download failed for all candidate URLs. ${downloadErrors.slice(-4).join(' | ')}`
           );
         }
       }
@@ -2454,14 +2534,14 @@ const run = async () => {
 
     if (!downloadedImagePath) {
       throw new Error(
-        'ChatGPT image action completed without a downloadedImagePath. Refusing partial success without a local output file.'
+        `ChatGPT image action completed without a downloadedImagePath. Check the returned ChatGPT tab/windowId (${nav.windowId}) for a still-rendering image before retrying a separate flow.`
       );
     }
 
     phase = 'capture_screenshot';
     resultScreenshotPath = await captureScreenshot(
       nav.appId,
-      input.action === 'edit_image'
+      usesReferenceImage
         ? 'Capture ChatGPT screenshot after image edit'
         : 'Capture ChatGPT screenshot after image generation'
     );

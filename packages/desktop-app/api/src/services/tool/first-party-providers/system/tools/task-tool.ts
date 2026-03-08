@@ -33,6 +33,8 @@ type TaskAction =
   | 'create'
   | 'create_ephemeral_browser_link_task'
   | 'create_ephemeral_native_link_task'
+  | 'create_ephemeral_play_music_task'
+  | 'create_ephemeral_play_video_task'
   | 'update'
   | 'delete'
   | 'clone'
@@ -196,7 +198,7 @@ export class TaskTool extends BaseTool {
   }
 
   get description(): string {
-    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, update, delete, clone, list, get, run, and webhook config.';
+    return 'Unified automation task management. Actions: create, create_ephemeral_browser_link_task, create_ephemeral_native_link_task, create_ephemeral_play_music_task, create_ephemeral_play_video_task, update, delete, clone, list, get, run, and webhook config.';
   }
 
   get shortDescription(): string {
@@ -230,6 +232,10 @@ export class TaskTool extends BaseTool {
           return await this.createEphemeralBrowserLinkTask(args);
         case 'create_ephemeral_native_link_task':
           return await this.createEphemeralNativeLinkTask(args);
+        case 'create_ephemeral_play_music_task':
+          return await this.createEphemeralPlayMusicTask(args);
+        case 'create_ephemeral_play_video_task':
+          return await this.createEphemeralPlayVideoTask(args);
         case 'update':
           return await this.updateTask(args);
         case 'delete':
@@ -317,6 +323,14 @@ export class TaskTool extends BaseTool {
 
   private async createEphemeralNativeLinkTask(args: Record<string, any>): Promise<CallToolResult> {
     return this.createEphemeralLinkTask(args, { openMode: 'native-browser' });
+  }
+
+  private async createEphemeralPlayMusicTask(args: Record<string, any>): Promise<CallToolResult> {
+    return this.createEphemeralPlaybackTask(args, { mediaType: 'music' });
+  }
+
+  private async createEphemeralPlayVideoTask(args: Record<string, any>): Promise<CallToolResult> {
+    return this.createEphemeralPlaybackTask(args, { mediaType: 'video' });
   }
 
   private resolveEphemeralExpiry(args: Record<string, any>): string {
@@ -519,6 +533,186 @@ export class TaskTool extends BaseTool {
         ...(runId ? { runId } : {}),
       },
       `Ephemeral link task created: ${task.name} [${task.id}]`
+    );
+  }
+
+  private async createEphemeralPlaybackTask(
+    args: Record<string, any>,
+    options: { mediaType: 'music' | 'video' }
+  ): Promise<CallToolResult> {
+    const actionName =
+      options.mediaType === 'music'
+        ? 'create_ephemeral_play_music_task'
+        : 'create_ephemeral_play_video_task';
+    const rawUrl =
+      parseOptionalNonEmptyString(args.url) ??
+      (options.mediaType === 'music'
+        ? parseOptionalNonEmptyString(args.spotifyTrackUrl)
+        : undefined);
+    const rawPath = parseOptionalNonEmptyString(args.path);
+
+    if (!rawUrl && !rawPath) {
+      return this.createErrorResult(`${actionName} requires either path or url.`);
+    }
+
+    let normalizedUrl: string | undefined;
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return this.createErrorResult(`${actionName} url must use http:// or https://.`);
+        }
+        normalizedUrl = parsed.toString();
+      } catch {
+        return this.createErrorResult(`${actionName} url must be a valid absolute URL.`);
+      }
+    }
+
+    const titleRaw = parseOptionalNonEmptyString(args.title);
+    const descriptionRaw = parseOptionalNonEmptyString(args.description);
+    const imageUrlRaw = parseOptionalNonEmptyString(args.imageUrl);
+    const sourceRaw = parseOptionalNonEmptyString(args.source);
+    const topicRaw =
+      parseOptionalNonEmptyString(args.topic)?.toLowerCase() ??
+      (options.mediaType === 'music' ? 'music' : 'video');
+    const openNow = args.openNow === true;
+    const expiresAt = this.resolveEphemeralExpiry(args);
+    const playbackPath = rawPath ?? '';
+
+    const hostname = normalizedUrl
+      ? (() => {
+          try {
+            return new URL(normalizedUrl).hostname.replace(/^www\./i, '');
+          } catch {
+            return options.mediaType;
+          }
+        })()
+      : undefined;
+    const fileName =
+      playbackPath.split(/[\\/]/).filter(Boolean).pop() ?? `${options.mediaType}-file`;
+
+    const name =
+      titleRaw ||
+      (normalizedUrl
+        ? options.mediaType === 'music'
+          ? `Play ${hostname || 'music'}`
+          : `Watch ${hostname || 'video'}`
+        : options.mediaType === 'music'
+          ? `Play ${fileName}`
+          : `Watch ${fileName}`);
+    const description =
+      descriptionRaw ||
+      (normalizedUrl
+        ? `Open ${normalizedUrl}`
+        : options.mediaType === 'music'
+          ? `Play local audio: ${playbackPath}`
+          : `Play local video: ${playbackPath}`);
+
+    const categories = [
+      'ephemeral',
+      'playback',
+      options.mediaType,
+      ...(normalizedUrl ? ['native-link'] : ['in-app-player']),
+      ...(topicRaw ? [topicRaw] : []),
+      ...(sourceRaw ? [sourceRaw] : []),
+    ];
+
+    const toolId = normalizedUrl ? 'native_browser_open_url' : 'p1_system';
+    const toolArguments = normalizedUrl
+      ? {
+          url: normalizedUrl,
+        }
+      : {
+          action: options.mediaType === 'music' ? 'play_audio' : 'play_video',
+          path: playbackPath,
+          copy_to_session: true,
+          ...(options.mediaType === 'video' &&
+          typeof args.subtitlePath === 'string' &&
+          args.subtitlePath.trim().length > 0
+            ? { subtitle_path: args.subtitlePath.trim() }
+            : {}),
+          ...(options.mediaType === 'video' &&
+          Array.isArray(args.subtitlePaths) &&
+          args.subtitlePaths.some(
+            (value: unknown) => typeof value === 'string' && value.trim().length > 0
+          )
+            ? {
+                subtitle_paths: args.subtitlePaths.filter(
+                  (value: unknown): value is string =>
+                    typeof value === 'string' && value.trim().length > 0
+                ),
+              }
+            : {}),
+        };
+
+    const task = await this.taskService.createTask({
+      name: truncateLabel(name, 96),
+      description,
+      categories,
+      status: 'draft',
+      trigger: [
+        {
+          type: 'scenario',
+          scenarioId: `ephemeral-${options.mediaType}-playback`,
+          initialInput: normalizedUrl ? { url: normalizedUrl } : { path: playbackPath },
+        },
+      ],
+      sequence: {
+        tool: {
+          id: `play-${options.mediaType}-${Date.now()}`,
+          type: 'call-tool',
+          label: options.mediaType === 'music' ? 'Play music' : 'Play video',
+          description: normalizedUrl
+            ? `Open ${options.mediaType} playback in the native browser.`
+            : `Play ${options.mediaType} in the built-in media player.`,
+          config: {
+            toolId,
+            arguments: toolArguments,
+            metadata: {
+              taskExecution: {
+                openWindowedChat: false,
+                autoApproveTools: true,
+              },
+              taskLifecycle: {
+                ephemeral: true,
+                expiresAt,
+              },
+              uiPreview: {
+                kind: options.mediaType === 'music' ? 'music' : 'video',
+                title: titleRaw || undefined,
+                subtitle: descriptionRaw || sourceRaw || undefined,
+                imageUrl: imageUrlRaw || undefined,
+                ...(normalizedUrl ? { url: normalizedUrl } : {}),
+                ...(playbackPath ? { path: playbackPath } : {}),
+                source: sourceRaw || undefined,
+                topic: topicRaw || undefined,
+                mediaType: options.mediaType,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    let runId: string | undefined;
+    if (openNow) {
+      const scheduler = container.resolve(TaskSchedulerService);
+      const runResult = await scheduler.runTaskNow(task.id, {
+        triggerSource: 'manual',
+      });
+      runId = runResult.runId;
+    }
+
+    return this.createSuccessResult(
+      {
+        success: true,
+        action: actionName,
+        taskId: task.id,
+        task,
+        expiresAt,
+        ...(runId ? { runId } : {}),
+      },
+      `Ephemeral playback task created: ${task.name} [${task.id}]`
     );
   }
 

@@ -163,6 +163,8 @@ const navigateTo = async (
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
+        background: true,
+        active: false,
         ...(input.windowId ? { windowId: input.windowId } : {}),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -204,6 +206,8 @@ const navigateTo = async (
         url,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
+        background: true,
+        active: false,
         windowId,
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
@@ -439,7 +443,7 @@ const switchBackToContinueTab = async (windowId: string, continueUrl: string): P
 const clickLoginButton = async (
   windowId: string
 ): Promise<{ clicked: boolean; label?: string | null }> => {
-  const script = `(() => {
+  const script = `(async () => {
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
   const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
@@ -931,6 +935,113 @@ const parseSongIdFromUrl = (url: string | undefined): string | undefined => {
   return match?.[1];
 };
 
+const normalizeButtonLabel = (value: string | undefined): string =>
+  (value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+const isWorkspaceManagementButtonLabel = (value: string | undefined): boolean => {
+  const label = normalizeButtonLabel(value);
+  if (!label) return false;
+  return (
+    label.includes('workspace') ||
+    label.includes('project') ||
+    label.includes('library') ||
+    label.includes('folder')
+  );
+};
+
+const normalizeComparisonText = (value: string | undefined): string =>
+  (value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+const getComparisonTokens = (value: string | undefined): string[] =>
+  normalizeComparisonText(value)
+    .split(' ')
+    .filter(token => token.length >= 3);
+
+const titlesRoughlyMatch = (expected: string | undefined, actual: string | undefined): boolean => {
+  const expectedTokens = getComparisonTokens(expected);
+  if (expectedTokens.length === 0) return true;
+  const actualNormalized = normalizeComparisonText(actual);
+  if (!actualNormalized) return false;
+  const matchedTokenCount = expectedTokens.filter(token => actualNormalized.includes(token)).length;
+  return matchedTokenCount >= Math.min(2, expectedTokens.length);
+};
+
+const getMissingSongFormFields = (
+  input: NormalizedInput,
+  submitResult: Record<string, unknown> | undefined
+): string[] => {
+  if (!submitResult) return [];
+  const missing: string[] = [];
+  if (input.prompt && submitResult.promptSet !== true) missing.push('prompt');
+  if (input.lyrics && submitResult.lyricsSet !== true) missing.push('lyrics');
+  const styleHandled =
+    submitResult.styleSet === true || submitResult.styleInjectedIntoPrompt === true;
+  const titleHandled =
+    submitResult.titleSet === true || submitResult.titleInjectedIntoPrompt === true;
+  if (input.style && !styleHandled) missing.push('style');
+  if (input.title && !titleHandled) missing.push('title');
+  return missing;
+};
+
+const validateSongSubmitAttempt = (
+  input: NormalizedInput,
+  action: 'generate_song' | 'generate_from_audio',
+  submitAttempt: { lastResult?: unknown; waitedMs: number }
+) => {
+  const submitResult =
+    submitAttempt.lastResult && typeof submitAttempt.lastResult === 'object'
+      ? (submitAttempt.lastResult as Record<string, unknown>)
+      : undefined;
+  const submitLabel = parseString(submitResult?.submitButtonText);
+  if (isWorkspaceManagementButtonLabel(submitLabel)) {
+    throw new Error(
+      `Suno ${action} clicked a workspace-management button instead of the real create button ` +
+        `(${JSON.stringify(submitLabel)}). Last form state: ${JSON.stringify(submitResult || {})}`
+    );
+  }
+
+  const missingFields = getMissingSongFormFields(input, submitResult);
+  if (missingFields.length > 0) {
+    throw new Error(
+      `Suno ${action} did not populate required fields before submit (${missingFields.join(', ')}). ` +
+        `Waited ${submitAttempt.waitedMs}ms. Last form state: ${JSON.stringify(submitResult || {})}`
+    );
+  }
+};
+
+const verifyGeneratedSongResult = async (
+  windowId: string,
+  input: NormalizedInput,
+  resultSongUrl: string,
+  expectTitleMatch: boolean
+): Promise<{ songTitle?: string; albumArtUrl?: string }> => {
+  const resultNav = await navigateTo(
+    resultSongUrl,
+    { ...input, windowId },
+    'Open generated Suno song result',
+    false
+  );
+  const metadata: { songTitle?: string; albumArtUrl?: string } = await getCurrentSongMetadata(
+    resultNav.windowId
+  ).catch(() => ({}));
+  if (
+    expectTitleMatch &&
+    input.title &&
+    metadata.songTitle &&
+    !titlesRoughlyMatch(input.title, metadata.songTitle)
+  ) {
+    throw new Error(
+      `Suno surfaced a song result that does not match the requested title. ` +
+        `Expected something close to ${JSON.stringify(input.title)} but got ${JSON.stringify(metadata.songTitle)} at ${resultSongUrl}. ` +
+        `Treat this as a stale workspace song, not a successful new generation.`
+    );
+  }
+  return metadata;
+};
+
 const collectVisibleSongIds = async (windowId: string): Promise<Set<string>> => {
   const script = `(() => {
   const abs = (href) => {
@@ -1017,52 +1128,464 @@ const clickSongAction = async (windowId: string, action: SunoAction) => {
 };
 
 const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) => {
-  const script = `(() => {
+  const script = `(async () => {
   const result = {
+    advancedModeEnabled: false,
+    lyricsModeOpened: false,
     promptSet: false,
     lyricsSet: false,
     styleSet: false,
     titleSet: false,
+    styleInjectedIntoPrompt: false,
+    titleInjectedIntoPrompt: false,
     instrumentalToggled: false,
     submitted: false,
     submitCandidateCount: 0,
     submitButtonText: null,
     submitButtonDisabled: null,
-    submitButtonAriaDisabled: null
+    submitButtonAriaDisabled: null,
+    submitCandidateLabels: [],
+    rejectedSubmitCandidateLabels: [],
+    promptFieldLabel: null,
+    lyricsFieldLabel: null,
+    styleFieldLabel: null,
+    titleFieldLabel: null
+  };
+
+  const collectRoots = (startNode = document) => {
+    const roots = [startNode];
+    const seen = new Set();
+    for (let i = 0; i < roots.length; i += 1) {
+      const root = roots[i];
+      let elements = [];
+      try {
+        elements = Array.from(root.querySelectorAll ? root.querySelectorAll('*') : []);
+      } catch {
+        elements = [];
+      }
+      for (const el of elements) {
+        const sr = el && typeof el === 'object' ? el.shadowRoot : null;
+        if (sr && !seen.has(sr)) {
+          seen.add(sr);
+          roots.push(sr);
+        }
+      }
+    }
+    return roots;
+  };
+
+  const lower = (value) => String(value || '').trim().toLowerCase();
+  const compact = (value) => String(value || '').replace(/\\s+/g, ' ').trim();
+  const unique = (items) => Array.from(new Set(items.filter(Boolean)));
+
+  const getElementText = (el) => compact(
+    [
+      el?.textContent,
+      el?.getAttribute?.('aria-label'),
+      el?.getAttribute?.('title'),
+      el?.getAttribute?.('placeholder'),
+      el?.getAttribute?.('name'),
+      el?.getAttribute?.('id'),
+      el?.getAttribute?.('data-testid'),
+    ].filter(Boolean).join(' ')
+  );
+
+  const getNearbyText = (el) => {
+    if (!el) return '';
+    const pieces = [];
+    const push = (value) => {
+      const text = compact(value);
+      if (text) pieces.push(text);
+    };
+    const pushNodeText = (node) => {
+      if (!node) return;
+      push(node.textContent || '');
+      push(node.getAttribute?.('aria-label'));
+      push(node.getAttribute?.('title'));
+      push(node.getAttribute?.('data-testid'));
+    };
+    pushNodeText(el);
+    if (el.id) {
+      const label = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      pushNodeText(label);
+    }
+    const parent = el.parentElement;
+    pushNodeText(parent);
+    const container =
+      el.closest('label, fieldset, section, article, form, [role="group"], [data-testid], [class]') ||
+      parent;
+    pushNodeText(container);
+    if (container && container !== el) {
+      try {
+        for (const node of Array.from(container.querySelectorAll('label, legend, h1, h2, h3, h4, span, p')).slice(0, 8)) {
+          pushNodeText(node);
+        }
+      } catch {}
+    }
+    return unique(pieces).join(' | ');
+  };
+
+  const getFieldLabel = (el) => compact([getElementText(el), getNearbyText(el)].filter(Boolean).join(' | '));
+
+  const isVisible = (el) => {
+    if (!el) return false;
+    const style = window.getComputedStyle(el);
+    if (!style || style.display === 'none' || style.visibility === 'hidden') return false;
+    if (Number(style.opacity || '1') === 0) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  };
+
+  const all = (selector) => {
+    const nodes = [];
+    for (const root of collectRoots()) {
+      try {
+        nodes.push(...Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
+      } catch {}
+    }
+    return nodes;
+  };
+
+  const allWithin = (rootNode, selector) => {
+    const nodes = [];
+    for (const root of collectRoots(rootNode || document)) {
+      try {
+        nodes.push(...Array.from(root.querySelectorAll ? root.querySelectorAll(selector) : []));
+      } catch {}
+    }
+    return nodes;
+  };
+
+  const findCreateFormRoot = () => {
+    const promptField = all('textarea, [contenteditable="true"], [role="textbox"]').find(el => {
+      if (!isVisible(el)) return false;
+      const label = lower(getFieldLabel(el));
+      return !label.includes('search') && !label.includes('workspace');
+    });
+    if (promptField) {
+      return (
+        promptField.closest('section, article, form, main, [role="main"], [data-testid], [class]') ||
+        promptField.parentElement ||
+        document.body
+      );
+    }
+
+    const heading = all('h1, h2, h3, h4, span, div, p').find(el => {
+      if (!isVisible(el)) return false;
+      const text = lower(compact(el.textContent || ''));
+      return text.includes('song description');
+    });
+    if (heading) {
+      return (
+        heading.closest('section, article, form, main, [role="main"], [data-testid], [class]') ||
+        heading.parentElement ||
+        document.body
+      );
+    }
+
+    const controls = all('button, [role="button"], a');
+    const preferred = [];
+    for (const control of controls) {
+      if (!isVisible(control)) continue;
+      const label = lower(getFieldLabel(control));
+      if (!label) continue;
+      if (label.includes('workspace') || label.includes('search') || label.includes('sidebar')) continue;
+      const container =
+        control.closest('section, article, form, main, [role="main"], [data-testid], [class]') ||
+        control.parentElement ||
+        document.body;
+      if (label === 'create' || label.includes('create song') || label.includes('song description')) {
+        preferred.push(container);
+      }
+    }
+    return preferred[0] || document.body;
+  };
+
+  const formRoot = findCreateFormRoot();
+
+  const clickMatchingControl = (keywords, excludes = []) => {
+    const controls = [
+      ...allWithin(formRoot, 'button, [role="button"], [role="tab"], a, label'),
+      ...all('button, [role="button"], [role="tab"], a, label'),
+    ];
+    for (const control of controls) {
+      if (!isVisible(control)) continue;
+      const label = lower(getFieldLabel(control));
+      if (!label) continue;
+      if (!keywords.some(keyword => label.includes(keyword))) continue;
+      if (excludes.some(keyword => label.includes(keyword))) continue;
+      const selected =
+        control.getAttribute?.('aria-selected') === 'true' ||
+        control.getAttribute?.('aria-pressed') === 'true' ||
+        control.getAttribute?.('data-state') === 'active';
+      if (!selected) {
+        try { control.click(); } catch {}
+      }
+      return { clicked: true, label };
+    }
+    return { clicked: false, label: null };
+  };
+
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  const normalizeValue = value => String(value || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const valueLooksApplied = (el, value) => {
+    const expected = normalizeValue(value);
+    if (!expected) return false;
+    const observed = normalizeValue(
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+        ? el.value
+        : el?.isContentEditable
+          ? el.textContent
+          : ''
+    );
+    if (!observed) return false;
+    if (observed === expected) return true;
+    if (observed.includes(expected)) return true;
+    if (expected.length > 24 && observed.includes(expected.slice(0, 24))) return true;
+    return false;
   };
 
   const setValue = (el, value) => {
     if (!el || typeof value !== 'string' || !value.trim()) return false;
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
       el.focus();
-      el.value = value;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
+      const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
+      if (setter) {
+        setter.call(el, value);
+      } else {
+        el.value = value;
+      }
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
+      el.dispatchEvent(new Event('blur', { bubbles: true }));
+      return valueLooksApplied(el, value);
     }
     if (el.isContentEditable) {
       el.focus();
       el.textContent = value;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      return true;
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, data: value, inputType: 'insertText' }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      el.dispatchEvent(new Event('blur', { bubbles: true }));
+      return valueLooksApplied(el, value);
     }
     return false;
   };
 
-  const promptTarget = document.querySelector('textarea, [contenteditable="true"], input[type="text"]');
-  result.promptSet = setValue(promptTarget, ${JSON.stringify(input.prompt || '')});
+  if (${JSON.stringify(Boolean(input.style || input.title || input.lyrics))}) {
+    const advancedMode = clickMatchingControl(
+      ['advanced'],
+      ['workspace', 'project', 'folder', 'library', 'search']
+    );
+    result.advancedModeEnabled = advancedMode.clicked || false;
+    if (advancedMode.clicked) {
+      await sleep(350);
+    }
+  }
+  if (${JSON.stringify(Boolean(input.lyrics))}) {
+    const lyricsMode = clickMatchingControl(
+      ['lyrics', '+ lyrics', 'lyric'],
+      ['workspace', 'project', 'folder', 'library', 'search']
+    );
+    result.lyricsModeOpened = lyricsMode.clicked || false;
+    if (lyricsMode.clicked) {
+      await sleep(350);
+    }
+  }
 
-  const lyricsTarget = document.querySelector('textarea[placeholder*="lyrics" i], textarea[aria-label*="lyrics" i], [contenteditable="true"][aria-label*="lyrics" i]');
-  result.lyricsSet = setValue(lyricsTarget, ${JSON.stringify(input.lyrics || '')});
+  const localFieldCandidates = allWithin(
+    formRoot,
+    'textarea, input[type="text"], input:not([type]), [contenteditable="true"], [role="textbox"]'
+  ).filter(el => {
+    if (!isVisible(el)) return false;
+    const label = lower(getFieldLabel(el));
+    if (!label) return true;
+    if (label.includes('search')) return false;
+    if (label.includes('workspace')) return false;
+    if (label.includes('filter')) return false;
+    return true;
+  });
+  const globalFieldCandidates = all(
+    'textarea, input[type="text"], input:not([type]), [contenteditable="true"], [role="textbox"]'
+  ).filter(el => {
+    if (!isVisible(el)) return false;
+    const label = lower(getFieldLabel(el));
+    if (!label) return true;
+    if (label.includes('search')) return false;
+    if (label.includes('workspace')) return false;
+    if (label.includes('filter')) return false;
+    return true;
+  });
+  const fieldCandidates =
+    localFieldCandidates.length > 0
+      ? localFieldCandidates
+      : globalFieldCandidates;
+  const used = new Set();
+  const claim = (el) => {
+    if (!el) return null;
+    if (used.has(el)) return null;
+    used.add(el);
+    return el;
+  };
+  const scoreField = (el, keywords, excludes = []) => {
+    const label = lower(getFieldLabel(el));
+    if (!label) return -1;
+    if (excludes.some(keyword => label.includes(keyword))) return -1;
+    if (label.includes('search') || label.includes('workspace')) return -1;
+    let score = 0;
+    for (const keyword of keywords) {
+      if (label.includes(keyword)) score += keyword.length >= 6 ? 4 : 3;
+    }
+    const tag = lower(el.tagName);
+    if (tag === 'textarea') score += 1;
+    if (el.isContentEditable) score += 1;
+    return score;
+  };
+  const pickField = (keywords, excludes = []) => {
+    let best = null;
+    let bestScore = -1;
+    for (const el of fieldCandidates) {
+      if (used.has(el)) continue;
+      const score = scoreField(el, keywords, excludes);
+      if (score > bestScore) {
+        best = el;
+        bestScore = score;
+      }
+    }
+    return bestScore > 0 ? claim(best) : null;
+  };
 
-  const styleTarget = document.querySelector('input[placeholder*="style" i], input[aria-label*="style" i], textarea[placeholder*="style" i]');
-  result.styleSet = setValue(styleTarget, ${JSON.stringify(input.style || '')});
+  const buildPromptText = () => {
+    const parts = [];
+    if (${JSON.stringify(input.prompt || '')}) parts.push(${JSON.stringify(input.prompt || '')});
+    if (${JSON.stringify(input.style || '')}) {
+      parts.push('Style: ' + ${JSON.stringify(input.style || '')});
+      result.styleInjectedIntoPrompt = true;
+    }
+    if (${JSON.stringify(input.title || '')}) {
+      parts.push('Working title: ' + ${JSON.stringify(input.title || '')});
+      result.titleInjectedIntoPrompt = true;
+    }
+    return parts.join('\\n');
+  };
 
-  const titleTarget = document.querySelector('input[placeholder*="title" i], input[aria-label*="title" i]');
+  const textareaCandidates = fieldCandidates.filter(
+    el => el.tagName === 'TEXTAREA' || el.isContentEditable
+  );
+  const isLyricsLabel = (label) =>
+    label.includes('write some lyrics') ||
+    label.includes('+ lyrics') ||
+    label.includes(' lyrics') ||
+    label.startsWith('lyrics') ||
+    label.includes('lyric');
+  const isPromptLabel = (label) =>
+    !isLyricsLabel(label) &&
+    (label.includes('song description') ||
+      label.includes('describe your song') ||
+      label.includes('describe') ||
+      label.includes('description') ||
+      label.includes('idea') ||
+      label.includes('inspiration'));
+
+  const lyricsTarget =
+    textareaCandidates.find(el => {
+      const label = lower(getFieldLabel(el));
+      return isLyricsLabel(label);
+    }) ||
+    (${JSON.stringify(Boolean(input.lyrics))} ? pickField(['lyrics', 'lyric', 'instrumental'], ['style', 'genre', 'mood', 'tags', 'title', 'description', 'describe']) : null) ||
+    textareaCandidates[0] ||
+    null;
+
+  const promptTarget = ${JSON.stringify(Boolean(input.prompt))}
+    ? (
+        textareaCandidates.find(el => {
+          if (el === lyricsTarget) return false;
+          const label = lower(getFieldLabel(el));
+          return isPromptLabel(label);
+        }) ||
+        pickField(['song description', 'description', 'describe', 'idea', 'inspiration'], ['lyrics', 'lyric', 'style', 'genre', 'mood', 'tags', 'title'])
+      )
+    : null;
+  result.promptFieldLabel = promptTarget ? getFieldLabel(promptTarget) : null;
+
+  const styleTarget =
+    textareaCandidates.find(el => {
+      if (el === lyricsTarget || el === promptTarget) return false;
+      const label = lower(getFieldLabel(el));
+      return !label.includes('search') && !label.includes('workspace');
+    }) ||
+    (${JSON.stringify(Boolean(input.style))} ? pickField(['style', 'genre', 'mood', 'tags'], ['lyrics', 'lyric', 'title', 'prompt', 'description', 'describe']) : null);
+  result.styleFieldLabel = styleTarget ? getFieldLabel(styleTarget) : null;
+
+  const titleTarget = ${JSON.stringify(Boolean(input.title))}
+    ? (
+        fieldCandidates.find(el => {
+          const label = lower(getFieldLabel(el));
+          return label.includes('song title') || label.includes('title');
+        }) ||
+        pickField(['title', 'name'], ['style', 'lyrics', 'prompt', 'describe'])
+      )
+    : null;
+  result.titleFieldLabel = titleTarget ? getFieldLabel(titleTarget) : null;
   result.titleSet = setValue(titleTarget, ${JSON.stringify(input.title || '')});
+  result.titleObservedValue = titleTarget
+    ? (titleTarget instanceof HTMLInputElement || titleTarget instanceof HTMLTextAreaElement
+        ? titleTarget.value
+        : titleTarget.textContent || '')
+    : null;
+  if (!titleTarget && ${JSON.stringify(Boolean(input.title))}) {
+    result.titleInjectedIntoPrompt = true;
+  }
+
+  const styleValue = ${JSON.stringify(input.style || '')};
+
+  if (${JSON.stringify(Boolean(input.lyrics))}) {
+    result.lyricsFieldLabel = lyricsTarget ? getFieldLabel(lyricsTarget) : null;
+    result.lyricsSet = setValue(lyricsTarget, ${JSON.stringify(input.lyrics || '')});
+    result.lyricsObservedValue = lyricsTarget
+      ? (lyricsTarget instanceof HTMLInputElement || lyricsTarget instanceof HTMLTextAreaElement
+          ? lyricsTarget.value
+          : lyricsTarget.textContent || '')
+      : null;
+    result.promptSet = ${JSON.stringify(Boolean(input.prompt))}
+      ? (promptTarget ? setValue(promptTarget, ${JSON.stringify(input.prompt || '')}) : false)
+      : true;
+    result.promptObservedValue = promptTarget
+      ? (promptTarget instanceof HTMLInputElement || promptTarget instanceof HTMLTextAreaElement
+          ? promptTarget.value
+          : promptTarget.textContent || '')
+      : null;
+  } else {
+    const promptOnlyTarget = promptTarget || lyricsTarget;
+    result.promptFieldLabel = promptOnlyTarget ? getFieldLabel(promptOnlyTarget) : null;
+    result.promptSet = setValue(promptOnlyTarget, buildPromptText());
+    result.promptObservedValue = promptOnlyTarget
+      ? (promptOnlyTarget instanceof HTMLInputElement || promptOnlyTarget instanceof HTMLTextAreaElement
+          ? promptOnlyTarget.value
+          : promptOnlyTarget.textContent || '')
+      : null;
+    result.lyricsFieldLabel = null;
+    result.lyricsSet = false;
+    result.lyricsObservedValue = null;
+  }
+
+  if (${JSON.stringify(Boolean(input.style))}) {
+    result.styleSet = setValue(styleTarget, styleValue || ${JSON.stringify(input.style || '')});
+  }
+  result.styleObservedValue = styleTarget
+    ? (styleTarget instanceof HTMLInputElement || styleTarget instanceof HTMLTextAreaElement
+        ? styleTarget.value
+        : styleTarget.textContent || '')
+    : null;
+  if (!styleTarget && ${JSON.stringify(Boolean(input.style || input.prompt))}) {
+    result.styleInjectedIntoPrompt = true;
+  }
 
   if (${input.instrumental ? 'true' : 'false'}) {
-    const toggle = Array.from(document.querySelectorAll('button, [role="button"]')).find(btn =>
-      (btn.textContent || '').trim().toLowerCase() === 'instrumental'
+    const toggle = all('button, [role="button"]').find(btn =>
+      lower(getFieldLabel(btn)) === 'instrumental'
     );
     if (toggle) {
       toggle.click();
@@ -1070,24 +1593,59 @@ const fillAndSubmitSongForm = async (windowId: string, input: NormalizedInput) =
     }
   }
 
-  const submitCandidates = Array.from(document.querySelectorAll('button, [role="button"]')).filter(btn => {
-    const text = (btn.textContent || '').toLowerCase();
-    const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
-    return text.includes('create') || text.includes('generate') || aria.includes('create') || aria.includes('generate');
+  const getLabel = (btn) => (
+    ((btn.textContent || '') + ' ' + (btn.getAttribute('aria-label') || ''))
+      .trim()
+      .replace(/\\s+/g, ' ')
+      .slice(0, 120)
+  );
+  const normalizeLabel = (value) => String(value || '').trim().replace(/\\s+/g, ' ').toLowerCase();
+  const submitButtons = [
+    ...allWithin(formRoot, 'button, [role="button"]'),
+    ...all('button, [role="button"]'),
+  ].filter((btn, index, items) => items.indexOf(btn) === index);
+  const submitCandidates = submitButtons.map(btn => {
+    const label = getLabel(btn);
+    const normalized = normalizeLabel(label);
+    const matchesSubmitIntent = normalized.includes('create') || normalized.includes('generate');
+    const isWrongTarget =
+      normalized.includes('workspace') ||
+      normalized.includes('project') ||
+      normalized.includes('library') ||
+      normalized.includes('folder') ||
+      normalized.includes('random') ||
+      (normalized.includes('description') && !normalized.includes('song description')) ||
+      normalized.includes('workspace search');
+    return { btn, label, normalized, matchesSubmitIntent, isWrongTarget };
   });
-  result.submitCandidateCount = submitCandidates.length;
+  const viableCandidates = submitCandidates.filter(candidate => candidate.matchesSubmitIntent && !candidate.isWrongTarget);
+  result.submitCandidateCount = viableCandidates.length;
+  result.submitCandidateLabels = viableCandidates.map(candidate => candidate.label).filter(Boolean).slice(0, 6);
+  result.rejectedSubmitCandidateLabels = submitCandidates
+    .filter(candidate => candidate.matchesSubmitIntent && candidate.isWrongTarget)
+    .map(candidate => candidate.label)
+    .filter(Boolean)
+    .slice(0, 6);
 
-  const submitButton = submitCandidates.find(btn => {
+  const prioritizedCandidates = viableCandidates.sort((a, b) => {
+    const score = candidate => {
+      if (candidate.normalized.includes('create song')) return 5;
+      if (candidate.normalized === 'create') return 4;
+      if (candidate.normalized.includes('create')) return 3;
+      if (candidate.normalized.includes('generate')) return 2;
+      return 1;
+    };
+    return score(b) - score(a);
+  });
+  const submitButton = prioritizedCandidates.find(candidate => {
+    const btn = candidate.btn;
     const disabledByAttr = btn.hasAttribute('disabled');
     const disabledByAria = (btn.getAttribute('aria-disabled') || '').toLowerCase() === 'true';
     return !disabledByAttr && !disabledByAria;
-  });
-  const chosen = submitButton || submitCandidates[0] || null;
+  })?.btn || null;
+  const chosen = submitButton || prioritizedCandidates[0]?.btn || null;
   if (chosen) {
-    const label = ((chosen.textContent || '') + ' ' + (chosen.getAttribute('aria-label') || ''))
-      .trim()
-      .replace(/\\s+/g, ' ')
-      .slice(0, 120);
+    const label = getLabel(chosen);
     result.submitButtonText = label || null;
     result.submitButtonDisabled = chosen.hasAttribute('disabled');
     result.submitButtonAriaDisabled = chosen.getAttribute('aria-disabled');
@@ -1137,6 +1695,48 @@ const waitForSubmitReadyAndClick = async (
     waitedMs: Date.now() - started,
     lastResult,
   };
+};
+
+const buildSubmitBlockedError = (
+  action: 'generate_song' | 'generate_from_audio',
+  submitAttempt: { waitedMs: number; lastResult: any }
+): string => {
+  const lastResult =
+    submitAttempt.lastResult && typeof submitAttempt.lastResult === 'object'
+      ? (submitAttempt.lastResult as Record<string, unknown>)
+      : {};
+  const submitButtonText = parseString(lastResult.submitButtonText) || '';
+  const normalizedLabel = submitButtonText.toLowerCase();
+
+  if (
+    normalizedLabel.includes('out of songs') ||
+    normalizedLabel.includes('out of credits') ||
+    normalizedLabel.includes('no credits') ||
+    normalizedLabel.includes('buy credits')
+  ) {
+    return (
+      `Suno blocked ${action} because the account appears to be out of songs/credits. ` +
+      `Visible submit control: "${submitButtonText || 'unknown'}". ` +
+      `Last form state: ${JSON.stringify(lastResult)}`
+    );
+  }
+
+  if (
+    normalizedLabel.includes('upgrade') ||
+    normalizedLabel.includes('subscribe') ||
+    normalizedLabel.includes('plan')
+  ) {
+    return (
+      `Suno blocked ${action} behind an upgrade/paywall state. ` +
+      `Visible submit control: "${submitButtonText || 'unknown'}". ` +
+      `Last form state: ${JSON.stringify(lastResult)}`
+    );
+  }
+
+  return (
+    `Suno submit button was not clickable for ${action} after ${submitAttempt.waitedMs}ms. ` +
+    `Last form state: ${JSON.stringify(lastResult)}`
+  );
 };
 
 const ensureAudioInputVisible = async (
@@ -1562,6 +2162,7 @@ const waitForSongResult = async (
     if (!href) return '';
     try { return new URL(href, location.href).toString(); } catch { return href; }
   };
+  const dedupe = (items) => Array.from(new Set(items.filter(Boolean)));
   const findWorkspaceRoot = () => {
     const elements = Array.from(document.querySelectorAll('h1,h2,h3,h4,button,span,div,p'));
     for (const el of elements) {
@@ -1579,13 +2180,27 @@ const waitForSongResult = async (
     if (!el || typeof el.scrollHeight !== 'number' || typeof el.clientHeight !== 'number') return false;
     return el.scrollHeight > el.clientHeight + 40;
   };
-  const findScrollTarget = (root) => {
+  const getScrollTargets = (root) => {
+    const targets = [];
+    const seen = new Set();
+    const push = (el) => {
+      if (!el || seen.has(el) || !isScrollable(el)) return;
+      seen.add(el);
+      targets.push(el);
+    };
     let current = root;
     while (current) {
-      if (isScrollable(current)) return current;
+      push(current);
       current = current.parentElement || null;
     }
-    return document.scrollingElement || document.documentElement || document.body || null;
+    if (root && typeof root.querySelectorAll === 'function') {
+      for (const el of Array.from(root.querySelectorAll('*'))) {
+        push(el);
+        if (targets.length >= 6) break;
+      }
+    }
+    push(document.scrollingElement || document.documentElement || document.body || null);
+    return targets;
   };
   const songs = [];
   const seen = new Set();
@@ -1608,25 +2223,33 @@ const waitForSongResult = async (
     }
   };
   const workspaceRoot = findWorkspaceRoot();
+  const roots = dedupe([workspaceRoot, workspaceRoot?.parentElement, document.body, document]);
 
   pushSong(location.href || '');
-  collectFromRoot(workspaceRoot);
-  collectFromRoot(document);
+  for (const root of roots) collectFromRoot(root);
 
   let scrolled = false;
-  const scrollTarget = findScrollTarget(workspaceRoot);
-  if (scrollTarget && typeof scrollTarget.scrollTop === 'number') {
-    const before = scrollTarget.scrollTop;
-    const delta = Math.max(240, Math.floor((scrollTarget.clientHeight || window.innerHeight || 800) * 0.75));
-    const maxTop = Math.max(0, (scrollTarget.scrollHeight || 0) - (scrollTarget.clientHeight || 0));
-    const nextTop = Math.min(maxTop, before + delta);
-    if (nextTop > before + 8) {
-      scrollTarget.scrollTop = nextTop;
-      scrolled = scrollTarget.scrollTop > before;
+  for (const scrollTarget of getScrollTargets(workspaceRoot)) {
+    if (scrollTarget && typeof scrollTarget.scrollTop === 'number') {
+      const before = scrollTarget.scrollTop;
+      const delta = Math.max(240, Math.floor((scrollTarget.clientHeight || window.innerHeight || 800) * 0.75));
+      const maxTop = Math.max(0, (scrollTarget.scrollHeight || 0) - (scrollTarget.clientHeight || 0));
+      const nextTop = Math.min(maxTop, before + delta);
+      if (nextTop > before + 8) {
+        scrollTarget.scrollTop = nextTop;
+        scrolled = scrollTarget.scrollTop > before || scrolled;
+      }
     }
   }
 
-  return { songs, url: location.href || '', title: document.title || '', scrolled };
+  return {
+    songs,
+    url: location.href || '',
+    title: document.title || '',
+    scrolled,
+    workspaceFound: !!workspaceRoot,
+    songCount: songs.length
+  };
 })()`;
 
   while (Date.now() - started < maxWaitMs) {
@@ -2103,11 +2726,9 @@ const run = async () => {
     const baselineSongIds = await collectVisibleSongIds(nav.windowId);
     const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 15000);
     if (!submitAttempt.submitted) {
-      throw new Error(
-        `Suno submit button was not clickable for generate_song after ${submitAttempt.waitedMs}ms. ` +
-          `Last form state: ${JSON.stringify(submitAttempt.lastResult || {})}`
-      );
+      throw new Error(buildSubmitBlockedError('generate_song', submitAttempt));
     }
+    validateSongSubmitAttempt(input, 'generate_song', submitAttempt);
     await sleep(1200);
 
     const waitMs = input.maxWaitMs ?? 180000;
@@ -2117,9 +2738,19 @@ const run = async () => {
     if (!resultSongUrl || !resultSongId) {
       throw new Error(
         'Suno did not surface a newly generated song link after create. ' +
-          'The create request may still be processing or the new song card may not have rendered yet.'
+          `The create request may still be processing or the new song card may not have rendered yet. Check the returned Suno tab/windowId (${nav.windowId}) and the My Workspace area before retrying a separate flow.`
       );
     }
+    const expectTitleMatch =
+      submitAttempt.lastResult &&
+      typeof submitAttempt.lastResult === 'object' &&
+      (submitAttempt.lastResult as Record<string, unknown>).titleSet === true;
+    const resultMetadata = await verifyGeneratedSongResult(
+      nav.windowId,
+      input,
+      resultSongUrl,
+      expectTitleMatch
+    );
 
     data = {
       submitResult: JSON.stringify(submitAttempt.lastResult || {}),
@@ -2128,6 +2759,7 @@ const run = async () => {
       baselineSongCount: String(baselineSongIds.size),
       waitedMs: String(waitMs),
       resultUrl: resultSongUrl || '',
+      resultSongTitle: resultMetadata.songTitle || '',
     } as any;
   } else if (input.action === 'generate_from_audio') {
     const originalAudioPath = input.audioPath || '';
@@ -2148,11 +2780,9 @@ const run = async () => {
     await sleep(800);
     const submitAttempt = await waitForSubmitReadyAndClick(nav.windowId, input, 20000);
     if (!submitAttempt.submitted) {
-      throw new Error(
-        `Suno submit button did not become clickable after upload (${submitAttempt.waitedMs}ms). ` +
-          `Last form state: ${JSON.stringify(submitAttempt.lastResult || {})}`
-      );
+      throw new Error(buildSubmitBlockedError('generate_from_audio', submitAttempt));
     }
+    validateSongSubmitAttempt(input, 'generate_from_audio', submitAttempt);
     await sleep(1200);
 
     const waitMs = input.maxWaitMs ?? 180000;
@@ -2162,9 +2792,19 @@ const run = async () => {
     if (!resultSongUrl || !resultSongId) {
       throw new Error(
         'Suno did not surface a newly generated song link after upload. ' +
-          'The upload may still be processing or failed. Retry with a cropped music-only clip that excludes spoken commands.'
+          `The upload may still be processing or failed. Check the returned Suno tab/windowId (${nav.windowId}) and My Workspace before retrying. Retry with a cropped music-only clip that excludes spoken commands if needed.`
       );
     }
+    const expectTitleMatch =
+      submitAttempt.lastResult &&
+      typeof submitAttempt.lastResult === 'object' &&
+      (submitAttempt.lastResult as Record<string, unknown>).titleSet === true;
+    const resultMetadata = await verifyGeneratedSongResult(
+      nav.windowId,
+      input,
+      resultSongUrl,
+      expectTitleMatch
+    );
 
     data = {
       selectedInput: JSON.stringify(selected),
@@ -2180,6 +2820,7 @@ const run = async () => {
       uploadAudioPath: audioPath,
       waitedMs: String(waitMs),
       resultUrl: resultSongUrl || '',
+      resultSongTitle: resultMetadata.songTitle || '',
     } as any;
   } else if (
     input.action === 'extend_song' ||

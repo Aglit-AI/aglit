@@ -1,10 +1,12 @@
 import * as fs from 'fs';
 import { promises as fsPromises } from 'fs';
 import * as path from 'path';
+import { createHash } from 'crypto';
 
 import type {
   HomeBackgroundMediaType,
   HomeBackgroundPersonalization,
+  HomeBackgroundProcessingHistoryEntry,
   HomeMusicPersonalization,
   HomePersonalization,
   HomePersonalizationTheme,
@@ -15,7 +17,8 @@ import { singleton } from 'tsyringe';
 import { PathManager } from '../../utils/path-manager';
 
 const PERSONALIZATION_FILE_NAME = 'home-personalization.json';
-const MAX_BACKGROUND_ITEMS = 20;
+const MAX_BACKGROUND_ITEMS = 60;
+const MAX_BACKGROUND_HISTORY_ITEMS = 240;
 const MAX_MUSIC_ITEMS = 50;
 const UTF8_BOM = '\uFEFF';
 const GENERIC_AUDIO_TITLE_PATTERNS = [
@@ -49,9 +52,11 @@ export interface PersonalizationBackgroundInputItem {
   mediaType: HomeBackgroundMediaType;
   prompt?: string;
   provider?: string;
+  toolName?: string;
   source?: 'generated' | 'photo_edit';
   thumbnailFilePath?: string;
   locationLabel?: string;
+  specialEventLabel?: string;
   originalPhotoFilePath?: string;
 }
 
@@ -66,6 +71,7 @@ export interface PersonalizationMusicInputItem {
   spotifyEmbedUrl?: string;
   albumArtFilePath?: string;
   albumArtUrl?: string;
+  originalAudioFilePath?: string;
 }
 
 export interface SetHomeBackgroundsInput {
@@ -76,6 +82,18 @@ export interface SetHomeBackgroundsInput {
 export interface SetHomeMusicInput {
   agentId: string;
   items: PersonalizationMusicInputItem[];
+}
+
+export interface RemoveHomeBackgroundInput {
+  agentId: string;
+  filePath?: string;
+  assetUrl?: string;
+}
+
+export interface RemoveHomeMusicInput {
+  agentId: string;
+  filePath?: string;
+  assetUrl?: string;
 }
 
 export interface SetHomeThemeInput {
@@ -101,6 +119,12 @@ export class PersonalizationService {
       });
       return null;
     }
+  }
+
+  async getCurrentBackground(agentId: string): Promise<HomeBackgroundPersonalization | null> {
+    const current = await this.read(agentId);
+    const backgrounds = Array.isArray(current?.backgrounds) ? current.backgrounds : [];
+    return backgrounds[0] ?? null;
   }
 
   async setHomeBackgrounds(input: SetHomeBackgroundsInput): Promise<HomePersonalization> {
@@ -133,6 +157,16 @@ export class PersonalizationService {
               `background-original-${index + 1}`
             )
           : null;
+        const originalPhotoStats = item.originalPhotoFilePath
+          ? await fsPromises.stat(item.originalPhotoFilePath).catch(() => null)
+          : null;
+        const sourcePhotoFingerprint = item.originalPhotoFilePath
+          ? this.createPhotoSourceFingerprint(item.originalPhotoFilePath)
+          : undefined;
+        const originalPhotoTimestamp =
+          originalPhotoStats && Number.isFinite(originalPhotoStats.mtimeMs)
+            ? new Date(originalPhotoStats.mtimeMs).toISOString()
+            : undefined;
 
         const nextItem: HomeBackgroundPersonalization = {
           mediaType: item.mediaType,
@@ -142,9 +176,13 @@ export class PersonalizationService {
           ...(copiedThumbnail ? { thumbnailAssetUrl: copiedThumbnail.assetUrl } : {}),
           ...(item.prompt ? { prompt: item.prompt } : {}),
           ...(item.provider ? { provider: item.provider } : {}),
+          ...(item.toolName ? { toolName: item.toolName } : {}),
           ...(item.locationLabel ? { locationLabel: item.locationLabel } : {}),
+          ...(item.specialEventLabel ? { specialEventLabel: item.specialEventLabel } : {}),
           ...(copiedOriginalPhoto ? { originalPhotoFilePath: copiedOriginalPhoto.filePath } : {}),
           ...(copiedOriginalPhoto ? { originalPhotoAssetUrl: copiedOriginalPhoto.assetUrl } : {}),
+          ...(originalPhotoTimestamp ? { originalPhotoTimestamp } : {}),
+          ...(sourcePhotoFingerprint ? { sourcePhotoFingerprint } : {}),
           ...(item.source ? { source: item.source } : {}),
         };
 
@@ -156,7 +194,8 @@ export class PersonalizationService {
       ...current,
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
-      backgrounds,
+      backgrounds: this.mergeBackgrounds(backgrounds, current.backgrounds),
+      backgroundHistory: this.mergeBackgroundHistory(backgrounds, current.backgroundHistory),
     };
 
     await this.write(input.agentId, next);
@@ -203,6 +242,16 @@ export class PersonalizationService {
                 `music-album-art-${index + 1}`
               )
             : null;
+        const copiedOriginalAudio =
+          typeof item.originalAudioFilePath === 'string' &&
+          item.originalAudioFilePath.trim().length > 0
+            ? await this.copyIntoHomeSession(
+                input.agentId,
+                item.originalAudioFilePath.trim(),
+                ['home', 'music', 'originals'],
+                `music-original-${index + 1}`
+              )
+            : null;
 
         const nextItem: HomeMusicPersonalization = {
           filePath: copiedFile?.filePath ?? '',
@@ -216,6 +265,8 @@ export class PersonalizationService {
           ...(typeof item.albumArtUrl === 'string' && item.albumArtUrl.trim().length > 0
             ? { albumArtUrl: item.albumArtUrl.trim() }
             : {}),
+          ...(copiedOriginalAudio ? { originalAudioFilePath: copiedOriginalAudio.filePath } : {}),
+          ...(copiedOriginalAudio ? { originalAudioAssetUrl: copiedOriginalAudio.assetUrl } : {}),
           ...(normalizedSpotifyTrackUrl ? { spotifyTrackUrl: normalizedSpotifyTrackUrl } : {}),
           ...(normalizedSpotifyEmbedUrl ? { spotifyEmbedUrl: normalizedSpotifyEmbedUrl } : {}),
           ...(item.source
@@ -234,6 +285,66 @@ export class PersonalizationService {
       version: HOME_PERSONALIZATION_VERSION,
       updatedAt: new Date().toISOString(),
       music,
+    };
+
+    await this.write(input.agentId, next);
+    return next;
+  }
+
+  async removeHomeBackground(input: RemoveHomeBackgroundInput): Promise<HomePersonalization> {
+    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const filePath = normalizeOptionalString(input.filePath);
+    const assetUrl = normalizeOptionalString(input.assetUrl);
+    if (!filePath && !assetUrl) {
+      throw new Error('removeHomeBackground requires filePath or assetUrl.');
+    }
+
+    const backgrounds = (current.backgrounds ?? []).filter(item => {
+      if (filePath && item.filePath === filePath) {
+        return false;
+      }
+      if (assetUrl && item.assetUrl === assetUrl) {
+        return false;
+      }
+      return true;
+    });
+
+    const next: HomePersonalization = {
+      ...current,
+      version: HOME_PERSONALIZATION_VERSION,
+      updatedAt: new Date().toISOString(),
+      ...(backgrounds.length > 0 ? { backgrounds } : {}),
+      ...(backgrounds.length === 0 ? { backgrounds: [] } : {}),
+    };
+
+    await this.write(input.agentId, next);
+    return next;
+  }
+
+  async removeHomeMusic(input: RemoveHomeMusicInput): Promise<HomePersonalization> {
+    const current = (await this.read(input.agentId)) ?? this.createEmptyRecord();
+    const filePath = normalizeOptionalString(input.filePath);
+    const assetUrl = normalizeOptionalString(input.assetUrl);
+    if (!filePath && !assetUrl) {
+      throw new Error('removeHomeMusic requires filePath or assetUrl.');
+    }
+
+    const music = (current.music ?? []).filter(item => {
+      if (filePath && item.filePath === filePath) {
+        return false;
+      }
+      if (assetUrl && item.assetUrl === assetUrl) {
+        return false;
+      }
+      return true;
+    });
+
+    const next: HomePersonalization = {
+      ...current,
+      version: HOME_PERSONALIZATION_VERSION,
+      updatedAt: new Date().toISOString(),
+      ...(music.length > 0 ? { music } : {}),
+      ...(music.length === 0 ? { music: [] } : {}),
     };
 
     await this.write(input.agentId, next);
@@ -278,6 +389,11 @@ export class PersonalizationService {
           .map(item => this.normalizeBackgroundItem(item))
           .filter((item): item is HomeBackgroundPersonalization => item !== null)
       : undefined;
+    const normalizedBackgroundHistory = Array.isArray(value?.backgroundHistory)
+      ? value.backgroundHistory
+          .map(item => this.normalizeBackgroundHistoryItem(item))
+          .filter((item): item is HomeBackgroundProcessingHistoryEntry => item !== null)
+      : undefined;
     const normalizedMusic = Array.isArray(value?.music)
       ? value.music
           .map(item => this.normalizeMusicItem(item))
@@ -294,6 +410,7 @@ export class PersonalizationService {
           ? value.updatedAt
           : new Date().toISOString(),
       ...(normalizedBackgrounds ? { backgrounds: normalizedBackgrounds } : {}),
+      ...(normalizedBackgroundHistory ? { backgroundHistory: normalizedBackgroundHistory } : {}),
       ...(normalizedMusic ? { music: normalizedMusic } : {}),
       ...(value?.theme ? { theme: this.normalizeTheme(value.theme) } : {}),
     };
@@ -314,9 +431,13 @@ export class PersonalizationService {
 
     const prompt = normalizeOptionalString(item.prompt);
     const locationLabel = normalizeOptionalString(item.locationLabel);
+    const specialEventLabel = normalizeOptionalString(item.specialEventLabel);
     const originalPhotoFilePath = normalizeOptionalString(item.originalPhotoFilePath);
     const originalPhotoAssetUrl = normalizeOptionalString(item.originalPhotoAssetUrl);
+    const originalPhotoTimestamp = normalizeOptionalString(item.originalPhotoTimestamp);
+    const sourcePhotoFingerprint = normalizeOptionalString(item.sourcePhotoFingerprint);
     const provider = normalizeOptionalString(item.provider);
+    const toolName = normalizeOptionalString(item.toolName);
     const source =
       item.source === 'generated' || item.source === 'photo_edit' ? item.source : undefined;
     const thumbnailFilePath = normalizeOptionalString(item.thumbnailFilePath);
@@ -325,8 +446,11 @@ export class PersonalizationService {
     const hasMeaningfulMetadata =
       Boolean(prompt) ||
       Boolean(locationLabel) ||
+      Boolean(specialEventLabel) ||
       Boolean(originalPhotoFilePath) ||
       Boolean(originalPhotoAssetUrl) ||
+      Boolean(originalPhotoTimestamp) ||
+      Boolean(sourcePhotoFingerprint) ||
       Boolean(source) ||
       (Boolean(provider) && provider?.toLowerCase() !== 'local');
 
@@ -340,12 +464,56 @@ export class PersonalizationService {
       ...(assetUrl ? { assetUrl } : {}),
       ...(prompt ? { prompt } : {}),
       ...(provider ? { provider } : {}),
+      ...(toolName ? { toolName } : {}),
       ...(locationLabel ? { locationLabel } : {}),
+      ...(specialEventLabel ? { specialEventLabel } : {}),
       ...(source ? { source } : {}),
       ...(thumbnailFilePath ? { thumbnailFilePath } : {}),
       ...(thumbnailAssetUrl ? { thumbnailAssetUrl } : {}),
       ...(originalPhotoFilePath ? { originalPhotoFilePath } : {}),
       ...(originalPhotoAssetUrl ? { originalPhotoAssetUrl } : {}),
+      ...(originalPhotoTimestamp ? { originalPhotoTimestamp } : {}),
+      ...(sourcePhotoFingerprint ? { sourcePhotoFingerprint } : {}),
+    };
+  }
+
+  private normalizeBackgroundHistoryItem(
+    item: HomeBackgroundProcessingHistoryEntry | null | undefined
+  ): HomeBackgroundProcessingHistoryEntry | null {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+
+    const fingerprint = normalizeOptionalString(item.fingerprint);
+    const processedAt = normalizeOptionalString(item.processedAt);
+    const originalPhotoFilePath = normalizeOptionalString(item.originalPhotoFilePath);
+    const originalPhotoAssetUrl = normalizeOptionalString(item.originalPhotoAssetUrl);
+    const originalPhotoTimestamp = normalizeOptionalString(item.originalPhotoTimestamp);
+    const sourcePhotoFingerprint = normalizeOptionalString(item.sourcePhotoFingerprint);
+    const prompt = normalizeOptionalString(item.prompt);
+    const provider = normalizeOptionalString(item.provider);
+    const toolName = normalizeOptionalString(item.toolName);
+    const source =
+      item.source === 'generated' || item.source === 'photo_edit' ? item.source : undefined;
+    const mediaType =
+      item.mediaType === 'video' ? 'video' : item.mediaType === 'image' ? 'image' : null;
+
+    if (!fingerprint || !processedAt || !mediaType) {
+      return null;
+    }
+
+    return {
+      fingerprint,
+      processedAt,
+      mediaType,
+      ...(originalPhotoFilePath ? { originalPhotoFilePath } : {}),
+      ...(originalPhotoAssetUrl ? { originalPhotoAssetUrl } : {}),
+      ...(originalPhotoTimestamp ? { originalPhotoTimestamp } : {}),
+      ...(sourcePhotoFingerprint ? { sourcePhotoFingerprint } : {}),
+      ...(prompt ? { prompt } : {}),
+      ...(provider ? { provider } : {}),
+      ...(toolName ? { toolName } : {}),
+      ...(source ? { source } : {}),
     };
   }
 
@@ -368,6 +536,8 @@ export class PersonalizationService {
     const albumArtFilePath = normalizeOptionalString(item.albumArtFilePath);
     const albumArtAssetUrl = normalizeOptionalString(item.albumArtAssetUrl);
     const albumArtUrl = normalizeOptionalString(item.albumArtUrl);
+    const originalAudioFilePath = normalizeOptionalString(item.originalAudioFilePath);
+    const originalAudioAssetUrl = normalizeOptionalString(item.originalAudioAssetUrl);
     const source =
       item.source === 'generated' ||
       item.source === 'spotify' ||
@@ -380,6 +550,7 @@ export class PersonalizationService {
       return null;
     }
 
+    const hasPlayableAudio = Boolean(filePath) || Boolean(assetUrl) || Boolean(spotifyTrackUrl);
     const hasMeaningfulMetadata =
       Boolean(title) ||
       Boolean(prompt) ||
@@ -387,14 +558,16 @@ export class PersonalizationService {
       Boolean(albumArtFilePath) ||
       Boolean(albumArtAssetUrl) ||
       Boolean(albumArtUrl) ||
-      Boolean(spotifyTrackUrl);
+      Boolean(originalAudioFilePath) ||
+      Boolean(originalAudioAssetUrl) ||
+      Boolean(spotifyTrackUrl) ||
+      hasPlayableAudio;
 
     if (!hasMeaningfulMetadata) {
       return null;
     }
 
     return {
-      ...item,
       ...(filePath ? { filePath } : { filePath: '' }),
       ...(assetUrl ? { assetUrl } : { assetUrl: '' }),
       ...(prompt ? { prompt } : {}),
@@ -404,6 +577,8 @@ export class PersonalizationService {
       ...(albumArtFilePath ? { albumArtFilePath } : {}),
       ...(albumArtAssetUrl ? { albumArtAssetUrl } : {}),
       ...(albumArtUrl ? { albumArtUrl } : {}),
+      ...(originalAudioFilePath ? { originalAudioFilePath } : {}),
+      ...(originalAudioAssetUrl ? { originalAudioAssetUrl } : {}),
       ...(spotifyTrackUrl ? { spotifyTrackUrl } : {}),
       ...(spotifyEmbedUrl ? { spotifyEmbedUrl } : {}),
       ...(source ? { source } : {}),
@@ -588,6 +763,168 @@ export class PersonalizationService {
       filePath: targetFilePath,
       assetUrl: `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
     };
+  }
+
+  private mergeBackgrounds(
+    nextItems: HomeBackgroundPersonalization[],
+    existingItems: HomeBackgroundPersonalization[] | undefined
+  ): HomeBackgroundPersonalization[] {
+    const merged: HomeBackgroundPersonalization[] = [];
+    const seen = new Set<string>();
+    const seenSourceFingerprints = new Set<string>();
+    const candidates = [...nextItems, ...(Array.isArray(existingItems) ? existingItems : [])];
+
+    for (const item of candidates) {
+      const key = [item.assetUrl, item.filePath].filter(Boolean).join('|');
+      const sourceFingerprint = this.buildBackgroundProcessingFingerprint(item);
+      if (!key || seen.has(key)) {
+        continue;
+      }
+      if (sourceFingerprint && seenSourceFingerprints.has(sourceFingerprint)) {
+        continue;
+      }
+      seen.add(key);
+      if (sourceFingerprint) {
+        seenSourceFingerprints.add(sourceFingerprint);
+      }
+      merged.push(item);
+      if (merged.length >= MAX_BACKGROUND_ITEMS) {
+        break;
+      }
+    }
+
+    return merged;
+  }
+
+  async getBackgroundHistory(
+    agentId: string,
+    options?: {
+      originalPhotoFilePath?: string;
+      provider?: string;
+      toolName?: string;
+      limit?: number;
+    }
+  ): Promise<HomeBackgroundProcessingHistoryEntry[]> {
+    const current = await this.read(agentId);
+    const entries = Array.isArray(current?.backgroundHistory) ? current.backgroundHistory : [];
+    const normalizedPhotoPath = normalizeOptionalString(
+      options?.originalPhotoFilePath
+    )?.toLowerCase();
+    const normalizedProvider = normalizeOptionalString(options?.provider)?.toLowerCase();
+    const normalizedToolName = normalizeOptionalString(options?.toolName)?.toLowerCase();
+    const limit =
+      typeof options?.limit === 'number' && Number.isFinite(options.limit) && options.limit > 0
+        ? Math.min(Math.floor(options.limit), MAX_BACKGROUND_HISTORY_ITEMS)
+        : MAX_BACKGROUND_HISTORY_ITEMS;
+
+    return entries
+      .filter(entry => {
+        if (
+          normalizedPhotoPath &&
+          entry.originalPhotoFilePath?.trim().toLowerCase() !== normalizedPhotoPath
+        ) {
+          return false;
+        }
+        if (normalizedProvider && entry.provider?.trim().toLowerCase() !== normalizedProvider) {
+          return false;
+        }
+        if (normalizedToolName && entry.toolName?.trim().toLowerCase() !== normalizedToolName) {
+          return false;
+        }
+        return true;
+      })
+      .slice(0, limit);
+  }
+
+  private mergeBackgroundHistory(
+    nextItems: HomeBackgroundPersonalization[],
+    existingItems: HomeBackgroundProcessingHistoryEntry[] | undefined
+  ): HomeBackgroundProcessingHistoryEntry[] {
+    const merged: HomeBackgroundProcessingHistoryEntry[] = [];
+    const seen = new Set<string>();
+    const nextEntries = nextItems
+      .map(item => this.createBackgroundHistoryEntry(item))
+      .filter((item): item is HomeBackgroundProcessingHistoryEntry => item !== null);
+    const candidates = [...nextEntries, ...(Array.isArray(existingItems) ? existingItems : [])];
+
+    for (const item of candidates) {
+      if (seen.has(item.fingerprint)) {
+        continue;
+      }
+      seen.add(item.fingerprint);
+      merged.push(item);
+      if (merged.length >= MAX_BACKGROUND_HISTORY_ITEMS) {
+        break;
+      }
+    }
+
+    return merged;
+  }
+
+  private createBackgroundHistoryEntry(
+    item: HomeBackgroundPersonalization
+  ): HomeBackgroundProcessingHistoryEntry | null {
+    const fingerprint = this.buildBackgroundProcessingFingerprint(item);
+    if (!fingerprint) {
+      return null;
+    }
+    return {
+      fingerprint,
+      processedAt: new Date().toISOString(),
+      mediaType: item.mediaType,
+      ...(item.originalPhotoFilePath ? { originalPhotoFilePath: item.originalPhotoFilePath } : {}),
+      ...(item.originalPhotoAssetUrl ? { originalPhotoAssetUrl: item.originalPhotoAssetUrl } : {}),
+      ...(item.originalPhotoTimestamp
+        ? { originalPhotoTimestamp: item.originalPhotoTimestamp }
+        : {}),
+      ...(item.sourcePhotoFingerprint
+        ? { sourcePhotoFingerprint: item.sourcePhotoFingerprint }
+        : {}),
+      ...(item.prompt ? { prompt: item.prompt } : {}),
+      ...(item.provider ? { provider: item.provider } : {}),
+      ...(item.toolName ? { toolName: item.toolName } : {}),
+      ...(item.source ? { source: item.source } : {}),
+    };
+  }
+
+  private buildBackgroundProcessingFingerprint(
+    item:
+      | {
+          mediaType: HomeBackgroundMediaType;
+          originalPhotoFilePath?: string;
+          originalPhotoAssetUrl?: string;
+          sourcePhotoFingerprint?: string;
+          provider?: string;
+          toolName?: string;
+          source?: 'generated' | 'photo_edit';
+        }
+      | null
+      | undefined
+  ): string | null {
+    if (!item) {
+      return null;
+    }
+    const sourcePath =
+      normalizeOptionalString(item.sourcePhotoFingerprint) ??
+      normalizeOptionalString(item.originalPhotoFilePath) ??
+      normalizeOptionalString(item.originalPhotoAssetUrl);
+    if (!sourcePath) {
+      return null;
+    }
+    const providerOrTool =
+      normalizeOptionalString(item.toolName) ?? normalizeOptionalString(item.provider) ?? 'unknown';
+    const source =
+      item.source === 'generated' || item.source === 'photo_edit' ? item.source : 'unknown';
+    return [
+      item.mediaType === 'video' ? 'video' : 'image',
+      sourcePath.toLowerCase(),
+      providerOrTool.toLowerCase(),
+      source,
+    ].join('|');
+  }
+
+  private createPhotoSourceFingerprint(filePath: string): string {
+    return createHash('sha1').update(filePath.trim().toLowerCase()).digest('hex');
   }
 }
 

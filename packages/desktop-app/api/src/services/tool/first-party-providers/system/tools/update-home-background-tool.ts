@@ -59,6 +59,11 @@ export class UpdateHomeBackgroundTool extends BaseTool {
                 type: 'string',
                 description: 'Optional short location label for the original photo.',
               },
+              specialEventLabel: {
+                type: 'string',
+                description:
+                  'Optional special event or significance label associated with this background.',
+              },
               originalPhotoFilePath: {
                 type: 'string',
                 description:
@@ -123,6 +128,10 @@ export class UpdateHomeBackgroundTool extends BaseTool {
           ...(typeof candidate.locationLabel === 'string' &&
           candidate.locationLabel.trim().length > 0
             ? { locationLabel: candidate.locationLabel.trim() }
+            : {}),
+          ...(typeof candidate.specialEventLabel === 'string' &&
+          candidate.specialEventLabel.trim().length > 0
+            ? { specialEventLabel: candidate.specialEventLabel.trim() }
             : {}),
           ...(typeof candidate.originalPhotoFilePath === 'string' &&
           candidate.originalPhotoFilePath.trim().length > 0

@@ -1476,29 +1476,19 @@ export const NewChatPage = React.memo(function NewChatPage() {
                         description="Generate tailored personalized task suggestions for this rail."
                         widthClassName="w-[304px]"
                         compact={true}
-                        footer={
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              type="button"
-                              className="rounded-full border border-slate-600/80 bg-slate-900/70 px-4 py-2 text-[11px] font-medium text-slate-100 transition hover:border-slate-400 hover:text-white"
-                              onClick={() => setPersonalizeDialogOpen(false)}
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              type="button"
-                              className="rounded-full border border-cyan-300/30 bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-300 px-4 py-2 text-[11px] font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.9)] transition hover:from-cyan-200 hover:via-sky-200 hover:to-blue-200 disabled:cursor-not-allowed disabled:opacity-50"
-                              onClick={() => void handlePersonalizeSuggestions()}
-                              disabled={refreshingSuggestedTasks || hasActiveDailyGlintRun}
-                            >
-                              {refreshingSuggestedTasks
-                                ? 'Starting...'
-                                : hasActiveDailyGlintRun
-                                  ? 'Running...'
-                                  : 'Personalize'}
-                            </button>
-                          </div>
-                        }
+                        secondaryAction={{
+                          label: 'Cancel',
+                          onClick: () => setPersonalizeDialogOpen(false),
+                        }}
+                        primaryAction={{
+                          label: refreshingSuggestedTasks
+                            ? 'Starting...'
+                            : hasActiveDailyGlintRun
+                              ? 'Running...'
+                              : 'Personalize',
+                          onClick: () => void handlePersonalizeSuggestions(),
+                          disabled: refreshingSuggestedTasks || hasActiveDailyGlintRun,
+                        }}
                       />
                     </div>
                     <button

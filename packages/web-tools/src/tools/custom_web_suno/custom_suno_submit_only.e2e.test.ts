@@ -1,8 +1,8 @@
 /**
  * Focused E2E smoke for custom_web_suno submit behavior.
  *
- * Goal: verify the tool actually presses Suno's submit button
- * (the regression where generation was prepared but never submitted).
+ * Goal: verify the tool actually populates the create form and presses
+ * Suno's real submit button instead of a workspace-management button.
  *
  * Run with:
  *   npx tsx packages/web-tools/src/tools/custom_web_suno/custom_suno_submit_only.e2e.test.ts
@@ -49,7 +49,7 @@ function normalizeParsedResult(parsed: any): any {
     return JSON.parse(direct);
   } catch {
     const withoutTruncationNotice = direct.replace(
-      /\n\.\.\. \[Output truncated[^\n]*\]\n\n📁 Full output:[^\n]*\s*$/,
+      /\n\.\.\. \[Output truncated[^\n]*\]\n\n.*Full output:[^\n]*\s*$/,
       ''
     );
     if (withoutTruncationNotice !== direct) {
@@ -112,12 +112,12 @@ function readSubmitPayload(result: any): Record<string, unknown> {
 }
 
 async function main() {
-  console.log('🧪 custom_web_suno submit-only E2E');
+  console.log('custom_web_suno submit-only E2E');
   console.log('='.repeat(44));
 
   const available = await harness.ensureServerAvailable({ attempts: 10, delayMs: 1000 });
   if (!available) {
-    console.error('❌ Server not available. Start with "pnpm run dev".');
+    console.error('Server not available. Start with "pnpm run dev".');
     await harness.cleanup();
     process.exit(1);
   }
@@ -133,7 +133,11 @@ async function main() {
 
     const payload: Record<string, unknown> = {
       action: 'generate_song',
-      prompt: `Submit regression check ${Date.now()}: minimal test prompt`,
+      title: `Submit Check ${Date.now()}`,
+      style: 'intimate acoustic folk, fingerpicked guitar, warm close vocals',
+      prompt: `Submit regression check ${Date.now()}: turn this article-grounded concept into a gentle acoustic folk song`,
+      lyrics:
+        'Verse 1\nHold the noise outside tonight\nLet the room stay small and kind\n\nChorus\nWe can set the anger down\nWe can breathe before the dawn',
       waitMs: 800,
     };
     if (windowId) {
@@ -145,15 +149,36 @@ async function main() {
     const submit = readSubmitPayload(result);
     const submitted = submit.submitted === true;
     const promptSet = submit.promptSet === true;
+    const lyricsSet = submit.lyricsSet === true;
+    const styleSet = submit.styleSet === true;
+    const titleSet = submit.titleSet === true;
+    const badSubmitLabel =
+      typeof submit.submitButtonText === 'string'
+        ? /workspace/i.test(String(submit.submitButtonText))
+        : false;
 
     if (!submitted) {
-      console.log('❌ submit payload:', JSON.stringify(submit, null, 2));
+      console.log('submit payload:', JSON.stringify(submit, null, 2));
       throw new Error('Submit button was not clicked (submitted !== true).');
     }
+    if (!promptSet || !lyricsSet || !styleSet || !titleSet) {
+      console.log('submit payload:', JSON.stringify(submit, null, 2));
+      throw new Error(
+        `Expected prompt/lyrics/style/title to all be set but got prompt=${String(promptSet)} lyrics=${String(lyricsSet)} style=${String(styleSet)} title=${String(titleSet)}.`
+      );
+    }
+    if (badSubmitLabel) {
+      console.log('submit payload:', JSON.stringify(submit, null, 2));
+      throw new Error(`Submit hit the wrong button: ${String(submit.submitButtonText)}`);
+    }
 
-    console.log(`✅ submitted: ${String(submitted)}`);
-    console.log(`✅ promptSet: ${String(promptSet)}`);
-    console.log('✅ submit-only regression check passed');
+    console.log(`submitted: ${String(submitted)}`);
+    console.log(`promptSet: ${String(promptSet)}`);
+    console.log(`lyricsSet: ${String(lyricsSet)}`);
+    console.log(`styleSet: ${String(styleSet)}`);
+    console.log(`titleSet: ${String(titleSet)}`);
+    console.log(`submitButtonText: ${String(submit.submitButtonText || '')}`);
+    console.log('submit-only regression check passed');
 
     await harness.cleanup();
     process.exit(0);
@@ -164,18 +189,18 @@ async function main() {
       errorText.toLowerCase().includes('suno login required') ||
       errorText.toLowerCase().includes('login_button_visible')
     ) {
-      console.log('⚠️ skipped: Suno login is required in the current browser profile');
+      console.log('skipped: Suno login is required in the current browser profile');
       await harness.cleanup();
       process.exit(0);
     }
-    console.error('❌ FAIL:', errorText);
+    console.error('FAIL:', errorText);
     await harness.cleanup();
     process.exit(1);
   }
 }
 
 main().catch(async error => {
-  console.error('❌ Fatal:', error instanceof Error ? error.message : String(error));
+  console.error('Fatal:', error instanceof Error ? error.message : String(error));
   await harness.cleanup();
   process.exit(1);
 });

@@ -206,4 +206,95 @@ describe('System task tool (p1_task) E2E', () => {
     },
     TEST_TIMEOUT_MS
   );
+
+  it(
+    'creates an ephemeral play music task for Spotify-style web playback',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `system-task-play-music-${Date.now().toString(36)}`;
+      const createResult = await harness.executeTool(
+        'p1_task',
+        {
+          action: 'create_ephemeral_play_music_task',
+          spotifyTrackUrl: 'https://open.spotify.com/track/2TpxZ7JUBn3uw46aR7qd6V',
+          title: 'Play Lose Yourself to Dance',
+          description: 'Open the track in Spotify Web',
+          source: 'Spotify',
+          imageUrl: 'https://i.scdn.co/image/ab67616d0000b2732b9e6c7b5dbf7860f4d7f34f',
+          openNow: false,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      expect(createResult.success).toBe(true);
+      const createdTask = createResult.rawResult?._meta?.result?.task;
+      const taskId = createdTask?.id;
+      expect(typeof taskId).toBe('string');
+      expect(createdTask?.sequence?.tool?.config?.toolId).toBe('native_browser_open_url');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.url).toBe(
+        'https://open.spotify.com/track/2TpxZ7JUBn3uw46aR7qd6V'
+      );
+      expect(createdTask?.sequence?.tool?.config?.metadata?.uiPreview?.mediaType).toBe('music');
+
+      if (typeof taskId === 'string') {
+        const deleteResult = await harness.executeTool(
+          'p1_task',
+          { action: 'delete', taskId },
+          agentId,
+          { sessionId }
+        );
+        expect(deleteResult.success).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
+
+  it(
+    'creates an ephemeral play video task for built-in local playback',
+    async () => {
+      if (!serverAvailable || !agentId) return;
+
+      const sessionId = `system-task-play-video-${Date.now().toString(36)}`;
+      const createResult = await harness.executeTool(
+        'p1_task',
+        {
+          action: 'create_ephemeral_play_video_task',
+          path: '/tmp/demo-video.mp4',
+          subtitlePath: '/tmp/demo-video.en.vtt',
+          title: 'Watch demo clip',
+          description: 'Play the downloaded demo in-app',
+          source: 'Files',
+          openNow: false,
+        },
+        agentId,
+        { sessionId }
+      );
+
+      expect(createResult.success).toBe(true);
+      const createdTask = createResult.rawResult?._meta?.result?.task;
+      const taskId = createdTask?.id;
+      expect(typeof taskId).toBe('string');
+      expect(createdTask?.sequence?.tool?.config?.toolId).toBe('p1_system');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.action).toBe('play_video');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.path).toBe('/tmp/demo-video.mp4');
+      expect(createdTask?.sequence?.tool?.config?.arguments?.copy_to_session).toBe(true);
+      expect(createdTask?.sequence?.tool?.config?.arguments?.subtitle_path).toBe(
+        '/tmp/demo-video.en.vtt'
+      );
+      expect(createdTask?.sequence?.tool?.config?.metadata?.uiPreview?.mediaType).toBe('video');
+
+      if (typeof taskId === 'string') {
+        const deleteResult = await harness.executeTool(
+          'p1_task',
+          { action: 'delete', taskId },
+          agentId,
+          { sessionId }
+        );
+        expect(deleteResult.success).toBe(true);
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 });

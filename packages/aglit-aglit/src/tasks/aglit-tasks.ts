@@ -361,4 +361,42 @@ Data rules:
 2. Generate final production-ready prompt copy for the selected style.
 3. Return the final deliverable package: concept, script, prompt, and publish checklist.`,
   }),
+  createOnDemandCreateChatTask({
+    id: 'aglit-session-workflow-mining-on-demand',
+    name: 'Aglit Session Workflow Mining Task',
+    description:
+      'Mine Claude, Codex, and Gemini repo sessions into reusable skills and update repo-level agent instruction files.',
+    agentId: 'aglit-lucas-agent',
+    categories: ['aglit', 'developer-enablement', 'knowledge-capture', 'terminal', 'cli'],
+    message: `Mine prior Claude, Codex, and Gemini sessions for this repository and convert the repeated patterns into durable project guidance.
+
+Scope:
+1. Scrape session history for this repo only.
+2. Identify repeated successful workflows, repeated corrections, repeated commands, and repeated failure modes.
+3. Create or update project-specific skills for the workflows that are stable and reusable.
+4. Update the root repo instruction files:
+   - agents.md
+   - CLAUDE.md
+   - GEMINI.md
+
+Execution requirements:
+1. Ground every change in actual session evidence from this repo instead of inventing new conventions.
+2. Prefer consolidating repeated patterns over copying one-off prompts.
+3. Capture:
+   - common task entrypoints
+   - repo-specific commands that worked
+   - validation steps that were repeatedly required
+   - common mistakes and guardrails
+   - stable model-specific guidance when Claude, Codex, and Gemini need different instructions
+4. Keep the resulting instruction files concise and action-oriented.
+5. Do not add generic AI advice or boilerplate that is not justified by session history.
+6. If an existing skill already covers a workflow, improve it instead of duplicating it.
+7. Run the smallest validation needed for any files you change.
+
+Return:
+1. The workflows you extracted.
+2. Which skills were created or updated.
+3. Exactly what changed in agents.md, CLAUDE.md, and GEMINI.md.
+4. Any session clusters that looked useful but were too noisy to codify safely.`,
+  }),
 ];

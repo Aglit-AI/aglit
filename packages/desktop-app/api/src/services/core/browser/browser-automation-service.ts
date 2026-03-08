@@ -448,6 +448,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
       normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
         ? Number.parseInt(normalizedWindowId, 10)
         : undefined;
+    const hasPinnedExtensionTarget =
+      typeof tabId === 'number' ||
+      typeof extensionSession?.tabId === 'number' ||
+      typeof windowIdTabId === 'number' ||
+      Boolean(normalizedWindowId);
     const targetTabId =
       typeof tabId === 'number'
         ? tabId
@@ -483,6 +488,13 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
 
     if (typeof resolvedTabId !== 'number') {
+      if (hasPinnedExtensionTarget) {
+        return {
+          success: false,
+          error:
+            'Target browser tab could not be resolved for the requested window. Refusing to fall back to the active tab.',
+        };
+      }
       let activeTabId: number | undefined;
       try {
         const tabs = await getTabs();
@@ -539,6 +551,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (
       !extensionResult.success &&
       !explicitTabRequested &&
+      !hasPinnedExtensionTarget &&
       this.isExtensionUnscriptableExecutionError(extensionResult.error)
     ) {
       try {
@@ -1327,8 +1340,7 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
               ? trackedSessionTabId
               : undefined;
     const shouldOpenInNewTab =
-      (options.openInNewTab === true || (openInBackground && targetTabId === undefined)) &&
-      targetTabId === undefined;
+      options.openInNewTab === true || (openInBackground && targetTabId === undefined);
 
     if (shouldOpenInNewTab) {
       let previouslyActiveTabId: number | undefined;
@@ -1386,9 +1398,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         typeof tabId === 'number' &&
         previouslyActiveTabId !== tabId
       ) {
-        const activeAfterOpenTabId = tabsAfterOpen?.find(tab => tab.active)?.id;
         try {
-          if (activeAfterOpenTabId === tabId) {
+          await this.chromeExtensionService.activateTab(
+            previouslyActiveTabId,
+            this.withExtensionAvailability()
+          );
+          await new Promise(resolve => setTimeout(resolve, 150));
+          const tabsAfterRestore =
+            tabsAfterOpen ??
+            (await this.chromeExtensionService
+              .listTabs(this.withExtensionAvailability())
+              .catch(() => []));
+          if (tabsAfterRestore.find(tab => tab.active)?.id !== previouslyActiveTabId) {
             await this.chromeExtensionService.activateTab(
               previouslyActiveTabId,
               this.withExtensionAvailability()
@@ -1565,13 +1586,22 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (
           !shouldActivate &&
           typeof previouslyActiveTabId === 'number' &&
-          activeAfterOpenTabId === openResult.tabId &&
           previouslyActiveTabId !== openResult.tabId
         ) {
           await this.chromeExtensionService.activateTab(
             previouslyActiveTabId,
             this.withExtensionAvailability()
           );
+          await new Promise(resolve => setTimeout(resolve, 150));
+          const tabsAfterRestore = await this.chromeExtensionService
+            .listTabs(this.withExtensionAvailability())
+            .catch(() => tabs);
+          if (tabsAfterRestore.find(tab => tab.active)?.id !== previouslyActiveTabId) {
+            await this.chromeExtensionService.activateTab(
+              previouslyActiveTabId,
+              this.withExtensionAvailability()
+            );
+          }
           restoredTabId = previouslyActiveTabId;
         }
 

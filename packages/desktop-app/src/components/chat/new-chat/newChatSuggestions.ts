@@ -823,6 +823,7 @@ const isStrongPersonalizedBackgroundItem = (
   Boolean(
     normalizePrompt(item.prompt) ||
     normalizePrompt(item.locationLabel) ||
+    normalizePrompt(item.specialEventLabel) ||
     normalizePrompt(item.originalPhotoAssetUrl) ||
     normalizePrompt(item.originalPhotoFilePath) ||
     item.source === 'generated' ||
@@ -859,19 +860,6 @@ const buildPersonalizedMusicName = (
     }
   }
   return FALLBACK_PERSONALIZED_MUSIC_NAMES[index % FALLBACK_PERSONALIZED_MUSIC_NAMES.length]!;
-};
-
-const buildPersonalizedMusicCardTitle = (name: string): string => `Play "${name}" I made for you`;
-
-const buildPersonalizedMusicPrompt = (
-  item: NonNullable<HomePersonalization['music']>[number],
-  musicName: string
-): string => {
-  const normalizedArtist = normalizePrompt(item.artist);
-  if (normalizedArtist) {
-    return `Play the personalized song "${musicName}" by ${normalizedArtist} from my home music pack.`;
-  }
-  return `Play the personalized song "${musicName}" from my home music pack.`;
 };
 
 const buildBackgroundCardTitle = (
@@ -1080,22 +1068,32 @@ export function buildPersonalizedSuggestionRailItems(
     .slice(0, 3)
     .map((item, index) => {
       const musicName = buildPersonalizedMusicName(item, index);
+      const audioUrl = normalizePrompt(item.assetUrl) || normalizePrompt(item.filePath);
+      const albumArtUrl =
+        normalizePrompt(item.albumArtAssetUrl) || normalizePrompt(item.albumArtUrl) || undefined;
+      const prompt = normalizePrompt(item.prompt);
+      const artist = normalizePrompt(item.artist);
       return {
         id: appendBatchKey(`personalized-music-${index}`, batchKey),
         variant: 'music-wave' as const,
-        title: buildPersonalizedMusicCardTitle(musicName),
-        description: truncate(normalizePrompt(item.artist)),
-        imageUrl:
-          normalizePrompt(item.albumArtAssetUrl) || normalizePrompt(item.albumArtUrl) || undefined,
+        title: musicName,
+        description: truncate(artist || prompt || 'Open personalized music'),
+        imageUrl: albumArtUrl,
         waveformBars: createWaveformBars(musicName),
         compact: true,
         isPersonalized: true,
         icon: Sparkles,
-        onClick: () =>
-          onSelect({
-            message: buildPersonalizedMusicPrompt(item, musicName),
-            enableAutopilot: true,
-          }),
+        ...(audioUrl
+          ? {
+              musicPreview: {
+                title: musicName,
+                prompt,
+                artist,
+                audioUrl,
+                albumArtUrl,
+              },
+            }
+          : {}),
       };
     });
 
@@ -1112,6 +1110,7 @@ export function buildPersonalizedSuggestionRailItems(
       title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
       description: truncate(
         normalizePrompt(item.locationLabel) ||
+          normalizePrompt(item.specialEventLabel) ||
           normalizePrompt(item.provider) ||
           'From your personalized background pack'
       ),

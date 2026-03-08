@@ -39,7 +39,7 @@ export class UpdateHomeMusicTool extends BaseTool {
               },
               prompt: { type: 'string', description: 'Prompt used to generate the music.' },
               provider: { type: 'string', description: 'Provider used to generate the music.' },
-              title: { type: 'string', description: 'Optional title for the generated track.' },
+              title: { type: 'string', description: 'Title for the generated track.' },
               artist: { type: 'string', description: 'Optional artist/creator label for display.' },
               source: {
                 type: 'string',
@@ -69,6 +69,11 @@ export class UpdateHomeMusicTool extends BaseTool {
               thumbnailUrl: {
                 type: 'string',
                 description: 'Alias for albumArtUrl.',
+              },
+              originalAudioFilePath: {
+                type: 'string',
+                description:
+                  'Optional absolute source/input audio clip path used to create the track.',
               },
             },
             anyOf: [{ required: ['filePath'] }, { required: ['spotifyTrackUrl'] }],
@@ -123,17 +128,21 @@ export class UpdateHomeMusicTool extends BaseTool {
             'Each music item requires either filePath (downloaded audio) or spotifyTrackUrl.'
           );
         }
+        const title = typeof candidate.title === 'string' ? candidate.title.trim() : '';
+        const prompt = typeof candidate.prompt === 'string' ? candidate.prompt.trim() : '';
+        if (filePath && !title) {
+          throw new Error('Each generated/local music item requires title.');
+        }
+        if (filePath && !prompt) {
+          throw new Error('Each generated/local music item requires prompt.');
+        }
         return {
           ...(filePath ? { filePath } : {}),
-          ...(typeof candidate.prompt === 'string' && candidate.prompt.trim().length > 0
-            ? { prompt: candidate.prompt.trim() }
-            : {}),
+          ...(prompt ? { prompt } : {}),
           ...(typeof candidate.provider === 'string' && candidate.provider.trim().length > 0
             ? { provider: candidate.provider.trim() }
             : {}),
-          ...(typeof candidate.title === 'string' && candidate.title.trim().length > 0
-            ? { title: candidate.title.trim() }
-            : {}),
+          ...(title ? { title } : {}),
           ...(typeof candidate.artist === 'string' && candidate.artist.trim().length > 0
             ? { artist: candidate.artist.trim() }
             : {}),
@@ -150,6 +159,10 @@ export class UpdateHomeMusicTool extends BaseTool {
             : {}),
           ...(albumArtFilePath ? { albumArtFilePath } : {}),
           ...(albumArtUrl ? { albumArtUrl } : {}),
+          ...(typeof candidate.originalAudioFilePath === 'string' &&
+          candidate.originalAudioFilePath.trim().length > 0
+            ? { originalAudioFilePath: candidate.originalAudioFilePath.trim() }
+            : {}),
         };
       });
       const personalization = await this.personalizationService.setHomeMusic({

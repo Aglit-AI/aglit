@@ -64,6 +64,7 @@ import {
 import type { ChatOrchestratorService } from '../chat/chat-orchestrator-service';
 import {
   broadcastToSubscribers,
+  clearUserCancelledFlag,
   recordSessionActivity,
   clearClarificationFlag,
   clearFinalizedFlag,
@@ -76,6 +77,7 @@ import {
   setSessionAutoApproveTools,
   unregisterProviderInvocation,
   wasSessionFinalized,
+  wasSessionUserCancelled,
 } from '../chat/chat-orchestrator-service';
 import type { PendingUserMessageService } from '../chat/pending-user-message-service';
 import type { SessionTodoService } from '../chat/session-todo-service';
@@ -1303,6 +1305,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
         focus,
         mode,
         suppressUserMessageLog,
+        recordUserMessage,
         reconnect,
         isRecoverySession,
         voiceMode,
@@ -1317,6 +1320,46 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
       const hiddenInvocation = hidden === true || hidden === 'true';
       const disableToolsRequested = disableTools === true || disableTools === 'true';
       const isPrewarmInvocation = prewarm === true;
+      const trimmedIncomingQuery = typeof query === 'string' ? query.trim() : '';
+      const isExplicitUserFollowUp =
+        Boolean(sessionId && trimmedIncomingQuery) &&
+        recordUserMessage !== false &&
+        suppressUserMessageLog !== true &&
+        !hiddenInvocation &&
+        !isRecoverySession;
+
+      if (sessionId && wasSessionUserCancelled(sessionId)) {
+        if (isExplicitUserFollowUp) {
+          clearUserCancelledFlag(sessionId);
+          verboseLog(
+            `▶️ [ProviderInvocationRouter] Clearing manual-stop gate for explicit user follow-up on session ${sessionId}`
+          );
+        } else if (trimmedIncomingQuery || reconnect || isRecoverySession || isPrewarmInvocation) {
+          console.warn(
+            `⏸️ [ProviderInvocationRouter] Blocking non-user resume for manually stopped session ${sessionId}`
+          );
+          if (!res.headersSent) {
+            res.setHeader('Content-Type', 'text/event-stream');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.setHeader('Connection', 'keep-alive');
+          }
+          if (!res.writableEnded) {
+            res.write(
+              `data: ${JSON.stringify({
+                type: 'session_stop',
+                status: 'stopped',
+                reason: 'user_paused',
+                message: 'Session was manually stopped and is waiting for the next user message.',
+                sessionId,
+                agentId,
+                timestamp: new Date().toISOString(),
+              })}\n\n`
+            );
+            res.end();
+          }
+          return;
+        }
+      }
 
       const consumePrewarmMessage = async (
         targetSessionId: string,
@@ -1332,7 +1375,7 @@ export const createProviderRequestHandler = (deps: ProviderRequestHandlerDepende
           `[INSTRUCTIONS]\n` +
           `1) Screen-first rule: If the user refers to something visible ("this", "that", "on screen", "this page", "this bear", etc.), your FIRST tool call MUST be p1_desktop action:"view". ` +
           `If a browser is frontmost, immediately follow with p1_browser to read page content. Do NOT ask the user to upload or describe the asset until after you have viewed the screen.\n` +
-          `1b) For image-editing or image-to-3D requests, prefer the recommended ChatGPT cleanup skill workflow as the default editing path. Do NOT switch to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.) unless the user explicitly asks for a local/offline CLI workflow or the web workflow is unavailable.\n` +
+          `1b) For image-editing or image-to-3D requests, check recommended skills early and prefer the primary web/image workflow before switching to local terminal image processing (ffmpeg/sips/python/imagemagick/etc.). Only switch to local/offline CLI processing when the user explicitly asks for that or the web workflow is unavailable.\n` +
           `1c) When multiple near-identical screenshots/frames exist, use the latest relevant frame from the active stream; do not stall trying to find an exact historical image match.\n` +
           `2) Otherwise, your first tool call MUST be p1_avatar action:"speak" to briefly acknowledge the request (e.g. "Sure, I can help with that.").\n` +
           `3) If the task is multi-step, call p1_todo action:"add" to create a plan.\n` +
@@ -2988,13 +3031,11 @@ After completing each user request, you MUST finish with exactly one p1_system a
 VISUAL RULE: if any tool returns screenshot/frame/image paths or URIs (screenshotPath, capturePath, sessionAssetUri, latestFramePath, latestFrameHostPath, resource_link URI), your very next tool call must read the newest returned image/frame file first using provider-native core file/image reading tools.
 VISUAL RULE: hard gate: do not call p1_browser query_dom, execute_javascript, click, type_text, or scroll until that image-read step has completed.
 VISUAL RULE: for "what is on this screen/image/frame" tasks, do not infer visual content from DOM/JS before reading the returned image/frame file.
-IMAGE EDITING RULE: For image-editing and image-to-3D cleanup, default to custom_web_chatgpt action:"edit_image" before downstream tools. Avoid local terminal-based image editing (ffmpeg/sips/python/imagemagick/etc.) unless explicitly requested by the user or custom web tools are unavailable.
 IMAGE SOURCE RULE: If several similar screenshots/frames are available from the current stream, use the latest relevant frame and continue; exact historical frame matching is not required.
 CUSTOM TOOL RULE: If wait_for_message returns recommendedCustomTools, prioritize matching custom tools first.
-TOOLS-FIRST RULE: If wait_for_message returns recommendedSkills (array/text/snippet), treat them as fallback guidance for what to try next after the direct tool path fails, is blocked, or clearly does not cover the task.
-TOOLS-FIRST RULE: Prefer direct tool execution first. Use recommended skills to continue/recover after tool failures instead of replacing the initial tool attempt.
-TOOLS-FIRST RULE (Image->3D): If recommendations include ChatGPT cleanup and Meshy generation, still execute the direct ChatGPT cleanup tool path first, then continue with Meshy. Use skills only to recover or clarify the next browser steps if a tool path breaks.
-FAST RESEARCH RULE: For general fast web queries/research, default to custom_web_chatgpt when available unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first ChatGPT request.`;
+RECOMMENDED SKILLS RULE: If wait_for_message returns recommendedSkills (array/text/snippet), read them early. Use direct tool execution first when available, but use the recommended skills to choose the right workflow and to continue/recover after tool failures instead of improvising site-specific steps from memory.
+FAST RESEARCH RULE: For general fast web queries/research, prefer the best matching direct tool path and consult recommended skills when present unless the user asks for a specific source/site. Preserve the user's original query intent and wording constraints (e.g., "according to Reddit") in the first request.
+ARTICLE-TO-CREATIVE RULE: If the user wants a song/lyrics/creative output based on an article, news story, webpage, or attached text, read the fuller source content first instead of relying only on a headline or search snippet. If lyrics are already supplied or drafted, preserve them closely in the generation step unless the user asked for a rewrite.`;
         verboseLog('ðŸš€ [ProviderInvocationRouter] PREWARM: using minimal system prompt');
       } else {
         systemPromptForSession = agentConfig

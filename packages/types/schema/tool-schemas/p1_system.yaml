@@ -923,11 +923,76 @@ p1_system:
                   type: string
                 provider:
                   type: string
+                toolName:
+                  type: string
                 source:
                   type: string
                   enum: [ generated, photo_edit ]
                 thumbnailFilePath:
                   type: string
+                locationLabel:
+                  type: string
+                specialEventLabel:
+                  type: string
+                originalPhotoFilePath:
+                  type: string
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: remove_home_background
+            description: "Remove a saved home-page background asset for an agent."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          filePath:
+            type: string
+            description: "Absolute persisted file path to remove."
+          assetUrl:
+            type: string
+            description: "Persisted session asset URL to remove."
+        anyOf:
+          - required: [ filePath ]
+          - required: [ assetUrl ]
+      # Read home background processing history
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: get_home_background_history
+            description: "Read recent processed background-photo/tool combinations for an agent."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          originalPhotoFilePath:
+            type: string
+            description: "Optional source photo path filter."
+          provider:
+            type: string
+            description: "Optional provider filter."
+          toolName:
+            type: string
+            description: "Optional producing tool filter, for example custom_web_chatgpt."
+          limit:
+            type: number
+            minimum: 1
+            description: "Optional maximum number of history entries to return."
+      # Read current home background
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: get_current_home_background
+            description: "Read the current primary home background and its original-photo metadata."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
       # Update home music action
       - type: object
         additionalProperties: false
@@ -976,6 +1041,26 @@ p1_system:
               anyOf:
                 - required: [ filePath ]
                 - required: [ spotifyTrackUrl ]
+      - type: object
+        additionalProperties: false
+        required: [ action ]
+        properties:
+          action:
+            type: string
+            const: remove_home_music
+            description: "Remove a saved home-page music item for an agent."
+          agentId:
+            type: string
+            description: "Target agent ID (defaults to current context)."
+          filePath:
+            type: string
+            description: "Absolute persisted file path to remove."
+          assetUrl:
+            type: string
+            description: "Persisted session asset URL to remove."
+        anyOf:
+          - required: [ filePath ]
+          - required: [ assetUrl ]
       # Update home theme action
       - type: object
         additionalProperties: false
@@ -1973,12 +2058,105 @@ p1_system:
             additionalProperties: true
         required: [ action, success, agentId ]
         additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: remove_home_background
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          backgrounds:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          personalization:
+            type: object
+            additionalProperties: true
+        required: [ action, success, agentId ]
+        additionalProperties: false
+      # Read home background processing history output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: get_home_background_history
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          hasBeenProcessed:
+            type: boolean
+            description: Whether any matching history entries were found.
+          count:
+            type: number
+            description: Number of history entries returned.
+          entries:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+        required: [ action, success, agentId ]
+        additionalProperties: false
+      # Read current home background output
+      - type: object
+        properties:
+          action:
+            type: string
+            const: get_current_home_background
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          hasBackground:
+            type: boolean
+            description: Whether a current home background exists.
+          background:
+            anyOf:
+              - type: object
+                additionalProperties: true
+              - type: 'null'
+        required: [ action, success, agentId, hasBackground ]
+        additionalProperties: false
       # Update home music action output
       - type: object
         properties:
           action:
             type: string
             const: update_home_music
+            description: Action to perform.
+          success:
+            type: boolean
+            description: Success.
+          agentId:
+            type: string
+            description: Agent ID.
+          music:
+            type: array
+            items:
+              type: object
+              additionalProperties: true
+          personalization:
+            type: object
+            additionalProperties: true
+        required: [ action, success, agentId ]
+        additionalProperties: false
+      - type: object
+        properties:
+          action:
+            type: string
+            const: remove_home_music
             description: Action to perform.
           success:
             type: boolean

@@ -465,6 +465,58 @@ describe('SystemToolsProvider voice helpers', () => {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('includes an explicit wait hint when the tool is still executing', async () => {
+    const provider = createProviderWithStubs();
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `tool-result-running-${Date.now()}-`));
+    const agentId = 'root-agent';
+    const sessionId = 'session-tool-running';
+    const toolExecutionId = 'exec-running';
+    const toolUseDir = path.join(tmpRoot, 'agents', agentId, 'sessions', sessionId, 'tool-use');
+    const toolUseFilePath = path.join(toolUseDir, `2026-02-18T00-00-00Z_${toolExecutionId}.json`);
+
+    const userDataSpy = jest.spyOn(PathManager, 'getUserDataPath').mockReturnValue(tmpRoot);
+    try {
+      fs.mkdirSync(toolUseDir, { recursive: true });
+      fs.writeFileSync(
+        toolUseFilePath,
+        JSON.stringify(
+          {
+            request: {
+              toolName: 'custom_web_chatgpt',
+              arguments: { action: 'edit_image' },
+            },
+            response: {
+              content: [{ type: 'text', text: '{}' }],
+              isError: false,
+            },
+            isError: false,
+            metadata: { isExecuting: true },
+          },
+          null,
+          2
+        ),
+        'utf-8'
+      );
+
+      const result = await provider.executeTool(
+        'p1_system',
+        { action: 'view_tool_result', toolExecutionId },
+        { id: 'exec-view-running', sessionId, agentId } as any
+      );
+
+      expect(result.isError).toBe(false);
+      const payload = JSON.parse((result.content?.[0] as any).text);
+      expect(payload.action).toBe('view_tool_result');
+      expect(payload.isExecuting).toBe(true);
+      expect(payload.nextStepHint).toContain('p1_system action="wait"');
+      expect(payload.responsePreview).toContain('Tool is still executing');
+      expect(payload.toolUseFilePath).toBe(toolUseFilePath);
+    } finally {
+      userDataSpy.mockRestore();
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('SystemToolsProvider approval gating', () => {

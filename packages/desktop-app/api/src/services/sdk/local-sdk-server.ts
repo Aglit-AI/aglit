@@ -107,6 +107,21 @@ const resolveEndpoint = (ipcDir: string): { transport: IpcTransport; endpoint: s
   return { transport: 'unix', endpoint: path.join(ipcDir, 'sdk.sock') };
 };
 
+const resolveConflictRecoveryEndpoint = (
+  ipcDir: string
+): { transport: IpcTransport; endpoint: string } => {
+  const suffix = `${process.pid.toString(36)}-${Date.now().toString(36)}`;
+  if (process.platform === 'win32') {
+    const hash = crypto
+      .createHash('sha256')
+      .update(`${ipcDir}-${suffix}`)
+      .digest('hex')
+      .slice(0, 16);
+    return { transport: 'pipe', endpoint: `\\\\.\\pipe\\aglit-ai-sdk-${hash}` };
+  }
+  return { transport: 'unix', endpoint: path.join(ipcDir, `sdk-${suffix}.sock`) };
+};
+
 const shouldRotateTokenOnStart = (): boolean => {
   const raw = process.env.AGLIT_SDK_ROTATE_TOKEN_ON_START?.trim().toLowerCase();
   if (!raw) {
@@ -222,6 +237,36 @@ const buildClientConfig = (
   updatedAt: base.updatedAt,
 });
 
+const createConflictRecoveryConfig = (
+  previous: LocalSdkIpcConfig,
+  options: { preserveCreatedAt?: boolean } = {}
+): LocalSdkIpcConfig => {
+  const ipcDir = resolveIpcDir();
+  ensureIpcDir(ipcDir);
+  const tokenPath = resolveTokenPath(ipcDir);
+  const now = new Date().toISOString();
+  const { transport, endpoint } = resolveConflictRecoveryEndpoint(ipcDir);
+  const token = crypto.randomBytes(32).toString('hex');
+  writeToken(tokenPath, token);
+  let helperPath = previous.helperPath;
+  try {
+    helperPath = PathManager.getSdkIpcHelperPath();
+  } catch (error) {
+    console.warn('⚠️ [LocalSDK] Failed to resolve SDK IPC helper path during recovery:', error);
+  }
+  return {
+    version: IPC_VERSION,
+    transport,
+    endpoint,
+    token,
+    helperPath,
+    xpcEndpointPath: isXpcOnly() ? resolveXpcEndpointPath(ipcDir) : undefined,
+    xpcServiceName: isXpcOnly() ? resolveXpcServiceName() : undefined,
+    createdAt: options.preserveCreatedAt === false ? now : previous.createdAt || now,
+    updatedAt: now,
+  };
+};
+
 const loadOrCreateConfig = (options: { forceNewToken?: boolean } = {}): LocalSdkIpcConfig => {
   const ipcDir = resolveIpcDir();
   ensureIpcDir(ipcDir);
@@ -327,23 +372,43 @@ export type LocalSdkServerHandle = {
   config: LocalSdkIpcConfig;
 };
 
-export function startLocalSdkServer(): LocalSdkServerHandle | null {
+const startLocalSdkServerWithConflictRecovery = (): LocalSdkServerHandle | null => {
   if (process.env.AGLIT_DISABLE_LOCAL_SDK_IPC === '1') {
     return null;
   }
 
-  const config = loadOrCreateConfig({ forceNewToken: shouldRotateTokenOnStart() });
+  let config = loadOrCreateConfig({ forceNewToken: shouldRotateTokenOnStart() });
   ensureConfigOnDisk(config);
   if (!config.endpoint || !config.token) {
     throw new Error('Local SDK IPC config missing endpoint or token.');
   }
+
   const server = net.createServer();
+  const handle: LocalSdkServerHandle = { server, config };
+  let activeEndpoint = config.endpoint;
+
+  const listenOnEndpoint = (endpoint: string, reason?: string) => {
+    if (config.transport === 'unix') {
+      try {
+        if (fs.existsSync(endpoint)) {
+          fs.unlinkSync(endpoint);
+        }
+      } catch (error) {
+        console.warn('[LocalSDK] Failed to clear stale IPC socket:', error);
+      }
+    }
+    activeEndpoint = endpoint;
+    server.listen(endpoint, () => {
+      writeSocketPermissions(endpoint);
+      const suffix = reason ? ` (${reason})` : '';
+      console.log(`[LocalSDK] IPC server listening on ${endpoint}${suffix}`);
+    });
+  };
 
   server.on('connection', socket => {
     socket.setEncoding('utf8');
     let buffer = '';
     let authenticated = false;
-    // Handshake must complete before processing requests, but after that requests run concurrently
     let handshakeComplete = false;
     const pendingBeforeHandshake: string[] = [];
     const pendingRequestLines: string[] = [];
@@ -397,7 +462,6 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
         clearTimeout(handshakeTimer);
         handshakeComplete = true;
         sendPayload(socket, { type: HANDSHAKE_TYPE, ok: true, version: IPC_VERSION });
-        // Process any requests that arrived during handshake.
         for (const pendingLine of pendingBeforeHandshake) {
           pendingRequestLines.push(pendingLine);
         }
@@ -447,9 +511,8 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
           return;
         }
         if (!handshakeComplete) {
-          // Queue requests until handshake completes (handshake itself is first)
           if (!authenticated) {
-            void handleLine(line); // This is the handshake request
+            void handleLine(line);
           } else {
             pendingBeforeHandshake.push(line);
           }
@@ -465,49 +528,45 @@ export function startLocalSdkServer(): LocalSdkServerHandle | null {
     });
 
     socket.on('error', error => {
-      console.warn('⚠️ [LocalSDK] IPC socket error:', error);
+      console.warn('[LocalSDK] IPC socket error:', error);
     });
   });
 
   let didRetryStaleSocketBind = false;
+  let didRetryConflictRecovery = false;
   server.on('error', error => {
     const code = (error as NodeJS.ErrnoException)?.code;
     if (config.transport === 'unix' && code === 'EADDRINUSE' && !didRetryStaleSocketBind) {
       didRetryStaleSocketBind = true;
       try {
-        if (fs.existsSync(endpoint)) {
-          fs.unlinkSync(endpoint);
-        }
-        server.listen(endpoint, () => {
-          writeSocketPermissions(endpoint);
-          console.log(
-            `🔐 [LocalSDK] IPC server listening on ${endpoint} (after stale socket retry)`
-          );
-        });
+        listenOnEndpoint(activeEndpoint, 'after stale socket retry');
         return;
       } catch (retryError) {
-        console.error('❌ [LocalSDK] IPC stale-socket retry failed:', retryError);
+        console.error('[LocalSDK] IPC stale-socket retry failed:', retryError);
       }
     }
-    console.error('❌ [LocalSDK] IPC server error:', error);
-  });
-
-  const endpoint = config.endpoint!;
-
-  try {
-    if (config.transport === 'unix' && fs.existsSync(endpoint)) {
-      fs.unlinkSync(endpoint);
+    if (code === 'EADDRINUSE' && !didRetryConflictRecovery) {
+      didRetryConflictRecovery = true;
+      try {
+        const recoveredConfig = createConflictRecoveryConfig(config);
+        config = recoveredConfig;
+        handle.config = recoveredConfig;
+        ensureConfigOnDisk(recoveredConfig);
+        listenOnEndpoint(recoveredConfig.endpoint!, 'after conflict recovery');
+        return;
+      } catch (recoveryError) {
+        console.error('[LocalSDK] IPC conflict recovery failed:', recoveryError);
+      }
     }
-  } catch (error) {
-    console.warn('⚠️ [LocalSDK] Failed to clear stale IPC socket:', error);
-  }
-
-  server.listen(endpoint, () => {
-    writeSocketPermissions(endpoint);
-    console.log(`🔐 [LocalSDK] IPC server listening on ${endpoint}`);
+    console.error('[LocalSDK] IPC server error:', error);
   });
 
-  return { server, config };
+  listenOnEndpoint(activeEndpoint);
+  return handle;
+};
+
+export function startLocalSdkServer(): LocalSdkServerHandle | null {
+  return startLocalSdkServerWithConflictRecovery();
 }
 
 export function stopLocalSdkServer(server: net.Server | null): void {

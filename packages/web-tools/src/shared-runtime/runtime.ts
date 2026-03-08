@@ -503,8 +503,9 @@ const buildDefaultBrowserWindowId = (): string => {
   const toolId = sanitizeWindowIdToken(resolveCustomToolId()) || 'web-tool';
   const agentId = sanitizeWindowIdToken(resolveAgentId()) || 'agent';
   const sessionId = sanitizeWindowIdToken(resolveSessionId('web-app-tool')) || 'session';
-  const composed = `web-auto-${toolId}-${agentId}-${sessionId}`;
-  return composed.slice(0, 120);
+  const invocationId = sanitizeWindowIdToken(processSessionId) || 'run';
+  const composed = `web-auto-${toolId}-${agentId}-${sessionId}--run-${invocationId}`;
+  return composed.slice(0, 160);
 };
 
 export const buildDefaultBrowserWindowIdForTest = buildDefaultBrowserWindowId;
@@ -664,6 +665,7 @@ export const resetWebToolRuntimeState = (): void => {
 
 const resolveCustomToolId = (): string => {
   return (
+    process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID ||
     process.env.CUSTOM_TOOL_ID ||
     process.env.AGLIT_TOOL_ID ||
     process.env.CUSTOM_TOOL_SCRIPT ||
@@ -950,7 +952,10 @@ const waitForDeferredToolResult = async (params: {
 };
 
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
-  const internalCustomToolId = toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID);
+  const internalCustomToolId =
+    toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
+    toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
+    toNonEmptyString(process.env.AGLIT_TOOL_ID);
   const agentId = request.agentId || (internalCustomToolId ? 'root-agent' : resolveAgentId());
   const sessionId = request.sessionId || resolveSessionId('web-app-tool');
   const parentReason = resolveParentToolReason();
