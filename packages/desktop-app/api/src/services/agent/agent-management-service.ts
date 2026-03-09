@@ -1853,6 +1853,77 @@ try {
     return maxVersion + 1;
   }
 
+  private resolveToolSessionAgentHint(
+    args: Record<string, any>,
+    paramsContext: unknown,
+    meta: AglitToolRequestMeta | undefined
+  ): string | null {
+    const candidates = [
+      args?.agentId,
+      args?.agent_id,
+      paramsContext && typeof paramsContext === 'object'
+        ? (paramsContext as Record<string, unknown>).agentId
+        : undefined,
+      meta?.agentId,
+    ];
+    for (const candidate of candidates) {
+      if (typeof candidate !== 'string') {
+        continue;
+      }
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+    return null;
+  }
+
+  private resolveSessionScopedAgentId(
+    routeAgentId: string,
+    requestSessionId?: string,
+    hintedAgentId?: string | null
+  ): string {
+    if (routeAgentId !== ROOT_AGENT_ID) {
+      return routeAgentId;
+    }
+
+    if (hintedAgentId && hintedAgentId !== ROOT_AGENT_ID) {
+      return hintedAgentId;
+    }
+
+    if (!requestSessionId || requestSessionId.trim().length === 0) {
+      return routeAgentId;
+    }
+
+    const agentsRoot = path.join(PathManager.getUserDataPath(), 'agents');
+    let agentDirs: string[] = [];
+    try {
+      agentDirs = fs
+        .readdirSync(agentsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
+    } catch {
+      return routeAgentId;
+    }
+
+    for (const candidateAgentId of agentDirs) {
+      if (candidateAgentId === ROOT_AGENT_ID) {
+        continue;
+      }
+      const candidateSessionPath = path.join(
+        agentsRoot,
+        candidateAgentId,
+        'sessions',
+        requestSessionId
+      );
+      if (fs.existsSync(candidateSessionPath)) {
+        return candidateAgentId;
+      }
+    }
+
+    return routeAgentId;
+  }
+
   private createVersionFromAgent(
     agent: AgentConfig,
     changelog?: string,
@@ -3335,6 +3406,8 @@ try {
       | null = null;
     let baseMetadataForNonStreaming: Record<string, unknown> | null = null;
     const agentId = req.params.agentId;
+    let sessionScopedAgentId = agentId;
+    let effectiveSessionAgentConfig: AgentConfig | null = null;
     let toolName!: string;
     let args: Record<string, any> = {};
     let requestSessionId: string | undefined;
@@ -3476,15 +3549,27 @@ try {
         return;
       }
 
+      const sessionAgentHint = this.resolveToolSessionAgentHint(args, params?.context, _meta);
+      sessionScopedAgentId = this.resolveSessionScopedAgentId(
+        agentId,
+        requestSessionId,
+        sessionAgentHint
+      );
+      const sessionScopedAgentConfig =
+        sessionScopedAgentId === agentId ? agentConfig : await this.getAgent(sessionScopedAgentId);
+      effectiveSessionAgentConfig = sessionScopedAgentConfig ?? agentConfig;
+
       const toolsProviderService = this.requireToolsProviderService();
-      const agenttoolIds = Array.isArray(agentConfig.toolIds) ? agentConfig.toolIds : [];
+      const agenttoolIds = Array.isArray(effectiveSessionAgentConfig.toolIds)
+        ? effectiveSessionAgentConfig.toolIds
+        : [];
       const sessionToolIds =
         requestSessionId && requestSessionId.trim().length > 0
           ? (() => {
               const sessionPath = path.join(
                 PathManager.getUserDataPath(),
                 'agents',
-                agentId,
+                sessionScopedAgentId,
                 'sessions',
                 requestSessionId.trim()
               );
@@ -3519,7 +3604,7 @@ try {
         typeof _meta?.internalCustomToolId === 'string' ? _meta.internalCustomToolId.trim() : '';
       const inferredBrowserParentCustomToolId =
         stableId === 'p1_browser'
-          ? inferCustomToolIdFromBrowserTarget(args, agentId, requestSessionId)
+          ? inferCustomToolIdFromBrowserTarget(args, sessionScopedAgentId, requestSessionId)
           : '';
       const approvedParentCustomToolId = internalCustomToolId || inferredBrowserParentCustomToolId;
       const hasApprovedParentCustomTool =
@@ -3532,7 +3617,7 @@ try {
         toolListIncludesIdentifier(agenttoolIds, stableId) ||
         toolListIncludesIdentifier(sessionToolIds, stableId) ||
         hasApprovedParentCustomTool ||
-        agentId === ROOT_AGENT_ID ||
+        sessionScopedAgentId === ROOT_AGENT_ID ||
         isFinalizationTool(stableId);
 
       if (!hasStaticAccess) {
@@ -3541,7 +3626,7 @@ try {
           id: req.body.id || null,
           error: {
             code: -32003,
-            message: `Agent ${agentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
+            message: `Agent ${sessionScopedAgentId} does not have access to tool: ${toolName} (stable ID: ${stableId})`,
             data: { availableTools: agenttoolIds },
           },
         };
@@ -3550,7 +3635,7 @@ try {
       }
 
       const { override: toolContextOverride, defaultOverride: defaultToolContextOverride } =
-        this.resolveToolContextOverrides(agentConfig, tool, toolName);
+        this.resolveToolContextOverrides(effectiveSessionAgentConfig, tool, toolName);
       requestToolContext =
         this.mergeToolContexts(
           requestToolContext,
@@ -3558,7 +3643,11 @@ try {
           toolContextOverride
         ) || {};
 
-      const allowedActions = this.resolveAllowedActionsForTool(agentConfig, tool, toolName);
+      const allowedActions = this.resolveAllowedActionsForTool(
+        effectiveSessionAgentConfig,
+        tool,
+        toolName
+      );
       if (allowedActions !== null) {
         const requestedOperation = this.getToolOperation(args)?.toLowerCase();
         if (!requestedOperation) {
@@ -3583,7 +3672,7 @@ try {
             id: req.body.id || null,
             error: {
               code: -32003,
-              message: `Action "${requestedOperation}" is not allowed for tool ${toolName} on agent ${agentId}`,
+              message: `Action "${requestedOperation}" is not allowed for tool ${toolName} on agent ${sessionScopedAgentId}`,
               data: {
                 allowedActions,
                 requestedAction: requestedOperation,
@@ -3621,7 +3710,11 @@ try {
         }
       }
 
-      const reasonRequirement = this.resolveToolReasonRequirement(agentConfig, tool, toolName);
+      const reasonRequirement = this.resolveToolReasonRequirement(
+        effectiveSessionAgentConfig,
+        tool,
+        toolName
+      );
       if (
         reasonRequirement.required &&
         (!normalizedToolReason || normalizedToolReason.length === 0)
@@ -3656,7 +3749,7 @@ try {
         : 'all';
       // Check both static agent config AND dynamic args for approval requirement
       const staticRequiresApproval = this.toolRequiresApproval(
-        agentConfig,
+        effectiveSessionAgentConfig,
         tool,
         toolName,
         toolApprovalMode,
@@ -3676,15 +3769,15 @@ try {
       } else if (requestSessionId) {
         // Use storageManager to get correct base path (handles dev/prod environments)
         sessionPath = this.storageManager.getFullFilePath(
-          ['agents', agentId, 'sessions', requestSessionId],
+          ['agents', sessionScopedAgentId, 'sessions', requestSessionId],
           { ensureDirectory: false }
         );
       }
 
       if (requestSessionId && sessionPath) {
         await this.ensureSessionArtifactsForTool(
-          agentConfig,
-          agentId,
+          effectiveSessionAgentConfig,
+          sessionScopedAgentId,
           requestSessionId,
           sessionPath
         );
@@ -3694,7 +3787,7 @@ try {
         typeof params.context === 'object' && params.context !== null
           ? (params.context as Record<string, any>)
           : {};
-      effectiveContext.agentId = agentId;
+      effectiveContext.agentId = sessionScopedAgentId;
       if (requestSessionId) {
         effectiveContext.sessionId = requestSessionId;
       }
@@ -3702,18 +3795,18 @@ try {
       if (requestSessionId) {
         (requestToolContext as any).sessionId = requestSessionId;
       }
-      (requestToolContext as any).agentId = agentId;
+      (requestToolContext as any).agentId = sessionScopedAgentId;
 
       const agentSecurity =
-        (agentConfig.securityConfig &&
-        typeof agentConfig.securityConfig === 'object' &&
-        agentConfig.securityConfig !== null
-          ? agentConfig.securityConfig
+        (effectiveSessionAgentConfig.securityConfig &&
+        typeof effectiveSessionAgentConfig.securityConfig === 'object' &&
+        effectiveSessionAgentConfig.securityConfig !== null
+          ? effectiveSessionAgentConfig.securityConfig
           : undefined) ||
-        ((agentConfig as any).security &&
-        typeof (agentConfig as any).security === 'object' &&
-        (agentConfig as any).security !== null
-          ? ((agentConfig as any).security as Record<string, unknown>)
+        ((effectiveSessionAgentConfig as any).security &&
+        typeof (effectiveSessionAgentConfig as any).security === 'object' &&
+        (effectiveSessionAgentConfig as any).security !== null
+          ? ((effectiveSessionAgentConfig as any).security as Record<string, unknown>)
           : undefined);
 
       const inheritedBrowserProfileId =
@@ -3979,7 +4072,7 @@ try {
           }
 
           const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             toolName,
             resolvedToolId,
@@ -4003,7 +4096,7 @@ try {
 
           const pendingEntry: PendingApprovalEntry = {
             id: crypto.randomUUID(),
-            agentId,
+            agentId: sessionScopedAgentId,
             toolName,
             displayName: toolDisplayName,
             resolvedToolId,
@@ -4024,7 +4117,7 @@ try {
 
           if (sessionPath) {
             await this.logPendingApproval(
-              agentId,
+              sessionScopedAgentId,
               toolName,
               argsWithPreview,
               pendingEntry,
@@ -4040,7 +4133,7 @@ try {
 
           verboseLog('⏸️ [AgentManagementService] Session stopped; pausing tool execution:', {
             toolName,
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             toolExecutionId: pendingEntry.id,
           });
@@ -4151,7 +4244,7 @@ try {
         });
         args.x_aglit_ai_approval_request = approvalRequest;
         const streamIdentityHints = await this.resolvePendingApprovalStreamIdentity({
-          agentId,
+          agentId: sessionScopedAgentId,
           sessionId: requestSessionId,
           toolName,
           resolvedToolId,
@@ -4176,7 +4269,7 @@ try {
 
         const pendingEntry: PendingApprovalEntry = {
           id: crypto.randomUUID(),
-          agentId,
+          agentId: sessionScopedAgentId,
           toolName,
           displayName: toolDisplayName,
           resolvedToolId,
@@ -4191,7 +4284,13 @@ try {
         };
 
         if (sessionPath) {
-          await this.logPendingApproval(agentId, toolName, args, pendingEntry, sessionPath);
+          await this.logPendingApproval(
+            sessionScopedAgentId,
+            toolName,
+            args,
+            pendingEntry,
+            sessionPath
+          );
         }
 
         this.toolApprovalService.registerPendingApproval(pendingEntry);
@@ -4210,7 +4309,7 @@ try {
               timestamp: pendingToolStartTimestamp,
               metadata: {
                 provider: 'mcp',
-                agentId,
+                agentId: sessionScopedAgentId,
                 sessionId: requestSessionId ?? null,
                 source: _meta?.source === 'user' ? 'user' : 'automation',
                 displayName: toolDisplayName,
@@ -4259,8 +4358,8 @@ try {
               toolReason: normalizedToolReason,
             });
             await this.sendToolApprovalPushNotification(
-              agentId,
-              agentConfig.name || 'Agent',
+              sessionScopedAgentId,
+              effectiveSessionAgentConfig.name || 'Agent',
               requestSessionId,
               pendingEntry.id,
               toolDisplayName,
@@ -4279,7 +4378,7 @@ try {
 
         verboseLog('⏸️ [AgentManagementService] Tool execution paused pending approval:', {
           toolName,
-          agentId,
+          agentId: sessionScopedAgentId,
           sessionId: requestSessionId,
           toolExecutionId: pendingEntry.id,
         });
@@ -4345,7 +4444,11 @@ try {
       }
 
       // Non-streaming execution using typed method with agent-configured timeout
-      const toolTimeoutMs = this.resolveToolTimeoutMillis(agentConfig, toolName, args);
+      const toolTimeoutMs = this.resolveToolTimeoutMillis(
+        effectiveSessionAgentConfig ?? agentConfig,
+        toolName,
+        args
+      );
       const toolTimeoutSeconds =
         toolTimeoutMs === null ? null : Math.max(1, Math.round(toolTimeoutMs / 1000));
       const timeoutLabel = toolTimeoutSeconds === null ? '∞' : `${toolTimeoutSeconds}s`;
@@ -4381,7 +4484,7 @@ try {
       const toolDisplayName = tool.displayName || toolName;
       const baseMetadata: Record<string, unknown> = {
         provider: 'mcp',
-        agentId,
+        agentId: sessionScopedAgentId,
         sessionId: requestSessionId ?? null,
         isExecuting: true,
         hiddenFromConversation: hideToolExecutionFromConversation,
@@ -4443,7 +4546,7 @@ try {
 
       // Write initial tool-use file with isExecuting: true
       if (sessionPath) {
-        await this.logToolExecutionStart(agentId, toolName, args, sessionPath, {
+        await this.logToolExecutionStart(sessionScopedAgentId, toolName, args, sessionPath, {
           toolExecutionId,
           timestamp: toolStartIso,
           hiddenFromConversation: hideToolExecutionFromConversation,
@@ -4517,7 +4620,12 @@ try {
 
         verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
         const snapshotSyncStart = Date.now();
-        void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, deferredResult)
+        void this.syncRemoteSnapshotsAfterTool(
+          sessionScopedAgentId,
+          requestSessionId,
+          toolName,
+          deferredResult
+        )
           .then(() => {
             const syncMs = Date.now() - snapshotSyncStart;
             if (syncMs > 250) {
@@ -4542,7 +4650,7 @@ try {
             return textBlock?.text?.trim() || 'Tool execution failed';
           })();
           void this.agentLearningService.handleToolFailure({
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             toolId: tool?.id || toolName,
             toolName,
@@ -4556,11 +4664,18 @@ try {
 
         if (sessionPath) {
           const logStart = Date.now();
-          void this.logToolExecution(agentId, toolName, args, deferredResult, sessionPath, {
-            toolExecutionId,
-            hiddenFromConversation: hideToolExecutionFromConversation,
-            displayName: tool?.displayName,
-          })
+          void this.logToolExecution(
+            sessionScopedAgentId,
+            toolName,
+            args,
+            deferredResult,
+            sessionPath,
+            {
+              toolExecutionId,
+              hiddenFromConversation: hideToolExecutionFromConversation,
+              displayName: tool?.displayName,
+            }
+          )
             .then(() => {
               const logMs = Date.now() - logStart;
               if (logMs > 250) {
@@ -4582,7 +4697,7 @@ try {
           !this.isSessionProviderActive(requestSessionId)
         ) {
           void this.resumeAfterDeferredToolCompletion({
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             sessionPath,
             toolName,
@@ -4600,7 +4715,7 @@ try {
 
         if (this.agentLearningService && tool) {
           void this.agentLearningService.handleToolFailure({
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             toolId: tool.id || toolName,
             toolName,
@@ -4615,7 +4730,7 @@ try {
         if (requestSessionId) {
           const errorMetadata: Record<string, unknown> = {
             provider: 'mcp',
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             toolExecutionId,
             isExecuting: false,
@@ -4654,12 +4769,19 @@ try {
               },
             ],
           };
-          await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
-            toolExecutionId,
-            message: deferredErrorMessage,
-            hiddenFromConversation: hideToolExecutionFromConversation,
-            displayName: tool?.displayName,
-          }).catch(logError => {
+          await this.logToolExecution(
+            sessionScopedAgentId,
+            toolName,
+            args,
+            errorResult,
+            sessionPath,
+            {
+              toolExecutionId,
+              message: deferredErrorMessage,
+              hiddenFromConversation: hideToolExecutionFromConversation,
+              displayName: tool?.displayName,
+            }
+          ).catch(logError => {
             console.warn(
               '⚠️ [AgentManagementService] Failed to log errored tool execution:',
               logError
@@ -4674,7 +4796,7 @@ try {
           !this.isSessionProviderActive(requestSessionId)
         ) {
           void this.resumeAfterDeferredToolCompletion({
-            agentId,
+            agentId: sessionScopedAgentId,
             sessionId: requestSessionId,
             sessionPath,
             toolName,
@@ -4762,7 +4884,7 @@ try {
           (typeof _meta?.chatModel === 'string' ? (_meta.chatModel as string) : undefined);
         const executionContext = {
           id: toolExecutionId,
-          agentId,
+          agentId: sessionScopedAgentId,
           toolContext: requestToolContext,
           sessionId: requestSessionId,
           isRemoteSession: Boolean((req as any).remoteSession),
@@ -4853,7 +4975,7 @@ try {
           const softTimeoutSeconds = Math.max(1, Math.round(responseSoftTimeoutMs / 1000));
           const pendingToolUseFilePath = this.toolExecutionFileMap.get(toolExecutionId) ?? null;
           const pendingSessionAssetPath = this.buildToolUseSessionAssetPath(
-            agentId,
+            sessionScopedAgentId,
             requestSessionId,
             sessionPath,
             pendingToolUseFilePath
@@ -5018,7 +5140,12 @@ try {
 
       verboseLog(`🔄 [AgentManagementService] Syncing remote snapshots for: ${toolName}`);
       const snapshotSyncStart = Date.now();
-      void this.syncRemoteSnapshotsAfterTool(agentId, requestSessionId, toolName, result)
+      void this.syncRemoteSnapshotsAfterTool(
+        sessionScopedAgentId,
+        requestSessionId,
+        toolName,
+        result
+      )
         .then(() => {
           const syncMs = Date.now() - snapshotSyncStart;
           if (syncMs > 250) {
@@ -5044,7 +5171,7 @@ try {
           return textBlock?.text?.trim() || 'Tool execution failed';
         })();
         void this.agentLearningService.handleToolFailure({
-          agentId,
+          agentId: sessionScopedAgentId,
           sessionId: requestSessionId,
           toolId: tool?.id || toolName,
           toolName,
@@ -5065,7 +5192,7 @@ try {
       });
       if (sessionPath) {
         const logStart = Date.now();
-        void this.logToolExecution(agentId, toolName, args, mcpResult, sessionPath, {
+        void this.logToolExecution(sessionScopedAgentId, toolName, args, mcpResult, sessionPath, {
           toolExecutionId,
           hiddenFromConversation: hideToolExecutionFromConversation,
           displayName: tool.displayName,
@@ -5085,7 +5212,7 @@ try {
         console.warn(
           '⚠️ [AgentManagementService] Missing session path for tool logging (non-streaming).',
           {
-            agentId,
+            agentId: sessionScopedAgentId,
             toolName,
             sessionId: requestSessionId,
           }
@@ -5145,7 +5272,7 @@ try {
 
       if (this.agentLearningService && tool) {
         void this.agentLearningService.handleToolFailure({
-          agentId,
+          agentId: sessionScopedAgentId,
           sessionId: requestSessionId,
           toolId: tool.id || toolName,
           toolName,
@@ -5161,7 +5288,7 @@ try {
       if (requestSessionId && toolExecutionId && emitToolEventFn) {
         const errorMetadata: Record<string, unknown> = {
           provider: 'mcp',
-          agentId,
+          agentId: sessionScopedAgentId,
           sessionId: requestSessionId,
           toolExecutionId,
           isExecuting: false,
@@ -5200,17 +5327,24 @@ try {
             },
           ],
         };
-        await this.logToolExecution(agentId, toolName, args, errorResult, sessionPath, {
-          toolExecutionId: toolExecutionIdForNonStreaming,
-          message: errorMessage,
-          hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
-            _meta,
-            toolName,
-            args,
-            sessionPath
-          ),
-          displayName: tool?.displayName,
-        }).catch(logError => {
+        await this.logToolExecution(
+          sessionScopedAgentId,
+          toolName,
+          args,
+          errorResult,
+          sessionPath,
+          {
+            toolExecutionId: toolExecutionIdForNonStreaming,
+            message: errorMessage,
+            hiddenFromConversation: this.shouldHideToolExecutionFromConversation(
+              _meta,
+              toolName,
+              args,
+              sessionPath
+            ),
+            displayName: tool?.displayName,
+          }
+        ).catch(logError => {
           console.warn(
             '⚠️ [AgentManagementService] Failed to log errored tool execution:',
             logError

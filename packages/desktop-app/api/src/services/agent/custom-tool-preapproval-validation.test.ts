@@ -15,6 +15,7 @@ if (!(globalThis as any).MessageChannel) {
 }
 
 import 'reflect-metadata';
+import path from 'node:path';
 
 import { createDesktopAppTestHarness } from '../../testing/ipc-test-harness';
 import type { ProviderTool } from '../tool/tool-provider-types';
@@ -37,7 +38,128 @@ const buildMockResponse = () => {
   return { res, state };
 };
 
+const registerCustomToolAgent = (
+  harness: Awaited<ReturnType<typeof createDesktopAppTestHarness>>
+) => {
+  const agent = (harness.agentManagementService as any).registerEphemeralAgent({
+    id: 'session-scope-agent',
+    name: 'Session Scope Agent',
+    shortDescription: 'Custom-tool agent for executeAgentTool tests',
+    systemPrompt: 'You are a test agent.',
+    toolIds: ['custom_web_suno'],
+    categories: ['Test'],
+    toolIdToAgentSpecificToolContext: {
+      custom_web_suno: {
+        allowedActions: ['generate_song'],
+      },
+    },
+  } as any);
+  return agent;
+};
+
 describe('AgentManagementService - custom tool pre-approval validation', () => {
+  it('wraps missing allowed-action validation as JSON-RPC on HTTP 200', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const agent = registerCustomToolAgent(harness);
+
+    const myraSunoTool: ProviderTool = {
+      id: 'custom_web_suno',
+      name: 'custom_web_suno',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      description: 'Suno web tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+        },
+      },
+    } as ProviderTool;
+
+    jest.spyOn(harness.toolsProviderService, 'findTool').mockImplementation(async identifier => {
+      if (identifier === 'custom_web_suno') {
+        return myraSunoTool;
+      }
+      return undefined;
+    });
+
+    const req: any = {
+      params: { agentId: agent.id },
+      body: {
+        id: 'rpc-test-missing-action',
+        params: {
+          name: 'custom_web_suno',
+          arguments: {
+            x_aglit_ai_tool_reason: 'Testing missing action handling',
+          },
+        },
+      },
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await harness.agentManagementService.executeAgentTool(req, res);
+
+    expect(state.statusCode).toBe(200);
+    expect(state.payload?.jsonrpc).toBe('2.0');
+    expect(state.payload?.id).toBe('rpc-test-missing-action');
+    expect(state.payload?.error?.message).toContain('Tool action is required for custom_web_suno');
+    expect(state.payload?.error?.data?.allowedActions).toContain('generate_song');
+  });
+
+  it('wraps tool-access validation as JSON-RPC on HTTP 200', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const agent = registerCustomToolAgent(harness);
+
+    const datadogTool: ProviderTool = {
+      id: 'custom_web_datadog',
+      name: 'custom_web_datadog',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      description: 'Datadog web tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+        },
+      },
+    } as ProviderTool;
+
+    jest.spyOn(harness.toolsProviderService, 'findTool').mockImplementation(async identifier => {
+      if (identifier === 'custom_web_datadog') {
+        return datadogTool;
+      }
+      return undefined;
+    });
+
+    const req: any = {
+      params: { agentId: agent.id },
+      body: {
+        id: 'rpc-test-tool-access',
+        params: {
+          name: 'custom_web_datadog',
+          arguments: {
+            action: 'open',
+            x_aglit_ai_tool_reason: 'Testing access error wrapping',
+          },
+        },
+      },
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await harness.agentManagementService.executeAgentTool(req, res);
+
+    expect(state.statusCode).toBe(200);
+    expect(state.payload?.jsonrpc).toBe('2.0');
+    expect(state.payload?.id).toBe('rpc-test-tool-access');
+    expect(state.payload?.error?.message).toContain(
+      `Agent ${agent.id} does not have access to tool: custom_web_datadog`
+    );
+  });
+
   it('returns schema validation error before approval flow when invoke payload is missing required params', async () => {
     const harness = await createDesktopAppTestHarness();
     const pausedToolService = (harness.agentManagementService as any)
@@ -177,6 +299,149 @@ describe('AgentManagementService - custom tool pre-approval validation', () => {
     expect(resultText).toContain('SCHEMA_VALIDATION_FAILED');
     expect(resultText).toContain('x_aglit_tool_name');
     expect(resultText).not.toContain('x_aglit_ai_approval_request');
+  });
+
+  it('uses the hinted chat agent for permission checks on root-agent routes', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const agent = registerCustomToolAgent(harness);
+
+    const datadogTool: ProviderTool = {
+      id: 'custom_web_datadog',
+      name: 'custom_web_datadog',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      description: 'Datadog web tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+        },
+      },
+    } as ProviderTool;
+
+    jest.spyOn(harness.toolsProviderService, 'findTool').mockImplementation(async identifier => {
+      if (identifier === 'custom_web_datadog') {
+        return datadogTool;
+      }
+      return undefined;
+    });
+
+    const req: any = {
+      params: { agentId: 'root-agent' },
+      body: {
+        id: 'rpc-test-root-route-permissions',
+        params: {
+          name: 'custom_web_datadog',
+          context: {
+            agentId: agent.id,
+          },
+          arguments: {
+            action: 'open',
+            x_aglit_ai_tool_reason: 'Testing hinted-agent permission enforcement',
+          },
+        },
+      },
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await harness.agentManagementService.executeAgentTool(req, res);
+
+    expect(state.statusCode).toBe(200);
+    expect(state.payload?.error?.message).toContain(
+      `Agent ${agent.id} does not have access to tool: custom_web_datadog`
+    );
+  });
+
+  it('uses the hinted chat agent for session artifacts and tool context on root-agent routes', async () => {
+    const harness = await createDesktopAppTestHarness();
+    const agent = registerCustomToolAgent(harness);
+    const sessionId = 'root-route-myra-session';
+    const executeToolSpy = jest.spyOn(harness.toolsProviderService, 'executeTool');
+    const ensureSessionArtifactsSpy = jest.spyOn(
+      harness.agentManagementService as any,
+      'ensureSessionArtifactsForTool'
+    );
+    jest
+      .spyOn(harness.agentManagementService as any, 'logToolExecution')
+      .mockResolvedValue(undefined);
+    jest
+      .spyOn(harness.agentManagementService as any, 'syncRemoteSnapshotsAfterTool')
+      .mockResolvedValue(undefined);
+    ensureSessionArtifactsSpy.mockResolvedValue(undefined);
+    (harness.agentManagementService as any).storageManager.getFullFilePath = jest.fn(
+      (segments: string[]) => path.join('/tmp', ...segments)
+    );
+
+    const sunoTool: ProviderTool = {
+      id: 'custom_web_suno',
+      name: 'custom_web_suno',
+      providerId: 'local',
+      providerName: 'browser',
+      providerType: 'local',
+      description: 'Suno web tool',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+        },
+      },
+    } as ProviderTool;
+
+    jest.spyOn(harness.toolsProviderService, 'findTool').mockImplementation(async identifier => {
+      if (identifier === 'custom_web_suno') {
+        return sunoTool;
+      }
+      return undefined;
+    });
+
+    executeToolSpy.mockResolvedValue({
+      isError: false,
+      content: [{ type: 'text', text: 'ok' }],
+    } as any);
+
+    const req: any = {
+      params: { agentId: 'root-agent' },
+      body: {
+        id: 'rpc-test-root-route-session-scope',
+        params: {
+          name: 'custom_web_suno',
+          context: {
+            agentId: agent.id,
+            sessionId,
+          },
+          arguments: {
+            action: 'generate_song',
+            x_aglit_ai_tool_reason: 'Testing hinted-agent session scoping',
+          },
+        },
+      },
+      get: jest.fn().mockReturnValue(undefined),
+    };
+
+    const { res, state } = buildMockResponse();
+    await harness.agentManagementService.executeAgentTool(req, res);
+    await new Promise(resolve => setImmediate(resolve));
+
+    expect(state.payload?.error).toBeUndefined();
+    expect(state.payload?.result?.isError).toBe(false);
+    expect(ensureSessionArtifactsSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: agent.id }),
+      agent.id,
+      sessionId,
+      expect.stringContaining(path.join('agents', agent.id, 'sessions', sessionId))
+    );
+    expect(executeToolSpy).toHaveBeenCalledWith(
+      'custom_web_suno',
+      expect.objectContaining({
+        action: 'generate_song',
+      }),
+      expect.objectContaining({
+        agentId: agent.id,
+        sessionId,
+      })
+    );
   });
 
   it('auto-executes Google News/Yahoo News custom actions in read_only mode', async () => {
