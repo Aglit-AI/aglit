@@ -104,6 +104,29 @@ describe('ProactiveExamplePhrasesService', () => {
     });
   });
 
+  it('generateForSession returns an empty result when proactive phrase generation is disabled', async () => {
+    const { service, systemSettingsService, toolsProviderService } = createService();
+
+    const result = await service.generateForSession({
+      agentId: ROOT_AGENT_ID,
+      sessionId: 'session-123',
+      limit: 4,
+    });
+
+    expect(result).toEqual({
+      phrases: [],
+      generatedAt: expect.any(String),
+      contextSummary: {
+        applications: 0,
+        windows: 0,
+        tabs: 0,
+        historyEntries: 0,
+      },
+    });
+    expect(systemSettingsService.isProactiveAgentModeEnabled).not.toHaveBeenCalled();
+    expect(toolsProviderService.executeTool).not.toHaveBeenCalled();
+  });
+
   it('generateWithHiddenAgent passes provider override to p1_chat send_message', async () => {
     const { service } = createService();
 

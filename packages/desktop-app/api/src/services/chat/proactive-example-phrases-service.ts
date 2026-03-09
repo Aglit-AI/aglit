@@ -32,6 +32,7 @@ const MAX_AGENT_PURPOSE_PHRASES = 20;
 const MAX_AGENT_DESCRIPTION_LENGTH = 420;
 const MAX_SYSTEM_PROMPT_SCOPE_LENGTH = 1600;
 const PROACTIVE_GENERATION_CACHE_TTL_MS = 20_000;
+const PROACTIVE_EXAMPLE_PHRASES_ENABLED = false;
 const HIDDEN_SESSION_ID = 'hidden';
 const GENERIC_HIDDEN_PROVIDER_GREETING_PATTERNS = [
   /^i(?:'m| am) ready to help[!.]*$/i,
@@ -308,6 +309,10 @@ export class ProactiveExamplePhrasesService {
     limit: number
   ): Promise<ProactiveExamplePhraseResult> {
     const generatedAt = new Date().toISOString();
+    if (!PROACTIVE_EXAMPLE_PHRASES_ENABLED) {
+      return this.buildEmptyResult(generatedAt);
+    }
+
     const sessionId =
       typeof params.sessionId === 'string' && params.sessionId.trim().length > 0
         ? params.sessionId.trim()
@@ -318,16 +323,7 @@ export class ProactiveExamplePhrasesService {
       .catch(() => false);
 
     if (!proactiveEnabled) {
-      return {
-        phrases: [],
-        generatedAt,
-        contextSummary: {
-          applications: 0,
-          windows: 0,
-          tabs: 0,
-          historyEntries: 0,
-        },
-      };
+      return this.buildEmptyResult(generatedAt);
     }
 
     const toolContext: ToolExecutionContext = {
@@ -407,6 +403,19 @@ export class ProactiveExamplePhrasesService {
         this.recentGenerationByKey.delete(key);
       }
     }
+  }
+
+  private buildEmptyResult(generatedAt: string): ProactiveExamplePhraseResult {
+    return {
+      phrases: [],
+      generatedAt,
+      contextSummary: {
+        applications: 0,
+        windows: 0,
+        tabs: 0,
+        historyEntries: 0,
+      },
+    };
   }
 
   private normalizeLimit(value: number | undefined): number {
