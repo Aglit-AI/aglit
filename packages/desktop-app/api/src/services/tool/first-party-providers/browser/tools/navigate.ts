@@ -30,6 +30,19 @@ const hasProfileOriginRestrictions = (allowedOrigins: unknown): boolean =>
   Array.isArray(allowedOrigins) &&
   allowedOrigins.some(origin => typeof origin === 'string' && origin.trim().length > 0);
 
+const resolveProfileForkPreference = (
+  browserProfile: Awaited<ReturnType<BrowserProfileService['getProfile']>>
+): boolean | undefined => {
+  const mode = browserProfile?.settings?.sessionOptions?.mode;
+  if (mode === 'reusable-sandbox') {
+    return false;
+  }
+  if (mode === 'real') {
+    return undefined;
+  }
+  return true;
+};
+
 const isUrlAllowedByProfile = (url: string, allowedOrigins: unknown): boolean => {
   if (!Array.isArray(allowedOrigins) || allowedOrigins.length === 0) {
     return true;
@@ -327,7 +340,7 @@ export class NavigateTool extends BaseBrowserTool {
       displayNumber: args.displayNumber,
       timeoutMs,
       runtime,
-      forkProfile: true,
+      forkProfile: resolveProfileForkPreference(browserProfile),
       initialCookies: Array.isArray(args.initialCookies) ? args.initialCookies : undefined,
       browserType: args.browserType, // Pass through for desktop automation
       // For scheduled/autopilot task sessions, ignore caller-provided forcePlaywright to

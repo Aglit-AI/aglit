@@ -183,11 +183,13 @@ export function useUpdateTask() {
     mutationFn: async ({
       taskId,
       updates,
+      skipTouchId,
     }: {
       taskId: string;
       updates: UpdateTaskRequest;
+      skipTouchId?: boolean;
     }): Promise<Task> => {
-      if (shouldRequireTouchId()) {
+      if (!skipTouchId && shouldRequireTouchId()) {
         const auth = await requireTouchId('Save task');
         if (!auth.success) {
           throw new Error('Touch ID is required to save task changes.');

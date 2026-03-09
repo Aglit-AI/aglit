@@ -51,6 +51,12 @@ interface ExtensionSessionRecord {
 }
 
 type BrowserRuntimeVariant = 'playwright' | 'desktop' | 'extension';
+type BrowserProfileSessionModeDefinition = 'real' | 'ephemeral-sandbox' | 'reusable-sandbox';
+const BROWSER_PROFILE_SESSION_MODE_SET = new Set<BrowserProfileSessionModeDefinition>([
+  'real',
+  'ephemeral-sandbox',
+  'reusable-sandbox',
+]);
 
 interface BrowserAutomationHmrState {
   desktopSessions: Map<string, DesktopSessionRecord>;
@@ -926,11 +932,41 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (options?.forcePlaywright) {
       return false;
     }
+    const profileSessionMode = await this.getBrowserProfileSessionMode(options?.browserProfileId);
+    if (profileSessionMode === 'ephemeral-sandbox' || profileSessionMode === 'reusable-sandbox') {
+      return false;
+    }
     if (!this.chromeExtensionService) {
       return false;
     }
 
     return true;
+  }
+
+  private async getBrowserProfileSessionMode(
+    browserProfileId?: string
+  ): Promise<BrowserProfileSessionModeDefinition | undefined> {
+    if (typeof browserProfileId !== 'string' || browserProfileId.trim().length === 0) {
+      return undefined;
+    }
+
+    try {
+      const profile = await this.browserProfileServiceRef.getProfile(browserProfileId.trim());
+      const mode = profile?.settings?.sessionOptions?.mode;
+      if (
+        typeof mode === 'string' &&
+        BROWSER_PROFILE_SESSION_MODE_SET.has(mode as BrowserProfileSessionModeDefinition)
+      ) {
+        return mode as BrowserProfileSessionModeDefinition;
+      }
+    } catch (error) {
+      console.warn(
+        `⚠️ [BrowserAutomationService] Failed to resolve browser session mode for ${browserProfileId}:`,
+        error
+      );
+    }
+
+    return undefined;
   }
 
   private isBundledPlaywrightMissingError(errorMessage: string | undefined): boolean {
@@ -948,6 +984,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     agentId: string,
     retryAttempt: number = 0
   ): Promise<BrowserNavigationResult> {
+    const profileSessionMode = await this.getBrowserProfileSessionMode(options.browserProfileId);
+    const requiresRealBrowser = profileSessionMode === 'real';
     const requestedRuntime = options.runtime;
     if (requestedRuntime === 'electron-automation' || requestedRuntime === 'aglit-self') {
       const extensionSession = this.getExtensionSession(sessionId);
@@ -974,6 +1012,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     }
     const extensionAllowed = await this.shouldUseExtensionAutomation(options);
 
+    if (requiresRealBrowser && !extensionAllowed) {
+      return {
+        sessionId,
+        url,
+        title: '',
+        success: false,
+        error:
+          'This browser profile is configured for the real browser, but Chrome extension ' +
+          'automation is unavailable.',
+      };
+    }
+
     if (extensionAllowed) {
       try {
         const extensionResult = await this.navigateWithChromeExtension(
@@ -986,10 +1036,32 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
         if (extensionResult.success) {
           return extensionResult;
         }
+        if (requiresRealBrowser) {
+          return {
+            sessionId,
+            url,
+            title: '',
+            success: false,
+            error:
+              extensionResult.error ||
+              'Chrome extension navigation failed for a real-browser profile.',
+          };
+        }
       } catch (error) {
         // The native host can be down (Chrome not running, dev extension not loaded, etc.).
         // Treat this as a soft failure and fall back to desktop automation or Playwright.
         const message = error instanceof Error ? error.message : String(error);
+        if (requiresRealBrowser) {
+          return {
+            sessionId,
+            url,
+            title: '',
+            success: false,
+            error:
+              'This browser profile requires real-browser extension automation, but extension ' +
+              `navigation failed: ${message}`,
+          };
+        }
         console.warn(
           '⚠️ [BrowserAutomationService] Extension navigation threw; falling back:',
           message

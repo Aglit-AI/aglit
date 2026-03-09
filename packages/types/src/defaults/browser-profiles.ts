@@ -1,4 +1,5 @@
 import generatedBrowserProfiles from './generated/browser-profiles.generated.json';
+import { SHARED_PERSONALIZATION_NEWS_PROVIDERS } from '../personalization-inspirations';
 
 export const DEFAULT_BROWSER_PROFILE_IDS = {
   LOCALHOST: 'browser-profile-localhost',
@@ -15,8 +16,29 @@ export interface BrowserSecuritySettingsDefinition {
   allowedOrigins?: string[];
 }
 
+export const BROWSER_PROFILE_SESSION_MODES = [
+  'real',
+  'ephemeral-sandbox',
+  'reusable-sandbox',
+] as const;
+
+export type BrowserProfileSessionModeDefinition = (typeof BROWSER_PROFILE_SESSION_MODES)[number];
+
+export interface BrowserProfileCookieDefinition {
+  name: string;
+  value: string;
+  url?: string;
+  domain?: string;
+  path?: string;
+  expires?: number;
+  httpOnly?: boolean;
+  secure?: boolean;
+  sameSite?: 'Strict' | 'Lax' | 'None';
+}
+
 export interface BrowserProfileSessionOptionsDefinition {
-  [key: string]: unknown;
+  mode?: BrowserProfileSessionModeDefinition;
+  initialCookies?: BrowserProfileCookieDefinition[];
 }
 
 export interface BrowserProfileMetadataDefinition {
@@ -51,6 +73,22 @@ export const GENERATED_BROWSER_PROFILES: ManagedBrowserProfileDefinition[] = Arr
 )
   ? (generatedBrowserProfiles as ManagedBrowserProfileDefinition[])
   : [];
+
+const buildAllowedOriginsForDomain = (domain: string): string[] => {
+  const normalizedDomain = domain.trim().toLowerCase();
+  if (!normalizedDomain) {
+    return [];
+  }
+  return [`https://${normalizedDomain}/*`, `https://*.${normalizedDomain}/*`];
+};
+
+const MYRA_NEWS_ALLOWED_ORIGINS = Array.from(
+  new Set(
+    SHARED_PERSONALIZATION_NEWS_PROVIDERS.flatMap(provider =>
+      buildAllowedOriginsForDomain(provider.domain)
+    )
+  )
+);
 
 export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefinition> = [
   {
@@ -88,7 +126,6 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
         managed: true,
         categories: ['System'],
       },
-      sessionOptions: {},
     },
   },
   {
@@ -138,7 +175,7 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
     name: 'Myra Personalization Sites Only',
     description:
       'Restrict browser access for Myra personalization workflows to approved image, music, food, news, social, and required login domains.',
-    version: 2,
+    version: 3,
     settings: {
       securitySettings: {
         allowedOrigins: [
@@ -170,19 +207,10 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
           'https://doordash.com/*',
           'https://*.doordash.com/*',
           'https://*.cdn4dd.com/*',
-          'https://reuters.com/*',
-          'https://*.reuters.com/*',
-          'https://nytimes.com/*',
-          'https://*.nytimes.com/*',
+          ...MYRA_NEWS_ALLOWED_ORIGINS,
           'https://*.nyt.com/*',
-          'https://wsj.com/*',
-          'https://*.wsj.com/*',
           'https://*.wsj.net/*',
-          'https://theguardian.com/*',
-          'https://*.theguardian.com/*',
           'https://*.guim.co.uk/*',
-          'https://bbc.com/*',
-          'https://*.bbc.com/*',
           'https://*.bbc.co.uk/*',
           'https://*.bbcstatic.com/*',
           'https://reddit.com/*',

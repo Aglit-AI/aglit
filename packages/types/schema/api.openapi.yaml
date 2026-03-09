@@ -4985,7 +4985,45 @@ components:
           additionalProperties: true
         sessionOptions:
           type: object
-          additionalProperties: true
+          additionalProperties: false
+          properties:
+            mode:
+              type: string
+              enum:
+                - real
+                - ephemeral-sandbox
+                - reusable-sandbox
+            initialCookies:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                  - name
+                  - value
+                properties:
+                  name:
+                    type: string
+                  value:
+                    type: string
+                  url:
+                    type: string
+                  domain:
+                    type: string
+                  path:
+                    type: string
+                  expires:
+                    type: number
+                  httpOnly:
+                    type: boolean
+                  secure:
+                    type: boolean
+                  sameSite:
+                    type: string
+                    enum:
+                      - Strict
+                      - Lax
+                      - None
 
     TerminalProfile:
       type: object

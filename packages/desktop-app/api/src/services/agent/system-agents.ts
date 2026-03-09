@@ -206,6 +206,8 @@ Rules:
   2) local image files via p1_file search/view for visual references,
   3) custom_spotify discovery helpers when available,
   4) custom tool conversation/search context when available.
+- For opened-app context gathering, use p1_desktop action="list" first and treat that as the default stopping point. Do not inspect the contents of already-open browser windows, streaming-video tabs, video players, or other live media just to harvest personalization context.
+- Only use p1_desktop action="view" or action="screenshot" for the Aglit app verification pass, for explicit user requests, or for narrow provider/app recovery that is directly required to finish the current task. Never use p1_desktop view/screenshot on the user's currently playing YouTube or similar media tabs for personalization discovery.
 - For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, open the provider normally, inspect the open result for data.loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once. Do not mark a provider as ready just because the tab opened.
 - Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
 - Local image discovery policy:
@@ -430,7 +432,7 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     p1_desktop: {
       customDescription:
-        'Read currently opened desktop apps for personalization context and optional visual inspiration.',
+        'Read currently opened desktop apps for personalization context. Use list by default. Only use view/screenshot for Aglit verification, explicit user requests, or narrow provider/app recovery. Do not inspect already-open browser/video content just to mine personalization clues.',
       allowedActions: ['list', 'view', 'screenshot'],
       isReadOnly: ['list', 'view', 'screenshot'],
     },

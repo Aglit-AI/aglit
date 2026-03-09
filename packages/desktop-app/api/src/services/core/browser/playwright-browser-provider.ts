@@ -37,6 +37,12 @@ import type {
 
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
+type BrowserProfileSessionModeDefinition = 'real' | 'ephemeral-sandbox' | 'reusable-sandbox';
+const BROWSER_PROFILE_SESSION_MODE_SET = new Set<BrowserProfileSessionModeDefinition>([
+  'real',
+  'ephemeral-sandbox',
+  'reusable-sandbox',
+]);
 
 const DEVTOOLS_URL_PREFIXES = [
   'devtools://',
@@ -2007,23 +2013,21 @@ export class PlaywrightBrowserProvider {
   private extractProfileCookies(
     profile?: BrowserProfile | null
   ): BrowserCookieDefinition[] | undefined {
-    const rawOptions = profile?.settings?.sessionOptions;
-    if (!rawOptions || typeof rawOptions !== 'object') {
-      return undefined;
-    }
+    const cookies = profile?.settings?.sessionOptions?.initialCookies;
+    return Array.isArray(cookies) && cookies.length > 0 ? cookies : undefined;
+  }
 
-    const cookies = (rawOptions as Record<string, unknown>).initialCookies;
-    if (!Array.isArray(cookies)) {
-      return undefined;
+  private extractProfileSessionMode(
+    profile?: BrowserProfile | null
+  ): BrowserProfileSessionModeDefinition | undefined {
+    const mode = profile?.settings?.sessionOptions?.mode;
+    if (
+      typeof mode === 'string' &&
+      BROWSER_PROFILE_SESSION_MODE_SET.has(mode as BrowserProfileSessionModeDefinition)
+    ) {
+      return mode as BrowserProfileSessionModeDefinition;
     }
-
-    const normalized: BrowserCookieDefinition[] = [];
-    for (const cookie of cookies) {
-      if (cookie && typeof cookie === 'object' && typeof (cookie as any).name === 'string') {
-        normalized.push(cookie as BrowserCookieDefinition);
-      }
-    }
-    return normalized.length ? normalized : undefined;
+    return undefined;
   }
 
   private buildCookiePayload(
@@ -2282,7 +2286,14 @@ export class PlaywrightBrowserProvider {
     }
 
     if (forkProfile === undefined) {
-      forkProfile = !browserProfileId;
+      const configuredSessionMode = this.extractProfileSessionMode(loadedBrowserProfile);
+      if (configuredSessionMode === 'ephemeral-sandbox') {
+        forkProfile = true;
+      } else if (configuredSessionMode === 'reusable-sandbox' || configuredSessionMode === 'real') {
+        forkProfile = false;
+      } else {
+        forkProfile = !browserProfileId;
+      }
     }
 
     const profileInitialCookies = this.extractProfileCookies(loadedBrowserProfile);

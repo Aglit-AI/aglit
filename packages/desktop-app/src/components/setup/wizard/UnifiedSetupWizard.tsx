@@ -256,6 +256,7 @@ export function UnifiedSetupWizard({
 
         await updateTaskMutation.mutateAsync({
           taskId,
+          skipTouchId: true,
           updates: {
             status: enabled ? 'active' : 'paused',
             trigger: nextTrigger,

@@ -208,6 +208,56 @@ $defs:
       sessionOptions:
         type: object
         description: Session options.
+        additionalProperties: false
+        properties:
+          mode:
+            type: string
+            description: Browser session mode.
+            enum:
+              - real
+              - ephemeral-sandbox
+              - reusable-sandbox
+          initialCookies:
+            type: array
+            description: Initial cookies seeded into Playwright-backed browser sessions.
+            items:
+              type: object
+              additionalProperties: false
+              required:
+                - name
+                - value
+              properties:
+                name:
+                  type: string
+                  description: Cookie name.
+                value:
+                  type: string
+                  description: Cookie value.
+                url:
+                  type: string
+                  description: Cookie URL.
+                domain:
+                  type: string
+                  description: Cookie domain.
+                path:
+                  type: string
+                  description: Cookie path.
+                expires:
+                  type: number
+                  description: Cookie expiry timestamp.
+                httpOnly:
+                  type: boolean
+                  description: Whether the cookie is HTTP-only.
+                secure:
+                  type: boolean
+                  description: Whether the cookie is secure.
+                sameSite:
+                  type: string
+                  description: SameSite policy.
+                  enum:
+                    - Strict
+                    - Lax
+                    - None
       networkAccessControls:
         type: object
         properties:

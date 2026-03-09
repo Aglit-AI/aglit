@@ -825,6 +825,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
 
         await updateTaskMutation.mutateAsync({
           taskId,
+          skipTouchId: true,
           updates: enabled
             ? {
                 status: 'active',

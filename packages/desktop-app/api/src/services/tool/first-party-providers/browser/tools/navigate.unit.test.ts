@@ -112,4 +112,78 @@ describe('NavigateTool electron automation runtime', () => {
     expect((runResult.result as any)?._meta?.reason).toBe('origin_not_allowed');
     expect(browserService.navigateToUrl).not.toHaveBeenCalled();
   });
+
+  it('uses a reusable sandbox without forcing a per-run fork', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserProfileService.getProfile.mockResolvedValue({
+      id: 'reusable-profile',
+      settings: {
+        sessionOptions: {
+          mode: 'reusable-sandbox',
+        },
+      },
+    } as any);
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://chatgpt.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://chatgpt.com',
+      browserProfileId: 'reusable-profile',
+    });
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      browserProfileId: 'reusable-profile',
+      forkProfile: false,
+    });
+  });
+
+  it('leaves real-browser profiles unforced so the browser service can route them to extension automation', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserProfileService.getProfile.mockResolvedValue({
+      id: 'real-profile',
+      settings: {
+        sessionOptions: {
+          mode: 'real',
+        },
+      },
+    } as any);
+    browserService.navigateToUrl.mockResolvedValue({
+      success: false,
+      error: 'expected test stop',
+      sessionId: 'session-1',
+      url: 'https://cbsnews.com',
+      title: '',
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://cbsnews.com',
+      browserProfileId: 'real-profile',
+    });
+
+    expect(browserService.navigateToUrl).toHaveBeenCalledTimes(1);
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]).toMatchObject({
+      browserProfileId: 'real-profile',
+    });
+    expect(browserService.navigateToUrl.mock.calls[0]?.[3]?.forkProfile).toBeUndefined();
+  });
 });

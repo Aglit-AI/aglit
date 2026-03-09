@@ -1837,6 +1837,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
         await updateTaskMutation.mutateAsync({
           taskId,
+          skipTouchId: true,
           updates: {
             status: enabled ? 'active' : 'paused',
             trigger: nextTrigger,

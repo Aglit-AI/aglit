@@ -3,9 +3,13 @@ import { inject, singleton } from 'tsyringe';
 
 import { FileStorageManager } from '../core/file-storage-manager';
 import {
+  BROWSER_PROFILE_SESSION_MODES,
   MANAGED_BROWSER_PROFILE_DEFINITIONS,
   ManagedBrowserProfileDefinition,
+  type BrowserProfileCookieDefinition,
   type BrowserProfileMetadataDefinition,
+  type BrowserProfileSessionModeDefinition,
+  type BrowserProfileSessionOptionsDefinition,
   type BrowserProfileSettingsDefinition,
   type BrowserSecuritySettingsDefinition,
 } from './defaults';
@@ -24,7 +28,8 @@ export type BrowserProfileSettings = Omit<
     [key: string]: unknown;
   };
   sessionOptions?: {
-    [key: string]: unknown;
+    mode?: BrowserProfileSessionModeDefinition;
+    initialCookies?: BrowserProfileCookieDefinition[];
   };
   [key: string]: unknown;
 };
@@ -153,12 +158,7 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     options?: { preserveReservedCategories?: boolean }
   ): BrowserProfileSettings {
     const normalized: BrowserProfileSettings = { ...(settings || {}) };
-    const currentSessionOptions =
-      normalized.sessionOptions && typeof normalized.sessionOptions === 'object'
-        ? { ...normalized.sessionOptions }
-        : {};
-
-    normalized.sessionOptions = currentSessionOptions;
+    normalized.sessionOptions = this.normalizeSessionOptions(normalized.sessionOptions);
 
     if (normalized.securitySettings && !Array.isArray(normalized.securitySettings.allowedOrigins)) {
       delete normalized.securitySettings.allowedOrigins;
@@ -208,6 +208,59 @@ export class BrowserProfileService extends BaseProfileService<BrowserProfileReso
     }
 
     return normalized;
+  }
+
+  private normalizeSessionOptions(
+    sessionOptions?: BrowserProfileSessionOptionsDefinition | null
+  ): BrowserProfileSessionOptionsDefinition | undefined {
+    if (!sessionOptions || typeof sessionOptions !== 'object') {
+      return undefined;
+    }
+
+    const normalized: BrowserProfileSessionOptionsDefinition = {};
+    const rawMode = sessionOptions.mode;
+    if (
+      typeof rawMode === 'string' &&
+      (BROWSER_PROFILE_SESSION_MODES as readonly string[]).includes(rawMode)
+    ) {
+      normalized.mode = rawMode as BrowserProfileSessionModeDefinition;
+    }
+
+    if (Array.isArray(sessionOptions.initialCookies)) {
+      const cookies = sessionOptions.initialCookies
+        .filter(
+          (
+            cookie: BrowserProfileCookieDefinition | null | undefined
+          ): cookie is BrowserProfileCookieDefinition => {
+            const candidate = cookie as BrowserProfileCookieDefinition | null | undefined;
+            if (!candidate || typeof candidate !== 'object') {
+              return false;
+            }
+            return typeof candidate.name === 'string' && typeof candidate.value === 'string';
+          }
+        )
+        .map((cookie: BrowserProfileCookieDefinition) => ({
+          name: cookie.name.trim(),
+          value: cookie.value,
+          url: typeof cookie.url === 'string' ? cookie.url : undefined,
+          domain: typeof cookie.domain === 'string' ? cookie.domain : undefined,
+          path: typeof cookie.path === 'string' ? cookie.path : undefined,
+          expires: typeof cookie.expires === 'number' ? cookie.expires : undefined,
+          httpOnly: typeof cookie.httpOnly === 'boolean' ? cookie.httpOnly : undefined,
+          secure: typeof cookie.secure === 'boolean' ? cookie.secure : undefined,
+          sameSite:
+            cookie.sameSite === 'Strict' || cookie.sameSite === 'Lax' || cookie.sameSite === 'None'
+              ? cookie.sameSite
+              : undefined,
+        }))
+        .filter((cookie: BrowserProfileCookieDefinition) => cookie.name.length > 0);
+
+      if (cookies.length > 0) {
+        normalized.initialCookies = cookies;
+      }
+    }
+
+    return Object.keys(normalized).length > 0 ? normalized : undefined;
   }
 
   private getProfileDataPath(profileId: string): string {
