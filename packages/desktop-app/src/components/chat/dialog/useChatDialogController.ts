@@ -2030,6 +2030,8 @@ type ChatDialogController = {
   examplePhrases: string[];
   suggestedPhrases: SuggestedPhrasesResponse | null;
   streamingOutput: string;
+  slowTextFillerText: string;
+  isStreamingOutputSyntheticFiller: boolean;
   errorBanner: string | null;
   providerQuotaDialog: ProviderQuotaDialogState | null;
   providerQuotaDialogOpen: boolean;
@@ -2345,11 +2347,13 @@ export function useChatDialogController({
   );
   const [forkedFromSessionId, setForkedFromSessionId] = useState<string | null>(forkSessionId);
   const [streamingOutput, setStreamingOutput] = useState('');
+  const [slowTextFillerText, setSlowTextFillerText] = useState('');
   // Buffer for throttled streaming output updates (reduces UI flashing)
   const streamingBufferRef = useRef('');
   const streamingOutputRef = useRef('');
   const streamingThrottleRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const syntheticFillerTextRef = useRef<string | null>(null);
+  const [slowTextFillerPending, setSlowTextFillerPending] = useState(false);
   const isSyntheticFillerOutput = useCallback((value: string | null | undefined): boolean => {
     if (typeof value !== 'string') {
       return false;
@@ -5079,6 +5083,8 @@ export function useChatDialogController({
   // Rotate filler phrases while text mode is waiting on a slow response.
   // Voice server loop mode handles filler server-side via voice-websocket-service.ts.
   useEffect(() => {
+    const shouldRunSlowFillers = effectiveLoading || slowTextFillerPending;
+
     const clearFillerTimers = () => {
       if (fillerTimerRef.current) {
         clearTimeout(fillerTimerRef.current);
@@ -5108,21 +5114,24 @@ export function useChatDialogController({
       const nextFiller = fillerPhrases[nextIndex];
       fillerRotationIndexRef.current += 1;
       syntheticFillerTextRef.current = nextFiller;
-      setStreamingOutput(nextFiller);
+      setSlowTextFillerText(nextFiller);
     };
 
     clearFillerTimers();
 
     const voiceSession = sessionId ? useVoiceSessionStore.getState().sessions[sessionId] : null;
-    if (voiceSession?.voiceServerLoopEnabled) {
+    const shouldSkipForVoiceServerLoop =
+      voiceSession?.voiceServerLoopEnabled === true && voiceSession?.isVoiceMode === true;
+    if (shouldSkipForVoiceServerLoop) {
       return;
     }
 
     const currentOutput = streamingOutputRef.current;
 
-    if (!effectiveLoading && isSyntheticFillerOutput(currentOutput)) {
+    if (!shouldRunSlowFillers && isSyntheticFillerOutput(currentOutput)) {
       syntheticFillerTextRef.current = null;
       setStreamingOutput('');
+      setSlowTextFillerText('');
       fillerRotationIndexRef.current = 0;
       return;
     }
@@ -5131,7 +5140,8 @@ export function useChatDialogController({
       return;
     }
 
-    if (!effectiveLoading) {
+    if (!shouldRunSlowFillers) {
+      setSlowTextFillerText('');
       fillerRotationIndexRef.current = 0;
       return;
     }
@@ -5164,7 +5174,14 @@ export function useChatDialogController({
     return () => {
       clearFillerTimers();
     };
-  }, [effectiveLoading, fillerPhrases, isSyntheticFillerOutput, sessionId]);
+  }, [
+    currentSession?.id,
+    effectiveLoading,
+    fillerPhrases,
+    isSyntheticFillerOutput,
+    sessionId,
+    slowTextFillerPending,
+  ]);
 
   // Proactively hydrate live streams when an active session has too few frames yet.
   // This helps recover when SSE/live_stream events are missed while a session is running.
@@ -6417,6 +6434,14 @@ export function useChatDialogController({
           );
           delete followUpReceivedAtRef.current[trackedSessionId];
         }
+        if (event.type === 'message_start' || event.type === 'text_delta') {
+          sessionEndedRef.current = false;
+          markSessionActive(trackedSessionId, {
+            lastActivity: Date.now(),
+            isStreaming: true,
+            hasPendingApproval: false,
+          });
+        }
       }
 
       if (event.type === 'session_title_updated') {
@@ -6489,6 +6514,8 @@ export function useChatDialogController({
         }
         const pendingApprovals = (event as { pendingApprovals?: unknown }).pendingApprovals;
         if (Array.isArray(pendingApprovals) && pendingApprovals.length > 0) {
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           setLoading(false);
         }
         // Note: Don't set loading=false here - the session may still have pending tool executions.
@@ -6502,6 +6529,8 @@ export function useChatDialogController({
         event.type === 'providerError'
       ) {
         const clearProviderErrorStreamingState = () => {
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           setStreamingOutput('');
           streamingOutputRef.current = '';
           syntheticFillerTextRef.current = null;
@@ -6956,6 +6985,8 @@ export function useChatDialogController({
           isStreaming: false,
           lastActivity: Date.now(),
         });
+        setSlowTextFillerPending(false);
+        setSlowTextFillerText('');
         // respond_to_user finalization should supersede any lingering streaming "thought" text.
         setStreamingOutput('');
         streamingOutputRef.current = '';
@@ -7080,6 +7111,8 @@ export function useChatDialogController({
               },
             ]);
           }
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           setLoading(false);
           void refreshQueuedMessages(trackedSessionId, { force: true });
           return;
@@ -7095,6 +7128,8 @@ export function useChatDialogController({
 
         if (shouldHoldForApproval) {
           sessionEndedRef.current = false;
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           setLoading(false);
           return;
         }
@@ -7125,6 +7160,8 @@ export function useChatDialogController({
         if (ENABLE_SESSION_DEBUG_LOGS) {
           sessionDebugLog('🛑 [ChatDialogController] Session stopped');
         }
+        setSlowTextFillerPending(false);
+        setSlowTextFillerText('');
         setLoading(false);
         markSessionEnded(trackedSessionId);
         pruneToolStreams(trackedSessionId);
@@ -7564,6 +7601,8 @@ export function useChatDialogController({
             isStreaming: false,
             hasPendingApproval: false,
           });
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           setLoading(false);
           // respond_to_user marks turn completion; clear transient stream text immediately.
           setStreamingOutput('');
@@ -7927,6 +7966,8 @@ export function useChatDialogController({
             ? event.delta.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
             : '';
         if (delta) {
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           // Accumulate in buffer, but guard against streams that send full text snapshots
           const currentBuffer = streamingBufferRef.current;
           if (currentBuffer && delta.startsWith(currentBuffer)) {
@@ -8060,6 +8101,8 @@ export function useChatDialogController({
           ) {
             return;
           }
+          setSlowTextFillerPending(false);
+          setSlowTextFillerText('');
           updateStreamingOutput(() => '');
         }
 
@@ -8656,6 +8699,8 @@ export function useChatDialogController({
       const shouldRecordUser = recordUserMessage !== false;
       activateStopLatch();
       setLoading(true);
+      setSlowTextFillerPending(true);
+      setSlowTextFillerText('');
       setErrorBanner(null);
       setLocallyAborted(false); // Reset abort flag when starting new message
 
@@ -9967,6 +10012,8 @@ export function useChatDialogController({
     // Reset local UI state IMMEDIATELY - don't wait for backend
     // This ensures the UI responds instantly to the stop action
     setLoading(false);
+    setSlowTextFillerPending(false);
+    setSlowTextFillerText('');
     setStreamingOutput('');
     syntheticFillerTextRef.current = null;
     clearStopLatch();
@@ -10079,6 +10126,7 @@ export function useChatDialogController({
   // streaming flags momentarily drop between adjacent tool events.
   const isChatActive =
     storeSessionAlive || (effectiveLoading && !awaitingUserMessage && !storeSessionEnded);
+  const isStreamingOutputSyntheticFiller = isSyntheticFillerOutput(streamingOutput);
 
   return {
     message,
@@ -10092,6 +10140,8 @@ export function useChatDialogController({
     examplePhrases,
     suggestedPhrases,
     streamingOutput,
+    slowTextFillerText,
+    isStreamingOutputSyntheticFiller,
     errorBanner,
     providerQuotaDialog,
     providerQuotaDialogOpen,

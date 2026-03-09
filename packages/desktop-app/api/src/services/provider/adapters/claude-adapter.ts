@@ -786,6 +786,36 @@ export class ClaudeAdapter implements ProviderAdapter {
     return removed;
   }
 
+  private pruneAglitServerNamesInList(
+    values: unknown,
+    serverNameToKeep: string
+  ): { list: string[]; removed: number } {
+    if (!Array.isArray(values)) {
+      return { list: [], removed: 0 };
+    }
+
+    let removed = 0;
+    const deduped: string[] = [];
+    const seen = new Set<string>();
+
+    for (const value of values) {
+      if (typeof value !== 'string' || value.trim().length === 0) {
+        continue;
+      }
+      const normalized = value.trim();
+      if (this.isAglitManagedServer(normalized) && normalized !== serverNameToKeep) {
+        removed += 1;
+        continue;
+      }
+      if (!seen.has(normalized)) {
+        deduped.push(normalized);
+        seen.add(normalized);
+      }
+    }
+
+    return { list: deduped, removed };
+  }
+
   private ensureSettingsMcpServerRegistration(
     configDir: string,
     serverName: string,
@@ -932,6 +962,7 @@ export class ClaudeAdapter implements ProviderAdapter {
       };
 
       projectEntry.mcpServers = projectEntry.mcpServers ?? {};
+      this.pruneAglitServersInPlace(projectEntry.mcpServers, serverName);
       projectEntry.mcpServers[serverName] = {
         type: 'stdio',
         command: nodeExecutable,
@@ -951,12 +982,9 @@ export class ClaudeAdapter implements ProviderAdapter {
       }
 
       const ensureArray = (key: string): string[] => {
-        const current = projectEntry[key];
-        if (Array.isArray(current)) {
-          return current;
-        }
-        projectEntry[key] = [];
-        return projectEntry[key] as string[];
+        const { list } = this.pruneAglitServerNamesInList(projectEntry[key], serverName);
+        projectEntry[key] = list;
+        return list;
       };
 
       const enable = (key: string) => {

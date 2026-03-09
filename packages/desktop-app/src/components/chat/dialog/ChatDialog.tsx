@@ -671,6 +671,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
     examplePhrases,
     suggestedPhrases,
     streamingOutput,
+    slowTextFillerText,
+    isStreamingOutputSyntheticFiller,
     errorBanner,
     clearErrorBanner,
     providerQuotaDialog,
@@ -721,6 +723,12 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
 
   const markSessionActive = useSessionStreamingStore(state => state.markSessionActive);
   const isSessionActive = useSessionStreamingStore(state => state.isActive);
+  const timelineStreamingText =
+    streamingOutput && streamingOutput.length > 0 ? streamingOutput : slowTextFillerText;
+  const timelineStreamingTextIsSyntheticFiller =
+    (!streamingOutput || streamingOutput.length === 0) && slowTextFillerText.length > 0
+      ? true
+      : isStreamingOutputSyntheticFiller;
   // Access the liveStreamStore for expanded stream lookup
   const getStreamFromStore = useLiveStreamStore(state => state.getStream);
   const updateConversation = useSessionConversationStore(state => state.updateConversation);
@@ -6139,7 +6147,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                       onApproveTool={toolId => handleApproveTool(toolId)}
                       onRejectTool={toolId => requestToolRejection(toolId)}
                       onLiveStreamPreviewOpen={handleReasoningStreamPreview}
-                      streamingText={streamingOutput}
+                      streamingText={timelineStreamingText}
+                      isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
                       pendingToolApprovalOverride={visiblePendingApproval}
                       isRequestInFlight={loading}
                       showHiddenMessages={showHiddenMessages}
@@ -6194,7 +6203,8 @@ export const ChatDialog = memo(function ChatDialog(props: ChatDialogProps) {
                   onRejectTool={toolId => requestToolRejection(toolId)}
                   onLiveStreamPreviewOpen={handleReasoningStreamPreview}
                   // Optional UI props
-                  streamingText={streamingOutput}
+                  streamingText={timelineStreamingText}
+                  isStreamingTextSyntheticFiller={timelineStreamingTextIsSyntheticFiller}
                   pendingToolApprovalOverride={visiblePendingApproval}
                   isRequestInFlight={loading}
                   showHiddenMessages={showHiddenMessages}

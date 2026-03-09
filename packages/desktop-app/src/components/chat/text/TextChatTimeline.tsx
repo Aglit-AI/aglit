@@ -1056,6 +1056,7 @@ interface TextChatTimelineProps {
 
   // Optional UI props
   streamingText?: string;
+  isStreamingTextSyntheticFiller?: boolean;
   pendingToolApprovalOverride?: SessionPausedAction | null;
   showHiddenMessages?: boolean;
   userMessageSentCounter?: number;
@@ -1457,6 +1458,7 @@ export const TextChatTimeline = memo(function TextChatTimeline({
 
   // Optional UI props
   streamingText,
+  isStreamingTextSyntheticFiller = false,
   pendingToolApprovalOverride,
   showHiddenMessages = false,
   userMessageSentCounter,
@@ -2619,8 +2621,13 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     ? stripAllTTSFormatting(streamingText, userInfoForSubstitution)
     : '';
 
+  const streamingPreviewVisible = Boolean(hasStreamingText && cleanStreamingText);
+
   // Keep hook order stable across empty/non-empty timeline renders.
-  const showThinkingBanner = showStreamingBanner && !shouldShowPendingApprovalBanner;
+  const showThinkingBanner =
+    showStreamingBanner &&
+    !shouldShowPendingApprovalBanner &&
+    (!streamingPreviewVisible || isStreamingTextSyntheticFiller);
   const latestRenderedAssistantMessage = useMemo(() => {
     for (let i = displayItems.length - 1; i >= 0; i -= 1) {
       const item = displayItems[i];
@@ -2636,8 +2643,6 @@ export const TextChatTimeline = memo(function TextChatTimeline({
     }
     return buildAssistantMessageKey(latestRenderedAssistantMessage);
   }, [latestRenderedAssistantMessage]);
-  const streamingPreviewVisible = Boolean(hasStreamingText && cleanStreamingText);
-
   useEffect(() => {
     if (!latestRenderedAssistantMessage || !latestRenderedAssistantKey) {
       return;

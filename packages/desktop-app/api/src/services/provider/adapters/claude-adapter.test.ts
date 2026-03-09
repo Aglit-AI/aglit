@@ -232,6 +232,98 @@ describe('ClaudeAdapter config project resolution', () => {
     expect(config.projects?.[expectedClaudeProjectKey(hostHomeDir)]).toBeDefined();
     expect(config.projects?.[expectedClaudeProjectKey(sessionPath)]).toBeDefined();
   });
+
+  it('prunes stale aglit MCP servers from project config entries', () => {
+    const adapter = new ClaudeAdapter();
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-adapter-project-prune-'));
+    const workingDirectory = path.join(tempRoot, 'non-repo', 'workspace');
+    const sessionPath = path.join(tempRoot, 'sessions', 'session-3');
+    const configDir = path.join(tempRoot, 'config');
+    const hostHomeDir = path.join(tempRoot, 'home');
+    const serverName = adapter.generateServerName('root-agent', { SERVER_PORT: '49217' });
+
+    fs.mkdirSync(workingDirectory, { recursive: true });
+    fs.mkdirSync(sessionPath, { recursive: true });
+    fs.mkdirSync(configDir, { recursive: true });
+    fs.mkdirSync(hostHomeDir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(configDir, '.claude.json'),
+      JSON.stringify(
+        {
+          projects: {
+            [expectedClaudeProjectKey(hostHomeDir)]: {
+              mcpServers: {
+                'aglit-stale-server': { type: 'stdio', command: 'node', args: ['old-home.js'] },
+                'third-party-server': {
+                  type: 'stdio',
+                  command: 'node',
+                  args: ['third-home.js'],
+                },
+              },
+              enabledMcpServers: ['aglit-stale-server', 'third-party-server'],
+              enabledMcpjsonServers: ['aglit-stale-server'],
+              disabledMcpServers: ['aglit-stale-server', 'disabled-third-party'],
+              disabledMcpjsonServers: ['aglit-stale-server'],
+            },
+            [expectedClaudeProjectKey(sessionPath)]: {
+              mcpServers: {
+                'aglit-other-server': {
+                  type: 'stdio',
+                  command: 'node',
+                  args: ['old-session.js'],
+                },
+              },
+              enabledMcpServers: ['aglit-other-server'],
+              enabledMcpjsonServers: ['aglit-other-server'],
+              disabledMcpServers: ['aglit-other-server'],
+              disabledMcpjsonServers: ['aglit-other-server'],
+            },
+          },
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+
+    const config = adapter.buildConfig({
+      agentId: 'root-agent',
+      sessionId: 'session-3',
+      commandPath: '/tmp/mcp-stdio-server.js',
+      projectPath: sessionPath,
+      hostHomeDir,
+      env: {
+        CLAUDE_CONFIG_DIR: configDir,
+        AGLIT_WORKING_DIRECTORY: workingDirectory,
+        SERVER_PORT: '49217',
+      },
+    }) as any;
+
+    const homeProject = config.projects?.[expectedClaudeProjectKey(hostHomeDir)];
+    expect(homeProject?.mcpServers?.['aglit-stale-server']).toBeUndefined();
+    expect(homeProject?.mcpServers?.['aglit-other-server']).toBeUndefined();
+    expect(homeProject?.mcpServers?.['third-party-server']).toBeDefined();
+    expect(homeProject?.mcpServers?.[serverName]).toBeDefined();
+    expect(homeProject?.enabledMcpServers).toEqual(
+      expect.arrayContaining(['third-party-server', serverName])
+    );
+    expect(homeProject?.enabledMcpServers).not.toEqual(
+      expect.arrayContaining(['aglit-stale-server', 'aglit-other-server'])
+    );
+    expect(homeProject?.enabledMcpjsonServers).toEqual([serverName]);
+    expect(homeProject?.disabledMcpServers).toEqual(['disabled-third-party']);
+    expect(homeProject?.disabledMcpjsonServers).toEqual([]);
+
+    const sessionProject = config.projects?.[expectedClaudeProjectKey(sessionPath)];
+    expect(sessionProject?.mcpServers?.['aglit-stale-server']).toBeUndefined();
+    expect(sessionProject?.mcpServers?.['aglit-other-server']).toBeUndefined();
+    expect(sessionProject?.mcpServers?.[serverName]).toBeDefined();
+    expect(sessionProject?.enabledMcpServers).toEqual([serverName]);
+    expect(sessionProject?.enabledMcpjsonServers).toEqual([serverName]);
+    expect(sessionProject?.disabledMcpServers).toEqual([]);
+    expect(sessionProject?.disabledMcpjsonServers).toEqual([]);
+  });
 });
 
 describe('ClaudeAdapter keychain sync safety', () => {
