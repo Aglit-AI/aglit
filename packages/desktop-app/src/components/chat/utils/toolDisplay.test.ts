@@ -2,6 +2,8 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 jest.mock('@aglit-ai/types', () => ({
   deriveToolIcon: (name: string) => `icon:${name}`,
+  getToolSchema: (name: string) =>
+    name === 'custom_web_suno' ? { appIcon: 'schema-suno-icon' } : undefined,
 }));
 
 import {
@@ -34,6 +36,23 @@ describe('toolDisplay utilities', () => {
       } as any)
     ).toBe('result-icon');
     expect(resolveToolAppIcon(base)).toBe('icon:p1_system_wait');
+  });
+
+  it('resolves tool icon from execution meta or resolved custom tool schema', () => {
+    expect(
+      resolveToolAppIcon({
+        toolName: 'p1_custom',
+        _meta: { appIcon: 'exec-meta-icon' },
+      } as any)
+    ).toBe('exec-meta-icon');
+
+    expect(
+      resolveToolAppIcon({
+        toolName: 'p1_custom',
+        metadata: { resolvedToolId: 'custom_web_suno' },
+        arguments: { x_aglit_tool_name: 'custom_web_suno' },
+      } as any)
+    ).toBe('schema-suno-icon');
   });
 
   it('prefers display name sources in priority order', () => {

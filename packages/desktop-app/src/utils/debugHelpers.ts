@@ -161,7 +161,4 @@ Examples:
 // Expose to window for console access (development only)
 if (typeof window !== 'undefined' && import.meta.env.DEV) {
   (window as any).__debug = debugHelpers;
-  console.log(
-    '🔍 [Debug] Performance debugging tools available. Type __debug.help() for commands.'
-  );
 }

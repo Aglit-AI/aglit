@@ -2,20 +2,21 @@ import { P1ChatConversation, P1ChatConversationSummary } from '@aglit-ai/types';
 import { create } from 'zustand';
 
 import { getChatAPI } from '../api/chat-api';
-import { executeTool } from '../hooks/useToolsAPI';
 import { getRemoteScopedReferenceIdFromUrl } from '../utils/remoteScopedNavigation';
 import { useProviderSettingsStore } from './providerSettingsStore';
 
+let recentConversationsLoadPromise: Promise<void> | null = null;
+let recentConversationsLastRequestKey: string | null = null;
+let recentConversationsLastRequestAt = 0;
+const RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS = 4000;
+
 interface SessionHistoryState {
-  // State
   summaries: P1ChatConversationSummary[];
   currentConversation: P1ChatConversation | null;
   loading: boolean;
   lastScanTime: Date | null;
   totalCount: number;
   hasMore: boolean;
-
-  // Actions
   loadRecentConversations: (limit?: number, agentId?: string) => Promise<void>;
   loadConversation: (sessionId: string, agentId: string) => Promise<void>;
   refreshHistory: () => Promise<void>;
@@ -96,8 +97,71 @@ const normalizeSummary = (summary: RemoteSummaryLike): P1ChatConversationSummary
   } as unknown as P1ChatConversationSummary;
 };
 
+const loadRecentConversationSummaries = async (
+  limit: number,
+  agentId?: string
+): Promise<{
+  summaries: P1ChatConversationSummary[];
+  totalCount: number;
+  lastScanTime: Date | null;
+  hasMore: boolean;
+}> => {
+  const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
+  const query = new URLSearchParams({
+    limit: String(limit),
+    ...(agentId ? { agentId } : {}),
+    ...(showHiddenChats ? { includeHidden: 'true' } : {}),
+    ...(aglitReferenceId ? { aglitReferenceId } : {}),
+  });
+  const data = (await getChatAPI().fetchJson<{
+    success?: boolean;
+    summaries?: RemoteSummaryLike[];
+    conversations?: RemoteSummaryLike[];
+    chats?: RemoteSummaryLike[];
+    totalCount?: number;
+    lastScanTime?: string;
+    hasMore?: boolean;
+  }>('GET', `/chats?${query.toString()}`)) ?? {
+    summaries: [],
+  };
+
+  const sourceItems = Array.isArray(data.summaries)
+    ? data.summaries
+    : Array.isArray(data.conversations)
+      ? data.conversations
+      : Array.isArray(data.chats)
+        ? data.chats
+        : [];
+  const summaries = sourceItems
+    .map(item => normalizeSummary(item))
+    .filter((item): item is P1ChatConversationSummary => Boolean(item));
+
+  return {
+    summaries,
+    totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
+    lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
+    hasMore:
+      typeof data.hasMore === 'boolean'
+        ? data.hasMore
+        : typeof data.totalCount === 'number'
+          ? summaries.length < data.totalCount
+          : false,
+  };
+};
+
+const buildRecentConversationRequestKey = (limit: number, agentId?: string): string => {
+  const aglitReferenceId = isRemoteChatMode() ? getRemoteScopedReferenceIdFromUrl() : null;
+  const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
+  return JSON.stringify({
+    limit,
+    agentId: agentId ?? null,
+    showHiddenChats,
+    aglitReferenceId: aglitReferenceId ?? null,
+  });
+};
+
 export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => ({
-  // Initial state
   summaries: [],
   currentConversation: null,
   loading: false,
@@ -106,151 +170,54 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
   hasMore: true,
 
   loadRecentConversations: async (limit = 10, agentId?: string) => {
-    set({ loading: true });
+    if (recentConversationsLoadPromise) {
+      return recentConversationsLoadPromise;
+    }
 
-    try {
-      if (isRemoteChatMode()) {
-        const aglitReferenceId = getRemoteScopedReferenceIdFromUrl();
-        const query = new URLSearchParams({
-          limit: String(limit),
-          ...(agentId ? { agentId } : {}),
-          ...(aglitReferenceId ? { aglitReferenceId } : {}),
-        });
-        const data = (await getChatAPI().fetchJson<{
-          success?: boolean;
-          summaries?: RemoteSummaryLike[];
-          conversations?: RemoteSummaryLike[];
-          chats?: RemoteSummaryLike[];
-          totalCount?: number;
-          lastScanTime?: string;
-          hasMore?: boolean;
-        }>('GET', `/chats?${query.toString()}`)) ?? {
-          summaries: [],
-        };
+    const requestKey = buildRecentConversationRequestKey(limit, agentId);
+    const now = Date.now();
+    if (
+      recentConversationsLastRequestKey === requestKey &&
+      now - recentConversationsLastRequestAt < RECENT_CONVERSATIONS_REQUEST_DEDUPE_MS
+    ) {
+      return;
+    }
+    recentConversationsLastRequestKey = requestKey;
+    recentConversationsLastRequestAt = now;
 
-        const sourceItems = Array.isArray(data.summaries)
-          ? data.summaries
-          : Array.isArray(data.conversations)
-            ? data.conversations
-            : Array.isArray(data.chats)
-              ? data.chats
-              : [];
-        const summaries = sourceItems
-          .map(item => normalizeSummary(item))
-          .filter((item): item is P1ChatConversationSummary => Boolean(item));
-
+    recentConversationsLoadPromise = (async () => {
+      set({ loading: true });
+      try {
+        const data = await loadRecentConversationSummaries(limit, agentId);
         set({
-          summaries,
-          totalCount: typeof data.totalCount === 'number' ? data.totalCount : summaries.length,
-          lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
-          hasMore:
-            typeof data.hasMore === 'boolean'
-              ? data.hasMore
-              : typeof data.totalCount === 'number'
-                ? summaries.length < data.totalCount
-                : false,
-          loading: false,
-        });
-        return;
-      }
-
-      const showHiddenChats = useProviderSettingsStore.getState().showHiddenChats;
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        agentId: 'root-agent',
-        args: {
-          action: 'list',
-          limit,
-          ...(agentId ? { agentId } : {}),
-          ...(showHiddenChats ? { includeHidden: true } : {}),
-        },
-        x_aglit_ai_tool_reason: 'UI: Load recent conversations',
-      });
-
-      console.log('📋 [sessionHistoryStore] p1_chat result:', {
-        success: result.success,
-        hasData: !!result.data,
-        dataKeys: result.data ? Object.keys(result.data) : [],
-      });
-
-      if (result.success && result.data) {
-        // Cast to the list action output type
-        const data = result.data as {
-          summaries: P1ChatConversationSummary[];
-          totalCount: number;
-          lastScanTime?: string;
-          hasMore?: boolean;
-        };
-        console.log('✅ [sessionHistoryStore] Loaded conversations:', {
-          count: data.summaries?.length ?? 0,
+          summaries: data.summaries,
           totalCount: data.totalCount,
           lastScanTime: data.lastScanTime,
-          summariesType: typeof data.summaries,
-          summariesIsArray: Array.isArray(data.summaries),
-        });
-        set({
-          summaries: data.summaries ?? [],
-          totalCount: data.totalCount ?? 0,
-          lastScanTime: data.lastScanTime ? new Date(data.lastScanTime) : null,
-          hasMore:
-            data.hasMore ??
-            (data.summaries ? data.summaries.length < (data.totalCount ?? 0) : false),
+          hasMore: data.hasMore,
           loading: false,
         });
-        if (import.meta.env.DEV) {
-          console.log('📋 [sessionHistoryStore] summaries updated:', {
-            summaries: data.summaries?.length ?? 0,
-            totalCount: data.totalCount ?? 0,
-            hasMore: data.hasMore,
-            lastScanTime: data.lastScanTime,
-          });
-        }
-      } else {
-        console.error('❌ [sessionHistoryStore] Failed to load recent conversations:', {
-          success: result.success,
-          hasData: !!result.data,
-          error: result.error,
-          isError: result.isError,
-        });
+      } catch (error) {
+        console.error('Failed to load recent conversations:', error);
         set({ loading: false });
+      } finally {
+        recentConversationsLoadPromise = null;
       }
-    } catch (error) {
-      console.error('❌ [sessionHistoryStore] Exception loading recent conversations:', error);
-      set({ loading: false });
-    }
+    })();
+
+    return recentConversationsLoadPromise;
   },
 
   loadConversation: async (sessionId: string, agentId: string) => {
     set({ loading: true });
 
     try {
-      if (isRemoteChatMode()) {
-        const result = await getChatAPI().getChat(sessionId, agentId);
-        const remoteConversation =
-          (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation })
-            .conversation ??
-          (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation }).chat;
-        if (remoteConversation) {
-          set({
-            currentConversation: remoteConversation,
-            loading: false,
-          });
-          return;
-        }
-      }
-
-      const result = await executeTool({
-        toolName: 'p1_chat',
-        agentId: 'root-agent',
-        args: { action: 'get', sessionId, agentId },
-        x_aglit_ai_tool_reason: 'UI: Load conversation',
-      });
-
-      // Cast to the get action output type
-      const data = result.data as { conversation?: P1ChatConversation } | undefined;
-      if (result.success && data?.conversation) {
+      const result = await getChatAPI().getChat(sessionId, agentId);
+      const conversation =
+        (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation }).conversation ??
+        (result as { conversation?: P1ChatConversation; chat?: P1ChatConversation }).chat;
+      if (conversation) {
         set({
-          currentConversation: data.conversation,
+          currentConversation: conversation,
           loading: false,
         });
       } else {
@@ -265,24 +232,14 @@ export const useSessionHistoryStore = create<SessionHistoryState>((set, get) => 
 
   refreshHistory: async () => {
     try {
-      if (isRemoteChatMode()) {
-        await get().loadRecentConversations();
-        return;
-      }
-      await executeTool({
-        toolName: 'p1_chat',
-        agentId: 'root-agent',
-        args: { action: 'refresh' },
-        x_aglit_ai_tool_reason: 'UI: Refresh chat history',
-      });
-
+      recentConversationsLastRequestKey = null;
+      recentConversationsLastRequestAt = 0;
       await get().loadRecentConversations();
     } catch (error) {
       console.error('Failed to refresh session history:', error);
     }
   },
 
-  // Clear current conversation
   clearCurrentConversation: () => {
     set({ currentConversation: null });
   },

@@ -2,13 +2,25 @@ import { useEffect, useRef } from 'react';
 
 const isDevelopment = import.meta.env.DEV;
 
+function isRenderDebugEnabled(): boolean {
+  if (!isDevelopment || typeof window === 'undefined') {
+    return false;
+  }
+
+  try {
+    return window.localStorage.getItem('aglit-debug-rerenders') === '1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Hook to debug why a component re-rendered
  * Logs which props changed between renders
- * Only runs in development mode
+ * Only runs when explicitly enabled in development mode
  */
 export function useWhyDidYouUpdate(name: string, props: Record<string, any>) {
-  if (!isDevelopment) return;
+  if (!isRenderDebugEnabled()) return;
 
   const previousProps = useRef<Record<string, any>>(undefined);
 

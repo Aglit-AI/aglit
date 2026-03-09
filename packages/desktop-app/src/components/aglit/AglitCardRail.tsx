@@ -1,4 +1,8 @@
 import { AnchoredDialog } from '@/components/AnchoredDialog';
+import {
+  HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+  type HomePersonalizationPlayMusicDetail,
+} from '@/components/chat/dialog/homePersonalizationEvents';
 import { SecureAudio, SecureImage } from '@/components/shared/SecureMedia';
 import { resolveSessionAssetSrc } from '@/utils/sessionAssetUtils';
 
@@ -211,6 +215,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   const [isPlaying, setIsPlaying] = React.useState(false);
   const [isAudioReady, setIsAudioReady] = React.useState(false);
   const [audioLoadFailed, setAudioLoadFailed] = React.useState(false);
+  const [pendingPreviewPlayback, setPendingPreviewPlayback] = React.useState(false);
   const audioRef = React.useRef<HTMLAudioElement | null>(null);
   const resolvedImageUrl = React.useMemo(() => resolveCardMediaUrl(item.imageUrl), [item.imageUrl]);
   const resolvedBackgroundImageUrl = React.useMemo(
@@ -266,6 +271,7 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
       setIsPlaying(false);
       setIsAudioReady(false);
       setAudioLoadFailed(false);
+      setPendingPreviewPlayback(false);
     }
   }, [isMusicPreviewOpen]);
 
@@ -278,6 +284,25 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
   }, [isMusicPreviewOpen, musicPreview?.audioUrl]);
 
   React.useEffect(() => {
+    if (!isMusicPreviewOpen || !pendingPreviewPlayback || !isAudioReady || audioLoadFailed) {
+      return;
+    }
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    void audio.play().then(
+      () => {
+        setPendingPreviewPlayback(false);
+        setIsPlaying(true);
+      },
+      () => {
+        setIsPlaying(false);
+      }
+    );
+  }, [audioLoadFailed, isAudioReady, isMusicPreviewOpen, pendingPreviewPlayback]);
+
+  React.useEffect(() => {
     return () => {
       audioRef.current?.pause();
     };
@@ -288,26 +313,46 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
     setIsPlaying(false);
     setIsAudioReady(false);
     setAudioLoadFailed(false);
+    setPendingPreviewPlayback(false);
     setIsMusicPreviewOpen(false);
   }, []);
 
   const handleTogglePlayback = React.useCallback(async () => {
     const audio = audioRef.current;
-    if (!audio || !isAudioReady || audioLoadFailed) {
+    if (!audio) {
+      setPendingPreviewPlayback(true);
+      return;
+    }
+    if (!isAudioReady) {
+      setPendingPreviewPlayback(true);
+      setAudioLoadFailed(false);
+      audio.load();
+      return;
+    }
+    if (audioLoadFailed) {
       return;
     }
     if (audio.paused) {
       try {
         await audio.play();
+        setPendingPreviewPlayback(false);
         setIsPlaying(true);
       } catch {
+        setPendingPreviewPlayback(true);
         setIsPlaying(false);
       }
       return;
     }
+    setPendingPreviewPlayback(false);
     audio.pause();
     setIsPlaying(false);
   }, [audioLoadFailed, isAudioReady]);
+
+  const handleOpenMusicPreview = React.useCallback(() => {
+    setAudioLoadFailed(false);
+    setPendingPreviewPlayback(true);
+    setIsMusicPreviewOpen(true);
+  }, []);
 
   if (isMusicWave) {
     const musicWaveContent = renderCompactCardVisual(item, {
@@ -323,6 +368,34 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
         : [0.3, 0.48, 0.72, 0.58, 0.38, 0.65, 0.54, 0.34, 0.52, 0.4, 0.6, 0.44];
 
     if (musicPreview) {
+      if (item.isPersonalized) {
+        return (
+          <button
+            key={`${item.id}-${index}`}
+            type="button"
+            onClick={event =>
+              handleItemClick(event, () => {
+                window.dispatchEvent(
+                  new CustomEvent<HomePersonalizationPlayMusicDetail>(
+                    HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+                    {
+                      detail: {
+                        audioUrl: musicPreview.audioUrl,
+                        title: musicPreview.title,
+                      },
+                    }
+                  )
+                );
+              })
+            }
+            disabled={item.disabled}
+            className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {musicWaveContent}
+          </button>
+        );
+      }
+
       return (
         <div
           key={`${item.id}-${index}`}
@@ -450,7 +523,13 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
           <button
             type="button"
             onClick={event =>
-              handleItemClick(event, () => setIsMusicPreviewOpen(current => !current))
+              handleItemClick(event, () => {
+                if (isMusicPreviewOpen) {
+                  void handleTogglePlayback();
+                  return;
+                }
+                handleOpenMusicPreview();
+              })
             }
             disabled={item.disabled}
             className="group inline-flex shrink-0 bg-transparent p-0 text-left transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
@@ -487,7 +566,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
 
   if (isImagePill || isNewsTile || isCompact) {
     if (hasTaskControls) {
-      const taskControls = item.taskControls!;
       const contentBlock = (
         <div
           className={`relative flex w-[15.5rem] flex-col overflow-hidden rounded-[16px] text-slate-100 ${glassCardSurfaceClassName}`}
@@ -564,31 +642,6 @@ const RailCard = React.memo(function RailCard({ item, index, handleItemClick }: 
               </div>
             </div>
           )}
-          <div className="relative border-t border-white/10 px-3 py-2">
-            <label className="flex cursor-pointer items-center gap-2 text-[10px] leading-4 text-slate-200">
-              <input
-                type="checkbox"
-                className="h-3.5 w-3.5 rounded border-white/20 bg-slate-950/60 text-sky-400"
-                checked={taskControls.dailyAtSixEnabled}
-                disabled={taskControls.disableControls}
-                onChange={event => taskControls.onToggleDailyAtSix(event.target.checked)}
-              />
-              <span>Run daily at 6AM</span>
-            </label>
-            <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-[10px] leading-4 text-slate-300">
-              <input
-                type="checkbox"
-                className="h-3.5 w-3.5 rounded border-white/20 bg-slate-950/60 text-sky-400"
-                checked={taskControls.runOnNextAvailabilityEnabled}
-                disabled={
-                  taskControls.disableControls ||
-                  (!taskControls.hasTimeTrigger && !taskControls.dailyAtSixEnabled)
-                }
-                onChange={event => taskControls.onToggleRunOnNextAvailability(event.target.checked)}
-              />
-              <span>Run next time this laptop is available</span>
-            </label>
-          </div>
         </div>
       );
 

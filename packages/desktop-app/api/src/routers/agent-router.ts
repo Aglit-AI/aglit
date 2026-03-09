@@ -100,6 +100,10 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
           : undefined;
       const userInitiated =
         typeof requestBody.userInitiated === 'boolean' ? requestBody.userInitiated : undefined;
+      const autoApproveTools =
+        typeof requestBody.autoApproveTools === 'boolean'
+          ? requestBody.autoApproveTools
+          : undefined;
       const focus = typeof requestBody.focus === 'boolean' ? requestBody.focus : undefined;
       const bodyAglitReferenceId =
         typeof requestBody.aglitReferenceId === 'string' &&
@@ -114,7 +118,15 @@ export function createAgentRouter(deps: AgentRouterDependencies, config: BaseRou
       const aglitReferenceId = bodyAglitReferenceId ?? queryAglitReferenceId;
       const focusRequested = parseSessionFocusFlag(focus);
       const result = await initializeAgentSession(
-        { agentId, provider, model, context, aglitReferenceId, userInitiated },
+        {
+          agentId,
+          provider,
+          model,
+          context,
+          aglitReferenceId,
+          userInitiated,
+          autoApproveTools,
+        },
         {
           agentManagementService,
           systemSettingsService,

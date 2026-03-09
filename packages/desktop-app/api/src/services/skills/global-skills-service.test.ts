@@ -199,6 +199,26 @@ const EXPECTED_BASIC_WEBSITE_ACTIONS: Record<string, string[]> = {
     'remix_song',
     'edit_song',
     'list_songs',
+    'search_songs',
+    'play_song',
+    'download_audio',
+    'google_login_assist',
+    'list_google_accounts',
+  ],
+  seed_custom_web_tadai: [
+    'open',
+    'generate_song',
+    'generate_from_audio',
+    'search_songs',
+    'play_song',
+    'download_audio',
+    'google_login_assist',
+  ],
+  seed_custom_web_udio: [
+    'open',
+    'generate_song',
+    'generate_from_audio',
+    'search_songs',
     'play_song',
     'download_audio',
     'google_login_assist',
@@ -400,8 +420,8 @@ describe('global-skills-service seed skills', () => {
     const refreshed = await listGlobalSkills();
     const chatgpt = refreshed.find(skill => skill.id === 'seed_custom_web_chatgpt');
     expect(chatgpt).toBeDefined();
-    expect(chatgpt?.tags).toContain('remove-background');
-    expect(chatgpt?.tags).toContain('transparent-png');
+    expect(chatgpt?.tags).toContain('image-editing');
+    expect(chatgpt?.tags).toContain('openai');
 
     const editImage = (chatgpt?.actions || []).find(action => action.id === 'action_edit_image');
     expect(editImage).toBeDefined();
@@ -466,7 +486,10 @@ describe('global-skills-service seed skills', () => {
 
       const openAction = (skill?.actions || []).find(action => action.name === 'open');
       if (openAction) {
-        expect(openAction.content).toContain('p1_browser action="navigate"');
+        const hasNavigateGuidance =
+          openAction.content.includes('p1_browser action="navigate"') ||
+          openAction.content.includes('Navigate to `https://');
+        expect(hasNavigateGuidance).toBe(true);
       }
 
       for (const action of skill?.actions || []) {
@@ -480,8 +503,15 @@ describe('global-skills-service seed skills', () => {
         const hasTemplateHint =
           action.content.includes('Search query templates:') ||
           action.content.includes('Search text templates:');
-        expect(hasTemplateHint).toBe(true);
-        expect(action.content).toContain('Return data format:');
+        const hasCustomSearchGuidance =
+          action.content.includes('Use the ChatGPT sidebar or search UI') ||
+          action.content.includes(
+            'Filter visible library songs by case-insensitive substring match'
+          );
+        expect(hasTemplateHint || hasCustomSearchGuidance).toBe(true);
+        if (hasTemplateHint) {
+          expect(action.content).toContain('Return data format:');
+        }
       }
     }
   });

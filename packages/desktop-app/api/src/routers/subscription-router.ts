@@ -54,6 +54,22 @@ export function createSubscriptionRouter(
     prefix: 'subscriptions',
   });
 
+  const isExpectedSubscriptionAuthError = (
+    status: number | undefined,
+    errorValue: unknown
+  ): boolean => {
+    if (status !== 401) {
+      return false;
+    }
+    const normalizedError =
+      typeof errorValue === 'string' ? errorValue.trim().toUpperCase() : String(errorValue ?? '');
+    return (
+      normalizedError.includes('ACCESS_TOKEN_EXPIRED') ||
+      normalizedError.includes('AUTHENTICATION REQUIRED') ||
+      normalizedError.includes('UNAUTHORIZED')
+    );
+  };
+
   // Helper function to get current authenticated user from unified storage
   const getCurrentUser = async () => {
     try {
@@ -334,17 +350,10 @@ export function createSubscriptionRouter(
   // Get subscription status
   const getStatusHandler = async (_req: Request, res: Response) => {
     try {
-      console.log('🔄 [SubscriptionRouter] Getting subscription status...');
-
       // Get current user from auth
       const currentUser = await getCurrentUser();
-      console.log(
-        '👤 [SubscriptionRouter] Current user:',
-        currentUser ? currentUser.user.email : 'none'
-      );
 
       if (!currentUser) {
-        console.log('❌ [SubscriptionRouter] No authenticated user found');
         return res.status(401).json({
           success: false,
           error: 'Authentication required',
@@ -377,11 +386,13 @@ export function createSubscriptionRouter(
       const result = await publicApiResponse.json();
 
       if (!publicApiResponse.ok) {
-        console.error(
-          '❌ [SubscriptionRouter] Status check failed:',
-          publicApiResponse.status,
-          result.error
-        );
+        if (!isExpectedSubscriptionAuthError(publicApiResponse.status, result?.error)) {
+          console.error(
+            '❌ [SubscriptionRouter] Status check failed:',
+            publicApiResponse.status,
+            result.error
+          );
+        }
         return res.status(publicApiResponse.status).json({
           success: false,
           error: result.error || 'Failed to get subscription status',

@@ -15,6 +15,7 @@ import { HOME_PERSONALIZATION_SESSION_ID, HOME_PERSONALIZATION_VERSION } from '@
 import { singleton } from 'tsyringe';
 
 import { PathManager } from '../../utils/path-manager';
+import { DEFAULT_HOME_PERSONALIZATION_SCOPE_ID } from '../../utils/home-personalization-scope';
 
 const PERSONALIZATION_FILE_NAME = 'home-personalization.json';
 const MAX_BACKGROUND_ITEMS = 60;
@@ -32,6 +33,7 @@ const GENERIC_AUDIO_TITLE_PATTERNS = [
 const BACKGROUND_STYLE_SIGNAL_PATTERN =
   /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
 const MAX_WEAK_LOCAL_BACKGROUNDS_WHEN_STRONG_EXISTS = 2;
+const LEGACY_DEFAULT_HOME_SCOPE_IDS = ['root-agent', 'myra-personalization'] as const;
 
 type HomeBackgroundPersonalizationWithCompat = HomeBackgroundPersonalization & {
   imageGenProvider?: string;
@@ -85,29 +87,29 @@ export interface PersonalizationMusicInputItem {
 }
 
 export interface SetHomeBackgroundsInput {
-  agentId: string;
+  scopeId: string;
   items: PersonalizationBackgroundInputItem[];
 }
 
 export interface SetHomeMusicInput {
-  agentId: string;
+  scopeId: string;
   items: PersonalizationMusicInputItem[];
 }
 
 export interface RemoveHomeBackgroundInput {
-  agentId: string;
+  scopeId: string;
   filePath?: string;
   assetUrl?: string;
 }
 
 export interface RemoveHomeMusicInput {
-  agentId: string;
+  scopeId: string;
   filePath?: string;
   assetUrl?: string;
 }
 
 export interface SetHomeThemeInput {
-  agentId: string;
+  scopeId: string;
   theme: HomePersonalizationTheme;
 }
 
@@ -117,9 +119,12 @@ type StoredHomePersonalization = HomePersonalization & {
 
 @singleton()
 export class PersonalizationService {
-  async read(agentId: string): Promise<HomePersonalization | null> {
+  private defaultScopeMigrationPromise: Promise<void> | null = null;
+
+  async read(scopeId: string): Promise<HomePersonalization | null> {
     try {
-      const filePath = this.getPersonalizationFilePath(agentId);
+      await this.ensureLegacyDefaultScopeMigration(scopeId);
+      const filePath = this.getPersonalizationFilePath(scopeId);
       if (!fs.existsSync(filePath)) {
         return null;
       }
@@ -128,21 +133,21 @@ export class PersonalizationService {
       return this.normalizeHomePersonalization(parsed);
     } catch (error) {
       console.warn('[PersonalizationService] Failed to read personalization:', {
-        agentId,
+        scopeId,
         error: error instanceof Error ? error.message : String(error),
       });
       return null;
     }
   }
 
-  async getCurrentBackground(agentId: string): Promise<HomeBackgroundPersonalization | null> {
-    const current = await this.read(agentId);
+  async getCurrentBackground(scopeId: string): Promise<HomeBackgroundPersonalization | null> {
+    const current = await this.read(scopeId);
     const backgrounds = Array.isArray(current?.backgrounds) ? current.backgrounds : [];
     return backgrounds[0] ?? null;
   }
 
   async setHomeBackgrounds(input: SetHomeBackgroundsInput): Promise<HomePersonalization> {
-    const current = ((await this.read(input.agentId)) ??
+    const current = ((await this.read(input.scopeId)) ??
       this.createEmptyRecord()) as StoredHomePersonalization;
     const normalizedItems = Array.isArray(input.items)
       ? input.items.slice(0, MAX_BACKGROUND_ITEMS)
@@ -151,14 +156,14 @@ export class PersonalizationService {
     const backgrounds = await Promise.all(
       normalizedItems.map(async (item, index) => {
         const copiedFile = await this.copyIntoHomeSession(
-          input.agentId,
+          input.scopeId,
           item.filePath,
           ['home', 'background'],
           `background-${index + 1}`
         );
         const copiedThumbnail = item.thumbnailFilePath
           ? await this.copyIntoHomeSession(
-              input.agentId,
+              input.scopeId,
               item.thumbnailFilePath,
               ['home', 'background'],
               `background-thumb-${index + 1}`
@@ -168,7 +173,7 @@ export class PersonalizationService {
         if (item.originalPhotoFilePath) {
           try {
             copiedOriginalPhoto = await this.copyIntoHomeSession(
-              input.agentId,
+              input.scopeId,
               item.originalPhotoFilePath,
               ['home', 'background', 'originals'],
               `background-original-${index + 1}`
@@ -236,12 +241,12 @@ export class PersonalizationService {
         : {}),
     };
 
-    await this.write(input.agentId, next);
+    await this.write(input.scopeId, next);
     return next;
   }
 
   async setHomeMusic(input: SetHomeMusicInput): Promise<HomePersonalization> {
-    const current = ((await this.read(input.agentId)) ??
+    const current = ((await this.read(input.scopeId)) ??
       this.createEmptyRecord()) as StoredHomePersonalization;
     const normalizedItems = Array.isArray(input.items) ? input.items.slice(0, MAX_MUSIC_ITEMS) : [];
 
@@ -265,7 +270,7 @@ export class PersonalizationService {
 
         const copiedFile = normalizedFilePath
           ? await this.copyIntoHomeSession(
-              input.agentId,
+              input.scopeId,
               normalizedFilePath,
               ['home', 'music'],
               `music-${index + 1}`
@@ -275,7 +280,7 @@ export class PersonalizationService {
         const copiedAlbumArt =
           typeof item.albumArtFilePath === 'string' && item.albumArtFilePath.trim().length > 0
             ? await this.copyIntoHomeSession(
-                input.agentId,
+                input.scopeId,
                 item.albumArtFilePath.trim(),
                 ['home', 'music', 'album-art'],
                 `music-album-art-${index + 1}`
@@ -285,7 +290,7 @@ export class PersonalizationService {
           typeof item.originalAudioFilePath === 'string' &&
           item.originalAudioFilePath.trim().length > 0
             ? await this.copyIntoHomeSession(
-                input.agentId,
+                input.scopeId,
                 item.originalAudioFilePath.trim(),
                 ['home', 'music', 'originals'],
                 `music-original-${index + 1}`
@@ -326,12 +331,12 @@ export class PersonalizationService {
       music,
     };
 
-    await this.write(input.agentId, next);
+    await this.write(input.scopeId, next);
     return next;
   }
 
   async removeHomeBackground(input: RemoveHomeBackgroundInput): Promise<HomePersonalization> {
-    const current = ((await this.read(input.agentId)) ??
+    const current = ((await this.read(input.scopeId)) ??
       this.createEmptyRecord()) as StoredHomePersonalization;
     const filePath = normalizeOptionalString(input.filePath);
     const assetUrl = normalizeOptionalString(input.assetUrl);
@@ -367,12 +372,12 @@ export class PersonalizationService {
         : {}),
     };
 
-    await this.write(input.agentId, next);
+    await this.write(input.scopeId, next);
     return next;
   }
 
   async removeHomeMusic(input: RemoveHomeMusicInput): Promise<HomePersonalization> {
-    const current = ((await this.read(input.agentId)) ??
+    const current = ((await this.read(input.scopeId)) ??
       this.createEmptyRecord()) as StoredHomePersonalization;
     const filePath = normalizeOptionalString(input.filePath);
     const assetUrl = normalizeOptionalString(input.assetUrl);
@@ -398,12 +403,12 @@ export class PersonalizationService {
       ...(music.length === 0 ? { music: [] } : {}),
     };
 
-    await this.write(input.agentId, next);
+    await this.write(input.scopeId, next);
     return next;
   }
 
   async setHomeTheme(input: SetHomeThemeInput): Promise<HomePersonalization> {
-    const current = ((await this.read(input.agentId)) ??
+    const current = ((await this.read(input.scopeId)) ??
       this.createEmptyRecord()) as StoredHomePersonalization;
     const next: StoredHomePersonalization = {
       ...current,
@@ -412,20 +417,92 @@ export class PersonalizationService {
       theme: this.normalizeTheme(input.theme),
     };
 
-    await this.write(input.agentId, next);
+    await this.write(input.scopeId, next);
     return next;
   }
 
-  private getAgentDir(agentId: string): string {
-    return path.join(PathManager.getUserDataPath(), 'agents', agentId);
+  private getScopeDir(scopeId: string): string {
+    return path.join(PathManager.getUserDataPath(), 'agents', scopeId);
   }
 
-  private getHomeSessionDir(agentId: string): string {
-    return path.join(this.getAgentDir(agentId), 'sessions', HOME_PERSONALIZATION_SESSION_ID);
+  private getHomeSessionDir(scopeId: string): string {
+    return path.join(this.getScopeDir(scopeId), 'sessions', HOME_PERSONALIZATION_SESSION_ID);
   }
 
-  private getPersonalizationFilePath(agentId: string): string {
-    return path.join(this.getHomeSessionDir(agentId), PERSONALIZATION_FILE_NAME);
+  private getPersonalizationFilePath(scopeId: string): string {
+    return path.join(this.getHomeSessionDir(scopeId), PERSONALIZATION_FILE_NAME);
+  }
+
+  private async ensureLegacyDefaultScopeMigration(scopeId: string): Promise<void> {
+    if (scopeId !== DEFAULT_HOME_PERSONALIZATION_SCOPE_ID) {
+      return;
+    }
+
+    const targetFilePath = this.getPersonalizationFilePath(scopeId);
+    if (fs.existsSync(targetFilePath)) {
+      return;
+    }
+
+    if (!this.defaultScopeMigrationPromise) {
+      this.defaultScopeMigrationPromise = this.migrateLegacyDefaultScope(scopeId).finally(() => {
+        this.defaultScopeMigrationPromise = null;
+      });
+    }
+
+    await this.defaultScopeMigrationPromise;
+  }
+
+  private async migrateLegacyDefaultScope(scopeId: string): Promise<void> {
+    const sourceScopeId = LEGACY_DEFAULT_HOME_SCOPE_IDS.find(candidate =>
+      fs.existsSync(this.getPersonalizationFilePath(candidate))
+    );
+    if (!sourceScopeId) {
+      return;
+    }
+
+    const sourceDir = this.getHomeSessionDir(sourceScopeId);
+    const targetDir = this.getHomeSessionDir(scopeId);
+    await fsPromises.mkdir(path.dirname(targetDir), { recursive: true });
+    await fsPromises.cp(sourceDir, targetDir, { recursive: true, force: true });
+
+    const targetFilePath = this.getPersonalizationFilePath(scopeId);
+    const raw = stripUtf8Bom(await fsPromises.readFile(targetFilePath, 'utf-8'));
+    const parsed = JSON.parse(raw) as StoredHomePersonalization;
+    const migrated = this.rewriteScopeReferences(parsed, sourceScopeId, scopeId);
+    await fsPromises.writeFile(targetFilePath, JSON.stringify(migrated, null, 2), 'utf-8');
+  }
+
+  private rewriteScopeReferences<T>(value: T, sourceScopeId: string, targetScopeId: string): T {
+    if (typeof value === 'string') {
+      const sourceAssetPrefix = `/session-assets/${encodeURIComponent(sourceScopeId)}/`;
+      const targetAssetPrefix = `/session-assets/${encodeURIComponent(targetScopeId)}/`;
+      const sourcePathMarker = `${path.sep}agents${path.sep}${sourceScopeId}${path.sep}`;
+      const targetPathMarker = `${path.sep}agents${path.sep}${targetScopeId}${path.sep}`;
+
+      return value
+        .split(sourceAssetPrefix)
+        .join(targetAssetPrefix)
+        .split(sourcePathMarker)
+        .join(targetPathMarker) as T;
+    }
+
+    if (Array.isArray(value)) {
+      return value.map(item =>
+        this.rewriteScopeReferences(item, sourceScopeId, targetScopeId)
+      ) as T;
+    }
+
+    if (value && typeof value === 'object') {
+      const rewrittenEntries = Object.entries(value as Record<string, unknown>).map(
+        ([key, entryValue]) => [
+          key,
+          this.rewriteScopeReferences(entryValue, sourceScopeId, targetScopeId),
+        ]
+      );
+      return Object.fromEntries(rewrittenEntries) as T;
+    }
+
+    return value;
   }
 
   private createEmptyRecord(): StoredHomePersonalization {
@@ -775,14 +852,14 @@ export class PersonalizationService {
     return undefined;
   }
 
-  private async write(agentId: string, personalization: StoredHomePersonalization): Promise<void> {
-    const filePath = this.getPersonalizationFilePath(agentId);
+  private async write(scopeId: string, personalization: StoredHomePersonalization): Promise<void> {
+    const filePath = this.getPersonalizationFilePath(scopeId);
     await fsPromises.mkdir(path.dirname(filePath), { recursive: true });
     await fsPromises.writeFile(filePath, JSON.stringify(personalization, null, 2), 'utf-8');
   }
 
   private async copyIntoHomeSession(
-    agentId: string,
+    scopeId: string,
     sourceFilePath: string,
     subdir: string[],
     prefix: string
@@ -816,7 +893,7 @@ export class PersonalizationService {
     }
 
     const ext = path.extname(normalizedSource) || '';
-    const targetDir = path.join(this.getHomeSessionDir(agentId), ...subdir);
+    const targetDir = path.join(this.getHomeSessionDir(scopeId), ...subdir);
     await fsPromises.mkdir(targetDir, { recursive: true });
     const fileName = `${prefix}-${Date.now()}${ext}`;
     const targetFilePath = path.join(targetDir, fileName);
@@ -837,7 +914,7 @@ export class PersonalizationService {
       .join('/');
     return {
       filePath: targetFilePath,
-      assetUrl: `/session-assets/${encodeURIComponent(agentId)}/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
+      assetUrl: `/session-assets/${encodeURIComponent(scopeId)}/${encodeURIComponent(HOME_PERSONALIZATION_SESSION_ID)}/${relativePath}`,
     };
   }
 
@@ -928,7 +1005,7 @@ export class PersonalizationService {
   }
 
   async getBackgroundHistory(
-    agentId: string,
+    scopeId: string,
     options?: {
       originalPhotoFilePath?: string;
       provider?: string;
@@ -936,7 +1013,7 @@ export class PersonalizationService {
       limit?: number;
     }
   ): Promise<HomeBackgroundProcessingHistoryEntry[]> {
-    const current = await this.read(agentId);
+    const current = await this.read(scopeId);
     const entries = Array.isArray(current?.backgroundHistory) ? current.backgroundHistory : [];
     const normalizedPhotoPath = normalizeOptionalString(
       options?.originalPhotoFilePath

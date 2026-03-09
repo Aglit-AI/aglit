@@ -3571,6 +3571,10 @@ export class RemoteAccessService extends EventEmitter {
       console.warn('⚠️ [Worker] Failed to get access token:', error);
     }
 
+    if (!headers['Authorization']) {
+      throw new RegistrationError('Remote access auth not ready (no access token available)', true);
+    }
+
     let response: Response;
     try {
       response = await fetch(url, {
@@ -6044,6 +6048,12 @@ export class RemoteAccessService extends EventEmitter {
         return;
       }
     } catch (error) {
+      if (
+        error instanceof RegistrationError &&
+        error.message.includes('Remote access auth not ready')
+      ) {
+        return;
+      }
       // If the new endpoint fails, fall back to legacy endpoint
       this.log(
         `⚠️ New device endpoint failed, trying legacy endpoint: ${error instanceof Error ? error.message : 'Unknown error'}`
@@ -6095,6 +6105,12 @@ export class RemoteAccessService extends EventEmitter {
       this.userRemoteAccessRegistrationAt = null;
       return;
     } catch (error) {
+      if (
+        error instanceof RegistrationError &&
+        error.message.includes('Remote access auth not ready')
+      ) {
+        return;
+      }
       // If the new endpoint fails, fall back to legacy endpoint
       this.log(
         `⚠️ New device endpoint failed, trying legacy endpoint: ${error instanceof Error ? error.message : 'Unknown error'}`

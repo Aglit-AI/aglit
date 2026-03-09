@@ -19,6 +19,7 @@ type SuggestionSelection = {
   message: string;
   photo?: SampledLibraryPhoto;
   enableAutopilot?: boolean;
+  targetAgentId?: string;
 };
 
 type SuggestionBuilderOptions = {
@@ -186,6 +187,8 @@ const TERMINAL_UTILITY_TASKS: UtilityTaskDefinition[] = [
     icon: Terminal,
   },
 ];
+
+const MYRA_AGENT_ID = 'myra-personalization';
 
 const FOOD_SUGGESTIONS: readonly FoodSuggestionDefinition[] =
   SHARED_PERSONALIZATION_FOOD_SUGGESTIONS;
@@ -641,6 +644,63 @@ const createImageRailItem = (
   eyebrow: style.label,
 });
 
+const withBackgroundAppendInstruction = (prompt: string): string =>
+  `${prompt.trim()}\n\nUse Myra for this. Read the linked provider skill first. Prefer ChatGPT for the image, then fall back to Gemini, then Grok if the earlier provider is signed out, blocked, weak, or unavailable. After the final image is generated, immediately add that finished result to my app backgrounds.`;
+
+const buildPersonalizedBackgroundRemixPrompt = (
+  background: NonNullable<HomePersonalization['backgrounds']>[number]
+): string => {
+  const prompt = normalizePrompt(background.prompt);
+  const location = normalizePrompt(background.locationLabel);
+  const specialEvent = normalizePrompt(background.specialEventLabel);
+
+  return withBackgroundAppendInstruction(
+    [
+      'Change this attached image to a new random art style.',
+      'Use the attached image as the source and preserve the main subject and composition unless cleanup is needed.',
+      'Make the new style clearly different from the current look and avoid generic wallpaper output.',
+      prompt ? `Current background prompt: ${prompt}.` : null,
+      location ? `Location/context: ${location}.` : null,
+      specialEvent ? `Event/context: ${specialEvent}.` : null,
+    ]
+      .filter(Boolean)
+      .join(' ')
+  );
+};
+
+const buildPersonalizedBackgroundAttachment = (
+  background: NonNullable<HomePersonalization['backgrounds']>[number]
+): SampledLibraryPhoto | null => {
+  const attachmentAssetUrl =
+    normalizePrompt(background.originalPhotoAssetUrl) || normalizePrompt(background.assetUrl);
+  if (!attachmentAssetUrl) {
+    return null;
+  }
+
+  const attachmentFilePath =
+    normalizePrompt(background.originalPhotoFilePath) ||
+    normalizePrompt(background.filePath) ||
+    attachmentAssetUrl;
+
+  return {
+    filePath: attachmentFilePath,
+    assetUrl: attachmentAssetUrl,
+    locationLabel: normalizePrompt(background.locationLabel),
+    caption:
+      normalizePrompt(background.prompt) ||
+      normalizePrompt(background.specialEventLabel) ||
+      'Personalized background source image',
+  };
+};
+
+const withSingingRecordingInstruction = (prompt: string): string =>
+  `Use Myra for this. Read the linked music-provider skill first. Call p1_system action="start_audio_recording" first. Then call p1_system action="request_clarification" to tell me to sing now and say "stop recording" when I am done. After I finish, call p1_system action="end_audio_recording", use that captured clip as the source audio, try Suno first, and if Suno cannot produce a finalized downloadable song, fall back to Udio and then Tad AI until one provider succeeds. Then ${prompt.trim()}`;
+
+const withFoodProviderInstruction = (prompt: string, mode: 'yelp' | 'doordash'): string =>
+  mode === 'yelp'
+    ? `Use Myra for this. Read the linked Yelp skill first, keep the work on Yelp, and rank the strongest real nearby restaurant options with dish evidence before suggesting anything. ${prompt.trim()}`
+    : `Use Myra for this. Read the linked Yelp and DoorDash skills first. Use Yelp to narrow the restaurant choice, then use DoorDash only for a setup-only cart or checklist. Never place an order or claim cart success unless real items were actually added. ${prompt.trim()}`;
+
 const createMusicRailItem = (
   style: MusicStyleDefinition,
   variant: ResolvedMusicVariant,
@@ -804,15 +864,24 @@ export function buildRandomSuggestionRailItems(
     const style = imageStyles[index] ?? IMAGE_STYLES[index % IMAGE_STYLES.length];
     return {
       ...createImageRailItem(photo, style, index, batchKey),
-      onClick: () => onSelect({ message: style.prompt, photo, enableAutopilot: true }),
+      onClick: () =>
+        onSelect({
+          message: withBackgroundAppendInstruction(style.prompt),
+          photo,
+          enableAutopilot: true,
+          targetAgentId: MYRA_AGENT_ID,
+        }),
     };
   });
   const musicItems = musicVariants.map(({ style, variant }, index) => ({
     ...createMusicRailItem(style, variant, index, batchKey),
     onClick: () =>
       onSelect({
-        message: variant.prompt,
+        message: variant.id.includes('listen')
+          ? withSingingRecordingInstruction(variant.prompt)
+          : variant.prompt,
         enableAutopilot: true,
+        targetAgentId: MYRA_AGENT_ID,
       }),
   }));
   const homeTaskItems = prioritizedTaskItems.map(item => ({
@@ -831,8 +900,9 @@ export function buildRandomSuggestionRailItems(
       ),
       onClick: () =>
         onSelect({
-          message: task.doordashPrompt,
+          message: withFoodProviderInstruction(task.doordashPrompt, 'doordash'),
           enableAutopilot: true,
+          targetAgentId: MYRA_AGENT_ID,
         }),
     }))
     .concat(
@@ -847,8 +917,9 @@ export function buildRandomSuggestionRailItems(
         ),
         onClick: () =>
           onSelect({
-            message: task.yelpPrompt,
+            message: withFoodProviderInstruction(task.yelpPrompt, 'yelp'),
             enableAutopilot: true,
+            targetAgentId: MYRA_AGENT_ID,
           }),
       }))
     );
@@ -858,6 +929,7 @@ export function buildRandomSuggestionRailItems(
       onSelect({
         message: task.prompt,
         enableAutopilot: true,
+        targetAgentId: MYRA_AGENT_ID,
       }),
   }));
   const sourceSuggestionItems = shuffle([...foodItems, ...eventItems]).slice(0, 4);
@@ -919,7 +991,7 @@ export function buildPersonalizedSuggestionRailItems(
         id: appendBatchKey(`personalized-music-${index}`, batchKey),
         variant: 'music-wave' as const,
         title: ctaTitle,
-        description: truncate(artist || prompt || 'Open personalized music'),
+        description: truncate(artist || prompt || 'Personalized Glint music'),
         imageUrl: albumArtUrl,
         waveformBars: createWaveformBars(musicName),
         compact: true,
@@ -943,35 +1015,46 @@ export function buildPersonalizedSuggestionRailItems(
     [normalizePrompt(item.assetUrl), normalizePrompt(item.filePath)].filter(Boolean).join('::')
   )
     .filter(
-      item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
+      item =>
+        Boolean(
+          normalizePrompt(
+            item.mediaType === 'video' ? item.thumbnailAssetUrl || item.assetUrl : item.assetUrl
+          )
+        ) &&
+        item.mediaType !== 'video' &&
+        isStrongPersonalizedBackgroundItem(item)
     )
     .sort(
       (left, right) =>
         scorePersonalizedBackgroundItem(right) - scorePersonalizedBackgroundItem(left)
     )
     .slice(0, 4)
-    .map((item, index) => ({
-      id: appendBatchKey(`personalized-background-${index}`, batchKey),
-      variant: 'image-pill' as const,
-      title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
-      description: truncate(
-        normalizePrompt(item.locationLabel) ||
-          normalizePrompt(item.specialEventLabel) ||
-          normalizePrompt(item.provider) ||
-          'From your personalized background pack'
-      ),
-      imageUrl: item.assetUrl,
-      pillLocation: item.locationLabel,
-      compact: true,
-      isPersonalized: true,
-      icon: Sparkles,
-      onClick: () =>
-        onSelect({
-          message:
-            'Use one of my best real photos and create a striking cinematic background remix that feels personal, high-quality, and surprising. Avoid generic wallpaper output.',
-          enableAutopilot: true,
-        }),
-    }));
+    .map((item, index) => {
+      const attachmentPhoto = buildPersonalizedBackgroundAttachment(item);
+      return {
+        id: appendBatchKey(`personalized-background-${index}`, batchKey),
+        variant: 'image-pill' as const,
+        title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
+        description: truncate(
+          normalizePrompt(item.locationLabel) ||
+            normalizePrompt(item.specialEventLabel) ||
+            normalizePrompt(item.provider) ||
+            'Personalized Glint background'
+        ),
+        imageUrl: item.assetUrl,
+        pillLocation: item.locationLabel,
+        compact: true,
+        isPersonalized: true,
+        icon: Sparkles,
+        onClick: () =>
+          onSelect({
+            message: buildPersonalizedBackgroundRemixPrompt(item),
+            ...(attachmentPhoto ? { photo: attachmentPhoto } : {}),
+            enableAutopilot: true,
+            targetAgentId: MYRA_AGENT_ID,
+          }),
+      };
+    });
 
   return uniqueBy([...musicItems, ...backgroundItems], item => item.id);
 }

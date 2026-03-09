@@ -1,9 +1,11 @@
+import { useState } from 'react';
+
 import type { HomeBackgroundPersonalization } from '@aglit-ai/types';
 import { Image as ImageIcon, MapPin, Sparkles } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
-import { SecureImage } from '../../shared/SecureMedia';
+import { SecureImage, SecureVideo } from '../../shared/SecureMedia';
 
 const toResolvedAssetUrl = (raw?: string | null): string | null => {
   if (typeof raw !== 'string' || raw.trim().length === 0) {
@@ -90,8 +92,11 @@ export function HomeBackgroundDetails({
   background?: HomeBackgroundPersonalization | null;
 }) {
   const prompt = truncatePrompt(background?.prompt);
-  const originalPhotoAssetUrl = toResolvedAssetUrl(background?.originalPhotoAssetUrl);
-  const hasDetails = Boolean(prompt || originalPhotoAssetUrl);
+  const originalPhotoAssetUrl = toResolvedAssetUrl(
+    background?.originalPhotoAssetUrl || background?.originalPhotoFilePath
+  );
+  const [originalPhotoFailed, setOriginalPhotoFailed] = useState(false);
+  const hasDetails = Boolean(prompt || (originalPhotoAssetUrl && !originalPhotoFailed));
 
   if (!hasDetails) {
     return null;
@@ -109,7 +114,7 @@ export function HomeBackgroundDetails({
         </div>
       ) : null}
 
-      {originalPhotoAssetUrl ? (
+      {originalPhotoAssetUrl && !originalPhotoFailed ? (
         <div className="rounded-[22px] border border-slate-800/85 bg-slate-950 px-4 py-4">
           <div className="mb-3 inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.16em] text-slate-300/90">
             <ImageIcon className="h-3.5 w-3.5" />
@@ -120,6 +125,7 @@ export function HomeBackgroundDetails({
               src={originalPhotoAssetUrl}
               className="h-32 w-full object-cover"
               alt="Original photo"
+              onError={() => setOriginalPhotoFailed(true)}
             />
           </div>
         </div>
@@ -148,6 +154,8 @@ export function HomeBackgroundOverlayCard({
   const previewAssetUrl =
     toResolvedAssetUrl(background?.assetUrl) || toResolvedAssetUrl(background?.thumbnailAssetUrl);
   const overlayBackdropAssetUrl = previewAssetUrl;
+  const isVideoPreview = background?.mediaType === 'video';
+  const [previewFailed, setPreviewFailed] = useState(false);
 
   if (!prompt && !locationLabel && !previewAssetUrl) {
     return null;
@@ -161,14 +169,27 @@ export function HomeBackgroundOverlayCard({
           : 'bg-slate-950/86 shadow-[0_20px_48px_-28px_rgba(0,0,0,0.88)] backdrop-blur-xl'
       } ${className ?? ''}`.trim()}
     >
-      {overlayBackdropAssetUrl ? (
+      {overlayBackdropAssetUrl && !previewFailed ? (
         <>
           <div className="absolute inset-0">
-            <SecureImage
-              src={overlayBackdropAssetUrl}
-              className="h-full w-full scale-110 object-cover opacity-42 blur-xl"
-              alt=""
-            />
+            {isVideoPreview ? (
+              <SecureVideo
+                src={overlayBackdropAssetUrl}
+                className="h-full w-full scale-110 object-cover opacity-42 blur-xl"
+                muted
+                autoPlay
+                loop
+                playsInline
+                onError={() => setPreviewFailed(true)}
+              />
+            ) : (
+              <SecureImage
+                src={overlayBackdropAssetUrl}
+                className="h-full w-full scale-110 object-cover opacity-42 blur-xl"
+                alt=""
+                onError={() => setPreviewFailed(true)}
+              />
+            )}
           </div>
           <div
             className={`absolute inset-0 ${
@@ -180,13 +201,26 @@ export function HomeBackgroundOverlayCard({
         </>
       ) : null}
 
-      {previewAssetUrl ? (
+      {previewAssetUrl && !previewFailed ? (
         <div className="relative z-10 h-9 w-9 shrink-0 overflow-hidden rounded-[10px] bg-slate-900/80 shadow-[0_12px_24px_-18px_rgba(15,23,42,0.95)]">
-          <SecureImage
-            src={previewAssetUrl}
-            className="h-full w-full object-cover"
-            alt="Background preview"
-          />
+          {isVideoPreview ? (
+            <SecureVideo
+              src={previewAssetUrl}
+              className="h-full w-full object-cover"
+              muted
+              autoPlay
+              loop
+              playsInline
+              onError={() => setPreviewFailed(true)}
+            />
+          ) : (
+            <SecureImage
+              src={previewAssetUrl}
+              className="h-full w-full object-cover"
+              alt="Background preview"
+              onError={() => setPreviewFailed(true)}
+            />
+          )}
         </div>
       ) : null}
 

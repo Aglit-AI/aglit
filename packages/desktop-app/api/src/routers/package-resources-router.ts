@@ -933,7 +933,8 @@ function isDiscoverableWorkspaceAglitPackageName(packageName: string): boolean {
   return (
     normalizedPackageName.startsWith('@aglit-ai/') &&
     normalizedPackageName.endsWith('-aglit') &&
-    normalizedPackageName !== '@aglit-ai/template-aglit'
+    normalizedPackageName !== '@aglit-ai/template-aglit' &&
+    normalizedPackageName !== '@aglit-ai/aglit-aglit'
   );
 }
 
@@ -2895,13 +2896,25 @@ function isInternalServerReferenceRecord(record: PackageReferenceRecord): boolea
   if (record.origin !== 'server') {
     return false;
   }
-
   const companyId = firstNonEmptyString(
     record.companyId,
     record.scopeType === 'company' ? record.scopeId : undefined
   );
-  const sourceReference = firstNonEmptyString(record.sourceReference, record.sourcePath);
+  const sourceReference = firstNonEmptyString(
+    record.sourceReference,
+    record.sourcePath,
+    record.packageName ? `package:${record.packageName}` : undefined
+  );
   return isInternalAglitPackageSource(sourceReference, record.slug, companyId);
+}
+
+function isInternalReferenceRecord(record: PackageReferenceRecord): boolean {
+  const sourceReference = firstNonEmptyString(
+    record.sourceReference,
+    record.sourcePath,
+    record.packageName ? `package:${record.packageName}` : undefined
+  );
+  return isInternalAglitPackageSource(sourceReference, record.slug, undefined);
 }
 
 function emptyReferenceCounts(): PackageReferenceRecord['counts'] {
@@ -3643,7 +3656,7 @@ async function listReferences(
   }
 
   return [...passthrough, ...Array.from(dedupedLocals.values())]
-    .filter(record => !isInternalServerReferenceRecord(record))
+    .filter(record => !isInternalReferenceRecord(record))
     .sort((a, b) => parseReferenceRecency(b) - parseReferenceRecency(a));
 }
 

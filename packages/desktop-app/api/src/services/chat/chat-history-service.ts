@@ -203,7 +203,7 @@ export class ChatHistoryService {
     allAgents: { data: SessionMetadata[]; timestamp: number } | null;
     byAgent: Map<string, { data: SessionMetadata[]; timestamp: number }>;
   } = { allAgents: null, byAgent: new Map() };
-  private static readonly SESSION_CACHE_TTL_MS = 5000; // 5 second cache
+  private static readonly SESSION_CACHE_TTL_MS = 15000; // 15 second cache
 
   // Conversation summary cache - stores lightweight summaries keyed by sessionId
   // Cache is invalidated when file mtime changes

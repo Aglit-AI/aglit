@@ -4,7 +4,7 @@ import {
   PersonalizationService,
   type PersonalizationMusicInputItem,
 } from '../../../../home/personalization-service';
-import { ROOT_AGENT_ID } from '../../../../agent/system/root-agent';
+import { buildHomePersonalizationScopeId } from '../../../../../utils/home-personalization-scope';
 import { BaseTool } from '../../base-tool';
 import type { ToolExecutionContext } from '../../../tool-provider-types';
 
@@ -88,14 +88,15 @@ export class UpdateHomeMusicTool extends BaseTool {
     args: Record<string, unknown>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const referenceId =
+      typeof args.referenceId === 'string' && args.referenceId.trim().length > 0
+        ? args.referenceId.trim()
+        : undefined;
+    const scopeId = buildHomePersonalizationScopeId(referenceId);
     if (!Array.isArray(args.items)) {
       return this.createErrorResult('items is required and must be an array.', {
         windowId: 'system',
-        agentId,
+        agentId: scopeId,
       });
     }
     const rawItems = args.items;
@@ -166,24 +167,24 @@ export class UpdateHomeMusicTool extends BaseTool {
         };
       });
       const personalization = await this.personalizationService.setHomeMusic({
-        agentId,
+        scopeId,
         items,
       });
 
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           music: personalization.music,
           personalization,
         },
         'system',
-        `Updated home music for ${agentId}.`
+        'Updated home music for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home music.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }

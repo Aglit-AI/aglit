@@ -82,6 +82,7 @@ import {
 } from '../voice/approval-intent-classifier';
 import { DefaultAgentService } from './default-agent-service';
 import { ROOT_AGENT_ID } from './system/root-agent';
+import { addGlobalSkillsToAgent } from '../skills/global-skills-service';
 import {
   buildApprovalRejectionFollowUpMessage,
   buildApprovalRejectionFollowUpResult,
@@ -839,16 +840,41 @@ export class AgentManagementService {
 
   private resolveToolResponseSoftTimeoutMillis(
     toolId?: string,
-    toolArgs?: Record<string, any> | null
+    toolArgs?: Record<string, any> | null,
+    options?: {
+      userInitiated?: boolean;
+      source?: string | null;
+    }
   ): number | null {
     if (this.shouldBypassToolResponseSoftTimeout(toolId, toolArgs)) {
       return null;
     }
+    if (options?.userInitiated === true || options?.source === 'user') {
+      return null;
+    }
 
     const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : null;
+    if (
+      toolId === 'p1_chat' &&
+      action !== 'send_message' &&
+      action !== 'queue_message' &&
+      action !== 'view'
+    ) {
+      return null;
+    }
     if (toolId === 'p1_file' && action === 'image_to_text') {
       // OCR can pay a one-time vision-worker cold start cost; avoid premature deferred responses.
       return Math.max(Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS), 45) * 1000;
+    }
+    if (toolId === 'p1_custom' && action === 'invoke') {
+      const targetToolId =
+        typeof toolArgs?.x_aglit_tool_name === 'string' ? toolArgs.x_aglit_tool_name.trim() : '';
+      if (/^custom_web_/i.test(targetToolId)) {
+        // Website-backed custom tools routinely need longer than 10s for browser startup,
+        // auth redirects, and first-page readiness. Returning a deferred error that quickly
+        // makes agents treat healthy runs as failures.
+        return 60_000;
+      }
     }
 
     return Math.max(1, GLOBAL_TOOL_RESPONSE_SOFT_TIMEOUT_SECONDS) * 1000;
@@ -900,6 +926,9 @@ export class AgentManagementService {
 
     // Keep generation/edit tools with known long queue times out of auto-recovery.
     if (/meshy/i.test(targetToolId)) {
+      return null;
+    }
+    if (/^custom_web_/i.test(targetToolId)) {
       return null;
     }
 
@@ -1530,7 +1559,7 @@ try {
   }
 
   private async ensureNonRootSystemAgentsUpToDate(): Promise<void> {
-    const { getSystemAgents } = await import('./system-agents');
+    const { getSystemAgents, MYRA_LINKED_GLOBAL_SKILL_IDS } = await import('./system-agents');
     const systemAgents = getSystemAgents().filter(agent => agent.id !== ROOT_AGENT_ID);
     let changed = false;
 
@@ -1576,6 +1605,25 @@ try {
     if (changed) {
       await this.saveAgentsToDisk();
       resolvedAgentCache.clear();
+    }
+
+    const linkedSkillMap: Record<string, readonly string[]> = {
+      'myra-personalization': MYRA_LINKED_GLOBAL_SKILL_IDS,
+    };
+
+    for (const packagedAgent of systemAgents) {
+      const skillIds = linkedSkillMap[packagedAgent.id];
+      if (!Array.isArray(skillIds) || skillIds.length === 0) {
+        continue;
+      }
+      try {
+        await addGlobalSkillsToAgent(packagedAgent.id, [...skillIds]);
+      } catch (error) {
+        console.warn(
+          `⚠️ [AgentManagement] Failed to attach linked skills for system agent ${packagedAgent.id}:`,
+          error
+        );
+      }
     }
   }
 
@@ -4321,6 +4369,13 @@ try {
         args,
         sessionPath
       );
+      const shouldAutoResumeAfterDirectToolExecution = this.shouldAutoResumeDirectToolSession({
+        meta: _meta,
+        sessionId: requestSessionId,
+        toolName,
+        toolArgs: args,
+        hiddenFromConversation: hideToolExecutionFromConversation,
+      });
 
       const toolSource = _meta?.source === 'user' ? 'user' : 'automation';
       const toolDisplayName = tool.displayName || toolName;
@@ -4520,6 +4575,7 @@ try {
         }
 
         if (
+          shouldAutoResumeAfterDirectToolExecution &&
           requestSessionId &&
           sessionPath &&
           !isFinalizationSuccess &&
@@ -4611,7 +4667,12 @@ try {
           });
         }
 
-        if (requestSessionId && sessionPath && !this.isSessionProviderActive(requestSessionId)) {
+        if (
+          shouldAutoResumeAfterDirectToolExecution &&
+          requestSessionId &&
+          sessionPath &&
+          !this.isSessionProviderActive(requestSessionId)
+        ) {
           void this.resumeAfterDeferredToolCompletion({
             agentId,
             sessionId: requestSessionId,
@@ -4765,7 +4826,10 @@ try {
         this.unregisterActiveToolExecution(requestSessionId, toolExecutionId);
       });
 
-      const responseSoftTimeoutMs = this.resolveToolResponseSoftTimeoutMillis(toolName, args);
+      const responseSoftTimeoutMs = this.resolveToolResponseSoftTimeoutMillis(toolName, args, {
+        userInitiated,
+        source: typeof _meta?.source === 'string' ? _meta.source : null,
+      });
       let responseSoftTimeoutHandle: NodeJS.Timeout | null = null;
       let deferredRecoveryHandle: NodeJS.Timeout | null = null;
       let deferredRecoverySeconds: number | null = null;
@@ -8223,6 +8287,33 @@ try {
     }
 
     return false;
+  }
+
+  private shouldAutoResumeDirectToolSession(options: {
+    meta: AglitToolRequestMeta;
+    sessionId?: string;
+    toolName?: string;
+    toolArgs?: Record<string, any> | null;
+    hiddenFromConversation?: boolean;
+  }): boolean {
+    const { meta, sessionId, toolName, toolArgs, hiddenFromConversation } = options;
+
+    if (!sessionId || sessionId === 'hidden') {
+      return false;
+    }
+    if (hiddenFromConversation === true || meta?.hiddenFromConversation === true) {
+      return false;
+    }
+    if (meta?.source === 'user') {
+      return false;
+    }
+
+    const action = typeof toolArgs?.action === 'string' ? toolArgs.action.trim() : '';
+    if (toolName === 'p1_chat' && action !== 'send_message') {
+      return false;
+    }
+
+    return true;
   }
 
   private buildHiddenConversationFlags(hidden?: boolean): Record<string, true> {

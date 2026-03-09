@@ -55,6 +55,9 @@ p1_task:
           cronExpression:
             type: string
             description: Cron expression.
+          runOnNextAvailability:
+            type: boolean
+            description: Run on the next available laptop wake if the scheduled time was missed.
 
       WebhookTrigger:
         type: object
@@ -189,6 +192,15 @@ p1_task:
             items:
               type: string
             description: "Task categories."
+          source:
+            type: string
+            description: "Optional source tag for UI grouping."
+          isSystemTask:
+            type: boolean
+            description: "True when the task is app-managed infrastructure rather than user-facing work."
+          systemTaskKey:
+            type: string
+            description: "Stable identity used to dedupe app-managed system tasks."
           status:
             type: string
             enum: [ draft, active, paused ]
@@ -231,6 +243,15 @@ p1_task:
             items:
               type: string
             description: "Task categories."
+          source:
+            type: string
+            description: "Optional source tag for UI grouping."
+          isSystemTask:
+            type: boolean
+            description: "True when the task is app-managed infrastructure rather than user-facing work."
+          systemTaskKey:
+            type: string
+            description: "Stable identity used to dedupe app-managed system tasks."
           status:
             type: string
             enum: [ draft, active, paused ]

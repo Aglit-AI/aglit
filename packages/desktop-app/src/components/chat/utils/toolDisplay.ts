@@ -129,6 +129,24 @@ const extractAppIcon = (record?: Record<string, unknown> | null): string | null 
   return null;
 };
 
+const resolveExecutionToolId = (execution: ToolExecutionRecord): string | null => {
+  const executionMeta = (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })
+    ._meta;
+  const metadata = execution.metadata as Record<string, unknown> | undefined;
+  const args = execution.arguments as Record<string, unknown> | undefined;
+  const candidates = [
+    metadata?.resolvedToolId,
+    executionMeta?.resolvedToolId,
+    args?.x_aglit_tool_name,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim().length > 0) {
+      return candidate.trim();
+    }
+  }
+  return null;
+};
+
 export const resolveToolAppIcon = (
   execution: ToolExecutionRecord,
   pendingApproval?: SessionPausedAction | null
@@ -136,6 +154,20 @@ export const resolveToolAppIcon = (
   const metadataIcon = extractAppIcon(execution.metadata as Record<string, unknown> | undefined);
   if (metadataIcon) {
     return metadataIcon;
+  }
+
+  const executionMeta =
+    (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta &&
+    typeof (execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta ===
+      'object'
+      ? ((execution as ToolExecutionRecord & { _meta?: Record<string, unknown> })._meta as Record<
+          string,
+          unknown
+        >)
+      : null;
+  const executionMetaIcon = extractAppIcon(executionMeta);
+  if (executionMetaIcon) {
+    return executionMetaIcon;
   }
 
   const resultMeta =
@@ -159,6 +191,21 @@ export const resolveToolAppIcon = (
       : null;
   if (pendingIcon) {
     return pendingIcon;
+  }
+
+  const resolvedToolId = resolveExecutionToolId(execution);
+  if (resolvedToolId) {
+    const resolvedSchema = getToolSchema(resolvedToolId);
+    const resolvedSchemaIcon = extractAppIcon(
+      resolvedSchema as Record<string, unknown> | undefined
+    );
+    if (resolvedSchemaIcon) {
+      return resolvedSchemaIcon;
+    }
+    const resolvedDerivedIcon = deriveToolIcon(resolvedToolId);
+    if (resolvedDerivedIcon) {
+      return resolvedDerivedIcon;
+    }
   }
 
   return deriveToolIcon(execution.toolName);

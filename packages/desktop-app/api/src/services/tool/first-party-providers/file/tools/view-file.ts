@@ -199,6 +199,7 @@ export class ViewFileTool {
                 format: 'plain',
                 metadata: {
                   operation: 'file_view',
+                  suppressLiveStreamRender: true,
                   isPdf: true,
                   pageCount: extraction.pageCount,
                   fileSize: stats.size,
@@ -251,6 +252,7 @@ export class ViewFileTool {
               format: 'plain',
               metadata: {
                 operation: 'file_view',
+                suppressLiveStreamRender: true,
                 isPdf: true,
                 pageCount: extraction.pageCount,
                 fileSize: stats.size,
@@ -354,6 +356,7 @@ export class ViewFileTool {
             format: 'plain',
             metadata: {
               operation: 'file_view',
+              suppressLiveStreamRender: true,
               fileSize: stats.size,
               isBinary: true,
               is3DModel,
@@ -506,6 +509,7 @@ export class ViewFileTool {
             format: formatHint,
             metadata: {
               operation: 'file_view',
+              suppressLiveStreamRender: true,
               contentLength,
               isTruncated,
               displayLength: finalDisplayContent.length,

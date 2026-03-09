@@ -6,18 +6,14 @@ import { chatAPI } from '../api/chat-api';
 
 const LIVE_HOME_PERSONALIZATION_POLL_MS = 1500;
 
-export function useHomePersonalization(agentId?: string | null) {
+export function useHomePersonalization(referenceId?: string | null) {
   const [personalization, setPersonalization] = useState<HomePersonalization | null>(null);
 
   const refreshPersonalization = useCallback(async () => {
-    const normalizedAgentId = typeof agentId === 'string' ? agentId.trim() : '';
-    if (!normalizedAgentId) {
-      setPersonalization(null);
-      return;
-    }
+    const normalizedReferenceId = typeof referenceId === 'string' ? referenceId.trim() : '';
 
     try {
-      const result = await chatAPI.getHomePersonalization(normalizedAgentId);
+      const result = await chatAPI.getHomePersonalization(normalizedReferenceId || undefined);
       if (!result.success) {
         return;
       }
@@ -34,7 +30,7 @@ export function useHomePersonalization(agentId?: string | null) {
     } catch (error) {
       console.warn('[useHomePersonalization] Failed to refresh personalization:', error);
     }
-  }, [agentId]);
+  }, [referenceId]);
 
   useEffect(() => {
     let active = true;

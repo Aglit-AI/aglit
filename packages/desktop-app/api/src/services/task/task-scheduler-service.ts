@@ -923,9 +923,14 @@ export class TaskSchedulerService {
 
     const existing = task.nextRunAt ? new Date(task.nextRunAt) : null;
     if (existing && Number.isFinite(existing.getTime())) {
-      // Preserve an already-scheduled run even when it's slightly overdue.
-      // Otherwise delayed scheduler ticks can skip the current run and jump
-      // straight to the next period.
+      if (existing <= now && timeTrigger.runOnNextAvailability !== true) {
+        const next = computeNextRunAt(timeTrigger, now);
+        await this.taskService.updateTask(task.id, { nextRunAt: next ? next.toISOString() : null });
+        return next;
+      }
+
+      // Preserve an already-scheduled run even when it's slightly overdue when
+      // the task is allowed to catch up on the next available laptop wake.
       return existing;
     }
 

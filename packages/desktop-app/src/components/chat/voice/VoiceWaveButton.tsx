@@ -94,18 +94,6 @@ export function VoiceWaveButton({
   // Detect when user is actually speaking (audio above threshold)
   const isDetectingAudio = isRecording && audioLevel > AUDIO_DETECTION_THRESHOLD;
 
-  useEffect(() => {
-    console.log(
-      '[VoiceWaveButton] state',
-      JSON.stringify({
-        disabled,
-        recordingState,
-        isVoiceMode,
-        isActive,
-      })
-    );
-  }, [disabled, recordingState, isVoiceMode, isActive]);
-
   // Animation state for smooth wave motion
   const [barHeights, setBarHeights] = useState<number[]>([0.3, 0.5, 0.6, 0.5, 0.3]);
   const animationRef = useRef<number>(0);

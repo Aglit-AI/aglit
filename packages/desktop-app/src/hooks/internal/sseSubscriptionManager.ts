@@ -15,9 +15,6 @@ import { agentKeys } from '../useAgents';
 import { sessionEventsManager } from './sessionEventsManager';
 
 const isRemoteSessionDebugLoggingEnabled = (() => {
-  if (import.meta.env.DEV) {
-    return true;
-  }
   if (typeof window !== 'undefined') {
     try {
       const localValue = window.localStorage?.getItem('aglit.debugRemoteChat');

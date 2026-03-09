@@ -992,7 +992,9 @@ export function AgentsPage() {
     if (!current) {
       return [];
     }
-    return tasks.filter(task => getTaskAgentIds(task).includes(current.id));
+    return tasks.filter(
+      task => task.isSystemTask !== true && getTaskAgentIds(task).includes(current.id)
+    );
   }, [current, tasks]);
 
   // Evaluation data state

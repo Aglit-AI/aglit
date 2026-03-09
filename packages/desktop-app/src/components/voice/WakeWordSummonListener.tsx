@@ -83,7 +83,7 @@ export function WakeWordSummonListener() {
     typeof window !== 'undefined'
       ? (window as { __AGLIT_DEBUG_FLAGS__?: any }).__AGLIT_DEBUG_FLAGS__
       : undefined;
-  const debugEnabled = import.meta.env.DEV || runtimeDebugFlags?.wakeWordDebug === true;
+  const debugEnabled = runtimeDebugFlags?.wakeWordDebug === true;
 
   const {
     isDesktop,
@@ -437,21 +437,24 @@ export function WakeWordSummonListener() {
     const fetchOverlayState = async () => {
       const avatarMode = (window as any).electronAPI?.avatarMode;
       if (!avatarMode?.getState) {
-        console.log('[WakeWordSummon] avatarMode.getState not available');
         return;
       }
       try {
         const state = await avatarMode.getState();
         if (!isMounted) return;
         const isVoiceActive = Boolean(state?.isActive && state?.mode === 'voice');
-        console.log('[WakeWordSummon] Overlay state updated:', {
-          isActive: state?.isActive,
-          mode: state?.mode,
-          isVoiceActive,
-        });
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Overlay state updated:', {
+            isActive: state?.isActive,
+            mode: state?.mode,
+            isVoiceActive,
+          });
+        }
         setOverlayVoiceActive(isVoiceActive);
       } catch (err) {
-        console.log('[WakeWordSummon] Failed to get overlay state:', err);
+        if (debugEnabled) {
+          console.log('[WakeWordSummon] Failed to get overlay state:', err);
+        }
         if (!isMounted) return;
         setOverlayVoiceActive(false);
       }
@@ -512,10 +515,12 @@ export function WakeWordSummonListener() {
 
     // Subscribe this component as a "summon listener" - not a full agent session
     // Wake words are aggregated from all agents
-    console.log('[WakeWordSummon] Creating subscription with wake words:', {
-      count: wakeWords.length,
-      sample: wakeWords.slice(0, 5),
-    });
+    if (debugEnabled) {
+      console.log('[WakeWordSummon] Creating subscription with wake words:', {
+        count: wakeWords.length,
+        sample: wakeWords.slice(0, 5),
+      });
+    }
     const unsubscribe = subscribeRef.current({
       agentId: 'wake-word-summon-listener',
       sessionId: 'wake-word-summon-listener',
@@ -523,12 +528,14 @@ export function WakeWordSummonListener() {
       serverLoop: false, // Don't process - just detect and summon
       onEvent: (event: VoiceEvent) => {
         if (event.type === 'wake_word_detected') {
-          console.log('[WakeWordSummon] Received wake_word_detected event:', {
-            wakeWord: event.wakeWord,
-            text: event.text?.slice(0, 50),
-            sourceSessionId: event.sessionId,
-            sourceAgentId: event.agentId,
-          });
+          if (debugEnabled) {
+            console.log('[WakeWordSummon] Received wake_word_detected event:', {
+              wakeWord: event.wakeWord,
+              text: event.text?.slice(0, 50),
+              sourceSessionId: event.sessionId,
+              sourceAgentId: event.agentId,
+            });
+          }
           void handleWakeWordDetectedRef.current(event.wakeWord, event.text, {
             sessionId: event.sessionId,
             agentId: event.agentId,

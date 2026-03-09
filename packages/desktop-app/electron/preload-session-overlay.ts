@@ -37,19 +37,18 @@ const parseDebugFlag = (value: string | undefined): boolean => {
 };
 
 const runtimeDebugFlags = {
-  // TEMP: default to enabled while diagnosing packaged voice issues.
-  voiceDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_VOICE_DEBUG', '1')),
-  wakeWordDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_WAKEWORD_DEBUG', '1')),
+  voiceDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_VOICE_DEBUG', '0')),
+  wakeWordDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_WAKEWORD_DEBUG', '0')),
   sessionDebugLogs: parseDebugFlag(
     resolveRuntimeEnvValue(
       'AGLIT_SESSION_DEBUG_LOGS',
-      resolveRuntimeEnvValue('VITE_SESSION_DEBUG_LOGS', '1')
+      resolveRuntimeEnvValue('VITE_SESSION_DEBUG_LOGS', '0')
     )
   ),
   providerAuthDebugLogs: parseDebugFlag(
     resolveRuntimeEnvValue(
       'AGLIT_PROVIDER_AUTH_DEBUG_LOGS',
-      resolveRuntimeEnvValue('VITE_PROVIDER_AUTH_DEBUG_LOGS', '1')
+      resolveRuntimeEnvValue('VITE_PROVIDER_AUTH_DEBUG_LOGS', '0')
     )
   ),
 };
@@ -93,6 +92,7 @@ interface SessionEvent {
 
 interface OverlayStateResponse {
   isActive: boolean;
+  isPreloaded?: boolean;
   agentId: string | null;
   sessionId: string | null;
   mode?: ChatUIMode;
@@ -127,18 +127,12 @@ ipcRenderer.on('session-overlay:init', (_event, state: SessionOverlayState) => {
   currentAgentId = state.agentId;
   currentSessionId = state.sessionId;
   lastInitState = state;
-  console.log('[SessionOverlay Preload] Init received:', {
-    agentId: state.agentId,
-    sessionId: state.sessionId,
-    mode: state.mode,
-  });
   initListeners.forEach(listener => listener(state));
 });
 
 // Listen for session updates from main process
 ipcRenderer.on('session-overlay:session-updated', (_event, data: { sessionId: string }) => {
   currentSessionId = data.sessionId;
-  console.log('[SessionOverlay Preload] Session updated:', data.sessionId);
   sessionUpdateListeners.forEach(listener => listener(data.sessionId));
 });
 
@@ -177,12 +171,6 @@ contextBridge.exposeInMainWorld('avatarOverlayAPI', {
   sendMessage: (message: string, explicitAgentId?: string, explicitSessionId?: string) => {
     const agentId = explicitAgentId || currentAgentId;
     const sessionId = explicitSessionId || currentSessionId;
-    console.log('[Preload:overlay] sendMessage called:', {
-      message: message?.slice(0, 50),
-      agentId,
-      sessionId,
-      usedExplicit: Boolean(explicitAgentId || explicitSessionId),
-    });
     ipcRenderer.send('session-overlay:send-message', {
       sessionId,
       agentId,
@@ -493,4 +481,3 @@ contextBridge.exposeInMainWorld('electronAPI', {
 });
 
 // Log when preload is ready
-console.log('[SessionOverlay Preload] Ready (multi-window support with lazy sessions)');

@@ -102,6 +102,20 @@ function parseIsoTime(value: string | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function toOptionalTaskSource(value: unknown): string | undefined {
+  const normalized = toTrimmedString(value);
+  return normalized ?? undefined;
+}
+
+function toOptionalSystemTaskKey(value: unknown): string | undefined {
+  const normalized = toTrimmedString(value);
+  return normalized ?? undefined;
+}
+
+function toIsSystemTask(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 function toTaskExecutionMetadata(value: unknown): TaskExecutionMetadata {
   if (!value || typeof value !== 'object') {
     return { ...DEFAULT_TASK_EXECUTION_METADATA };
@@ -388,6 +402,41 @@ export class TaskService {
     return keptLocalTasks;
   }
 
+  private async pruneDuplicateSystemTasks(tasks: Task[]): Promise<Task[]> {
+    const byKey = new Map<string, Task>();
+    const duplicatesToDelete: string[] = [];
+    const passthrough: Task[] = [];
+
+    for (const task of tasks) {
+      const systemTaskKey = toOptionalSystemTaskKey(task.systemTaskKey);
+      if (task.isSystemTask !== true || !systemTaskKey) {
+        passthrough.push(task);
+        continue;
+      }
+
+      const existing = byKey.get(systemTaskKey);
+      if (!existing) {
+        byKey.set(systemTaskKey, task);
+        continue;
+      }
+
+      const existingUpdatedAt = parseIsoTime(existing.updatedAt);
+      const nextUpdatedAt = parseIsoTime(task.updatedAt);
+      if (nextUpdatedAt > existingUpdatedAt) {
+        duplicatesToDelete.push(existing.id);
+        byKey.set(systemTaskKey, task);
+      } else {
+        duplicatesToDelete.push(task.id);
+      }
+    }
+
+    for (const taskId of duplicatesToDelete) {
+      await this.deleteLocalTaskAndRuns(taskId);
+    }
+
+    return [...passthrough, ...Array.from(byKey.values())];
+  }
+
   private async pruneOrphanManagedTaskRuntimeState(validTaskIds: Set<string>): Promise<void> {
     const runtimeKeys = await this.storageManager.list(
       MANAGED_TASK_RUNTIME_DATABASE,
@@ -428,9 +477,13 @@ export class TaskService {
       }
     }
 
+    const dedupedSystemTasks = await this.pruneDuplicateSystemTasks(tasks);
     const snapshot = await getManagedResourcesSnapshot(this.storageManager);
     const managedTasks = snapshot.tasks.map(entry => entry.task);
-    const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(tasks, managedTasks);
+    const retainedLocalTasks = await this.pruneLegacyImportedTaskCopies(
+      dedupedSystemTasks,
+      managedTasks
+    );
     const byId = new Map<string, Task>();
     retainedLocalTasks.forEach(task => byId.set(task.id, task));
     for (const entry of snapshot.tasks) {
@@ -512,6 +565,15 @@ export class TaskService {
       categories:
         payload.categories && payload.categories.length > 0 ? [...new Set(payload.categories)] : [],
       status: payload.status ?? 'draft',
+      ...(toOptionalTaskSource(payload.source)
+        ? { source: toOptionalTaskSource(payload.source) }
+        : {}),
+      ...(toIsSystemTask(payload.isSystemTask) !== undefined
+        ? { isSystemTask: payload.isSystemTask === true }
+        : {}),
+      ...(toOptionalSystemTaskKey(payload.systemTaskKey)
+        ? { systemTaskKey: toOptionalSystemTaskKey(payload.systemTaskKey) }
+        : {}),
       trigger: payload.trigger ?? this.createDefaultTrigger(),
       sequence: payload.sequence
         ? withDefaultTaskExecutionMetadata(payload.sequence)
@@ -579,6 +641,13 @@ export class TaskService {
           : updates.categories.length > 0
             ? [...new Set(updates.categories)]
             : [],
+      source: updates.source === undefined ? existing.source : toOptionalTaskSource(updates.source),
+      isSystemTask:
+        updates.isSystemTask === undefined ? existing.isSystemTask : updates.isSystemTask === true,
+      systemTaskKey:
+        updates.systemTaskKey === undefined
+          ? existing.systemTaskKey
+          : toOptionalSystemTaskKey(updates.systemTaskKey),
       trigger: updates.trigger ?? existing.trigger,
       sequence: updates.sequence
         ? withDefaultTaskExecutionMetadata(updates.sequence)

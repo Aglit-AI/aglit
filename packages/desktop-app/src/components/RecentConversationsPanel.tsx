@@ -1051,19 +1051,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const moreAvailable =
       hasMore ?? (totalKnown ? summaries.length < totalCount : summaries.length >= requestedLimit);
 
-    if (import.meta.env.DEV) {
-      console.log('🧭 [RecentConversationsPanel] loadMore check', {
-        totalKnown,
-        summaries: summaries.length,
-        totalCount,
-        requestedLimit,
-        hasMore,
-        moreAvailable,
-        inFlight: historyFetchInFlightRef.current,
-        isLoadingMoreHistory,
-      });
-    }
-
     if (!moreAvailable) {
       return;
     }
@@ -1076,27 +1063,13 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
       ? Math.min(totalCount, requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE)
       : requestedLimit + RECENT_CONVERSATIONS_PAGE_SIZE;
 
-    if (import.meta.env.DEV) {
-      console.log('🧭 [RecentConversationsPanel] loadMore nextLimit', {
-        nextLimit,
-        requestedLimit,
-        pageSize: RECENT_CONVERSATIONS_PAGE_SIZE,
-      });
-    }
-
     if (nextLimit <= requestedLimit) {
       return;
     }
 
     setIsLoadingMoreHistory(true);
     try {
-      if (import.meta.env.DEV) {
-        console.log('🧭 [RecentConversationsPanel] loadMore start', { nextLimit });
-      }
       await fetchSummaries(nextLimit);
-      if (import.meta.env.DEV) {
-        console.log('🧭 [RecentConversationsPanel] loadMore done', { nextLimit });
-      }
     } finally {
       setIsLoadingMoreHistory(false);
     }
@@ -1119,14 +1092,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     const { scrollTop, scrollHeight, clientHeight } = element;
     const remaining = scrollHeight - scrollTop - clientHeight;
 
-    if (import.meta.env.DEV) {
-      console.log('🧭 [RecentConversationsPanel] scroll', {
-        scrollTop,
-        scrollHeight,
-        clientHeight,
-        remaining,
-      });
-    }
     if (remaining <= 160) {
       void handleLoadMoreHistory();
     }
@@ -1404,7 +1369,6 @@ export const RecentConversationsPanel = memo(function RecentConversationsPanel({
     item: P1ChatConversationSummary,
     context: RecentConversationContext
   ) => {
-    console.log('[RecentConversationsPanel] handleConversationClick:', item.id, item.title);
     if (onConversationClick) {
       onConversationClick(item, context);
     }

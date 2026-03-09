@@ -118,6 +118,25 @@ class IpcCache {
 class ApiClient {
   private ipcCache: IpcCache = new IpcCache();
 
+  private isExpectedSubscriptionAuthIpcEnvelope(
+    path: string,
+    value: unknown
+  ): value is {
+    __aglitExpectedIpcError: true;
+    status: number;
+    message: string;
+    code?: string;
+  } {
+    if (
+      !(path.startsWith('/subscriptions/status') || path.startsWith('/subscriptions/receipts')) ||
+      !this.isRecord(value)
+    ) {
+      return false;
+    }
+
+    return value.__aglitExpectedIpcError === true && typeof value.message === 'string';
+  }
+
   private isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null;
   }
@@ -263,6 +282,12 @@ class ApiClient {
         }
 
         const result = await electronAPI.invoke('api', ipcRequest);
+        if (this.isExpectedSubscriptionAuthIpcEnvelope(request.path, result)) {
+          const expectedError = new Error(result.message);
+          (expectedError as Error & { status?: number; code?: string }).status = result.status;
+          (expectedError as Error & { status?: number; code?: string }).code = result.code;
+          throw expectedError;
+        }
         // Cache successful GET responses
         if (request.method === 'GET' && !request.skipCache) {
           this.ipcCache.set(request.method, request.path, result);
@@ -271,6 +296,18 @@ class ApiClient {
       } catch (ipcError) {
         const isOptionalFeature = this.isOptionalFeature(request.path);
         const is404Error = this.is404Error(ipcError);
+        const isExpectedSubscriptionAuthError =
+          (request.path.startsWith('/subscriptions/status') ||
+            request.path.startsWith('/subscriptions/receipts')) &&
+          ipcError instanceof Error &&
+          (ipcError.message.includes('ACCESS_TOKEN_EXPIRED') ||
+            ipcError.message.includes('Authentication required') ||
+            ipcError.message.includes('Unauthorized') ||
+            ipcError.message.includes('HTTP 401'));
+
+        if (isExpectedSubscriptionAuthError) {
+          throw ipcError;
+        }
 
         if (isOptionalFeature && is404Error) {
           console.warn(

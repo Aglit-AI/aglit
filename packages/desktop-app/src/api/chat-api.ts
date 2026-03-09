@@ -139,6 +139,7 @@ export interface InitSessionParams {
   aglitReferenceId?: string;
   userInitiated?: boolean;
   focus?: boolean;
+  autoApproveTools?: boolean;
 }
 
 export interface InitSessionResponse {
@@ -202,7 +203,8 @@ export interface ProactiveExamplePhrasesResponse {
 
 export interface HomePersonalizationResponse {
   success: boolean;
-  agentId?: string;
+  scopeId?: string;
+  referenceId?: string;
   personalization: HomePersonalization | null;
   error?: string;
 }
@@ -773,6 +775,7 @@ export class ChatAPI {
       aglitReferenceId,
       userInitiated,
       focus,
+      autoApproveTools,
     } = params;
 
     // Validate agent ID
@@ -821,6 +824,7 @@ export class ChatAPI {
     if (normalizedAglitReferenceId) body.aglitReferenceId = normalizedAglitReferenceId;
     if (typeof userInitiated === 'boolean') body.userInitiated = userInitiated;
     if (typeof focus === 'boolean') body.focus = focus;
+    if (typeof autoApproveTools === 'boolean') body.autoApproveTools = autoApproveTools;
 
     const response = await makeRequest<InitSessionResponse>(this.context, 'POST', path, body);
 
@@ -1010,19 +1014,16 @@ export class ChatAPI {
     );
   }
 
-  async getHomePersonalization(agentId?: string | null): Promise<HomePersonalizationResponse> {
-    const targetAgentId = (agentId ?? this.agentId ?? '').trim();
-    if (!targetAgentId) {
-      return {
-        success: false,
-        personalization: null,
-        error: 'agentId is required',
-      };
-    }
-
+  async getHomePersonalization(referenceId?: string | null): Promise<HomePersonalizationResponse> {
     const query = new URLSearchParams();
-    query.set('agentId', targetAgentId);
-    const path = `/chats/home-personalization?${query.toString()}`;
+    const normalizedReferenceId = (referenceId ?? '').trim();
+    if (normalizedReferenceId) {
+      query.set('referenceId', normalizedReferenceId);
+    }
+    const queryString = query.toString();
+    const path = queryString
+      ? `/chats/home-personalization?${queryString}`
+      : '/chats/home-personalization';
     return makeRequest<HomePersonalizationResponse>(this.context, 'GET', path);
   }
 
@@ -1625,8 +1626,8 @@ export const chatAPI = {
     return getChatAPI().getProactiveExamplePhrases(sessionId, options);
   },
 
-  getHomePersonalization(agentId?: string | null): Promise<HomePersonalizationResponse> {
-    return getChatAPI().getHomePersonalization(agentId);
+  getHomePersonalization(referenceId?: string | null): Promise<HomePersonalizationResponse> {
+    return getChatAPI().getHomePersonalization(referenceId);
   },
 
   // Tool execution

@@ -93,6 +93,40 @@ export function useAllTools() {
 // Map Plan enum values to lowercase for backwards compatibility
 export type UserTier = 'free' | 'pro' | 'business' | 'enterprise';
 
+const SUBSCRIPTION_AUTH_RETRY_COOLDOWN_MS = 60_000;
+const SUBSCRIPTION_AUTH_RETRY_STORAGE_KEY = 'aglit-subscription-auth-retry-blocked-until';
+
+const readSubscriptionAuthRetryBlockedUntil = (): number | undefined => {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  try {
+    const rawValue = window.sessionStorage?.getItem(SUBSCRIPTION_AUTH_RETRY_STORAGE_KEY);
+    if (!rawValue) {
+      return undefined;
+    }
+    const parsed = Number(rawValue);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const writeSubscriptionAuthRetryBlockedUntil = (value?: number): void => {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      window.sessionStorage?.setItem(SUBSCRIPTION_AUTH_RETRY_STORAGE_KEY, String(value));
+      return;
+    }
+    window.sessionStorage?.removeItem(SUBSCRIPTION_AUTH_RETRY_STORAGE_KEY);
+  } catch {
+    // Ignore storage access failures.
+  }
+};
+
 interface UserContextState {
   subscription: UserSubscriptionData & {
     tier: UserTier; // Computed property for backward compatibility
@@ -102,6 +136,7 @@ interface UserContextState {
   clearSubscriptionData: () => void;
   isLoading: boolean;
   lastSyncAt?: number;
+  authRetryBlockedUntil?: number;
 }
 
 // Convert plan to UserTier for backward compatibility
@@ -120,6 +155,7 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
   },
   isLoading: false,
   lastSyncAt: undefined,
+  authRetryBlockedUntil: readSubscriptionAuthRetryBlockedUntil(),
   setUserTier: (tier: UserTier) => {
     const plan =
       tier === 'pro'
@@ -147,6 +183,12 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
         return;
       }
 
+      const blockedUntil = get().authRetryBlockedUntil;
+      if (typeof blockedUntil === 'number' && blockedUntil > Date.now()) {
+        set({ isLoading: false });
+        return;
+      }
+
       set({ isLoading: true });
 
       // First check if user is authenticated before calling subscription API
@@ -168,12 +210,14 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
 
       // Update subscription with data from API, adding computed tier property
       const tier = planToTier(response.subscription.plan);
+      writeSubscriptionAuthRetryBlockedUntil(undefined);
       set({
         subscription: {
           ...response.subscription,
           tier, // Add computed tier for backward compatibility
         },
         lastSyncAt: Date.now(),
+        authRetryBlockedUntil: undefined,
       });
     } catch (error: any) {
       // Check if it's an authentication error
@@ -185,6 +229,12 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       // Check if user account doesn't exist yet in backend (404)
       const isUserNotFound =
         error?.message?.includes('HTTP 404') || error?.message?.includes('User Not Found');
+
+      if (isAuthError) {
+        const blockedUntil = Date.now() + SUBSCRIPTION_AUTH_RETRY_COOLDOWN_MS;
+        writeSubscriptionAuthRetryBlockedUntil(blockedUntil);
+        set({ authRetryBlockedUntil: blockedUntil });
+      }
 
       if (!isAuthError && !isUserNotFound) {
         console.error('Failed to sync subscription status:', error);
@@ -206,7 +256,9 @@ export const useUserContext = create<UserContextState>()((set, get) => ({
       },
       isLoading: false,
       lastSyncAt: undefined,
+      authRetryBlockedUntil: undefined,
     });
+    writeSubscriptionAuthRetryBlockedUntil(undefined);
 
     // Clear any existing localStorage data for user-context
     try {

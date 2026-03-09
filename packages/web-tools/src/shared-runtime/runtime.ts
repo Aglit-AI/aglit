@@ -415,6 +415,18 @@ const sanitizeWindowIdToken = (value: string): string =>
     .replace(/-+/g, '-')
     .replace(/^-+|-+$/g, '');
 
+const deriveCustomToolIdFromCwd = (): string | undefined => {
+  try {
+    const cwdName = path.basename(process.cwd()).trim();
+    if (/^(custom[_-]|seed_custom[_-])/i.test(cwdName)) {
+      return cwdName;
+    }
+  } catch {
+    // Fall back to env-derived IDs when cwd inspection fails.
+  }
+  return undefined;
+};
+
 const isAbsolutePathPortable = (value: string): boolean =>
   path.isAbsolute(value) || /^[a-zA-Z]:[\\/]/.test(value) || value.startsWith('\\\\');
 
@@ -503,8 +515,7 @@ const buildDefaultBrowserWindowId = (): string => {
   const toolId = sanitizeWindowIdToken(resolveCustomToolId()) || 'web-tool';
   const agentId = sanitizeWindowIdToken(resolveAgentId()) || 'agent';
   const sessionId = sanitizeWindowIdToken(resolveSessionId('web-app-tool')) || 'session';
-  const invocationId = sanitizeWindowIdToken(processSessionId) || 'run';
-  const composed = `web-auto-${toolId}-${agentId}-${sessionId}--run-${invocationId}`;
+  const composed = `web-auto-${toolId}-${agentId}-${sessionId}`;
   return composed.slice(0, 160);
 };
 
@@ -665,6 +676,7 @@ export const resetWebToolRuntimeState = (): void => {
 
 const resolveCustomToolId = (): string => {
   return (
+    deriveCustomToolIdFromCwd() ||
     process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID ||
     process.env.CUSTOM_TOOL_ID ||
     process.env.AGLIT_TOOL_ID ||
@@ -960,6 +972,7 @@ const waitForDeferredToolResult = async (params: {
 
 export async function runTool(request: ToolRunRequest): Promise<unknown> {
   const internalCustomToolId =
+    deriveCustomToolIdFromCwd() ||
     toNonEmptyString(process.env.AGLIT_INTERNAL_CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.CUSTOM_TOOL_ID) ||
     toNonEmptyString(process.env.AGLIT_TOOL_ID);
@@ -1011,16 +1024,21 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
     if (action === 'navigate' && !preferActiveTab) {
       const trackedWindowId = toNonEmptyString(webToolExecutionState.windowId);
       const hasTrackedWindow = Boolean(trackedWindowId);
+      const explicitWindowId = toNonEmptyString(requestArgs.windowId);
+      const explicitTabId = toNonEmptyString(requestArgs.tabId);
+      const hasExplicitWindowContext = Boolean(explicitWindowId || explicitTabId);
 
       // First navigate in a tool run: force a deterministic tool-local windowId so each custom
       // tool gets its own browser context. This prevents cross-tool tab clobbering.
-      if (!hasTrackedWindow) {
+      if (!hasTrackedWindow && !hasExplicitWindowContext) {
         const autoWindowId = buildDefaultBrowserWindowId();
         requestArgs.windowId = autoWindowId;
         if (Object.prototype.hasOwnProperty.call(requestArgs, 'tabId')) {
           delete requestArgs.tabId;
         }
         setWindowId(autoWindowId);
+      } else if (!hasTrackedWindow && hasExplicitWindowContext) {
+        setWindowId(explicitWindowId || explicitTabId);
       } else if (!explicitReuseWindow) {
         // After first navigate, keep all navigation pinned to this tool-local tab.
         requestArgs.windowId = trackedWindowId;
@@ -1164,11 +1182,20 @@ export function unwrapToolResult(response: any): any | null {
   const result = response?.data?.result ?? response?.result ?? null;
   if (!result) return null;
   if (result._meta && typeof result._meta === 'object') {
-    const merged: any = { ...result, ...result._meta };
+    const merged: any = { ...result };
+    for (const [key, value] of Object.entries(result._meta)) {
+      if (merged[key] === undefined) {
+        merged[key] = value;
+      }
+    }
     // Some tools stash the structured output under `_meta.result` to avoid polluting the
     // top-level meta namespace. Surface it here for action-tools to consume consistently.
     if (result._meta.result && typeof result._meta.result === 'object') {
-      Object.assign(merged, result._meta.result);
+      for (const [key, value] of Object.entries(result._meta.result as Record<string, unknown>)) {
+        if (merged[key] === undefined) {
+          merged[key] = value;
+        }
+      }
     }
     return merged;
   }

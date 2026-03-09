@@ -55,7 +55,11 @@ export const useConsoleErrorToast = () => {
         'Unchecked runtime.lastError',
         "GET /oauth/user IPC failed: Error invoking remote method 'api': Error: HTTP 401: Not authenticated",
         "GET /subscriptions/status IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
+        "GET /subscriptions/status IPC failed: Error invoking remote method 'api': Error: HTTP 401: ACCESS_TOKEN_EXPIRED",
         "GET /subscriptions/receipts IPC failed: Error invoking remote method 'api': Error: HTTP 401: Authentication required",
+        "GET /subscriptions/receipts IPC failed: Error invoking remote method 'api': Error: HTTP 401: ACCESS_TOKEN_EXPIRED",
+        'Remote sessions SSE stream error: [object Event]',
+        'Electron Security Warning (Insecure Content-Security-Policy)',
         'Session not found: ',
         'xterm.js: Parsing error',
       ];

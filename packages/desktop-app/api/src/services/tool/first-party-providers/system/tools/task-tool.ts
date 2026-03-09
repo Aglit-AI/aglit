@@ -305,6 +305,9 @@ export class TaskTool extends BaseTool {
       name: String(name),
       description: description ? String(description) : undefined,
       categories: Array.isArray(categories) ? categories.map(String) : undefined,
+      source: parseOptionalNonEmptyString(args.source),
+      ...(typeof args.isSystemTask === 'boolean' ? { isSystemTask: args.isSystemTask } : {}),
+      systemTaskKey: parseOptionalNonEmptyString(args.systemTaskKey),
       status: status as TaskStatus | undefined,
       trigger,
       sequence: sequenceWithPreview,
@@ -741,6 +744,12 @@ export class TaskTool extends BaseTool {
       updateRequest.description = String(cleanUpdates.description);
     if (Array.isArray(cleanUpdates.categories))
       updateRequest.categories = cleanUpdates.categories.map(String);
+    if (cleanUpdates.source !== undefined)
+      updateRequest.source = parseOptionalNonEmptyString(cleanUpdates.source);
+    if (typeof cleanUpdates.isSystemTask === 'boolean')
+      updateRequest.isSystemTask = cleanUpdates.isSystemTask;
+    if (cleanUpdates.systemTaskKey !== undefined)
+      updateRequest.systemTaskKey = parseOptionalNonEmptyString(cleanUpdates.systemTaskKey);
     if (cleanUpdates.status !== undefined) updateRequest.status = cleanUpdates.status as TaskStatus;
     if (cleanUpdates.trigger !== undefined) updateRequest.trigger = cleanUpdates.trigger;
     if (cleanUpdates.sequence !== undefined) updateRequest.sequence = cleanUpdates.sequence;

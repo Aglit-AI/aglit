@@ -1,4 +1,10 @@
-import type { LiveStream, ToolAnnotation, VisualFrame } from '@aglit-ai/types';
+import {
+  deriveToolIcon,
+  getToolSchema,
+  type LiveStream,
+  type ToolAnnotation,
+  type VisualFrame,
+} from '@aglit-ai/types';
 
 import { deriveStreamTargetHints, findStreamForToolPreview } from '../../../stores/liveStreamStore';
 
@@ -342,6 +348,24 @@ const resolveMetadataIcon = (metadata?: Record<string, any>): string | null => {
   return null;
 };
 
+const resolveToolDefaultIcon = (normalizedToolId: string): string | null => {
+  const trimmed = toIdentifierString(normalizedToolId);
+  if (!trimmed) {
+    return null;
+  }
+
+  const schema = getToolSchema(trimmed) as Record<string, unknown> | undefined;
+  const schemaIcon = schema?.appIcon;
+  if (typeof schemaIcon === 'string' && schemaIcon.trim().length > 0) {
+    return schemaIcon.trim();
+  }
+
+  const derivedIcon = deriveToolIcon(trimmed);
+  return typeof derivedIcon === 'string' && derivedIcon.trim().length > 0
+    ? derivedIcon.trim()
+    : null;
+};
+
 const parseWindowIdentityFromStreamId = (value: unknown): string | null => {
   const trimmed = toIdentifierString(value);
   if (!trimmed) {
@@ -459,7 +483,7 @@ export const resolveToolPreviewFrame = ({
 
   const metadataLabel = resolveMetadataLabel(metadata);
   const metadataStreamId = resolveMetadataStreamId(metadata);
-  const metadataIcon = resolveMetadataIcon(metadata);
+  const metadataIcon = resolveMetadataIcon(metadata) ?? resolveToolDefaultIcon(normalizedToolId);
   const metadataFrame = resolveFrameFromMetadata(metadata);
 
   const hints = deriveStreamTargetHints(args, metadata ? [metadata] : undefined);

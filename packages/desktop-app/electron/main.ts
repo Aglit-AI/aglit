@@ -1568,6 +1568,17 @@ const attachWebContentsConsoleLogging = (webContents: WebContents | undefined, l
     line: number,
     sourceId: string
   ) => {
+    const ignoredRendererLogPatterns = [
+      'Electron Security Warning (Insecure Content-Security-Policy)',
+      '[SessionOverlay Preload] Ready (multi-window support with lazy sessions)',
+      '🎤 [Preload] Setting up onVoiceCommand listener',
+      '🎤 [Preload:main] Setting up onUserMessage listener',
+      '🎤 [Preload] Removing onVoiceCommand listener',
+    ];
+    if (ignoredRendererLogPatterns.some(pattern => message.includes(pattern))) {
+      return;
+    }
+
     if (rendererConsoleFilter && !message.includes(rendererConsoleFilter)) {
       return;
     }

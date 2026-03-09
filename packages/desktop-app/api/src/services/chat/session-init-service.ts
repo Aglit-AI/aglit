@@ -32,6 +32,7 @@ export interface InitSessionParams {
   context?: string | null;
   aglitReferenceId?: string | null;
   userInitiated?: boolean;
+  autoApproveTools?: boolean;
 }
 
 export interface InitSessionResult {
@@ -68,7 +69,8 @@ export async function initializeAgentSession(
   deps: InitSessionDeps
 ): Promise<InitSessionResult> {
   const initStart = performance.now();
-  const { agentId, provider, model, context, aglitReferenceId, userInitiated } = params;
+  const { agentId, provider, model, context, aglitReferenceId, userInitiated, autoApproveTools } =
+    params;
   const { agentManagementService, systemSettingsService, storageManager, warmSessionManager } =
     deps;
 
@@ -211,6 +213,7 @@ export async function initializeAgentSession(
       context: sessionContext,
       ...(normalizedAglitReferenceId ? { aglitReferenceId: normalizedAglitReferenceId } : {}),
       userInitiated: userInitiated === true,
+      ...(typeof autoApproveTools === 'boolean' ? { autoApproveTools } : {}),
       toolIds: toolIdsSnapshot,
     };
 

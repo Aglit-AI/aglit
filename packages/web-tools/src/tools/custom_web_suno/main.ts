@@ -6,7 +6,13 @@ import path from 'node:path';
 
 import type { SunoToolInput, SunoToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import {
+  runTool,
+  sleep,
+  unwrapToolResult,
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+} from './shared/runtime';
 
 type SunoAction =
   | SunoToolInput['action']
@@ -78,16 +84,90 @@ const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: n
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
 };
 
+const normalizeUrlForTabMatch = (value?: string): string => {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    parsed.hash = '';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
+const getUrlPathname = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).pathname.toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
 const selectTrackedTab = (
   tabs: BrowserTabSummary[],
-  preferredUrl?: string
+  preferredUrl?: string,
+  options?: { preferNewestMatch?: boolean }
 ): BrowserTabSummary | undefined => {
   if (tabs.length === 0) {
     return undefined;
   }
 
   const preferredHost = getUrlHost(preferredUrl);
+  const preferredNormalizedUrl = normalizeUrlForTabMatch(preferredUrl);
+  const preferredPathname = getUrlPathname(preferredUrl);
   if (preferredHost) {
+    const sortNewestFirst = (items: BrowserTabSummary[]) =>
+      [...items].sort(
+        (a, b) => (b.index ?? -1) - (a.index ?? -1) || (b.tabId ?? -1) - (a.tabId ?? -1)
+      );
+    const exactMatches = tabs.filter(
+      tab => normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    const pathnameMatches = tabs.filter(
+      tab => !!preferredPathname && getUrlPathname(tab.url) === preferredPathname
+    );
+    const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+
+    if (options?.preferNewestMatch) {
+      const newestExact = sortNewestFirst(exactMatches)[0];
+      if (newestExact) {
+        return newestExact;
+      }
+      const newestPath = sortNewestFirst(pathnameMatches)[0];
+      if (newestPath) {
+        return newestPath;
+      }
+      const newestHost = sortNewestFirst(hostMatches)[0];
+      if (newestHost) {
+        return newestHost;
+      }
+    }
+
+    const exactActive = tabs.find(
+      tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    if (exactActive) {
+      return exactActive;
+    }
+
+    const exactTab = exactMatches[0];
+    if (exactTab) {
+      return exactTab;
+    }
+
+    const pathActive = tabs.find(
+      tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
+    );
+    if (pathActive) {
+      return pathActive;
+    }
+
+    const pathTab = pathnameMatches[0];
+    if (pathTab) {
+      return pathTab;
+    }
+
     const matchingActive = tabs.find(
       tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
     );
@@ -95,7 +175,7 @@ const selectTrackedTab = (
       return matchingActive;
     }
 
-    const matchingTab = tabs.find(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+    const matchingTab = hostMatches[0];
     if (matchingTab) {
       return matchingTab;
     }
@@ -243,7 +323,9 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
   const tabs = await listBrowserTabs(windowId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url);
+  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
+    preferNewestMatch: !Object.keys(trackedTarget).length,
+  });
   const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
 
   let resolvedUrl = navResult.url || url;
@@ -438,18 +520,15 @@ const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> =
     });
     const result = unwrapToolResult(response) || {};
     const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    const normalizedTabs = tabs
+    return tabs
       .filter((tab: any) => tab && typeof tab === 'object')
       .map((tab: any) => ({
         url: parseString(tab.url),
         title: parseString(tab.title),
-        active: tab.active === true,
+        active: tab.active === true || tab.isActive === true,
         tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
         index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
-    const trackedTab = normalizedTabs.find(tab => tab.active && typeof tab.tabId === 'number');
-    rememberTrackedTabId(windowId, trackedTab?.tabId);
-    return normalizedTabs;
   } catch {
     return [];
   }
@@ -528,18 +607,273 @@ const navigateBackToContinueUrl = async (
   }
 };
 
+type LoginSurfaceState = {
+  url?: string;
+  title?: string;
+  loginButtonVisible: boolean;
+  providerButtonVisible: boolean;
+  googleButtonVisible: boolean;
+  chooserVisible: boolean;
+};
+
+const readLoginSurfaceState = async (windowId: string): Promise<LoginSurfaceState> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const text = (el) => String(el?.textContent || '').replace(/\\s+/g, ' ').trim();
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const all = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el));
+  const combinedTexts = all.map((el) => {
+    const value =
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+        ? String(el.value || '')
+        : String(el.getAttribute?.('value') || '');
+    return lower([
+      text(el),
+      el.getAttribute?.('aria-label') || '',
+      el.getAttribute?.('title') || '',
+      value,
+      el.getAttribute?.('href') || ''
+    ].join(' '));
+  });
+  const loginButtonVisible = combinedTexts.some((value) =>
+    value.includes('log in') || value.includes('login') || value.includes('sign in')
+  );
+  const googleButtonVisible = combinedTexts.some((value) =>
+    value.includes('google') &&
+    (value.includes('continue') || value.includes('sign in') || value.includes('login') || value.includes('log in'))
+  );
+  const providerButtonVisible = combinedTexts.some((value) =>
+    (value.includes('google') || value.includes('apple') || value.includes('facebook')) &&
+    (value.includes('continue') || value.includes('sign in') || value.includes('login') || value.includes('log in'))
+  );
+  return {
+    url: location.href,
+    title: document.title,
+    loginButtonVisible,
+    providerButtonVisible,
+    googleButtonVisible,
+    chooserVisible: String(location.hostname || '').toLowerCase().includes('accounts.google.com'),
+  };
+})()`;
+
+  const result = await runBrowserScript(windowId, script, 'Suno login assist: read login surface');
+  if (result && typeof result === 'object') {
+    return {
+      url: parseString((result as any).url),
+      title: parseString((result as any).title),
+      loginButtonVisible: (result as any).loginButtonVisible === true,
+      providerButtonVisible: (result as any).providerButtonVisible === true,
+      googleButtonVisible: (result as any).googleButtonVisible === true,
+      chooserVisible: (result as any).chooserVisible === true,
+    };
+  }
+  return {
+    loginButtonVisible: false,
+    providerButtonVisible: false,
+    googleButtonVisible: false,
+    chooserVisible: false,
+  };
+};
+
+const loginSurfaceProgressed = (
+  before: LoginSurfaceState,
+  after: LoginSurfaceState,
+  options?: { requireGoogleChooser?: boolean }
+): boolean => {
+  if (options?.requireGoogleChooser) {
+    return (
+      after.chooserVisible ||
+      /accounts\.google\.com/i.test(after.url || '') ||
+      ((after.url || '') !== (before.url || '') && /google|auth|oauth/i.test(after.url || ''))
+    );
+  }
+
+  return (
+    after.chooserVisible ||
+    (!before.providerButtonVisible && after.providerButtonVisible) ||
+    (!before.googleButtonVisible && after.googleButtonVisible) ||
+    (after.url || '') !== (before.url || '') ||
+    (after.title || '') !== (before.title || '')
+  );
+};
+
+const performViewportClick = async (
+  windowId: string,
+  target: Record<string, unknown>,
+  reason: string
+): Promise<boolean> => {
+  const centerX = parseNumber(target.centerX);
+  const centerY = parseNumber(target.centerY);
+  const viewportWidth = parseNumber(target.viewportWidth);
+  const viewportHeight = parseNumber(target.viewportHeight);
+  if (
+    centerX === undefined ||
+    centerY === undefined ||
+    viewportWidth === undefined ||
+    viewportHeight === undefined
+  ) {
+    return false;
+  }
+
+  try {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'click',
+        ...buildBrowserTargetArgs(windowId),
+        x: centerX,
+        y: centerY,
+        screenshotWidth: viewportWidth,
+        screenshotHeight: viewportHeight,
+        clickType: 'left',
+      },
+      reason,
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const dispatchDomClick = async (
+  windowId: string,
+  matcherKind: 'login' | 'provider' | 'signout',
+  provider?: 'google' | 'apple' | 'facebook'
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const kind = ${JSON.stringify('__MATCHER_KIND__')};
+  const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
+  const lower = (s) => (s || '').toLowerCase();
+  const text = (el) => String(el?.textContent || '').replace(/\\s+/g, ' ').trim();
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const combinedFor = (el) => {
+    const value =
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+        ? String(el.value || '')
+        : String(el.getAttribute?.('value') || '');
+    return lower([
+      text(el),
+      el.getAttribute?.('aria-label') || '',
+      el.getAttribute?.('title') || '',
+      value,
+      el.getAttribute?.('href') || ''
+    ].join(' '));
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
+  const pick = candidates.find((el) => {
+    const combined = combinedFor(el);
+    if (kind === 'login') {
+      return combined.includes('log in') || combined.includes('login') || combined.includes('sign in');
+    }
+    if (kind === 'signout') {
+      return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
+    }
+    return (
+      combined.includes(provider) &&
+      (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
+    );
+  });
+  if (!pick) return { clicked: false };
+  const label = (text(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  const events = ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  for (const eventName of events) {
+    try {
+      pick.dispatchEvent(new MouseEvent(eventName, { bubbles: true, cancelable: true, view: window }));
+    } catch {}
+  }
+  try {
+    if (pick instanceof HTMLElement) {
+      pick.click();
+    }
+  } catch {}
+  return { clicked: true, label: label || null };
+})()`
+    .replace('__MATCHER_KIND__', matcherKind)
+    .replace('__PROVIDER__', provider || '');
+
+  const result = await runBrowserScript(windowId, script, 'Suno login assist: DOM click fallback');
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
 const clickLoginButton = async (
   windowId: string
 ): Promise<{ clicked: boolean; label?: string | null }> => {
   const script = `(async () => {
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
   const pick = candidates.find((el) => {
     const t = lower(txt(el));
     const aria = lower(el.getAttribute?.('aria-label') || '');
     const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+    const value = lower(el.getAttribute?.('value') || '');
+    const combined = [t, aria, title, value].join(' ');
     return (
       combined === 'log in' ||
       combined === 'login' ||
@@ -549,22 +883,76 @@ const clickLoginButton = async (
       combined.includes(' sign in')
     );
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
-  const result = await runBrowserScript(windowId, script, 'Suno login assist: click sign in');
-  if (result && typeof result === 'object') {
-    return {
-      clicked: (result as any).clicked === true,
-      label: parseString((result as any).label) || null,
-    };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const before = await readLoginSurfaceState(windowId).catch(() => ({
+      loginButtonVisible: true,
+      providerButtonVisible: false,
+      googleButtonVisible: false,
+      chooserVisible: false,
+    }));
+    const result = await runBrowserScript(windowId, script, 'Suno login assist: click sign in');
+    if (result && typeof result === 'object') {
+      const label = parseString((result as any).label) || null;
+      const nativeClicked = await performViewportClick(
+        windowId,
+        result as Record<string, unknown>,
+        'Suno login assist: native click sign in'
+      );
+      if (nativeClicked) {
+        await sleep(900);
+        const afterNative = await readLoginSurfaceState(windowId).catch(() => before);
+        if (loginSurfaceProgressed(before, afterNative)) {
+          return { clicked: true, label };
+        }
+      }
+
+      const domClicked = await dispatchDomClick(windowId, 'login');
+      if (domClicked.clicked) {
+        await sleep(900);
+        const afterDom = await readLoginSurfaceState(windowId).catch(() => before);
+        if (loginSurfaceProgressed(before, afterDom)) {
+          return { clicked: true, label: domClicked.label || label };
+        }
+      }
+
+      await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'navigate',
+          ...buildBrowserTargetArgs(windowId),
+          url: `${BASE_URL}/sign-in?redirect_url=${encodeURIComponent(`${BASE_URL}/create`)}`,
+          timeout_ms: NAVIGATION_TIMEOUT_MS,
+          openInBackground: true,
+          background: true,
+          active: false,
+        },
+        reason: 'Suno login assist: direct sign-in route fallback',
+        timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+      }).catch(() => null);
+      await sleep(1200);
+      const afterNavigate = await readLoginSurfaceState(windowId).catch(() => before);
+      if (loginSurfaceProgressed(before, afterNavigate)) {
+        return { clicked: true, label: domClicked.label || label || 'Sign In' };
+      }
+
+      if ((result as any).found === true) {
+        return { clicked: nativeClicked || domClicked.clicked, label: domClicked.label || label };
+      }
+    }
+    await sleep(700);
   }
   return { clicked: false };
 };
@@ -577,37 +965,105 @@ const clickContinueWithProvider = async (
   const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
   const pick = candidates.find((el) => {
     const t = lower(txt(el));
     const aria = lower(el.getAttribute?.('aria-label') || '');
     const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+    const value = lower(el.getAttribute?.('value') || '');
+    const combined = [t, aria, title, value].join(' ');
     return (
       combined.includes(provider) &&
       (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
     );
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`.replace('__PROVIDER__', provider);
-  const result = await runBrowserScript(
-    windowId,
-    script,
-    `Suno login assist: click continue with ${provider}`
-  );
-  if (result && typeof result === 'object') {
-    return {
-      clicked: (result as any).clicked === true,
-      label: parseString((result as any).label) || null,
-    };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const before = await readLoginSurfaceState(windowId).catch(() => ({
+      loginButtonVisible: false,
+      providerButtonVisible: true,
+      googleButtonVisible: provider === 'google',
+      chooserVisible: false,
+    }));
+    const result = await runBrowserScript(
+      windowId,
+      script,
+      `Suno login assist: click continue with ${provider}`
+    );
+    if (result && typeof result === 'object') {
+      const label = parseString((result as any).label) || null;
+      const nativeClicked = await performViewportClick(
+        windowId,
+        result as Record<string, unknown>,
+        `Suno login assist: native click continue with ${provider}`
+      );
+      if (nativeClicked) {
+        await sleep(1200);
+        const afterNative = await readLoginSurfaceState(windowId).catch(() => before);
+        if (
+          loginSurfaceProgressed(before, afterNative, {
+            requireGoogleChooser: provider === 'google',
+          })
+        ) {
+          return { clicked: true, label };
+        }
+      }
+
+      const domClicked = await dispatchDomClick(windowId, 'provider', provider);
+      if (domClicked.clicked) {
+        await sleep(1200);
+        const afterDom = await readLoginSurfaceState(windowId).catch(() => before);
+        if (
+          loginSurfaceProgressed(before, afterDom, {
+            requireGoogleChooser: provider === 'google',
+          })
+        ) {
+          return { clicked: true, label: domClicked.label || label };
+        }
+      }
+
+      if ((result as any).found === true) {
+        return { clicked: nativeClicked || domClicked.clicked, label: domClicked.label || label };
+      }
+    }
+    await sleep(800);
   }
   return { clicked: false };
 };
@@ -621,28 +1077,88 @@ const clickSignOutButton = async (
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
   const pick = candidates.find((el) => {
     const t = lower(txt(el));
     const aria = lower(el.getAttribute?.('aria-label') || '');
     const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+    const value = lower(el.getAttribute?.('value') || '');
+    const combined = [t, aria, title, value].join(' ');
     return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
   const result = await runBrowserScript(windowId, script, 'Suno login assist: click sign out');
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let clicked = false;
+    if (
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'Suno login assist: native click sign out',
+          timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+        });
+        clicked = true;
+      } catch {
+        clicked = false;
+      }
+    }
     return {
-      clicked: (result as any).clicked === true,
+      clicked,
       label: parseString((result as any).label) || null,
     };
   }
@@ -725,19 +1241,22 @@ const selectGoogleAccountIfVisible = async (
   const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
   let selected = false;
   let selectedEmail = '';
+  let centerX = null;
+  let centerY = null;
+  let viewportWidth = null;
+  let viewportHeight = null;
 
   const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
   if (shouldSelect && chooserVisible && clickable.length > 0) {
     try {
       clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
     } catch {}
-    try {
-      clickable[0].el.click();
-      selected = true;
-      selectedEmail = clickable[0].email;
-    } catch {
-      selected = false;
-    }
+    const rect = clickable[0].el.getBoundingClientRect();
+    centerX = Math.round(rect.left + rect.width / 2);
+    centerY = Math.round(rect.top + rect.height / 2);
+    viewportWidth = Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0);
+    viewportHeight = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
+    selectedEmail = clickable[0].email;
   }
 
   return {
@@ -746,6 +1265,10 @@ const selectGoogleAccountIfVisible = async (
     accounts,
     selected,
     selectedEmail,
+    centerX,
+    centerY,
+    viewportWidth,
+    viewportHeight,
   };
 })()`;
   const result = await runBrowserScript(
@@ -754,13 +1277,45 @@ const selectGoogleAccountIfVisible = async (
     'Suno login assist: list Google accounts'
   );
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let selected = false;
+    if (
+      options?.autoSelect === true &&
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'Suno login assist: select Google account',
+          timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+        });
+        selected = true;
+      } catch {
+        selected = false;
+      }
+    }
     return {
       chooserVisible: (result as any).chooserVisible === true,
       accountCount: parseNumber((result as any).accountCount) || 0,
       accounts: Array.isArray((result as any).accounts)
         ? (result as any).accounts.map((value: unknown) => String(value))
         : [],
-      selected: (result as any).selected === true,
+      selected,
       selectedEmail: parseString((result as any).selectedEmail) || undefined,
     };
   }
@@ -779,8 +1334,18 @@ const runGoogleLoginAssist = async (
   forceRelogin = false
 ): Promise<Record<string, string>> => {
   const tabsBefore = await listBrowserTabs(windowId);
-  const clickedLogin = await clickLoginButton(windowId);
-  await sleep(700);
+  let surfaceState = await readLoginSurfaceState(windowId).catch(() => ({
+    loginButtonVisible: true,
+    providerButtonVisible: false,
+    googleButtonVisible: false,
+    chooserVisible: false,
+  }));
+  let clickedLogin = { clicked: false, label: null as string | null };
+  if (!surfaceState.providerButtonVisible && !surfaceState.chooserVisible) {
+    clickedLogin = await clickLoginButton(windowId);
+    await sleep(900);
+    surfaceState = await readLoginSurfaceState(windowId).catch(() => surfaceState);
+  }
 
   const signOutResult = forceRelogin
     ? await clickSignOutButton(windowId).catch(() => ({ clicked: false, label: null }))
@@ -793,6 +1358,13 @@ const runGoogleLoginAssist = async (
   const providerClicks: Record<string, { clicked: boolean; label?: string | null }> = {};
   let selectedProvider = '';
   for (const provider of providerOrder) {
+    if (
+      provider === 'google' &&
+      !surfaceState.googleButtonVisible &&
+      !surfaceState.providerButtonVisible
+    ) {
+      surfaceState = await readLoginSurfaceState(windowId).catch(() => surfaceState);
+    }
     const result = await clickContinueWithProvider(windowId, provider).catch(() => ({
       clicked: false,
       label: null,
@@ -803,7 +1375,7 @@ const runGoogleLoginAssist = async (
       await sleep(900);
       break;
     }
-    await sleep(300);
+    await sleep(500);
   }
 
   const tabsAfter = await listBrowserTabs(windowId);
@@ -817,23 +1389,7 @@ const runGoogleLoginAssist = async (
       /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(url)
     ) || '';
 
-  if (!selectedProvider && !oauthUrl) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        ...buildBrowserTargetArgs(windowId),
-        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
-        timeout_ms: NAVIGATION_TIMEOUT_MS,
-        openInBackground: true,
-      },
-      reason: 'Suno login assist: open Google Account Chooser',
-      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
-    }).catch(() => null);
-    await sleep(700);
-  }
-
-  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
     () => ({
       chooserVisible: false,
       accountCount: 0,
@@ -843,34 +1399,6 @@ const runGoogleLoginAssist = async (
     })
   );
   let pageInfo = await getPageInfo(windowId, 'Suno login assist page info');
-  const chooserBadRequest =
-    /error 400|bad request/i.test(pageInfo.title || '') ||
-    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
-      /error/i.test(pageInfo.title || '') &&
-      accountPick.accountCount === 0);
-  if (chooserBadRequest) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        ...buildBrowserTargetArgs(windowId),
-        url: 'https://accounts.google.com/AccountChooser',
-        timeout_ms: NAVIGATION_TIMEOUT_MS,
-        openInBackground: true,
-      },
-      reason: 'Suno login assist: recover Google AccountChooser from bad request',
-      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
-    }).catch(() => null);
-    await sleep(700);
-    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
-      chooserVisible: false,
-      accountCount: 0,
-      accounts: [],
-      selected: false,
-      selectedEmail: undefined as string | undefined,
-    }));
-    pageInfo = await getPageInfo(windowId, 'Suno login assist page info after recovery');
-  }
   if (accountPick.selected) {
     selectedProvider = 'google';
     await sleep(900);
@@ -2759,6 +3287,8 @@ const downloadAudio = async (
 };
 
 const run = async () => {
+  resetWebToolRuntimeState();
+  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
@@ -2814,6 +3344,21 @@ const run = async () => {
     await sleep(input.waitMs);
   }
 
+  let data: SunoToolOutput['data'] | undefined;
+
+  if (input.action === 'open') {
+    const loginState = await checkSunoLoginState(nav.windowId).catch(() => ({
+      loggedOut: false,
+      reason: 'login_state_unavailable',
+    }));
+    data = {
+      loggedOut: loginState.loggedOut,
+      loginReason: loginState.reason || null,
+      ready: !loginState.loggedOut,
+      needsLogin: loginState.loggedOut,
+    } as any;
+  }
+
   if (input.action === 'generate_song' || input.action === 'generate_from_audio') {
     const loginState = await checkSunoLoginState(nav.windowId).catch(() => ({
       loggedOut: false,
@@ -2824,7 +3369,6 @@ const run = async () => {
     }
   }
 
-  let data: SunoToolOutput['data'] | undefined;
   let resultSongUrl: string | undefined;
   let resultSongId: string | undefined;
   let downloadedFilePath: string | undefined;

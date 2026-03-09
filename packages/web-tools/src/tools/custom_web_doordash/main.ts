@@ -66,6 +66,7 @@ type DoorDashToolOutput = {
 
 type NavigationResult = {
   windowId: string;
+  tabId?: number;
   appId?: string;
   url?: string;
   title?: string;
@@ -98,6 +99,15 @@ const DEFAULT_WAIT_MS = 1500;
 const PAGE_WAIT_MS = 1400;
 const NAVIGATION_TIMEOUT_MS = 8000;
 const NAVIGATION_TOOL_TIMEOUT_MS = 15000;
+const trackedTabIdsByWindowId = new Map<string, number>();
+
+type BrowserTabSummary = {
+  url?: string;
+  title?: string;
+  active?: boolean;
+  tabId?: number;
+  index?: number;
+};
 
 const parseString = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
@@ -124,6 +134,144 @@ const isTimeoutError = (error: unknown): boolean => {
   const message = error instanceof Error ? error.message : String(error);
   const normalized = message.toLowerCase();
   return normalized.includes('timed out') || normalized.includes('timeout');
+};
+
+const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
+  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
+    trackedTabIdsByWindowId.set(windowId, tabId);
+    return tabId;
+  }
+  return trackedTabIdsByWindowId.get(windowId);
+};
+
+const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
+  const tabId = trackedTabIdsByWindowId.get(windowId);
+  return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
+};
+
+const normalizeUrlForTabMatch = (value?: string): string => {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    parsed.hash = '';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
+const getUrlPathname = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).pathname.toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
+const getUrlHost = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).hostname.toLowerCase();
+  } catch {
+    return '';
+  }
+};
+
+const matchesContinueUrlHost = (value: string | undefined, continueUrl: string): boolean => {
+  const currentHost = getUrlHost(value);
+  const targetHost = getUrlHost(continueUrl);
+  if (!currentHost || !targetHost) return false;
+  return (
+    currentHost === targetHost ||
+    currentHost.endsWith(`.${targetHost}`) ||
+    targetHost.endsWith(`.${currentHost}`)
+  );
+};
+
+const selectTrackedTab = (
+  tabs: BrowserTabSummary[],
+  preferredUrl?: string,
+  options?: { preferNewestMatch?: boolean }
+): BrowserTabSummary | undefined => {
+  if (tabs.length === 0) {
+    return undefined;
+  }
+
+  const preferredNormalizedUrl = normalizeUrlForTabMatch(preferredUrl);
+  const preferredPathname = getUrlPathname(preferredUrl);
+
+  const sortNewestFirst = (items: BrowserTabSummary[]) =>
+    [...items].sort(
+      (a, b) => (b.index ?? -1) - (a.index ?? -1) || (b.tabId ?? -1) - (a.tabId ?? -1)
+    );
+
+  const exactMatches = tabs.filter(
+    tab => normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+  );
+  const pathnameMatches = tabs.filter(
+    tab => !!preferredPathname && getUrlPathname(tab.url) === preferredPathname
+  );
+  const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+
+  if (options?.preferNewestMatch) {
+    const newestExact = sortNewestFirst(exactMatches)[0];
+    if (newestExact) return newestExact;
+    const newestPath = sortNewestFirst(pathnameMatches)[0];
+    if (newestPath) return newestPath;
+    const newestHost = sortNewestFirst(hostMatches)[0];
+    if (newestHost) return newestHost;
+  }
+
+  const activeExact = tabs.find(
+    tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+  );
+  if (activeExact) return activeExact;
+
+  const exactMatch = exactMatches[0];
+  if (exactMatch) return exactMatch;
+
+  const activePath = tabs.find(
+    tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
+  );
+  if (activePath) return activePath;
+
+  const pathnameMatch = pathnameMatches[0];
+  if (pathnameMatch) return pathnameMatch;
+
+  const activeHost = tabs.find(
+    tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
+  );
+  if (activeHost) return activeHost;
+
+  const hostMatch = hostMatches[0];
+  if (hostMatch) return hostMatch;
+
+  return tabs.find(tab => tab.active) || tabs[tabs.length - 1];
+};
+
+const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> => {
+  try {
+    const response = await runTool({
+      toolName: 'p1_browser',
+      args: { action: 'list_tabs', windowId },
+      reason: 'List browser tabs for DoorDash tab tracking',
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    const result = unwrapToolResult(response) || {};
+    const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
+    return tabs
+      .filter((tab: any) => tab && typeof tab === 'object')
+      .map((tab: any) => ({
+        url: parseString(tab.url),
+        title: parseString(tab.title),
+        active: tab.active === true || tab.isActive === true,
+        tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
+        index: typeof tab.index === 'number' ? tab.index : undefined,
+      }));
+  } catch {
+    return [];
+  }
 };
 
 const normalizeInput = (raw: Record<string, unknown>): NormalizedInput => {
@@ -157,6 +305,13 @@ const navigateTo = async (
   reason: string,
   allowTimeout: boolean = false
 ): Promise<NavigationResult> => {
+  const explicitBrowserTargetProvided = Boolean(input.windowId);
+  const trackedTarget =
+    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
+      ? buildBrowserTargetArgs(input.windowId)
+      : input.windowId
+        ? { windowId: input.windowId }
+        : {};
   let navResponse: unknown;
   try {
     navResponse = await runTool({
@@ -168,7 +323,7 @@ const navigateTo = async (
         openInBackground: true,
         background: true,
         active: false,
-        ...(input.windowId ? { windowId: input.windowId } : {}),
+        ...trackedTarget,
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
@@ -191,8 +346,15 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
 
+  const tabs = await listBrowserTabs(windowId);
+  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
+    preferNewestMatch: !explicitBrowserTargetProvided,
+  });
+  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
+
   return {
     windowId,
+    ...(typeof tabId === 'number' ? { tabId } : {}),
     appId: navResult.appId,
     url: navResult.url || url,
     title: navResult.title,
@@ -204,7 +366,7 @@ const navigateTo = async (
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
   const response = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'execute_javascript', windowId, code },
+    args: { action: 'execute_javascript', ...buildBrowserTargetArgs(windowId), code },
     reason,
     timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   });
@@ -274,6 +436,34 @@ const clickNextPage = async (windowId: string | undefined, page: number): Promis
 
 const buildSearchUrl = (query: string): string => {
   return `${BASE_URL}/search/store/${encodeURIComponent(query)}`;
+};
+
+const normalizeRestaurantName = (value?: string | null): string =>
+  (value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(restaurant|grill|bar|kitchen|cafe|and|the)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const restaurantTitlesLikelyMatch = (
+  expectedTitle?: string | null,
+  actualTitle?: string | null
+): boolean => {
+  const expected = normalizeRestaurantName(expectedTitle);
+  const actual = normalizeRestaurantName(actualTitle);
+  if (!expected || !actual) return true;
+  if (expected === actual || expected.includes(actual) || actual.includes(expected)) {
+    return true;
+  }
+  const expectedTokens = new Set(expected.split(' ').filter(token => token.length >= 3));
+  const actualTokens = new Set(actual.split(' ').filter(token => token.length >= 3));
+  if (expectedTokens.size === 0 || actualTokens.size === 0) return false;
+  let shared = 0;
+  for (const token of expectedTokens) {
+    if (actualTokens.has(token)) shared += 1;
+  }
+  return shared >= Math.min(2, expectedTokens.size, actualTokens.size);
 };
 
 const collectRestaurants = async (windowId: string): Promise<DoorDashRestaurant[]> => {
@@ -850,6 +1040,10 @@ const run = async () => {
 
     const loginState = await detectLoginState(nav.windowId);
     const menu = await collectRestaurantMenu(nav.windowId);
+    const restaurantMismatch = !restaurantTitlesLikelyMatch(
+      selectedRestaurant.title,
+      menu.restaurant?.title
+    );
     const desiredItems = buildDesiredItems(
       input.items,
       menu.topDishes,
@@ -870,7 +1064,10 @@ const run = async () => {
     let itemsAdded: DoorDashCartItemResult[] = [];
     let itemsSkipped: DoorDashCartItemResult[] = [];
 
-    if (loginState === 'signed_in' && desiredItems.length > 0) {
+    if (restaurantMismatch) {
+      note =
+        'DoorDash opened a restaurant page that does not plausibly match the intended place. Returning checklist context only and not attempting any add-to-cart flow.';
+    } else if (loginState === 'signed_in' && desiredItems.length > 0) {
       const cartResults = await addItemsToCart(nav.windowId, desiredItems);
       itemsAdded = cartResults.itemsAdded;
       itemsSkipped = cartResults.itemsSkipped;

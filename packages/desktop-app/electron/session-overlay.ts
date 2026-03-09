@@ -92,10 +92,13 @@ const PRELOAD_POOL_SIZE = 1;
 // Note: Dialog panels are now per-window (stored in AvatarWindowState.dialogPanelWindow)
 
 const shouldLogRendererMessage = (level: number, message: string): boolean => {
+  if (message.includes('Electron Security Warning (Insecure Content-Security-Policy)')) {
+    return false;
+  }
   if (level >= 1) {
     return true;
   }
-  return message.includes('[') || message.includes('🎤') || message.includes('Error');
+  return message.includes('Error');
 };
 
 const logRendererConsoleMessage = (
@@ -295,6 +298,7 @@ export function sweepOrphanOverlayWindows(): {
 
 const buildUninitializedOverlayState = () => ({
   isActive: false,
+  isPreloaded: true,
   agentId: null,
   sessionId: null,
   mode: undefined as 'text' | 'voice' | undefined,
@@ -2001,9 +2005,6 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
   // Check preloaded windows first - they intentionally have no session mapping yet.
   for (const preloadWindow of state.preloadedWindows) {
     if (!preloadWindow.isDestroyed() && preloadWindow.webContents === sender) {
-      console.log(
-        `[SessionOverlay] IPC from preloaded window ${senderId} (not yet assigned to session)`
-      );
       return {
         window: preloadWindow,
         agentId: '',
@@ -2040,18 +2041,6 @@ function findSenderWindowState(sender: Electron.WebContents): AvatarWindowState 
     }
   }
 
-  // Debug: log what's in the windows map
-  console.log(
-    `[SessionOverlay] Sender ${senderId} NOT in windows map. Windows:`,
-    Array.from(state.windows.entries())
-      .map(([k, v]) => `${k}:${v.window.webContents?.id}`)
-      .join(', ') || 'empty'
-  );
-
-  console.log(
-    `[SessionOverlay] Sender ${senderId} not found anywhere. Preloaded pool:`,
-    state.preloadedWindows.map(w => w.webContents?.id).join(', ') || 'empty'
-  );
   return null;
 }
 
@@ -2327,9 +2316,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           // waiting for lazy session creation. Those windows still need agent/mode state
           // from get-state as a fallback if the init event was missed.
           if (sender.windowKey === 'preloaded') {
-            console.log(
-              '[SessionOverlay] getState called from preloaded window - returning uninitialized state'
-            );
             return buildUninitializedOverlayState();
           }
           sessionIdOrKey = sender.windowKey;
@@ -2337,9 +2323,6 @@ export function setupSessionOverlayHandlers(mainWindow: BrowserWindow): void {
           const senderUrl = _event.sender.getURL();
           const isOverlayCaller = isAllowedOverlayRoute(senderUrl, 'session-overlay.html');
           if (isOverlayCaller) {
-            console.log(
-              '[SessionOverlay] getState sender not mapped yet for overlay - returning uninitialized state'
-            );
             return buildUninitializedOverlayState();
           }
         }

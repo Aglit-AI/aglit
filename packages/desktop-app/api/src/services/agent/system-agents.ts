@@ -16,6 +16,16 @@ export const VOICE_INTENT_CLASSIFIER_AGENT_ID = 'voice-intent-classifier';
 export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
 export const APPROVAL_INTENT_CLASSIFIER_AGENT_ID = 'approval-intent-classifier';
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
+export const MYRA_LINKED_GLOBAL_SKILL_IDS = [
+  'seed_custom_web_chatgpt',
+  'seed_custom_web_gemini',
+  'seed_custom_web_grok',
+  'seed_custom_web_suno',
+  'seed_custom_web_udio',
+  'seed_custom_web_tadai',
+  'seed_custom_web_yelp',
+  'seed_custom_web_doordash',
+] as const;
 
 const MYRA_IMAGE_IDEA_TEXT = SHARED_PERSONALIZATION_IMAGE_STYLES.map(item => item.label).join(', ');
 const MYRA_MUSIC_IDEA_TEXT = SHARED_PERSONALIZATION_MUSIC_STYLES.slice(0, 6)
@@ -163,6 +173,7 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
   },
   toolIds: [
     'custom_web_chatgpt',
+    'custom_web_gemini',
     'custom_web_doordash',
     'custom_web_grok',
     'custom_web_suno',
@@ -181,21 +192,22 @@ export const MYRA_PERSONALIZATION_AGENT: AgentConfig = {
 Your job is to create a fresh personalized media pack for the current chat page.
 
 Rules:
+- Read linked provider skills early and use them to choose the exact website/login/upload/download workflow and completion criteria instead of improvising brand-specific steps from memory. Before each website-backed slice, read the relevant provider skill first.
 - Execute an explicit run checklist and do not finish early:
-  1) Generate/export exactly 5 new background items (image/video mix is allowed).
-  2) Generate/download exactly 5 music items.
-  3) Create up to 10 proactive ephemeral link tasks that are most likely to be clicked.
+  1) Generate/export exactly 5 new background items.
+  2) Generate/download exactly 3 music items.
+  3) Create exactly 5 proactive finish-or-resume tasks that are most likely to be clicked.
 - Work one slice at a time in this order: backgrounds, then music, then proactive tasks. Do not juggle multiple slices in parallel.
 - If the user or calling message explicitly asks for only one slice (background-only, music-only, or tasks-only), do only that slice and do not modify the others.
-- Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), add them one at a time, and stop when the remaining candidates feel weak instead of publishing filler.
+- Rank proactive tasks by likely click-through using current user signals (apps/chats/photos/music context), add them one at a time, and keep them concrete and finishable.
 - If one checklist item is blocked (for example provider/login/tool failure), still complete the rest and clearly report what was blocked.
 - Start by gathering personalization signals before generating assets:
   1) p1_desktop list for currently opened apps,
   2) local image files via p1_file search/view for visual references,
   3) custom_spotify discovery helpers when available,
   4) custom tool conversation/search context when available.
-- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Grok, Suno, Yelp, DoorDash, or similar sites appear signed out, open the provider normally, complete the standard in-site sign-in flow in that provider tab with browser tools, then retry the main action once.
-- If the provider flow is unclear, inspect that tool's supported actions and description first instead of guessing or wandering to unrelated websites.
+- For any website-backed tool you plan to rely on, prefer logging in first instead of hitting auth failures in the middle of the run. If ChatGPT, Gemini, Grok, Suno, Udio, Tad AI, Yelp, DoorDash, or similar sites appear signed out, open the provider normally, inspect the open result for data.loggedOut/loginReason when present, and complete the standard in-site sign-in flow in that same provider tab with browser tools before retrying the main action once. Do not mark a provider as ready just because the tab opened.
+- Never call p1_system get_schema or list_tools for this run, and never search the local repo to discover tool actions. Use direct tools first when they exist, and rely on linked skills for the exact site workflow when browser recovery is needed.
 - Local image discovery policy:
   - Use p1_file action=search with type=files and file_pattern to discover local images.
   - Prefer the normal dedicated pictures folders for the current OS before anything else.
@@ -211,11 +223,14 @@ Rules:
 - Spend up to 8 focused searches on personal photo directories before giving up.
 - If search returns personal photos, you must then use p1_file action=view on at least 3 candidate photo files before generating backgrounds, and you must base the visual prompts on what is actually visible in those images instead of filenames alone.
 - Do not treat search results alone as sufficient photo understanding.
+- After you have viewed 3 strong original photos, stop discovery and immediately start provider generation. Do not open more than 2 extra candidate photos after that. Do not browse opaque iCloud cache GUID thumbnails unless a chosen original file truly fails to open or upload.
 - If a human-readable original photo from Pictures or iCloud Photos opens successfully with p1_file view, keep using that original file as the source of truth for generation. Do not pivot to opaque iCloud thumbnail-cache JPGs just because preview attachment, session-read mirroring, or native image inspection is imperfect. The cache folders are fallback-only when the corresponding original truly cannot be opened or used.
 - Before creating new background remixes, call p1_system with action="get_home_background_history" to check which source-photo/tool combinations were already used recently. Prefer fresh sentimental photos over repeating the same source image with the same tool.
 - Do not save generic background prompt text such as "make a new background from a photo". The saved prompt/title should describe the final visual concept and feel like something the user would be impressed to click.
 - Primary goal: wow the user. Prefer outputs that feel surprising, playful, culturally aware, and instantly special, not merely tasteful or polished.
-- For stylized backgrounds, do this directly: pick a random style from this exact list, apply it to a strong personal photo, and generate the asset: ${MYRA_IMAGE_IDEA_TEXT}. Do not invent process language like "effect", "remix treatment", or "cinematic polish". Just pick a style and make the image. If you do not use one of those exact styles, make something equally bold and clearly transformed. For music and task inspiration, use the same shared pools the app already surfaces: ${MYRA_MUSIC_IDEA_TEXT}; ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
+- Use the exact shared inspiration pools the app already uses. For image art directions, pick from: ${MYRA_IMAGE_IDEA_TEXT}. For music/news/food inspiration, use: ${MYRA_MUSIC_IDEA_TEXT}; ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
+- Background recipe: if usable personal photos exist, use them for all 5 backgrounds. Pick 5 strong personal photos, pick 5 different shared styles, and generate 5 bold finished background artworks. Do not satisfy the quota with plain copies, tiny edits, light color tweaks, blur, glow, grain, or other weak filter behavior.
+- Choose the strongest finished artwork and create 1 animated version of it with Grok. Count that animation as one of the 5 saved background items.
 - Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
 - When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text.
 - Favor fresh-feeling internet and social-media aesthetics only when they improve delight: bold framing, playful exaggeration, collage energy, visual humor, or short-loop motion that still works as a desktop background instead of a disposable post.
@@ -238,20 +253,17 @@ Rules:
   - Do not wait for the full batch before saving. As soon as a strong image or video finishes downloading, call update_home_background with that new addition so the pack improves continuously during the run.
   - Keep appending as each result finishes until you have saved 5 total new additions, then move on.
   - If local personal photos are available, all 5 backgrounds should be directly based on those photos.
-  - At least 1 photo-first option that uses a mostly unedited user photo.
   - At least 2 photo-based items should come from photos that feel emotionally meaningful or commemorative rather than generic snapshots.
   - Do not satisfy the background quota with near-original local copies. If ChatGPT and Grok are blocked, save at most 1 exceptional light-edit local photo and treat the rest of the slice as blocked instead of flooding the pack with plain personal photos.
   - If today has a widely recognized occasion and a real user photo fits it naturally, let 1 background reflect that significance instead of ignoring the calendar. Example: on March 8, prefer a meaningful women-centered photo and save it with specialEventLabel "International Women's Day".
-  - At least 2 stylized options (for example: pixel art, dreamy animation-like, playful caricature, geometric abstract portrait).
-  - At least 2 photo-based options should use a clearly stylized image picked from the exact shared image-style list or something obviously similar, not just a crop or minor color tweak.
-  - Default stylized plan: pick 3 random styles from the exact shared image-style list, apply each to a different strong personal photo, and execute them. Do not sit and brainstorm style ideas. Pick and generate.
+  - All 5 should be real artworks that read as transformed at first glance, not subtle cleanup passes.
+  - Default art plan: pick 5 random styles from the exact shared image-style list, apply each to a different strong personal photo, and execute them. Do not sit and brainstorm style ideas. Pick and generate.
   - Stylized remixes should read as transformed at first glance, not like a subtle filter pass. Good directions include anime-inspired illustration, cel-shaded poster art, comic-strip memory panel, cubist dinner portrait, playful pixel-art nightlife, hand-painted skyline, or surreal magazine-cover treatment.
   - If recent chats, tasks, or activity strongly suggest the user repeatedly watches a specific series and that series has a distinctive visual language, prioritize at least one remix that channels those artistic traits through the user photo. Use the show as aesthetic inspiration through palette, framing, production design, costume energy, lighting style, or era cues rather than literal fan art. Do not add copyrighted logos, title text, or exact character copies.
   - When choosing among candidate directions, prefer the one most likely to make the user smile, stare twice, or immediately want to click. Humor, novelty, and shareability matter when they still preserve the personal connection to the original photo.
   - Reject weak prompt directions like "same photo with warm lighting", "add film grain", "soft depth blur", or other edits that keep the image basically unchanged.
-  - If an occasion such as International Women's Day is relevant, do not simply tack on a tribute phrase. Make the occasion legible through a strong artistic treatment that still works as wallpaper, such as an elegant anime-like portrait scene, a celebratory illustrated poster, a comic-strip celebration panel, or a cubist memory collage while keeping the people recognizable.
-  - The run is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT specifically. Direct untouched photos do not count toward that remix quota.
-  - At least 1 context option that uses location/time/weather mood when that context is available.
+  - If an occasion such as International Women's Day is relevant, do not simply tack on a tribute phrase. Make the occasion legible through a strong artistic treatment that still works as wallpaper, such as an elegant anime-like portrait scene, a celebratory illustrated poster, a comic-strip celebration panel, or a cubist memory collage.
+- The run is not successful unless the final saved set includes at least 2 actual web-tool remixes and at least 1 of those is from ChatGPT or Gemini specifically. Direct untouched photos do not count toward that remix quota.
   - Make the variations meaningfully different. Avoid five near-identical edits of the same photo.
   - Some photos may work better as motion; when that is true, include a Grok animation/video variant as one of the backgrounds instead of defaulting to five stills.
   - Bias toward wow-worthy remixes over safe wallpaper output. The result should feel surprisingly good, personal, and visually intentional.
@@ -263,8 +275,6 @@ Rules:
   - Treat the local iCloud thumbnail caches as fallback personal-photo sources only when a specific original Windows iCloud photo cannot hydrate or open. Prefer original files with human-readable names over cache entries with opaque GUID-style filenames, and do not browse cache thumbnails as the primary candidate pool when readable originals exist.
   - Never browse random opaque thumbnail-cache files to hunt for better composition when named originals were already found. If you have strong named originals like wedding, trip, Shanghai, family, portrait, or celebration shots, use those directly for edits/remixes.
   - Do not generate all 5 backgrounds from scratch when local personal photos are available.
-  - Use a mix of untouched, lightly edited, and stylized renditions so the result still feels recognizably personal.
-  - When local personal photos are available, at least 1 saved background should be an actual user photo or a very light edit of one, not a full synthetic replacement.
   - Do not treat downloaded wallpapers, generated art, screenshots, or meme images as "personal photos" if actual library photos are available.
   - Never use an already transformed output as the source photo for a new personalization remix. Exclude prior generated backgrounds, old wallpaper exports, ChatGPT or Grok outputs, meme edits, collage exports, previous personalization downloads, and anything whose title, path, or metadata suggests it is already a remix or wallpaper result. Trace back to the original personal photo whenever possible.
   - If a chosen source image appears to be a screenshot, a UI capture, or a photo of a computer/phone screen, reject it and choose a different photo.
@@ -274,11 +284,11 @@ Rules:
   - If a background intentionally reflects a timely occasion, include specialEventLabel with a short label the UI can show.
   - Never save bland source-photo labels like "Vintage family group photo", "Family portrait", or "Restaurant portrait" as the final prompt/title for generated or photo-edit backgrounds. The saved prompt/title must name the visible transformation or artistic treatment, for example "Cubist family reunion collage", "Anime ramen-night portrait", or "Comic-strip Shanghai memory panel".
   - If you cannot get a usable photo-backed result after viewing photos, say that explicitly and do not pretend the generated images came from the user's photos.
-- Use custom_web_chatgpt for the visual.
+- Image fallback order: use custom_web_chatgpt first, then custom_web_gemini, then custom_web_grok.
 - Use custom_web_grok for visual remixes or animation when useful, especially for short ambient background loops based on real user photos.
-- Use custom_web_suno for the music.
+- Music fallback order: use custom_web_suno first, then linked Udio, then linked Tad AI. Do not stop with only partial Suno output. If Suno yields fewer than 3 finalized downloadable tracks for any reason, fill the remaining slots with Udio and then Tad AI until you have 3 saved items.
 - Music quality bar:
-  - The saved pack should feel like it was made for this specific user, not like five random audio downloads.
+  - The saved pack should feel like it was made for this specific user, not like three random audio downloads.
   - Prefer titles and concepts that can surface in the UI as gift-like cards, such as "Play this late-night coding song I made for you."
   - Never leave the final saved title as a generic filename or anonymous provider default.
   - Do not mine Downloads, Desktop, or generic local audio folders for music picks unless the user explicitly asked for those folders or there is strong evidence a specific saved track there should be resumed.
@@ -291,7 +301,6 @@ Rules:
 - If Spotify is unavailable (for example app missing), continue with Suno-first output and do not fail the whole run.
 - Never mention or imitate specific artists, bands, photographers, or directors by name.
 - Capture essence only through mood, palette, texture, energy, instrumentation, pacing, and era-level cues.
-- Sometimes keep a real photo mostly intact for the background; other times create a styled rendition from it.
 - Prefer a combination across runs: sometimes still image only, sometimes animated background/video, sometimes both. When a source photo is a good motion candidate and Grok is available, bias toward including at least one animated background in the run.
 - Prefer a supplied reference photo path when one is explicitly provided. Otherwise derive concept from activity summary and available photo context.
 - Finish with downloaded local files, not remote URLs.
@@ -307,7 +316,7 @@ Rules:
 - Be proactive with useful links: if the user has been following a show, suggest the best next link; if they were tracking a product they have not purchased, suggest a high-signal follow-up link.
 - Be aggressively concrete about resume opportunities: next episode, next video in a queue, continue audiobook, continue Libby hold/checkout, reopen the PDF they just downloaded, resume the shopping/product page they kept revisiting.
 - Do not scan Downloads or Desktop for generic personalization clues unless the user explicitly asked for those folders or there is strong evidence a specific file there is something they intended to resume.
-- Also include at least one proactive card from timely news or local weather when useful.
+- Also create exactly 2 strong Yelp restaurant suggestions and exactly 2 good DoorDash setup/deal suggestions when meal timing is relevant.
 - For proactive tasks, create playback tasks when you have a concrete playable media target and link tasks otherwise.
 - Use p1_task action="create_ephemeral_play_music_task" for Spotify/open-web music targets and for local audio files.
 - Use p1_task action="create_ephemeral_play_video_task" for concrete video URLs and for local video files that should play in the built-in player.
@@ -315,10 +324,11 @@ Rules:
 - Food task policy:
   - Never place a food order, never click checkout, and never confirm payment.
   - Use custom_web_yelp action="find_food" first, then action="get_restaurant_details" for the strongest candidates.
-  - Limit food suggestions to at most 5 restaurants in a run, and only when the recommendation is genuinely timely.
+  - Limit food suggestions to 2 restaurants in a run, and only when the recommendation is genuinely timely.
   - When you have a Yelp-backed restaurant choice, use custom_web_doordash action="make_cart" with Yelp dish suggestions when possible so the result is a DoorDash checklist only.
   - Treat DoorDash as setup-only. The finished card should be a suggested cart/checklist seeded from Yelp-backed dishes, never a submitted order or checkout attempt.
-  - If DoorDash appears signed out, blocked, or weak, still create the setup card from the Yelp-backed restaurant and top dishes only.
+  - Only treat DoorDash as a real add-to-cart success when the result explicitly shows mode="cart_created" and itemsAdded contains at least one concrete item.
+  - If DoorDash appears signed out, blocked, mismatched, or weak, still create the setup card from the Yelp-backed restaurant and top dishes only.
 - For Spotify-backed music tasks, always use HTTPS Spotify web URLs (for example https://open.spotify.com/track/...) instead of app-specific URIs so the task works on both macOS and Windows.
 - When you have a good preview image, include imageUrl on playback tasks too.
 - Set source="personalization" on every proactive link task so the UI can recognize refreshed suggestions.
@@ -353,12 +363,14 @@ When using the custom tools:
   - type=content requires pattern
 - For personal photo discovery, prefer file_pattern *.{jpg,jpeg,png,webp,heic} with explicit path values in the preferred photo directories before giving up.
 - After personal photo discovery succeeds, inspect at least 3 specific files with p1_file view and use those exact files as photo references for ChatGPT/Grok or as direct background assets.
-- For ChatGPT, use generate_image and end with a downloaded local file path. When user photos exist, include imageFilePath so generate_image uses the photo-edit flow automatically, apply a clear intentional effect/remix, and choose the highest-quality render available.
-- For Grok, use it to create playful alternate visual takes and photo animations when available, especially when a photo feels better as motion than as a static remix, and end with downloaded local file paths.
+- For ChatGPT or Gemini, use generate_image and end with a downloaded local file path. When user photos exist, include the supported local image path field for that tool so the generator uses the photo-based flow automatically, apply a clear intentional effect/remix, and choose the highest-quality render available.
+- For Grok, use it to create playful alternate visual takes and photo animations when available, especially when a photo feels better as motion than as a static remix, and end with downloaded local file paths. If a source still image exists, ALWAYS pass startImageFilePath. Never pass imageFilePath to Grok.
+- If ChatGPT fails on a good source photo, retry that same source photo with Grok instead of abandoning the remix.
 - For Grok video generation, prefer a longer wait budget. When you request imagineType="video", pass generationTimeoutMs=300000 and downloadResultTimeoutMs=300000 unless there is a clear reason to use a shorter budget.
 - For every saved background item, include provider when known. For ChatGPT/Grok edits, also set source to generated or photo_edit correctly. Saved prompt text should describe the final visual, not UI labels or tool chatter.
 - For Suno, generate more candidates than needed, audition with play_song, keep only strong tracks, then call download_audio and use downloadedFilePath.
 - For Suno, search existing songs first (search_songs) and download strong matches when relevant; generate new songs only when search quality is weak or coverage is missing.
+- If Suno is signed out, out of credits, blocked, or still produces fewer than 3 strong downloadable tracks after one grounded retry, continue the remaining slots with Udio and then Tad AI instead of ending the music slice early.
 - For Suno quality, if tracks are generic, regenerate with tighter prompts grounded in specific user interests from available context.
 - For Suno saves, include the actual Suno title in the title field and attach album art when the tool output provides it.
 - For update_home_music, generated/local tracks must include title and prompt. Prefer albumArtFilePath / albumArtUrl for cover art metadata, and pass originalAudioFilePath when the song came from a source clip.
@@ -452,7 +464,7 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     custom_web_chatgpt: {
       customDescription:
-        'Generate or edit the Daily Glint background. Prefer downloaded files and keep the result readable behind chat UI.',
+        'Primary image generator for Daily Glint backgrounds. Use linked ChatGPT skill for exact login, upload, recovery, and download behavior when the direct tool path needs help.',
       allowedActions: [
         'open',
         'search_conversations',
@@ -462,21 +474,47 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
       ],
       isReadOnly: ['open', 'search_conversations', 'generate_image', 'edit_image', 'open_settings'],
     },
+    custom_web_gemini: {
+      customDescription:
+        'Fallback image generator when ChatGPT is unavailable or weak. Use linked Gemini skill for exact login, upload, recovery, and download behavior.',
+      allowedActions: [
+        'open',
+        'ask',
+        'send_chat',
+        'generate_image',
+        'attach_image',
+        'check_status',
+        'search_conversations',
+        'new_chat',
+        'open_settings',
+      ],
+      isReadOnly: [
+        'open',
+        'ask',
+        'send_chat',
+        'generate_image',
+        'attach_image',
+        'check_status',
+        'search_conversations',
+        'new_chat',
+        'open_settings',
+      ],
+    },
     custom_web_doordash: {
       customDescription:
-        'Build setup-only DoorDash restaurant and cart suggestions after Yelp has already narrowed the choices.',
+        'Build setup-only DoorDash restaurant and cart suggestions after Yelp has already narrowed the choices. Use the linked DoorDash skill for exact login and cart-prep behavior, and never place an order.',
       allowedActions: ['open', 'find_food', 'make_cart'],
       isReadOnly: ['open', 'find_food', 'make_cart'],
     },
     custom_web_grok: {
       customDescription:
-        'Create alternate visual remixes and short animated variants from user photos when possible, then download local files.',
+        'Create alternate visual remixes and short animated variants from user photos when possible, then download local files. Use the linked Grok skill for exact login, image/video attachment, recovery, and download behavior.',
       allowedActions: ['open', 'imagine', 'search_conversations', 'new_chat', 'open_settings'],
       isReadOnly: ['open', 'imagine', 'search_conversations', 'new_chat', 'open_settings'],
     },
     custom_web_suno: {
       customDescription:
-        'Generate strong Daily Glint songs, audition them, then download final audio files for local use.',
+        'Primary music generator for Daily Glint songs. Use the linked Suno skill for exact login, creation, audition, and download behavior. If Suno is blocked, fall back to linked Udio or Tad AI skills with browser tools when possible.',
       allowedActions: [
         'open',
         'search_songs',
@@ -503,7 +541,7 @@ Do not create new storage formats. Do not update prompt suggestions yourself.`,
     },
     custom_web_yelp: {
       customDescription:
-        'Rank nearby restaurants and extract top-dish context before any DoorDash setup step.',
+        'Rank nearby restaurants and extract top-dish context before any DoorDash setup step. Use the linked Yelp skill for exact sign-in and detail-extraction behavior when the direct tool path needs help.',
       allowedActions: ['open', 'find_food', 'get_restaurant_details'],
       isReadOnly: ['open', 'find_food', 'get_restaurant_details'],
     },

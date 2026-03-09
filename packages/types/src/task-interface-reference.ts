@@ -21,6 +21,8 @@ export interface TimeBasedTrigger {
   daysOfWeek?: number[];
   /** Optional cron expression for advanced custom schedules. */
   cronExpression?: string;
+  /** When true, run the task the next time the laptop is available after a missed scheduled time. */
+  runOnNextAvailability?: boolean;
 }
 
 export interface WebhookTrigger {
@@ -113,6 +115,12 @@ export interface Task {
   categories?: string[];
   /** Current lifecycle state for scheduling. */
   status: TaskStatus;
+  /** Optional source tag for UI grouping. */
+  source?: string;
+  /** True when the task is app-managed infrastructure rather than user-facing work. */
+  isSystemTask?: boolean;
+  /** Stable identity used to dedupe app-managed system tasks. */
+  systemTaskKey?: string;
   /** Scheduling trigger metadata. */
   trigger: TaskTrigger[];
   /** Action graph executed when the trigger fires. */
@@ -134,6 +142,12 @@ export interface CreateTaskRequest {
   description?: string;
   /** Optional categories for organizing the task. */
   categories?: string[];
+  /** Optional source tag for UI grouping. */
+  source?: string;
+  /** True when the task is app-managed infrastructure rather than user-facing work. */
+  isSystemTask?: boolean;
+  /** Stable identity used to dedupe app-managed system tasks. */
+  systemTaskKey?: string;
   /** Desired schedule / trigger definition. */
   trigger: TaskTrigger[];
   /** Sequence of actions to execute. */
@@ -149,6 +163,12 @@ export interface UpdateTaskRequest {
   description?: string;
   /** Updated categories for the task. */
   categories?: string[];
+  /** Updated source tag for UI grouping. */
+  source?: string;
+  /** Updated system task marker. */
+  isSystemTask?: boolean;
+  /** Updated stable system task identity. */
+  systemTaskKey?: string;
   /** Updated lifecycle status. */
   status?: TaskStatus;
   /** Updated trigger definition. */

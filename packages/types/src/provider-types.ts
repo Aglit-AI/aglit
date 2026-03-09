@@ -25,8 +25,8 @@ export const PROVIDER_DEFAULT_MODEL_SELECTION = 'default';
 export const PROVIDER_MODELS: Record<Provider, ProviderModelInfo[]> = {
   claude: [
     { id: 'claude-opus-4-6', name: 'claude-opus-4-6', supportsVision: true },
-    { id: 'claude-sonnet-4-5', name: 'claude-sonnet-4-5', supportsVision: true, isDefault: true },
-    { id: 'claude-haiku-4-5', name: 'claude-haiku-4-5', supportsVision: true },
+    { id: 'claude-sonnet-4-6', name: 'claude-sonnet-4-6', supportsVision: true, isDefault: true },
+    { id: 'claude-haiku-4-6', name: 'claude-haiku-4-6', supportsVision: true },
   ],
   codex: [
     {

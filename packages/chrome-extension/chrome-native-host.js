@@ -116,6 +116,8 @@ const logFile = path.join(logDir, 'chrome-native-host.log');
 const sharedScriptsPath = path.join(userDataPath, 'tools', 'user-scripts.json');
 let portFilePath = null;
 let boundPort = null;
+const uploadFileTokens = new Map();
+const UPLOAD_TOKEN_TTL_MS = 5 * 60 * 1000;
 
 const MAX_LOG_FILE_BYTES = 50 * 1024 * 1024; // 50MB
 const MAX_LOG_ENTRY_CHARS = 4096;
@@ -198,6 +200,87 @@ function cleanupPortFile() {
   } catch (error) {
     log(`Failed to remove port file: ${error.message}`);
   }
+}
+
+function pruneUploadFileTokens() {
+  const cutoff = Date.now() - UPLOAD_TOKEN_TTL_MS;
+  for (const [token, entry] of uploadFileTokens.entries()) {
+    if (!entry || entry.createdAt < cutoff) {
+      uploadFileTokens.delete(token);
+    }
+  }
+}
+
+function inferMimeTypeFromPath(filePath) {
+  const extension = path.extname(filePath || '').toLowerCase();
+  switch (extension) {
+    case '.txt':
+      return 'text/plain';
+    case '.json':
+      return 'application/json';
+    case '.csv':
+      return 'text/csv';
+    case '.png':
+      return 'image/png';
+    case '.jpg':
+    case '.jpeg':
+      return 'image/jpeg';
+    case '.gif':
+      return 'image/gif';
+    case '.webp':
+      return 'image/webp';
+    case '.pdf':
+      return 'application/pdf';
+    default:
+      return 'application/octet-stream';
+  }
+}
+
+function prepareUploadFiles(filePaths) {
+  pruneUploadFileTokens();
+  if (!boundPort) {
+    return { ok: false, error: 'native_host_http_server_unavailable' };
+  }
+  if (!Array.isArray(filePaths) || filePaths.length === 0) {
+    return { ok: false, error: 'no_files_provided' };
+  }
+
+  const files = [];
+  for (const filePath of filePaths) {
+    const normalizedPath = typeof filePath === 'string' ? filePath.trim() : '';
+    if (!normalizedPath) {
+      return { ok: false, error: 'invalid_file_path' };
+    }
+
+    let stat;
+    try {
+      stat = fs.statSync(normalizedPath);
+    } catch {
+      return { ok: false, error: `file_not_found:${normalizedPath}` };
+    }
+    if (!stat.isFile()) {
+      return { ok: false, error: `not_a_file:${normalizedPath}` };
+    }
+
+    const token = crypto.randomBytes(16).toString('hex');
+    const fileName = path.basename(normalizedPath);
+    const mimeType = inferMimeTypeFromPath(normalizedPath);
+    uploadFileTokens.set(token, {
+      filePath: normalizedPath,
+      fileName,
+      mimeType,
+      createdAt: Date.now(),
+    });
+    files.push({
+      token,
+      url: `http://127.0.0.1:${boundPort}/upload-file/${token}`,
+      fileName,
+      mimeType,
+      size: stat.size,
+    });
+  }
+
+  return { ok: true, files };
 }
 
 function readSharedScripts() {
@@ -448,6 +531,48 @@ function startHttpServer() {
       return;
     }
 
+    if (
+      req.method === 'GET' &&
+      typeof req.url === 'string' &&
+      req.url.startsWith('/upload-file/')
+    ) {
+      pruneUploadFileTokens();
+      const token = decodeURIComponent(req.url.slice('/upload-file/'.length)).trim();
+      const entry = uploadFileTokens.get(token);
+      if (!entry) {
+        res.writeHead(404, {
+          'Content-Type': 'application/json',
+          'Access-Control-Allow-Origin': '*',
+          'Cache-Control': 'no-store',
+        });
+        res.end(JSON.stringify({ ok: false, error: 'Upload token not found' }));
+        return;
+      }
+
+      uploadFileTokens.delete(token);
+      res.writeHead(200, {
+        'Content-Type': entry.mimeType || 'application/octet-stream',
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Methods': 'GET, OPTIONS',
+        'Cache-Control': 'no-store',
+        'Content-Disposition': `inline; filename="${encodeURIComponent(entry.fileName)}"`,
+      });
+      const stream = fs.createReadStream(entry.filePath);
+      stream.on('error', error => {
+        log(`Upload file stream error: ${error.message}`);
+        if (!res.headersSent) {
+          res.writeHead(500, {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store',
+          });
+        }
+        res.end(JSON.stringify({ ok: false, error: 'Failed to stream upload file' }));
+      });
+      stream.pipe(res);
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.writeHead(405, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
@@ -592,6 +717,13 @@ function handleExtensionMessage(message) {
     return;
   }
 
+  if (message?.type === 'uploadFiles:prepare') {
+    const requestId = message.requestId;
+    const sendResponse = payload => sendMessage({ requestId, ...payload });
+    sendResponse(prepareUploadFiles(Array.isArray(message.files) ? message.files : []));
+    return;
+  }
+
   // Otherwise, handle as a normal message
   log(`Received message from extension: ${safeJsonForLog(message)}`);
 }
@@ -664,6 +796,16 @@ function handleMessage(message) {
         tabId: message.tabId,
         requestId: message.requestId,
         auth: createMessageAuth('getPageInfo'),
+      });
+      break;
+
+    case 'setNetworkPolicy':
+      sendMessage({
+        type: 'setNetworkPolicy',
+        tabId: message.tabId,
+        allowedOrigins: message.allowedOrigins,
+        requestId: message.requestId,
+        auth: createMessageAuth('setNetworkPolicy'),
       });
       break;
 
@@ -822,16 +964,6 @@ function handleMessage(message) {
         timeoutMs: message.timeoutMs,
         requestId: message.requestId,
         auth: createMessageAuth('navigateTab'),
-      });
-      break;
-
-    case 'setNetworkPolicy':
-      sendMessage({
-        type: 'setNetworkPolicy',
-        tabId: message.tabId,
-        allowedOrigins: message.allowedOrigins,
-        requestId: message.requestId,
-        auth: createMessageAuth('setNetworkPolicy'),
       });
       break;
 

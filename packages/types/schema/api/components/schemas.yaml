@@ -1845,6 +1845,12 @@ components:
         status:
           type: string
           enum: [draft, active, paused]
+        source:
+          type: string
+        isSystemTask:
+          type: boolean
+        systemTaskKey:
+          type: string
         trigger:
           type: array
           items:
@@ -1931,6 +1937,12 @@ components:
           type: array
           items:
             type: string
+        source:
+          type: string
+        isSystemTask:
+          type: boolean
+        systemTaskKey:
+          type: string
         trigger:
           type: array
           items:
@@ -1953,6 +1965,12 @@ components:
           type: array
           items:
             type: string
+        source:
+          type: string
+        isSystemTask:
+          type: boolean
+        systemTaskKey:
+          type: string
         status:
           type: string
           enum: [draft, active, paused]
@@ -1998,6 +2016,8 @@ components:
             maximum: 6
         cronExpression:
           type: string
+        runOnNextAvailability:
+          type: boolean
 
     WebhookTrigger:
       type: object

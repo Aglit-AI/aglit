@@ -537,8 +537,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
         : { kind: 'reference' as const, scopeId: selectedWorkspace.referenceId },
     [selectedWorkspace]
   );
-  const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
-  const { personalization: homePersonalization } = useHomePersonalization(personalizationAgentId);
+  const personalizationReferenceId =
+    selectedWorkspace.kind === 'reference' ? selectedWorkspace.referenceId : null;
+  const { personalization: homePersonalization } = useHomePersonalization(
+    personalizationReferenceId
+  );
   const theme = homePersonalization?.theme;
   const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
   const backgroundItems = useMemo(() => {

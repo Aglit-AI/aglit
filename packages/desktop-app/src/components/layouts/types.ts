@@ -36,6 +36,7 @@ export interface FilterPill {
 export interface TabConfig {
   id: string;
   label: string;
+  description?: string;
   icon?: React.ReactNode;
   component: React.ComponentType<any>;
   badge?: string | number;
@@ -134,6 +135,7 @@ export interface DetailPanelProps<T> {
   headerPaddingClassName?: string;
   tabPaddingClassName?: string;
   contentPaddingClassName?: string;
+  tabNavigationVariant?: 'tabs' | 'sidebar';
 
   // Back navigation
   onBack?: () => void;

@@ -177,7 +177,7 @@ export function BrowserSecurityCard({
   // Settings variant (editable)
   return (
     <div className={`space-y-4 ${className}`}>
-      <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+      <div className="flex items-center gap-2 text-[13px] text-neutral-600 dark:text-neutral-300">
         <Shield size={16} />
         <span>{statusText}</span>
       </div>

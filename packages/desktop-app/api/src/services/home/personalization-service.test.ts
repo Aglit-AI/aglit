@@ -6,6 +6,8 @@ import * as path from 'path';
 
 import { HOME_PERSONALIZATION_SESSION_ID } from '@aglit-ai/types';
 
+const DEFAULT_SCOPE_ID = 'home-default-aglit';
+
 let mockUserDataPath = path.join(os.tmpdir(), `aglit-personalization-${Date.now().toString(36)}`);
 
 jest.mock('../../utils/path-manager', () => ({
@@ -51,6 +53,57 @@ describe('PersonalizationService', () => {
       theme: {
         surfaceTint: '#123456',
       },
+    });
+  });
+
+  it('migrates the legacy root-agent home personalization into the default Aglit scope', async () => {
+    const sourceDir = path.join(
+      mockUserDataPath,
+      'agents',
+      'root-agent',
+      'sessions',
+      HOME_PERSONALIZATION_SESSION_ID
+    );
+    const backgroundDir = path.join(sourceDir, 'home', 'background');
+    await fsPromises.mkdir(backgroundDir, { recursive: true });
+
+    const legacyImagePath = path.join(backgroundDir, 'legacy.png');
+    await fsPromises.writeFile(legacyImagePath, 'legacy-background', 'utf-8');
+    await fsPromises.writeFile(
+      path.join(sourceDir, 'home-personalization.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          updatedAt: '2026-03-09T00:00:00.000Z',
+          backgrounds: [
+            {
+              mediaType: 'image',
+              filePath: legacyImagePath,
+              assetUrl:
+                '/session-assets/root-agent/home-personalization/home/background/legacy.png',
+              provider: 'chatgpt',
+              prompt: 'Migrated legacy wallpaper',
+              source: 'photo_edit',
+            },
+          ],
+        },
+        null,
+        2
+      ),
+      'utf-8'
+    );
+
+    const personalization = await service.read(DEFAULT_SCOPE_ID);
+    expect(personalization?.backgrounds?.[0]).toMatchObject({
+      mediaType: 'image',
+      provider: 'chatgpt',
+      prompt: 'Migrated legacy wallpaper',
+      assetUrl: expect.stringContaining(
+        `/session-assets/${DEFAULT_SCOPE_ID}/home-personalization/`
+      ),
+      filePath: expect.stringContaining(
+        path.join('agents', DEFAULT_SCOPE_ID, 'sessions', HOME_PERSONALIZATION_SESSION_ID)
+      ),
     });
   });
 
@@ -154,7 +207,7 @@ describe('PersonalizationService', () => {
 
     try {
       await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: firstSourcePath,
@@ -167,7 +220,7 @@ describe('PersonalizationService', () => {
       });
 
       const secondWrite = await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: secondSourcePath,
@@ -209,7 +262,7 @@ describe('PersonalizationService', () => {
 
     try {
       const firstWrite = await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: firstOutputPath,
@@ -234,7 +287,7 @@ describe('PersonalizationService', () => {
       });
 
       const secondWrite = await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: secondOutputPath,
@@ -273,7 +326,7 @@ describe('PersonalizationService', () => {
 
     try {
       const firstWrite = await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: firstOutputPath,
@@ -290,7 +343,7 @@ describe('PersonalizationService', () => {
       expect(firstWrite.backgrounds).toHaveLength(1);
 
       const removed = await service.removeHomeBackground({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         filePath: firstWrite.backgrounds?.[0]?.filePath,
       });
 
@@ -298,7 +351,7 @@ describe('PersonalizationService', () => {
       expect(removed.removedBackgroundFingerprints ?? []).toHaveLength(1);
 
       const secondWrite = await service.setHomeBackgrounds({
-        agentId: 'root-agent',
+        scopeId: 'root-agent',
         items: [
           {
             filePath: secondOutputPath,

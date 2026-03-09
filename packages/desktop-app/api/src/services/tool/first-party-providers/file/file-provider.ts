@@ -178,6 +178,17 @@ export class FileProvider implements FirstPartyToolProvider {
             filePath: string;
             assetEvent: Record<string, unknown>;
           };
+          const assetMetadata =
+            assetEntry.assetEvent.metadata && typeof assetEntry.assetEvent.metadata === 'object'
+              ? (assetEntry.assetEvent.metadata as Record<string, unknown>)
+              : {};
+          if (assetMetadata.suppressLiveStreamRender === true) {
+            logger.log(`📁 [FileProvider] Suppressing file live stream render:`, {
+              filePath: assetEntry.filePath,
+              action: meta.action,
+            });
+            continue;
+          }
           if (
             this.isTerminalArtifactRead({
               baseMeta: meta,

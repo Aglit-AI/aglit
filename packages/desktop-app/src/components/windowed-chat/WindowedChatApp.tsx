@@ -47,6 +47,7 @@ interface WindowedChatAPI {
   onSessionUpdate: (callback: (sessionId: string) => void) => () => void;
   getState: () => Promise<{
     isActive: boolean;
+    isPreloaded?: boolean;
     agentId: string | null;
     sessionId: string | null;
     mode?: ChatUIMode;
@@ -274,6 +275,9 @@ export function WindowedChatApp() {
     // Therefore, only use getState values if they haven't been set by onInit.
     // onInit always has the correct values for THIS window.
     api.getState().then(state => {
+      if (state.isPreloaded === true) {
+        return;
+      }
       if (initReceivedRef.current) {
         return;
       }
@@ -344,6 +348,9 @@ export function WindowedChatApp() {
         clearInterval(intervalId);
         return;
       }
+      if (!initReceivedRef.current && document.hidden) {
+        return;
+      }
       attempts += 1;
       if (attempts > maxAttempts) {
         clearInterval(intervalId);
@@ -353,6 +360,10 @@ export function WindowedChatApp() {
       api
         .getState()
         .then(state => {
+          if (state.isPreloaded === true) {
+            clearInterval(intervalId);
+            return;
+          }
           if (!state.agentId && !state.sessionId && !state.isActive) {
             return;
           }

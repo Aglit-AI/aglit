@@ -15209,13 +15209,6 @@ true;
                               key={task.id}
                               style={[styles.homeTaskCard, { width: taskCardWidth }]}
                             >
-                              <Text
-                                style={styles.homeTaskTitle}
-                                numberOfLines={1}
-                                ellipsizeMode="tail"
-                              >
-                                {taskName}
-                              </Text>
                               <TouchableOpacity
                                 style={[
                                   styles.homeTaskRunButton,
@@ -15236,6 +15229,13 @@ true;
                                   <ClipboardCheck size={14} color="#bae6fd" strokeWidth={2.3} />
                                 )}
                               </TouchableOpacity>
+                              <Text
+                                style={styles.homeTaskTitle}
+                                numberOfLines={1}
+                                ellipsizeMode="tail"
+                              >
+                                {taskName}
+                              </Text>
                             </View>
                           );
                         })}

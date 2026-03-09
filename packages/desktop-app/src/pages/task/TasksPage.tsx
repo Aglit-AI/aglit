@@ -2106,6 +2106,10 @@ function serializeWorkflow(form: WorkflowFormState): string {
 export function TasksPage() {
   const { t } = useTypedTranslation();
   const { data: allTasks = [], isLoading, error } = useTasks();
+  const visibleTasks = useMemo(
+    () => allTasks.filter(task => task.isSystemTask !== true),
+    [allTasks]
+  );
   const createTaskMutation = useCreateTask();
   const cancelTaskMutation = useCancelTask();
   const runTaskMutation = useRunTask();
@@ -2118,13 +2122,13 @@ export function TasksPage() {
 
   const tasks = useMemo(() => {
     if (!activeAglitAccess?.referenceId) {
-      return allTasks;
+      return visibleTasks;
     }
-    return allTasks.filter(task => {
+    return visibleTasks.filter(task => {
       const source = getManagedTaskSource(task);
       return source?.referenceId === activeAglitAccess.referenceId;
     });
-  }, [activeAglitAccess?.referenceId, allTasks]);
+  }, [activeAglitAccess?.referenceId, visibleTasks]);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');

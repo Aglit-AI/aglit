@@ -166,8 +166,8 @@ export class BaseRouter {
     const origin =
       typeof (req as any).get === 'function'
         ? (req as any).get('Origin')
-        : ((req as any)?.headers?.origin as string | undefined) ??
-          ((req as any)?.headers?.Origin as string | undefined);
+        : (((req as any)?.headers?.origin as string | undefined) ??
+          ((req as any)?.headers?.Origin as string | undefined));
     if (origin) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
@@ -273,7 +273,9 @@ export class BaseRouter {
           try {
             if (request.path.includes('tools/execute')) {
               const toolName = (request.body?.params?.name as string) || 'unknown';
-              console.log(`🔧 [IPC] Handling tool execution via IPC: ${toolName} on ${request.path}`);
+              console.log(
+                `🔧 [IPC] Handling tool execution via IPC: ${toolName} on ${request.path}`
+              );
             }
             const result = await BaseRouter.handleApiRequest(request, { isIpc: true });
             if (request.path.includes('tools/execute')) {
@@ -281,10 +283,31 @@ export class BaseRouter {
             }
             return result;
           } catch (error) {
-            console.error(
-              `❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`,
-              error
-            );
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            const isExpectedSubscriptionAuthError =
+              (request.path.startsWith('/subscriptions/status') ||
+                request.path.startsWith('/subscriptions/receipts')) &&
+              request.method === 'GET' &&
+              (errorMessage.includes('HTTP 401') ||
+                errorMessage.includes('ACCESS_TOKEN_EXPIRED') ||
+                errorMessage.includes('Authentication required') ||
+                errorMessage.includes('Unauthorized'));
+            if (!isExpectedSubscriptionAuthError) {
+              console.error(
+                `❌ [IPC] Global IPC handler failed for ${request.method} ${request.path}:`,
+                error
+              );
+            }
+            if (isExpectedSubscriptionAuthError) {
+              return {
+                __aglitExpectedIpcError: true,
+                status: 401,
+                message: errorMessage,
+                code: errorMessage.includes('ACCESS_TOKEN_EXPIRED')
+                  ? 'ACCESS_TOKEN_EXPIRED'
+                  : 'AUTHENTICATION_REQUIRED',
+              };
+            }
             throw error;
           }
         }

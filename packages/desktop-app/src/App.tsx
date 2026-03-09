@@ -133,6 +133,17 @@ const DEPENDENCY_SPLASH_LABEL_KEYS: Record<string, TranslationKey> = {
   'kokoro-tts': 'common.startup.dependencies.voice',
 };
 
+const isAppDebugLoggingEnabled = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return window.localStorage?.getItem('aglit-debug-app') === '1';
+  } catch {
+    return false;
+  }
+};
+
 const setSplashStatusText = (message: string): void => {
   const statusEl = document.getElementById('initial-startup-status');
   if (statusEl) {
@@ -893,9 +904,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   const overlaySubscriptionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    console.log('🎤 [App] Voice command effect running:', { isDesktop, isOverlayWindow });
     if (!isDesktop || isOverlayWindow) {
-      console.log('🎤 [App] Skipping voice command listener setup');
       return;
     }
 
@@ -917,13 +926,13 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     ).electronAPI;
 
     if (!electronAPI?.avatarMode?.onVoiceCommand) {
-      console.log('🎤 [App] electronAPI.avatarMode.onVoiceCommand not available');
       return;
     }
 
-    console.log('🎤 [App] Setting up voice command listener');
     const cleanup = electronAPI.avatarMode.onVoiceCommand(async data => {
-      console.log('🎤 [App] Voice command from overlay:', data);
+      if (isAppDebugLoggingEnabled()) {
+        console.log('Voice command from overlay:', data);
+      }
       try {
         const voiceService = useVoiceServiceStore.getState();
 
@@ -932,8 +941,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
             console.warn('🎤 [App] Missing agentId or sessionId in voice command');
             return;
           }
-
-          console.log('🎤 [App] Starting voice capture for overlay session:', data.sessionId);
 
           // Look up agent details for subscription
           const agent = useAgentStore.getState().agents.find(a => a.id === data.agentId);
@@ -960,9 +967,7 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
           // Set active agent and start capture
           voiceService.setActiveAgent(data.agentId, data.sessionId);
-          console.log('🎤 [App] Calling voiceService.startCapture()');
           await voiceService.startCapture();
-          console.log('🎤 [App] startCapture completed');
         } else {
           // Stop capture and clean up subscription
           voiceService.stopCapture();
@@ -1055,7 +1060,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     if (pendingQueue.length === 0) {
       return;
     }
-    console.log('🎤 [App] Flushing overlay message queue', { count: pendingQueue.length });
     const remaining: PendingOverlayMessage[] = [];
 
     for (const pending of pendingQueue) {
@@ -1064,11 +1068,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
         remaining.push(pending);
         continue;
       }
-      console.log('🎤 [App] Sending queued overlay message', {
-        text: pending.text,
-        agentId: route.agentId,
-        sessionId: route.sessionId,
-      });
       await overlayMessagePipeline.sendUserText(pending.text, {
         source: 'overlay-user-message-queued',
         sessionId: route.sessionId,
@@ -1112,13 +1111,13 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
     ).electronAPI;
 
     if (!electronAPI?.avatarMode?.onUserMessage) {
-      console.log('🎤 [App] electronAPI.avatarMode.onUserMessage not available');
       return;
     }
 
-    console.log('🎤 [App] Setting up user message listener for overlay');
     const cleanup = electronAPI.avatarMode.onUserMessage(async data => {
-      console.log('🎤 [App] User message from overlay:', data);
+      if (isAppDebugLoggingEnabled()) {
+        console.log('User message from overlay:', data);
+      }
       if (!data.message?.trim()) {
         return;
       }
@@ -1147,7 +1146,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
       // Ensure we have a subscription set up for this agent/session
       // This is critical for wake word summon - the message arrives BEFORE voice starts
       if (!overlaySubscriptionRef.current) {
-        console.log('🎤 [App] Creating subscription for overlay text message');
         overlaySubscriptionRef.current = voiceService.subscribe({
           agentId,
           sessionId,
@@ -1168,12 +1166,10 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
       // Ensure WebSocket is connected before sending
       if (voiceService.connectionState !== 'connected') {
-        console.log('🎤 [App] WebSocket not connected, connecting first...');
         await voiceService.connect();
       }
 
       // Send through the voice WebSocket
-      console.log('🎤 [App] Sending text message via voice WebSocket', { agentId, sessionId });
       await overlayMessagePipeline.sendUserText(data.message.trim(), {
         source: 'overlay-user-message',
         sessionId,
@@ -1458,12 +1454,8 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
         // Resolve the model path (handles dev vs production asset paths)
         const modelPath = getAssetPath(rootAgentModel.path);
-        console.log('[App] Preloading root agent avatar model:', modelPath);
-
         const success = await preloadVRM(modelPath);
-        if (success) {
-          console.log('[App] ✅ Root agent avatar model preloaded successfully');
-        } else {
+        if (!success) {
           console.warn('[App] ⚠️ Root agent avatar model preload failed');
         }
       } catch (error) {
@@ -1541,7 +1533,6 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
   // Sync subscription status when user is authenticated
   useEffect(() => {
     if (!isAuthenticated) {
-      console.log('ℹ️ [App] Subscription sync skipped (user not authenticated)');
       return;
     }
 
@@ -1838,14 +1829,11 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
 
       try {
         const streamUrl = `${getApiBaseUrl()}/system/security/remote-sessions/stream`;
-        console.log('🔐 [App] Opening remote sessions SSE stream:', streamUrl);
         const source = new EventSource(streamUrl, { withCredentials: true });
 
         challengeStreamRef.current = source;
 
-        source.onopen = () => {
-          console.log('🔐 [App] Remote sessions SSE stream connected');
-        };
+        source.onopen = () => {};
 
         source.onmessage = event => {
           try {
@@ -1861,11 +1849,12 @@ export default function App({ remoteScoped = false, initialView }: AppProps = {}
         };
 
         source.onerror = err => {
-          console.error('🔐 [App] Remote sessions SSE stream error:', err);
+          if (!(err instanceof Event)) {
+            console.error('🔐 [App] Remote sessions SSE stream error:', err);
+          }
           source.close();
           challengeStreamRef.current = null;
           if (!closed) {
-            console.log('🔐 [App] Retrying remote sessions SSE stream in 5s...');
             retryTimer = window.setTimeout(establishStream, 5000);
           }
         };

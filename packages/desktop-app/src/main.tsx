@@ -54,11 +54,6 @@ const isAvatarTestMode = window.location.pathname === '/avatar-test';
 const MIN_STARTUP_SCREEN_MS = isRemoteAglitMode || isRemoteChatMode || isAvatarTestMode ? 0 : 3500;
 const splashShownAt = performance.now();
 const SPLASH_DEPENDENCY_STATUS_RATIO = 0.5;
-console.log(
-  '[main.tsx] 🕐 React starting to render at',
-  splashShownAt.toFixed(0),
-  'ms from page load'
-);
 
 const setInitialStartupStatus = (message: string) => {
   const status = document.getElementById('initial-startup-status');

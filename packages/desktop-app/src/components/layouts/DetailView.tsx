@@ -7,11 +7,10 @@ import type { FooterAction } from './types';
 
 const DEFAULT_PADDING = 'px-6 md:px-16 lg:px-32 xl:px-48';
 
-interface DetailViewProps<T>
-  extends Omit<
-    DetailPanelProps<T>,
-    'headerPaddingClassName' | 'tabPaddingClassName' | 'contentPaddingClassName'
-  > {
+interface DetailViewProps<T> extends Omit<
+  DetailPanelProps<T>,
+  'headerPaddingClassName' | 'tabPaddingClassName' | 'contentPaddingClassName'
+> {
   footerLeftActions?: FooterAction[];
   footerRightActions?: FooterAction[];
   footerClassName?: string;
@@ -37,6 +36,7 @@ export function DetailView<T>({
   emptyStateTitle,
   emptyStateDescription,
   emptyStateIcon,
+  tabNavigationVariant,
   footerLeftActions = [],
   footerRightActions = [],
   footerClassName = '',
@@ -68,6 +68,7 @@ export function DetailView<T>({
         emptyStateTitle={emptyStateTitle}
         emptyStateDescription={emptyStateDescription}
         emptyStateIcon={emptyStateIcon}
+        tabNavigationVariant={tabNavigationVariant}
         headerPaddingClassName={DEFAULT_PADDING}
         tabPaddingClassName={DEFAULT_PADDING}
         contentPaddingClassName={DEFAULT_PADDING}

@@ -97,6 +97,7 @@ import {
 import { PendingUserMessageService } from '../../../chat/pending-user-message-service';
 import { ConversationSearchService } from '../../../chat/conversation-search-service';
 import { SessionTodoService, type TodoListSummary } from '../../../chat/session-todo-service';
+import { buildHomePersonalizationScopeId } from '../../../../utils/home-personalization-scope';
 import {
   DesktopService,
   stopRecordingForSessionFromRegistry,
@@ -1057,10 +1058,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
     const rawItems =
       Array.isArray(args.items) || Array.isArray(args.backgrounds)
         ? Array.isArray(args.items)
@@ -1072,7 +1070,7 @@ export class SystemToolsProvider {
     if (!rawItems) {
       return this.createErrorResult('items is required and must be an array.', {
         windowId: 'system',
-        agentId,
+        agentId: scopeId,
       });
     }
 
@@ -1131,23 +1129,23 @@ export class SystemToolsProvider {
         };
       });
       const personalization = await this.personalizationService.setHomeBackgrounds({
-        agentId,
+        scopeId,
         items,
       });
 
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           backgrounds: personalization.backgrounds ?? [],
           personalization,
         },
-        `Updated home backgrounds for ${agentId}.`
+        'Updated home backgrounds for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home background.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1156,10 +1154,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
     const originalPhotoFilePath =
       typeof args.originalPhotoFilePath === 'string' && args.originalPhotoFilePath.trim().length > 0
         ? args.originalPhotoFilePath.trim()
@@ -1180,7 +1175,7 @@ export class SystemToolsProvider {
       typeof args.limit === 'number' && Number.isFinite(args.limit) ? args.limit : undefined;
 
     try {
-      const entries = await this.personalizationService.getBackgroundHistory(agentId, {
+      const entries = await this.personalizationService.getBackgroundHistory(scopeId, {
         originalPhotoFilePath,
         provider,
         toolName,
@@ -1191,17 +1186,17 @@ export class SystemToolsProvider {
         {
           success: true,
           action: 'get_home_background_history',
-          agentId,
+          scopeId,
           hasBeenProcessed: entries.length > 0,
           count: entries.length,
           entries,
         },
-        `Retrieved home background history for ${agentId}.`
+        'Retrieved home background history for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to read home background history.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1210,10 +1205,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
     const filePath =
       typeof args.filePath === 'string' && args.filePath.trim().length > 0
         ? args.filePath.trim()
@@ -1226,13 +1218,13 @@ export class SystemToolsProvider {
     if (!filePath && !assetUrl) {
       return this.createErrorResult('filePath or assetUrl is required.', {
         windowId: 'system',
-        agentId,
+        agentId: scopeId,
       });
     }
 
     try {
       const personalization = await this.personalizationService.removeHomeBackground({
-        agentId,
+        scopeId,
         ...(filePath ? { filePath } : {}),
         ...(assetUrl ? { assetUrl } : {}),
       });
@@ -1240,16 +1232,16 @@ export class SystemToolsProvider {
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           backgrounds: personalization.backgrounds ?? [],
           personalization,
         },
-        `Removed home background for ${agentId}.`
+        'Removed home background for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to remove home background.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1258,30 +1250,27 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
 
     try {
-      const background = await this.personalizationService.getCurrentBackground(agentId);
+      const background = await this.personalizationService.getCurrentBackground(scopeId);
 
       return this.createSuccessResult(
         {
           success: true,
           action: 'get_current_home_background',
-          agentId,
+          scopeId,
           background,
           hasBackground: background !== null,
         },
         background
-          ? `Retrieved current home background for ${agentId}.`
-          : `No current home background is set for ${agentId}.`
+          ? 'Retrieved current home background for the current Aglit.'
+          : 'No current home background is set for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to read current home background.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1290,10 +1279,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
     const rawItems =
       Array.isArray(args.items) || Array.isArray(args.music)
         ? Array.isArray(args.items)
@@ -1305,7 +1291,7 @@ export class SystemToolsProvider {
     if (!rawItems) {
       return this.createErrorResult('items is required and must be an array.', {
         windowId: 'system',
-        agentId,
+        agentId: scopeId,
       });
     }
 
@@ -1375,23 +1361,23 @@ export class SystemToolsProvider {
         };
       });
       const personalization = await this.personalizationService.setHomeMusic({
-        agentId,
+        scopeId,
         items,
       });
 
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           music: personalization.music ?? [],
           personalization,
         },
-        `Updated home music list for ${agentId}.`
+        'Updated home music list for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home music.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1400,10 +1386,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
     const filePath =
       typeof args.filePath === 'string' && args.filePath.trim().length > 0
         ? args.filePath.trim()
@@ -1416,13 +1399,13 @@ export class SystemToolsProvider {
     if (!filePath && !assetUrl) {
       return this.createErrorResult('filePath or assetUrl is required.', {
         windowId: 'system',
-        agentId,
+        agentId: scopeId,
       });
     }
 
     try {
       const personalization = await this.personalizationService.removeHomeMusic({
-        agentId,
+        scopeId,
         ...(filePath ? { filePath } : {}),
         ...(assetUrl ? { assetUrl } : {}),
       });
@@ -1430,16 +1413,16 @@ export class SystemToolsProvider {
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           music: personalization.music ?? [],
           personalization,
         },
-        `Removed home music for ${agentId}.`
+        'Removed home music for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to remove home music.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -1448,10 +1431,7 @@ export class SystemToolsProvider {
     args: Record<string, any>,
     context?: ToolExecutionContext
   ): Promise<CallToolResult> {
-    const agentId =
-      typeof args.agentId === 'string' && args.agentId.trim().length > 0
-        ? args.agentId.trim()
-        : ROOT_AGENT_ID;
+    const scopeId = this.resolveHomePersonalizationScopeId(args);
 
     try {
       const rawTheme =
@@ -1539,23 +1519,23 @@ export class SystemToolsProvider {
           : {}),
       };
       const personalization = await this.personalizationService.setHomeTheme({
-        agentId,
+        scopeId,
         theme,
       });
 
       return this.createSuccessResult(
         {
           success: true,
-          agentId,
+          scopeId,
           theme: personalization.theme,
           personalization,
         },
-        `Updated home theme for ${agentId}.`
+        'Updated home theme for the current Aglit.'
       );
     } catch (error) {
       return this.createErrorResult(
         error instanceof Error ? error.message : 'Failed to update home theme.',
-        { windowId: 'system', agentId }
+        { windowId: 'system', agentId: scopeId }
       );
     }
   }
@@ -5996,6 +5976,14 @@ export class SystemToolsProvider {
       normalized.push({ urlKey, memories });
     }
     return normalized;
+  }
+
+  private resolveHomePersonalizationScopeId(args: Record<string, any>): string {
+    const referenceId =
+      typeof args.referenceId === 'string' && args.referenceId.trim().length > 0
+        ? args.referenceId.trim()
+        : undefined;
+    return buildHomePersonalizationScopeId(referenceId);
   }
 
   private tokenizeMemoryQuery(query: string): string[] {

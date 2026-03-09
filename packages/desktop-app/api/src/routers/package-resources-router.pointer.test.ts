@@ -2467,6 +2467,59 @@ describe('package-resources router pointer mode', () => {
     }
   });
 
+  it('filters internal aglit workspace references from the normal references list', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+    const app = express();
+    app.use(express.json());
+    app.use(
+      '/system/package-resources',
+      createPackageResourcesRouter(
+        {
+          storageManager: storage as any,
+        },
+        {
+          prefix: 'system/package-resources',
+        }
+      )
+    );
+
+    const nowIso = new Date().toISOString();
+    await storage.put('package-resources', 'reference:aglref_internal_local', {
+      id: 'aglref_internal_local',
+      slug: 'aglit-aglit',
+      packageName: '@aglit-ai/aglit-aglit',
+      sourceType: 'package',
+      sourceReference: 'package:@aglit-ai/aglit-aglit',
+      sourcePath: path.join(process.cwd(), 'packages', 'aglit-aglit'),
+      packageRoot: path.join(process.cwd(), 'packages', 'aglit-aglit'),
+      defaultsRoot: path.join(process.cwd(), 'packages', 'aglit-aglit', 'dist', 'defaults'),
+      source: 'defaults',
+      updatePreference: 'latest',
+      enabled: true,
+      lastCheckedAt: nowIso,
+      lastSyncedAt: nowIso,
+      contentHash: 'hash-internal',
+      counts: {
+        agents: 1,
+        tasks: 1,
+        browserProfiles: 0,
+        terminalProfiles: 0,
+        desktopAppProfiles: 0,
+        customTools: 0,
+        skills: 0,
+        widgets: 0,
+      },
+    });
+
+    const response = await request(app).get('/system/package-resources/references');
+    expect(response.status).toBe(200);
+    expect(response.body.success).toBe(true);
+    expect(response.body.references).not.toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'aglref_internal_local' })])
+    );
+  });
+
   it('tracks change history with actor and changed fields', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

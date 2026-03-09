@@ -1,7 +1,13 @@
 #!/usr/bin/env -S npx ts-node
 import type { ChatgptToolInput, ChatgptToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import {
+  runTool,
+  sleep,
+  unwrapToolResult,
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+} from './shared/runtime';
 import { resolveDownloadStreamId } from './download-stream';
 import { resolveChatgptDownloadCandidates } from './download-url';
 import { assistantTextLooksInProgress, shouldAbortForInProgressState } from './status-heuristics';
@@ -83,21 +89,99 @@ const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefi
   return trackedTabIdsByWindowId.get(windowId);
 };
 
+const forgetTrackedTabId = (windowId: string): void => {
+  trackedTabIdsByWindowId.delete(windowId);
+};
+
 const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
   const tabId = trackedTabIdsByWindowId.get(windowId);
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
 };
 
+const normalizeUrlForTabMatch = (value?: string): string => {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    parsed.hash = '';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
+const getUrlPathname = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).pathname.toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
 const selectTrackedTab = (
   tabs: BrowserTabSummary[],
-  preferredUrl?: string
+  preferredUrl?: string,
+  options?: { preferNewestMatch?: boolean }
 ): BrowserTabSummary | undefined => {
   if (tabs.length === 0) {
     return undefined;
   }
 
   const preferredHost = getUrlHost(preferredUrl);
+  const preferredNormalizedUrl = normalizeUrlForTabMatch(preferredUrl);
+  const preferredPathname = getUrlPathname(preferredUrl);
   if (preferredHost) {
+    const sortNewestFirst = (items: BrowserTabSummary[]) =>
+      [...items].sort(
+        (a, b) => (b.index ?? -1) - (a.index ?? -1) || (b.tabId ?? -1) - (a.tabId ?? -1)
+      );
+    const exactMatches = tabs.filter(
+      tab => normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    const pathnameMatches = tabs.filter(
+      tab => !!preferredPathname && getUrlPathname(tab.url) === preferredPathname
+    );
+    const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+
+    if (options?.preferNewestMatch) {
+      const newestExact = sortNewestFirst(exactMatches)[0];
+      if (newestExact) {
+        return newestExact;
+      }
+      const newestPath = sortNewestFirst(pathnameMatches)[0];
+      if (newestPath) {
+        return newestPath;
+      }
+      const newestHost = sortNewestFirst(hostMatches)[0];
+      if (newestHost) {
+        return newestHost;
+      }
+    }
+
+    const exactActive = tabs.find(
+      tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    if (exactActive) {
+      return exactActive;
+    }
+
+    const exactTab = exactMatches[0];
+    if (exactTab) {
+      return exactTab;
+    }
+
+    const pathActive = tabs.find(
+      tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
+    );
+    if (pathActive) {
+      return pathActive;
+    }
+
+    const pathTab = pathnameMatches[0];
+    if (pathTab) {
+      return pathTab;
+    }
+
     const matchingActive = tabs.find(
       tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
     );
@@ -105,7 +189,7 @@ const selectTrackedTab = (
       return matchingActive;
     }
 
-    const matchingTab = tabs.find(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+    const matchingTab = hostMatches[0];
     if (matchingTab) {
       return matchingTab;
     }
@@ -339,6 +423,7 @@ const navigateTo = async (
   input: NormalizedInput,
   reason: string
 ): Promise<NavigationResult> => {
+  const explicitBrowserTargetProvided = Boolean(input.windowId);
   const trackedTarget =
     input.windowId && trackedTabIdsByWindowId.has(input.windowId)
       ? buildBrowserTargetArgs(input.windowId)
@@ -369,7 +454,9 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
   const tabs = await listBrowserTabs(windowId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url);
+  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
+    preferNewestMatch: !explicitBrowserTargetProvided,
+  });
   const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
 
   return {
@@ -384,20 +471,45 @@ const navigateTo = async (
 };
 
 const runBrowserScript = async (windowId: string, code: string, reason: string) => {
-  const response = await runTool({
-    toolName: 'p1_browser',
-    args: {
-      action: 'execute_javascript',
-      ...buildBrowserTargetArgs(windowId),
-      // Keep per-script timeouts bounded; callers can always retry.
-      timeout: 20000,
-      code,
-    },
-    reason,
-    // Hard cap the tool call as well (covers transport / extension / playwright stalls).
-    timeoutMs: 60000,
-    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-  });
+  let response;
+  try {
+    response = await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'execute_javascript',
+        ...buildBrowserTargetArgs(windowId),
+        // Keep per-script timeouts bounded; callers can always retry.
+        timeout: 20000,
+        code,
+      },
+      reason,
+      // Hard cap the tool call as well (covers transport / extension / playwright stalls).
+      timeoutMs: 60000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (
+      /No available browser automation backend/i.test(message) &&
+      trackedTabIdsByWindowId.has(windowId)
+    ) {
+      forgetTrackedTabId(windowId);
+      response = await runTool({
+        toolName: 'p1_browser',
+        args: {
+          action: 'execute_javascript',
+          windowId,
+          timeout: 20000,
+          code,
+        },
+        reason,
+        timeoutMs: 60000,
+        hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+      });
+    } else {
+      throw error;
+    }
+  }
   const result = unwrapToolResult(response);
   // p1_browser returns JS output in `returnValue` (and sometimes mirrors it in `structuredResponse.result`).
   // The tool result object itself does not include a top-level `result`, so always prefer `returnValue`.
@@ -969,6 +1081,7 @@ type UploadQueueResult = {
   finalAttachmentCount: number;
   sawPendingUpload: boolean;
   duplicateUploadWarning: boolean;
+  acceptedViaFileSelection?: boolean;
 };
 
 const waitForUploadQueue = async (
@@ -1091,6 +1204,19 @@ const uploadFile = async (windowId: string, filePath: string, selector?: string 
     'Verify ChatGPT file input selection'
   ).catch(() => null);
   return { ...(result as Record<string, unknown>), verify };
+};
+
+const uploadSelectionLooksValid = (
+  uploadResult: Record<string, unknown> | null | undefined
+): boolean => {
+  if (!uploadResult || typeof uploadResult !== 'object') return false;
+  const verify =
+    uploadResult.verify && typeof uploadResult.verify === 'object'
+      ? (uploadResult.verify as Record<string, unknown>)
+      : null;
+  if (!verify) return false;
+  if (verify.matchesExpected === true) return true;
+  return typeof verify.fileCount === 'number' && verify.fileCount > 0;
 };
 
 type MediaExtraction = {
@@ -1740,18 +1866,15 @@ const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> =
     });
     const result = unwrapToolResult(response) || {};
     const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    const normalizedTabs = tabs
+    return tabs
       .filter((tab: any) => tab && typeof tab === 'object')
       .map((tab: any) => ({
         url: parseString(tab.url),
         title: parseString(tab.title),
-        active: tab.active === true,
+        active: tab.active === true || tab.isActive === true,
         tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
         index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
-    const trackedTab = normalizedTabs.find(tab => tab.active && typeof tab.tabId === 'number');
-    rememberTrackedTabId(windowId, trackedTab?.tabId);
-    return normalizedTabs;
   } catch {
     return [];
   }
@@ -1831,19 +1954,410 @@ const navigateBackToContinueUrl = async (
   }
 };
 
+type LoginSurfaceState = {
+  url?: string;
+  title?: string;
+  loginButtonVisible: boolean;
+  providerButtonVisible: boolean;
+  googleButtonVisible: boolean;
+  chooserVisible: boolean;
+};
+
+const readLoginSurfaceState = async (windowId: string): Promise<LoginSurfaceState> => {
+  const script = `(() => {
+  const lower = (s) => (s || '').toLowerCase();
+  const text = (el) => String(el?.textContent || '').replace(/\\s+/g, ' ').trim();
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const all = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el));
+  const combinedTexts = all.map((el) => {
+    const value =
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+        ? String(el.value || '')
+        : String(el.getAttribute?.('value') || '');
+    return lower([
+      text(el),
+      el.getAttribute?.('aria-label') || '',
+      el.getAttribute?.('title') || '',
+      value,
+      el.getAttribute?.('href') || ''
+    ].join(' '));
+  });
+  const loginButtonVisible = combinedTexts.some((value) =>
+    value.includes('log in') || value.includes('login') || value.includes('sign in')
+  );
+  const googleButtonVisible = combinedTexts.some((value) =>
+    value.includes('google') &&
+    (value.includes('continue') || value.includes('sign in') || value.includes('login') || value.includes('log in'))
+  );
+  const providerButtonVisible = combinedTexts.some((value) =>
+    (value.includes('google') || value.includes('apple') || value.includes('facebook')) &&
+    (value.includes('continue') || value.includes('sign in') || value.includes('login') || value.includes('log in'))
+  );
+  return {
+    url: location.href,
+    title: document.title,
+    loginButtonVisible,
+    providerButtonVisible,
+    googleButtonVisible,
+    chooserVisible: String(location.hostname || '').toLowerCase().includes('accounts.google.com'),
+  };
+})()`;
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'ChatGPT login assist: read login surface'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      url: parseString((result as any).url),
+      title: parseString((result as any).title),
+      loginButtonVisible: (result as any).loginButtonVisible === true,
+      providerButtonVisible: (result as any).providerButtonVisible === true,
+      googleButtonVisible: (result as any).googleButtonVisible === true,
+      chooserVisible: (result as any).chooserVisible === true,
+    };
+  }
+  return {
+    loginButtonVisible: false,
+    providerButtonVisible: false,
+    googleButtonVisible: false,
+    chooserVisible: false,
+  };
+};
+
+const loginSurfaceProgressed = (
+  before: LoginSurfaceState,
+  after: LoginSurfaceState,
+  options?: { requireGoogleChooser?: boolean }
+): boolean => {
+  if (options?.requireGoogleChooser) {
+    return (
+      after.chooserVisible ||
+      /accounts\.google\.com/i.test(after.url || '') ||
+      ((after.url || '') !== (before.url || '') && /google|auth|oauth/i.test(after.url || ''))
+    );
+  }
+
+  return (
+    after.chooserVisible ||
+    (!before.providerButtonVisible && after.providerButtonVisible) ||
+    (!before.googleButtonVisible && after.googleButtonVisible) ||
+    (after.url || '') !== (before.url || '') ||
+    (after.title || '') !== (before.title || '')
+  );
+};
+
+const performViewportClick = async (
+  windowId: string,
+  target: Record<string, unknown>,
+  reason: string
+): Promise<{ clicked: boolean; detached: boolean }> => {
+  const centerX = parseNumber(target.centerX);
+  const centerY = parseNumber(target.centerY);
+  const viewportWidth = parseNumber(target.viewportWidth);
+  const viewportHeight = parseNumber(target.viewportHeight);
+  if (
+    centerX === undefined ||
+    centerY === undefined ||
+    viewportWidth === undefined ||
+    viewportHeight === undefined
+  ) {
+    return { clicked: false, detached: false };
+  }
+
+  try {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'click',
+        ...buildBrowserTargetArgs(windowId),
+        x: centerX,
+        y: centerY,
+        screenshotWidth: viewportWidth,
+        screenshotHeight: viewportHeight,
+        clickType: 'left',
+      },
+      reason,
+      timeoutMs: 60000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+    return { clicked: true, detached: false };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error || '');
+    if (/Detached while handling command/i.test(message)) {
+      forgetTrackedTabId(windowId);
+    }
+    return {
+      clicked: false,
+      detached: /Detached while handling command/i.test(message),
+    };
+  }
+};
+
+const isGoogleAuthLikeTab = (tab: BrowserTabSummary): boolean => {
+  const url = String(tab.url || '');
+  const title = String(tab.title || '');
+  return /accounts\.google\.com/i.test(url) || /account chooser|sign in/i.test(title);
+};
+
+const switchToGoogleAuthTabIfPresent = async (
+  windowId: string,
+  tabsBefore: BrowserTabSummary[]
+): Promise<boolean> => {
+  const tabsAfter = await listBrowserTabs(windowId);
+  const beforeIds = new Set(
+    tabsBefore
+      .map(tab => (typeof tab.tabId === 'number' ? tab.tabId : null))
+      .filter((value): value is number => value !== null)
+  );
+
+  const newGoogleTab = tabsAfter.find(
+    tab => typeof tab.tabId === 'number' && !beforeIds.has(tab.tabId) && isGoogleAuthLikeTab(tab)
+  );
+
+  if (!newGoogleTab) {
+    return false;
+  }
+
+  await runTool({
+    toolName: 'p1_browser',
+    args: {
+      action: 'switch_tab',
+      windowId,
+      ...(typeof newGoogleTab.tabId === 'number'
+        ? { tabId: newGoogleTab.tabId }
+        : { tabIndex: newGoogleTab.index ?? 0 }),
+    },
+    reason: 'ChatGPT login assist: switch to Google auth tab',
+    timeoutMs: 60000,
+    hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+  }).catch(() => null);
+  rememberTrackedTabId(windowId, newGoogleTab.tabId);
+  await sleep(900);
+  return true;
+};
+
+const openGoogleAccountChooser = async (
+  windowId: string,
+  continueUrl: string
+): Promise<boolean> => {
+  if (!continueUrl) {
+    return false;
+  }
+
+  try {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        ...buildBrowserTargetArgs(windowId),
+        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        openInBackground: true,
+        background: true,
+        active: false,
+      },
+      reason: 'ChatGPT login assist: open Google account chooser',
+      timeoutMs: 60000,
+      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+    });
+    await sleep(1200);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const dispatchDomClick = async (
+  windowId: string,
+  matcherKind: 'login' | 'provider' | 'signout',
+  provider?: 'google' | 'apple' | 'facebook'
+): Promise<{ clicked: boolean; label?: string | null }> => {
+  const script = `(() => {
+  const kind = ${JSON.stringify('__MATCHER_KIND__')};
+  const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
+  const lower = (s) => (s || '').toLowerCase();
+  const text = (el) => String(el?.textContent || '').replace(/\\s+/g, ' ').trim();
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const combinedFor = (el) => {
+    const value =
+      el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
+        ? String(el.value || '')
+        : String(el.getAttribute?.('value') || '');
+    return lower([
+      text(el),
+      el.getAttribute?.('aria-label') || '',
+      el.getAttribute?.('title') || '',
+      value,
+      el.getAttribute?.('href') || ''
+    ].join(' '));
+  };
+  const scoreCandidate = (el, combined) => {
+    const rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+    const centerX = rect ? rect.left + rect.width / 2 : 0;
+    const centerY = rect ? rect.top + rect.height / 2 : 0;
+    let score = 0;
+    if (el.tagName === 'BUTTON') score += 10;
+    if (el.tagName === 'A') score += 6;
+    if (kind === 'login') {
+      if (combined === 'log in' || combined === 'sign in' || combined === 'login') score += 80;
+      if (combined.includes(' log in') || combined.includes(' sign in') || combined.includes(' login')) score += 25;
+      if (rect && centerY < Math.max(180, window.innerHeight * 0.35)) score += 24;
+      if (rect && centerX > window.innerWidth * 0.55) score += 24;
+    } else if (kind === 'provider') {
+      if (combined.includes(provider)) score += 40;
+      if (combined.includes('continue with')) score += 32;
+      if (combined.includes('continue')) score += 12;
+      if (combined.includes('sign in') || combined.includes('log in') || combined.includes('login')) score += 12;
+      if (rect && Math.abs(centerX - window.innerWidth / 2) < window.innerWidth * 0.28) score += 18;
+      if (rect && centerY < window.innerHeight * 0.8) score += 10;
+    } else if (kind === 'signout') {
+      if (combined.includes('sign out') || combined.includes('log out') || combined.includes('logout')) score += 60;
+    }
+    if (rect) {
+      const area = Math.max(0, rect.width) * Math.max(0, rect.height);
+      if (area > 800) score += 8;
+    }
+    return score;
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
+  const scored = candidates
+    .map((el) => {
+      const combined = combinedFor(el);
+      let matches = false;
+      if (kind === 'login') {
+        matches = combined.includes('log in') || combined.includes('login') || combined.includes('sign in');
+      } else if (kind === 'signout') {
+        matches = combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
+      } else {
+        matches =
+          combined.includes(provider) &&
+          (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'));
+      }
+      return { el, matches, score: matches ? scoreCandidate(el, combined) : -1 };
+    })
+    .filter(entry => entry.matches)
+    .sort((a, b) => b.score - a.score);
+  const pick = scored[0]?.el || null;
+  if (!pick) return { clicked: false };
+  const label = (text(pick) || pick.getAttribute?.('aria-label') || '').trim();
+  try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
+  const events = ['pointerover', 'mouseover', 'pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  for (const eventName of events) {
+    try {
+      pick.dispatchEvent(new MouseEvent(eventName, { bubbles: true, cancelable: true, view: window }));
+    } catch {}
+  }
+  try {
+    if (pick instanceof HTMLElement) {
+      pick.click();
+    }
+  } catch {}
+  return { clicked: true, label: label || null };
+})()`
+    .replace('__MATCHER_KIND__', matcherKind)
+    .replace('__PROVIDER__', provider || '');
+
+  const result = await runBrowserScript(
+    windowId,
+    script,
+    'ChatGPT login assist: DOM click fallback'
+  );
+  if (result && typeof result === 'object') {
+    return {
+      clicked: (result as any).clicked === true,
+      label: parseString((result as any).label) || null,
+    };
+  }
+  return { clicked: false };
+};
+
 const clickLoginButton = async (
   windowId: string
 ): Promise<{ clicked: boolean; label?: string | null }> => {
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
-  const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
-  const pick = candidates.find((el) => {
-    const t = lower(txt(el));
-    const aria = lower(el.getAttribute?.('aria-label') || '');
-    const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+  const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const txt = (el) => normalize(el?.innerText || el?.textContent || '');
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
     return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
+  const scoreCandidate = (el, combined) => {
+    const rect = el.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    let score = 0;
+    if (el.tagName === 'BUTTON') score += 10;
+    if (combined === 'log in' || combined === 'sign in' || combined === 'login') score += 80;
+    if (combined.includes(' log in') || combined.includes(' sign in') || combined.includes(' login')) score += 25;
+    if (centerY < Math.max(180, window.innerHeight * 0.35)) score += 24;
+    if (centerX > window.innerWidth * 0.55) score += 24;
+    if (rect.width * rect.height > 800) score += 8;
+    return score;
+  };
+  const scored = candidates.map((el) => {
+    const t = lower(txt(el));
+    const aria = lower(normalize(el.getAttribute?.('aria-label') || ''));
+    const title = lower(normalize(el.getAttribute?.('title') || ''));
+    const value = lower(normalize(el.getAttribute?.('value') || ''));
+    const combined = [t, aria, title, value].join(' ');
+    const matches = (
       combined === 'log in' ||
       combined === 'login' ||
       combined === 'sign in' ||
@@ -1851,23 +2365,55 @@ const clickLoginButton = async (
       combined.includes(' login') ||
       combined.includes(' sign in')
     );
-  });
-  if (!pick) return { clicked: false };
+    return { el, matches, score: matches ? scoreCandidate(el, combined) : -1 };
+  }).filter(entry => entry.matches).sort((a, b) => b.score - a.score);
+  const pick = scored[0]?.el || null;
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
-  const result = await runBrowserScript(windowId, script, 'ChatGPT login assist: click sign in');
-  if (result && typeof result === 'object') {
-    return {
-      clicked: (result as any).clicked === true,
-      label: parseString((result as any).label) || null,
-    };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const before = await readLoginSurfaceState(windowId).catch(() => ({
+      loginButtonVisible: true,
+      providerButtonVisible: false,
+      googleButtonVisible: false,
+      chooserVisible: false,
+    }));
+    const result = await runBrowserScript(windowId, script, 'ChatGPT login assist: click sign in');
+    if (result && typeof result === 'object') {
+      const label = parseString((result as any).label) || null;
+      const nativeClick = await performViewportClick(
+        windowId,
+        result as Record<string, unknown>,
+        'ChatGPT login assist: native click sign in'
+      );
+      if (nativeClick.clicked || nativeClick.detached) {
+        await sleep(900);
+        const afterNative = await readLoginSurfaceState(windowId).catch(() => before);
+        if (loginSurfaceProgressed(before, afterNative)) {
+          return { clicked: true, label };
+        }
+      }
+
+      const domClicked = await dispatchDomClick(windowId, 'login');
+      if (domClicked.clicked) {
+        await sleep(900);
+        const afterDom = await readLoginSurfaceState(windowId).catch(() => before);
+        if (loginSurfaceProgressed(before, afterDom)) {
+          return { clicked: true, label: domClicked.label || label };
+        }
+      }
+    }
+    await sleep(700);
   }
   return { clicked: false };
 };
@@ -1879,38 +2425,131 @@ const clickContinueWithProvider = async (
   const script = `(() => {
   const provider = ${JSON.stringify('__PROVIDER__')}.toLowerCase();
   const lower = (s) => (s || '').toLowerCase();
-  const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
-  const pick = candidates.find((el) => {
-    const t = lower(txt(el));
-    const aria = lower(el.getAttribute?.('aria-label') || '');
-    const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+  const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const txt = (el) => normalize(el?.innerText || el?.textContent || '');
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
     return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
+  const scoreCandidate = (el, combined) => {
+    const rect = el.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    let score = 0;
+    if (el.tagName === 'BUTTON') score += 10;
+    if (combined.includes(provider)) score += 40;
+    if (combined.includes('continue with')) score += 32;
+    if (combined.includes('continue')) score += 12;
+    if (combined.includes('sign in') || combined.includes('log in') || combined.includes('login')) score += 12;
+    if (Math.abs(centerX - window.innerWidth / 2) < window.innerWidth * 0.28) score += 18;
+    if (centerY < window.innerHeight * 0.8) score += 10;
+    if (rect.width * rect.height > 800) score += 8;
+    return score;
+  };
+  const scored = candidates.map((el) => {
+    const t = lower(txt(el));
+    const aria = lower(normalize(el.getAttribute?.('aria-label') || ''));
+    const title = lower(normalize(el.getAttribute?.('title') || ''));
+    const value = lower(normalize(el.getAttribute?.('value') || ''));
+    const combined = [t, aria, title, value].join(' ');
+    const matches = (
       combined.includes(provider) &&
       (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
     );
-  });
-  if (!pick) return { clicked: false };
+    return { el, matches, score: matches ? scoreCandidate(el, combined) : -1 };
+  }).filter(entry => entry.matches).sort((a, b) => b.score - a.score);
+  const pick = scored[0]?.el || null;
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`.replace('__PROVIDER__', provider);
-  const result = await runBrowserScript(
-    windowId,
-    script,
-    `ChatGPT login assist: click continue with ${provider}`
-  );
-  if (result && typeof result === 'object') {
-    return {
-      clicked: (result as any).clicked === true,
-      label: parseString((result as any).label) || null,
-    };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const tabsBeforeAttempt = await listBrowserTabs(windowId);
+    const before = await readLoginSurfaceState(windowId).catch(() => ({
+      loginButtonVisible: false,
+      providerButtonVisible: true,
+      googleButtonVisible: provider === 'google',
+      chooserVisible: false,
+    }));
+    const result = await runBrowserScript(
+      windowId,
+      script,
+      `ChatGPT login assist: click continue with ${provider}`
+    );
+    if (result && typeof result === 'object') {
+      const label = parseString((result as any).label) || null;
+      const domClicked = await dispatchDomClick(windowId, 'provider', provider);
+      if (domClicked.clicked) {
+        await sleep(1200);
+        const recoveredGoogleAuthTab =
+          provider === 'google'
+            ? await switchToGoogleAuthTabIfPresent(windowId, tabsBeforeAttempt).catch(() => false)
+            : false;
+        const afterDom = await readLoginSurfaceState(windowId).catch(() => before);
+        if (
+          loginSurfaceProgressed(before, afterDom, {
+            requireGoogleChooser: provider === 'google',
+          }) ||
+          recoveredGoogleAuthTab
+        ) {
+          return { clicked: true, label: domClicked.label || label };
+        }
+      }
+
+      const nativeClick = await performViewportClick(
+        windowId,
+        result as Record<string, unknown>,
+        `ChatGPT login assist: native click continue with ${provider}`
+      );
+      if (nativeClick.clicked || nativeClick.detached) {
+        await sleep(1200);
+        const recoveredGoogleAuthTab =
+          provider === 'google'
+            ? await switchToGoogleAuthTabIfPresent(windowId, tabsBeforeAttempt).catch(() => false)
+            : false;
+        const afterNative = await readLoginSurfaceState(windowId).catch(() => before);
+        if (
+          loginSurfaceProgressed(before, afterNative, {
+            requireGoogleChooser: provider === 'google',
+          }) ||
+          recoveredGoogleAuthTab
+        ) {
+          return { clicked: true, label };
+        }
+      }
+    }
+    await sleep(800);
   }
   return { clicked: false };
 };
@@ -1924,28 +2563,89 @@ const clickSignOutButton = async (
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
   const txt = (el) => String(el?.textContent || '').trim();
-  const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
+  const isVisible = (el) => {
+    try {
+      const rect = el.getBoundingClientRect();
+      const style = window.getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none';
+    } catch {
+      return true;
+    }
+  };
+  const isLikelyClickable = (el) => {
+    const role = lower(el.getAttribute?.('role') || '');
+    const tag = lower(el.tagName || '');
+    const cursor = lower(window.getComputedStyle(el).cursor || '');
+    return (
+      tag === 'a' ||
+      tag === 'button' ||
+      tag === 'input' ||
+      role === 'button' ||
+      role === 'link' ||
+      cursor === 'pointer' ||
+      typeof el.onclick === 'function' ||
+      Number(el.tabIndex) >= 0
+    );
+  };
+  const candidates = Array.from(document.querySelectorAll('a,button,input,[role="button"],[role="link"],div,span'))
+    .filter((el) => isVisible(el) && isLikelyClickable(el));
   const pick = candidates.find((el) => {
     const t = lower(txt(el));
     const aria = lower(el.getAttribute?.('aria-label') || '');
     const title = lower(el.getAttribute?.('title') || '');
-    const combined = [t, aria, title].join(' ');
+    const value = lower(el.getAttribute?.('value') || '');
+    const combined = [t, aria, title, value].join(' ');
     return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
   const result = await runBrowserScript(windowId, script, 'ChatGPT login assist: click sign out');
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let clicked = false;
+    if (
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'ChatGPT login assist: native click sign out',
+          timeoutMs: 60000,
+          hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+        });
+        clicked = true;
+      } catch {
+        clicked = false;
+      }
+    }
     return {
-      clicked: (result as any).clicked === true,
+      clicked,
       label: parseString((result as any).label) || null,
     };
   }
@@ -1956,11 +2656,12 @@ const checkChatgptLoginState = async (
 ): Promise<{ loggedOut: boolean; reason?: string }> => {
   const script = `(() => {
   const lower = (s) => (s || '').toLowerCase();
+  const normalize = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
   const body = lower(document.body?.innerText || '');
   const candidates = Array.from(document.querySelectorAll('a,button,[role="button"],[role="link"]'));
   const hasLoginButton = candidates.some((el) => {
-    const t = lower(el.textContent || '');
-    const aria = lower(el.getAttribute?.('aria-label') || '');
+    const t = lower(normalize(el.innerText || el.textContent || ''));
+    const aria = lower(normalize(el.getAttribute?.('aria-label') || ''));
     const combined = [t, aria].join(' ');
     return combined.includes('sign in') || combined.includes('log in') || combined.includes('login');
   });
@@ -2033,19 +2734,22 @@ const selectGoogleAccountIfVisible = async (
   const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
   let selected = false;
   let selectedEmail = '';
+  let centerX = null;
+  let centerY = null;
+  let viewportWidth = null;
+  let viewportHeight = null;
 
   const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
   if (shouldSelect && chooserVisible && clickable.length > 0) {
     try {
       clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
     } catch {}
-    try {
-      clickable[0].el.click();
-      selected = true;
-      selectedEmail = clickable[0].email;
-    } catch {
-      selected = false;
-    }
+    const rect = clickable[0].el.getBoundingClientRect();
+    centerX = Math.round(rect.left + rect.width / 2);
+    centerY = Math.round(rect.top + rect.height / 2);
+    viewportWidth = Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0);
+    viewportHeight = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
+    selectedEmail = clickable[0].email;
   }
 
   return {
@@ -2054,6 +2758,10 @@ const selectGoogleAccountIfVisible = async (
     accounts,
     selected,
     selectedEmail,
+    centerX,
+    centerY,
+    viewportWidth,
+    viewportHeight,
   };
 })()`;
 
@@ -2063,13 +2771,46 @@ const selectGoogleAccountIfVisible = async (
     'ChatGPT login assist: list Google accounts'
   );
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let selected = false;
+    if (
+      options?.autoSelect === true &&
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'ChatGPT login assist: select Google account',
+          timeoutMs: 60000,
+          hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
+        });
+        selected = true;
+      } catch {
+        selected = false;
+      }
+    }
     return {
       chooserVisible: (result as any).chooserVisible === true,
       accountCount: parseNumber((result as any).accountCount) || 0,
       accounts: Array.isArray((result as any).accounts)
         ? (result as any).accounts.map((value: unknown) => String(value))
         : [],
-      selected: (result as any).selected === true,
+      selected,
       selectedEmail: parseString((result as any).selectedEmail) || undefined,
     };
   }
@@ -2088,8 +2829,18 @@ const runGoogleLoginAssist = async (
   forceRelogin = false
 ): Promise<Record<string, string>> => {
   const tabsBefore = await listBrowserTabs(windowId);
-  const clickedLogin = await clickLoginButton(windowId);
-  await sleep(700);
+  let surfaceState = await readLoginSurfaceState(windowId).catch(() => ({
+    loginButtonVisible: true,
+    providerButtonVisible: false,
+    googleButtonVisible: false,
+    chooserVisible: false,
+  }));
+  let clickedLogin = { clicked: false, label: null as string | null };
+  if (!surfaceState.providerButtonVisible && !surfaceState.chooserVisible) {
+    clickedLogin = await clickLoginButton(windowId);
+    await sleep(900);
+    surfaceState = await readLoginSurfaceState(windowId).catch(() => surfaceState);
+  }
 
   const signOutResult = forceRelogin
     ? await clickSignOutButton(windowId).catch(() => ({ clicked: false, label: null }))
@@ -2102,6 +2853,13 @@ const runGoogleLoginAssist = async (
   const providerClicks: Record<string, { clicked: boolean; label?: string | null }> = {};
   let selectedProvider = '';
   for (const provider of providerOrder) {
+    if (
+      provider === 'google' &&
+      !surfaceState.googleButtonVisible &&
+      !surfaceState.providerButtonVisible
+    ) {
+      surfaceState = await readLoginSurfaceState(windowId).catch(() => surfaceState);
+    }
     const result = await clickContinueWithProvider(windowId, provider).catch(() => ({
       clicked: false,
       label: null,
@@ -2112,7 +2870,7 @@ const runGoogleLoginAssist = async (
       await sleep(900);
       break;
     }
-    await sleep(300);
+    await sleep(500);
   }
 
   const tabsAfter = await listBrowserTabs(windowId);
@@ -2126,22 +2884,6 @@ const runGoogleLoginAssist = async (
       /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(url)
     ) || '';
 
-  if (!selectedProvider && !oauthUrl) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        ...buildBrowserTargetArgs(windowId),
-        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
-        openInBackground: true,
-      },
-      reason: 'ChatGPT login assist: open Google Account Chooser',
-      timeoutMs: 60000,
-      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-    }).catch(() => null);
-    await sleep(700);
-  }
-
   let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
     () => ({
       chooserVisible: false,
@@ -2151,35 +2893,21 @@ const runGoogleLoginAssist = async (
       selectedEmail: undefined as string | undefined,
     })
   );
-  let pageInfo = await getPageInfo(windowId, 'ChatGPT login assist page info');
-  const chooserBadRequest =
-    /error 400|bad request/i.test(pageInfo.title || '') ||
-    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
-      /error/i.test(pageInfo.title || '') &&
-      accountPick.accountCount === 0);
-  if (chooserBadRequest) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        ...buildBrowserTargetArgs(windowId),
-        url: 'https://accounts.google.com/AccountChooser',
-        openInBackground: true,
-      },
-      reason: 'ChatGPT login assist: recover Google AccountChooser from bad request',
-      timeoutMs: 60000,
-      hiddenFromConversation: INTERNAL_TOOL_CALL_HIDDEN,
-    }).catch(() => null);
-    await sleep(700);
-    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
-      chooserVisible: false,
-      accountCount: 0,
-      accounts: [],
-      selected: false,
-      selectedEmail: undefined as string | undefined,
-    }));
-    pageInfo = await getPageInfo(windowId, 'ChatGPT login assist page info after recovery');
+  if (selectedProvider === 'google' && !accountPick.selected && !accountPick.chooserVisible) {
+    const openedChooser = await openGoogleAccountChooser(windowId, continueUrl).catch(() => false);
+    if (openedChooser) {
+      accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+        () => ({
+          chooserVisible: false,
+          accountCount: 0,
+          accounts: [],
+          selected: false,
+          selectedEmail: undefined as string | undefined,
+        })
+      );
+    }
   }
+  let pageInfo = await getPageInfo(windowId, 'ChatGPT login assist page info');
   if (accountPick.selected) {
     selectedProvider = 'google';
     await sleep(900);
@@ -2358,6 +3086,8 @@ const runListGoogleAccounts = async (
 };
 
 const run = async () => {
+  resetWebToolRuntimeState();
+  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
   lastRequestedAction = input.action;
@@ -2383,7 +3113,18 @@ const run = async () => {
   let downloadedImagePath: string | undefined;
   let downloadedImageSource: string | undefined;
 
-  if (input.action === 'new_chat') {
+  if (input.action === 'open') {
+    const loginState = await checkChatgptLoginState(nav.windowId).catch(() => ({
+      loggedOut: false,
+      reason: 'login_state_unavailable',
+    }));
+    data = {
+      loggedOut: loginState.loggedOut,
+      loginReason: loginState.reason || null,
+      ready: !loginState.loggedOut,
+      needsLogin: loginState.loggedOut,
+    };
+  } else if (input.action === 'new_chat') {
     data = await openNewChat(nav.windowId);
   } else if (input.action === 'ask') {
     if (!input.prompt) {
@@ -2442,6 +3183,9 @@ const run = async () => {
       const beforeUploadState = await getComposerState(nav.windowId);
       const beforeUploadAttachmentCount = beforeUploadState.attachmentCount;
       const uploadResult = await uploadFile(nav.windowId, input.imageFilePath, uploadSelector);
+      const uploadSelectionVerified = uploadSelectionLooksValid(
+        uploadResult as Record<string, unknown>
+      );
       const uploadQueue = await waitForUploadQueue(
         nav.windowId,
         beforeUploadAttachmentCount,
@@ -2451,9 +3195,12 @@ const run = async () => {
         ...(data || {}),
         clearedAttachments,
         uploadResult: JSON.stringify(uploadResult),
-        uploadQueue,
+        uploadQueue: {
+          ...uploadQueue,
+          acceptedViaFileSelection: uploadSelectionVerified && !uploadQueue.ok,
+        },
       };
-      if (!uploadQueue.ok) {
+      if (!uploadQueue.ok && !uploadSelectionVerified) {
         if (uploadQueue.duplicateUploadWarning) {
           throw new Error(
             'ChatGPT rejected the uploaded image as a duplicate. Cleared existing attachments but upload was still not accepted.'

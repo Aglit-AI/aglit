@@ -2,8 +2,10 @@
  * Desktop App security settings card component.
  * Displays and optionally allows editing of allowed app IDs.
  */
-import { Monitor, Shield } from 'lucide-react';
 import { useMemo } from 'react';
+
+import { Monitor, Shield } from 'lucide-react';
+
 import { sanitizeDisplayText } from '../../utils/sanitize';
 import { getAppDisplay } from '../../utils/tool-utils';
 import { SecuritySectionCard } from './SecuritySectionCard';
@@ -64,8 +66,8 @@ export interface DesktopAppSecurityCardProps {
 function ChromeIcon({ className }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor">
-      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/>
-      <circle cx="12" cy="12" r="4"/>
+      <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" />
+      <circle cx="12" cy="12" r="4" />
     </svg>
   );
 }
@@ -107,9 +109,9 @@ export function DesktopAppSecurityCard({
   }, [safeAppIds.length, hasRestrictions, isFullAccess]);
 
   const icon = (
-    <Monitor className={`h-5 w-5 ${
-      variant === 'preview' ? 'text-purple-400' : 'text-purple-500'
-    }`} />
+    <Monitor
+      className={`h-5 w-5 ${variant === 'preview' ? 'text-purple-400' : 'text-purple-500'}`}
+    />
   );
 
   // Build title based on whether to show profile type prefix
@@ -159,14 +161,14 @@ export function DesktopAppSecurityCard({
   // Settings variant - editable
   return (
     <div className={`space-y-4 ${className}`}>
-      <div className="flex items-center gap-2 text-sm text-neutral-600 dark:text-neutral-300">
+      <div className="flex items-center gap-2 text-[13px] text-neutral-600 dark:text-neutral-300">
         <Shield size={16} />
         <span>{statusText}</span>
       </div>
 
       {isFullAccess && (
         <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3">
-          <p className="text-sm text-emerald-700 dark:text-emerald-300">
+          <p className="text-[13px] text-emerald-700 dark:text-emerald-300">
             <strong>Full Access</strong> — This profile allows agents to interact with any macOS
             application and the raw desktop. Remove the "*" entry to restrict access.
           </p>

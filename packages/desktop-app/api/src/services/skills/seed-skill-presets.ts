@@ -744,6 +744,304 @@ Download handling (when applicable): trigger download in-page, then track comple
   };
 };
 
+const YELP_SKILL_PRESET: SeedSkillPreset = {
+  id: 'seed_custom_web_yelp',
+  name: 'Yelp',
+  description:
+    'Direct UI runbook for Yelp actions including restaurant search, result validation, and dish/review extraction.',
+  kind: 'website',
+  website: 'yelp.com',
+  tags: ['yelp', 'reviews', 'food', 'restaurants', 'local-search'],
+  content: [
+    'Prefer `custom_web_yelp` first. Use this skill when browser recovery or manual page inspection is needed to continue a Yelp search without drifting to the wrong tab or the wrong restaurant.',
+    'Keep using the same Yelp tab once a result list or restaurant detail page is opened. Do not scrape some other active tab in the same browser window.',
+    'Never accept a restaurant as the result unless the visible page title, URL slug, and heading all plausibly match the intended place.',
+    'When handing a restaurant choice to DoorDash, carry forward the exact restaurant title, URL, and strongest dish names from Yelp so the next step stays grounded.',
+  ].join('\n\n'),
+  actions: [
+    {
+      id: 'action_open',
+      name: 'open',
+      description: 'Open or recover a usable Yelp tab',
+      content: [
+        'Navigate to `https://www.yelp.com` or reuse the current Yelp tab if it is already on a search or restaurant page.',
+        'Stay in the existing Yelp tab when it already contains the intended search or restaurant context.',
+        'Do not jump to a generic home page if the current page is already useful.',
+      ].join('\n'),
+      tags: ['yelp', 'open', 'navigation'],
+    },
+    {
+      id: 'action_find_food',
+      name: 'find_food',
+      description: 'Search Yelp for strong restaurant candidates',
+      content: [
+        'Search for the requested cuisine, dish, or restaurant in Yelp and keep the search constrained to the intended city or neighborhood when that context is available.',
+        'Return only results whose visible heading and URL slug plausibly match the query. Skip obviously wrong or low-signal results.',
+        'Prefer results with strong review count, high rating, and clear dish evidence over random nearby listings.',
+        'Return concise ranked candidates with enough dish context that DoorDash can reuse them later.',
+      ].join('\n'),
+      tags: ['yelp', 'search', 'restaurants', 'ranking'],
+    },
+    {
+      id: 'action_get_restaurant_details',
+      name: 'get_restaurant_details',
+      description: 'Open one Yelp restaurant and extract grounded review context',
+      content: [
+        'Open the exact Yelp restaurant page and verify the visible heading still matches the intended place before extracting anything.',
+        'Extract review-backed top dishes, price/rating context, and short review snippets.',
+        'If the page does not clearly match the intended restaurant, stop and report the mismatch instead of pretending the wrong page is usable.',
+        'Return dish names that are concrete enough to seed a later DoorDash checklist or cart suggestion.',
+      ].join('\n'),
+      tags: ['yelp', 'restaurant-details', 'reviews', 'dishes'],
+    },
+  ],
+};
+
+const DOORDASH_SKILL_PRESET: SeedSkillPreset = {
+  id: 'seed_custom_web_doordash',
+  name: 'DoorDash',
+  description:
+    'Direct UI runbook for DoorDash actions including restaurant matching, checklist/cart preparation, and honest add-to-cart verification.',
+  kind: 'website',
+  website: 'doordash.com',
+  tags: ['doordash', 'delivery', 'food', 'cart', 'restaurant'],
+  content: [
+    'Prefer `custom_web_doordash` first. Use this skill when browser recovery or manual verification is needed to keep DoorDash pinned to the correct restaurant tab.',
+    'Keep using the same DoorDash restaurant tab once a store page is opened. Do not scrape whichever tab is merely active in that browser window.',
+    'Never claim an item was added to cart unless the returned data or visible cart evidence shows a real item addition. A checklist-only result is not the same as add-to-cart success.',
+    'If DoorDash is signed out, blocked, or cannot confidently add anything, return an honest checklist-only result and keep the task incomplete instead of inventing cart success.',
+  ].join('\n\n'),
+  actions: [
+    {
+      id: 'action_open',
+      name: 'open',
+      description: 'Open or recover a usable DoorDash tab',
+      content: [
+        'Navigate to `https://www.doordash.com` or reuse the current DoorDash tab if it is already on a restaurant/search page.',
+        'If DoorDash asks for location setup, complete only the minimum non-ordering setup needed to browse restaurants.',
+        'Do not click checkout, place order, or payment confirmation flows.',
+      ].join('\n'),
+      tags: ['doordash', 'open', 'navigation'],
+    },
+    {
+      id: 'action_find_food',
+      name: 'find_food',
+      description: 'Search DoorDash for matching stores',
+      content: [
+        'Search DoorDash for the intended cuisine, dish, or restaurant and keep the search anchored to the current delivery region.',
+        'Validate that the resulting store heading and store URL plausibly match the intended restaurant before returning it.',
+        'If the strongest visible result is clearly the wrong city or wrong store, report the mismatch instead of promoting it.',
+      ].join('\n'),
+      tags: ['doordash', 'search', 'stores'],
+    },
+    {
+      id: 'action_make_cart',
+      name: 'make_cart',
+      description: 'Prepare a DoorDash checklist/cart suggestion without ordering',
+      content: [
+        'Open the exact intended restaurant page and verify the visible restaurant heading still matches the requested place before reading menu items or clicking add controls.',
+        'If Yelp already supplied the intended restaurant and dishes, use that information to stay pinned to the matching DoorDash store rather than improvising from generic menu text.',
+        'Attempt item adds only when sign-in is clearly available and the menu page is confidently correct.',
+        'Treat `mode=cart_created` plus a non-empty `itemsAdded` list as the only valid evidence that something was really added.',
+        'If `itemsAdded` is empty, or the page/store is mismatched, or sign-in is missing, return checklist-only/top-dishes output and say that nothing was added.',
+        'Never claim checkout/cart success from a screenshot alone; require returned item evidence or visible cart state that names the actual dish.',
+      ].join('\n'),
+      tags: ['doordash', 'cart', 'checklist', 'verification'],
+    },
+  ],
+};
+
+const UDIO_SKILL_PRESET: SeedSkillPreset = {
+  id: 'seed_custom_web_udio',
+  name: 'Udio',
+  description:
+    'Direct browser runbook for Udio music generation, audio-to-song fallback, login recovery, playback, and download verification.',
+  kind: 'website',
+  website: 'udio.com',
+  tags: ['udio', 'music', 'audio', 'songwriting', 'fallback'],
+  content: [
+    'Use this as the first browser-skill fallback when Suno is blocked, signed out, out of credits, or only produces weak results.',
+    'Stay in one Udio tab once the create or library surface is usable. Do not restart in a new tab unless the current page is clearly broken.',
+    'If Udio is signed out, complete the standard in-site sign-in flow in that same tab before generation or download work. Do not mark the site as ready just because the landing page loaded.',
+    'Do not claim success unless Udio produced a clearly new, playable, downloadable track for the requested concept.',
+  ].join('\n\n'),
+  actions: [
+    {
+      id: 'action_open',
+      name: 'open',
+      description: 'Open or recover a usable Udio tab',
+      content: [
+        'Navigate to `https://www.udio.com` or reuse the current Udio tab if it is already on a create, library, or song page.',
+        'If a sign-in gate or onboarding wall is visible, complete only the normal sign-in flow or dismiss obvious consent UI. Do not accept upgrade prompts silently.',
+        'Keep the returned tab/window ids so later checks stay pinned to the same Udio tab.',
+      ].join('\n'),
+      tags: ['udio', 'open', 'navigation'],
+    },
+    {
+      id: 'action_generate_song',
+      name: 'generate_song',
+      description: 'Create a new Udio song from a concept prompt',
+      content: [
+        'Open the Udio create flow and find the main prompt or lyrics/composition field before typing.',
+        'Enter the concept once, verify the text stayed in the field, then submit using the first enabled generate/create control.',
+        'Capture the visible set of song/result cards before submitting so you can distinguish the new result from older tracks already on the page.',
+        'Treat success as a genuinely new track card or song page that matches the requested concept closely and exposes play or download controls.',
+        'If Udio surfaces a quota, credit, or login blocker, report that exact blocker and continue to the next fallback provider instead of stopping the music slice early.',
+      ].join('\n'),
+      tags: ['udio', 'generate', 'song'],
+    },
+    {
+      id: 'action_generate_from_audio',
+      name: 'generate_from_audio',
+      description: 'Upload audio to Udio and create a song from it',
+      content: [
+        'Click the visible audio upload or attach control before searching for file inputs.',
+        'Prefer a real file input and verify the selected file actually attached before submitting.',
+        'After upload, submit the create flow once and wait for a genuinely new result instead of accepting a stale library card.',
+        'If the upload fails, disappears, or never produces a new playable track, return an honest incomplete result and move to the next fallback provider.',
+      ].join('\n'),
+      tags: ['udio', 'audio-upload', 'song'],
+    },
+    {
+      id: 'action_search_songs',
+      name: 'search_songs',
+      description: 'Search visible Udio songs or library items',
+      content: [
+        'Use the visible library/search UI when available and prefer exact or near-exact title matches first.',
+        'Filter visible library songs by case-insensitive substring match against the requested title, concept, or URL fragment.',
+        'Return only visible song cards or rows whose title clearly matches the query. If no result is visible, say so instead of inventing one.',
+      ].join('\n'),
+      tags: ['udio', 'library', 'search'],
+    },
+    {
+      id: 'action_play_song',
+      name: 'play_song',
+      description: 'Play a Udio track and verify playback controls exist',
+      content: [
+        'Open the exact song page or card for the target track.',
+        'Click the first enabled play control and verify playback UI changed or an audio element/source became available.',
+      ].join('\n'),
+      tags: ['udio', 'playback'],
+    },
+    {
+      id: 'action_download_audio',
+      name: 'download_audio',
+      description: 'Download finalized audio from Udio',
+      content: [
+        'Open the exact song page or menu for the intended track and look for a visible download/export control.',
+        'Do not treat thumbnails or waveform previews as downloadable proof. Require a real downloaded file or direct finalized media URL.',
+        'Return the downloaded file path and final song title when successful.',
+      ].join('\n'),
+      tags: ['udio', 'download', 'audio'],
+    },
+    {
+      id: 'action_google_login_assist',
+      name: 'google_login_assist',
+      description: 'Complete Udio sign-in with Google in the current tab',
+      content: [
+        'Click the visible sign-in/login control, then choose the Google provider option in the same tab.',
+        'If Google account chooser appears, select the best visible account or the user-requested email.',
+        'If the page still shows login controls after the chooser step, return needs-user-action instead of pretending login succeeded.',
+      ].join('\n'),
+      tags: ['udio', 'login', 'google'],
+    },
+  ],
+};
+
+const TADAI_SKILL_PRESET: SeedSkillPreset = {
+  id: 'seed_custom_web_tadai',
+  name: 'Tad AI',
+  description:
+    'Direct browser runbook for Tad AI music generation, audio upload fallback, login recovery, playback, and download verification.',
+  kind: 'website',
+  website: 'tad.ai',
+  tags: ['tad-ai', 'tad', 'music', 'audio', 'fallback'],
+  content: [
+    'Use this as the second browser-skill fallback when Suno and Udio cannot produce enough finalized tracks.',
+    'Stay in one Tad AI tab once the create or library surface is usable. Do not bounce between tabs for one generation request.',
+    'If Tad AI is signed out, complete the standard in-site sign-in flow in that same tab before generation or download work.',
+    'Do not claim success unless Tad AI produced a clearly new, playable, downloadable track for the requested concept.',
+  ].join('\n\n'),
+  actions: [
+    {
+      id: 'action_open',
+      name: 'open',
+      description: 'Open or recover a usable Tad AI tab',
+      content: [
+        'Navigate to `https://tad.ai` or reuse the current Tad AI tab if it is already on a create, library, or song/result page.',
+        'If the page presents login or consent UI, clear only the normal login/consent blockers and keep the same tab alive for the rest of the flow.',
+      ].join('\n'),
+      tags: ['tad-ai', 'open', 'navigation'],
+    },
+    {
+      id: 'action_generate_song',
+      name: 'generate_song',
+      description: 'Create a new Tad AI song from a concept prompt',
+      content: [
+        'Open the create/generate flow and find the main prompt or song-description field before typing.',
+        'Enter the concept once, verify the value stuck, then submit using the first enabled generate/create control.',
+        'Capture visible result cards before submit so you can distinguish the new track from older results.',
+        'Treat success as a genuinely new playable/downloadable track tied to the requested concept.',
+        'If Tad AI surfaces quota, login, or unavailable-state blockers, report that explicitly instead of claiming a partial success.',
+      ].join('\n'),
+      tags: ['tad-ai', 'generate', 'song'],
+    },
+    {
+      id: 'action_generate_from_audio',
+      name: 'generate_from_audio',
+      description: 'Upload audio to Tad AI and create a song from it',
+      content: [
+        'Click the visible upload or audio-input control before looking for file inputs.',
+        'Verify the selected file stayed attached before submitting.',
+        'After submit, wait for a genuinely new result rather than accepting an older visible song card.',
+        'If the upload or generation never resolves to a real playable/downloadable track, return an honest incomplete result.',
+      ].join('\n'),
+      tags: ['tad-ai', 'audio-upload', 'song'],
+    },
+    {
+      id: 'action_search_songs',
+      name: 'search_songs',
+      description: 'Search visible Tad AI songs or library items',
+      content: [
+        'Use the visible search or library UI when available and prefer exact or near-exact title matches.',
+        'Filter visible library songs by case-insensitive substring match against the requested title, concept, or URL fragment.',
+        'Return only visible matching songs. If none are visible, say that clearly.',
+      ].join('\n'),
+      tags: ['tad-ai', 'library', 'search'],
+    },
+    {
+      id: 'action_play_song',
+      name: 'play_song',
+      description: 'Play a Tad AI track and verify playback controls exist',
+      content: [
+        'Open the exact track page or result card.',
+        'Click the first enabled play control and verify playback UI changes or an audio source appears.',
+      ].join('\n'),
+      tags: ['tad-ai', 'playback'],
+    },
+    {
+      id: 'action_download_audio',
+      name: 'download_audio',
+      description: 'Download finalized audio from Tad AI',
+      content: [
+        'Open the target track and use the visible download/export control when present.',
+        'Do not accept preview-only UI as success. Require a real downloaded file path or direct finalized media URL.',
+      ].join('\n'),
+      tags: ['tad-ai', 'download', 'audio'],
+    },
+    {
+      id: 'action_google_login_assist',
+      name: 'google_login_assist',
+      description: 'Complete Tad AI sign-in with Google in the current tab',
+      content: [
+        'Click the visible sign-in/login control, then choose the Google provider option in the same tab when available.',
+        'If the page still shows login controls after the chooser step, return needs-user-action instead of pretending login succeeded.',
+      ].join('\n'),
+      tags: ['tad-ai', 'login', 'google'],
+    },
+  ],
+};
+
 const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
   {
     id: 'seed_custom_web_chatgpt',
@@ -919,7 +1217,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'Navigate to `https://suno.com` or reuse the current Suno tab if one is already open.',
           'If Suno redirects to a deeper page like `/create`, `/library`, or `/song/...`, keep that page if it matches the user intent.',
           'Clear only obvious consent, cookie, or TOS popups. Do not click upgrade or subscription prompts unless the user asked for that.',
-          'If a sign-in gate is visible, hand off to `google_login_assist` or `list_google_accounts` instead of improvising.',
+          'If a sign-in gate is visible, complete the normal in-site sign-in flow in that same Suno tab before trying generation or download work.',
         ].join('\n'),
         tags: ['suno', 'open', 'navigation'],
       },
@@ -933,6 +1231,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window after submit; new songs often appear lower in `My Workspace` rather than in the first visible area.',
           'Do not accept an old workspace song as success just because a `/song/<id>` link is visible. Capture the pre-submit song IDs first, then require a genuinely new result or a returned song page whose title still matches the requested title closely.',
           'After submit, stay on the page and wait for either a new song card or a `/song/<id>` result page to appear.',
+          'If the create button or surrounding UI says the account is out of songs/credits, stop and report that exact blocker instead of retrying blindly.',
         ].join('\n'),
         tags: ['suno', 'generate', 'song', 'lyrics'],
       },
@@ -946,6 +1245,7 @@ const CORE_SEED_SKILL_PRESETS: readonly SeedSkillPreset[] = [
           'Capture the set of visible `/song/<id>` links before submit so you can distinguish the new result from older songs already on the page.',
           'If `custom_web_suno` already returned a `windowId` or tab, keep checking that same returned tab/window and scroll the `My Workspace` area before assuming the upload flow failed.',
           'If Suno never surfaces a new `/song/<id>` link after upload, or it only surfaces an older unrelated workspace song, treat that as an incomplete generation rather than silently succeeding.',
+          'If Suno surfaces an out-of-credits or out-of-songs message, report that blocker clearly and pivot to the configured fallback provider instead of claiming success.',
         ].join('\n'),
         tags: ['suno', 'generate', 'audio-upload', 'humming', 'song'],
       },
@@ -2497,20 +2797,10 @@ const BASIC_WEBSITE_SEED_SKILLS: readonly SeedSkillPreset[] = [
       view_incidents: 'https://app.datadoghq.com/incidents',
     },
   }),
-  createBasicWebsiteSeedSkill({
-    id: 'seed_custom_web_doordash',
-    name: 'DoorDash',
-    website: 'doordash.com',
-    tags: ['delivery', 'food'],
-    actions: ['open', 'find_food', 'make_cart'],
-  }),
-  createBasicWebsiteSeedSkill({
-    id: 'seed_custom_web_yelp',
-    name: 'Yelp',
-    website: 'yelp.com',
-    tags: ['reviews', 'food', 'restaurants'],
-    actions: ['open', 'find_food', 'get_restaurant_details'],
-  }),
+  DOORDASH_SKILL_PRESET,
+  YELP_SKILL_PRESET,
+  UDIO_SKILL_PRESET,
+  TADAI_SKILL_PRESET,
   createBasicWebsiteSeedSkill({
     id: 'seed_custom_web_facebook',
     name: 'Facebook',

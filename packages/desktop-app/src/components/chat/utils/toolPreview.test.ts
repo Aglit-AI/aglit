@@ -2,6 +2,12 @@ import { describe, expect, it, jest } from '@jest/globals';
 import * as os from 'os';
 import * as path from 'path';
 
+jest.mock('@aglit-ai/types', () => ({
+  deriveToolIcon: (name: string) => `icon:${name}`,
+  getToolSchema: (name: string) =>
+    name === 'custom_web_suno' ? { appIcon: 'schema-suno-icon' } : undefined,
+}));
+
 jest.mock('../../../stores/liveStreamStore', () => ({
   deriveStreamTargetHints: jest.fn(() => ({ streamId: null })),
   findStreamForToolPreview: jest.fn(() => null),
@@ -65,5 +71,18 @@ describe('resolveToolPreviewFrame', () => {
 
     expect(result.frame).toBeNull();
     expect(result.streamId).toBe('stream-2');
+  });
+
+  it('falls back to the tool schema icon when metadata has no icon', () => {
+    const result = resolveToolPreviewFrame({
+      normalizedToolId: 'custom_web_suno',
+      args: {},
+      metadata: {
+        streamId: 'stream-3',
+      },
+      streams: [],
+    });
+
+    expect(result.streamIcon).toBe('schema-suno-icon');
   });
 });

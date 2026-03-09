@@ -177,7 +177,7 @@ describe('AgentLearningService', () => {
             toolIds: [],
             providerSettings: {
               chatProvider: 'claude',
-              chatModel: 'claude-sonnet-4-5',
+              chatModel: 'claude-sonnet-4-6',
               visionProvider: 'gemini',
               visionModel: 'gemini-2.5-pro',
               customEndpoints: [

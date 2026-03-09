@@ -1324,6 +1324,8 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const openInBackground = options.openInBackground === true;
     const windowScopedSession = windowId ? this.getExtensionSessionByWindowId(windowId) : null;
     const normalizedWindowId = this.normalizeExtensionWindowId(windowId);
+    const syntheticWebToolWindowId =
+      typeof normalizedWindowId === 'string' && normalizedWindowId.startsWith('web-auto-');
     const windowIdTabId =
       normalizedWindowId && this.isNumericWindowId(normalizedWindowId)
         ? Number.parseInt(normalizedWindowId, 10)
@@ -1332,11 +1334,11 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     const targetTabId =
       typeof options.tabId === 'number'
         ? options.tabId
-        : typeof windowScopedSession?.tabId === 'number'
+        : !syntheticWebToolWindowId && typeof windowScopedSession?.tabId === 'number'
           ? windowScopedSession.tabId
-          : typeof windowIdTabId === 'number'
+          : !syntheticWebToolWindowId && typeof windowIdTabId === 'number'
             ? windowIdTabId
-            : typeof trackedSessionTabId === 'number'
+            : !syntheticWebToolWindowId && typeof trackedSessionTabId === 'number'
               ? trackedSessionTabId
               : undefined;
     const shouldOpenInNewTab =
@@ -2030,6 +2032,18 @@ export class BrowserAutomationService extends PlaywrightBrowserProvider {
     if (this.isElectronAutomationWindowTarget(windowId)) {
       this.untrackExtensionSession(sessionId);
       return { sessionId, windowId, runtime: 'playwright' };
+    }
+
+    const syntheticWebToolWindowId = windowId.startsWith('web-auto-');
+    if (syntheticWebToolWindowId) {
+      // Keep synthetic custom-tool targets unbound until the first navigation actually opens a tab.
+      // Prebinding them to the currently active tab causes cross-tool tab hijacking.
+      this.trackExtensionSession(sessionId, options.agentId, windowId, options.browserProfileId);
+      return {
+        sessionId,
+        windowId,
+        runtime: 'extension',
+      };
     }
 
     const normalizedWindowId = this.normalizeExtensionWindowId(windowId);

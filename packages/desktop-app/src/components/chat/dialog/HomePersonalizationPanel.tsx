@@ -13,6 +13,10 @@ import { MapPin, Music4, Pause, Play, StepForward, X } from 'lucide-react';
 import { resolveSessionAssetSrc } from '../../../utils/sessionAssetUtils';
 import { SecureAudio, SecureImage, SecureVideo } from '../../shared/SecureMedia';
 import { sanitizeDisplayLocationLabel } from './HomeBackgroundMetadata';
+import {
+  HOME_PERSONALIZATION_PLAY_MUSIC_EVENT,
+  type HomePersonalizationPlayMusicDetail,
+} from './homePersonalizationEvents';
 
 interface HomePersonalizationPanelProps {
   agentId: string;
@@ -463,6 +467,53 @@ export function HomePersonalizationPanel({
     };
   }, [isMusicDetailsOpen]);
 
+  useEffect(() => {
+    const handlePlayMusicRequest = (event: Event) => {
+      const customEvent = event as CustomEvent<HomePersonalizationPlayMusicDetail>;
+      const requestedAudioUrl = normalizeText(customEvent.detail?.audioUrl);
+      if (!requestedAudioUrl || musicTracks.length === 0) {
+        return;
+      }
+
+      const nextIndex = musicTracks.findIndex(track => track.audioUrl === requestedAudioUrl);
+      if (nextIndex < 0) {
+        return;
+      }
+
+      setAudioLoadFailed(false);
+      setIsMusicDetailsOpen(false);
+
+      if (nextIndex === activeTrackIndex) {
+        setPendingPlayback(true);
+        if (!isAudioReady) {
+          audioRef.current?.load();
+          return;
+        }
+        void audioRef.current?.play().then(
+          () => {
+            setPendingPlayback(false);
+            setIsPlaying(true);
+          },
+          () => {
+            setIsPlaying(false);
+          }
+        );
+        return;
+      }
+
+      resumeOnTrackChangeRef.current = true;
+      setPendingPlayback(false);
+      setIsPlaying(false);
+      audioRef.current?.pause();
+      setActiveTrackIndex(nextIndex);
+    };
+
+    window.addEventListener(HOME_PERSONALIZATION_PLAY_MUSIC_EVENT, handlePlayMusicRequest);
+    return () => {
+      window.removeEventListener(HOME_PERSONALIZATION_PLAY_MUSIC_EVENT, handlePlayMusicRequest);
+    };
+  }, [activeTrackIndex, isAudioReady, musicTracks]);
+
   if (!currentBackgroundLayer && !activeTrack) {
     return null;
   }
@@ -534,6 +585,18 @@ export function HomePersonalizationPanel({
     setPendingPlayback(false);
     resumeOnTrackChangeRef.current = shouldResume;
     setActiveTrackIndex(current => (current + 1) % musicTracks.length);
+  };
+
+  const handleTrackEnded = () => {
+    if (musicTracks.length > 1) {
+      resumeOnTrackChangeRef.current = true;
+      setIsPlaying(false);
+      setPendingPlayback(false);
+      setActiveTrackIndex(current => (current + 1) % musicTracks.length);
+      return;
+    }
+    setIsPlaying(false);
+    setPendingPlayback(false);
   };
 
   const handleBackgroundRemix = async () => {
@@ -940,7 +1003,7 @@ export function HomePersonalizationPanel({
                   src={activeTrack.audioUrl}
                   preload="auto"
                   className="pointer-events-none absolute h-0 w-0 opacity-0"
-                  onEnded={() => setIsPlaying(false)}
+                  onEnded={handleTrackEnded}
                   onPause={() => setIsPlaying(false)}
                   onPlay={() => setIsPlaying(true)}
                   onLoadedMetadata={() => {

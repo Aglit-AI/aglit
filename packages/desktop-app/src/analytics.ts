@@ -11,6 +11,17 @@ const ANALYTICS_FORWARD_EVENT = 'aglit-analytics-event';
 const DESKTOP_ANALYTICS_BASE_URL = 'https://desktop.aglit.ai';
 const UNKNOWN_TELEMETRY_VALUE = 'unknown';
 
+const isAnalyticsDebugLoggingEnabled = (): boolean => {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return window.localStorage?.getItem('aglit-debug-analytics') === '1';
+  } catch {
+    return false;
+  }
+};
+
 type AnalyticsPlatform = 'web' | 'ios' | 'android';
 
 declare global {
@@ -378,12 +389,14 @@ class AnalyticsService {
     this.sendToCloudflare(event, additionalData);
     this.sendToGtag('page_view', { page_path: route });
 
-    console.log('📊 Analytics:', {
-      type: 'pageview',
-      url: fullUrl,
-      title: event.title,
-      ...additionalData,
-    });
+    if (isAnalyticsDebugLoggingEnabled()) {
+      console.log('Analytics:', {
+        type: 'pageview',
+        url: fullUrl,
+        title: event.title,
+        ...additionalData,
+      });
+    }
   }
 
   private updateCustomLocation(route: string) {
@@ -787,18 +800,20 @@ class AnalyticsService {
       message_count: options?.messageCount,
     });
 
-    console.log('📊 Analytics:', {
-      type: 'provider_error',
-      provider,
-      model: options?.model,
-      errorType,
-      message: truncatedMessage,
-      detail: truncatedDetail,
-      errorCode,
-      errorReason,
-      errorStatus: options?.errorStatus,
-      sessionId: options?.sessionId,
-    });
+    if (isAnalyticsDebugLoggingEnabled()) {
+      console.log('Analytics:', {
+        type: 'provider_error',
+        provider,
+        model: options?.model,
+        errorType,
+        message: truncatedMessage,
+        detail: truncatedDetail,
+        errorCode,
+        errorReason,
+        errorStatus: options?.errorStatus,
+        sessionId: options?.sessionId,
+      });
+    }
   }
 
   /**

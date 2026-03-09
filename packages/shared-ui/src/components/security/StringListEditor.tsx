@@ -4,6 +4,7 @@
  * Supports both read-only and editable modes with consistent styling.
  */
 import { useRef, useState } from 'react';
+
 import { HelpCircle, Plus, X } from 'lucide-react';
 
 export interface StringListEditorProps {
@@ -132,11 +133,13 @@ export function StringListEditor({
     return (
       <div className={className}>
         {label && (
-          <span className={`text-xs block mb-1 ${
-            variant === 'preview'
-              ? 'text-blue-300/60'
-              : 'text-neutral-500 dark:text-neutral-400 font-medium uppercase tracking-wide'
-          }`}>
+          <span
+            className={`text-xs block mb-1 ${
+              variant === 'preview'
+                ? 'text-blue-300/60'
+                : 'text-neutral-500 dark:text-neutral-400 font-medium uppercase tracking-wide'
+            }`}
+          >
             {label}
           </span>
         )}
@@ -153,16 +156,20 @@ export function StringListEditor({
                   {displayText}
                   {tooltip && (
                     <span className="relative">
-                      <HelpCircle className={`h-3 w-3 cursor-help ${
-                        variant === 'preview'
-                          ? 'text-blue-400/60 hover:text-blue-300'
-                          : 'text-neutral-400 dark:text-neutral-500'
-                      }`} />
-                      <span className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded text-[11px] opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 w-[280px] leading-relaxed shadow-lg ${
-                        variant === 'preview'
-                          ? 'bg-slate-900 border border-slate-700 text-blue-200/80'
-                          : 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
-                      }`}>
+                      <HelpCircle
+                        className={`h-3 w-3 cursor-help ${
+                          variant === 'preview'
+                            ? 'text-blue-400/60 hover:text-blue-300'
+                            : 'text-neutral-400 dark:text-neutral-500'
+                        }`}
+                      />
+                      <span
+                        className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-3 py-2 rounded text-[11px] opacity-0 pointer-events-none group-hover:opacity-100 transition-opacity z-50 w-[280px] leading-relaxed shadow-lg ${
+                          variant === 'preview'
+                            ? 'bg-slate-900 border border-slate-700 text-blue-200/80'
+                            : 'bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-900'
+                        }`}
+                      >
                         {tooltip}
                       </span>
                     </span>
@@ -172,11 +179,13 @@ export function StringListEditor({
             })}
           </div>
         ) : (
-          <span className={`px-2 py-1 rounded text-xs ${
-            variant === 'preview'
-              ? 'bg-yellow-500/20 border border-yellow-400/30 text-yellow-200/80'
-              : 'bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-500/50 text-amber-700 dark:text-amber-300'
-          }`}>
+          <span
+            className={`px-2 py-1 rounded text-xs ${
+              variant === 'preview'
+                ? 'bg-yellow-500/20 border border-yellow-400/30 text-yellow-200/80'
+                : 'bg-amber-100 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-500/50 text-amber-700 dark:text-amber-300'
+            }`}
+          >
             No restrictions configured
           </span>
         )}
@@ -188,21 +197,21 @@ export function StringListEditor({
   return (
     <div className={`space-y-2 ${className}`}>
       {label && (
-        <label className={`block text-xs font-medium uppercase tracking-wide ${
-          variant === 'preview'
-            ? 'text-blue-300/60'
-            : 'text-neutral-500 dark:text-neutral-400'
-        }`}>
+        <label
+          className={`block text-xs font-medium uppercase tracking-wide ${
+            variant === 'preview' ? 'text-blue-300/60' : 'text-neutral-500 dark:text-neutral-400'
+          }`}
+        >
           {label}
         </label>
       )}
 
       {values.length === 0 && (
-        <p className={`text-xs ${
-          variant === 'preview'
-            ? 'text-blue-200/50'
-            : 'text-neutral-500 dark:text-neutral-400'
-        }`}>
+        <p
+          className={`text-xs ${
+            variant === 'preview' ? 'text-blue-200/50' : 'text-neutral-500 dark:text-neutral-400'
+          }`}
+        >
           No values defined. Add one or more to configure restrictions.
         </p>
       )}
@@ -215,7 +224,7 @@ export function StringListEditor({
               <input
                 value={value}
                 onChange={event => updateValue(index, event.target.value)}
-                className={`flex-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
+                className={`flex-1 rounded-lg border px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60 ${
                   variant === 'preview'
                     ? 'border-slate-600 bg-slate-800/50 text-white placeholder-slate-500'
                     : 'border-neutral-300 dark:border-slate-700/60 bg-white dark:bg-slate-950/80 text-neutral-900 dark:text-slate-100'
@@ -225,11 +234,13 @@ export function StringListEditor({
                 title={disabled ? disabledTooltip : undefined}
               />
               {displayLabel && displayLabel !== value && (
-                <span className={`text-xs min-w-[100px] ${
-                  variant === 'preview'
-                    ? 'text-blue-200/50'
-                    : 'text-neutral-500 dark:text-neutral-400'
-                }`}>
+                <span
+                  className={`text-xs min-w-[100px] ${
+                    variant === 'preview'
+                      ? 'text-blue-200/50'
+                      : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
                   {displayLabel}
                 </span>
               )}
@@ -270,7 +281,7 @@ export function StringListEditor({
                 addPendingValues();
               }
             }}
-            className={`flex-1 rounded-lg border px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`flex-1 rounded-lg border px-3 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-60 ${
               variant === 'preview'
                 ? 'border-slate-600 bg-slate-800/50 text-white placeholder-slate-500'
                 : 'border-neutral-300 dark:border-slate-700/60 bg-white dark:bg-slate-950/80 text-neutral-900 dark:text-slate-100'
@@ -281,11 +292,11 @@ export function StringListEditor({
           />
         </div>
         {helpText && (
-          <p className={`text-xs ${
-            variant === 'preview'
-              ? 'text-blue-200/50'
-              : 'text-neutral-500 dark:text-neutral-400'
-          }`}>
+          <p
+            className={`text-xs ${
+              variant === 'preview' ? 'text-blue-200/50' : 'text-neutral-500 dark:text-neutral-400'
+            }`}
+          >
             {helpText}
           </p>
         )}
@@ -296,7 +307,7 @@ export function StringListEditor({
           type="button"
           onClick={addPendingValues}
           disabled={!pendingInput.trim() || disabled}
-          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
+          className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[13px] font-medium disabled:opacity-50 disabled:cursor-not-allowed ${
             variant === 'preview'
               ? 'border-slate-600 text-slate-300 hover:bg-slate-700'
               : 'border-neutral-300 dark:border-slate-600 text-neutral-600 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-slate-700'

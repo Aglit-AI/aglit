@@ -1,7 +1,13 @@
 #!/usr/bin/env -S npx ts-node
 import type { GrokToolInput, GrokToolOutput } from './shared/action-tool-types';
 import { resolveToolInput } from './shared/args';
-import { runTool, sleep, unwrapToolResult, finalizeWebToolOutput } from './shared/runtime';
+import {
+  runTool,
+  sleep,
+  unwrapToolResult,
+  finalizeWebToolOutput,
+  resetWebToolRuntimeState,
+} from './shared/runtime';
 import { promises as fs } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -29,6 +35,7 @@ type ViewSummary = {
 };
 
 const BASE_URL = 'https://grok.com';
+const GOOGLE_ACCOUNT_CHOOSER_URL = 'https://accounts.google.com/AccountChooser';
 const DEFAULT_WAIT_MS = 1200;
 const trackedTabIdsByWindowId = new Map<string, number>();
 
@@ -69,16 +76,90 @@ const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: n
   return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
 };
 
+const normalizeUrlForTabMatch = (value?: string): string => {
+  if (!value) return '';
+  try {
+    const parsed = new URL(value);
+    parsed.hash = '';
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
+const getUrlPathname = (value?: string): string => {
+  if (!value) return '';
+  try {
+    return new URL(value).pathname.toLowerCase().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+};
+
 const selectTrackedTab = (
   tabs: BrowserTabSummary[],
-  preferredUrl?: string
+  preferredUrl?: string,
+  options?: { preferNewestMatch?: boolean }
 ): BrowserTabSummary | undefined => {
   if (tabs.length === 0) {
     return undefined;
   }
 
   const preferredHost = getUrlHost(preferredUrl);
+  const preferredNormalizedUrl = normalizeUrlForTabMatch(preferredUrl);
+  const preferredPathname = getUrlPathname(preferredUrl);
   if (preferredHost) {
+    const sortNewestFirst = (items: BrowserTabSummary[]) =>
+      [...items].sort(
+        (a, b) => (b.index ?? -1) - (a.index ?? -1) || (b.tabId ?? -1) - (a.tabId ?? -1)
+      );
+    const exactMatches = tabs.filter(
+      tab => normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    const pathnameMatches = tabs.filter(
+      tab => !!preferredPathname && getUrlPathname(tab.url) === preferredPathname
+    );
+    const hostMatches = tabs.filter(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+
+    if (options?.preferNewestMatch) {
+      const newestExact = sortNewestFirst(exactMatches)[0];
+      if (newestExact) {
+        return newestExact;
+      }
+      const newestPath = sortNewestFirst(pathnameMatches)[0];
+      if (newestPath) {
+        return newestPath;
+      }
+      const newestHost = sortNewestFirst(hostMatches)[0];
+      if (newestHost) {
+        return newestHost;
+      }
+    }
+
+    const exactActive = tabs.find(
+      tab => tab.active && normalizeUrlForTabMatch(tab.url) === preferredNormalizedUrl
+    );
+    if (exactActive) {
+      return exactActive;
+    }
+
+    const exactTab = exactMatches[0];
+    if (exactTab) {
+      return exactTab;
+    }
+
+    const pathActive = tabs.find(
+      tab => !!preferredPathname && tab.active && getUrlPathname(tab.url) === preferredPathname
+    );
+    if (pathActive) {
+      return pathActive;
+    }
+
+    const pathTab = pathnameMatches[0];
+    if (pathTab) {
+      return pathTab;
+    }
+
     const matchingActive = tabs.find(
       tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
     );
@@ -86,7 +167,7 @@ const selectTrackedTab = (
       return matchingActive;
     }
 
-    const matchingTab = tabs.find(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+    const matchingTab = hostMatches[0];
     if (matchingTab) {
       return matchingTab;
     }
@@ -222,7 +303,9 @@ const navigateTo = async (
     throw new Error('Browser windowId missing after navigation.');
   }
   const tabs = await listBrowserTabs(windowId);
-  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url);
+  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url, {
+    preferNewestMatch: !Object.keys(trackedTarget).length,
+  });
   const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
 
   return {
@@ -306,18 +389,15 @@ const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> =
     });
     const result = unwrapToolResult(response) || {};
     const tabs = Array.isArray((result as any).tabs) ? (result as any).tabs : [];
-    const normalizedTabs = tabs
+    return tabs
       .filter((tab: any) => tab && typeof tab === 'object')
       .map((tab: any) => ({
         url: parseString(tab.url),
         title: parseString(tab.title),
-        active: tab.active === true,
+        active: tab.active === true || tab.isActive === true,
         tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
         index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
-    const trackedTab = normalizedTabs.find(tab => tab.active && typeof tab.tabId === 'number');
-    rememberTrackedTabId(windowId, trackedTab?.tabId);
-    return normalizedTabs;
   } catch {
     return [];
   }
@@ -441,21 +521,56 @@ const clickLoginButton = async (
       combined.includes(' sign in')
     );
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   const href = (pick.getAttribute?.('href') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null, href: href || null };
-  } catch {
-    return { clicked: false, label: label || null, href: href || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    href: href || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
   const result = await runBrowserScript(windowId, script, 'Grok login assist: click sign in');
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let clicked = false;
+    if (
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'Grok login assist: native click sign in',
+          timeoutMs: 60000,
+        });
+        clicked = true;
+      } catch {
+        clicked = false;
+      }
+    }
     return {
-      clicked: (result as any).clicked === true,
+      clicked,
       label: parseString((result as any).label) || null,
       href: parseString((result as any).href) || null,
     };
@@ -506,15 +621,18 @@ const clickContinueWithProvider = async (
       (combined.includes('continue') || combined.includes('sign in') || combined.includes('login') || combined.includes('log in'))
     );
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`.replace('__PROVIDER__', provider);
   const result = await runBrowserScript(
     windowId,
@@ -522,8 +640,39 @@ const clickContinueWithProvider = async (
     `Grok login assist: click continue with ${provider}`
   );
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let clicked = false;
+    if (
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: `Grok login assist: native click continue with ${provider}`,
+          timeoutMs: 60000,
+        });
+        clicked = true;
+      } catch {
+        clicked = false;
+      }
+    }
     return {
-      clicked: (result as any).clicked === true,
+      clicked,
       label: parseString((result as any).label) || null,
     };
   }
@@ -547,20 +696,54 @@ const clickSignOutButton = async (
     const combined = [t, aria, title].join(' ');
     return combined.includes('sign out') || combined.includes('log out') || combined.includes('logout');
   });
-  if (!pick) return { clicked: false };
+  if (!pick) return { found: false };
   const label = (txt(pick) || pick.getAttribute?.('aria-label') || '').trim();
   try { pick.scrollIntoView({ block: 'center', inline: 'center' }); } catch {}
-  try {
-    pick.click();
-    return { clicked: true, label: label || null };
-  } catch {
-    return { clicked: false, label: label || null };
-  }
+  const rect = pick.getBoundingClientRect();
+  return {
+    found: true,
+    label: label || null,
+    centerX: Math.round(rect.left + rect.width / 2),
+    centerY: Math.round(rect.top + rect.height / 2),
+    viewportWidth: Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0),
+    viewportHeight: Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0),
+  };
 })()`;
   const result = await runBrowserScript(windowId, script, 'Grok login assist: click sign out');
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let clicked = false;
+    if (
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'Grok login assist: native click sign out',
+          timeoutMs: 60000,
+        });
+        clicked = true;
+      } catch {
+        clicked = false;
+      }
+    }
     return {
-      clicked: (result as any).clicked === true,
+      clicked,
       label: parseString((result as any).label) || null,
     };
   }
@@ -651,19 +834,22 @@ const selectGoogleAccountIfVisible = async (
   const accounts = Array.from(new Set(clickable.map(entry => entry.email)));
   let selected = false;
   let selectedEmail = '';
+  let centerX = null;
+  let centerY = null;
+  let viewportWidth = null;
+  let viewportHeight = null;
 
   const shouldSelect = ${options?.autoSelect === true ? 'true' : 'false'};
   if (shouldSelect && chooserVisible && clickable.length > 0) {
     try {
       clickable[0].el.scrollIntoView({ block: 'center', inline: 'center' });
     } catch {}
-    try {
-      clickable[0].el.click();
-      selected = true;
-      selectedEmail = clickable[0].email;
-    } catch {
-      selected = false;
-    }
+    const rect = clickable[0].el.getBoundingClientRect();
+    centerX = Math.round(rect.left + rect.width / 2);
+    centerY = Math.round(rect.top + rect.height / 2);
+    viewportWidth = Math.max(window.innerWidth || 0, document.documentElement?.clientWidth || 0);
+    viewportHeight = Math.max(window.innerHeight || 0, document.documentElement?.clientHeight || 0);
+    selectedEmail = clickable[0].email;
   }
 
   return {
@@ -672,6 +858,10 @@ const selectGoogleAccountIfVisible = async (
     accounts,
     selected,
     selectedEmail,
+    centerX,
+    centerY,
+    viewportWidth,
+    viewportHeight,
   };
 })()`;
   const result = await runBrowserScript(
@@ -680,13 +870,45 @@ const selectGoogleAccountIfVisible = async (
     'Grok login assist: list Google accounts'
   );
   if (result && typeof result === 'object') {
+    const centerX = parseNumber((result as any).centerX);
+    const centerY = parseNumber((result as any).centerY);
+    const viewportWidth = parseNumber((result as any).viewportWidth);
+    const viewportHeight = parseNumber((result as any).viewportHeight);
+    let selected = false;
+    if (
+      options?.autoSelect === true &&
+      centerX !== undefined &&
+      centerY !== undefined &&
+      viewportWidth !== undefined &&
+      viewportHeight !== undefined
+    ) {
+      try {
+        await runTool({
+          toolName: 'p1_browser',
+          args: {
+            action: 'click',
+            ...buildBrowserTargetArgs(windowId),
+            x: centerX,
+            y: centerY,
+            screenshotWidth: viewportWidth,
+            screenshotHeight: viewportHeight,
+            clickType: 'left',
+          },
+          reason: 'Grok login assist: select Google account',
+          timeoutMs: 60000,
+        });
+        selected = true;
+      } catch {
+        selected = false;
+      }
+    }
     return {
       chooserVisible: (result as any).chooserVisible === true,
       accountCount: parseNumber((result as any).accountCount) || 0,
       accounts: Array.isArray((result as any).accounts)
         ? (result as any).accounts.map((value: unknown) => String(value))
         : [],
-      selected: (result as any).selected === true,
+      selected,
       selectedEmail: parseString((result as any).selectedEmail) || undefined,
     };
   }
@@ -707,19 +929,40 @@ const runGoogleLoginAssist = async (
   const tabsBefore = await listBrowserTabs(windowId);
   const clickedLogin = await clickLoginButton(windowId);
   await sleep(700);
-  if (!clickedLogin.clicked && clickedLogin.href) {
+  let pageInfo = await getPageInfo(
+    windowId,
+    'Grok login assist page info after initial sign-in click'
+  );
+  let loginState = await checkGrokLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+  const loginHref = clickedLogin.href
+    ? new URL(clickedLogin.href, BASE_URL).toString()
+    : `${BASE_URL}/sign-in`;
+  const stillOnLoggedOutLanding =
+    loginState.loggedOut &&
+    matchesContinueUrlHost(pageInfo.url, BASE_URL) &&
+    !/accounts\.google\.com/i.test(pageInfo.url || '');
+
+  if ((!clickedLogin.clicked && clickedLogin.href) || stillOnLoggedOutLanding) {
     await runTool({
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
         windowId,
-        url: new URL(clickedLogin.href, BASE_URL).toString(),
+        url: loginHref,
         openInBackground: true,
       },
       reason: 'Grok login assist: open xAI sign-in page',
       timeoutMs: 60000,
     }).catch(() => null);
     await sleep(900);
+    pageInfo = await getPageInfo(windowId, 'Grok login assist page info after direct sign-in nav');
+    loginState = await checkGrokLoginState(windowId).catch(() => ({
+      loggedOut: false,
+      reason: undefined,
+    }));
   }
 
   const signOutResult = forceRelogin
@@ -746,6 +989,12 @@ const runGoogleLoginAssist = async (
     await sleep(300);
   }
 
+  pageInfo = await getPageInfo(windowId, 'Grok login assist page info after provider selection');
+  loginState = await checkGrokLoginState(windowId).catch(() => ({
+    loggedOut: false,
+    reason: undefined,
+  }));
+
   const tabsAfter = await listBrowserTabs(windowId);
   const beforeSet = new Set(tabsBefore.map(tab => tab.url).filter(Boolean) as string[]);
   const newTabUrls = tabsAfter
@@ -756,23 +1005,12 @@ const runGoogleLoginAssist = async (
     newTabUrls.find(url =>
       /accounts\.google\.com|appleid\.apple\.com|facebook\.com|oauth|auth/i.test(url)
     ) || '';
+  const stuckOnProviderSignIn =
+    loginState.loggedOut &&
+    matchesContinueUrlHost(pageInfo.url, BASE_URL) &&
+    /sign-?in/i.test(pageInfo.url || '');
 
-  if (!selectedProvider && !oauthUrl) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        windowId,
-        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
-        openInBackground: true,
-      },
-      reason: 'Grok login assist: open Google Account Chooser',
-      timeoutMs: 60000,
-    }).catch(() => null);
-    await sleep(700);
-  }
-
-  let accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
+  const accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(
     () => ({
       chooserVisible: false,
       accountCount: 0,
@@ -781,34 +1019,7 @@ const runGoogleLoginAssist = async (
       selectedEmail: undefined as string | undefined,
     })
   );
-  let pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
-  const chooserBadRequest =
-    /error 400|bad request/i.test(pageInfo.title || '') ||
-    (/accounts\.google\.com/i.test(pageInfo.url || '') &&
-      /error/i.test(pageInfo.title || '') &&
-      accountPick.accountCount === 0);
-  if (chooserBadRequest) {
-    await runTool({
-      toolName: 'p1_browser',
-      args: {
-        action: 'navigate',
-        windowId,
-        url: 'https://accounts.google.com/AccountChooser',
-        openInBackground: true,
-      },
-      reason: 'Grok login assist: recover Google AccountChooser from bad request',
-      timeoutMs: 60000,
-    }).catch(() => null);
-    await sleep(700);
-    accountPick = await selectGoogleAccountIfVisible(windowId, { autoSelect: true }).catch(() => ({
-      chooserVisible: false,
-      accountCount: 0,
-      accounts: [],
-      selected: false,
-      selectedEmail: undefined as string | undefined,
-    }));
-    pageInfo = await getPageInfo(windowId, 'Grok login assist page info after recovery');
-  }
+  pageInfo = await getPageInfo(windowId, 'Grok login assist page info');
   if (accountPick.selected) {
     selectedProvider = 'google';
     await sleep(900);
@@ -833,7 +1044,7 @@ const runGoogleLoginAssist = async (
     }
   }
 
-  const loginState = await checkGrokLoginState(windowId).catch(() => ({
+  loginState = await checkGrokLoginState(windowId).catch(() => ({
     loggedOut: false,
     reason: undefined,
   }));
@@ -925,7 +1136,7 @@ const runListGoogleAccounts = async (
     args: {
       action: 'navigate',
       windowId,
-      url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+      url: GOOGLE_ACCOUNT_CHOOSER_URL,
       openInBackground: true,
     },
     reason: 'Grok login assist: open Google Account Chooser for account listing',
@@ -954,7 +1165,7 @@ const runListGoogleAccounts = async (
       args: {
         action: 'navigate',
         windowId,
-        url: 'https://accounts.google.com/AccountChooser',
+        url: GOOGLE_ACCOUNT_CHOOSER_URL,
         openInBackground: true,
       },
       reason: 'Grok account listing: recover Google AccountChooser from bad request',
@@ -1148,7 +1359,7 @@ const runSignInAssist = async (
       args: {
         action: 'navigate',
         windowId,
-        url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
+        url: GOOGLE_ACCOUNT_CHOOSER_URL,
       },
       reason: 'Grok sign-in assist: open Google Account Chooser',
       timeoutMs: 60000,
@@ -1313,11 +1524,13 @@ const downloadFileToSession = async (params: {
 
   // `download_file` must return a download stream id; DO NOT fall back to windowId/browser-tab:*.
   let streamId =
-    (typeof (startMeta as any).streamId === 'string' && (startMeta as any).streamId.trim().length
-      ? (startMeta as any).streamId.trim()
-      : typeof (startMeta as any).downloadStreamId === 'string' &&
-          (startMeta as any).downloadStreamId.trim().length
-        ? (startMeta as any).downloadStreamId.trim()
+    (typeof (startMeta as any).downloadStreamId === 'string' &&
+    (startMeta as any).downloadStreamId.trim().length
+      ? (startMeta as any).downloadStreamId.trim()
+      : typeof (startMeta as any).streamId === 'string' &&
+          (startMeta as any).streamId.trim().length &&
+          !/^browser-tab:/i.test((startMeta as any).streamId.trim())
+        ? (startMeta as any).streamId.trim()
         : '') || '';
 
   if (!streamId) {
@@ -1950,7 +2163,7 @@ const waitForImagineResult = async (params: {
   const deadline = Date.now() + Math.max(1000, params.timeoutMs);
 
   let lastUrl: string | null = null;
-  let lastFound: any = null;
+  let lastDesiredResult: any = null;
 
   const isDesiredMedia = (result: any): boolean => {
     const url = typeof result?.url === 'string' ? result.url : null;
@@ -1966,6 +2179,8 @@ const waitForImagineResult = async (params: {
     }
 
     // image
+    if (lower.includes('_thumbnail')) return false;
+    if (lower.includes('/share-videos/')) return false;
     if (tag === 'img') return true;
     // Some UIs provide downloadable links instead of <img>.
     return (
@@ -1980,26 +2195,27 @@ const waitForImagineResult = async (params: {
     const result = await findImagineResult(params.windowId, params.imagineType);
     if (result && typeof result === 'object' && (result as any).found) {
       const url = (result as any).url as string | null;
-      if (url) {
-        lastFound = result;
-      }
       if (url && url !== lastUrl) {
         lastUrl = url;
         if (isDesiredMedia(result)) {
+          lastDesiredResult = result;
           return result;
         }
       }
       if (url && isDesiredMedia(result)) {
+        lastDesiredResult = result;
         return result;
       }
     }
     await sleep(pollMs);
   }
 
-  return lastFound ?? { found: false, url: null, timeoutMs: params.timeoutMs };
+  return lastDesiredResult ?? { found: false, url: null, timeoutMs: params.timeoutMs };
 };
 
 const run = async () => {
+  resetWebToolRuntimeState();
+  trackedTabIdsByWindowId.clear();
   const rawInput = resolveToolInput();
   const input = normalizeInput(rawInput);
 
@@ -2020,7 +2236,18 @@ const run = async () => {
   }
 
   let data: GrokToolOutput['data'] | undefined;
-  if (input.action === 'new_chat') {
+  if (input.action === 'open') {
+    const loginState = await checkGrokLoginState(nav.windowId).catch(() => ({
+      loggedOut: false,
+      reason: 'login_state_unavailable',
+    }));
+    data = {
+      loggedOut: loginState.loggedOut,
+      loginReason: loginState.reason || null,
+      ready: !loginState.loggedOut,
+      needsLogin: loginState.loggedOut,
+    } as any;
+  } else if (input.action === 'new_chat') {
     data = await openNewChat(nav.windowId);
   } else if (input.action === 'ask') {
     if (!input.prompt) {

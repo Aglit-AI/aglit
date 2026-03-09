@@ -228,7 +228,10 @@ export class NavigateTool extends BaseBrowserTool {
       : undefined;
     const tabId = this.getTabId(args);
     const explicitTabIdProvided = args.tabId !== undefined && tabId !== undefined;
-    const explicitBrowserTargetProvided = explicitWindowIdProvided || explicitTabIdProvided;
+    const syntheticWebToolWindowId =
+      typeof windowId === 'string' && windowId.trim().startsWith('web-auto-');
+    const explicitBrowserTargetProvided =
+      explicitTabIdProvided || (explicitWindowIdProvided && !syntheticWebToolWindowId);
     const contextSessionId = context?.sessionId;
     const isTaskSession =
       typeof contextSessionId === 'string' && contextSessionId.startsWith('task-');

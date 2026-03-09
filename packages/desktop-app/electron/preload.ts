@@ -38,19 +38,18 @@ const parseDebugFlag = (value: string | undefined): boolean => {
 };
 
 const runtimeDebugFlags = {
-  // TEMP: default to enabled while diagnosing packaged voice issues.
-  voiceDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_VOICE_DEBUG', '1')),
-  wakeWordDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_WAKEWORD_DEBUG', '1')),
+  voiceDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_VOICE_DEBUG', '0')),
+  wakeWordDebug: parseDebugFlag(resolveRuntimeEnvValue('AGLIT_WAKEWORD_DEBUG', '0')),
   sessionDebugLogs: parseDebugFlag(
     resolveRuntimeEnvValue(
       'AGLIT_SESSION_DEBUG_LOGS',
-      resolveRuntimeEnvValue('VITE_SESSION_DEBUG_LOGS', '1')
+      resolveRuntimeEnvValue('VITE_SESSION_DEBUG_LOGS', '0')
     )
   ),
   providerAuthDebugLogs: parseDebugFlag(
     resolveRuntimeEnvValue(
       'AGLIT_PROVIDER_AUTH_DEBUG_LOGS',
-      resolveRuntimeEnvValue('VITE_PROVIDER_AUTH_DEBUG_LOGS', '1')
+      resolveRuntimeEnvValue('VITE_PROVIDER_AUTH_DEBUG_LOGS', '0')
     )
   ),
 };
@@ -68,11 +67,6 @@ const disableCloudflareAnalytics = parseDebugFlag(
 (window as any).AGLIT_VOICE_DEBUG = runtimeDebugFlags.voiceDebug;
 (window as any).__AGLIT_DISABLE_GOOGLE_ANALYTICS__ = disableGoogleAnalytics;
 (window as any).__AGLIT_DISABLE_CLOUDFLARE_ANALYTICS__ = disableCloudflareAnalytics;
-
-// Debug: Always log incoming user-message IPC events
-ipcRenderer.on('session-overlay:user-message', (_event, data) => {
-  console.log('🎤 [Preload:main] DIRECT listener - user-message received:', data);
-});
 
 type DeepLinkAgentImportPayload = { agentId: string };
 type DeepLinkOpenChatPayload = {
@@ -512,9 +506,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         summonedViaWakeWord?: boolean;
       }) => void
     ) => {
-      console.log('🎤 [Preload:main] Setting up onUserMessage listener');
       ipcRenderer.on('session-overlay:user-message', (_event, data) => {
-        console.log('🎤 [Preload:main] Received user-message from overlay:', data);
         callback(data);
       });
       return () => {
@@ -529,23 +521,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
         summonedViaWakeWord?: boolean;
       }) => void
     ) => {
-      console.log(
-        '🎤 [Preload] Setting up onVoiceCommand listener, callback type:',
-        typeof callback
-      );
       const handler = (_event: any, data: any) => {
-        console.log('🎤 [Preload] Received voice-command IPC:', data);
         try {
-          console.log('🎤 [Preload] Calling callback...');
           callback(data);
-          console.log('🎤 [Preload] Callback completed');
         } catch (err) {
           console.error('🎤 [Preload] Callback error:', err);
         }
       };
       ipcRenderer.on('session-overlay:voice-command', handler);
       return () => {
-        console.log('🎤 [Preload] Removing onVoiceCommand listener');
         ipcRenderer.removeListener('session-overlay:voice-command', handler);
       };
     },

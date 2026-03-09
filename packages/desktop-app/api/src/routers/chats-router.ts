@@ -45,6 +45,7 @@ import { TerminalProfileService } from '../services/profile/terminal-profile-ser
 import { createProviderRequestHandler } from '../services/provider/provider-request-handler';
 import { SystemSettingsService } from '../services/system-settings-service';
 import { ConversationSearchService } from '../services/chat/conversation-search-service';
+import { ChatHistoryService } from '../services/chat/chat-history-service';
 import { initializeAgentSession } from '../services/chat/session-init-service';
 import { ProactiveExamplePhrasesService } from '../services/chat/proactive-example-phrases-service';
 import { PersonalizationService } from '../services/home/personalization-service';
@@ -54,6 +55,7 @@ import { createTypedHandler } from '../utils/typed-handler';
 import { WarmSessionManager } from '../services/core/warm-session-manager';
 import { RemoteCameraService } from '../services/core/camera/remote-camera-service';
 import { openChatSessionDeepLink, parseSessionFocusFlag } from '../utils/chat-session-focus';
+import { buildHomePersonalizationScopeId } from '../utils/home-personalization-scope';
 
 const VERBOSE_PROVIDER_LOGS = process.env.AGLIT_VERBOSE_PROVIDER_LOGS === 'true';
 const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PROVIDER_LOGS
@@ -230,6 +232,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   const agentLearningService = container.resolve(AgentLearningService);
   const proactiveExamplePhrasesService = container.resolve(ProactiveExamplePhrasesService);
   const taskService = container.resolve(TaskService);
+  const chatHistoryService = container.resolve(ChatHistoryService);
   const browserProfileService = container.resolve(BrowserProfileService);
   const terminalProfileService = container.resolve(TerminalProfileService);
 
@@ -1078,17 +1081,122 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     }
   };
 
+  const listChatsHandler = async (req: Request, res: Response) => {
+    try {
+      const limitParam = req.query.limit;
+      const parsedLimit = typeof limitParam === 'string' ? parseInt(limitParam, 10) : NaN;
+      const limit =
+        Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 100) : 20;
+      const agentId =
+        typeof req.query.agentId === 'string' && req.query.agentId.trim().length > 0
+          ? req.query.agentId.trim()
+          : undefined;
+      const includeHidden = req.query.includeHidden === 'true';
+
+      const result = await chatHistoryService.getRecentConversations({
+        ...(agentId ? { agentId } : {}),
+        limit,
+        sortBy: 'lastActivity',
+        sortOrder: 'desc',
+        includeMessages: false,
+        includeToolExecutions: false,
+        includeHidden,
+      });
+
+      const activeSessions = getActiveProviderInvocations();
+      const activeSessionMap = new Map<
+        string,
+        { status: 'active' | 'stopped' | 'ended'; hasPendingApproval: boolean }
+      >();
+      for (const session of activeSessions) {
+        if (session.sessionId) {
+          activeSessionMap.set(session.sessionId, {
+            status: session.status ?? 'active',
+            hasPendingApproval: session.hasPendingApproval ?? false,
+          });
+        }
+      }
+
+      const summaries = result.conversations.map(conversation => {
+        const fullConversation = conversation as unknown as Record<string, unknown>;
+        const activeEntry = activeSessionMap.get(conversation.id);
+        let status: 'active' | 'paused' | 'completed' = 'completed';
+        if (activeEntry?.status === 'active') {
+          status = activeEntry.hasPendingApproval ? 'paused' : 'active';
+        }
+
+        return {
+          id: conversation.id,
+          agentId: conversation.agentId,
+          agentName: conversation.agentName,
+          title: conversation.title,
+          lastActivity:
+            conversation.lastActivity instanceof Date
+              ? conversation.lastActivity.toISOString()
+              : conversation.lastActivity,
+          lastMessageActivity:
+            fullConversation.lastMessageActivity instanceof Date
+              ? fullConversation.lastMessageActivity.toISOString()
+              : fullConversation.lastMessageActivity,
+          startTime:
+            fullConversation.startTime instanceof Date
+              ? fullConversation.startTime.toISOString()
+              : fullConversation.startTime,
+          messageCount:
+            typeof fullConversation.messageCount === 'number' ? fullConversation.messageCount : 0,
+          toolExecutionCount:
+            typeof fullConversation.toolExecutionCount === 'number'
+              ? fullConversation.toolExecutionCount
+              : 0,
+          hasErrors: fullConversation.hasErrors === true,
+          hasPendingApproval: activeEntry?.hasPendingApproval ?? false,
+          preview:
+            typeof fullConversation.preview === 'string' ? fullConversation.preview : undefined,
+          status,
+          sessionContext:
+            typeof fullConversation.sessionContext === 'object'
+              ? fullConversation.sessionContext
+              : undefined,
+        };
+      });
+
+      res.json({
+        success: true,
+        summaries,
+        totalCount: result.totalCount,
+        lastScanTime: result.lastScanTime?.toISOString(),
+        hasMore: result.totalCount > summaries.length,
+      });
+    } catch (error: any) {
+      console.error('❌ [ChatsRouter] Failed to list chats:', error);
+      res.status(500).json({
+        success: false,
+        summaries: [],
+        totalCount: 0,
+        hasMore: false,
+        error: error?.message || 'Failed to list chats',
+      });
+    }
+  };
+
   const initSessionHandler = async (req: Request, res: Response) => {
     const agentIdQuery = req.query?.agentId;
     const agentId = Array.isArray(agentIdQuery) ? agentIdQuery[0] : agentIdQuery;
     if (!agentId || typeof agentId !== 'string' || !agentId.trim()) {
       return res.status(400).json({ error: 'agentId is required' });
     }
-    const { provider, model, context, userInitiated, focus } = req.body ?? {};
+    const { provider, model, context, userInitiated, focus, autoApproveTools } = req.body ?? {};
     const focusRequested = parseSessionFocusFlag(focus);
     const normalizedAgentId = agentId.trim();
     const result = await initializeAgentSession(
-      { agentId: normalizedAgentId, provider, model, context, userInitiated },
+      {
+        agentId: normalizedAgentId,
+        provider,
+        model,
+        context,
+        userInitiated,
+        autoApproveTools,
+      },
       {
         agentManagementService,
         systemSettingsService,
@@ -1198,29 +1306,26 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const homePersonalizationHandler = async (req: Request, res: Response) => {
-    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
-    const agentId = (bodyAgentId ?? queryAgentId ?? '').trim();
-
-    if (!agentId) {
-      return res.status(400).json({
-        success: false,
-        personalization: null,
-        error: 'agentId is required',
-      });
-    }
+    const queryReferenceId =
+      typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
+    const bodyReferenceId =
+      typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
+    const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
+    const scopeId = buildHomePersonalizationScopeId(referenceId || undefined);
 
     try {
-      const personalization = await personalizationService.read(agentId);
+      const personalization = await personalizationService.read(scopeId);
       return res.status(200).json({
         success: true,
-        agentId,
+        scopeId,
+        ...(referenceId ? { referenceId } : {}),
         personalization,
       });
     } catch (error) {
       return res.status(500).json({
         success: false,
-        agentId,
+        scopeId,
+        ...(referenceId ? { referenceId } : {}),
         personalization: null,
         error: error instanceof Error ? error.message : 'Failed to load home personalization',
       });
@@ -1299,29 +1404,18 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
   };
 
   const railFeedHandler = async (req: Request, res: Response) => {
-    const queryAgentId = typeof req.query?.agentId === 'string' ? req.query.agentId : undefined;
-    const bodyAgentId = typeof req.body?.agentId === 'string' ? req.body.agentId : undefined;
     const queryReferenceId =
       typeof req.query?.referenceId === 'string' ? req.query.referenceId : undefined;
     const bodyReferenceId =
       typeof req.body?.referenceId === 'string' ? req.body.referenceId : undefined;
-    const agentId = (bodyAgentId ?? queryAgentId ?? '').trim();
     const referenceId = (bodyReferenceId ?? queryReferenceId ?? '').trim();
     const normalizedReferenceId = referenceId.length > 0 ? referenceId.toLowerCase() : null;
+    const scopeId = buildHomePersonalizationScopeId(referenceId || undefined);
     const useWorkspaceTaskRailOnly = normalizedReferenceId !== null;
-
-    if (!agentId) {
-      return res.status(400).json({
-        success: false,
-        error: 'agentId is required',
-        personalization: null,
-        taskItems: [],
-      });
-    }
 
     try {
       const [personalization, tasks] = await Promise.all([
-        personalizationService.read(agentId),
+        personalizationService.read(scopeId),
         taskService.listTasks(),
       ]);
       const scopedTaskItems = tasks
@@ -1351,7 +1445,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
 
       return res.status(200).json({
         success: true,
-        agentId,
+        scopeId,
         ...(referenceId ? { referenceId } : {}),
         useWorkspaceTaskRailOnly,
         personalization,
@@ -1360,7 +1454,7 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
     } catch (error) {
       return res.status(500).json({
         success: false,
-        agentId,
+        scopeId,
         ...(referenceId ? { referenceId } : {}),
         error: error instanceof Error ? error.message : 'Failed to load rail feed',
         personalization: null,
@@ -1394,6 +1488,11 @@ export function createChatsRouter(deps: ChatsRouterDependencies = {}, config?: B
       path: '/:sessionId/proactive-example-phrases',
       method: 'POST',
       handler: proactiveExamplePhrasesHandler,
+    },
+    {
+      path: '/',
+      method: 'GET',
+      handler: listChatsHandler,
     },
     // Search chats (local full-text search)
     {
