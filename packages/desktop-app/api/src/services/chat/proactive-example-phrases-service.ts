@@ -33,6 +33,12 @@ const MAX_AGENT_DESCRIPTION_LENGTH = 420;
 const MAX_SYSTEM_PROMPT_SCOPE_LENGTH = 1600;
 const PROACTIVE_GENERATION_CACHE_TTL_MS = 20_000;
 const HIDDEN_SESSION_ID = 'hidden';
+const GENERIC_HIDDEN_PROVIDER_GREETING_PATTERNS = [
+  /^i(?:'m| am) ready to help[!.]*$/i,
+  /^i(?:'m| am) ready to assist[!.]*$/i,
+  /^(?:hi|hello)(?:[!.,\s]+.*)?how can i help(?: you)?(?: today)?\??$/i,
+  /^(?:hi|hello)(?:[!.,\s]+.*)?what would you like to work on\??$/i,
+];
 const COMMAND_START_VERBS = new Set([
   'finish',
   'implement',
@@ -228,6 +234,8 @@ interface AgentPurposeContext {
   purposePhrases: string[];
   examplePhraseHints: string[];
 }
+
+class NonRetryableHiddenGenerationError extends Error {}
 
 export interface ProactiveExamplePhraseResult {
   phrases: string[];
@@ -758,6 +766,9 @@ export class ProactiveExamplePhrasesService {
           attempt: attempt + 1,
           error: error instanceof Error ? error.message : String(error),
         });
+        if (error instanceof NonRetryableHiddenGenerationError) {
+          break;
+        }
       }
 
       const purposeAligned = this.filterPurposeAlignedPhrases(aggregated, agentPurposeContext);
@@ -808,6 +819,11 @@ export class ProactiveExamplePhrasesService {
     );
 
     const responseText = this.extractText(response);
+    if (this.isGenericHiddenProviderGreeting(responseText)) {
+      throw new NonRetryableHiddenGenerationError(
+        'Provider returned a generic greeting for hidden proactive phrase generation.'
+      );
+    }
     return this.parsePhraseList(responseText, limit);
   }
 
@@ -1591,6 +1607,20 @@ export class ProactiveExamplePhrasesService {
     }
 
     return this.parseLineBasedFallback(raw, limit);
+  }
+
+  private isGenericHiddenProviderGreeting(raw: string): boolean {
+    if (!raw || raw.trim().length === 0) {
+      return false;
+    }
+    const normalized = raw.replace(/\s+/g, ' ').trim();
+    if (normalized.length > 160) {
+      return false;
+    }
+    if (normalized.includes('{') || normalized.includes('[') || normalized.includes('"phrases"')) {
+      return false;
+    }
+    return GENERIC_HIDDEN_PROVIDER_GREETING_PATTERNS.some(pattern => pattern.test(normalized));
   }
 
   private tryParseJsonPhraseList(raw: string, limit: number): string[] {

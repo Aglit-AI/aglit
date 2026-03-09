@@ -96,6 +96,8 @@ type CachedProactivePhraseEntry = {
   phrases: Array<{ phrase: string; tags?: string[] }>;
 };
 const proactivePhraseAppCache = new Map<string, CachedProactivePhraseEntry>();
+const isTaskBackedSessionId = (value?: string | null): boolean =>
+  typeof value === 'string' && value.trim().toLowerCase().startsWith('task-');
 const QUOTA_ERROR_TOKENS = [
   'quota exceeded',
   'resource exhausted',
@@ -5569,7 +5571,19 @@ export function useChatDialogController({
       .map(tag => (typeof tag === 'string' ? tag.trim().toLowerCase() : ''))
       .filter(Boolean);
     const isTaskScopedContext = normalizedFilterTags.some(tag => tag.includes('task'));
-    if (isTaskScopedContext) {
+    const taskBackedSessionIds = [
+      sessionIdRef.current,
+      sessionId,
+      currentSession?.id,
+      initialSession?.id,
+      storeSessionKey,
+    ];
+    const isTaskBackedSession =
+      isTaskScopedContext ||
+      currentSession?.sessionContext?.channel === 'task' ||
+      initialSession?.sessionContext?.channel === 'task' ||
+      taskBackedSessionIds.some(candidate => isTaskBackedSessionId(candidate));
+    if (isTaskBackedSession) {
       return;
     }
 
@@ -5770,7 +5784,10 @@ export function useChatDialogController({
     currentSession?.id,
     examplePhraseTagFilter,
     isOpen,
+    initialSession?.id,
+    initialSession?.sessionContext?.channel,
     proactiveAgentModeEnabled,
+    currentSession?.sessionContext?.channel,
     resolvedAgent?.id,
     sessionApiConfig?.buildInitSessionPath,
     sessionId,

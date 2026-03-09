@@ -154,6 +154,42 @@ describe('ProactiveExamplePhrasesService', () => {
     expect(phrases).toEqual(['Finish OAuth callback fix in API router for Slack login flow']);
   });
 
+  it('generateWithRetries stops after a generic hidden-provider greeting', async () => {
+    const { service } = createService();
+    jest.spyOn(service as any, 'createGeneratorAgent').mockResolvedValue({
+      id: 'hidden-generator',
+      providerSettings: {
+        chatProvider: 'claude',
+      },
+    });
+    jest.spyOn(service as any, 'buildPrompt').mockReturnValue('generate phrases');
+    const executeToolSpy = jest.spyOn(service as any, 'executeTool').mockResolvedValue({
+      content: [
+        {
+          type: 'text',
+          text: "I'm ready to help!",
+        },
+      ],
+      isError: false,
+    });
+
+    const phrases = await (service as any).generateWithRetries(
+      {
+        agentId: ROOT_AGENT_ID,
+        sessionId: 'hidden',
+        runningApplications: [],
+        openWindows: [],
+        openTabs: [],
+        recentBrowserHistory: [],
+        tabContentSnippets: [],
+      },
+      3
+    );
+
+    expect(phrases).toEqual([]);
+    expect(executeToolSpy).toHaveBeenCalledTimes(1);
+  });
+
   it('createGeneratorAgent enforces toolIds=[] and chat-only provider settings', async () => {
     const registerEphemeralAgent = jest.fn().mockResolvedValue({
       id: 'generated-agent',
