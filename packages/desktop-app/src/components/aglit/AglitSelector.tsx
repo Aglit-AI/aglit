@@ -55,7 +55,7 @@ const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
 
 const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   if (workspace.kind === 'default') {
-    return 'Aglit AI';
+    return 'Personal';
   }
 
   const scopeParts: string[] = [];
@@ -90,7 +90,7 @@ const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
 
 const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string => {
   if (workspace.kind === 'default') {
-    return 'Aglit AI';
+    return 'Personal';
   }
 
   return (
@@ -201,7 +201,7 @@ export function AglitSelector({
       <button
         type="button"
         onClick={() => setIsOpen(current => !current)}
-        className="flex w-full items-center gap-2 rounded-[18px] border border-slate-800/90 bg-[linear-gradient(180deg,rgba(15,23,42,0.96),rgba(2,6,23,0.98))] px-2.5 py-1.5 text-left shadow-[0_12px_30px_-22px_rgba(37,99,235,0.45)] transition hover:border-sky-900/60 hover:bg-[linear-gradient(180deg,rgba(15,23,42,0.98),rgba(3,7,18,1))] focus:outline-none focus-visible:border-sky-800/70 focus-visible:ring-1 focus-visible:ring-sky-900/45"
+        className="flex w-full items-center gap-2 rounded-[20px] border border-white/10 bg-[linear-gradient(135deg,rgba(15,23,42,0.28),rgba(15,23,42,0.16))] px-3 py-2 text-left shadow-[0_18px_38px_-24px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[18px] transition hover:border-white/16 hover:bg-[linear-gradient(135deg,rgba(15,23,42,0.34),rgba(15,23,42,0.22))] focus:outline-none focus-visible:border-sky-300/30 focus-visible:ring-1 focus-visible:ring-sky-300/20"
         aria-haspopup="dialog"
         aria-expanded={isOpen}
         aria-label="Select Aglit workspace"
@@ -215,7 +215,7 @@ export function AglitSelector({
         ) : (
           <span
             aria-hidden="true"
-            className="h-[18px] w-[18px] shrink-0 bg-sky-400"
+            className="h-[18px] w-[18px] shrink-0 bg-sky-300"
             style={{
               WebkitMaskImage: 'url(/logo-icon.png)',
               maskImage: 'url(/logo-icon.png)',
@@ -244,9 +244,10 @@ export function AglitSelector({
       </button>
 
       {isOpen ? (
-        <div className="absolute right-0 top-[calc(100%+0.55rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] rounded-2xl border border-slate-800/90 bg-[linear-gradient(180deg,rgba(15,23,42,0.985),rgba(2,6,23,0.99))] p-2 shadow-[0_30px_80px_-28px_rgba(15,23,42,0.92)] backdrop-blur-xl">
-          <div className="flex items-start justify-between gap-3 px-2 pb-2 pt-1">
-            <p className="flex-1 text-[11px] leading-4 text-slate-400">
+        <div className="absolute right-0 top-[calc(100%+0.6rem)] z-[1000] w-[19rem] max-w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-[24px] border border-white/10 bg-[linear-gradient(180deg,rgba(15,23,42,0.64),rgba(2,6,23,0.76))] p-2 shadow-[0_30px_80px_-28px_rgba(2,6,23,0.88),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-[24px]">
+          <div className="pointer-events-none absolute inset-x-4 top-0 h-16 rounded-full bg-[radial-gradient(circle_at_top,rgba(125,211,252,0.16),transparent_68%)]" />
+          <div className="relative flex items-start justify-between gap-3 px-2 pb-2 pt-1">
+            <p className="flex-1 text-[11px] leading-4 text-slate-300/72">
               Choose an Aglit workspace. Chat still opens with its primary assistant.
             </p>
             {onRefresh ? (
@@ -256,7 +257,7 @@ export function AglitSelector({
                   void onRefresh();
                 }}
                 disabled={refreshing}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-slate-700/80 bg-slate-950/70 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-300 transition hover:border-sky-800/60 hover:text-sky-200 disabled:cursor-wait disabled:opacity-70"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-sky-200/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] transition hover:border-white/16 hover:bg-white/[0.09] hover:text-white disabled:cursor-wait disabled:opacity-70"
                 aria-label="Refresh Aglit workspaces"
               >
                 <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
@@ -264,10 +265,10 @@ export function AglitSelector({
               </button>
             ) : null}
           </div>
-          <div className="max-h-[24rem] overflow-y-auto pr-1">
+          <div className="relative max-h-[24rem] overflow-y-auto pr-1">
             {sections.map(section => (
               <section key={section.key} className="pb-2 last:pb-0">
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-500">
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400/70">
                   {section.label}
                 </div>
                 <div className="space-y-1">
@@ -282,10 +283,10 @@ export function AglitSelector({
                           onChange(workspace.id);
                           setIsOpen(false);
                         }}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition ${
+                        className={`flex w-full items-center gap-3 rounded-[18px] border px-3 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition ${
                           isSelected
-                            ? 'border border-sky-900/40 bg-blue-500/10'
-                            : 'hover:bg-slate-900/88'
+                            ? 'border-sky-300/22 bg-[linear-gradient(135deg,rgba(56,189,248,0.14),rgba(59,130,246,0.1),rgba(15,23,42,0.24))] shadow-[0_12px_28px_-24px_rgba(56,189,248,0.7),inset_0_1px_0_rgba(255,255,255,0.08)]'
+                            : 'border-white/[0.05] bg-white/[0.035] hover:border-white/10 hover:bg-white/[0.06]'
                         }`}
                       >
                         {workspaceIconSrc ? (
@@ -294,17 +295,22 @@ export function AglitSelector({
                             alt=""
                             className="h-5 w-5 shrink-0 rounded object-contain"
                           />
-                        ) : null}
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="h-5 w-5 shrink-0 rounded-[10px] border border-white/10 bg-[linear-gradient(135deg,rgba(125,211,252,0.16),rgba(15,23,42,0.14))]"
+                          />
+                        )}
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-500/85">
+                          <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-200/70">
                             {toWorkspaceScopeLine(workspace) ??
                               getWorkspaceScopeFallback(workspace)}
                           </span>
-                          <span className="block truncate text-[13px] font-semibold text-slate-100">
+                          <span className="block truncate text-[13px] font-semibold text-slate-50">
                             {toPrimaryWorkspaceName(workspace)}
                           </span>
                         </span>
-                        {isSelected ? <Check size={16} className="shrink-0 text-sky-400" /> : null}
+                        {isSelected ? <Check size={16} className="shrink-0 text-sky-200" /> : null}
                       </button>
                     );
                   })}
