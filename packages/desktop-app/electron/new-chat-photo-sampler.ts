@@ -41,6 +41,7 @@ const GENERIC_FOLDER_NAMES = new Set([
 const MAX_DIRECTORY_VISITS = 1200;
 const MAX_CANDIDATES = 320;
 const MAX_DEPTH = 8;
+const HIDDEN_DIRECTORY_SUFFIXES = ['.photoslibrary'];
 
 const directoryExists = (targetPath: string): boolean => {
   try {
@@ -85,11 +86,7 @@ const buildPhotoRoots = (): string[] => {
   }
 
   if (process.platform === 'darwin') {
-    return [
-      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'originals'),
-      path.join(home, 'Pictures'),
-      path.join(home, 'Pictures', 'Photos Library.photoslibrary', 'resources', 'proxies'),
-    ];
+    return [path.join(home, 'Pictures')];
   }
 
   return [path.join(home, 'Pictures')];
@@ -100,17 +97,39 @@ const isPhotoFile = (filePath: string): boolean => {
   return PHOTO_EXTENSIONS.has(extension);
 };
 
-const collectPhotoCandidates = (roots: string[]): PhotoCandidate[] => {
+const isHiddenEntryName = (name: string): boolean => name.startsWith('.');
+
+const isExcludedDirectoryPath = (directoryPath: string): boolean => {
+  const normalizedParts = path
+    .resolve(directoryPath)
+    .split(path.sep)
+    .map(part => part.trim().toLowerCase())
+    .filter(Boolean);
+  return normalizedParts.some(
+    part =>
+      isHiddenEntryName(part) || HIDDEN_DIRECTORY_SUFFIXES.some(suffix => part.endsWith(suffix))
+  );
+};
+
+const collectPhotoCandidates = (roots: readonly string[]): PhotoCandidate[] => {
   const results: PhotoCandidate[] = [];
-  const stack = roots.filter(directoryExists).map(root => ({ dir: root, depth: 0 }));
+  const seenPaths = new Set<string>();
+  const stack = shuffle(
+    roots
+      .filter(directoryExists)
+      .filter(root => !isExcludedDirectoryPath(root))
+      .map(root => path.resolve(root))
+      .filter((root, index, items) => items.indexOf(root) === index)
+  ).map(root => ({ dir: root, depth: 0 }));
   let visitedDirectories = 0;
+  let visitedPhotos = 0;
 
   while (stack.length > 0) {
     const current = stack.pop();
     if (!current) {
       continue;
     }
-    if (visitedDirectories >= MAX_DIRECTORY_VISITS || results.length >= MAX_CANDIDATES) {
+    if (visitedDirectories >= MAX_DIRECTORY_VISITS) {
       break;
     }
 
@@ -123,13 +142,13 @@ const collectPhotoCandidates = (roots: string[]): PhotoCandidate[] => {
       continue;
     }
 
-    for (const entry of entries) {
-      if (results.length >= MAX_CANDIDATES) {
-        break;
+    for (const entry of shuffle(entries)) {
+      if (isHiddenEntryName(entry.name)) {
+        continue;
       }
       const entryPath = path.join(current.dir, entry.name);
       if (entry.isDirectory()) {
-        if (current.depth < MAX_DEPTH) {
+        if (current.depth < MAX_DEPTH && !isExcludedDirectoryPath(entryPath)) {
           stack.push({ dir: entryPath, depth: current.depth + 1 });
         }
         continue;
@@ -137,19 +156,33 @@ const collectPhotoCandidates = (roots: string[]): PhotoCandidate[] => {
       if (!entry.isFile() || !isPhotoFile(entryPath)) {
         continue;
       }
+      const normalizedPath = path.resolve(entryPath);
+      if (seenPaths.has(normalizedPath)) {
+        continue;
+      }
       try {
         const stats = fs.statSync(entryPath);
-        results.push({
+        seenPaths.add(normalizedPath);
+        visitedPhotos += 1;
+        const candidate = {
           filePath: entryPath,
           mtimeMs: Number.isFinite(stats.mtimeMs) ? stats.mtimeMs : 0,
-        });
+        };
+        if (results.length < MAX_CANDIDATES) {
+          results.push(candidate);
+          continue;
+        }
+        const replacementIndex = Math.floor(Math.random() * visitedPhotos);
+        if (replacementIndex < MAX_CANDIDATES) {
+          results[replacementIndex] = candidate;
+        }
       } catch {
         continue;
       }
     }
   }
 
-  return results.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return shuffle(results);
 };
 
 const shuffle = <T>(items: readonly T[]): T[] => {
@@ -177,7 +210,7 @@ const buildLocationLabel = (filePath: string): string | undefined => {
 const buildCaption = (filePath: string): string => {
   const stem = path.basename(filePath, path.extname(filePath)).replace(/[_-]+/g, ' ').trim();
   if (!stem) {
-    return 'Recent library photo';
+    return 'Library photo';
   }
   return stem.length > 48 ? `${stem.slice(0, 47).trimEnd()}...` : stem;
 };
@@ -196,16 +229,18 @@ const toPreviewDataUrl = (filePath: string): string | null => {
   }
 };
 
-export function sampleRecentLibraryPhotos(options?: SamplePhotoLibraryOptions): SampledPhoto[] {
+export function sampleLibraryPhotosFromRoots(
+  roots: readonly string[],
+  options?: SamplePhotoLibraryOptions
+): SampledPhoto[] {
   const count = Math.max(1, Math.min(12, Math.floor(options?.count ?? 5)));
-  const candidates = collectPhotoCandidates(buildPhotoRoots());
+  const candidates = collectPhotoCandidates(roots);
   if (candidates.length === 0) {
     return [];
   }
 
-  const recentPool = candidates.slice(0, Math.min(candidates.length, 72));
   const sampled: SampledPhoto[] = [];
-  for (const candidate of shuffle(recentPool).slice(0, count)) {
+  for (const candidate of shuffle(candidates).slice(0, count)) {
     const assetUrl = toPreviewDataUrl(candidate.filePath);
     if (!assetUrl) {
       continue;
@@ -218,4 +253,8 @@ export function sampleRecentLibraryPhotos(options?: SamplePhotoLibraryOptions): 
     });
   }
   return sampled;
+}
+
+export function sampleRecentLibraryPhotos(options?: SamplePhotoLibraryOptions): SampledPhoto[] {
+  return sampleLibraryPhotosFromRoots(buildPhotoRoots(), options);
 }
