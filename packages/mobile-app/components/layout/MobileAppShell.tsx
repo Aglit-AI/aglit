@@ -1,0 +1,121 @@
+import type { ReactNode, RefObject } from 'react';
+import { RefreshControl, ScrollView, Text, View } from 'react-native';
+
+import { StatusBar } from 'expo-status-bar';
+import { AlertTriangle } from 'lucide-react-native';
+
+import { MobileAppBackground } from '../home/MobileAppBackground';
+import { MobileTopBar } from '../home/MobileTopBar';
+
+export function MobileAppShell(props: {
+  hasSession: boolean;
+  styles: any;
+  backgroundSource: any;
+  windowWidth: number;
+  windowHeight: number;
+  badgeTitle: string;
+  badgeSubtitle: string;
+  isRestoringSession: boolean;
+  onOpenNav: () => void;
+  onOpenWorkspacePicker: () => void;
+  onOpenAccount: () => void;
+  accountAccessibilityLabel: string;
+  authError: string | null;
+  mainScrollViewRef: RefObject<any>;
+  mainScrollEnabled: boolean;
+  refreshing: boolean;
+  onRefresh: () => void;
+  topBarLogoSource: any;
+  topBarSpacer: ReactNode;
+  unauthenticatedContent: ReactNode;
+  mainPageContent: ReactNode;
+  overlays: ReactNode;
+}) {
+  const {
+    hasSession,
+    styles,
+    backgroundSource,
+    windowWidth,
+    windowHeight,
+    badgeTitle,
+    badgeSubtitle,
+    isRestoringSession,
+    onOpenNav,
+    onOpenWorkspacePicker,
+    onOpenAccount,
+    accountAccessibilityLabel,
+    authError,
+    mainScrollViewRef,
+    mainScrollEnabled,
+    refreshing,
+    onRefresh,
+    topBarLogoSource,
+    topBarSpacer,
+    unauthenticatedContent,
+    mainPageContent,
+    overlays,
+  } = props;
+
+  const statusBarColor = '#020617';
+
+  return (
+    <>
+      <StatusBar style="light" backgroundColor={statusBarColor} />
+      <MobileAppBackground
+        hasSession={hasSession}
+        backgroundSource={backgroundSource}
+        windowWidth={windowWidth}
+        windowHeight={windowHeight}
+      />
+
+      <View style={styles.container}>
+        {hasSession ? (
+          <MobileTopBar
+            styles={styles}
+            badgeTitle={badgeTitle}
+            badgeSubtitle={badgeSubtitle}
+            logoSource={topBarLogoSource}
+            isRestoringSession={isRestoringSession}
+            onOpenNav={onOpenNav}
+            onOpenWorkspacePicker={onOpenWorkspacePicker}
+            onOpenAccount={onOpenAccount}
+            accountAccessibilityLabel={accountAccessibilityLabel}
+          />
+        ) : (
+          topBarSpacer
+        )}
+
+        {authError && hasSession ? (
+          <View style={styles.sessionAlert}>
+            <AlertTriangle size={18} color="#facc15" strokeWidth={2.2} />
+            <Text style={styles.sessionAlertText}>{authError}</Text>
+          </View>
+        ) : null}
+
+        <ScrollView
+          ref={mainScrollViewRef}
+          style={styles.mainScrollView}
+          scrollEnabled={mainScrollEnabled}
+          contentContainerStyle={styles.content}
+          refreshControl={
+            hasSession ? (
+              <RefreshControl
+                refreshing={refreshing}
+                enabled={!isRestoringSession}
+                onRefresh={onRefresh}
+                tintColor="#38bdf8"
+                colors={['#38bdf8', '#2563eb']}
+                progressBackgroundColor="#020617"
+              />
+            ) : undefined
+          }
+        >
+          {!hasSession ? unauthenticatedContent : null}
+          {hasSession ? mainPageContent : null}
+        </ScrollView>
+      </View>
+
+      {overlays}
+    </>
+  );
+}

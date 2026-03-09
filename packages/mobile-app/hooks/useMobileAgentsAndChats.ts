@@ -1,0 +1,627 @@
+import { useCallback } from 'react';
+
+export function useMobileAgentsAndChats(props: any) {
+  const {
+    hasSession,
+    chatFetchLimit,
+    chatFetchLimitDefault,
+    builderAgentIds,
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    decryptResponseData,
+    fetchWithRetry,
+    refreshAccessTokenSafely,
+    handleAccountDeleted,
+    applyRemoteSessionForDevice,
+    activeRemoteDeviceIdRef,
+    selectFallbackRemoteDeviceId,
+    parseCompositeAgentId,
+    logAppEvent,
+    previewDebug,
+    firstNonEmptyString,
+    truncatePreviewDebugText,
+    resolveConversationPreviewParts,
+    resolveConversationPreviewFramePath,
+    isRemoteSessionSetupRequiredError,
+    getRemoteSessionErrorReason,
+    isEncryptionKeyMismatchError,
+    remoteCredentialResetReasons,
+    resetRemoteAccessCredentials,
+    applyChallengeTargetFromPayload,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    forceNewChallengeRef,
+    remoteSessionByDeviceRef,
+    hasStoredRemoteSessionForDevice,
+    setAgentsPage,
+    setAgents,
+    setAgentsLoading,
+    setAgentsError,
+    setChats,
+    setTotalChatCount,
+    setChatFetchLimit,
+    setChatsLoading,
+    setIsLoadingMoreChats,
+    setChatsError,
+    chatFetchInFlightRef,
+    apiBaseUrl,
+    desktopUnreachable,
+    deviceSetupRequired,
+  } = props;
+
+  const loadAgents = useCallback(async () => {
+    if (!hasSession) {
+      setAgentsPage(0);
+      setAgents([]);
+      return;
+    }
+
+    setAgentsLoading(true);
+
+    try {
+      const fetchAgentsWithDevice = async (deviceIdOverride?: string | null) => {
+        const agentsUrl = appendRemoteAccessDeviceId(
+          `${apiBaseUrl}/users/me/agents`,
+          deviceIdOverride ?? null
+        );
+        return await fetchWithRetry(
+          agentsUrl,
+          () => ({
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              ...buildAuthHeaders(),
+            },
+            credentials: 'include',
+          }),
+          {
+            onRetry: async (_attempt: number, res: Response | undefined) => {
+              if (res?.status === 401) {
+                await refreshAccessTokenSafely();
+              }
+            },
+            onAccountDeleted: handleAccountDeleted,
+          }
+        );
+      };
+
+      const initialDeviceId = activeRemoteDeviceIdRef.current;
+      let response = await fetchAgentsWithDevice(initialDeviceId);
+      let errorBody: any = null;
+      const allowFallbackDeviceSelection = !initialDeviceId;
+
+      if (!response.ok) {
+        errorBody = await response.json().catch(() => null);
+        if (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) {
+          const fallbackDeviceId = selectFallbackRemoteDeviceId(
+            initialDeviceId,
+            errorBody?.availableDevices
+          );
+          if (fallbackDeviceId && fallbackDeviceId !== initialDeviceId) {
+            console.warn('[loadAgents] Switching active device after failure', {
+              status: response.status,
+              from: initialDeviceId,
+              to: fallbackDeviceId,
+            });
+            applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+            response = await fetchAgentsWithDevice(fallbackDeviceId);
+            if (!response.ok) {
+              errorBody = await response.json().catch(() => null);
+            }
+          }
+        }
+      }
+
+      if (!response.ok) {
+        if (response.status === 404) {
+          setAgents([]);
+          return;
+        }
+        if (response.status >= 500) {
+          setAgents([]);
+          setAgentsError(desktopUnreachable);
+          return;
+        }
+        if (!errorBody) {
+          try {
+            errorBody = await response.json();
+          } catch {}
+        }
+        const error = new Error(
+          errorBody?.message ||
+            errorBody?.error ||
+            `HTTP ${response.status}: ${response.statusText}`
+        ) as Error & { status: number; body: any };
+        error.status = response.status;
+        error.body = errorBody;
+        throw error;
+      }
+
+      const rawData = await response.json();
+      const data = decryptResponseData(rawData) as {
+        agents?: any[];
+        publishedAgents?: any[];
+        availableAgents?: any[];
+      };
+
+      const listCandidates =
+        (Array.isArray(data?.agents) && data.agents) ||
+        (Array.isArray(data?.publishedAgents) && data.publishedAgents) ||
+        (Array.isArray(data?.availableAgents) && data.availableAgents) ||
+        [];
+
+      if (__DEV__) {
+        console.log('[agents] fetched', {
+          total: listCandidates.length,
+          keys: Object.keys(data ?? {}),
+        });
+      }
+
+      const filteredAgents = listCandidates.filter((agent: any) => {
+        const { agentId: baseId } = parseCompositeAgentId(agent.id);
+        return !builderAgentIds.has(baseId);
+      });
+
+      setAgentsError(null);
+      setAgents(filteredAgents);
+      setAgentsPage(0);
+    } catch (error) {
+      console.error('Failed to load agents', error);
+      applyChallengeTargetFromPayload((error as any)?.body, 'loadAgents');
+      const requiresSetup = isRemoteSessionSetupRequiredError(error);
+      const reason = getRemoteSessionErrorReason(error);
+      const needsKeyReset =
+        (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
+        isEncryptionKeyMismatchError(error);
+      const isRetryable = (error as any)?.body?.retryable === true;
+      const hasRemoteCredentials =
+        !!remoteSessionTokenRef.current ||
+        !!remoteSessionIdRef.current ||
+        !!signingKeysRef.current ||
+        !!encryptionKeysRef.current ||
+        !!derivedAesKeyRef.current;
+      if (needsKeyReset && hasRemoteCredentials && isRetryable) {
+        console.warn(
+          '[loadAgents] Retryable signature mismatch detected, forcing fresh challenge without wiping credentials'
+        );
+        forceNewChallengeRef.current = true;
+        setAgentsError(deviceSetupRequired);
+        setAgents([]);
+        return;
+      }
+      if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
+        console.warn(
+          '[loadAgents] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
+        );
+        resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+        setAgentsError(deviceSetupRequired);
+        setAgents([]);
+        return;
+      }
+      if (requiresSetup) {
+        setAgentsError(deviceSetupRequired);
+      } else {
+        setAgentsError(
+          error instanceof Error ? error.message : 'Unable to load agents. Please try again.'
+        );
+      }
+      setAgents([]);
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, [
+    activeRemoteDeviceIdRef,
+    apiBaseUrl,
+    appendRemoteAccessDeviceId,
+    applyChallengeTargetFromPayload,
+    applyRemoteSessionForDevice,
+    buildAuthHeaders,
+    builderAgentIds,
+    decryptResponseData,
+    desktopUnreachable,
+    deviceSetupRequired,
+    fetchWithRetry,
+    forceNewChallengeRef,
+    getRemoteSessionErrorReason,
+    handleAccountDeleted,
+    hasSession,
+    isEncryptionKeyMismatchError,
+    isRemoteSessionSetupRequiredError,
+    parseCompositeAgentId,
+    refreshAccessTokenSafely,
+    remoteCredentialResetReasons,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    resetRemoteAccessCredentials,
+    selectFallbackRemoteDeviceId,
+    setAgents,
+    setAgentsError,
+    setAgentsLoading,
+    setAgentsPage,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+  ]);
+
+  const loadChats = useCallback(
+    async (limit?: number, options: { incremental?: boolean; reset?: boolean } = {}) => {
+      if (!hasSession) {
+        setChats([]);
+        setTotalChatCount(0);
+        setChatFetchLimit(chatFetchLimitDefault);
+        setChatsLoading(false);
+        setIsLoadingMoreChats(false);
+        chatFetchInFlightRef.current = false;
+        return;
+      }
+
+      const effectiveLimit = typeof limit === 'number' ? limit : chatFetchLimit;
+      const incremental = options.incremental === true;
+      const reset = options.reset === true;
+
+      if (chatFetchInFlightRef.current) {
+        return;
+      }
+
+      chatFetchInFlightRef.current = true;
+      logAppEvent('chat_list_load_started', {
+        fetch_limit: effectiveLimit,
+        incremental,
+        reset,
+      });
+
+      if (reset) {
+        setChatFetchLimit(effectiveLimit);
+      } else {
+        setChatFetchLimit((prev: number) => (prev === effectiveLimit ? prev : effectiveLimit));
+      }
+
+      if (incremental) {
+        setIsLoadingMoreChats(true);
+      } else {
+        setChatsLoading(true);
+      }
+
+      try {
+        const fetchChatsWithDevice = async (deviceIdOverride?: string | null) => {
+          const chatsUrl = appendRemoteAccessDeviceId(
+            `${apiBaseUrl}/users/me/chats?limit=${effectiveLimit}`,
+            deviceIdOverride ?? null
+          );
+          return await fetchWithRetry(
+            chatsUrl,
+            () => ({
+              method: 'GET',
+              headers: {
+                'Content-Type': 'application/json',
+                ...buildAuthHeaders(),
+              },
+              credentials: 'include',
+            }),
+            {
+              onRetry: async (_attempt: number, res: Response | undefined) => {
+                if (res?.status === 401) {
+                  await refreshAccessTokenSafely();
+                }
+              },
+              onAccountDeleted: handleAccountDeleted,
+            }
+          );
+        };
+
+        const chatsFetchTimeoutMs = 12000;
+        const withTimeout = async (promise: Promise<Response>) => {
+          const timeout = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Chats request timeout')), chatsFetchTimeoutMs)
+          );
+          return await Promise.race([promise, timeout]);
+        };
+
+        const initialDeviceId = activeRemoteDeviceIdRef.current;
+        const preferredInitialDeviceId =
+          initialDeviceId &&
+          !hasStoredRemoteSessionForDevice(remoteSessionByDeviceRef.current, initialDeviceId)
+            ? selectFallbackRemoteDeviceId(initialDeviceId)
+            : initialDeviceId;
+        if (preferredInitialDeviceId && preferredInitialDeviceId !== initialDeviceId) {
+          applyRemoteSessionForDevice(preferredInitialDeviceId, { reloadWebView: false });
+        }
+
+        let attemptedDeviceId = preferredInitialDeviceId ?? initialDeviceId;
+        let response = await withTimeout(fetchChatsWithDevice(attemptedDeviceId));
+        let errorBody: any = null;
+        const allowFallbackDeviceSelection = !attemptedDeviceId;
+        if (!response.ok) {
+          errorBody = await response.json().catch(() => null);
+          const shouldRetryOnMissingSession =
+            response.status === 401 && errorBody?.reason === 'missing_session';
+          if (
+            (allowFallbackDeviceSelection && (response.status === 400 || response.status >= 500)) ||
+            shouldRetryOnMissingSession
+          ) {
+            const fallbackDeviceId = selectFallbackRemoteDeviceId(
+              attemptedDeviceId,
+              errorBody?.availableDevices
+            );
+            if (fallbackDeviceId && fallbackDeviceId !== attemptedDeviceId) {
+              console.warn('[loadChats] Switching active device after failure', {
+                status: response.status,
+                from: attemptedDeviceId,
+                to: fallbackDeviceId,
+                reason: errorBody?.reason ?? null,
+              });
+              applyRemoteSessionForDevice(fallbackDeviceId, { reloadWebView: false });
+              attemptedDeviceId = fallbackDeviceId;
+              response = await withTimeout(fetchChatsWithDevice(fallbackDeviceId));
+              if (!response.ok) {
+                errorBody = await response.json().catch(() => null);
+              }
+            }
+          }
+        }
+
+        if (!response.ok) {
+          if (response.status === 404) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+            }
+            logAppEvent('chat_list_load_empty', {
+              fetch_limit: effectiveLimit,
+              incremental,
+              status_code: response.status,
+            });
+            return;
+          }
+          if (response.status >= 500) {
+            if (!incremental) {
+              setChats([]);
+              setTotalChatCount(0);
+              setChatsError(desktopUnreachable);
+            }
+            logAppEvent('chat_list_load_failed', {
+              fetch_limit: effectiveLimit,
+              incremental,
+              status_code: response.status,
+              error_type: 'server_error',
+            });
+            return;
+          }
+          if (!errorBody) {
+            try {
+              errorBody = await response.json();
+            } catch {}
+          }
+          const error = new Error(
+            errorBody?.message ||
+              errorBody?.error ||
+              `HTTP ${response.status}: ${response.statusText}`
+          ) as Error & { status: number; body: any };
+          error.status = response.status;
+          error.body = errorBody;
+          throw error;
+        }
+
+        const rawData = await response.json();
+        const data = decryptResponseData(rawData) as {
+          conversations?: any[];
+          summaries?: any[];
+          totalCount?: number;
+        };
+
+        const listRaw = Array.isArray(data?.conversations)
+          ? data.conversations
+          : Array.isArray(data?.summaries)
+            ? data.summaries
+            : [];
+        previewDebug('recent chats raw payload', {
+          requestedLimit: effectiveLimit,
+          rawCount: listRaw.length,
+          totalCount: typeof data?.totalCount === 'number' ? data.totalCount : null,
+          usedConversationsArray: Array.isArray(data?.conversations),
+          usedSummariesArray: Array.isArray(data?.summaries),
+          withPreviewText: listRaw.filter(conv => typeof conv?.preview === 'string').length,
+          withRecentPreviewFramePath: listRaw.filter(
+            conv =>
+              typeof conv?.sessionContext?.recentPreviewFramePath === 'string' ||
+              typeof conv?.recentPreviewFramePath === 'string'
+          ).length,
+          withLatestPreviewMessage: listRaw.filter(
+            conv => typeof conv?.sessionContext?.recentPreviewLatestMessage === 'string'
+          ).length,
+        });
+
+        const normalized = listRaw.map((conv: any) => {
+          const rawStatus = conv?.status;
+          const previewFramePath = firstNonEmptyString(
+            conv?.sessionContext?.recentPreviewFramePath,
+            conv?.recentPreviewFramePath,
+            conv?.previewFramePath,
+            conv?.latestPreviewFramePath,
+            conv?.latestFramePath
+          );
+          const status =
+            rawStatus === 'active' || rawStatus === 'paused' || rawStatus === 'completed'
+              ? rawStatus
+              : undefined;
+          return {
+            id: conv.id,
+            agentId: conv.agentId,
+            agentName: conv.agentName ?? '',
+            title: conv.title ?? '',
+            lastActivity: conv.lastActivity ?? new Date().toISOString(),
+            messageCount: typeof conv.messageCount === 'number' ? conv.messageCount : 0,
+            toolExecutionCount:
+              typeof conv.toolExecutionCount === 'number' ? conv.toolExecutionCount : 0,
+            hasPendingApproval: conv.hasPendingApproval,
+            preview: conv.preview ?? null,
+            hasErrors: conv.hasErrors ?? false,
+            status,
+            sessionContext: conv.sessionContext ?? undefined,
+            ...(previewFramePath ? { recentPreviewFramePath: previewFramePath } : {}),
+          };
+        });
+        const normalizedPreviewSamples = normalized.slice(0, 12).map((conversation: any) => {
+          const previewParts = resolveConversationPreviewParts(conversation);
+          const previewFramePath = resolveConversationPreviewFramePath(conversation);
+          return {
+            sessionId: conversation.id,
+            title: truncatePreviewDebugText(conversation.title, 72),
+            firstMessage: truncatePreviewDebugText(previewParts.firstMessage),
+            latestMessage: truncatePreviewDebugText(previewParts.latestMessage),
+            latestIsReasoning: previewParts.latestIsReasoning,
+            fallbackPreview: truncatePreviewDebugText(previewParts.fallbackText),
+            framePath: previewFramePath,
+          };
+        });
+        previewDebug('recent chats normalized preview diagnostics', {
+          normalizedCount: normalized.length,
+          withLatestMessage: normalized.filter((conversation: any) =>
+            Boolean(resolveConversationPreviewParts(conversation).latestMessage)
+          ).length,
+          withFirstMessage: normalized.filter((conversation: any) =>
+            Boolean(resolveConversationPreviewParts(conversation).firstMessage)
+          ).length,
+          withFramePath: normalized.filter((conversation: any) =>
+            Boolean(resolveConversationPreviewFramePath(conversation))
+          ).length,
+          samples: normalizedPreviewSamples,
+        });
+
+        normalized.sort((a: any, b: any) => {
+          const aTime = new Date(a.lastActivity).getTime();
+          const bTime = new Date(b.lastActivity).getTime();
+          return bTime - aTime;
+        });
+
+        const totalCount =
+          typeof data?.totalCount === 'number'
+            ? data.totalCount
+            : Array.isArray(data?.conversations)
+              ? data.conversations.length
+              : normalized.length;
+        setChatsError(null);
+        setTotalChatCount(totalCount);
+        setChats(normalized);
+        logAppEvent('chat_list_loaded', {
+          fetch_limit: effectiveLimit,
+          incremental,
+          result_count: normalized.length,
+          total_count: totalCount,
+        });
+      } catch (error) {
+        console.error('Failed to load chats', error);
+        logAppEvent('chat_list_load_failed', {
+          fetch_limit: effectiveLimit,
+          incremental,
+          error_type: isRemoteSessionSetupRequiredError(error) ? 'setup_required' : 'request_error',
+          error_name: error instanceof Error ? error.name : 'unknown',
+        });
+        applyChallengeTargetFromPayload((error as any)?.body, 'loadChats');
+        const requiresSetup = isRemoteSessionSetupRequiredError(error);
+        const reason = getRemoteSessionErrorReason(error);
+        const needsKeyReset =
+          (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||
+          isEncryptionKeyMismatchError(error);
+        const isRetryable = (error as any)?.body?.retryable === true;
+        const hasRemoteCredentials =
+          !!remoteSessionTokenRef.current ||
+          !!remoteSessionIdRef.current ||
+          !!signingKeysRef.current ||
+          !!encryptionKeysRef.current ||
+          !!derivedAesKeyRef.current;
+        if (needsKeyReset && hasRemoteCredentials && isRetryable) {
+          console.warn(
+            '[loadChats] Retryable signature mismatch detected, forcing fresh challenge without wiping credentials'
+          );
+          forceNewChallengeRef.current = true;
+          setChatsError(deviceSetupRequired);
+          setChats([]);
+          setTotalChatCount(0);
+          return;
+        }
+        if (needsKeyReset && hasRemoteCredentials && !isRetryable) {
+          console.warn(
+            '[loadChats] Remote auth mismatch detected, clearing credentials and forcing fresh 2FA'
+          );
+          resetRemoteAccessCredentials(reason ?? 'remote_session_required');
+          setChatsError(deviceSetupRequired);
+          setChats([]);
+          setTotalChatCount(0);
+          return;
+        }
+        const message = requiresSetup
+          ? deviceSetupRequired
+          : error instanceof Error
+            ? error.message
+            : 'Unable to load chats. Please try again.';
+        if (!incremental) {
+          setChatsError(message);
+          setChats([]);
+          setTotalChatCount(0);
+        } else {
+          setChatsError((prev: string | null) => prev ?? message);
+        }
+      } finally {
+        if (incremental) {
+          setIsLoadingMoreChats(false);
+        } else {
+          setChatsLoading(false);
+        }
+        chatFetchInFlightRef.current = false;
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      apiBaseUrl,
+      appendRemoteAccessDeviceId,
+      applyChallengeTargetFromPayload,
+      applyRemoteSessionForDevice,
+      buildAuthHeaders,
+      chatFetchInFlightRef,
+      chatFetchLimit,
+      chatFetchLimitDefault,
+      decryptResponseData,
+      desktopUnreachable,
+      deviceSetupRequired,
+      fetchWithRetry,
+      firstNonEmptyString,
+      forceNewChallengeRef,
+      getRemoteSessionErrorReason,
+      handleAccountDeleted,
+      hasSession,
+      hasStoredRemoteSessionForDevice,
+      isEncryptionKeyMismatchError,
+      isRemoteSessionSetupRequiredError,
+      logAppEvent,
+      previewDebug,
+      refreshAccessTokenSafely,
+      remoteCredentialResetReasons,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      resetRemoteAccessCredentials,
+      resolveConversationPreviewFramePath,
+      resolveConversationPreviewParts,
+      selectFallbackRemoteDeviceId,
+      setChatFetchLimit,
+      setChats,
+      setChatsError,
+      setChatsLoading,
+      setIsLoadingMoreChats,
+      setTotalChatCount,
+      signingKeysRef,
+      encryptionKeysRef,
+      derivedAesKeyRef,
+      truncatePreviewDebugText,
+    ]
+  );
+
+  return {
+    loadAgents,
+    loadChats,
+  };
+}

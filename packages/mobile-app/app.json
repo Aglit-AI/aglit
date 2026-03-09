@@ -36,12 +36,13 @@
           }
         },
         "NSMicrophoneUsageDescription": "Aglit AI needs microphone access for voice input and recording features in your agents.",
-        "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents."
+        "NSCameraUsageDescription": "Aglit AI needs camera access for photo and video capture features in your agents.",
+        "NSPhotoLibraryUsageDescription": "Aglit AI uses your phone photos to create photo-based chat suggestions on mobile."
       }
     },
     "android": {
       "package": "ai.aglit.mobile",
-      "permissions": ["RECORD_AUDIO", "CAMERA"],
+      "permissions": ["RECORD_AUDIO", "CAMERA", "READ_MEDIA_IMAGES"],
       "intentFilters": [
         {
           "action": "VIEW",
@@ -85,6 +86,7 @@
     },
     "plugins": [
       "expo-font",
+      "expo-media-library",
       [
         "expo-notifications",
         {

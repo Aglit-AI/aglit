@@ -1,0 +1,245 @@
+import { Platform } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+
+import * as Device from 'expo-device';
+
+export function useAnywhereAccessDialogEntry(props: any) {
+  const {
+    remoteDevicesRef,
+    remoteSessionByDeviceRef,
+    pickPreferredRemoteDesktopDeviceId,
+    allowAnyDeviceForTwoFactorRef,
+    twoFactorFlowRef,
+    twoFactorTargetDeviceIdRef,
+    pinnedRemoteDeviceIdRef,
+    activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    setTwoFactorChallenge,
+    setTwoFactorCode,
+    setTwoFactorError,
+    logAppEvent,
+    setShowAnywhereAccessDialog,
+    openedAnywhereAccessDialogRef,
+    hasSession,
+    isRestoringSession,
+    suppressAutoTwoFactorDialogRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    remoteSessionTokenRef,
+    agentsError,
+    chatsError,
+    deviceSetupRequired,
+    desktopUnreachable,
+    connectionLost,
+  } = props;
+
+  const autoTwoFactorRequestedRef = useRef(false);
+
+  const pickPreferredRemoteDeviceId = useCallback(
+    (excludeId?: string | null): string | null => {
+      return pickPreferredRemoteDesktopDeviceId(
+        remoteDevicesRef.current,
+        remoteSessionByDeviceRef.current,
+        excludeId ?? null
+      );
+    },
+    [pickPreferredRemoteDesktopDeviceId, remoteDevicesRef, remoteSessionByDeviceRef]
+  );
+
+  const selectFallbackRemoteDeviceId = useCallback(
+    (excludeId?: string | null, availableDevices?: Array<{ deviceId: string }>): string | null => {
+      const preferred = pickPreferredRemoteDeviceId(excludeId ?? null);
+      if (preferred) {
+        return preferred;
+      }
+      if (Array.isArray(availableDevices) && availableDevices.length > 0) {
+        return availableDevices[0]?.deviceId ?? null;
+      }
+      return null;
+    },
+    [pickPreferredRemoteDeviceId]
+  );
+
+  const openTwoFactorDialogForDevice = useCallback(
+    (deviceId: string | null, options?: { allowAnyDevice?: boolean; mode?: 'connect' | 'add' }) => {
+      allowAnyDeviceForTwoFactorRef.current = Boolean(options?.allowAnyDevice);
+      twoFactorFlowRef.current = options?.mode ?? 'connect';
+      if (deviceId) {
+        twoFactorTargetDeviceIdRef.current = deviceId;
+        pinnedRemoteDeviceIdRef.current = deviceId;
+        if (twoFactorFlowRef.current !== 'add') {
+          applyRemoteSessionForDevice(deviceId, { reloadWebView: false });
+        }
+      } else {
+        twoFactorTargetDeviceIdRef.current = null;
+        if (allowAnyDeviceForTwoFactorRef.current) {
+          const fallbackDeviceId =
+            pinnedRemoteDeviceIdRef.current ||
+            activeRemoteDeviceIdRef.current ||
+            pickPreferredRemoteDeviceId(null);
+          if (fallbackDeviceId) {
+            twoFactorTargetDeviceIdRef.current = fallbackDeviceId;
+          }
+        }
+      }
+      setTwoFactorChallenge(null);
+      setTwoFactorCode('');
+      setTwoFactorError(null);
+      autoTwoFactorRequestedRef.current = false;
+      logAppEvent('two_factor_dialog_opened', {
+        flow: twoFactorFlowRef.current,
+        has_target_device: Boolean(deviceId),
+        allow_any_device: Boolean(options?.allowAnyDevice),
+      });
+      setShowAnywhereAccessDialog(true);
+      openedAnywhereAccessDialogRef.current = true;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      allowAnyDeviceForTwoFactorRef,
+      applyRemoteSessionForDevice,
+      logAppEvent,
+      openedAnywhereAccessDialogRef,
+      pickPreferredRemoteDeviceId,
+      pinnedRemoteDeviceIdRef,
+      setShowAnywhereAccessDialog,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
+      twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+    ]
+  );
+
+  const extractChallengeTarget = useCallback((payload: unknown) => {
+    if (!payload || typeof payload !== 'object') {
+      return null;
+    }
+    const record = payload as Record<string, unknown>;
+    const candidate =
+      typeof record._challengeDeviceId === 'string'
+        ? record._challengeDeviceId
+        : typeof record.challengeDeviceId === 'string'
+          ? record.challengeDeviceId
+          : null;
+    let deviceId = candidate?.trim() ?? '';
+
+    const challenge = record.challenge as Record<string, unknown> | undefined;
+    if (!deviceId && challenge && typeof challenge.deviceId === 'string') {
+      deviceId = challenge.deviceId.trim();
+    }
+    if (!deviceId && challenge && typeof challenge._challengeDeviceId === 'string') {
+      deviceId = challenge._challengeDeviceId.trim();
+    }
+
+    const deviceName =
+      typeof record._challengeDeviceName === 'string'
+        ? record._challengeDeviceName
+        : typeof record.challengeDeviceName === 'string'
+          ? record.challengeDeviceName
+          : typeof challenge?.deviceName === 'string'
+            ? challenge.deviceName
+            : undefined;
+
+    if (!deviceId) {
+      return null;
+    }
+
+    return {
+      deviceId,
+      deviceName,
+    };
+  }, []);
+
+  const applyChallengeTargetFromPayload = useCallback(
+    (payload: unknown, context: string) => {
+      const target = extractChallengeTarget(payload);
+      if (!target?.deviceId) {
+        return;
+      }
+      if (twoFactorTargetDeviceIdRef.current !== target.deviceId) {
+        console.log(`[2FA] Using challenge device ${target.deviceId} from ${context}`);
+      }
+      twoFactorTargetDeviceIdRef.current = target.deviceId;
+      if (twoFactorFlowRef.current !== 'add') {
+        pinnedRemoteDeviceIdRef.current = target.deviceId;
+        applyRemoteSessionForDevice(target.deviceId, { reloadWebView: false });
+      }
+    },
+    [
+      applyRemoteSessionForDevice,
+      extractChallengeTarget,
+      pinnedRemoteDeviceIdRef,
+      twoFactorFlowRef,
+      twoFactorTargetDeviceIdRef,
+    ]
+  );
+
+  const buildDefaultDeviceLabel = useCallback((): string => {
+    const brand = Device.brand || '';
+    const model = Device.modelName || Device.modelId || '';
+    const os = Platform.OS === 'ios' ? 'iOS' : 'Android';
+    const parts = [brand, model, os].filter(p => p && p.trim().length > 0);
+    return parts.length > 0 ? parts.join(' ') : 'Mobile Device';
+  }, []);
+
+  const needsSetupDialog =
+    agentsError === deviceSetupRequired ||
+    agentsError === desktopUnreachable ||
+    agentsError === connectionLost ||
+    chatsError === deviceSetupRequired ||
+    chatsError === desktopUnreachable ||
+    chatsError === connectionLost;
+
+  useEffect(() => {
+    if (
+      needsSetupDialog &&
+      !openedAnywhereAccessDialogRef.current &&
+      !suppressAutoTwoFactorDialogRef.current
+    ) {
+      openedAnywhereAccessDialogRef.current = true;
+      openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+    }
+  }, [
+    needsSetupDialog,
+    openTwoFactorDialogForDevice,
+    openedAnywhereAccessDialogRef,
+    suppressAutoTwoFactorDialogRef,
+  ]);
+
+  useEffect(() => {
+    if (
+      hasSession &&
+      !isRestoringSession &&
+      !openedAnywhereAccessDialogRef.current &&
+      !suppressAutoTwoFactorDialogRef.current &&
+      !signingKeysRef.current &&
+      !encryptionKeysRef.current
+    ) {
+      if (remoteSessionTokenRef.current && !signingKeysRef.current) {
+        console.log('[2FA] Have session token but no signing keys - showing setup dialog');
+        openedAnywhereAccessDialogRef.current = true;
+        openTwoFactorDialogForDevice(null, { allowAnyDevice: true });
+      }
+    }
+  }, [
+    encryptionKeysRef,
+    hasSession,
+    isRestoringSession,
+    openTwoFactorDialogForDevice,
+    openedAnywhereAccessDialogRef,
+    remoteSessionTokenRef,
+    signingKeysRef,
+    suppressAutoTwoFactorDialogRef,
+  ]);
+
+  return {
+    autoTwoFactorRequestedRef,
+    pickPreferredRemoteDeviceId,
+    selectFallbackRemoteDeviceId,
+    openTwoFactorDialogForDevice,
+    applyChallengeTargetFromPayload,
+    buildDefaultDeviceLabel,
+    extractChallengeTarget,
+  };
+}

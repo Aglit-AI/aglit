@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  ImageSourcePropType,
   LayoutChangeEvent,
   NativeScrollEvent,
   NativeSyntheticEvent,
@@ -20,15 +21,7 @@ import {
 
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { LinearGradient } from 'expo-linear-gradient';
-import {
-  ChevronRight,
-  MapPin,
-  Music4,
-  Newspaper,
-  Pause,
-  Play,
-  Sparkles,
-} from 'lucide-react-native';
+import { ChevronRight, Music4, Newspaper, Pause, Play, Sparkles } from 'lucide-react-native';
 
 import {
   type MobileChatLandingMusicPreview,
@@ -42,6 +35,24 @@ const TALL_CARD_WIDTH = 224;
 const TALL_CARD_HEIGHT = 88;
 const CARD_GAP = 10;
 const AUTO_SCROLL_SPEED_PX_PER_SECOND = 30;
+const PROTECTED_ASSET_PATH_REGEX = /\/remote-access\/user\/api\/session-assets\//i;
+
+const buildImageSource = (
+  uri?: string | null,
+  imageRequestHeaders?: Record<string, string>
+): ImageSourcePropType | undefined => {
+  if (typeof uri !== 'string') {
+    return undefined;
+  }
+  const trimmed = uri.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (imageRequestHeaders && PROTECTED_ASSET_PATH_REGEX.test(trimmed)) {
+    return { uri: trimmed, headers: imageRequestHeaders };
+  }
+  return { uri: trimmed };
+};
 
 const formatTime = (seconds: number): string => {
   const safeSeconds = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
@@ -52,25 +63,65 @@ const formatTime = (seconds: number): string => {
 
 const getSuggestionWidth = (item: MobileChatLandingSuggestionItem): number => {
   const isCompact = item.compact === true || item.variant === 'compact';
-  if (
-    item.variant === 'image-pill' ||
-    item.variant === 'music-wave' ||
-    item.variant === 'news-tile' ||
-    isCompact
-  ) {
+  if (item.variant === 'music-wave' || item.variant === 'news-tile' || isCompact) {
     return CARD_WIDTH;
   }
   return TALL_CARD_WIDTH;
+};
+
+const computeVisibleImageWindow = (
+  items: readonly MobileChatLandingSuggestionItem[],
+  scrollOffset: number,
+  viewportWidth: number,
+  overscanPx = CARD_WIDTH * 2
+): { start: number; end: number } => {
+  if (items.length === 0) {
+    return { start: 0, end: 0 };
+  }
+
+  const viewStart = Math.max(0, scrollOffset - overscanPx);
+  const viewEnd = Math.max(viewStart, scrollOffset + viewportWidth + overscanPx);
+  let cursor = 0;
+  let start = 0;
+  let end = items.length - 1;
+
+  for (let index = 0; index < items.length; index += 1) {
+    const itemWidth = getSuggestionWidth(items[index]!) + (index < items.length - 1 ? CARD_GAP : 0);
+    const itemStart = cursor;
+    const itemEnd = cursor + itemWidth;
+
+    if (itemEnd >= viewStart) {
+      start = index;
+      break;
+    }
+    cursor = itemEnd;
+  }
+
+  cursor = 0;
+  for (let index = 0; index < items.length; index += 1) {
+    const itemWidth = getSuggestionWidth(items[index]!) + (index < items.length - 1 ? CARD_GAP : 0);
+    const itemEnd = cursor + itemWidth;
+    if (cursor <= viewEnd) {
+      end = index;
+    } else {
+      break;
+    }
+    cursor = itemEnd;
+  }
+
+  return { start, end: Math.max(start, end) };
 };
 
 const MobileMusicPreviewSheet = ({
   preview,
   visible,
   onClose,
+  imageRequestHeaders,
 }: {
   preview: MobileChatLandingMusicPreview | null;
   visible: boolean;
   onClose: () => void;
+  imageRequestHeaders?: Record<string, string>;
 }) => {
   const audioSource = visible ? (preview?.audioUrl ?? null) : null;
   const player = useAudioPlayer(audioSource, {
@@ -118,6 +169,7 @@ const MobileMusicPreviewSheet = ({
 
   const progressRatio =
     status.duration > 0 ? Math.min(Math.max(status.currentTime / status.duration, 0), 1) : 0;
+  const artworkSource = buildImageSource(preview?.albumArtUrl, imageRequestHeaders);
 
   return (
     <Modal transparent animationType="fade" visible={visible} onRequestClose={onClose}>
@@ -148,9 +200,9 @@ const MobileMusicPreviewSheet = ({
 
               <View style={styles.previewBody}>
                 <View style={styles.previewArtworkFrame}>
-                  {preview?.albumArtUrl ? (
+                  {artworkSource ? (
                     <Image
-                      source={{ uri: preview.albumArtUrl }}
+                      source={artworkSource}
                       style={styles.previewArtwork}
                       resizeMode="cover"
                     />
@@ -216,14 +268,24 @@ const MobileMusicPreviewSheet = ({
 const MobileChatLandingSuggestionCard = ({
   item,
   onPress,
+  loadImages,
+  imageRequestHeaders,
 }: {
   item: MobileChatLandingSuggestionItem;
   onPress: () => void;
+  loadImages: boolean;
+  imageRequestHeaders?: Record<string, string>;
 }) => {
   const Icon = item.icon;
   const badgeImageUrl = item.thumbUrl ?? item.imageUrl;
   const backgroundImageUrl = item.backgroundImageUrl ?? item.imageUrl;
   const hasImage = typeof backgroundImageUrl === 'string' && backgroundImageUrl.trim().length > 0;
+  const badgeImageSource = loadImages
+    ? buildImageSource(badgeImageUrl, imageRequestHeaders)
+    : undefined;
+  const backgroundImageSource = loadImages
+    ? buildImageSource(backgroundImageUrl, imageRequestHeaders)
+    : undefined;
   const shouldCenterContent = item.centerContent === true;
   const isCompact = item.compact === true || item.variant === 'compact';
   const isItalicTitle = item.italicTitle === true;
@@ -234,52 +296,54 @@ const MobileChatLandingSuggestionCard = ({
       <Sparkles size={10} color="#bae6fd" strokeWidth={2.3} />
     </View>
   ) : null;
+  const glassOverlays = (
+    <>
+      <LinearGradient
+        colors={['rgba(255,255,255,0.18)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.01)']}
+        locations={[0, 0.3, 1]}
+        start={{ x: 0.1, y: 0 }}
+        end={{ x: 0.9, y: 1 }}
+        style={styles.glassHighlight}
+      />
+      <View style={styles.glassGlowTopLeft} />
+      <View style={styles.glassGlowBottomRight} />
+    </>
+  );
 
   if (item.variant === 'image-pill') {
     return (
       <TouchableOpacity style={styles.cardButton} onPress={onPress} activeOpacity={0.88}>
         <View style={[styles.cardFrame, styles.imageCard]}>
-          {hasImage ? (
+          {backgroundImageSource ? (
             <Image
-              source={{ uri: backgroundImageUrl }}
+              source={backgroundImageSource}
               style={styles.imageCardBackdrop}
-              blurRadius={12}
+              resizeMode="cover"
             />
           ) : null}
           <LinearGradient
-            colors={['rgba(2,6,23,0.42)', 'rgba(2,6,23,0.82)']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
+            colors={['rgba(2,6,23,0.34)', 'rgba(2,6,23,0.10)', 'rgba(2,6,23,0.38)']}
+            locations={[0, 0.5, 1]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
             style={StyleSheet.absoluteFillObject}
           />
+          {glassOverlays}
           {badge}
           <View style={styles.imageCardInner}>
-            {badgeImageUrl ? (
-              <View style={styles.imageThumbFrame}>
-                <Image
-                  source={{ uri: badgeImageUrl }}
-                  style={styles.imageThumb}
-                  resizeMode="cover"
-                />
-              </View>
-            ) : null}
+            <View style={styles.imageThumbFrame}>
+              {badgeImageSource ? (
+                <Image source={badgeImageSource} style={styles.imageThumb} resizeMode="cover" />
+              ) : (
+                <View style={styles.imageThumbFallback}>
+                  <Sparkles size={14} color="#e0f2fe" strokeWidth={2.2} />
+                </View>
+              )}
+            </View>
             <View style={styles.imageTextWrap}>
               <Text style={styles.imageCardTitle} numberOfLines={2}>
                 {item.title}
               </Text>
-              {item.pillLocation ? (
-                <View style={styles.imageMetaRow}>
-                  <MapPin size={11} color="#bae6fd" strokeWidth={2.2} />
-                  <Text style={styles.imageMetaText} numberOfLines={1}>
-                    {item.pillLocation}
-                  </Text>
-                </View>
-              ) : null}
-              {item.description ? (
-                <Text style={styles.imageDescription} numberOfLines={1}>
-                  {item.description}
-                </Text>
-              ) : null}
             </View>
           </View>
         </View>
@@ -301,6 +365,7 @@ const MobileChatLandingSuggestionCard = ({
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFillObject}
           />
+          {glassOverlays}
           <View style={styles.waveRow}>
             {waveformBars.map((level, index) => (
               <View
@@ -325,12 +390,8 @@ const MobileChatLandingSuggestionCard = ({
           {badge}
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, styles.musicIconTile]}>
-              {badgeImageUrl ? (
-                <Image
-                  source={{ uri: badgeImageUrl }}
-                  style={styles.tileImage}
-                  resizeMode="cover"
-                />
+              {badgeImageSource ? (
+                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="cover" />
               ) : (
                 <Music4 size={14} color="#cffafe" strokeWidth={2.2} />
               )}
@@ -339,11 +400,6 @@ const MobileChatLandingSuggestionCard = ({
               <Text style={styles.compactTitle} numberOfLines={2}>
                 {item.title}
               </Text>
-              {item.description ? (
-                <Text style={styles.compactSubtitle} numberOfLines={1}>
-                  {item.description}
-                </Text>
-              ) : null}
             </View>
           </View>
         </View>
@@ -361,17 +417,14 @@ const MobileChatLandingSuggestionCard = ({
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFillObject}
           />
+          {glassOverlays}
           <View style={styles.newsGlowTop} />
           <View style={styles.newsGlowBottom} />
           {badge}
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, styles.newsIconTile]}>
-              {item.thumbUrl ? (
-                <Image
-                  source={{ uri: item.thumbUrl }}
-                  style={styles.tileImage}
-                  resizeMode="cover"
-                />
+              {badgeImageSource ? (
+                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="cover" />
               ) : Icon ? (
                 <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
               ) : (
@@ -399,15 +452,12 @@ const MobileChatLandingSuggestionCard = ({
             end={{ x: 1, y: 1 }}
             style={StyleSheet.absoluteFillObject}
           />
+          {glassOverlays}
           {badge}
           <View style={styles.compactCardContent}>
             <View style={[styles.iconTile, badgeImageUrl ? styles.iconTileImageOnly : null]}>
-              {badgeImageUrl ? (
-                <Image
-                  source={{ uri: badgeImageUrl }}
-                  style={styles.tileImage}
-                  resizeMode="contain"
-                />
+              {badgeImageSource ? (
+                <Image source={badgeImageSource} style={styles.tileImage} resizeMode="contain" />
               ) : Icon ? (
                 <Icon size={14} color="#bae6fd" strokeWidth={2.2} />
               ) : null}
@@ -427,6 +477,7 @@ const MobileChatLandingSuggestionCard = ({
     return (
       <TouchableOpacity style={styles.tallCardButton} onPress={onPress} activeOpacity={0.88}>
         <View style={[styles.tallCardFrame, styles.defaultCard, styles.centeredCard]}>
+          {glassOverlays}
           {Icon ? <Icon size={14} color="#cbd5e1" strokeWidth={2.2} /> : null}
           <Text
             style={[
@@ -446,10 +497,10 @@ const MobileChatLandingSuggestionCard = ({
   return (
     <TouchableOpacity style={styles.tallCardButton} onPress={onPress} activeOpacity={0.88}>
       <View style={[styles.tallCardFrame, styles.defaultCard]}>
-        {hasImage ? (
+        {backgroundImageSource ? (
           <>
             <Image
-              source={{ uri: backgroundImageUrl }}
+              source={backgroundImageSource}
               style={styles.defaultCardImage}
               resizeMode="cover"
             />
@@ -469,6 +520,7 @@ const MobileChatLandingSuggestionCard = ({
             style={StyleSheet.absoluteFillObject}
           />
         )}
+        {glassOverlays}
         {badge}
         <View
           style={[
@@ -520,18 +572,6 @@ const MobileChatLandingSuggestionCard = ({
               {item.title}
             </Text>
           ) : null}
-          {item.description ? (
-            <Text
-              style={[
-                styles.defaultDescription,
-                hasImage ? styles.defaultDescriptionOnImage : null,
-                hasImage || shouldCenterContent ? styles.defaultDescriptionCentered : null,
-              ]}
-              numberOfLines={2}
-            >
-              {item.description}
-            </Text>
-          ) : null}
           {item.actionLabel ? (
             <View
               style={[
@@ -555,12 +595,14 @@ export const MobileChatLandingSuggestionRail = ({
   onInteractionStart,
   onInteractionEnd,
   onNeedMoreItems,
+  imageRequestHeaders,
 }: {
   items: MobileChatLandingSuggestionItem[];
   ignorePressUntilRef: MutableRefObject<number>;
   onInteractionStart: () => void;
   onInteractionEnd: () => void;
   onNeedMoreItems?: () => void;
+  imageRequestHeaders?: Record<string, string>;
 }) => {
   const scrollRef = useRef<ScrollViewType | null>(null);
   const autoScrollResumeAtRef = useRef(0);
@@ -568,10 +610,12 @@ export const MobileChatLandingSuggestionRail = ({
   const offsetRef = useRef(0);
   const contentWidthRef = useRef(0);
   const viewportWidthRef = useRef(0);
+  const previousVisibleItemIdsRef = useRef<string[]>([]);
   const requestMoreItemsReadyRef = useRef(true);
   const lastFrameTimestampRef = useRef(0);
   const [selectedMusicPreview, setSelectedMusicPreview] =
     useState<MobileChatLandingMusicPreview | null>(null);
+  const [visibleImageWindow, setVisibleImageWindow] = useState({ start: 0, end: 3 });
 
   const visibleItems = useMemo(() => items.filter(item => item.title.trim().length > 0), [items]);
 
@@ -588,6 +632,42 @@ export const MobileChatLandingSuggestionRail = ({
   useEffect(() => {
     contentWidthRef.current = contentWidth;
   }, [contentWidth]);
+
+  useEffect(() => {
+    const nextIds = visibleItems.map(item => item.id);
+    const previousIds = previousVisibleItemIdsRef.current;
+    const isAppendOnlyUpdate =
+      previousIds.length > 0 &&
+      nextIds.length >= previousIds.length &&
+      previousIds.every((id, index) => nextIds[index] === id);
+    previousVisibleItemIdsRef.current = nextIds;
+
+    if (isAppendOnlyUpdate) {
+      return;
+    }
+    offsetRef.current = 0;
+    lastFrameTimestampRef.current = 0;
+    autoScrollResumeAtRef.current = Date.now() + 8000;
+    requestMoreItemsReadyRef.current = true;
+    scrollRef.current?.scrollTo({ x: 0, animated: false });
+    setVisibleImageWindow({
+      start: 0,
+      end: Math.min(visibleItems.length - 1, 3),
+    });
+  }, [visibleItems]);
+
+  const updateVisibleImageWindow = useCallback(
+    (scrollOffset: number, viewportWidth: number) => {
+      if (viewportWidth <= 0) {
+        return;
+      }
+      const nextWindow = computeVisibleImageWindow(visibleItems, scrollOffset, viewportWidth);
+      setVisibleImageWindow(current =>
+        current.start === nextWindow.start && current.end === nextWindow.end ? current : nextWindow
+      );
+    },
+    [visibleItems]
+  );
 
   const maybeRequestMoreItems = (scrollOffset: number) => {
     if (typeof onNeedMoreItems !== 'function') {
@@ -661,6 +741,7 @@ export const MobileChatLandingSuggestionRail = ({
       <View
         onLayout={(event: LayoutChangeEvent) => {
           viewportWidthRef.current = event.nativeEvent.layout.width;
+          updateVisibleImageWindow(offsetRef.current, viewportWidthRef.current);
           maybeRequestMoreItems(offsetRef.current);
         }}
       >
@@ -690,6 +771,7 @@ export const MobileChatLandingSuggestionRail = ({
           onScroll={(event: NativeSyntheticEvent<NativeScrollEvent>) => {
             const nextOffset = event.nativeEvent.contentOffset.x;
             offsetRef.current = nextOffset;
+            updateVisibleImageWindow(nextOffset, viewportWidthRef.current);
             maybeRequestMoreItems(nextOffset);
           }}
           onScrollBeginDrag={() => {
@@ -712,13 +794,16 @@ export const MobileChatLandingSuggestionRail = ({
           }}
           onContentSizeChange={width => {
             contentWidthRef.current = width;
+            updateVisibleImageWindow(offsetRef.current, viewportWidthRef.current);
             maybeRequestMoreItems(offsetRef.current);
           }}
         >
-          {visibleItems.map(item => (
+          {visibleItems.map((item, index) => (
             <MobileChatLandingSuggestionCard
               key={item.id}
               item={item}
+              loadImages={index >= visibleImageWindow.start && index <= visibleImageWindow.end}
+              imageRequestHeaders={imageRequestHeaders}
               onPress={() => {
                 if (Date.now() < ignorePressUntilRef.current) {
                   return;
@@ -738,6 +823,7 @@ export const MobileChatLandingSuggestionRail = ({
       <MobileMusicPreviewSheet
         preview={selectedMusicPreview}
         visible={selectedMusicPreview !== null}
+        imageRequestHeaders={imageRequestHeaders}
         onClose={() => setSelectedMusicPreview(null)}
       />
     </>
@@ -764,12 +850,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderColor: 'rgba(255,255,255,0.18)',
     backgroundColor: 'rgba(255,255,255,0.07)',
-    shadowColor: '#000',
-    shadowOpacity: 0.32,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 10 },
+    shadowColor: '#020617',
+    shadowOpacity: 0.42,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 14 },
     elevation: 6,
   },
   tallCardFrame: {
@@ -777,11 +863,37 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    shadowColor: '#020617',
+    shadowOpacity: 0.42,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 16 },
+    elevation: 7,
+  },
+  glassHighlight: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  glassGlowTopLeft: {
+    position: 'absolute',
+    left: -18,
+    top: -20,
+    width: 96,
+    height: 62,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+  },
+  glassGlowBottomRight: {
+    position: 'absolute',
+    right: -20,
+    bottom: -22,
+    width: 92,
+    height: 58,
+    borderRadius: 999,
+    backgroundColor: 'rgba(125,211,252,0.08)',
   },
   imageCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   imageCardBackdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -790,22 +902,35 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
   imageThumbFrame: {
-    height: 42,
-    width: 42,
+    height: 36,
+    width: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
-    borderRadius: 12,
+    borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.26,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
   },
   imageThumb: {
     height: '100%',
     width: '100%',
+  },
+  imageThumbFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: '100%',
+    width: '100%',
+    backgroundColor: 'rgba(255,255,255,0.06)',
   },
   imageTextWrap: {
     flex: 1,
@@ -815,20 +940,11 @@ const styles = StyleSheet.create({
   imageCardTitle: {
     color: '#f8fafc',
     fontSize: 12,
-    fontWeight: '700',
-    lineHeight: 16,
-  },
-  imageMetaRow: {
-    marginTop: 4,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  imageMetaText: {
-    flex: 1,
-    color: '#bae6fd',
-    fontSize: 11,
     fontWeight: '600',
+    lineHeight: 16,
+    textShadowColor: 'rgba(2,6,23,0.78)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 3,
   },
   imageDescription: {
     marginTop: 2,
@@ -837,7 +953,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   musicCard: {
-    backgroundColor: '#020617',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   waveRow: {
     ...StyleSheet.absoluteFillObject,
@@ -857,10 +973,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
   compactCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   newsCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   newsGlowTop: {
     position: 'absolute',
@@ -896,8 +1012,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+    shadowColor: '#0f172a',
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 6 },
   },
   musicIconTile: {
     backgroundColor: 'rgba(34,211,238,0.08)',
@@ -922,6 +1042,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 16,
+    textShadowColor: 'rgba(2,6,23,0.72)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   compactSubtitle: {
     marginTop: 2,
@@ -930,7 +1053,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   defaultCard: {
-    backgroundColor: '#0f172a',
+    backgroundColor: 'rgba(255,255,255,0.07)',
   },
   defaultCardImage: {
     ...StyleSheet.absoluteFillObject,
@@ -975,6 +1098,9 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     lineHeight: 16,
+    textShadowColor: 'rgba(2,6,23,0.74)',
+    textShadowOffset: { width: 0, height: 1 },
+    textShadowRadius: 4,
   },
   defaultTitleCentered: {
     textAlign: 'center',
@@ -1022,6 +1148,12 @@ const styles = StyleSheet.create({
     right: 8,
     top: 8,
     zIndex: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    backgroundColor: 'rgba(2,6,23,0.42)',
+    paddingHorizontal: 5,
+    paddingVertical: 4,
   },
   previewOverlay: {
     flex: 1,

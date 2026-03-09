@@ -1,0 +1,213 @@
+import { useCallback, useMemo } from 'react';
+import { Alert } from 'react-native';
+
+export function useMobileActiveSessionControls(props: any) {
+  const {
+    activeSessions,
+    setShowStopAllConfirm,
+    logAppEvent,
+    setIsStoppingAll,
+    appendRemoteAccessDeviceId,
+    remoteAccessApiUrl,
+    buildAuthHeaders,
+    loadChats,
+    chatFetchLimit,
+    hasSession,
+    isEmergencyKillInFlight,
+    setIsEmergencyKillInFlight,
+    accessTokenRef,
+    refreshAccessTokenSafely,
+    fetchWithRetry,
+    buildSignedRequest,
+    t,
+  } = props;
+
+  const hasActiveSessions = activeSessions.size > 0;
+
+  const pendingApprovals = useMemo(() => {
+    const approvals: Array<{
+      sessionId: string;
+      agentId: string;
+      agentName: string;
+      title: string;
+    }> = [];
+    for (const [sessionId, session] of activeSessions) {
+      if (session.hasPendingApproval) {
+        approvals.push({
+          sessionId,
+          agentId: session.agentId,
+          agentName: session.agentName ?? 'Unknown Agent',
+          title: session.title || session.agentName || 'Untitled',
+        });
+      }
+    }
+    return approvals;
+  }, [activeSessions]);
+
+  const hasPendingApprovals = pendingApprovals.length > 0;
+
+  const handleStopAllSessions = useCallback(async () => {
+    if (activeSessions.size === 0) {
+      setShowStopAllConfirm(false);
+      return;
+    }
+
+    logAppEvent('stop_all_sessions_started', {
+      active_session_count: activeSessions.size,
+    });
+    setIsStoppingAll(true);
+    try {
+      const sessionEntries = Array.from(activeSessions.entries()) as Array<[string, any]>;
+      const cancelPromises = sessionEntries.map(async ([sessionId]) => {
+        const stopUrl = appendRemoteAccessDeviceId(
+          `${remoteAccessApiUrl}/chats/${encodeURIComponent(sessionId)}/stop`
+        );
+        await fetch(stopUrl, {
+          method: 'POST',
+          headers: buildAuthHeaders(),
+        });
+      });
+
+      await Promise.allSettled(cancelPromises);
+      void loadChats(chatFetchLimit);
+      logAppEvent('stop_all_sessions_completed', {
+        stopped_session_count: activeSessions.size,
+      });
+    } catch (error) {
+      console.warn('Failed to stop all sessions:', error);
+      logAppEvent('stop_all_sessions_failed', {
+        active_session_count: activeSessions.size,
+      });
+    } finally {
+      setIsStoppingAll(false);
+      setShowStopAllConfirm(false);
+    }
+  }, [
+    activeSessions,
+    appendRemoteAccessDeviceId,
+    buildAuthHeaders,
+    chatFetchLimit,
+    loadChats,
+    logAppEvent,
+    remoteAccessApiUrl,
+    setIsStoppingAll,
+    setShowStopAllConfirm,
+  ]);
+
+  const performEmergencyKillSwitch = useCallback(async () => {
+    if (!hasSession || isEmergencyKillInFlight) {
+      return;
+    }
+
+    setIsEmergencyKillInFlight(true);
+    logAppEvent('emergency_kill_switch_started');
+
+    try {
+      const killUrl = appendRemoteAccessDeviceId(
+        `${remoteAccessApiUrl}/system/emergency-kill-switch`
+      );
+      const requestPayload = {
+        trigger: 'mobile_emergency_kill_switch',
+        requestedAt: new Date().toISOString(),
+      };
+      if (!accessTokenRef.current) {
+        await refreshAccessTokenSafely();
+      }
+      const response = await fetchWithRetry(
+        killUrl,
+        () => {
+          const signedRequest = buildSignedRequest('POST', requestPayload, {
+            encrypt: true,
+          });
+          const bearerToken = accessTokenRef.current
+            ? accessTokenRef.current.startsWith('Bearer ')
+              ? accessTokenRef.current
+              : `Bearer ${accessTokenRef.current}`
+            : null;
+          const headers = { ...signedRequest.headers };
+          if (bearerToken) {
+            if (!headers.Authorization) {
+              headers.Authorization = bearerToken;
+            }
+            if (!headers['X-Aglit-Authorization']) {
+              headers['X-Aglit-Authorization'] = bearerToken;
+            }
+          }
+          return {
+            method: 'POST',
+            headers,
+            body: signedRequest.body,
+          };
+        },
+        {
+          onRetry: async (_: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      }
+
+      Alert.alert(
+        t('mobileApp.emergencyKill.activatedTitle'),
+        t('mobileApp.emergencyKill.activatedMessage')
+      );
+      logAppEvent('emergency_kill_switch_completed');
+    } catch (error) {
+      console.warn('Failed to activate emergency kill switch:', error);
+      Alert.alert(
+        t('mobileApp.emergencyKill.failedTitle'),
+        t('mobileApp.emergencyKill.failedMessage')
+      );
+      logAppEvent('emergency_kill_switch_failed', {
+        error_name: error instanceof Error ? error.name : 'unknown',
+      });
+    } finally {
+      setIsEmergencyKillInFlight(false);
+    }
+  }, [
+    accessTokenRef,
+    appendRemoteAccessDeviceId,
+    buildSignedRequest,
+    fetchWithRetry,
+    hasSession,
+    isEmergencyKillInFlight,
+    logAppEvent,
+    refreshAccessTokenSafely,
+    remoteAccessApiUrl,
+    setIsEmergencyKillInFlight,
+    t,
+  ]);
+
+  const confirmEmergencyKillSwitch = useCallback(() => {
+    Alert.alert(
+      t('mobileApp.emergencyKill.confirmTitle'),
+      t('mobileApp.emergencyKill.confirmMessage'),
+      [
+        {
+          text: t('common.action.cancel'),
+          style: 'cancel',
+        },
+        {
+          text: t('settingsDialog.activateEmergencyKillSwitch'),
+          style: 'destructive',
+          onPress: () => {
+            void performEmergencyKillSwitch();
+          },
+        },
+      ]
+    );
+  }, [performEmergencyKillSwitch, t]);
+
+  return {
+    hasActiveSessions,
+    pendingApprovals,
+    hasPendingApprovals,
+    handleStopAllSessions,
+    confirmEmergencyKillSwitch,
+  };
+}

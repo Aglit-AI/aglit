@@ -1,0 +1,578 @@
+import { useCallback, useEffect } from 'react';
+import { Platform } from 'react-native';
+import { GoogleSignin, statusCodes } from '@react-native-google-signin/google-signin';
+import * as AppleAuthentication from 'expo-apple-authentication';
+import * as Device from 'expo-device';
+import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
+
+type GoogleSignInResult = {
+  serverAuthCode: string | null;
+  email: string | null;
+  hasRootServerAuthCode: boolean;
+  hasNestedServerAuthCode: boolean;
+  isCancelled: boolean;
+};
+
+const parseGoogleSignInResult = (value: unknown): GoogleSignInResult => {
+  const accountAny = value as {
+    serverAuthCode?: unknown;
+    type?: unknown;
+    user?: { email?: string | null };
+    data?: {
+      serverAuthCode?: unknown;
+      type?: unknown;
+      user?: { email?: string | null };
+    };
+  } | null;
+
+  const rawServerAuthCode = accountAny?.serverAuthCode ?? accountAny?.data?.serverAuthCode ?? null;
+  const serverAuthCode =
+    typeof rawServerAuthCode === 'string' && rawServerAuthCode.trim().length > 0
+      ? rawServerAuthCode.trim()
+      : null;
+  const signedInUser = accountAny?.data?.user ?? accountAny?.user;
+  const email =
+    typeof signedInUser?.email === 'string' && signedInUser.email.trim().length > 0
+      ? signedInUser.email
+      : null;
+  const signInType = accountAny?.type ?? accountAny?.data?.type;
+
+  return {
+    serverAuthCode,
+    email,
+    hasRootServerAuthCode: typeof accountAny?.serverAuthCode === 'string',
+    hasNestedServerAuthCode: typeof accountAny?.data?.serverAuthCode === 'string',
+    isCancelled: signInType === 'cancelled',
+  };
+};
+
+export function useMobileAuthSignIn(props: any) {
+  const {
+    apiBaseUrl,
+    buildAuthHeaders,
+    fetchWithRetry,
+    refreshAccessTokenSafely,
+    applyAuthPayload,
+    scheduleRefresh,
+    accessExpiryRef,
+    csrfTokenRef,
+    oauthProviderRef,
+    setAuthError,
+    setIsSigningIn,
+    setUserEmail,
+    setHasSession,
+    setIsRestoringSession,
+    finalizeWithAuthorizationCodeRef,
+    pendingGoogleBrowserOAuthStateRef,
+    csrfTokenStorageKey,
+    oauthProviderStorageKey,
+    googleOauthRedirectUri,
+    appleOauthRedirectUri,
+    googleNativeCallbackUrl,
+    googleStrictAndroidNativeAuth,
+    logAppEvent,
+    describeGoogleSignInError,
+    createNativeGoogleOAuthState,
+    buildNativeGoogleOAuthAuthorizeUrl,
+  } = props;
+
+  const finalizeWithAuthorizationCode = useCallback(
+    async (
+      authorizationCode: string,
+      options?: {
+        includeWebRedirectUri?: boolean;
+      }
+    ) => {
+      console.log('[auth] finalizeWithAuthorizationCode starting...');
+      console.log('[auth] API_BASE_URL:', apiBaseUrl);
+
+      const oauthRequest: Record<string, unknown> = {
+        provider: 'google',
+        authorizationCode,
+      };
+      const shouldIncludeRedirectUri = Platform.OS === 'web' || options?.includeWebRedirectUri;
+      if (shouldIncludeRedirectUri) {
+        oauthRequest.redirectUri = googleOauthRedirectUri;
+      }
+
+      console.log('[auth] Making OAuth exchange request...');
+      const exchangeResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify(oauthRequest),
+        }),
+        {
+          onRetry: async (attempt: number, res: Response | undefined) => {
+            console.log(`[auth] OAuth exchange retry attempt ${attempt}, status: ${res?.status}`);
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      console.log('[auth] OAuth exchange response received, status:', exchangeResponse.status);
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete OAuth exchange.');
+      }
+
+      const payload = await exchangeResponse.json();
+      console.log('[auth] OAuth exchange successful, applying auth payload...');
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+        console.log('[auth] CSRF token extracted and stored');
+      } else {
+        console.warn('[auth] No CSRF token found in OAuth response');
+      }
+
+      oauthProviderRef.current = 'google';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'google');
+      await applyAuthPayload(payload);
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+      console.log('[auth] OAuth exchange completed, auth state updated.');
+    },
+    [
+      accessExpiryRef,
+      apiBaseUrl,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      fetchWithRetry,
+      googleOauthRedirectUri,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+    ]
+  );
+
+  useEffect(() => {
+    finalizeWithAuthorizationCodeRef.current = finalizeWithAuthorizationCode;
+  }, [finalizeWithAuthorizationCode, finalizeWithAuthorizationCodeRef]);
+
+  const startAndroidGoogleBrowserOAuthFallback = useCallback(async () => {
+    const state = createNativeGoogleOAuthState();
+    pendingGoogleBrowserOAuthStateRef.current = {
+      value: state,
+      createdAtMs: Date.now(),
+    };
+    const authUrl = buildNativeGoogleOAuthAuthorizeUrl(state);
+    console.warn('[auth] Falling back to browser OAuth flow for Google Sign-In', {
+      redirectUri: googleOauthRedirectUri,
+      callbackUrl: googleNativeCallbackUrl,
+    });
+    try {
+      await Linking.openURL(authUrl);
+    } catch (error) {
+      pendingGoogleBrowserOAuthStateRef.current = null;
+      throw error;
+    }
+  }, [
+    buildNativeGoogleOAuthAuthorizeUrl,
+    createNativeGoogleOAuthState,
+    googleNativeCallbackUrl,
+    googleOauthRedirectUri,
+    pendingGoogleBrowserOAuthStateRef,
+  ]);
+
+  const finalizeWithAppleAuth = useCallback(
+    async (params: {
+      identityToken: string;
+      authorizationCode?: string;
+      firstName?: string;
+      lastName?: string;
+    }) => {
+      const oauthRequest: Record<string, unknown> = {
+        provider: 'apple',
+        identityToken: params.identityToken,
+        authorizationCode: params.authorizationCode,
+        redirectUri: appleOauthRedirectUri,
+        firstName: params.firstName,
+        lastName: params.lastName,
+      };
+      const exchangeResponse = await fetchWithRetry(
+        `${apiBaseUrl}/users/create-with-oauth`,
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...buildAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify(oauthRequest),
+        }),
+        {
+          onRetry: async (_: number, res: Response | undefined) => {
+            if (res?.status === 401) {
+              await refreshAccessTokenSafely();
+            }
+          },
+        }
+      );
+
+      if (!exchangeResponse.ok) {
+        const reason = await exchangeResponse.text();
+        console.error('[auth] Apple OAuth exchange failed', exchangeResponse.status, reason);
+        throw new Error(reason || 'Failed to complete Apple Sign In.');
+      }
+
+      const payload = await exchangeResponse.json();
+      console.log('[auth] Apple OAuth exchange successful, applying auth payload...', {
+        hasSessionId: !!payload.sessionId,
+        hasRefreshToken: !!payload.refreshToken,
+        hasCsrfToken: !!payload.csrfToken,
+      });
+
+      if (payload.csrfToken) {
+        csrfTokenRef.current = payload.csrfToken;
+        await SecureStore.setItemAsync(csrfTokenStorageKey, payload.csrfToken);
+        console.log('[auth] CSRF token extracted and stored');
+      } else {
+        console.warn('[auth] No CSRF token found in Apple OAuth response');
+      }
+
+      oauthProviderRef.current = 'apple';
+      await SecureStore.setItemAsync(oauthProviderStorageKey, 'apple');
+      await applyAuthPayload(payload);
+
+      if (payload.sessionId && !payload.refreshToken) {
+        console.log('[auth] Apple Sign In: no refresh token, but session is valid via sessionId');
+        setHasSession(true);
+        setIsRestoringSession(false);
+      }
+
+      scheduleRefresh(accessExpiryRef.current);
+      setAuthError(null);
+      if (__DEV__) {
+        console.log('[auth] Apple OAuth exchange succeeded, auth state updated.');
+      }
+    },
+    [
+      accessExpiryRef,
+      apiBaseUrl,
+      appleOauthRedirectUri,
+      applyAuthPayload,
+      buildAuthHeaders,
+      csrfTokenRef,
+      csrfTokenStorageKey,
+      fetchWithRetry,
+      oauthProviderRef,
+      oauthProviderStorageKey,
+      refreshAccessTokenSafely,
+      scheduleRefresh,
+      setAuthError,
+      setHasSession,
+      setIsRestoringSession,
+    ]
+  );
+
+  const handleSignIn = useCallback(async () => {
+    try {
+      const isAndroid = Platform.OS === 'android';
+      pendingGoogleBrowserOAuthStateRef.current = null;
+      setAuthError(null);
+      setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'google' });
+
+      if (isAndroid && GoogleSignin.hasPlayServices) {
+        await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
+      }
+
+      const resetGoogleSignInState = async (): Promise<void> => {
+        try {
+          if (typeof (GoogleSignin as any).revokeAccess === 'function') {
+            await (GoogleSignin as any).revokeAccess();
+          }
+        } catch (revokeError) {
+          console.warn('[auth] revokeAccess failed during retry path', revokeError);
+        }
+        try {
+          await GoogleSignin.signOut();
+        } catch (signOutError) {
+          console.warn('[auth] signOut failed during retry path', signOutError);
+        }
+      };
+
+      const runGoogleSignIn = async () => {
+        const account = await GoogleSignin.signIn();
+        console.log('[auth] Google account result', account);
+        return parseGoogleSignInResult(account);
+      };
+
+      let signInResult: GoogleSignInResult;
+      try {
+        signInResult = await runGoogleSignIn();
+      } catch (initialError) {
+        const diagnostics = describeGoogleSignInError(initialError);
+        const shouldRetryWithReset =
+          isAndroid && (diagnostics.isInternalError || diagnostics.isServiceInvalid);
+        if (!shouldRetryWithReset) {
+          throw initialError;
+        }
+        console.warn('[auth] Google sign-in failed on first attempt; retrying after reset', {
+          code: diagnostics.code,
+          message: diagnostics.message,
+          isInternalError: diagnostics.isInternalError,
+          isServiceInvalid: diagnostics.isServiceInvalid,
+        });
+        await resetGoogleSignInState();
+        signInResult = await runGoogleSignIn();
+      }
+
+      if (signInResult.isCancelled) {
+        const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
+          code?: string;
+        };
+        cancelError.code = statusCodes.SIGN_IN_CANCELLED;
+        throw cancelError;
+      }
+
+      if (!signInResult.serverAuthCode) {
+        console.warn('[auth] Missing serverAuthCode on first attempt; retrying once');
+        await resetGoogleSignInState();
+        signInResult = await runGoogleSignIn();
+      }
+
+      if (signInResult.isCancelled) {
+        const cancelError = new Error('Sign-in was cancelled before completion.') as Error & {
+          code?: string;
+        };
+        cancelError.code = statusCodes.SIGN_IN_CANCELLED;
+        throw cancelError;
+      }
+
+      if (!signInResult.serverAuthCode) {
+        console.warn('[auth] Missing serverAuthCode in Google sign-in response', {
+          hasServerAuthCode: signInResult.hasRootServerAuthCode,
+          hasDataServerAuthCode: signInResult.hasNestedServerAuthCode,
+        });
+        const shouldBlockBrowserFallbackForParity =
+          isAndroid && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
+        if (isAndroid && !shouldBlockBrowserFallbackForParity) {
+          await startAndroidGoogleBrowserOAuthFallback();
+          logAppEvent('signin_fallback_started', {
+            provider: 'google',
+            reason: 'missing_server_auth_code',
+          });
+          return;
+        }
+        if (shouldBlockBrowserFallbackForParity) {
+          throw new Error(
+            'Strict Android native auth parity mode: missing server auth code from native Google Sign-In on emulator.'
+          );
+        }
+        throw new Error('No authorization code returned from Google.');
+      }
+
+      if (signInResult.email) {
+        setUserEmail(signInResult.email);
+      }
+
+      await finalizeWithAuthorizationCode(signInResult.serverAuthCode);
+      logAppEvent('signin_completed', { provider: 'google' });
+    } catch (error: any) {
+      const diagnostics = describeGoogleSignInError(error);
+      if (error?.code === statusCodes.SIGN_IN_CANCELLED) {
+        setAuthError('Sign-in was cancelled before completion.');
+        logAppEvent('signin_cancelled', { provider: 'google' });
+      } else if (error?.code === statusCodes.IN_PROGRESS) {
+        setAuthError('A sign-in attempt is already in progress.');
+        logAppEvent('signin_blocked', { provider: 'google', reason: 'in_progress' });
+      } else if (error?.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        setAuthError('Google Play Services are not available.');
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: 'play_services_unavailable',
+        });
+      } else if (diagnostics.isDeveloperError || diagnostics.isServiceInvalid) {
+        const shouldBlockBrowserFallbackForParity =
+          Platform.OS === 'android' && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
+        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
+          try {
+            await startAndroidGoogleBrowserOAuthFallback();
+            logAppEvent('signin_fallback_started', {
+              provider: 'google',
+              reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
+            });
+            return;
+          } catch (fallbackError) {
+            console.error('[auth] Browser OAuth fallback failed', fallbackError);
+            logAppEvent('signin_failed', {
+              provider: 'google',
+              reason: 'fallback_open_failed',
+            });
+          }
+        }
+        if (shouldBlockBrowserFallbackForParity) {
+          setAuthError(
+            'Strict Android native auth parity mode blocked browser fallback after DEVELOPER_ERROR/SERVICE_INVALID. Fix Android OAuth client SHA fingerprints before release.'
+          );
+          logAppEvent('signin_failed', {
+            provider: 'google',
+            reason: diagnostics.isDeveloperError
+              ? 'developer_error_strict_native'
+              : 'service_invalid_strict_native',
+          });
+          return;
+        }
+        setAuthError(
+          'Google Sign-In configuration error (DEVELOPER_ERROR). Check Play signing SHA-1/256 and Android OAuth client setup.'
+        );
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: diagnostics.isDeveloperError ? 'developer_error' : 'service_invalid',
+        });
+      } else if (diagnostics.isInternalError) {
+        const shouldBlockBrowserFallbackForParity =
+          Platform.OS === 'android' && __DEV__ && !Device.isDevice && googleStrictAndroidNativeAuth;
+        if (Platform.OS === 'android' && !shouldBlockBrowserFallbackForParity) {
+          try {
+            await startAndroidGoogleBrowserOAuthFallback();
+            logAppEvent('signin_fallback_started', {
+              provider: 'google',
+              reason: 'internal_error',
+            });
+            return;
+          } catch (fallbackError) {
+            console.error('[auth] Browser OAuth fallback failed', fallbackError);
+            logAppEvent('signin_failed', {
+              provider: 'google',
+              reason: 'fallback_open_failed',
+            });
+          }
+        }
+        if (shouldBlockBrowserFallbackForParity) {
+          setAuthError(
+            'Strict Android native auth parity mode blocked browser fallback after INTERNAL_ERROR. Fix Play Services/OAuth config mismatch before release.'
+          );
+          logAppEvent('signin_failed', {
+            provider: 'google',
+            reason: 'internal_error_strict_native',
+          });
+          return;
+        }
+        setAuthError(
+          'Google Sign-In failed with INTERNAL_ERROR. Verify Play Services and Google OAuth Android client/signing fingerprints.'
+        );
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: 'internal_error',
+        });
+      } else {
+        console.error('Sign-in failed', error);
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to sign in. Please try again later.'
+        );
+        logAppEvent('signin_failed', {
+          provider: 'google',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [
+    describeGoogleSignInError,
+    finalizeWithAuthorizationCode,
+    googleStrictAndroidNativeAuth,
+    logAppEvent,
+    pendingGoogleBrowserOAuthStateRef,
+    setAuthError,
+    setIsSigningIn,
+    setUserEmail,
+    startAndroidGoogleBrowserOAuthFallback,
+  ]);
+
+  const handleAppleSignIn = useCallback(async () => {
+    console.log('[auth] handleAppleSignIn called');
+    console.log('[auth] Platform.OS:', Platform.OS);
+
+    if (Platform.OS !== 'ios') {
+      console.log('[auth] Apple Sign In rejected: not iOS');
+      setAuthError('Apple Sign In is only available on iOS. Please use Google Sign In.');
+      logAppEvent('signin_failed', { provider: 'apple', reason: 'unsupported_platform' });
+      return;
+    }
+
+    const isAvailable = await AppleAuthentication.isAvailableAsync();
+    console.log('[auth] AppleAuthentication.isAvailableAsync:', isAvailable);
+
+    if (!isAvailable) {
+      console.log('[auth] Apple Sign In rejected: not available');
+      setAuthError('Apple Sign In is not available on this device.');
+      logAppEvent('signin_failed', { provider: 'apple', reason: 'not_available' });
+      return;
+    }
+
+    try {
+      setAuthError(null);
+      setIsSigningIn(true);
+      logAppEvent('signin_started', { provider: 'apple' });
+      console.log('[auth] Calling AppleAuthentication.signInAsync...');
+
+      const credential = await AppleAuthentication.signInAsync({
+        requestedScopes: [
+          AppleAuthentication.AppleAuthenticationScope.FULL_NAME,
+          AppleAuthentication.AppleAuthenticationScope.EMAIL,
+        ],
+      });
+
+      console.log('[auth] AppleAuthentication.signInAsync returned');
+      console.log('[auth] Apple Sign In response', {
+        user: credential.user,
+        email: credential.email,
+        hasIdentityToken: !!credential.identityToken,
+        hasAuthorizationCode: !!credential.authorizationCode,
+      });
+
+      if (!credential.identityToken) {
+        throw new Error('No identity token returned from Apple Sign In.');
+      }
+
+      const firstName = credential.fullName?.givenName ?? undefined;
+      const lastName = credential.fullName?.familyName ?? undefined;
+
+      if (credential.email) {
+        setUserEmail(credential.email);
+      }
+
+      await finalizeWithAppleAuth({
+        identityToken: credential.identityToken,
+        authorizationCode: credential.authorizationCode ?? undefined,
+        firstName,
+        lastName,
+      });
+      logAppEvent('signin_completed', { provider: 'apple' });
+    } catch (error: any) {
+      if (error?.code === 'ERR_REQUEST_CANCELED') {
+        setAuthError('Apple Sign In was cancelled.');
+        logAppEvent('signin_cancelled', { provider: 'apple' });
+      } else {
+        console.error('[auth] Apple Sign In failed:', error);
+        setAuthError(
+          error instanceof Error ? error.message : 'Unable to sign in with Apple. Please try again.'
+        );
+        logAppEvent('signin_failed', {
+          provider: 'apple',
+          reason: error instanceof Error ? error.name : 'unknown',
+        });
+      }
+    } finally {
+      setIsSigningIn(false);
+    }
+  }, [finalizeWithAppleAuth, logAppEvent, setAuthError, setIsSigningIn, setUserEmail]);
+
+  return {
+    handleSignIn,
+    handleAppleSignIn,
+  };
+}

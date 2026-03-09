@@ -2,12 +2,13 @@ import analyticsService from '@/analytics';
 import { AnchoredLauncherMenu, LauncherMenuItem } from '@/components/AnchoredLauncherMenu';
 import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
+import { HomePersonalizationPanel } from '@/components/chat/dialog/HomePersonalizationPanel';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
 import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
 import { HomeTaskSettingsDialog } from '@/components/home/HomeTaskSettingsDialog';
-import { SecureImage, SecureVideo } from '@/components/shared/SecureMedia';
+import { SecureImage } from '@/components/shared/SecureMedia';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
 import {
@@ -87,7 +88,6 @@ import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigati
 type AgentConfig = Agent | ApiAgent;
 
 const AGLIT_ASSISTANT_ID = ROOT_AGENT_ID;
-const HOME_BACKGROUND_ROTATE_INTERVAL_MS = 22000;
 
 const hasImportedPrefix = (name: string | undefined): boolean =>
   /^\[imported\]\s*/i.test((name || '').trim());
@@ -539,41 +539,10 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   );
   const personalizationReferenceId =
     selectedWorkspace.kind === 'reference' ? selectedWorkspace.referenceId : null;
-  const { personalization: homePersonalization } = useHomePersonalization(
-    personalizationReferenceId
-  );
+  const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
+  const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
+    useHomePersonalization(personalizationReferenceId ?? personalizationAgentId);
   const theme = homePersonalization?.theme;
-  const [activeBackgroundIndex, setActiveBackgroundIndex] = useState(0);
-  const backgroundItems = useMemo(() => {
-    const candidates = homePersonalization?.backgrounds ?? [];
-    return candidates.filter(
-      item => typeof item.assetUrl === 'string' && item.assetUrl.trim().length > 0
-    );
-  }, [homePersonalization?.backgrounds]);
-  const activeBackground = backgroundItems[activeBackgroundIndex] ?? null;
-  const backgroundAssetUrl = useMemo(() => {
-    const raw = activeBackground?.assetUrl;
-    return raw ? (resolveSessionAssetSrc([raw]) ?? raw) : null;
-  }, [activeBackground?.assetUrl]);
-  useEffect(() => {
-    if (backgroundItems.length === 0) {
-      setActiveBackgroundIndex(0);
-      return;
-    }
-    setActiveBackgroundIndex(current => (current < backgroundItems.length ? current : 0));
-  }, [backgroundItems.length]);
-
-  useEffect(() => {
-    if (backgroundItems.length <= 1) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setActiveBackgroundIndex(current => (current + 1) % backgroundItems.length);
-    }, HOME_BACKGROUND_ROTATE_INTERVAL_MS);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [backgroundItems.length]);
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     if (!theme) {
       return undefined;
@@ -1220,27 +1189,11 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
       className="app-cosmos-base relative flex h-full min-h-full flex-col overflow-x-hidden overflow-y-auto text-slate-100"
       style={{ WebkitAppRegion: 'no-drag', ...pageSurfaceStyle } as CSSProperties}
     >
-      {backgroundAssetUrl ? (
-        <div className="pointer-events-none fixed inset-0 overflow-hidden">
-          {activeBackground?.mediaType === 'video' ? (
-            <SecureVideo
-              src={backgroundAssetUrl}
-              className="h-full w-full object-cover opacity-25"
-              muted
-              autoPlay
-              loop
-              playsInline
-            />
-          ) : (
-            <SecureImage
-              src={backgroundAssetUrl}
-              className="h-full w-full object-cover opacity-20"
-              alt=""
-            />
-          )}
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(251,191,36,0.12),transparent_32%),linear-gradient(180deg,rgba(15,23,42,0.15),rgba(15,23,42,0.72))]" />
-        </div>
-      ) : null}
+      <HomePersonalizationPanel
+        agentId={personalizationAgentId}
+        onPersonalizationChange={setHomePersonalization}
+        personalization={homePersonalization}
+      />
       <div className="app-cosmos-grid pointer-events-none fixed inset-0" />
       <div className="app-cosmos-stars pointer-events-none fixed inset-0" />
       <div className="app-cosmos-planets pointer-events-none fixed inset-0" />

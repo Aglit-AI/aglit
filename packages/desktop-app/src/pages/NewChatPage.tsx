@@ -166,7 +166,6 @@ const BANNED_SUGGESTION_TASK_TITLE_PATTERNS = [
 
 const INITIAL_SUGGESTION_BATCH_COUNT = 2;
 const SUGGESTION_BATCH_PHOTO_COUNT = 8;
-const MAX_SUGGESTION_FEED_ITEMS = 72;
 
 const REQUEST_STYLE_TASK_KEYWORDS = [
   'brief',
@@ -752,7 +751,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
           nextSuggestionBatchKey(`refresh-${index}`)
         )
       );
-      setSuggestionRailItems(nextItems.slice(0, MAX_SUGGESTION_FEED_ITEMS));
+      setSuggestionRailItems(nextItems);
     } catch (error) {
       console.error('[NewChatPage] Failed to sample library photos:', error);
       showError(error instanceof Error ? error.message : 'Failed to load random photo tasks.');
@@ -777,12 +776,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
         freshPhotos.length > 0 ? freshPhotos : combinedPhotos,
         nextSuggestionBatchKey('append')
       );
-      setSuggestionRailItems(previous => {
-        const combined = [...previous, ...batch];
-        return combined.length > MAX_SUGGESTION_FEED_ITEMS
-          ? combined.slice(combined.length - MAX_SUGGESTION_FEED_ITEMS)
-          : combined;
-      });
+      setSuggestionRailItems(previous => [...previous, ...batch]);
     } catch (error) {
       console.error('[NewChatPage] Failed to append suggestion batch:', error);
     } finally {
@@ -1086,12 +1080,7 @@ export const NewChatPage = React.memo(function NewChatPage() {
       sampledLibraryPhotosRef.current,
       nextSuggestionBatchKey('personalized')
     );
-    setSuggestionRailItems(previous => {
-      const combined = [...previous, ...batch];
-      return combined.length > MAX_SUGGESTION_FEED_ITEMS
-        ? combined.slice(combined.length - MAX_SUGGESTION_FEED_ITEMS)
-        : combined;
-    });
+    setSuggestionRailItems(previous => [...previous, ...batch]);
   }, [
     buildSuggestionBatch,
     combinedPersonalization?.updatedAt,

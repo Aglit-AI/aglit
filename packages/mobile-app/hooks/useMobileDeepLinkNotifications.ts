@@ -1,0 +1,578 @@
+import { Platform } from 'react-native';
+import { useCallback, useEffect, useRef } from 'react';
+
+import * as Linking from 'expo-linking';
+import * as Notifications from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
+
+export function useMobileDeepLinkNotifications(props: any) {
+  const {
+    agents,
+    rootAgentId,
+    rootAgentName,
+    setShowNavDrawer,
+    setShowAccountDrawer,
+    logAppEvent,
+    setActiveChat,
+    defaultTextChatMode,
+    parseGoogleOAuthDeepLink,
+    googleNativeStateMarker,
+    googleNativeOauthStateTtlMs,
+    pendingGoogleBrowserOAuthStateRef,
+    setAuthError,
+    finalizeWithAuthorizationCodeRef,
+    setIsSigningIn,
+    parseDeepLink,
+    hasSession,
+    pendingDeepLinkRef,
+    encryptionKeysRef,
+    encryptionKeysStorageKey,
+    deriveAESKey,
+    decryptPayload,
+    isEncryptedEnvelope,
+    resolveAgentTarget,
+    activeRemoteDeviceIdRef,
+    appendRemoteAccessDeviceId,
+    remoteAccessApiUrl,
+    buildSignedRequest,
+    remoteSessionTokenRef,
+    remoteSessionTokenStorageKey,
+    signingKeysRef,
+    signingKeysStorageKey,
+    inferSigningAlgorithm,
+    setShowAnywhereAccessDialog,
+    openedAnywhereAccessDialogRef,
+  } = props;
+
+  const notificationResponseListenerRef = useRef<Notifications.EventSubscription | null>(null);
+  const linkingListenerRef = useRef<{ remove: () => void } | null>(null);
+
+  const resolveAgentTitle = useCallback(
+    (agentId?: string | null) => {
+      if (!agentId || agentId === rootAgentId) {
+        return rootAgentName;
+      }
+      const agent = agents.find((item: any) => item.id === agentId);
+      return agent?.name || 'Voice Chat';
+    },
+    [agents, rootAgentId, rootAgentName]
+  );
+
+  const openDeepLinkTarget = useCallback(
+    (target: any) => {
+      setShowNavDrawer(false);
+      setShowAccountDrawer(false);
+      if (target.type === 'session') {
+        logAppEvent('deep_link_opened', { target_type: 'session' });
+        setActiveChat({
+          agentId: target.agentId,
+          title: 'Session',
+          sessionId: target.sessionId,
+          mode: target.mode ?? undefined,
+        });
+        return;
+      }
+
+      const agentId = target.agentId || rootAgentId;
+      const requestedMode = target.mode;
+      const resolvedMode =
+        requestedMode === 'voice' ||
+        requestedMode === 'speak' ||
+        requestedMode === 'text' ||
+        requestedMode === 'chat'
+          ? requestedMode
+          : defaultTextChatMode;
+      logAppEvent('deep_link_opened', {
+        target_type: 'agent',
+        chat_mode: resolvedMode === 'voice' || resolvedMode === 'speak' ? 'voice' : 'text',
+      });
+      setActiveChat({
+        agentId,
+        title: resolveAgentTitle(agentId),
+        mode: resolvedMode,
+      });
+    },
+    [
+      defaultTextChatMode,
+      logAppEvent,
+      resolveAgentTitle,
+      rootAgentId,
+      setActiveChat,
+      setShowAccountDrawer,
+      setShowNavDrawer,
+    ]
+  );
+
+  const handleDeepLink = useCallback(
+    (url: string | null) => {
+      if (!url) {
+        return;
+      }
+
+      const googleOAuthPayload = parseGoogleOAuthDeepLink(url);
+      if (googleOAuthPayload) {
+        const callbackState = googleOAuthPayload.state;
+        const pendingBrowserOAuthState = pendingGoogleBrowserOAuthStateRef.current;
+        const hasNativeMarker =
+          typeof callbackState === 'string' && callbackState.includes(googleNativeStateMarker);
+
+        if (!callbackState || !hasNativeMarker) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In state was missing or invalid. Please try again.');
+          return;
+        }
+
+        if (!pendingBrowserOAuthState) {
+          setAuthError('Google Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (Date.now() - pendingBrowserOAuthState.createdAtMs > googleNativeOauthStateTtlMs) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In session expired. Please try signing in again.');
+          return;
+        }
+
+        if (pendingBrowserOAuthState.value !== callbackState) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In state mismatch. Please try signing in again.');
+          return;
+        }
+
+        if (googleOAuthPayload.error) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError(`Google Sign-In failed: ${googleOAuthPayload.error}`);
+          return;
+        }
+        if (!googleOAuthPayload.authorizationCode) {
+          pendingGoogleBrowserOAuthStateRef.current = null;
+          setAuthError('Google Sign-In did not return an authorization code.');
+          return;
+        }
+
+        const finalize = finalizeWithAuthorizationCodeRef.current;
+        if (!finalize) {
+          setAuthError('Google Sign-In is not ready yet. Please try again.');
+          return;
+        }
+
+        pendingGoogleBrowserOAuthStateRef.current = null;
+        setAuthError(null);
+        setIsSigningIn(true);
+        void finalize(googleOAuthPayload.authorizationCode, { includeWebRedirectUri: true })
+          .catch((error: any) => {
+            console.error('[auth] Failed to finalize native OAuth callback', error);
+            setAuthError(error instanceof Error ? error.message : 'Unable to complete sign-in.');
+          })
+          .finally(() => {
+            setIsSigningIn(false);
+          });
+        return;
+      }
+
+      const target = parseDeepLink(url);
+      if (!target) {
+        console.log('[DeepLink] Could not parse URL:', url);
+        logAppEvent('deep_link_failed', { reason: 'parse_failed' });
+        return;
+      }
+
+      if (!hasSession) {
+        console.log('[DeepLink] Storing pending deep link (no session yet)');
+        logAppEvent('deep_link_deferred_no_session');
+        pendingDeepLinkRef.current = target;
+        return;
+      }
+
+      console.log('[DeepLink] Opening chat:', target);
+      openDeepLinkTarget(target);
+    },
+    [
+      finalizeWithAuthorizationCodeRef,
+      googleNativeOauthStateTtlMs,
+      googleNativeStateMarker,
+      hasSession,
+      logAppEvent,
+      openDeepLinkTarget,
+      parseDeepLink,
+      parseGoogleOAuthDeepLink,
+      pendingDeepLinkRef,
+      pendingGoogleBrowserOAuthStateRef,
+      setAuthError,
+      setIsSigningIn,
+    ]
+  );
+
+  const decryptNotificationPayload = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const encryptedPayload = payload.encryptedPayload as
+        | {
+            senderPublicKey?: string;
+            envelope?: unknown;
+          }
+        | undefined;
+      if (!encryptedPayload || typeof encryptedPayload !== 'object') {
+        return null;
+      }
+
+      const senderPublicKey =
+        typeof encryptedPayload.senderPublicKey === 'string'
+          ? encryptedPayload.senderPublicKey
+          : null;
+      const envelope = encryptedPayload.envelope;
+
+      if (!senderPublicKey || !isEncryptedEnvelope(envelope)) {
+        return null;
+      }
+
+      let privateKeyBase64: string | null = encryptionKeysRef.current?.privateKeyBase64 ?? null;
+      if (!privateKeyBase64) {
+        const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
+        if (storedEncryptionKeys) {
+          try {
+            const parsed = JSON.parse(storedEncryptionKeys) as { privateKeyBase64?: string };
+            if (typeof parsed.privateKeyBase64 === 'string') {
+              privateKeyBase64 = parsed.privateKeyBase64;
+            }
+          } catch (error) {
+            console.warn('[Notifications] Failed to parse stored encryption keys:', error);
+          }
+        }
+      }
+
+      if (!privateKeyBase64) {
+        console.warn('[Notifications] Missing device encryption key for notification decryption');
+        return null;
+      }
+
+      try {
+        const aesKey = deriveAESKey(privateKeyBase64, senderPublicKey);
+        const decrypted = decryptPayload(aesKey, envelope);
+        if (decrypted && typeof decrypted === 'object') {
+          return decrypted as Record<string, unknown>;
+        }
+      } catch (error) {
+        console.warn('[Notifications] Failed to decrypt notification payload:', error);
+      }
+
+      return null;
+    },
+    [decryptPayload, deriveAESKey, encryptionKeysRef, encryptionKeysStorageKey, isEncryptedEnvelope]
+  );
+
+  useEffect(() => {
+    if (hasSession && pendingDeepLinkRef.current) {
+      const target = pendingDeepLinkRef.current;
+      pendingDeepLinkRef.current = null;
+      console.log('[DeepLink] Processing pending deep link after session ready:', target);
+      openDeepLinkTarget(target);
+    }
+  }, [hasSession, openDeepLinkTarget, pendingDeepLinkRef]);
+
+  useEffect(() => {
+    if (Platform.OS === 'web') {
+      return;
+    }
+
+    notificationResponseListenerRef.current = Notifications.addNotificationResponseReceivedListener(
+      async response => {
+        console.log('[Notifications] Response received:', JSON.stringify(response, null, 2));
+
+        const trigger = response.notification.request.trigger as
+          | {
+              payload?: Record<string, unknown>;
+            }
+          | undefined;
+        const contentData = response.notification.request.content.data as
+          | Record<string, unknown>
+          | undefined;
+
+        const rawNotificationData = {
+          ...contentData,
+          ...trigger?.payload,
+        };
+        const decryptedData = await decryptNotificationPayload(rawNotificationData);
+        const notificationData = decryptedData
+          ? { ...rawNotificationData, ...decryptedData }
+          : rawNotificationData;
+        const agentId =
+          typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
+        const sessionId =
+          typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
+        const deepLink =
+          typeof notificationData.deepLink === 'string'
+            ? notificationData.deepLink
+            : agentId && sessionId
+              ? `aglit-ai://session/${agentId}/${sessionId}`
+              : undefined;
+        const toolExecutionId =
+          typeof notificationData.id === 'string' ? notificationData.id : undefined;
+        const notificationType =
+          typeof notificationData.type === 'string' ? notificationData.type : undefined;
+        const actionIdentifier = response.actionIdentifier;
+        const userText = (response as any).userText;
+
+        console.log('[Notifications] Action:', actionIdentifier, 'Text:', userText);
+
+        if (
+          actionIdentifier &&
+          actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER &&
+          toolExecutionId &&
+          agentId
+        ) {
+          if (
+            notificationType === 'tool_approval_required' &&
+            (actionIdentifier === 'approve' ||
+              actionIdentifier === 'approve_all' ||
+              actionIdentifier === 'reject')
+          ) {
+            try {
+              const token = await SecureStore.getItemAsync('accessToken');
+              if (!token) {
+                console.warn('[Notifications] No access token for notification action');
+                return;
+              }
+              if (!remoteSessionTokenRef.current) {
+                const storedRemoteSessionToken = await SecureStore.getItemAsync(
+                  remoteSessionTokenStorageKey
+                );
+                if (storedRemoteSessionToken) {
+                  remoteSessionTokenRef.current = storedRemoteSessionToken;
+                }
+              }
+              if (!signingKeysRef.current?.privateKeyBase64) {
+                const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
+                if (storedSigningKeys) {
+                  try {
+                    const parsed = JSON.parse(storedSigningKeys) as {
+                      privateKeyBase64?: string;
+                      publicKeyBase64?: string;
+                      algorithm?: string;
+                    };
+                    if (parsed.privateKeyBase64 && parsed.publicKeyBase64) {
+                      const algorithm =
+                        parsed.algorithm === 'RSA-SHA256'
+                          ? 'RSA-SHA256'
+                          : parsed.algorithm === 'Ed25519'
+                            ? 'Ed25519'
+                            : inferSigningAlgorithm(parsed.publicKeyBase64);
+                      signingKeysRef.current = {
+                        privateKeyBase64: parsed.privateKeyBase64,
+                        publicKeyBase64: parsed.publicKeyBase64,
+                        algorithm,
+                      };
+                    }
+                  } catch (parseError) {
+                    console.warn(
+                      '[Notifications] Failed to parse stored signing keys for action:',
+                      parseError
+                    );
+                  }
+                }
+              }
+              if (
+                !encryptionKeysRef.current?.privateKeyBase64 ||
+                !encryptionKeysRef.current?.serverPublicKeyBase64
+              ) {
+                const storedEncryptionKeys =
+                  await SecureStore.getItemAsync(encryptionKeysStorageKey);
+                if (storedEncryptionKeys) {
+                  try {
+                    const parsed = JSON.parse(storedEncryptionKeys) as {
+                      privateKeyBase64?: string;
+                      publicKeyBase64?: string;
+                      serverPublicKeyBase64?: string;
+                    };
+                    if (
+                      parsed.privateKeyBase64 &&
+                      parsed.publicKeyBase64 &&
+                      parsed.serverPublicKeyBase64
+                    ) {
+                      encryptionKeysRef.current = {
+                        privateKeyBase64: parsed.privateKeyBase64,
+                        publicKeyBase64: parsed.publicKeyBase64,
+                        serverPublicKeyBase64: parsed.serverPublicKeyBase64,
+                      };
+                    }
+                  } catch (parseError) {
+                    console.warn(
+                      '[Notifications] Failed to parse stored encryption keys for action:',
+                      parseError
+                    );
+                  }
+                }
+              }
+
+              const action = actionIdentifier === 'reject' ? 'reject' : 'approve';
+              const resolvedAgent = resolveAgentTarget(agentId, activeRemoteDeviceIdRef.current);
+              const bearerToken = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
+              const withFallbackAuthHeaders = (headers: Record<string, string>) => {
+                if (!headers.Authorization) {
+                  headers.Authorization = bearerToken;
+                }
+                if (!headers['X-Aglit-Authorization']) {
+                  headers['X-Aglit-Authorization'] = bearerToken;
+                }
+                return headers;
+              };
+              const approvalUrl = appendRemoteAccessDeviceId(
+                `${remoteAccessApiUrl}/agents/${encodeURIComponent(resolvedAgent.baseAgentId)}/tools/execute`,
+                resolvedAgent.deviceId
+              );
+              const approvalPayload = {
+                params: {
+                  name: 'p1_system',
+                  arguments: {
+                    action,
+                    toolExecutionId,
+                    ...(sessionId ? { targetSessionId: sessionId } : {}),
+                    x_aglit_ai_tool_reason: `UI: ${
+                      action === 'approve' ? 'Approve' : 'Reject'
+                    } pending tool from mobile notification`,
+                  },
+                },
+              };
+              const signedApprovalRequest = buildSignedRequest('POST', approvalPayload, {
+                encrypt: true,
+              });
+
+              const apiResponse = await fetch(approvalUrl, {
+                method: 'POST',
+                headers: withFallbackAuthHeaders({ ...signedApprovalRequest.headers }),
+                body: signedApprovalRequest.body,
+              });
+
+              if (apiResponse.ok && actionIdentifier === 'approve_all' && sessionId) {
+                const agentModeUrl = appendRemoteAccessDeviceId(
+                  `${remoteAccessApiUrl}/chats/${encodeURIComponent(sessionId)}/agent-mode`,
+                  resolvedAgent.deviceId
+                );
+                const agentModePayload = {
+                  agentId: resolvedAgent.baseAgentId,
+                  autoApproveTools: true,
+                };
+                const signedAgentModeRequest = buildSignedRequest('PATCH', agentModePayload, {
+                  encrypt: true,
+                });
+
+                await fetch(agentModeUrl, {
+                  method: 'PATCH',
+                  headers: withFallbackAuthHeaders({ ...signedAgentModeRequest.headers }),
+                  body: signedAgentModeRequest.body,
+                });
+              }
+            } catch (error) {
+              console.warn('[Notifications] Failed to handle approval action:', error);
+            }
+            return;
+          }
+
+          if (
+            notificationType === 'session_completed' &&
+            (actionIdentifier === 'reply' || actionIdentifier === 'view') &&
+            deepLink
+          ) {
+            handleDeepLink(deepLink);
+            return;
+          }
+
+          if (
+            notificationType === 'session_completed' &&
+            actionIdentifier?.startsWith('followup_') &&
+            deepLink
+          ) {
+            const followUpIndex = parseInt(actionIdentifier.replace('followup_', ''), 10);
+            const followUpKey = `followUp${followUpIndex}` as
+              | 'followUp1'
+              | 'followUp2'
+              | 'followUp3';
+            const followUpText = notificationData[followUpKey];
+
+            if (followUpText && typeof followUpText === 'string') {
+              const deepLinkWithFollowUp = `${deepLink}${deepLink.includes('?') ? '&' : '?'}followup=${encodeURIComponent(followUpText)}`;
+              handleDeepLink(deepLinkWithFollowUp);
+            } else {
+              handleDeepLink(deepLink);
+            }
+            return;
+          }
+        }
+
+        if (deepLink) {
+          handleDeepLink(deepLink);
+        }
+      }
+    );
+
+    linkingListenerRef.current = Linking.addEventListener('url', event => {
+      handleDeepLink(event.url);
+    });
+
+    void Linking.getInitialURL().then(url => {
+      if (url) {
+        handleDeepLink(url);
+      }
+    });
+
+    void Notifications.getLastNotificationResponseAsync().then(async response => {
+      if (!response) {
+        return;
+      }
+      const trigger = response.notification.request.trigger as
+        | { payload?: Record<string, unknown> }
+        | undefined;
+      const contentData = response.notification.request.content.data as
+        | Record<string, unknown>
+        | undefined;
+      const rawNotificationData = {
+        ...(contentData ?? {}),
+        ...(trigger?.payload ?? {}),
+      };
+      const decryptedData = await decryptNotificationPayload(rawNotificationData);
+      const notificationData = decryptedData
+        ? { ...rawNotificationData, ...decryptedData }
+        : rawNotificationData;
+      const agentId =
+        typeof notificationData.agentId === 'string' ? notificationData.agentId : undefined;
+      const sessionId =
+        typeof notificationData.sessionId === 'string' ? notificationData.sessionId : undefined;
+      const deepLink =
+        typeof notificationData.deepLink === 'string'
+          ? notificationData.deepLink
+          : agentId && sessionId
+            ? `aglit-ai://session/${agentId}/${sessionId}`
+            : undefined;
+      if (deepLink) {
+        handleDeepLink(deepLink);
+      }
+    });
+
+    return () => {
+      if (notificationResponseListenerRef.current) {
+        notificationResponseListenerRef.current.remove();
+        notificationResponseListenerRef.current = null;
+      }
+      if (linkingListenerRef.current) {
+        linkingListenerRef.current.remove();
+        linkingListenerRef.current = null;
+      }
+    };
+  }, [
+    activeRemoteDeviceIdRef,
+    appendRemoteAccessDeviceId,
+    buildSignedRequest,
+    decryptNotificationPayload,
+    encryptionKeysRef,
+    encryptionKeysStorageKey,
+    handleDeepLink,
+    inferSigningAlgorithm,
+    remoteAccessApiUrl,
+    remoteSessionTokenRef,
+    remoteSessionTokenStorageKey,
+    resolveAgentTarget,
+    setShowAnywhereAccessDialog,
+    openedAnywhereAccessDialogRef,
+    signingKeysRef,
+    signingKeysStorageKey,
+  ]);
+}

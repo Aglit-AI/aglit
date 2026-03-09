@@ -1,0 +1,357 @@
+import { useCallback } from 'react';
+import { Alert } from 'react-native';
+
+export function useMobileChatOpeners(props: any) {
+  const {
+    remoteSessionByDeviceRef,
+    activeRemoteDeviceIdRef,
+    applyRemoteSessionForDevice,
+    remoteSessionIdRef,
+    remoteSessionTokenRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    persistRemoteSessionMap,
+    resolveAgentTarget,
+    openTwoFactorDialogForDevice,
+    logAppEvent,
+    queueActiveChat,
+    rootAgentId,
+    selectedChatLandingAgentId,
+    selectedChatLandingAgentName,
+    chatLandingSubmitting,
+    chatLandingDraft,
+    setChatLandingSubmitting,
+    setChatLandingDraft,
+    executeChatTool,
+    firstNonEmptyString,
+    buildOptimisticSessionSnapshot,
+    t,
+    chats,
+    setShowApprovalDialog,
+  } = props;
+
+  const ensureRemoteSessionForDevice = useCallback(
+    (deviceId: string | null) => {
+      if (!deviceId) {
+        return true;
+      }
+
+      const existing = remoteSessionByDeviceRef.current[deviceId];
+      if (existing?.sessionId && existing?.sessionToken) {
+        if (deviceId !== activeRemoteDeviceIdRef.current) {
+          applyRemoteSessionForDevice(deviceId);
+        }
+        return true;
+      }
+
+      const sessionId = remoteSessionIdRef.current;
+      const sessionToken = remoteSessionTokenRef.current;
+      const canReuseActiveSession =
+        activeRemoteDeviceIdRef.current === deviceId && !!sessionToken && !!signingKeysRef.current;
+
+      if (canReuseActiveSession) {
+        if (sessionId) {
+          const serverPublicKey = encryptionKeysRef.current?.serverPublicKeyBase64;
+          const nextMap = {
+            ...remoteSessionByDeviceRef.current,
+            [deviceId]: {
+              sessionId: sessionId as string,
+              sessionToken: sessionToken as string,
+              serverPublicKey,
+            },
+          };
+          persistRemoteSessionMap(nextMap);
+          if (deviceId !== activeRemoteDeviceIdRef.current) {
+            applyRemoteSessionForDevice(deviceId);
+          }
+        }
+        return true;
+      }
+
+      return false;
+    },
+    [
+      activeRemoteDeviceIdRef,
+      applyRemoteSessionForDevice,
+      encryptionKeysRef,
+      persistRemoteSessionMap,
+      remoteSessionByDeviceRef,
+      remoteSessionIdRef,
+      remoteSessionTokenRef,
+      signingKeysRef,
+    ]
+  );
+
+  const openAgentChat = useCallback(
+    (agent: any, mode: any = 'chat') => {
+      console.log('[openAgentChat] opening agent:', agent.id, agent.name);
+      const resolvedAgent = resolveAgentTarget(agent.id, activeRemoteDeviceIdRef.current);
+      const analyticsMode = mode === 'speak' || mode === 'voice' ? 'voice' : 'text';
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openAgentChat] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        logAppEvent('chat_create_blocked', {
+          source: 'agent_card',
+          chat_mode: analyticsMode,
+          reason: 'missing_remote_session',
+        });
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
+      logAppEvent('chat_created', {
+        source: 'agent_card',
+        chat_mode: analyticsMode,
+        agent_id: agent.id,
+      });
+      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+        source: 'agent_card',
+        agent_id: agent.id,
+      });
+      const examplePhraseFilter = resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined;
+      queueActiveChat({
+        agentId: resolvedAgent.agentId,
+        title: agent.name,
+        examplePhraseFilter,
+        mode,
+      });
+    },
+    [
+      activeRemoteDeviceIdRef,
+      ensureRemoteSessionForDevice,
+      logAppEvent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      resolveAgentTarget,
+      rootAgentId,
+    ]
+  );
+
+  const openChatLandingAgent = useCallback(
+    (mode: any = 'text') => {
+      console.log('[openChatLandingAgent] opening agent:', selectedChatLandingAgentId);
+      const resolvedAgent = resolveAgentTarget(
+        selectedChatLandingAgentId,
+        activeRemoteDeviceIdRef.current
+      );
+      const analyticsMode = mode === 'voice' ? 'voice' : 'text';
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openChatLandingAgent] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        logAppEvent('chat_create_blocked', {
+          source: 'chat_home',
+          chat_mode: analyticsMode,
+          reason: 'missing_remote_session',
+        });
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
+      logAppEvent('chat_created', {
+        source: 'chat_home',
+        chat_mode: analyticsMode,
+        agent_id: selectedChatLandingAgentId,
+      });
+      logAppEvent(analyticsMode === 'voice' ? 'voice_chat_created' : 'text_chat_created', {
+        source: 'chat_home',
+        agent_id: selectedChatLandingAgentId,
+      });
+      queueActiveChat({
+        agentId: resolvedAgent.agentId,
+        title: selectedChatLandingAgentName,
+        examplePhraseFilter: resolvedAgent.baseAgentId === rootAgentId ? 'hero' : undefined,
+        mode,
+      });
+    },
+    [
+      activeRemoteDeviceIdRef,
+      ensureRemoteSessionForDevice,
+      logAppEvent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      resolveAgentTarget,
+      rootAgentId,
+      selectedChatLandingAgentId,
+      selectedChatLandingAgentName,
+    ]
+  );
+
+  const handleSubmitChatLanding = useCallback(
+    async (messageOverride?: string) => {
+      if (chatLandingSubmitting) {
+        return;
+      }
+
+      const trimmedMessage =
+        typeof messageOverride === 'string' ? messageOverride.trim() : chatLandingDraft.trim();
+      if (!trimmedMessage) {
+        openChatLandingAgent('text');
+        return;
+      }
+
+      const resolvedAgent = resolveAgentTarget(
+        selectedChatLandingAgentId,
+        activeRemoteDeviceIdRef.current
+      );
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        logAppEvent('chat_create_blocked', {
+          source: 'chat_home',
+          chat_mode: 'text',
+          reason: 'missing_remote_session',
+        });
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
+
+      setChatLandingSubmitting(true);
+      try {
+        logAppEvent('chat_created', {
+          source: 'chat_home',
+          chat_mode: 'text',
+          agent_id: selectedChatLandingAgentId,
+        });
+        logAppEvent('text_chat_created', {
+          source: 'chat_home',
+          agent_id: selectedChatLandingAgentId,
+        });
+
+        const result = await executeChatTool(
+          {
+            action: 'send_message',
+            agent_id: selectedChatLandingAgentId,
+            message: trimmedMessage,
+            await_response: false,
+          },
+          'UI: Start chat from mobile chat home'
+        );
+        const resultMeta =
+          result._meta && typeof result._meta === 'object'
+            ? (result._meta as Record<string, unknown>)
+            : null;
+        const sessionId = firstNonEmptyString(
+          result.sessionId,
+          result.session_id,
+          resultMeta?.sessionId
+        );
+
+        if (!sessionId) {
+          throw new Error('Chat started, but no session ID was returned.');
+        }
+
+        const initialSessionSnapshot = buildOptimisticSessionSnapshot({
+          agentId: selectedChatLandingAgentId,
+          agentName: selectedChatLandingAgentName,
+          message: trimmedMessage,
+          sessionId,
+          title: trimmedMessage,
+        });
+        setChatLandingDraft('');
+        queueActiveChat({
+          agentId: resolvedAgent.agentId,
+          sessionId,
+          title: trimmedMessage,
+          mode: 'chat',
+          initialSessionSnapshot,
+        });
+      } catch (error) {
+        console.warn('Failed to start chat from mobile chat home', error);
+        Alert.alert(
+          'Unable to start chat',
+          error instanceof Error ? error.message : t('mobileApp.errors.pleaseTryAgain')
+        );
+      } finally {
+        setChatLandingSubmitting(false);
+      }
+    },
+    [
+      activeRemoteDeviceIdRef,
+      buildOptimisticSessionSnapshot,
+      chatLandingDraft,
+      chatLandingSubmitting,
+      ensureRemoteSessionForDevice,
+      executeChatTool,
+      firstNonEmptyString,
+      logAppEvent,
+      openChatLandingAgent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      resolveAgentTarget,
+      selectedChatLandingAgentId,
+      selectedChatLandingAgentName,
+      setChatLandingDraft,
+      setChatLandingSubmitting,
+      t,
+    ]
+  );
+
+  const openConversationChat = useCallback(
+    (conversation: any, source: 'chat_list' | 'search' | 'approval' = 'chat_list') => {
+      console.log('Opening conversation:', {
+        agentId: conversation.agentId,
+        sessionId: conversation.id,
+        title: conversation.title || conversation.agentName,
+      });
+      const resolvedAgent = resolveAgentTarget(
+        conversation.agentId,
+        activeRemoteDeviceIdRef.current
+      );
+      if (!ensureRemoteSessionForDevice(resolvedAgent.deviceId)) {
+        console.log(
+          '[openConversationChat] Missing session for device, requesting 2FA:',
+          resolvedAgent.deviceId
+        );
+        logAppEvent('chat_view_blocked', {
+          source,
+          reason: 'missing_remote_session',
+        });
+        openTwoFactorDialogForDevice(resolvedAgent.deviceId);
+        return;
+      }
+      logAppEvent('chat_viewed', {
+        source,
+        has_pending_approval: Boolean(conversation.hasPendingApproval),
+        message_count: conversation.messageCount ?? 0,
+      });
+      queueActiveChat({
+        agentId: resolvedAgent.agentId,
+        sessionId: conversation.id,
+        title: conversation.title || conversation.agentName,
+        mode: 'chat',
+      });
+    },
+    [
+      activeRemoteDeviceIdRef,
+      ensureRemoteSessionForDevice,
+      logAppEvent,
+      openTwoFactorDialogForDevice,
+      queueActiveChat,
+      resolveAgentTarget,
+    ]
+  );
+
+  const handleOpenApproval = useCallback(
+    async (approval: { sessionId: string; agentId: string }) => {
+      try {
+        const chat = chats.find((candidate: any) => candidate.id === approval.sessionId);
+        if (chat) {
+          openConversationChat(chat, 'approval');
+          setShowApprovalDialog(false);
+        }
+      } catch (error) {
+        console.warn('Failed to open approval:', error);
+      }
+    },
+    [chats, openConversationChat, setShowApprovalDialog]
+  );
+
+  return {
+    ensureRemoteSessionForDevice,
+    openAgentChat,
+    openChatLandingAgent,
+    handleSubmitChatLanding,
+    openConversationChat,
+    handleOpenApproval,
+  };
+}

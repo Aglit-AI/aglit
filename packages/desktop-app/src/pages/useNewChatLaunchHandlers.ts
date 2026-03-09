@@ -111,6 +111,7 @@ export const useNewChatLaunchHandlers = ({
                 nextMode: ChatDialogMode,
                 nextOptions?: {
                   agentName?: string;
+                  skipMinimize?: boolean;
                   skipIntroPhrase?: boolean;
                   summonMessage?: string;
                 }
@@ -127,6 +128,7 @@ export const useNewChatLaunchHandlers = ({
 
       const result = await electronAPI.avatarMode.enable(agentId, sessionId, mode, {
         agentName: agentDisplayName,
+        skipMinimize: true,
         skipIntroPhrase: mode === 'text' && trimmedMessage.length > 0,
         summonMessage: mode === 'text' && trimmedMessage.length > 0 ? trimmedMessage : undefined,
       });

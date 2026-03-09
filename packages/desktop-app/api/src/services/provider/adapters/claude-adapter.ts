@@ -32,6 +32,16 @@ const verboseLog: (...args: Parameters<typeof console.log>) => void = VERBOSE_PR
   ? (...args) => console.log(...args)
   : () => {};
 
+type ClaudeEffort = 'low' | 'medium' | 'high';
+
+const normalizeClaudeEffort = (raw?: string | null): ClaudeEffort => {
+  const value = (raw ?? '').trim().toLowerCase();
+  if (value === 'low' || value === 'medium' || value === 'high') {
+    return value;
+  }
+  return 'low';
+};
+
 // Performance timing helper
 const TIMING_ENABLED = process.env.AGLIT_CLAUDE_TIMING === '1' || true; // Always enabled for now
 function timeStart(label: string): () => void {
@@ -599,6 +609,13 @@ export class ClaudeAdapter implements ProviderAdapter {
     }
 
     const cliArgs = [...sanitizedProviderArgs];
+    const hasEffortOverride = cliArgs.some(
+      arg => arg === '--effort' || arg.startsWith('--effort=')
+    );
+    if (!hasEffortOverride) {
+      const defaultEffort = normalizeClaudeEffort(process.env.AGLIT_CLAUDE_EFFORT);
+      cliArgs.push('--effort', defaultEffort);
+    }
 
     const ensureFlag = (flagNames: string[], value: string) => {
       const has = cliArgs.some(arg =>

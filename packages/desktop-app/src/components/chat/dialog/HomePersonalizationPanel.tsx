@@ -696,7 +696,7 @@ export function HomePersonalizationPanel({
   };
 
   return (
-    <div className="absolute inset-0 overflow-hidden rounded-[inherit]">
+    <div className="fixed inset-0 overflow-hidden">
       {previousBackgroundLayer ? (
         <div
           className="pointer-events-none absolute inset-0 ease-out"

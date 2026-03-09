@@ -20,6 +20,7 @@ if (typeof (globalThis as any).MessageChannel === 'undefined') {
 }
 
 const { ClaudeAdapter } = require('./claude-adapter');
+const originalClaudeEffort = process.env.AGLIT_CLAUDE_EFFORT;
 
 const expectedClaudeProjectKey = (targetPath: string): string => {
   const resolved = path.resolve(targetPath);
@@ -48,6 +49,35 @@ const createContext = (overrides: Partial<any> = {}) => {
 
 beforeEach(() => {
   delete (globalThis as any).__claudeAdapterCache__;
+  if (originalClaudeEffort === undefined) {
+    delete process.env.AGLIT_CLAUDE_EFFORT;
+  } else {
+    process.env.AGLIT_CLAUDE_EFFORT = originalClaudeEffort;
+  }
+});
+
+describe('ClaudeAdapter sanitizeArgs effort', () => {
+  it('defaults Claude effort to low', () => {
+    delete process.env.AGLIT_CLAUDE_EFFORT;
+    const adapter = new ClaudeAdapter();
+
+    const sanitized = adapter.sanitizeArgs([], 'hello');
+
+    expect(sanitized.cliArgs).toContain('--effort');
+    expect(sanitized.cliArgs).toContain('low');
+  });
+
+  it('preserves an explicit Claude effort override', () => {
+    process.env.AGLIT_CLAUDE_EFFORT = 'high';
+    const adapter = new ClaudeAdapter();
+
+    const sanitized = adapter.sanitizeArgs(['--effort', 'medium'], 'hello');
+
+    const effortIndex = sanitized.cliArgs.indexOf('--effort');
+    expect(effortIndex).toBeGreaterThanOrEqual(0);
+    expect(sanitized.cliArgs[effortIndex + 1]).toBe('medium');
+    expect(sanitized.cliArgs.filter(arg => arg === '--effort')).toHaveLength(1);
+  });
 });
 
 describe('ClaudeAdapter auth error detection', () => {

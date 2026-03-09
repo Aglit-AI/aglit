@@ -640,6 +640,16 @@ const truncate = (value: string | undefined, max = 88): string | undefined => {
   return normalized.length > max ? `${normalized.slice(0, max - 3).trimEnd()}...` : normalized;
 };
 
+const resolveBackgroundPreviewUrl = (
+  item: Pick<
+    HomeBackgroundPersonalization,
+    'thumbnailAssetUrl' | 'originalPhotoAssetUrl' | 'assetUrl'
+  >
+): string | undefined =>
+  normalizePrompt(item.thumbnailAssetUrl) ||
+  normalizePrompt(item.originalPhotoAssetUrl) ||
+  normalizePrompt(item.assetUrl);
+
 const isStrongPersonalizedMusicItem = (item: HomeMusicPersonalization): boolean =>
   Boolean(
     normalizePrompt(item.title) ||
@@ -709,17 +719,19 @@ const createImageRailItem = (
   style: ImageStyleDefinition,
   index: number,
   batchKey: string
-): MobileChatLandingSuggestionItem => ({
-  id: appendBatchKey(`random-image-${style.id}-${index}`, batchKey),
-  variant: 'image-pill',
-  title: style.prompt,
-  description: truncate(photo.prompt || 'Random photo from your library'),
-  eyebrow: style.label,
-  imageUrl: photo.assetUrl,
-  backgroundImageUrl: photo.assetUrl,
-  pillLocation: photo.locationLabel,
-  onPress: () => {},
-});
+): MobileChatLandingSuggestionItem => {
+  const previewUrl = resolveBackgroundPreviewUrl(photo);
+  return {
+    id: appendBatchKey(`random-image-${style.id}-${index}`, batchKey),
+    variant: 'image-pill',
+    title: style.prompt,
+    eyebrow: style.label,
+    imageUrl: previewUrl,
+    backgroundImageUrl: previewUrl,
+    pillLocation: photo.locationLabel,
+    onPress: () => {},
+  };
+};
 
 const createMusicRailItem = (
   style: MusicStyleDefinition,
@@ -839,7 +851,10 @@ export const buildRandomChatLandingSuggestionItems = (
       return leftTitle.localeCompare(rightTitle);
     })
     .slice(0, 4);
-  const photos = uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl).slice(0, 5);
+  const photos = shuffle(uniqueBy(options.photos, photo => photo.filePath || photo.assetUrl)).slice(
+    0,
+    5
+  );
   const imageStyles = shuffle(IMAGE_STYLES).slice(0, Math.min(3, photos.length));
   const newsMusicVariants = uniqueBy(
     shuffle(
@@ -885,8 +900,9 @@ export const buildRandomChatLandingSuggestionItems = (
   const utilityItems = utilityTasks.map((task, index) =>
     createUtilityRailItem(task, index, batchKey)
   );
-  const homeTaskItems = prioritizedTaskItems.map(item => ({
+  const homeTaskItems = prioritizedTaskItems.map((item, index) => ({
     ...item,
+    id: appendBatchKey(item.id || `task-${index}`, batchKey),
     compact: true,
     variant: 'compact' as const,
     thumbUrl: item.thumbUrl ?? item.imageUrl,
@@ -949,7 +965,6 @@ export const buildPersonalizedChatLandingSuggestionItems = (
         id: appendBatchKey(`personalized-music-${index}`, batchKey),
         variant: 'music-wave' as const,
         title: ctaTitle,
-        description: truncate(artist || prompt || 'Open personalized music'),
         imageUrl: albumArtUrl,
         thumbUrl: albumArtUrl,
         waveformBars: createSuggestionWaveformBars(musicName),
@@ -981,31 +996,41 @@ export const buildPersonalizedChatLandingSuggestionItems = (
       item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
     )
     .slice(0, 4)
-    .map((item, index) => ({
-      id: appendBatchKey(`personalized-background-${index}`, batchKey),
-      variant: 'image-pill' as const,
-      title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
-      description: truncate(
-        normalizePrompt(item.locationLabel) ||
-          normalizePrompt(item.specialEventLabel) ||
-          normalizePrompt(item.provider) ||
-          'From your personalized background pack'
-      ),
-      imageUrl: item.assetUrl,
-      backgroundImageUrl: item.assetUrl,
-      pillLocation: item.locationLabel,
-      compact: true,
-      isPersonalized: true,
-      icon: Sparkles,
-      onPress: () =>
-        onSelect({
-          message:
-            'Use one of my best real photos and create a striking cinematic background remix that feels personal, high-quality, and surprising. Avoid generic wallpaper output.',
-        }),
-    }));
+    .map((item, index) => {
+      const previewUrl = resolveBackgroundPreviewUrl(item);
+      return {
+        id: appendBatchKey(`personalized-background-${index}`, batchKey),
+        variant: 'image-pill' as const,
+        title: buildBackgroundCardTitle(item.prompt, item.locationLabel),
+        imageUrl: previewUrl,
+        backgroundImageUrl: previewUrl,
+        pillLocation: item.locationLabel,
+        compact: true,
+        isPersonalized: true,
+        icon: Sparkles,
+        onPress: () =>
+          onSelect({
+            message:
+              'Use one of my best real photos and create a striking cinematic background remix that feels personal, high-quality, and surprising. Avoid generic wallpaper output.',
+          }),
+      };
+    });
+
+  const prioritizedPersonalizedMediaItems: MobileChatLandingSuggestionItem[] = [];
+  const personalizedMediaLength = Math.max(backgroundItems.length, musicItems.length);
+  for (let index = 0; index < personalizedMediaLength; index += 1) {
+    const backgroundItem = backgroundItems[index];
+    const musicItem = musicItems[index];
+    if (backgroundItem) {
+      prioritizedPersonalizedMediaItems.push(backgroundItem);
+    }
+    if (musicItem) {
+      prioritizedPersonalizedMediaItems.push(musicItem);
+    }
+  }
 
   return uniqueBy(
-    [...withMessageHandlers(personalizedTaskItems, onSelect), ...musicItems, ...backgroundItems],
+    [...prioritizedPersonalizedMediaItems, ...withMessageHandlers(personalizedTaskItems, onSelect)],
     item => item.id
   );
 };

@@ -1,0 +1,594 @@
+import { useCallback } from 'react';
+import { Platform } from 'react-native';
+import type { WebViewMessageEvent } from 'react-native-webview';
+
+import * as Notifications from 'expo-notifications';
+import * as SecureStore from 'expo-secure-store';
+
+export function useMobileChatWebViewBridge(props: any) {
+  const {
+    chatWebViewRef,
+    renderedChatTargetKey,
+    notificationsEnabled,
+    showAnywhereAccessDialog,
+    allowAnyDeviceForTwoFactorRef,
+    twoFactorFlowRef,
+    autoTwoFactorRequestedRef,
+    openedAnywhereAccessDialogRef,
+    remoteSessionTokenRef,
+    remoteSessionIdRef,
+    signingKeysRef,
+    encryptionKeysRef,
+    derivedAesKeyRef,
+    authRepairInProgressRef,
+    reconnectTimeoutRef,
+    hadValidSessionRef,
+    reconnectAttemptRef,
+    forceNewChallengeRef,
+    handledSessionNotificationsRef,
+    sharedKeychainModule,
+    inferSigningAlgorithm,
+    deriveAESKey,
+    signRawWithKey,
+    signRequestWithKey,
+    requestCameraPermission,
+    requestMicrophonePermission,
+    syncRemoteSessionMapForActiveDevice,
+    closeChatModal,
+    logAppEvent,
+    toAbsoluteUrl,
+    setRemoteSessionCookieResetKey,
+    setLoadedChatTargetKey,
+    setChatReady,
+    setShowAnywhereAccessDialog,
+    setActiveChat,
+    normalizeAgentIdForMatch,
+    setTwoFactorChallenge,
+    setTwoFactorCode,
+    setTwoFactorError,
+    setNotificationsEnabled,
+    setAgentsError,
+    setChatsError,
+    setWebViewReloadKey,
+    signingKeysStorageKey,
+    encryptionKeysStorageKey,
+    remoteSessionTokenStorageKey,
+    remoteSessionIdStorageKey,
+    connectionLost,
+    maxReconnectAttempts,
+    reconnectBackoffMs,
+  } = props;
+
+  const handleWebViewMessage = useCallback(
+    async (event: WebViewMessageEvent) => {
+      if (!event?.nativeEvent?.data || Platform.OS === 'web') {
+        return;
+      }
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(event.nativeEvent.data);
+      } catch (error) {
+        console.warn('[notifications] Failed to parse message from WebView', error);
+        return;
+      }
+
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') {
+        return;
+      }
+
+      if (parsed.type === 'console') {
+        const level = parsed.level || 'log';
+        const message = parsed.message || '';
+        const prefix = '[WebView]';
+        switch (level) {
+          case 'error':
+            console.error(prefix, message);
+            break;
+          case 'warn':
+            console.warn(prefix, message);
+            break;
+          case 'info':
+            console.info(prefix, message);
+            break;
+          case 'debug':
+            console.debug(prefix, message);
+            break;
+          default:
+            console.log(prefix, message);
+        }
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionCookiesCleared') {
+        setRemoteSessionCookieResetKey(0);
+        return;
+      }
+
+      if (parsed.type === 'analyticsEvent') {
+        const eventName =
+          typeof parsed.eventName === 'string' ? parsed.eventName : 'unknown_analytics_event';
+        const params =
+          parsed.params && typeof parsed.params === 'object'
+            ? parsed.params
+            : ({} as Record<string, unknown>);
+        const timestamp = typeof parsed.timestamp === 'number' ? parsed.timestamp : Date.now();
+        logAppEvent(eventName, {
+          analytics_source: 'webview',
+          webview_event_ts: timestamp,
+          ...params,
+        });
+        console.log('[WebViewAnalytics]', eventName, { timestamp, ...params });
+        return;
+      }
+
+      if (parsed.type === 'requestCameraPermission') {
+        const granted = await requestCameraPermission();
+        logAppEvent('camera_permission_requested', { granted });
+        if (chatWebViewRef.current?.injectJavaScript) {
+          const detailJson = JSON.stringify({ granted });
+          chatWebViewRef.current.injectJavaScript(
+            `window.dispatchEvent(new CustomEvent('aglit-native-camera-permission', { detail: ${detailJson} })); true;`
+          );
+        }
+        return;
+      }
+      if (parsed.type === 'requestMicrophonePermission') {
+        const granted = await requestMicrophonePermission();
+        logAppEvent('microphone_permission_requested', { granted });
+        if (chatWebViewRef.current?.injectJavaScript) {
+          const detailJson = JSON.stringify({ granted });
+          chatWebViewRef.current.injectJavaScript(
+            `window.dispatchEvent(new CustomEvent('aglit-native-microphone-permission', { detail: ${detailJson} })); true;`
+          );
+        }
+        return;
+      }
+
+      if (parsed.type === 'REMOTE_CHAT_READY') {
+        console.log('[chat] REMOTE_CHAT_READY received', {
+          targetKey: renderedChatTargetKey,
+        });
+        if (renderedChatTargetKey) {
+          setLoadedChatTargetKey(renderedChatTargetKey);
+        }
+        setChatReady(true);
+        logAppEvent('chat_webview_ready');
+        return;
+      }
+
+      if (parsed.type === 'mobileBackTapped') {
+        logAppEvent('chat_mobile_back_tapped');
+        closeChatModal();
+        return;
+      }
+
+      if (parsed.type === 'openAnywhereAccessDialog') {
+        console.log('[2FA] Opening native Anywhere Access dialog from WebView');
+        if (!showAnywhereAccessDialog) {
+          allowAnyDeviceForTwoFactorRef.current = true;
+          twoFactorFlowRef.current = 'connect';
+          setTwoFactorChallenge(null);
+          setTwoFactorCode('');
+          setTwoFactorError(null);
+          autoTwoFactorRequestedRef.current = false;
+          openedAnywhereAccessDialogRef.current = true;
+          setShowAnywhereAccessDialog(true);
+        }
+        return;
+      }
+
+      if (parsed.type === 'remoteChatSessionChanged') {
+        const nextSessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : '';
+        const nextAgentId = normalizeAgentIdForMatch(
+          typeof parsed.agentId === 'string' ? parsed.agentId : null
+        );
+
+        setActiveChat((previous: any) => {
+          if (!previous) {
+            return previous;
+          }
+          const previousAgentId = normalizeAgentIdForMatch(previous.agentId);
+          if (nextAgentId && previousAgentId && nextAgentId !== previousAgentId) {
+            return previous;
+          }
+          if (!nextSessionId) {
+            if (!previous.sessionId) {
+              return previous;
+            }
+            return {
+              ...previous,
+              sessionId: undefined,
+            };
+          }
+          if (previous.sessionId === nextSessionId) {
+            return previous;
+          }
+          return {
+            ...previous,
+            sessionId: nextSessionId,
+          };
+        });
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionToken') {
+        const token = typeof parsed.token === 'string' ? parsed.token.trim() : null;
+        if (token && token.length > 0) {
+          console.log('[2FA] Received remote session token from WebView');
+          remoteSessionTokenRef.current = token;
+          void SecureStore.setItemAsync(remoteSessionTokenStorageKey, token).catch(err =>
+            console.warn('[2FA] Failed to persist remote session token:', err)
+          );
+          syncRemoteSessionMapForActiveDevice(undefined, token);
+        }
+        return;
+      }
+
+      if (parsed.type === 'signRequest') {
+        const id = typeof parsed.id === 'string' ? parsed.id : null;
+        const nonce = typeof parsed.nonce === 'string' ? parsed.nonce : null;
+        const bodyJson = typeof parsed.bodyJson === 'string' ? parsed.bodyJson : '{}';
+        const dataToSign =
+          typeof parsed.dataToSign === 'string' && parsed.dataToSign.length > 0
+            ? parsed.dataToSign
+            : null;
+        const signingKeys = signingKeysRef.current;
+        let signature: string | null = null;
+        let errorMessage: string | null = null;
+
+        if (!id || !signingKeys?.privateKeyBase64) {
+          errorMessage = 'missing_signing_keys';
+        } else {
+          try {
+            if (dataToSign) {
+              signature = signRawWithKey(
+                signingKeys.privateKeyBase64,
+                dataToSign,
+                signingKeys.algorithm ?? 'Ed25519'
+              );
+            } else {
+              if (!nonce) {
+                throw new Error('missing_nonce');
+              }
+              let body: unknown = {};
+              try {
+                body = bodyJson ? JSON.parse(bodyJson) : {};
+              } catch {
+                body = bodyJson;
+              }
+              signature = signRequestWithKey(
+                signingKeys.privateKeyBase64,
+                body,
+                nonce,
+                signingKeys.algorithm ?? 'Ed25519'
+              );
+            }
+          } catch (error) {
+            errorMessage = String(error);
+          }
+        }
+
+        if (chatWebViewRef.current?.injectJavaScript && id) {
+          const payload = JSON.stringify({
+            id,
+            signature,
+            error: errorMessage,
+          });
+          chatWebViewRef.current.injectJavaScript(
+            `window.__AGLIT_HANDLE_SIGN_RESPONSE__ && window.__AGLIT_HANDLE_SIGN_RESPONSE__(${payload}); true;`
+          );
+        }
+        return;
+      }
+
+      if (parsed.type === 'signingKeys') {
+        const sessionId = typeof parsed.sessionId === 'string' ? parsed.sessionId.trim() : null;
+        const privateKeyBase64 =
+          typeof parsed.privateKeyBase64 === 'string' ? parsed.privateKeyBase64.trim() : null;
+        const publicKeyBase64 =
+          typeof parsed.publicKeyBase64 === 'string' ? parsed.publicKeyBase64.trim() : null;
+        const algorithm =
+          parsed.algorithm === 'RSA-SHA256'
+            ? 'RSA-SHA256'
+            : parsed.algorithm === 'Ed25519'
+              ? 'Ed25519'
+              : inferSigningAlgorithm(publicKeyBase64);
+
+        if (privateKeyBase64 && publicKeyBase64) {
+          console.log('[2FA] Received signing keys from WebView');
+          signingKeysRef.current = { privateKeyBase64, publicKeyBase64, algorithm };
+          void SecureStore.setItemAsync(
+            signingKeysStorageKey,
+            JSON.stringify({ privateKeyBase64, publicKeyBase64, algorithm })
+          ).catch(err => console.warn('[2FA] Failed to persist signing keys:', err));
+        }
+        if (sessionId) {
+          remoteSessionIdRef.current = sessionId;
+          void SecureStore.setItemAsync(remoteSessionIdStorageKey, sessionId).catch(err =>
+            console.warn('[2FA] Failed to persist remote session id:', err)
+          );
+        }
+        syncRemoteSessionMapForActiveDevice(sessionId, undefined);
+        return;
+      }
+
+      if (parsed.type === 'remoteSessionAuthRequired') {
+        const reason = parsed.detail?.reason as string | undefined;
+        console.warn('[2FA] Auth required from WebView, reason:', reason);
+
+        if (!reason || reason === 'signing_key_missing' || reason === 'signature_required') {
+          console.warn('[2FA] Auth event without actionable reason; skipping native repair');
+          return;
+        }
+
+        if (authRepairInProgressRef.current) {
+          console.log('[2FA] Auth repair already in progress, ignoring');
+          return;
+        }
+
+        if (reconnectTimeoutRef.current) {
+          clearTimeout(reconnectTimeoutRef.current);
+          reconnectTimeoutRef.current = null;
+        }
+
+        const isConnectionLost = hadValidSessionRef.current;
+        const currentAttempt = reconnectAttemptRef.current;
+
+        if (isConnectionLost && currentAttempt >= maxReconnectAttempts) {
+          console.warn(
+            `[2FA] Max reconnect attempts (${maxReconnectAttempts}) exceeded, showing connection lost dialog`
+          );
+          signingKeysRef.current = null;
+          encryptionKeysRef.current = null;
+          derivedAesKeyRef.current = null;
+          forceNewChallengeRef.current = true;
+          void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
+          void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
+          void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+          remoteSessionTokenRef.current = null;
+          setAgentsError(connectionLost);
+          setChatsError(connectionLost);
+          closeChatModal();
+          return;
+        }
+
+        const hasKeysInMemory =
+          derivedAesKeyRef.current !== null && encryptionKeysRef.current !== null;
+
+        if (hasKeysInMemory && reason === 'no_encryption_key') {
+          if (currentAttempt === 0) {
+            console.log('[2FA] Attempting repair by re-injecting existing keys');
+            reconnectAttemptRef.current = 1;
+            setWebViewReloadKey((prev: number) => prev + 1);
+            return;
+          }
+          reconnectAttemptRef.current = currentAttempt + 1;
+          const backoffDelay =
+            reconnectBackoffMs[Math.min(currentAttempt, reconnectBackoffMs.length - 1)];
+          console.log(
+            `[2FA] Re-injected keys failed, scheduling retry ${currentAttempt + 1}/${maxReconnectAttempts} in ${backoffDelay}ms`
+          );
+          reconnectTimeoutRef.current = setTimeout(() => {
+            reconnectTimeoutRef.current = null;
+            setWebViewReloadKey((prev: number) => prev + 1);
+          }, backoffDelay);
+          return;
+        }
+
+        console.log('[2FA] Keys not in memory, checking SecureStore...');
+        authRepairInProgressRef.current = true;
+        void (async () => {
+          try {
+            const storedEncryptionKeys = await SecureStore.getItemAsync(encryptionKeysStorageKey);
+            if (storedEncryptionKeys) {
+              const storedParsed = JSON.parse(storedEncryptionKeys);
+              if (
+                storedParsed.privateKeyBase64 &&
+                storedParsed.publicKeyBase64 &&
+                storedParsed.serverPublicKeyBase64
+              ) {
+                console.log('[2FA] Found keys in SecureStore, restoring to memory');
+                encryptionKeysRef.current = {
+                  privateKeyBase64: storedParsed.privateKeyBase64,
+                  publicKeyBase64: storedParsed.publicKeyBase64,
+                  serverPublicKeyBase64: storedParsed.serverPublicKeyBase64,
+                };
+                derivedAesKeyRef.current = deriveAESKey(
+                  storedParsed.privateKeyBase64,
+                  storedParsed.serverPublicKeyBase64
+                );
+                if (sharedKeychainModule) {
+                  void sharedKeychainModule
+                    .storeEncryptionKey(storedParsed.privateKeyBase64)
+                    .catch((err: unknown) =>
+                      console.warn('[2FA] Failed to sync encryption key to shared keychain:', err)
+                    );
+                }
+                const storedSigningKeys = await SecureStore.getItemAsync(signingKeysStorageKey);
+                if (storedSigningKeys) {
+                  const signingParsed = JSON.parse(storedSigningKeys);
+                  if (signingParsed.privateKeyBase64 && signingParsed.publicKeyBase64) {
+                    const algorithm =
+                      signingParsed.algorithm === 'RSA-SHA256'
+                        ? 'RSA-SHA256'
+                        : signingParsed.algorithm === 'Ed25519'
+                          ? 'Ed25519'
+                          : inferSigningAlgorithm(signingParsed.publicKeyBase64);
+                    signingKeysRef.current = {
+                      privateKeyBase64: signingParsed.privateKeyBase64,
+                      publicKeyBase64: signingParsed.publicKeyBase64,
+                      algorithm,
+                    };
+                    console.log('[2FA] Also restored signing keys');
+                  }
+                }
+                authRepairInProgressRef.current = false;
+                reconnectAttemptRef.current = 1;
+                setWebViewReloadKey((prev: number) => prev + 1);
+                return;
+              }
+            }
+            authRepairInProgressRef.current = false;
+            if (isConnectionLost) {
+              console.warn('[2FA] Keys not in SecureStore but had valid session - connection lost');
+              setAgentsError(connectionLost);
+              setChatsError(connectionLost);
+            } else {
+              console.warn('[2FA] Keys not in SecureStore, forcing re-auth');
+              forceNewChallengeRef.current = true;
+            }
+            signingKeysRef.current = null;
+            encryptionKeysRef.current = null;
+            derivedAesKeyRef.current = null;
+            void SecureStore.deleteItemAsync(signingKeysStorageKey).catch(() => {});
+            void SecureStore.deleteItemAsync(encryptionKeysStorageKey).catch(() => {});
+            void SecureStore.deleteItemAsync(remoteSessionTokenStorageKey).catch(() => {});
+            remoteSessionTokenRef.current = null;
+            closeChatModal();
+          } catch (err) {
+            console.warn('[2FA] Failed to check SecureStore:', err);
+            authRepairInProgressRef.current = false;
+            signingKeysRef.current = null;
+            encryptionKeysRef.current = null;
+            derivedAesKeyRef.current = null;
+            forceNewChallengeRef.current = true;
+            closeChatModal();
+          }
+        })();
+        return;
+      }
+
+      if (parsed.type !== 'publicChatSessionStatus') {
+        return;
+      }
+
+      const payload = parsed.payload ?? {};
+      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : null;
+      if (!sessionId || payload.status !== 'completed') {
+        return;
+      }
+
+      const handledSessions = handledSessionNotificationsRef.current;
+      if (handledSessions.has(sessionId)) {
+        return;
+      }
+      handledSessions.add(sessionId);
+
+      try {
+        let permissionStatus: string | null = notificationsEnabled ? 'granted' : null;
+        if (!notificationsEnabled) {
+          const existing = await Notifications.getPermissionsAsync();
+          permissionStatus = existing.status;
+          if (existing.status !== 'granted' && existing.canAskAgain) {
+            const requested = await Notifications.requestPermissionsAsync();
+            permissionStatus = requested.status;
+            if (requested.status === 'granted') {
+              setNotificationsEnabled(true);
+            }
+          } else if (existing.status === 'granted') {
+            setNotificationsEnabled(true);
+          }
+        }
+
+        if (permissionStatus !== 'granted') {
+          return;
+        }
+
+        const agentName =
+          typeof payload.agentName === 'string' ? payload.agentName.trim() : undefined;
+        const title =
+          typeof payload.title === 'string' && payload.title.trim().length > 0
+            ? payload.title
+            : agentName && agentName.length > 0
+              ? `${agentName} conversation`
+              : 'Conversation complete';
+
+        const body =
+          agentName && agentName.length > 0
+            ? `${agentName} finished responding.`
+            : 'Chat session finished. Tap to review the answer.';
+
+        const thumbnailUrl =
+          typeof payload.thumbnailUrl === 'string' ? payload.thumbnailUrl.trim() : null;
+        const absoluteThumbnailUrl = toAbsoluteUrl(thumbnailUrl);
+        const attachments =
+          absoluteThumbnailUrl && Platform.OS === 'ios'
+            ? [{ identifier: 'preview', url: absoluteThumbnailUrl, type: 'image' as const }]
+            : undefined;
+
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title,
+            body,
+            data: {
+              sessionId,
+              agentId: payload.agentId ?? null,
+              status: payload.status,
+              thumbnailUrl: absoluteThumbnailUrl ?? null,
+            },
+            attachments,
+          },
+          trigger: null,
+        });
+      } catch (error) {
+        console.warn('[notifications] Failed to schedule completion notification', error);
+      }
+    },
+    [
+      allowAnyDeviceForTwoFactorRef,
+      authRepairInProgressRef,
+      chatWebViewRef,
+      closeChatModal,
+      connectionLost,
+      deriveAESKey,
+      derivedAesKeyRef,
+      encryptionKeysRef,
+      encryptionKeysStorageKey,
+      forceNewChallengeRef,
+      handledSessionNotificationsRef,
+      hadValidSessionRef,
+      inferSigningAlgorithm,
+      logAppEvent,
+      maxReconnectAttempts,
+      normalizeAgentIdForMatch,
+      notificationsEnabled,
+      openedAnywhereAccessDialogRef,
+      reconnectAttemptRef,
+      reconnectBackoffMs,
+      reconnectTimeoutRef,
+      remoteSessionIdRef,
+      remoteSessionIdStorageKey,
+      remoteSessionTokenRef,
+      remoteSessionTokenStorageKey,
+      renderedChatTargetKey,
+      requestCameraPermission,
+      requestMicrophonePermission,
+      setActiveChat,
+      setAgentsError,
+      setChatReady,
+      setChatsError,
+      setLoadedChatTargetKey,
+      setNotificationsEnabled,
+      setRemoteSessionCookieResetKey,
+      setShowAnywhereAccessDialog,
+      setTwoFactorChallenge,
+      setTwoFactorCode,
+      setTwoFactorError,
+      setWebViewReloadKey,
+      sharedKeychainModule,
+      showAnywhereAccessDialog,
+      signRawWithKey,
+      signRequestWithKey,
+      signingKeysRef,
+      signingKeysStorageKey,
+      syncRemoteSessionMapForActiveDevice,
+      toAbsoluteUrl,
+      twoFactorFlowRef,
+    ]
+  );
+
+  return {
+    handleWebViewMessage,
+  };
+}
