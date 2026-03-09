@@ -1142,6 +1142,104 @@ describe('package-resources router pointer mode', () => {
     }
   });
 
+  it('resolves legacy split-package paths from sibling standalone repos', async () => {
+    const storage = new InMemoryStorageManager();
+    container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));
+
+    await withIsolatedWorkspaceRoot(async workspaceRoot => {
+      const app = express();
+      app.use(express.json());
+      app.use(
+        '/system/package-resources',
+        createPackageResourcesRouter(
+          {
+            storageManager: storage as any,
+          },
+          {
+            prefix: 'system/package-resources',
+          }
+        )
+      );
+
+      const standaloneRepoRoot = path.join(workspaceRoot, 'meridian-ai-aglit');
+      const standalonePackageRoot = path.join(standaloneRepoRoot, 'packages', 'meridian-aglit');
+      const packagePath = createFixturePackage();
+      fs.mkdirSync(path.dirname(standalonePackageRoot), { recursive: true });
+      fs.renameSync(packagePath, standalonePackageRoot);
+      fs.writeFileSync(
+        path.join(standalonePackageRoot, 'package.json'),
+        JSON.stringify({ name: '@aglit-ai/meridian-ai-aglit', version: '1.0.0' }, null, 2),
+        'utf8'
+      );
+
+      const metadataPath = path.join(standalonePackageRoot, 'dist', 'defaults', 'metadata.json');
+      const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8')) as Record<string, unknown>;
+      metadata.slug = 'meridian-ai-aglit';
+      metadata.displayName = 'Meridian';
+      metadata.companyId = 'meridian.ai';
+      metadata.companyName = 'Longitude Labs';
+      metadata.companyLogoUrl = 'assets/company-logo.png';
+      fs.writeFileSync(metadataPath, JSON.stringify(metadata, null, 2), 'utf8');
+      fs.mkdirSync(path.join(standalonePackageRoot, 'dist', 'defaults', 'assets'), {
+        recursive: true,
+      });
+      fs.writeFileSync(
+        path.join(standalonePackageRoot, 'dist', 'defaults', 'assets', 'company-logo.png'),
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+tmM8AAAAASUVORK5CYII=',
+          'base64'
+        )
+      );
+
+      await storage.put('package-resources', 'reference:aglref_meridian_legacy', {
+        id: 'aglref_meridian_legacy',
+        slug: 'meridian-ai-aglit',
+        displayName: 'Meridian',
+        sourceType: 'local_path',
+        sourcePath: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
+        sourceReference: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
+        packageRoot: path.join(workspaceRoot, 'packages', 'meridian-aglit'),
+        defaultsRoot: path.join(workspaceRoot, 'packages', 'meridian-aglit', 'dist', 'defaults'),
+        importPrefix: 'importlegacy_',
+        version: '1.0.0',
+        source: 'defaults',
+        updatePreference: 'latest',
+        enabled: true,
+        lastCheckedAt: new Date().toISOString(),
+        lastSyncedAt: new Date().toISOString(),
+        contentHash: 'legacy-hash',
+        counts: {
+          agents: 1,
+          tasks: 1,
+          browserProfiles: 0,
+          terminalProfiles: 0,
+          desktopAppProfiles: 0,
+          customTools: 1,
+        },
+      });
+
+      const response = await request(app).get('/system/package-resources/references');
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.references).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: 'aglref_meridian_legacy',
+            slug: 'meridian-ai-aglit',
+            companyName: 'Longitude Labs',
+            companyLogoUrl: 'assets/company-logo.png',
+          }),
+        ])
+      );
+
+      const iconResponse = await request(app).get(
+        '/system/package-resources/references/aglref_meridian_legacy/icon'
+      );
+      expect(iconResponse.status).toBe(200);
+      expect(iconResponse.headers['content-type']).toMatch(/^image\//);
+    });
+  });
+
   it('creates and resolves per-reference API keys using ApiKeyService', async () => {
     const storage = new InMemoryStorageManager();
     container.registerInstance('ApiKeyService', new ApiKeyService(storage as any));

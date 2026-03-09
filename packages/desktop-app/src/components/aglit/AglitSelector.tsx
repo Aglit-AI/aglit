@@ -62,6 +62,21 @@ const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   return scopeLine !== toPrimaryWorkspaceName(workspace) ? scopeLine : null;
 };
 
+const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string => {
+  if (workspace.kind === 'default') {
+    return 'Aglit AI';
+  }
+
+  return (
+    workspace.companyName ||
+    workspace.companyId ||
+    workspace.organizationName ||
+    workspace.organizationId ||
+    workspace.slug ||
+    'Managed workspace'
+  );
+};
+
 const getWorkspaceSectionKey = (workspace: AglitWorkspace): WorkspaceSectionKey => {
   if (workspace.kind === 'default') {
     return 'user';
@@ -188,7 +203,8 @@ export function AglitSelector({
         )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-400">
-            {toWorkspaceScopeLine(selectedWorkspace) ?? 'Aglit AI'}
+            {toWorkspaceScopeLine(selectedWorkspace) ??
+              getWorkspaceScopeFallback(selectedWorkspace)}
           </span>
           <span className="block truncate text-[11px] font-semibold leading-[1.2] text-slate-100">
             {toPrimaryWorkspaceName(selectedWorkspace)}
@@ -254,7 +270,8 @@ export function AglitSelector({
                         ) : null}
                         <span className="min-w-0 flex-1">
                           <span className="block truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-500/85">
-                            {toWorkspaceScopeLine(workspace) ?? 'Aglit AI'}
+                            {toWorkspaceScopeLine(workspace) ??
+                              getWorkspaceScopeFallback(workspace)}
                           </span>
                           <span className="block truncate text-[13px] font-semibold text-slate-100">
                             {toPrimaryWorkspaceName(workspace)}

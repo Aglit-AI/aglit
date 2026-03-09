@@ -669,12 +669,75 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
+function getLegacySplitPackageRelativeCandidates(packageBasename: string): string[] {
+  switch (packageBasename) {
+    case 'handshake-aglit':
+      return ['joinhandshake-aglit/packages/handshake-aglit'];
+    case 'meridian-aglit':
+      return ['meridian-ai-aglit/packages/meridian-aglit'];
+    default:
+      return [];
+  }
+}
+
+async function resolveLegacySplitPackageCandidate(candidatePath: string): Promise<string | null> {
+  const trimmedCandidate = candidatePath.trim();
+  if (!trimmedCandidate) {
+    return null;
+  }
+
+  const packageBasename = path.basename(trimmedCandidate);
+  const relativeCandidates = getLegacySplitPackageRelativeCandidates(packageBasename);
+  if (relativeCandidates.length === 0) {
+    return null;
+  }
+
+  const searchRoots: string[] = [];
+  let currentDir = process.cwd();
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (!searchRoots.includes(currentDir)) {
+      searchRoots.push(currentDir);
+    }
+    const parentDir = path.dirname(currentDir);
+    if (!searchRoots.includes(parentDir)) {
+      searchRoots.push(parentDir);
+    }
+    if (parentDir === currentDir) {
+      break;
+    }
+    currentDir = parentDir;
+  }
+
+  const homeDir = process.env.HOME || process.env.USERPROFILE || '';
+  if (homeDir) {
+    const homeProjectsDir = path.join(homeDir, 'Projects');
+    if (!searchRoots.includes(homeProjectsDir)) {
+      searchRoots.push(homeProjectsDir);
+    }
+  }
+
+  for (const searchRoot of searchRoots) {
+    for (const relativeCandidate of relativeCandidates) {
+      const resolvedCandidate = path.resolve(searchRoot, relativeCandidate);
+      if (await pathExists(resolvedCandidate)) {
+        return resolvedCandidate;
+      }
+    }
+  }
+
+  return null;
+}
+
 async function resolvePackageRootsFromCandidate(
   candidatePath: string
 ): Promise<{ packageRoot: string; defaultsRoot: string } | null> {
   const resolvedCandidate = path.resolve(expandHomePath(candidatePath.trim()));
   if (!(await pathExists(resolvedCandidate))) {
-    return null;
+    const relocatedCandidate = await resolveLegacySplitPackageCandidate(resolvedCandidate);
+    if (!relocatedCandidate) {
+      return null;
+    }
+    return resolvePackageRootsFromCandidate(relocatedCandidate);
   }
 
   const stats = await fs.stat(resolvedCandidate);

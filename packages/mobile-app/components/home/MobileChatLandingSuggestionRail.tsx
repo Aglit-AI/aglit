@@ -810,6 +810,7 @@ const styles = StyleSheet.create({
   imageTextWrap: {
     flex: 1,
     minWidth: 0,
+    justifyContent: 'center',
   },
   imageCardTitle: {
     color: '#f8fafc',
@@ -914,6 +915,7 @@ const styles = StyleSheet.create({
   compactTextWrap: {
     flex: 1,
     minWidth: 0,
+    justifyContent: 'center',
   },
   compactTitle: {
     color: '#f8fafc',
