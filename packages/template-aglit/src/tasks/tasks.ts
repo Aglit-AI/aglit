@@ -1,5 +1,5 @@
 import type { AglitTaskTemplate } from '../types.js';
-import { createOnDemandCreateChatTask } from './helpers.js';
+import { createOnDemandCreateChatTask, createWebsiteLaunchTask } from './helpers.js';
 
 export const TASKS: AglitTaskTemplate[] = [
   createOnDemandCreateChatTask({
@@ -36,6 +36,13 @@ export const TASKS: AglitTaskTemplate[] = [
 1. Draft a short launch video concept with a script and shot plan.
 2. Produce a production-ready generation prompt.
 3. Return concept, script, prompt, and a publish checklist.`,
+  }),
+  createWebsiteLaunchTask({
+    id: 'template-website-launch-on-demand',
+    name: 'Build and Deploy Website on Vercel',
+    description:
+      'Build a website about a requested topic, get Gmail auth into the right user context, and deploy it to Vercel.',
+    categories: ['template', 'website', 'launch', 'on-demand'],
   }),
 ];
 

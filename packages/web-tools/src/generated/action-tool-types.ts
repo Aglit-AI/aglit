@@ -89,10 +89,12 @@ export interface ChatgptToolInput {
     | 'open_settings'
     | 'google_login_assist'
     | 'list_google_accounts';
-  /** Prompt to send for ask/generate_image/edit_image actions. For image-to-3D prep with edit_image, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
+  /** Prompt to send for ask/generate_image/edit_image actions. If a reference image is provided, generate_image and edit_image both use the image-editing flow. For image-to-3D prep, include explicit instructions to remove background (transparent PNG), isolate only the subject, remove non-subject accessories (e.g., lanyards/straps), keep full body visible and centered, and normalize to a neutral front-facing T-pose-like stance when applicable. */
   prompt?: string;
-  /** Absolute file path to an image to upload for edit_image action. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
+  /** Absolute file path to an image to upload for generate_image/edit_image. Optional when resuming an in-progress edit in the same ChatGPT Images session. */
   imageFilePath?: string;
+  /** Optional list of absolute file paths to reference images. The first usable path is treated the same as imageFilePath. */
+  referenceImagePaths?: string[];
   /** Conversation name query for search_conversations. */
   query?: string;
   /** Open the first matching conversation after search. */
@@ -466,9 +468,17 @@ export interface DatadogToolOutput {
 
 export interface DoordashToolInput {
   /** Action to perform on DoorDash. */
-  action: 'open' | 'find_food';
-  /** Food query for find_food action. */
+  action: 'open' | 'find_food' | 'make_cart';
+  /** Food query for find_food or make_cart actions. */
   query?: string;
+  /** Optional preferred restaurant name for make_cart. */
+  restaurantName?: string;
+  /** Optional specific DoorDash restaurant URL for make_cart. */
+  restaurantUrl?: string;
+  /** Suggested item names to include in the non-ordering checklist. */
+  items?: string[];
+  /** Maximum checklist items to return for make_cart. */
+  maxItems?: number;
   /** Results page to return (1-based). */
   page?: number;
   /** Reuse an existing browser window ID. */
@@ -505,6 +515,24 @@ export interface DoordashToolOutput {
       price?: string;
       deliveryTime?: string;
     }[];
+    restaurant?: {
+      title?: string;
+      url?: string;
+      imageUrl?: string;
+    };
+    loginState?: 'signed_in' | 'signed_out' | 'unknown';
+    mode?: 'checklist_only' | 'top_dishes_only';
+    menuItems?: {
+      name?: string;
+      price?: string;
+    }[];
+    topDishes?: string[];
+    cartChecklist?: {
+      name?: string;
+      selected?: boolean;
+      source?: string;
+    }[];
+    note?: string;
   };
   error?: string;
 }
@@ -1821,6 +1849,7 @@ export interface SunoToolInput {
     | 'remix_song'
     | 'edit_song'
     | 'list_songs'
+    | 'search_songs'
     | 'play_song'
     | 'download_audio'
     | 'google_login_assist'
@@ -1835,6 +1864,8 @@ export interface SunoToolInput {
   style?: string;
   /** Optional song title. */
   title?: string;
+  /** Keyword query for searching existing Suno songs. */
+  query?: string;
   /** Whether to generate an instrumental track. */
   instrumental?: boolean;
   /** Suno song URL for play actions. */
@@ -1857,6 +1888,8 @@ export interface SunoToolInput {
   downloadFileName?: string;
   /** Max time to wait for Suno to surface a song link after creation (generate_from_audio). */
   maxWaitMs?: number;
+  /** Max number of songs returned by search_songs. */
+  maxResults?: number;
 }
 
 export interface SunoToolOutput {
@@ -1879,7 +1912,7 @@ export interface SunoToolOutput {
   downloadedFilePath?: string;
   /** Resolved song title for download_audio when available. */
   songTitle?: string;
-  /** Resolved cover/album art URL for download_audio when available. */
+  /** Resolved cover art URL for download_audio when available. */
   albumArtUrl?: string;
   view?: {
     indexPath?: string;
@@ -1893,6 +1926,7 @@ export interface SunoToolOutput {
 export interface VercelToolInput {
   /** Action to perform on Vercel. */
   action:
+    | 'google_login_assist'
     | 'open'
     | 'new_project'
     | 'view_projects'
@@ -1900,7 +1934,8 @@ export interface VercelToolInput {
     | 'view_deployments'
     | 'view_domains'
     | 'deploy'
-    | 'open_link';
+    | 'open_link'
+    | 'verify_deployment';
   /** Vercel team slug for team-specific actions. */
   team?: string;
   /** Project name for project-specific actions. */
@@ -1909,8 +1944,12 @@ export interface VercelToolInput {
   projectPath?: string;
   /** Deploy to production (deploy action). Defaults to false (preview deployment). */
   prod?: boolean;
-  /** URL to open in the browser (open_link action). Can be a Vercel deployment URL or any project link. */
+  /** For google_login_assist: URL to continue to after Vercel/Google auth. Defaults to https://vercel.com/dashboard. */
+  continueUrl?: string;
+  /** URL to open or verify in the browser (open_link / verify_deployment actions). Can be a Vercel deployment URL or any project link. */
   url?: string;
+  /** For verify_deployment: optional text expected to appear in the page title or body. */
+  expectedText?: string;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -1938,6 +1977,11 @@ export interface VercelToolOutput {
   deployOutput?: string;
   deployUrl?: string;
   exitCode?: number;
+  verified?: boolean;
+  needsUserAction?: boolean;
+  continueUrl?: string;
+  expectedText?: string;
+  data?: Record<string, string>;
   view?: {
     indexPath?: string;
     indexUri?: string;
@@ -2050,6 +2094,73 @@ export interface YahooToolOutput {
     windowId?: string;
   };
   data?: Record<string, string>;
+  error?: string;
+}
+
+export interface YelpToolInput {
+  /** Action to perform on Yelp. */
+  action: 'open' | 'find_food' | 'get_restaurant_details';
+  /** Food or cuisine query for Yelp search. */
+  query?: string;
+  /** Optional location to search near. */
+  location?: string;
+  /** Restaurant page URL for get_restaurant_details. */
+  restaurantUrl?: string;
+  /** Results page to return (1-based). */
+  page?: number;
+  /** Reuse an existing browser window ID. */
+  windowId?: string;
+  /** Browser type override. */
+  browserType?: 'chrome' | 'safari' | 'firefox' | 'edge';
+  /** Display number to open the browser on (0 = primary). */
+  displayNumber?: number;
+  /** Include desktop view index metadata in output. */
+  returnView?: boolean;
+}
+
+export interface YelpToolOutput {
+  success?: boolean;
+  action?: string;
+  query?: string;
+  location?: string;
+  url?: string;
+  title?: string;
+  windowId?: string;
+  appId?: string;
+  capturePath?: string;
+  screenshotPath?: string;
+  view?: {
+    indexPath?: string;
+    indexUri?: string;
+    windowId?: string;
+  };
+  data?: {
+    page?: number;
+    restaurants?: {
+      title?: string;
+      url?: string;
+      rating?: number;
+      reviewCount?: number;
+      price?: string;
+      categories?: string[];
+      address?: string;
+      neighborhood?: string;
+      reviewSnippet?: string;
+      imageUrl?: string;
+    }[];
+    restaurant?: {
+      title?: string;
+      url?: string;
+      rating?: number;
+      reviewCount?: number;
+      price?: string;
+      categories?: string[];
+      address?: string;
+      topDishes?: string[];
+      reviewSnippets?: string[];
+      imageUrl?: string;
+    };
+  };
   error?: string;
 }
 
@@ -2645,9 +2756,17 @@ export interface MuseScoreToolOutput {
 
 export interface SpotifyToolInput {
   /** Action to perform on Spotify. */
-  action: 'open' | 'search' | 'play';
-  /** Query string for search/play actions. */
+  action:
+    | 'open'
+    | 'search'
+    | 'play'
+    | 'search_playlists'
+    | 'play_discovery_weekly'
+    | 'list_discovery_weekly_tracks';
+  /** Query string for search/play/search_playlists actions. */
   query?: string;
+  /** Maximum number of playlists or tracks to return for discovery/list actions. */
+  limit?: number;
   /** Reuse an existing browser window ID. */
   windowId?: string;
   /** Browser type override. */
@@ -2954,6 +3073,10 @@ export type CustomWebWikipediaToolResponse = WikipediaToolOutput;
 export type CustomWebYahooToolRequest = YahooToolInput;
 
 export type CustomWebYahooToolResponse = YahooToolOutput;
+
+export type CustomWebYelpToolRequest = YelpToolInput;
+
+export type CustomWebYelpToolResponse = YelpToolOutput;
 
 export type CustomWebYoutubeToolRequest = YoutubeToolInput;
 

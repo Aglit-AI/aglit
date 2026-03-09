@@ -71,6 +71,31 @@ const firstNonEmptyString = (...values: Array<string | null | undefined>): strin
   return undefined;
 };
 
+const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
+  const normalized = value?.trim().toLowerCase() || '';
+  return (
+    normalized === 'default' ||
+    normalized === 'default team' ||
+    normalized === 'default org' ||
+    normalized === 'default organization' ||
+    normalized === 'default-team' ||
+    normalized === 'default-org' ||
+    normalized === 'default-organization'
+  );
+};
+
+const toMeaningfulScopeValue = (
+  ...values: Array<string | null | undefined>
+): string | undefined => {
+  for (const value of values) {
+    const normalized = firstNonEmptyString(value);
+    if (normalized && !isDefaultScopePlaceholder(normalized)) {
+      return normalized;
+    }
+  }
+  return undefined;
+};
+
 const buildWorkspaceHierarchyLabel = (reference: {
   companyName?: string;
   companyId?: string;
@@ -82,9 +107,9 @@ const buildWorkspaceHierarchyLabel = (reference: {
   slug?: string;
 }): string => {
   const parts = [
-    firstNonEmptyString(reference.companyName, reference.companyId),
-    firstNonEmptyString(reference.organizationName, reference.organizationId),
-    firstNonEmptyString(reference.teamName, reference.teamId),
+    toMeaningfulScopeValue(reference.companyName, reference.companyId),
+    toMeaningfulScopeValue(reference.organizationName, reference.organizationId),
+    toMeaningfulScopeValue(reference.teamName, reference.teamId),
   ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
 
   if (parts.length > 0) {

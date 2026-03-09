@@ -22,6 +22,29 @@ type WorkspaceSection = {
   options: readonly AglitWorkspace[];
 };
 
+const isDefaultScopePlaceholder = (value: string | undefined): boolean => {
+  const normalized = value?.trim().toLowerCase() || '';
+  return (
+    normalized === 'default' ||
+    normalized === 'default team' ||
+    normalized === 'default org' ||
+    normalized === 'default organization' ||
+    normalized === 'default-team' ||
+    normalized === 'default-org' ||
+    normalized === 'default-organization'
+  );
+};
+
+const toMeaningfulScopePart = (...values: Array<string | undefined>): string | null => {
+  for (const value of values) {
+    const normalized = value?.trim();
+    if (normalized && !isDefaultScopePlaceholder(normalized)) {
+      return normalized;
+    }
+  }
+  return null;
+};
+
 const toPrimaryWorkspaceName = (workspace: AglitWorkspace): string => {
   if (workspace.kind === 'default') {
     return workspace.label;
@@ -36,9 +59,12 @@ const toWorkspaceScopeLine = (workspace: AglitWorkspace): string | null => {
   }
 
   const scopeParts: string[] = [];
-  const companyLabel = workspace.companyName || workspace.companyId;
-  const organizationLabel = workspace.organizationName || workspace.organizationId;
-  const teamLabel = workspace.teamName || workspace.teamId;
+  const companyLabel = toMeaningfulScopePart(workspace.companyName, workspace.companyId);
+  const organizationLabel = toMeaningfulScopePart(
+    workspace.organizationName,
+    workspace.organizationId
+  );
+  const teamLabel = toMeaningfulScopePart(workspace.teamName, workspace.teamId);
 
   if (companyLabel) {
     scopeParts.push(companyLabel);
@@ -68,12 +94,13 @@ const getWorkspaceScopeFallback = (workspace: AglitWorkspace): string => {
   }
 
   return (
-    workspace.companyName ||
-    workspace.companyId ||
-    workspace.organizationName ||
-    workspace.organizationId ||
-    workspace.slug ||
-    'Managed workspace'
+    toMeaningfulScopePart(
+      workspace.companyName,
+      workspace.companyId,
+      workspace.organizationName,
+      workspace.organizationId,
+      workspace.slug
+    ) || 'Managed workspace'
   );
 };
 

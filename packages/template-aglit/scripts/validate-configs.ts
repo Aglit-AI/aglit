@@ -11,8 +11,8 @@ function run(): void {
     'Template should include exactly 2 isolated high-risk agents.'
   );
   assert(
-    resources.tasks.length === 3,
-    'Template should include exactly 3 low-risk root-agent tasks.'
+    resources.tasks.length === 4,
+    'Template should include exactly 4 default root-agent tasks.'
   );
   assert(resources.browserProfiles.length > 0, 'At least one browser profile is required.');
   assert(resources.containerProfiles.length > 0, 'At least one container profile is required.');
@@ -84,6 +84,7 @@ function run(): void {
     'template-designer-on-demand',
     'template-release-canary-on-demand',
     'template-marketing-video-on-demand',
+    'template-website-launch-on-demand',
   ]);
 
   for (const taskTemplate of resources.tasks) {
@@ -112,6 +113,28 @@ function run(): void {
       typeof args?.message === 'string' && args.message.length > 0,
       `Task ${taskTemplate.id} missing message.`
     );
+
+    if (taskTemplate.id === 'template-website-launch-on-demand') {
+      assert(
+        typeof args?.message === 'string' && args.message.includes('{{parameters.topic}}'),
+        'Website launch task should parameterize the requested website topic.'
+      );
+      assert(
+        typeof args?.message === 'string' &&
+          args.message.includes('Gmail') &&
+          args.message.includes('Vercel'),
+        'Website launch task should include Gmail and Vercel execution guidance.'
+      );
+      assert(
+        args?.enable_autopilot === true,
+        'Website launch task should run with autopilot enabled.'
+      );
+      assert(
+        args?.await_final_message === true,
+        'Website launch task should await a final message.'
+      );
+      assert(args?.focus === true, 'Website launch task should open a focused session.');
+    }
   }
 
   console.log(

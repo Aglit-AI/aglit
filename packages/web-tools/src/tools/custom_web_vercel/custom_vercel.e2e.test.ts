@@ -8,7 +8,10 @@
 import { TestHarness } from '@aglit-ai/testing';
 
 const harness = new TestHarness();
-const TOOL_TIMEOUT_MS = 45000;
+const TOOL_TIMEOUT_MS = 120000;
+const VERIFY_URL = process.env.VERCEL_E2E_VERIFY_URL?.trim();
+const VERIFY_TEXT = process.env.VERCEL_E2E_VERIFY_TEXT?.trim();
+const RUN_LOGIN_ASSIST = process.env.VERCEL_E2E_RUN_LOGIN_ASSIST === '1';
 
 function stripExecutionIdSuffix(text: string): string {
   return text.replace(/\n+\[Tool Execution ID: [^\]]+\]\s*$/, '');
@@ -110,6 +113,43 @@ async function main() {
   } catch (error) {
     console.error('❌ open threw:', error);
     results.push({ name: 'open', passed: false });
+  }
+
+  if (VERIFY_URL) {
+    try {
+      const result = await invokeTool({
+        action: 'verify_deployment',
+        url: VERIFY_URL,
+        ...(VERIFY_TEXT ? { expectedText: VERIFY_TEXT } : {}),
+        waitMs: 0,
+      });
+      const ok = result?.verified === true && typeof result?.url === 'string';
+      results.push({ name: 'verify_deployment', passed: ok });
+      console.log(ok ? '✅ verify_deployment' : '❌ verify_deployment');
+      if (!ok) {
+        console.log('❌ verify_deployment result:', result);
+      }
+    } catch (error) {
+      console.error('❌ verify_deployment threw:', error);
+      results.push({ name: 'verify_deployment', passed: false });
+    }
+  }
+
+  if (RUN_LOGIN_ASSIST) {
+    try {
+      const result = await invokeTool({ action: 'google_login_assist', waitMs: 0 });
+      const ok =
+        typeof result?.windowId === 'string' &&
+        (result?.needsUserAction === true || result?.data?.loggedIn === true);
+      results.push({ name: 'google_login_assist', passed: ok });
+      console.log(ok ? '✅ google_login_assist' : '❌ google_login_assist');
+      if (!ok) {
+        console.log('❌ google_login_assist result:', result);
+      }
+    } catch (error) {
+      console.error('❌ google_login_assist threw:', error);
+      results.push({ name: 'google_login_assist', passed: false });
+    }
   }
 
   const passed = results.filter(r => r.passed).length;

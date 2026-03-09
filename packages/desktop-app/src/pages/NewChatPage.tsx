@@ -323,7 +323,11 @@ export const NewChatPage = React.memo(function NewChatPage() {
   );
   const chatTitle =
     selectedWorkspace.kind === 'reference'
-      ? workspaceDisplayName.toLowerCase() === agentDisplayName.toLowerCase()
+      ? workspaceDisplayName.toLowerCase() === agentDisplayName.toLowerCase() ||
+        (selectedWorkspace.companyName &&
+          agentDisplayName
+            .toLowerCase()
+            .includes(`(${selectedWorkspace.companyName.trim().toLowerCase()})`))
         ? `Chat with ${agentDisplayName}`
         : `Chat with ${agentDisplayName} (${workspaceDisplayName})`
       : `Chat with ${agentDisplayName}`;
@@ -576,12 +580,13 @@ export const NewChatPage = React.memo(function NewChatPage() {
           const previewImageUrl = preview.imageUrl
             ? (resolveSessionAssetSrc([preview.imageUrl]) ??
               (preview.imageUrl.startsWith('/') ? `file://${preview.imageUrl}` : preview.imageUrl))
-            : workspaceTaskIconUrl;
+            : undefined;
           return {
             id: `task-${task.id}`,
             title,
             description: taskSubtitle,
             imageUrl: previewImageUrl,
+            thumbUrl: workspaceTaskIconUrl,
             icon: ListTodo,
             centerContent: false,
             compact: true,

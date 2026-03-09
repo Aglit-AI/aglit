@@ -8,6 +8,7 @@ Starter template for a company-specific Aglit repo package.
   - Designer task
   - Canary release validation task
   - Marketing video task
+  - Website build + Vercel deploy task
 - High-risk prompt-injection surfaces should be isolated agents:
   - Cloudflare security agent (`Ethan`)
   - Reddit moderation agent (`Maya`)
@@ -18,6 +19,8 @@ Starter template for a company-specific Aglit repo package.
 - Two high-risk isolated agent definitions with explicit security profiles
 - Custom tool metadata records
 - On-demand root-agent task definitions using `p1_chat` create-chat flows
+- Parameterized website-launch task that can build a site about `{{parameters.topic}}`
+- Gmail auth handoff guidance plus Vercel deployment guidance for shareable web launches
 - Browser profile restrictions (domain allowlists)
 - Container/terminal profile restrictions
 - Desktop app profile restrictions
@@ -41,6 +44,8 @@ console.log({
   isolatedAgents: TEMPLATE_AGLIT_PACKAGE.resources.agents.map(a => a.id),
 });
 ```
+
+The default task catalog includes `template-website-launch-on-demand`, which is designed for requests like "build a website about x and deploy it to Vercel". Pass runtime parameters such as `topic` (and optionally `projectPath`) when invoking the task.
 
 ## GitHub template readiness
 
