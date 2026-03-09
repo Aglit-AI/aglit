@@ -95,6 +95,52 @@ const formatImageGenProvider = (value?: string | null): string | undefined => {
   return normalized;
 };
 
+const BACKGROUND_STYLE_SIGNAL_PATTERN =
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+
+const scoreBackgroundItem = (
+  item: NonNullable<HomePersonalization['backgrounds']>[number]
+): number => {
+  const provider = normalizeText(item.provider)?.toLowerCase();
+  const toolName = normalizeText(item.toolName)?.toLowerCase();
+  const imageGenProvider = normalizeText(item.imageGenProvider);
+  const prompt = normalizeText(item.prompt);
+
+  let score = 0;
+  if (item.mediaType === 'video') {
+    score += 14;
+  }
+  if (imageGenProvider) {
+    score += 12;
+  }
+  if (provider && provider !== 'local') {
+    score += 10;
+  }
+  if (toolName && toolName !== 'p1_file') {
+    score += 8;
+  }
+  if (item.source === 'generated') {
+    score += 6;
+  }
+  if (prompt && BACKGROUND_STYLE_SIGNAL_PATTERN.test(prompt)) {
+    score += 5;
+  }
+  if (normalizeText(item.specialEventLabel)) {
+    score += 2;
+  }
+  if (normalizeText(item.locationLabel)) {
+    score += 1;
+  }
+  if (
+    (!provider || provider === 'local') &&
+    (!toolName || toolName === 'p1_file') &&
+    !imageGenProvider
+  ) {
+    score -= 8;
+  }
+  return score;
+};
+
 const buildBackgroundTitle = (background: ResolvedBackgroundLayer | null): string => {
   const directTitle =
     normalizeText(background?.specialEventLabel) ||
@@ -164,16 +210,25 @@ export function HomePersonalizationPanel({
 
   const backgroundItems = useMemo(() => {
     const candidates = personalization?.backgrounds ?? [];
-    const filtered = candidates.filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)));
+    const filtered = candidates
+      .filter(item => Boolean(toResolvedAssetUrl(item.assetUrl)))
+      .sort((left, right) => scoreBackgroundItem(right) - scoreBackgroundItem(left));
+    const transformed = filtered.filter(item => scoreBackgroundItem(item) >= 10);
+    const preferred =
+      transformed.length >= 4
+        ? transformed
+        : transformed.length >= 2
+          ? [...transformed, ...filtered.filter(item => !transformed.includes(item)).slice(0, 2)]
+          : filtered;
     if (filtered.length <= 1) {
       return filtered;
     }
     const rng = createSeededRng(
-      `${personalization?.updatedAt ?? 'backgrounds'}:${filtered
+      `${personalization?.updatedAt ?? 'backgrounds'}:${preferred
         .map(item => `${item.assetUrl ?? ''}:${item.filePath ?? ''}`)
         .join('|')}`
     );
-    const shuffled = [...filtered];
+    const shuffled = [...preferred];
     for (let index = shuffled.length - 1; index > 0; index -= 1) {
       const swapIndex = Math.floor(rng() * (index + 1));
       [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];

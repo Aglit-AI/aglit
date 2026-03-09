@@ -52,6 +52,7 @@ const PLATFORM_SUFFIX =
 
 // Load environment files (cross-platform alternative to bash's "set -a && . .env")
 function loadEnvFiles() {
+  const loadedEnvKeys = new Set();
   const envFiles = [
     path.join(ROOT_DIR, '.env.shared'),
     path.join(ROOT_DIR, `.env.development.${PLATFORM_SUFFIX}`),
@@ -77,9 +78,11 @@ function loadEnvFiles() {
               (value.startsWith("'") && value.endsWith("'"))) {
             value = value.slice(1, -1);
           }
-          // Only set if not already defined (allows overrides from shell)
-          if (process.env[key] === undefined) {
+          // Allow later env files to override earlier env files, but never override
+          // values that were already present in the parent shell environment.
+          if (process.env[key] === undefined || loadedEnvKeys.has(key)) {
             process.env[key] = value;
+            loadedEnvKeys.add(key);
           }
         }
       }

@@ -20,6 +20,7 @@ interface Env {
   APNS_TEAM_ID: string;
   APPLE_BUNDLE_ID: string; // Consolidated - same as Sign In with Apple bundle ID
   APNS_USE_SANDBOX?: string;
+  ENVIRONMENT?: string;
 }
 
 // Helper to get bundle ID from env
@@ -35,6 +36,10 @@ interface PushRelayRequest {
 }
 
 const app = new Hono<{ Bindings: Env }>();
+
+function requiresSandboxInDevelopment(env: Env): boolean {
+  return env.ENVIRONMENT === 'development' && env.APNS_USE_SANDBOX !== 'true';
+}
 
 /**
  * Generate a JWT token for APNs authentication
@@ -125,6 +130,14 @@ async function sendAPNsNotification(
   deviceToken: string,
   payload: object
 ): Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }> {
+  if (requiresSandboxInDevelopment(env)) {
+    return {
+      success: false,
+      error: 'APNS sandbox must be enabled in development',
+      statusCode: 503,
+    };
+  }
+
   const useSandbox = env.APNS_USE_SANDBOX === 'true';
   const host = useSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
   const url = `https://${host}/3/device/${deviceToken}`;

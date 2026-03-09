@@ -215,6 +215,9 @@ const AGENT_SCENARIOS_ZIP_PREFIX = 'agent-scenarios-zip:';
 // Loaded from env (APPLE_BUNDLE_ID in worker env), falls back to production value
 const getAppleMobileBundleId = (env: Env): string => env.APPLE_BUNDLE_ID || 'ai.aglit.mobile';
 
+const requiresSandboxInDevelopment = (env: Env): boolean =>
+  env.ENVIRONMENT === 'development' && env.APNS_USE_SANDBOX !== 'true';
+
 // =============================================================================
 // PUSH NOTIFICATION HELPERS
 // =============================================================================
@@ -490,6 +493,14 @@ async function sendAPNsNotification(
   deviceToken: string,
   apnsPayload: APNsPayload
 ): Promise<{ success: boolean; apnsId?: string; error?: string; statusCode?: number }> {
+  if (requiresSandboxInDevelopment(env)) {
+    return {
+      success: false,
+      error: 'APNS sandbox must be enabled in development',
+      statusCode: 503,
+    };
+  }
+
   const useSandbox = env.APNS_USE_SANDBOX === 'true';
   const host = useSandbox ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
   const url = `https://${host}/3/device/${deviceToken}`;

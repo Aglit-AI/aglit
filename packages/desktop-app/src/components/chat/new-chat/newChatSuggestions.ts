@@ -542,6 +542,52 @@ const FALLBACK_PERSONALIZED_MUSIC_NAMES = [
   'Neon Focus',
 ];
 
+const BACKGROUND_STYLE_SIGNAL_PATTERN =
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+
+const scorePersonalizedBackgroundItem = (
+  item: NonNullable<HomePersonalization['backgrounds']>[number]
+): number => {
+  const provider = normalizePrompt(item.provider)?.toLowerCase();
+  const toolName = normalizePrompt(item.toolName)?.toLowerCase();
+  const imageGenProvider = normalizePrompt(item.imageGenProvider);
+  const prompt = normalizePrompt(item.prompt);
+
+  let score = 0;
+  if (item.mediaType === 'video') {
+    score += 14;
+  }
+  if (imageGenProvider) {
+    score += 12;
+  }
+  if (provider && provider !== 'local') {
+    score += 10;
+  }
+  if (toolName && toolName !== 'p1_file') {
+    score += 8;
+  }
+  if (item.source === 'generated') {
+    score += 6;
+  }
+  if (prompt && BACKGROUND_STYLE_SIGNAL_PATTERN.test(prompt)) {
+    score += 5;
+  }
+  if (normalizePrompt(item.specialEventLabel)) {
+    score += 2;
+  }
+  if (normalizePrompt(item.locationLabel)) {
+    score += 1;
+  }
+  if (
+    (!provider || provider === 'local') &&
+    (!toolName || toolName === 'p1_file') &&
+    !imageGenProvider
+  ) {
+    score -= 8;
+  }
+  return score;
+};
+
 const buildPersonalizedMusicName = (
   item: NonNullable<HomePersonalization['music']>[number],
   index: number
@@ -898,6 +944,10 @@ export function buildPersonalizedSuggestionRailItems(
   )
     .filter(
       item => Boolean(normalizePrompt(item.assetUrl)) && isStrongPersonalizedBackgroundItem(item)
+    )
+    .sort(
+      (left, right) =>
+        scorePersonalizedBackgroundItem(right) - scorePersonalizedBackgroundItem(left)
     )
     .slice(0, 4)
     .map((item, index) => ({

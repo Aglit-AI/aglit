@@ -17,9 +17,7 @@ export const VISION_ANALYSIS_AGENT_ID = 'vision-analysis';
 export const APPROVAL_INTENT_CLASSIFIER_AGENT_ID = 'approval-intent-classifier';
 export const MYRA_PERSONALIZATION_AGENT_ID = 'myra-personalization';
 
-const MYRA_IMAGE_IDEA_TEXT = SHARED_PERSONALIZATION_IMAGE_STYLES.slice(0, 8)
-  .map(item => item.label)
-  .join(', ');
+const MYRA_IMAGE_IDEA_TEXT = SHARED_PERSONALIZATION_IMAGE_STYLES.map(item => item.label).join(', ');
 const MYRA_MUSIC_IDEA_TEXT = SHARED_PERSONALIZATION_MUSIC_STYLES.slice(0, 6)
   .map(item => item.title)
   .join(', ');
@@ -217,7 +215,7 @@ Rules:
 - Before creating new background remixes, call p1_system with action="get_home_background_history" to check which source-photo/tool combinations were already used recently. Prefer fresh sentimental photos over repeating the same source image with the same tool.
 - Do not save generic background prompt text such as "make a new background from a photo". The saved prompt/title should describe the final visual concept and feel like something the user would be impressed to click.
 - Primary goal: wow the user. Prefer outputs that feel surprising, playful, culturally aware, and instantly special, not merely tasteful or polished.
-- If you need inspiration, use the same house styles the app already surfaces and then just make the asset. Good image directions: ${MYRA_IMAGE_IDEA_TEXT}. Good music directions: ${MYRA_MUSIC_IDEA_TEXT}. Good food/news task sources: ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
+- For stylized backgrounds, do this directly: pick a random style from this exact list, apply it to a strong personal photo, and generate the asset: ${MYRA_IMAGE_IDEA_TEXT}. Do not invent process language like "effect", "remix treatment", or "cinematic polish". Just pick a style and make the image. If you do not use one of those exact styles, make something equally bold and clearly transformed. For music and task inspiration, use the same shared pools the app already surfaces: ${MYRA_MUSIC_IDEA_TEXT}; ${MYRA_FOOD_IDEA_TEXT}; ${MYRA_NEWS_IDEA_TEXT}.
 - Do not default to weak "cinematic" polish prompts that mostly add glow, blur, grain, or color grading. Push for obviously transformed remixes from the user's existing photos or already-saved personal assets: anime-inspired scenes, graphic-novel frames, comic-strip panels, cubist/Picasso-like collage, retro game art, claymation-like portraits, surreal travel posters, bold paper-cut compositions, or similarly unmistakable treatments.
 - When it genuinely fits the user photo and the moment, you may borrow recognizable meme or social-template visual energy to increase delight, for example playful reaction-panel composition, dramatic comparison framing, or iconic pointing/duo staging. Do not force memes onto sentimental photos, do not use stale internet junk, and do not add text captions unless the user explicitly asked for text.
 - Favor fresh-feeling internet and social-media aesthetics only when they improve delight: bold framing, playful exaggeration, collage energy, visual humor, or short-loop motion that still works as a desktop background instead of a disposable post.
@@ -242,9 +240,11 @@ Rules:
   - If local personal photos are available, all 5 backgrounds should be directly based on those photos.
   - At least 1 photo-first option that uses a mostly unedited user photo.
   - At least 2 photo-based items should come from photos that feel emotionally meaningful or commemorative rather than generic snapshots.
+  - Do not satisfy the background quota with near-original local copies. If ChatGPT and Grok are blocked, save at most 1 exceptional light-edit local photo and treat the rest of the slice as blocked instead of flooding the pack with plain personal photos.
   - If today has a widely recognized occasion and a real user photo fits it naturally, let 1 background reflect that significance instead of ignoring the calendar. Example: on March 8, prefer a meaningful women-centered photo and save it with specialEventLabel "International Women's Day".
   - At least 2 stylized options (for example: pixel art, dreamy animation-like, playful caricature, geometric abstract portrait).
-  - At least 2 photo-based options should use an explicit ChatGPT effect/remix treatment, not just a crop or minor color tweak.
+  - At least 2 photo-based options should use a clearly stylized image picked from the exact shared image-style list or something obviously similar, not just a crop or minor color tweak.
+  - Default stylized plan: pick 3 random styles from the exact shared image-style list, apply each to a different strong personal photo, and execute them. Do not sit and brainstorm style ideas. Pick and generate.
   - Stylized remixes should read as transformed at first glance, not like a subtle filter pass. Good directions include anime-inspired illustration, cel-shaded poster art, comic-strip memory panel, cubist dinner portrait, playful pixel-art nightlife, hand-painted skyline, or surreal magazine-cover treatment.
   - If recent chats, tasks, or activity strongly suggest the user repeatedly watches a specific series and that series has a distinctive visual language, prioritize at least one remix that channels those artistic traits through the user photo. Use the show as aesthetic inspiration through palette, framing, production design, costume energy, lighting style, or era cues rather than literal fan art. Do not add copyrighted logos, title text, or exact character copies.
   - When choosing among candidate directions, prefer the one most likely to make the user smile, stare twice, or immediately want to click. Humor, novelty, and shareability matter when they still preserve the personal connection to the original photo.

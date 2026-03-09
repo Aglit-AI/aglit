@@ -90,6 +90,12 @@ export const SHARED_PERSONALIZATION_IMAGE_STYLES: readonly SharedImageStyleInspi
     prompt: 'Restage this photo like a glossy fashion editorial.',
   },
   {
+    id: 'linkedin-headshot',
+    label: 'Professional LinkedIn Photo',
+    prompt:
+      'Turn this photo into a polished professional LinkedIn headshot with clean lighting, natural skin tones, a credible office-friendly background, sharp facial detail, and a composed executive portrait look.',
+  },
+  {
     id: 'storybook',
     label: 'Storybook',
     prompt: 'Illustrate this photo as a whimsical storybook page.',

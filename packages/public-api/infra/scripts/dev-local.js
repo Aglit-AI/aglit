@@ -314,6 +314,10 @@ function ensureChatDist() {
 }
 
 function loadEnvFile(envFileName) {
+  if (!loadEnvFile.loadedEnvKeys) {
+    loadEnvFile.loadedEnvKeys = new Set();
+  }
+  const loadedEnvKeys = loadEnvFile.loadedEnvKeys;
   // Prefer repo-root env files so we don't accidentally run with stale duplicated
   // env files under packages/public-api. (There is no HMR for wrangler vars/secrets,
   // so loading the right file at process start matters.)
@@ -343,12 +347,15 @@ function loadEnvFile(envFileName) {
       return;
     }
     const key = trimmed.slice(0, equalsIndex).trim();
-    if (!key || process.env[key]) {
+    if (!key) {
       return;
     }
     const rawValue = trimmed.slice(equalsIndex + 1).trim();
     const unquoted = rawValue.replace(/^['"]|['"]$/g, '');
-    process.env[key] = unquoted;
+    if (process.env[key] === undefined || loadedEnvKeys.has(key)) {
+      process.env[key] = unquoted;
+      loadedEnvKeys.add(key);
+    }
   });
   return true;
 }
@@ -391,6 +398,69 @@ function loadEnvironment() {
     const joined = loadedFiles.join(', ');
     console.log(`${GREEN}Loaded environment from ${joined}${RESET}`);
   }
+}
+
+function readEnvValue(envFileName, key) {
+  const packageRoot = path.resolve(__dirname, '..', '..');
+  const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
+  const candidates = [path.resolve(repoRoot, envFileName), path.resolve(packageRoot, envFileName)];
+
+  for (const envPath of candidates) {
+    if (!fs.existsSync(envPath)) {
+      continue;
+    }
+    const contents = fs.readFileSync(envPath, 'utf8');
+    for (const line of contents.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) {
+        continue;
+      }
+      const equalsIndex = trimmed.indexOf('=');
+      if (equalsIndex === -1) {
+        continue;
+      }
+      const currentKey = trimmed.slice(0, equalsIndex).trim();
+      if (currentKey !== key) {
+        continue;
+      }
+      const rawValue = trimmed.slice(equalsIndex + 1).trim();
+      return rawValue.replace(/^['"]|['"]$/g, '');
+    }
+  }
+
+  return null;
+}
+
+function normalizeLocalStripeConfig() {
+  if (isProdMode || process.env.AGLIT_STRIPE_FORCE_TEST_IN_DEV === '1') {
+    return;
+  }
+
+  const stripeSecret = (process.env.STRIPE_SECRET_KEY || '').trim();
+  const hasPriceIds =
+    !!process.env.STRIPE_PRO_PRICE_ID ||
+    !!process.env.STRIPE_BUSINESS_PRICE_ID ||
+    !!process.env.STRIPE_ENTERPRISE_PRICE_ID;
+
+  if (!stripeSecret.startsWith('sk_test_') || !hasPriceIds) {
+    return;
+  }
+
+  const liveSecret = readEnvValue('.env.production', 'STRIPE_SECRET_KEY');
+  const liveWebhook = readEnvValue('.env.production', 'STRIPE_WEBHOOK_SECRET');
+
+  if (!liveSecret || !liveSecret.startsWith('sk_live_') || !liveWebhook) {
+    console.log(
+      `${YELLOW}Warning: Local dev has a test Stripe key but live price IDs and no usable production Stripe fallback was found.${RESET}`
+    );
+    return;
+  }
+
+  process.env.STRIPE_SECRET_KEY = liveSecret;
+  process.env.STRIPE_WEBHOOK_SECRET = liveWebhook;
+  console.log(
+    `${YELLOW}Using production Stripe credentials for local public-api dev because shared price IDs are live-only.${RESET}`
+  );
 }
 
 ensureChatDist();
@@ -671,6 +741,7 @@ function deployPublishedAgents() {
 async function main() {
   ensureSinglePublicApiDevInstance();
   loadEnvironment();
+  normalizeLocalStripeConfig();
 
   const modeLabel = isProdMode ? 'PRODUCTION DATA' : 'LOCAL (in-memory KV)';
   const modeColor = isProdMode ? YELLOW : GREEN;

@@ -69,6 +69,15 @@ function isDevMode(): boolean {
   );
 }
 
+function isProductionPushBaseUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname === 'app.aglit.ai';
+  } catch {
+    return url.includes('app.aglit.ai');
+  }
+}
+
 /**
  * Check if a push token looks like a valid APNs device token.
  * Real APNs tokens are 64-character hex strings.
@@ -647,11 +656,24 @@ export class PushNotificationService {
 
     try {
       const config = getRemoteInfraConfig();
-      const pushSendBaseUrl =
-        process.env.AGLIT_PUSH_RELAY_URL ||
-        (config.managementApiUrl.includes('localhost')
-          ? 'https://app.aglit.ai/api'
-          : config.managementApiUrl);
+      const pushSendBaseUrl = process.env.AGLIT_PUSH_RELAY_URL || config.managementApiUrl;
+      if (
+        isDevMode() &&
+        isProductionPushBaseUrl(pushSendBaseUrl) &&
+        process.env.AGLIT_ALLOW_PROD_PUSH_IN_DEV !== '1'
+      ) {
+        const error =
+          'Refusing to send push notifications to production from development. Set AGLIT_ALLOW_PROD_PUSH_IN_DEV=1 to override.';
+        console.error(`❌ [PushNotificationService] ${error} base=${pushSendBaseUrl}`);
+        return [
+          {
+            deviceId: 'push-base-guard',
+            success: false,
+            error,
+            timestamp: new Date().toISOString(),
+          },
+        ];
+      }
       const devicesUrl = `${pushSendBaseUrl}/users/me/push/devices`;
       const sendUrl = `${pushSendBaseUrl}/users/me/push/send`;
 

@@ -1,5 +1,6 @@
 import { singleton } from 'tsyringe';
 import { Plan, CheckoutURLResponse, UserIDToReceipts, UpdateUserResponse } from '@aglit-ai/types';
+import { getManagementApiBaseUrl } from '../../config/remote-config';
 import { getFetch } from '../../utils/fetch';
 
 /**
@@ -12,7 +13,10 @@ import { getFetch } from '../../utils/fetch';
 @singleton()
 export class SubscriptionProxyService {
   private fetchPromise = getFetch();
-  private readonly PUBLIC_API_BASE = 'https://app.aglit.ai/api';
+
+  private getPublicApiBase(): string {
+    return getManagementApiBaseUrl();
+  }
 
   constructor() {
     console.log('🔧 [SubscriptionProxyService] Initialized as proxy to public API');
@@ -27,7 +31,7 @@ export class SubscriptionProxyService {
       console.log(`🔗 [SubscriptionProxyService] Proxying checkout request for plan=${newPlan}`);
 
       const fetch = await this.fetchPromise;
-      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/checkout`, {
+      const response = await fetch(`${this.getPublicApiBase()}/subscriptions/checkout`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -62,7 +66,7 @@ export class SubscriptionProxyService {
       console.log(`🔗 [SubscriptionProxyService] Proxying upgrade request via OAuth token`);
 
       const fetch = await this.fetchPromise;
-      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/upgrade`, {
+      const response = await fetch(`${this.getPublicApiBase()}/subscriptions/upgrade`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -92,7 +96,7 @@ export class SubscriptionProxyService {
       console.log(`🔗 [SubscriptionProxyService] Proxying cancel request via OAuth token`);
 
       const fetch = await this.fetchPromise;
-      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/cancel`, {
+      const response = await fetch(`${this.getPublicApiBase()}/subscriptions/cancel`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -120,7 +124,7 @@ export class SubscriptionProxyService {
       console.log(`🔗 [SubscriptionProxyService] Proxying receipts request via OAuth token`);
 
       const fetch = await this.fetchPromise;
-      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/receipts`, {
+      const response = await fetch(`${this.getPublicApiBase()}/subscriptions/receipts`, {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${googleAccessToken}`,
@@ -147,7 +151,7 @@ export class SubscriptionProxyService {
       console.log(`💳 [SubscriptionProxyService] Checking if user has paid plan`);
 
       const fetch = await this.fetchPromise;
-      const response = await fetch(`${this.PUBLIC_API_BASE}/subscriptions/status`, {
+      const response = await fetch(`${this.getPublicApiBase()}/subscriptions/status`, {
         method: 'GET',
         headers: {
           'Content-Type': 'application/json',

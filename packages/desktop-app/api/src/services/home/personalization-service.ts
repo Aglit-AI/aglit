@@ -29,6 +29,10 @@ const GENERIC_AUDIO_TITLE_PATTERNS = [
   /^generated song$/i,
 ];
 
+const BACKGROUND_STYLE_SIGNAL_PATTERN =
+  /\b(anime|ghibli|cubist|picasso|graphic[- ]novel|comic|storybook|travel poster|paper[- ]cut|claymation|watercolor|oil painting|pencil sketch|cyberpunk|neon|pixel[- ]art|cel[- ]shaded|caricature|poster|lantern|balloon|confetti|flower|flowers)\b/i;
+const MAX_WEAK_LOCAL_BACKGROUNDS_WHEN_STRONG_EXISTS = 2;
+
 type HomeBackgroundPersonalizationWithCompat = HomeBackgroundPersonalization & {
   imageGenProvider?: string;
 };
@@ -845,14 +849,24 @@ export class PersonalizationService {
     const merged: HomeBackgroundPersonalization[] = [];
     const seen = new Set<string>();
     const seenSourceFingerprints = new Set<string>();
+    let weakLocalCount = 0;
     const removedFingerprintSet = new Set(
       (Array.isArray(removedFingerprints) ? removedFingerprints : [])
         .map(value => normalizeOptionalString(value))
         .filter((value): value is string => Boolean(value))
     );
-    const candidates = [...nextItems, ...(Array.isArray(existingItems) ? existingItems : [])];
+    const candidates = [...nextItems, ...(Array.isArray(existingItems) ? existingItems : [])]
+      .map((item, index) => ({
+        item,
+        index,
+        score: this.scoreBackgroundForRetention(item),
+        weakLocal: this.isWeakLocalBackground(item),
+      }))
+      .sort((left, right) => right.score - left.score || left.index - right.index);
+    const hasStrongCandidates = candidates.some(candidate => candidate.score >= 12);
 
-    for (const item of candidates) {
+    for (const candidate of candidates) {
+      const { item, weakLocal } = candidate;
       const key = [item.assetUrl, item.filePath].filter(Boolean).join('|');
       const sourceFingerprint = this.buildBackgroundProcessingFingerprint(item);
       if (sourceFingerprint && removedFingerprintSet.has(sourceFingerprint)) {
@@ -864,11 +878,21 @@ export class PersonalizationService {
       if (sourceFingerprint && seenSourceFingerprints.has(sourceFingerprint)) {
         continue;
       }
+      if (
+        weakLocal &&
+        hasStrongCandidates &&
+        weakLocalCount >= MAX_WEAK_LOCAL_BACKGROUNDS_WHEN_STRONG_EXISTS
+      ) {
+        continue;
+      }
       seen.add(key);
       if (sourceFingerprint) {
         seenSourceFingerprints.add(sourceFingerprint);
       }
       merged.push(item);
+      if (weakLocal) {
+        weakLocalCount += 1;
+      }
       if (merged.length >= MAX_BACKGROUND_ITEMS) {
         break;
       }
@@ -1036,6 +1060,57 @@ export class PersonalizationService {
 
   private createPhotoSourceFingerprint(filePath: string): string {
     return createHash('sha1').update(filePath.trim().toLowerCase()).digest('hex');
+  }
+
+  private isWeakLocalBackground(item: HomeBackgroundPersonalization): boolean {
+    const compatibleItem = item as HomeBackgroundPersonalizationWithCompat;
+    const provider = normalizeOptionalString(item.provider)?.toLowerCase();
+    const toolName = normalizeOptionalString(item.toolName)?.toLowerCase();
+    const imageGenProvider = normalizeOptionalString(compatibleItem.imageGenProvider);
+    const prompt = normalizeOptionalString(item.prompt);
+    const hasCustomTool =
+      Boolean(toolName) && toolName !== 'p1_file' && toolName !== 'unknown' && toolName !== 'local';
+    const providerLooksGenerated = Boolean(provider && provider !== 'local');
+    const promptLooksStylized = Boolean(prompt && BACKGROUND_STYLE_SIGNAL_PATTERN.test(prompt));
+    return !providerLooksGenerated && !hasCustomTool && !imageGenProvider && !promptLooksStylized;
+  }
+
+  private scoreBackgroundForRetention(item: HomeBackgroundPersonalization): number {
+    const compatibleItem = item as HomeBackgroundPersonalizationWithCompat;
+    const provider = normalizeOptionalString(item.provider)?.toLowerCase();
+    const toolName = normalizeOptionalString(item.toolName)?.toLowerCase();
+    const imageGenProvider = normalizeOptionalString(compatibleItem.imageGenProvider);
+    const prompt = normalizeOptionalString(item.prompt);
+
+    let score = 0;
+    if (item.mediaType === 'video') {
+      score += 14;
+    }
+    if (imageGenProvider) {
+      score += 12;
+    }
+    if (provider && provider !== 'local') {
+      score += 10;
+    }
+    if (toolName && toolName !== 'p1_file') {
+      score += 8;
+    }
+    if (item.source === 'generated') {
+      score += 6;
+    }
+    if (prompt && BACKGROUND_STYLE_SIGNAL_PATTERN.test(prompt)) {
+      score += 5;
+    }
+    if (normalizeOptionalString(item.specialEventLabel)) {
+      score += 2;
+    }
+    if (normalizeOptionalString(item.locationLabel)) {
+      score += 1;
+    }
+    if (this.isWeakLocalBackground(item)) {
+      score -= 8;
+    }
+    return score;
   }
 }
 
