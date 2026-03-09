@@ -16,6 +16,7 @@ type SunoAction =
 
 type NavigationResult = {
   windowId: string;
+  tabId?: number;
   appId?: string;
   url?: string;
   title?: string;
@@ -34,6 +35,15 @@ const DEFAULT_WAIT_MS = 1200;
 const NAVIGATION_TIMEOUT_MS = 8000;
 // Keep tool calls bounded but generous: web UIs and extension bridges can be slow.
 const NAVIGATION_TOOL_TIMEOUT_MS = 60000;
+const trackedTabIdsByWindowId = new Map<string, number>();
+
+type BrowserTabSummary = {
+  url?: string;
+  title?: string;
+  active?: boolean;
+  tabId?: number;
+  index?: number;
+};
 
 // select_file can be implemented via browser-extension native messaging, which may have small message limits.
 // Keep uploaded audio small by re-encoding when necessary.
@@ -53,6 +63,45 @@ const parseNumber = (value: unknown): number | undefined => {
 const parseBoolean = (value: unknown): boolean | undefined => {
   if (typeof value !== 'boolean') return undefined;
   return value;
+};
+
+const rememberTrackedTabId = (windowId: string, tabId?: number): number | undefined => {
+  if (typeof tabId === 'number' && Number.isFinite(tabId)) {
+    trackedTabIdsByWindowId.set(windowId, tabId);
+    return tabId;
+  }
+  return trackedTabIdsByWindowId.get(windowId);
+};
+
+const buildBrowserTargetArgs = (windowId: string): { windowId: string; tabId?: number } => {
+  const tabId = trackedTabIdsByWindowId.get(windowId);
+  return typeof tabId === 'number' ? { windowId, tabId } : { windowId };
+};
+
+const selectTrackedTab = (
+  tabs: BrowserTabSummary[],
+  preferredUrl?: string
+): BrowserTabSummary | undefined => {
+  if (tabs.length === 0) {
+    return undefined;
+  }
+
+  const preferredHost = getUrlHost(preferredUrl);
+  if (preferredHost) {
+    const matchingActive = tabs.find(
+      tab => tab.active && matchesContinueUrlHost(tab.url, preferredUrl || '')
+    );
+    if (matchingActive) {
+      return matchingActive;
+    }
+
+    const matchingTab = tabs.find(tab => matchesContinueUrlHost(tab.url, preferredUrl || ''));
+    if (matchingTab) {
+      return matchingTab;
+    }
+  }
+
+  return tabs.find(tab => tab.active) || tabs[tabs.length - 1];
 };
 
 const extractToolTextPayload = (value: unknown): string | null => {
@@ -154,6 +203,12 @@ const navigateTo = async (
   reason: string,
   allowTimeout: boolean
 ): Promise<NavigationResult> => {
+  const trackedTarget =
+    input.windowId && trackedTabIdsByWindowId.has(input.windowId)
+      ? buildBrowserTargetArgs(input.windowId)
+      : input.windowId
+        ? { windowId: input.windowId }
+        : {};
   let navResponse: unknown;
   try {
     navResponse = await runTool({
@@ -165,7 +220,7 @@ const navigateTo = async (
         openInBackground: true,
         background: true,
         active: false,
-        ...(input.windowId ? { windowId: input.windowId } : {}),
+        ...trackedTarget,
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
@@ -187,6 +242,9 @@ const navigateTo = async (
   if (!windowId) {
     throw new Error('Browser windowId missing after navigation.');
   }
+  const tabs = await listBrowserTabs(windowId);
+  const trackedTab = selectTrackedTab(tabs, parseString(navResult.url) || url);
+  const tabId = rememberTrackedTabId(windowId, trackedTab?.tabId);
 
   let resolvedUrl = navResult.url || url;
   let resolvedTitle = navResult.title;
@@ -208,7 +266,7 @@ const navigateTo = async (
         openInBackground: true,
         background: true,
         active: false,
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         ...(input.browserType ? { browserType: input.browserType } : {}),
         ...(input.displayNumber !== undefined ? { displayNumber: input.displayNumber } : {}),
       },
@@ -228,6 +286,7 @@ const navigateTo = async (
 
   return {
     windowId,
+    ...(typeof tabId === 'number' ? { tabId } : {}),
     appId: navResult.appId,
     url: resolvedUrl,
     title: resolvedTitle,
@@ -241,7 +300,7 @@ const runBrowserScript = async (windowId: string, code: string, reason: string) 
     toolName: 'p1_browser',
     args: {
       action: 'execute_javascript',
-      windowId,
+      ...buildBrowserTargetArgs(windowId),
       // Keep per-script timeouts bounded; callers can always retry.
       timeout: 20000,
       code,
@@ -335,7 +394,7 @@ const runBrowserScriptFull = async (
     toolName: 'p1_browser',
     args: {
       action: 'execute_javascript',
-      windowId,
+      ...buildBrowserTargetArgs(windowId),
       code: params.code,
       auto_download_data_url: true,
       ...(params.downloadFileName ? { download_file_name: params.downloadFileName } : {}),
@@ -369,11 +428,7 @@ const getPageInfo = async (
   return {};
 };
 
-const listBrowserTabs = async (
-  windowId: string
-): Promise<
-  Array<{ url?: string; title?: string; active?: boolean; tabId?: number; index?: number }>
-> => {
+const listBrowserTabs = async (windowId: string): Promise<BrowserTabSummary[]> => {
   try {
     const response = await runTool({
       toolName: 'p1_browser',
@@ -383,7 +438,7 @@ const listBrowserTabs = async (
     });
     const result = unwrapToolResult(response) || {};
     const tabs = Array.isArray((result as any)?.tabs) ? (result as any).tabs : [];
-    return tabs
+    const normalizedTabs = tabs
       .filter((tab: any) => tab && typeof tab === 'object')
       .map((tab: any) => ({
         url: parseString(tab.url),
@@ -392,6 +447,9 @@ const listBrowserTabs = async (
         tabId: typeof tab.tabId === 'number' ? tab.tabId : undefined,
         index: typeof tab.index === 'number' ? tab.index : undefined,
       }));
+    const trackedTab = normalizedTabs.find(tab => tab.active && typeof tab.tabId === 'number');
+    rememberTrackedTabId(windowId, trackedTab?.tabId);
+    return normalizedTabs;
   } catch {
     return [];
   }
@@ -436,8 +494,38 @@ const switchBackToContinueTab = async (windowId: string, continueUrl: string): P
     reason: 'Suno login assist: switch back to provider tab',
     timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
   }).catch(() => null);
+  rememberTrackedTabId(windowId, targetTab.tabId);
   await sleep(900);
   return true;
+};
+
+const navigateBackToContinueUrl = async (
+  windowId: string,
+  continueUrl: string,
+  reason: string
+): Promise<boolean> => {
+  if (!continueUrl) {
+    return false;
+  }
+
+  try {
+    await runTool({
+      toolName: 'p1_browser',
+      args: {
+        action: 'navigate',
+        ...buildBrowserTargetArgs(windowId),
+        url: continueUrl,
+        timeout_ms: NAVIGATION_TIMEOUT_MS,
+        openInBackground: true,
+      },
+      reason,
+      timeoutMs: NAVIGATION_TOOL_TIMEOUT_MS,
+    });
+    await sleep(1200);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 const clickLoginButton = async (
@@ -734,7 +822,7 @@ const runGoogleLoginAssist = async (
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
         timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
@@ -765,7 +853,7 @@ const runGoogleLoginAssist = async (
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         url: 'https://accounts.google.com/AccountChooser',
         timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
@@ -793,6 +881,17 @@ const runGoogleLoginAssist = async (
       (await switchBackToContinueTab(windowId, continueUrl))
     ) {
       pageInfo = await getPageInfo(windowId, 'Suno login assist page info after tab return');
+    }
+    if (
+      /google\./i.test(pageInfo.url || '') &&
+      !matchesContinueUrlHost(pageInfo.url, continueUrl)
+    ) {
+      await navigateBackToContinueUrl(
+        windowId,
+        continueUrl,
+        'Suno login assist: return to provider after Google account selection'
+      );
+      pageInfo = await getPageInfo(windowId, 'Suno login assist page info after provider return');
     }
   }
 
@@ -844,7 +943,7 @@ const runListGoogleAccounts = async (
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
-      windowId,
+      ...buildBrowserTargetArgs(windowId),
       url: `https://accounts.google.com/AccountChooser?continue=${encodeURIComponent(continueUrl)}`,
       timeout_ms: NAVIGATION_TIMEOUT_MS,
       openInBackground: true,
@@ -874,7 +973,7 @@ const runListGoogleAccounts = async (
       toolName: 'p1_browser',
       args: {
         action: 'navigate',
-        windowId,
+        ...buildBrowserTargetArgs(windowId),
         url: 'https://accounts.google.com/AccountChooser',
         timeout_ms: NAVIGATION_TIMEOUT_MS,
         openInBackground: true,
@@ -1858,7 +1957,7 @@ const retrySunoNavigationForFileUpload = async (windowId: string): Promise<void>
     toolName: 'p1_browser',
     args: {
       action: 'navigate',
-      windowId,
+      ...buildBrowserTargetArgs(windowId),
       url,
       timeout_ms: NAVIGATION_TIMEOUT_MS,
       openInBackground: true,
@@ -2013,7 +2112,12 @@ const selectAudioInputFile = async (
   const attemptSelectOnSelector = async (selector: string) => {
     const response = await runTool({
       toolName: 'p1_browser',
-      args: { action: 'select_file', windowId, selector, filePath: audioPath },
+      args: {
+        action: 'select_file',
+        ...buildBrowserTargetArgs(windowId),
+        selector,
+        filePath: audioPath,
+      },
       reason: `Select Suno audio input file (${selector})`,
       timeoutMs: 60000,
     });
@@ -2525,7 +2629,12 @@ const downloadAudio = async (
   // Prefer browser-native download (avoids giant data URLs for longer songs).
   const start = await runTool({
     toolName: 'p1_browser',
-    args: { action: 'download_file', windowId, url: src, file_name: inferName() },
+    args: {
+      action: 'download_file',
+      ...buildBrowserTargetArgs(windowId),
+      url: src,
+      file_name: inferName(),
+    },
     reason: 'Download Suno audio',
     timeoutMs: 60000,
   });

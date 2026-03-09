@@ -11,6 +11,7 @@ import { MessageSquareText, Plus, Trash2 } from 'lucide-react';
 import { getApiUrl } from '../../config/api';
 import { useTypedTranslation } from '../../i18n';
 import { Dialog } from '../Dialog';
+import { SettingsCard, settingsCardButtonClass } from './SettingsCard';
 
 interface SttCorrection {
   misheard: string;
@@ -135,36 +136,36 @@ export const SttCorrectionsCard = memo(function SttCorrectionsCard({
 
   return (
     <>
-      <div className="rounded-xl border border-slate-600/30 bg-slate-800/40 p-4">
-        <div className="flex items-center gap-2.5 mb-3">
-          <div className="w-8 h-8 rounded-lg bg-violet-500/10 flex items-center justify-center">
-            <MessageSquareText size={16} className="text-violet-400" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-slate-100">
-              {t('settings.sttCorrections.title')}
-            </p>
-            <p className="text-[11px] text-slate-400">{t('settings.sttCorrections.subtitle')}</p>
-          </div>
-        </div>
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs text-slate-400">
-            {isLoading
-              ? t('common.status.loading')
-              : correctionCount === 0
-                ? t('settings.sttCorrections.noCorrectionsConfigured')
-                : t('settings.sttCorrections.correctionCount', { count: correctionCount })}
+      <SettingsCard
+        icon={
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-700/50">
+            <MessageSquareText size={16} className="text-slate-200" />
           </span>
+        }
+        title={t('settings.sttCorrections.title')}
+        bodyClassName="flex flex-col"
+        footer={
+          <button
+            type="button"
+            onClick={handleOpenDialog}
+            disabled={isLoading}
+            className={`${settingsCardButtonClass} border-slate-600/40 bg-slate-700/50 text-slate-200 hover:bg-slate-700/70`}
+          >
+            {correctionCount > 0 ? t('common.action.edit') : t('common.action.configure')}
+          </button>
+        }
+      >
+        <p className="text-[11px] leading-5 text-slate-400">
+          {t('settings.sttCorrections.subtitle')}
+        </p>
+        <div className="mt-5 text-xs text-slate-400">
+          {isLoading
+            ? t('common.status.loading')
+            : correctionCount === 0
+              ? t('settings.sttCorrections.noCorrectionsConfigured')
+              : t('settings.sttCorrections.correctionCount', { count: correctionCount })}
         </div>
-        <button
-          type="button"
-          onClick={handleOpenDialog}
-          disabled={isLoading}
-          className="w-full px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors disabled:opacity-50"
-        >
-          {correctionCount > 0 ? t('common.action.edit') : t('common.action.configure')}
-        </button>
-      </div>
+      </SettingsCard>
 
       {/* Edit Dialog */}
       <Dialog

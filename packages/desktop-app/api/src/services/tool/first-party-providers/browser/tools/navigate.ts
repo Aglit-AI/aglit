@@ -30,6 +30,37 @@ const hasProfileOriginRestrictions = (allowedOrigins: unknown): boolean =>
   Array.isArray(allowedOrigins) &&
   allowedOrigins.some(origin => typeof origin === 'string' && origin.trim().length > 0);
 
+const isUrlAllowedByProfile = (url: string, allowedOrigins: unknown): boolean => {
+  if (!Array.isArray(allowedOrigins) || allowedOrigins.length === 0) {
+    return true;
+  }
+
+  try {
+    const requestUrl = new URL(url);
+    const requestOrigin = `${requestUrl.protocol}//${requestUrl.hostname}${requestUrl.port ? ':' + requestUrl.port : ''}`;
+
+    return allowedOrigins.some(originPattern => {
+      if (typeof originPattern !== 'string') {
+        return false;
+      }
+      const trimmedPattern = originPattern.trim();
+      if (!trimmedPattern) {
+        return false;
+      }
+
+      if (trimmedPattern.includes('*')) {
+        const regexPattern = trimmedPattern.replace(/\./g, '\\.').replace(/\*/g, '.*');
+        const regex = new RegExp(`^${regexPattern}$`);
+        return regex.test(requestOrigin) || regex.test(url);
+      }
+
+      return requestOrigin === trimmedPattern || url.startsWith(trimmedPattern);
+    });
+  } catch {
+    return false;
+  }
+};
+
 export const isElectronAutomationDiagnosticUrl = (value: unknown): boolean => {
   if (typeof value !== 'string') {
     return false;
@@ -232,11 +263,13 @@ export class NavigateTool extends BaseBrowserTool {
         ? args.browserProfileId.trim()
         : undefined;
 
+    const browserProfile = browserProfileId
+      ? await this.browserProfileService.getProfile(browserProfileId)
+      : null;
+    const allowedOrigins = browserProfile?.settings?.securitySettings?.allowedOrigins;
+    const hasRestrictions = hasProfileOriginRestrictions(allowedOrigins);
+
     if (runtimeExplicitlyRequested && runtime === 'chrome' && browserProfileId) {
-      const browserProfile = await this.browserProfileService.getProfile(browserProfileId);
-      const hasRestrictions = hasProfileOriginRestrictions(
-        browserProfile?.settings?.securitySettings?.allowedOrigins
-      );
       if (hasRestrictions) {
         const result: CallToolResult = {
           content: [
@@ -260,6 +293,30 @@ export class NavigateTool extends BaseBrowserTool {
         };
         return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
       }
+    }
+
+    if (browserProfileId && hasRestrictions && !isUrlAllowedByProfile(args.url, allowedOrigins)) {
+      const result: CallToolResult = {
+        content: [
+          {
+            type: 'text',
+            text:
+              `Navigation rejected: "${args.url}" is outside browser profile ` +
+              `"${browserProfileId}" allowed origins.`,
+          },
+        ],
+        isError: true,
+        _meta: {
+          action: 'navigate',
+          sessionId,
+          windowId,
+          agentId,
+          browserProfileId,
+          runtime,
+          reason: 'origin_not_allowed',
+        },
+      };
+      return { result, sessionId, captureUrl: args.url, skipAutomaticCapture: true };
     }
 
     const navigationOptions: BrowserSecurityOptions = {

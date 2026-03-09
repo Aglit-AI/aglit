@@ -41,7 +41,7 @@ export const Dialog = memo(function Dialog({
   description,
   showHeaderIcon = true,
   children,
-  maxWidth = 'md',
+  maxWidth = 'sm',
   showCloseButton = true,
   className,
   headerContent,
@@ -147,6 +147,7 @@ export const Dialog = memo(function Dialog({
 
   const dialogContent = (
     <div
+      data-dialog-root="true"
       className={`fixed inset-0 animate-fade-in-up ${overlayBaseClasses} ${overlayClassName ?? ''}`}
       style={{ zIndex }}
     >

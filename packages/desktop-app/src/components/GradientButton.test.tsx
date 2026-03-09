@@ -1,9 +1,10 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { act } from 'react-dom/test-utils';
+import type { ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { act } from 'react-dom/test-utils';
+
+import { describe, expect, it, jest } from '@jest/globals';
 
 import { GradientButton } from './GradientButton';
-import type { ReactElement } from 'react';
 
 const renderButton = async (element: ReactElement) => {
   const host = document.createElement('div');
@@ -33,6 +34,7 @@ describe('GradientButton', () => {
 
     expect(button).not.toBeNull();
     expect(button?.textContent).toBe('Press');
+    expect(button?.type).toBe('button');
     expect(button?.className).toContain('px-3.5');
     expect(button?.className).toContain('py-2');
     expect(button?.className).toContain('rounded-lg');

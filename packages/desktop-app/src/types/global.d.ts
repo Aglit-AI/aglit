@@ -73,6 +73,7 @@ declare global {
         sessionId?: string;
         streamId: string;
         model?: string;
+        autoApproveTools?: boolean;
         suppressUserMessageLog?: boolean;
         voiceMode?: boolean;
         hidden?: boolean;

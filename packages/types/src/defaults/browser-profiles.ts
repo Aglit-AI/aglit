@@ -5,6 +5,7 @@ export const DEFAULT_BROWSER_PROFILE_IDS = {
   NO_SANDBOX: 'browser-profile-no-sandbox',
   AGLIT_CLOUDFLARE_RESTRICTED: 'browser-profile-aglit-cloudflare-restricted',
   AGLIT_REDDIT_RESTRICTED: 'browser-profile-aglit-reddit-restricted',
+  MYRA_PERSONALIZATION_RESTRICTED: 'browser-profile-myra-personalization-restricted',
 } as const;
 
 export type DefaultBrowserProfileId =
@@ -128,6 +129,51 @@ export const MANAGED_BROWSER_PROFILES: ReadonlyArray<ManagedBrowserProfileDefini
       metadata: {
         managed: true,
         categories: ['Aglit', 'Security', 'Moderation'],
+      },
+    },
+  },
+  {
+    id: DEFAULT_BROWSER_PROFILE_IDS.MYRA_PERSONALIZATION_RESTRICTED,
+    slug: 'myra-personalization-only',
+    name: 'Myra Personalization Sites Only',
+    description:
+      'Restrict browser access for Myra personalization workflows to ChatGPT, Grok, Suno, Yelp, DoorDash, and required login domains.',
+    version: 2,
+    settings: {
+      securitySettings: {
+        allowedOrigins: [
+          'https://chatgpt.com/*',
+          'https://*.chatgpt.com/*',
+          'https://openai.com/*',
+          'https://*.openai.com/*',
+          'https://auth.openai.com/*',
+          'https://*.oaistatic.com/*',
+          'https://*.oaiusercontent.com/*',
+          'https://grok.com/*',
+          'https://*.grok.com/*',
+          'https://accounts.x.ai/*',
+          'https://*.x.ai/*',
+          'https://abs.twimg.com/*',
+          'https://*.twimg.com/*',
+          'https://suno.com/*',
+          'https://*.suno.com/*',
+          'https://*.suno.ai/*',
+          'https://yelp.com/*',
+          'https://*.yelp.com/*',
+          'https://*.yelpcdn.com/*',
+          'https://doordash.com/*',
+          'https://*.doordash.com/*',
+          'https://*.cdn4dd.com/*',
+          'https://accounts.google.com/*',
+          'https://www.google.com/*',
+          'https://*.googleapis.com/*',
+          'https://*.gstatic.com/*',
+          'https://*.googleusercontent.com/*',
+        ],
+      },
+      metadata: {
+        managed: true,
+        categories: ['System', 'Personalization'],
       },
     },
   },

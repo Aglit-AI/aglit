@@ -7,7 +7,6 @@ import {
 } from '@/utils/setupChecks';
 
 import React, { memo } from 'react';
-import ReactDOM from 'react-dom';
 
 import {
   P1ChatConversationSummary,
@@ -56,7 +55,11 @@ import { openExternalUrl } from '../utils/externalLinks';
 import { usePerformanceMonitor } from '../utils/performanceMonitor';
 import { navigateToRemoteScopedChatSession } from '../utils/remoteScopedNavigation';
 import { useWhyDidYouUpdate } from '../utils/useWhyDidYouUpdate';
-import { AnchoredDialog } from './AnchoredDialog';
+import {
+  AnchoredLauncherMenu,
+  LauncherMenuDivider,
+  LauncherMenuItem,
+} from './AnchoredLauncherMenu';
 import { RecentConversationContext, RecentConversationsPanel } from './RecentConversationsPanel';
 import { stripPastedTags } from './chat/PastedContentInput';
 import { SettingsDialog } from './settings/SettingsDialog';
@@ -137,11 +140,6 @@ export const Sidebar = memo(function Sidebar({
   const [builderAccessEnabled, setBuilderAccessEnabled] = React.useState(false);
   const settingsButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const settingsIconRef = React.useRef<HTMLSpanElement | null>(null);
-  const settingsLauncherRef = React.useRef<HTMLDivElement | null>(null);
-  const [settingsLauncherPosition, setSettingsLauncherPosition] = React.useState<{
-    left: number;
-    top: number;
-  } | null>(null);
   const [_providerSetupStatus, setProviderSetupStatus] = React.useState<ProviderSetupStatus | null>(
     null
   );
@@ -541,7 +539,6 @@ export const Sidebar = memo(function Sidebar({
     ],
     []
   );
-  const settingsDeveloperMenuVisible = true;
   const openSettingsDetail = React.useCallback(
     (tab: 'account' | 'accessibility' | 'ai' | 'preferences' | 'system' | 'developer') => {
       openSettings(tab);
@@ -583,46 +580,6 @@ export const Sidebar = memo(function Sidebar({
       console.error('Apple sign-in failed:', error);
     }
   }, [isSigningIn, signInWithApple]);
-  const updateSettingsLauncherPosition = React.useCallback(() => {
-    const anchor = settingsIconRef.current ?? settingsButtonRef.current;
-    if (!anchor || typeof window === 'undefined') {
-      return;
-    }
-
-    const rect = anchor.getBoundingClientRect();
-    const launcherWidth = 220;
-    const totalRows =
-      1 +
-      settingsPreferenceItems.length +
-      settingsSystemItems.length +
-      (user ? 1 : 0) +
-      (settingsDeveloperMenuVisible ? 1 : 0);
-    const estimatedLauncherHeight = totalRows * 34 + 92;
-    const viewportPadding = 12;
-    const verticalNudgeUp = 10;
-    const left = Math.min(
-      window.innerWidth - launcherWidth - viewportPadding,
-      Math.max(viewportPadding, rect.left - 6)
-    );
-    const preferredTop = rect.top - estimatedLauncherHeight - 8;
-    const fallbackTop = rect.bottom + 8;
-    const maxTop = Math.max(
-      viewportPadding,
-      window.innerHeight - estimatedLauncherHeight - viewportPadding
-    );
-    const top =
-      preferredTop >= viewportPadding
-        ? preferredTop
-        : Math.min(maxTop, Math.max(viewportPadding, fallbackTop));
-    const nudgedTop = Math.max(viewportPadding, top - verticalNudgeUp);
-
-    setSettingsLauncherPosition({ left, top: nudgedTop });
-  }, [
-    settingsDeveloperMenuVisible,
-    settingsPreferenceItems.length,
-    settingsSystemItems.length,
-    user,
-  ]);
 
   React.useEffect(() => {
     if (user && showSettingsLoginDialog) {
@@ -644,47 +601,6 @@ export const Sidebar = memo(function Sidebar({
     }
     openSettings();
   }, [openSettings, user]);
-
-  React.useEffect(() => {
-    if (!showSettingsLauncher) {
-      setSettingsLauncherPosition(null);
-      return;
-    }
-
-    updateSettingsLauncherPosition();
-    const handleReposition = () => updateSettingsLauncherPosition();
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
-    return () => {
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
-    };
-  }, [showSettingsLauncher, updateSettingsLauncherPosition]);
-
-  React.useEffect(() => {
-    if (!showSettingsLauncher || typeof document === 'undefined') {
-      return;
-    }
-
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) {
-        return;
-      }
-      if (settingsLauncherRef.current?.contains(target)) {
-        return;
-      }
-      if (settingsButtonRef.current?.contains(target)) {
-        return;
-      }
-      closeSettings();
-    };
-
-    document.addEventListener('pointerdown', handlePointerDown, true);
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown, true);
-    };
-  }, [closeSettings, showSettingsLauncher]);
 
   const toolsCategoryItems: Array<{
     view: View;
@@ -1068,139 +984,80 @@ export const Sidebar = memo(function Sidebar({
         </div>
       </aside>
 
-      {showSettingsLauncher && settingsLauncherPosition && typeof document !== 'undefined'
-        ? ReactDOM.createPortal(
-            <div className="fixed inset-0 z-[100120]">
-              <div
-                ref={settingsLauncherRef}
-                className="absolute"
-                style={{
-                  left: settingsLauncherPosition.left,
-                  top: settingsLauncherPosition.top,
-                }}
+      <AnchoredLauncherMenu
+        isOpen={showSettingsLauncher}
+        onClose={closeSettings}
+        anchorRef={settingsIconRef}
+        side="top"
+        align="start"
+      >
+        <div className="pb-1">
+          <div className="px-1">
+            <LauncherMenuItem
+              icon={<settingsAccountItem.Icon className="h-[11px] w-[11px]" />}
+              label={settingsAccountItem.label}
+              subtitle={user?.email ?? undefined}
+              onClick={() => openSettingsDetail(settingsAccountItem.tab)}
+            />
+          </div>
+
+          <LauncherMenuDivider />
+
+          <div className="px-1">
+            {settingsPreferenceItems.map(item => (
+              <LauncherMenuItem
+                key={item.key}
+                icon={<item.Icon className="h-[11px] w-[11px]" />}
+                label={item.label}
+                onClick={() => openSettingsDetail(item.tab)}
+              />
+            ))}
+          </div>
+
+          <LauncherMenuDivider />
+
+          <div className="px-1">
+            {settingsSystemItems.map(item => (
+              <LauncherMenuItem
+                key={item.key}
+                icon={<item.Icon className="h-[11px] w-[11px]" />}
+                label={item.label}
+                onClick={() => openSettingsDetail(item.tab)}
+              />
+            ))}
+            <LauncherMenuItem
+              icon={<Wrench className="h-[11px] w-[11px]" />}
+              label="Developer"
+              onClick={() => openSettingsDetail('developer')}
+            />
+            <LauncherMenuItem
+              icon={<LogOut className="h-[11px] w-[11px]" />}
+              label={t('common.auth.signOut')}
+              onClick={() => void handleSettingsLauncherLogout()}
+            />
+          </div>
+
+          <div className="mt-1 border-t border-slate-700/70 px-3 pt-1.5">
+            <div className="flex items-center gap-1 text-[9px] font-medium text-slate-400">
+              <button
+                type="button"
+                onClick={() => openSettingsExternalLink('https://aglit.ai/privacy')}
+                className="bg-transparent px-0 py-1 transition hover:text-slate-100"
               >
-                <AnchoredDialog
-                  isOpen={showSettingsLauncher}
-                  onClose={closeSettings}
-                  title=""
-                  widthClassName="w-[220px]"
-                  bodyClassName="px-0 py-0.5"
-                  compact
-                  hideHeader
-                  className="border-slate-600/95 bg-slate-900 shadow-[0_28px_80px_-20px_rgba(0,0,0,0.92)] ring-1 ring-black/45"
-                >
-                  <div className="pb-1">
-                    <div className="px-1">
-                      <button
-                        key={settingsAccountItem.key}
-                        type="button"
-                        onClick={() => openSettingsDetail(settingsAccountItem.tab)}
-                        className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
-                      >
-                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                          <settingsAccountItem.Icon className="h-[11px] w-[11px]" />
-                        </span>
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-[10px] font-medium">
-                            {settingsAccountItem.label}
-                          </span>
-                          {user?.email ? (
-                            <span className="truncate text-[9px] text-slate-500">{user.email}</span>
-                          ) : null}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="my-1 border-t border-slate-700/70" />
-
-                    <div className="px-1">
-                      {settingsPreferenceItems.map(item => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => openSettingsDetail(item.tab)}
-                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
-                        >
-                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                            <item.Icon className="h-[11px] w-[11px]" />
-                          </span>
-                          <span className="block min-w-0 text-[10px] font-medium">
-                            {item.label}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="my-1 border-t border-slate-700/70" />
-
-                    <div className="px-1">
-                      {settingsSystemItems.map(item => (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => openSettingsDetail(item.tab)}
-                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
-                        >
-                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                            <item.Icon className="h-[11px] w-[11px]" />
-                          </span>
-                          <span className="block min-w-0 text-[10px] font-medium">
-                            {item.label}
-                          </span>
-                        </button>
-                      ))}
-                      {settingsDeveloperMenuVisible ? (
-                        <button
-                          type="button"
-                          onClick={() => openSettingsDetail('developer')}
-                          className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
-                        >
-                          <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                            <Wrench className="h-[11px] w-[11px]" />
-                          </span>
-                          <span className="block min-w-0 text-[10px] font-medium">Developer</span>
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        onClick={() => void handleSettingsLauncherLogout()}
-                        className="flex w-full items-center gap-2 bg-transparent px-3 py-2 text-left text-slate-300 transition hover:bg-slate-800/80 hover:text-white"
-                      >
-                        <span className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-700/80 bg-slate-800/95">
-                          <LogOut className="h-[11px] w-[11px]" />
-                        </span>
-                        <span className="block min-w-0 text-[10px] font-medium">
-                          {t('common.auth.signOut')}
-                        </span>
-                      </button>
-                    </div>
-
-                    <div className="mt-1 border-t border-slate-700/70 px-3 pt-1.5">
-                      <div className="flex items-center gap-1 text-[9px] font-medium text-slate-400">
-                        <button
-                          type="button"
-                          onClick={() => openSettingsExternalLink('https://aglit.ai/privacy')}
-                          className="bg-transparent px-0 py-1 transition hover:text-slate-100"
-                        >
-                          Privacy Policy
-                        </button>
-                        <span className="text-slate-500">•</span>
-                        <button
-                          type="button"
-                          onClick={() => openSettingsExternalLink('https://aglit.ai/terms')}
-                          className="bg-transparent px-0 py-1 transition hover:text-slate-100"
-                        >
-                          Terms of Service
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </AnchoredDialog>
-              </div>
-            </div>,
-            document.body
-          )
-        : null}
+                Privacy Policy
+              </button>
+              <span className="text-slate-500">•</span>
+              <button
+                type="button"
+                onClick={() => openSettingsExternalLink('https://aglit.ai/terms')}
+                className="bg-transparent px-0 py-1 transition hover:text-slate-100"
+              >
+                Terms of Service
+              </button>
+            </div>
+          </div>
+        </div>
+      </AnchoredLauncherMenu>
 
       <SettingsLoginDialog
         isOpen={showSettingsLoginDialog}

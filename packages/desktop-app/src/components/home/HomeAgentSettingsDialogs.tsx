@@ -1,0 +1,1021 @@
+import { useTypedTranslation } from '@/i18n';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+import { BrowserSecurityCard, DesktopAppSecurityCard } from '@aglit-ai/shared-ui';
+import {
+  DEFAULT_DESKTOP_APP_PROFILE_IDS,
+  type TerminalProfile,
+  type TerminalSecuritySettings,
+} from '@aglit-ai/types';
+import {
+  BrainCircuit,
+  ExternalLink,
+  FolderOpen,
+  Globe,
+  MessageSquareText,
+  Monitor,
+  RefreshCw,
+  Save,
+  Sparkles,
+} from 'lucide-react';
+
+import { p1_profileTools } from '../../generated/tool-client';
+import { useUpdateAgent } from '../../hooks/useAgents';
+import { useToast } from '../../hooks/useToast';
+import type { Agent } from '../../stores/agentStore';
+import { usePageStore } from '../../stores/pageStore';
+import { useProfileNavigationStore } from '../../stores/profileNavigationStore';
+import { resolveManagedAgentSource } from '../../utils/aglitWorkspace';
+import { requireTouchId, shouldRequireTouchId } from '../../utils/touchId';
+import { Dialog } from '../Dialog';
+import { AgentMemoryDialog } from '../chat/dialog/AgentMemoryDialog';
+import {
+  SettingsSectionShell,
+  type SettingsSectionShellItem,
+} from '../settings/SettingsSectionShell';
+
+export type HomeAgentSettingsDialogKey = 'details' | 'security' | 'intelligence' | null;
+
+type HomeAgentSecurityItemKey = 'websites' | 'folders' | 'apps';
+type HomeAgentIntelligenceItemKey = 'memories' | 'instructions';
+
+interface HomeAgentSettingsDialogsProps {
+  agent: Agent;
+  activeDialog: HomeAgentSettingsDialogKey;
+  onClose: () => void;
+}
+
+interface BrowserProfile {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  settings?: {
+    securitySettings?: {
+      allowedOrigins?: string[];
+    };
+    networkAccessControls?: {
+      allowAllByDefault?: boolean;
+      allowedDomains?: string[];
+      allowedURLPatterns?: string[];
+    };
+    metadata?: {
+      managed?: boolean;
+    };
+    sessionOptions?: Record<string, unknown>;
+  };
+}
+
+interface DesktopAppProfile {
+  id: string;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  settings?: {
+    securitySettings?: {
+      allowedAppIds?: string[];
+    };
+    metadata?: {
+      managed?: boolean;
+    };
+  };
+}
+
+const DEFAULT_BROWSER_PROFILE_ID = 'browser-profile-no-sandbox';
+const DEFAULT_TERMINAL_PROFILE_ID = 'terminal-profile-no-sandbox';
+
+const inputClassName =
+  'w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-3 text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
+const textareaClassName = `${inputClassName} min-h-[120px] resize-y`;
+const codeTextareaClassName =
+  'min-h-[220px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60';
+const mutedButtonClassName =
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/70 px-3 py-2 text-sm font-medium text-slate-200 transition hover:border-slate-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-50';
+const primaryButtonClassName =
+  'inline-flex items-center justify-center gap-2 rounded-xl border border-sky-300/30 bg-gradient-to-r from-sky-400 via-blue-400 to-cyan-300 px-3 py-2 text-sm font-semibold text-slate-950 shadow-[0_16px_30px_-20px_rgba(125,211,252,0.85)] transition hover:from-sky-300 hover:via-blue-300 hover:to-cyan-200 disabled:cursor-not-allowed disabled:opacity-50';
+
+const detailsItems: SettingsSectionShellItem[] = [
+  {
+    id: 'details',
+    label: 'Details',
+    description: 'Edit the agent name and short description.',
+    Icon: Sparkles,
+  },
+];
+
+const securityItems: SettingsSectionShellItem[] = [
+  {
+    id: 'websites',
+    label: 'Websites',
+    description: 'Manage browser access.',
+    Icon: Globe,
+  },
+  {
+    id: 'folders',
+    label: 'Folders',
+    description: 'Manage file system access.',
+    Icon: FolderOpen,
+  },
+  {
+    id: 'apps',
+    label: 'Apps',
+    description: 'Manage desktop app access.',
+    Icon: Monitor,
+  },
+];
+
+const intelligenceItems: SettingsSectionShellItem[] = [
+  {
+    id: 'memories',
+    label: 'Memories',
+    description: 'Review long-term memory and proposals.',
+    Icon: MessageSquareText,
+  },
+  {
+    id: 'instructions',
+    label: 'Instructions',
+    description: 'Edit the system prompt.',
+    Icon: BrainCircuit,
+  },
+];
+
+const isReadOnlyAgent = (agent: Agent): boolean =>
+  Boolean(resolveManagedAgentSource(agent)) || (agent.categories?.includes('System') ?? false);
+
+const isManagedProfile = (
+  profile: BrowserProfile | DesktopAppProfile | TerminalProfile | null | undefined
+): boolean => {
+  if (!profile) {
+    return false;
+  }
+  const metadata =
+    typeof profile.settings === 'object' && profile.settings
+      ? (profile.settings as { metadata?: { managed?: boolean } }).metadata
+      : undefined;
+  const isDefaultProfile =
+    'isDefault' in profile && typeof profile.isDefault === 'boolean' ? profile.isDefault : false;
+  return isDefaultProfile || metadata?.managed === true;
+};
+
+const getBrowserAllowedOrigins = (profile: BrowserProfile | null): string[] => {
+  if (!profile) {
+    return [];
+  }
+
+  const directOrigins = profile.settings?.securitySettings?.allowedOrigins;
+  if (Array.isArray(directOrigins) && directOrigins.length > 0) {
+    return directOrigins.map(origin => origin.trim()).filter(Boolean);
+  }
+
+  const networkAccessControls = profile.settings?.networkAccessControls;
+  if (!networkAccessControls) {
+    return [];
+  }
+
+  const allowedDomains = Array.isArray(networkAccessControls.allowedDomains)
+    ? networkAccessControls.allowedDomains
+    : [];
+  const allowedURLPatterns = Array.isArray(networkAccessControls.allowedURLPatterns)
+    ? networkAccessControls.allowedURLPatterns
+    : [];
+
+  const domainOrigins =
+    networkAccessControls.allowAllByDefault === false
+      ? allowedDomains.flatMap(domain => [`http://${domain}:*`, `https://${domain}:*`])
+      : [];
+
+  return [...domainOrigins, ...allowedURLPatterns].map(origin => origin.trim()).filter(Boolean);
+};
+
+const getTerminalSecurity = (profile: TerminalProfile | null): TerminalSecuritySettings | null => {
+  if (!profile?.settings) {
+    return null;
+  }
+
+  const settings = profile.settings as {
+    securitySettings?: TerminalSecuritySettings;
+    sandbox?: TerminalSecuritySettings;
+  };
+
+  return settings.securitySettings ?? settings.sandbox ?? null;
+};
+
+function useAgentSecurityProfiles(agent: Agent, enabled: boolean) {
+  const [browserProfiles, setBrowserProfiles] = useState<BrowserProfile[]>([]);
+  const [terminalProfiles, setTerminalProfiles] = useState<TerminalProfile[]>([]);
+  const [desktopProfiles, setDesktopProfiles] = useState<DesktopAppProfile[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadProfiles = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+
+    try {
+      const [browserResult, terminalResult, desktopResult] = await Promise.all([
+        p1_profileTools.profile(
+          { profile: 'browser', action: 'list' as const },
+          'Loading browser profiles for home agent settings'
+        ),
+        p1_profileTools.profile(
+          { profile: 'terminal', action: 'list' as const },
+          'Loading terminal profiles for home agent settings'
+        ),
+        p1_profileTools.profile(
+          { profile: 'desktop', action: 'list' as const },
+          'Loading desktop app profiles for home agent settings'
+        ),
+      ]);
+
+      setBrowserProfiles(
+        browserResult.success
+          ? (((browserResult.data as { profiles?: BrowserProfile[] } | undefined)?.profiles ??
+              []) as BrowserProfile[])
+          : []
+      );
+      setTerminalProfiles(
+        terminalResult.success
+          ? (((terminalResult.data as { profiles?: TerminalProfile[] } | undefined)?.profiles ??
+              []) as TerminalProfile[])
+          : []
+      );
+      setDesktopProfiles(
+        desktopResult.success
+          ? (((desktopResult.data as { profiles?: DesktopAppProfile[] } | undefined)?.profiles ??
+              []) as DesktopAppProfile[])
+          : []
+      );
+    } catch (profileError) {
+      console.error('Failed to load agent security profiles:', profileError);
+      setError(profileError instanceof Error ? profileError.message : 'Failed to load profiles');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!enabled) {
+      return;
+    }
+    void loadProfiles();
+  }, [enabled, loadProfiles]);
+
+  const browserProfile = useMemo(() => {
+    const preferredId =
+      agent.securityConfig?.browserProfileId ||
+      browserProfiles.find(profile => profile.id === DEFAULT_BROWSER_PROFILE_ID)?.id ||
+      browserProfiles[0]?.id ||
+      '';
+    return browserProfiles.find(profile => profile.id === preferredId) ?? null;
+  }, [agent.securityConfig?.browserProfileId, browserProfiles]);
+
+  const terminalProfile = useMemo(() => {
+    const preferredId =
+      agent.securityConfig?.terminalProfileId ||
+      terminalProfiles.find(profile => profile.id === DEFAULT_TERMINAL_PROFILE_ID)?.id ||
+      terminalProfiles[0]?.id ||
+      '';
+    return terminalProfiles.find(profile => profile.id === preferredId) ?? null;
+  }, [agent.securityConfig?.terminalProfileId, terminalProfiles]);
+
+  const desktopProfile = useMemo(() => {
+    const preferredId =
+      agent.securityConfig?.desktopAppProfileId ||
+      desktopProfiles.find(
+        profile => profile.id === DEFAULT_DESKTOP_APP_PROFILE_IDS.ALL_APPS_AND_DESKTOP
+      )?.id ||
+      desktopProfiles[0]?.id ||
+      '';
+    return desktopProfiles.find(profile => profile.id === preferredId) ?? null;
+  }, [agent.securityConfig?.desktopAppProfileId, desktopProfiles]);
+
+  return {
+    browserProfile,
+    terminalProfile,
+    desktopProfile,
+    loading,
+    error,
+    refresh: loadProfiles,
+  };
+}
+
+function HomeDialogActions({
+  onClose,
+  onSave,
+  saveLabel,
+  saving,
+  saveDisabled,
+  secondaryLabel,
+  onSecondary,
+}: {
+  onClose: () => void;
+  onSave?: () => void;
+  saveLabel?: string;
+  saving?: boolean;
+  saveDisabled?: boolean;
+  secondaryLabel?: string;
+  onSecondary?: () => void;
+}) {
+  const { t } = useTypedTranslation();
+
+  return (
+    <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-800/80 pt-5">
+      {onSecondary && secondaryLabel ? (
+        <button type="button" onClick={onSecondary} className={mutedButtonClassName}>
+          <ExternalLink className="h-4 w-4" />
+          {secondaryLabel}
+        </button>
+      ) : null}
+      <button type="button" onClick={onClose} className={mutedButtonClassName}>
+        {t('common.action.cancel')}
+      </button>
+      {onSave ? (
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={Boolean(saveDisabled || saving)}
+          className={primaryButtonClassName}
+        >
+          {saving ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+          {saveLabel ?? t('common.action.save')}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function ReadOnlyNotice({ message }: { message: string }) {
+  return (
+    <div className="rounded-2xl border border-amber-400/20 bg-amber-400/10 px-4 py-3 text-sm text-amber-100/90">
+      {message}
+    </div>
+  );
+}
+
+function SectionIntro({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="mb-5">
+      <h2 className="text-lg font-semibold text-slate-50">{title}</h2>
+      <p className="mt-1 text-sm text-slate-400">{description}</p>
+    </div>
+  );
+}
+
+export function HomeAgentSettingsDialogs({
+  agent,
+  activeDialog,
+  onClose,
+}: HomeAgentSettingsDialogsProps) {
+  const { t } = useTypedTranslation();
+  const toast = useToast();
+  const setCurrentView = usePageStore(state => state.setCurrentView);
+  const requestProfileNavigation = useProfileNavigationStore(state => state.requestNavigation);
+  const updateAgent = useUpdateAgent();
+  const agentReadOnly = isReadOnlyAgent(agent);
+  const shouldLoadProfiles = activeDialog === 'security';
+  const { browserProfile, terminalProfile, desktopProfile, loading, error, refresh } =
+    useAgentSecurityProfiles(agent, shouldLoadProfiles);
+
+  const [activeSecurityItem, setActiveSecurityItem] =
+    useState<HomeAgentSecurityItemKey>('websites');
+  const [activeIntelligenceItem, setActiveIntelligenceItem] =
+    useState<HomeAgentIntelligenceItemKey>('memories');
+  const [memoryDialogOpen, setMemoryDialogOpen] = useState(false);
+
+  const [detailsName, setDetailsName] = useState(agent.name ?? '');
+  const [detailsDescription, setDetailsDescription] = useState(
+    agent.shortDescription?.trim() || agent.description?.trim() || ''
+  );
+  const [instructionsValue, setInstructionsValue] = useState(agent.systemPrompt ?? '');
+
+  const [browserOrigins, setBrowserOrigins] = useState<string[]>([]);
+  const [appIds, setAppIds] = useState<string[]>([]);
+  const [readDirectories, setReadDirectories] = useState<string[]>([]);
+  const [writeDirectories, setWriteDirectories] = useState<string[]>([]);
+  const [profileSaving, setProfileSaving] = useState(false);
+
+  useEffect(() => {
+    setDetailsName(agent.name ?? '');
+    setDetailsDescription(agent.shortDescription?.trim() || agent.description?.trim() || '');
+    setInstructionsValue(agent.systemPrompt ?? '');
+  }, [agent.description, agent.name, agent.shortDescription, agent.systemPrompt]);
+
+  useEffect(() => {
+    if (activeDialog === 'security') {
+      setActiveSecurityItem('websites');
+    }
+    if (activeDialog === 'intelligence') {
+      setActiveIntelligenceItem('memories');
+    }
+  }, [activeDialog]);
+
+  useEffect(() => {
+    setBrowserOrigins(getBrowserAllowedOrigins(browserProfile));
+  }, [browserProfile]);
+
+  useEffect(() => {
+    setAppIds(desktopProfile?.settings?.securitySettings?.allowedAppIds ?? []);
+  }, [desktopProfile]);
+
+  useEffect(() => {
+    const terminalSecurity = getTerminalSecurity(terminalProfile);
+    setReadDirectories(terminalSecurity?.allowedReadDirectories ?? []);
+    setWriteDirectories(terminalSecurity?.allowedWriteDirectories ?? []);
+  }, [terminalProfile]);
+
+  const openProfileManager = useCallback(
+    (kind: 'browser' | 'container' | 'desktop', profileId: string | null | undefined) => {
+      if (!profileId) {
+        return;
+      }
+      requestProfileNavigation({ type: kind, profileId, createdAt: Date.now() });
+      setCurrentView(kind === 'desktop' ? 'apps' : kind === 'browser' ? 'browser' : 'container');
+      onClose();
+    },
+    [onClose, requestProfileNavigation, setCurrentView]
+  );
+
+  const ensureProfileSaveAuthorization = useCallback(
+    async (reason: string) => {
+      if (!shouldRequireTouchId()) {
+        return;
+      }
+
+      const auth = await requireTouchId(reason);
+      if (!auth.success) {
+        throw new Error(t('common.error.touchIdRequired'));
+      }
+    },
+    [t]
+  );
+
+  const handleSaveDetails = useCallback(async () => {
+    if (agentReadOnly) {
+      return;
+    }
+
+    const trimmedName = detailsName.trim();
+    if (!trimmedName) {
+      toast.error('Agent name is required.');
+      return;
+    }
+
+    const trimmedDescription = detailsDescription.trim();
+    const existingShort = agent.shortDescription?.trim() || '';
+    const existingDescription = agent.description?.trim() || '';
+    const shouldUpdateLongDescription =
+      !existingDescription || existingDescription === existingShort || !existingShort;
+
+    try {
+      await updateAgent.mutateAsync({
+        agentId: agent.id,
+        updates: {
+          name: trimmedName,
+          shortDescription: trimmedDescription || undefined,
+          ...(shouldUpdateLongDescription ? { description: trimmedDescription || undefined } : {}),
+        },
+      });
+      toast.success('Agent details updated.');
+      onClose();
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update agent details.'
+      );
+    }
+  }, [
+    agent.description,
+    agent.id,
+    agent.shortDescription,
+    agentReadOnly,
+    detailsDescription,
+    detailsName,
+    onClose,
+    toast,
+    updateAgent,
+  ]);
+
+  const handleSaveInstructions = useCallback(async () => {
+    if (agentReadOnly) {
+      return;
+    }
+
+    try {
+      await updateAgent.mutateAsync({
+        agentId: agent.id,
+        updates: {
+          systemPrompt: instructionsValue,
+        },
+      });
+      toast.success('Agent instructions updated.');
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update agent instructions.'
+      );
+    }
+  }, [agent.id, agentReadOnly, instructionsValue, toast, updateAgent]);
+
+  const handleSaveWebsites = useCallback(async () => {
+    if (!browserProfile || isManagedProfile(browserProfile)) {
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      await ensureProfileSaveAuthorization('Save browser profile security');
+      const allowedOrigins = browserOrigins.map(origin => origin.trim()).filter(Boolean);
+      const result = await p1_profileTools.profile(
+        {
+          profile: 'browser',
+          action: 'update',
+          args: {
+            profileId: browserProfile.id,
+            securitySettings: {
+              ...(browserProfile.settings?.securitySettings || {}),
+              allowedOrigins,
+            },
+            settings: {
+              ...(browserProfile.settings || {}),
+              sessionOptions: {
+                ...(browserProfile.settings?.sessionOptions || {}),
+              },
+            },
+          },
+        },
+        'Updating browser profile origins from home agent settings'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update browser profile');
+      }
+
+      toast.success('Website access updated.');
+      await refresh();
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update website access.'
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  }, [browserOrigins, browserProfile, ensureProfileSaveAuthorization, refresh, toast]);
+
+  const handleSaveApps = useCallback(async () => {
+    if (!desktopProfile || isManagedProfile(desktopProfile)) {
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      await ensureProfileSaveAuthorization('Save app profile access');
+      const allowedAppIds = appIds.map(appId => appId.trim()).filter(Boolean);
+      const result = await p1_profileTools.profile(
+        {
+          profile: 'desktop',
+          action: 'update',
+          args: {
+            profileId: desktopProfile.id,
+            settings: {
+              ...(desktopProfile.settings || {}),
+              securitySettings: {
+                ...(desktopProfile.settings?.securitySettings || {}),
+                allowedAppIds,
+              },
+            },
+          },
+        },
+        'Updating desktop app access from home agent settings'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update desktop app profile');
+      }
+
+      toast.success('App access updated.');
+      await refresh();
+    } catch (saveError) {
+      toast.error(saveError instanceof Error ? saveError.message : 'Failed to update app access.');
+    } finally {
+      setProfileSaving(false);
+    }
+  }, [appIds, desktopProfile, ensureProfileSaveAuthorization, refresh, toast]);
+
+  const handleSaveFolders = useCallback(async () => {
+    if (!terminalProfile || isManagedProfile(terminalProfile)) {
+      return;
+    }
+
+    setProfileSaving(true);
+    try {
+      await ensureProfileSaveAuthorization('Save terminal profile security');
+      const currentSecurity = getTerminalSecurity(terminalProfile) ?? {};
+      const sanitizedReadDirectories = readDirectories.map(entry => entry.trim()).filter(Boolean);
+      const sanitizedWriteDirectories = writeDirectories.map(entry => entry.trim()).filter(Boolean);
+      const mergedReadDirectories = Array.from(
+        new Set([...sanitizedReadDirectories, ...sanitizedWriteDirectories])
+      );
+
+      const result = await p1_profileTools.profile(
+        {
+          profile: 'terminal',
+          action: 'update' as const,
+          args: {
+            profileId: terminalProfile.id,
+            securitySettings: {
+              ...currentSecurity,
+              allowedReadDirectories: mergedReadDirectories,
+              allowedWriteDirectories: sanitizedWriteDirectories,
+            },
+          },
+        },
+        'Updating terminal profile directories from home agent settings'
+      );
+
+      if (!result.success) {
+        throw new Error(result.error || 'Failed to update terminal profile');
+      }
+
+      toast.success('Folder access updated.');
+      await refresh();
+    } catch (saveError) {
+      toast.error(
+        saveError instanceof Error ? saveError.message : 'Failed to update folder access.'
+      );
+    } finally {
+      setProfileSaving(false);
+    }
+  }, [
+    ensureProfileSaveAuthorization,
+    readDirectories,
+    refresh,
+    terminalProfile,
+    toast,
+    writeDirectories,
+  ]);
+
+  const browserReadOnly = isManagedProfile(browserProfile);
+  const terminalReadOnly = isManagedProfile(terminalProfile);
+  const appsReadOnly = isManagedProfile(desktopProfile);
+
+  const folderSummary = useMemo(() => {
+    const terminalSecurity = getTerminalSecurity(terminalProfile);
+    return {
+      readDirectories: terminalSecurity?.allowedReadDirectories ?? [],
+      writeDirectories: terminalSecurity?.allowedWriteDirectories ?? [],
+    };
+  }, [terminalProfile]);
+
+  const detailsContent = (
+    <div className="space-y-5">
+      <SectionIntro
+        title="Details"
+        description="Update the identity shown for this agent across the home page and launcher surfaces."
+      />
+      {agentReadOnly ? (
+        <ReadOnlyNotice message="This agent is managed and can only be edited from its source." />
+      ) : null}
+      <div className="space-y-2">
+        <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+          Name
+        </label>
+        <input
+          value={detailsName}
+          onChange={event => setDetailsName(event.target.value)}
+          className={inputClassName}
+          disabled={agentReadOnly || updateAgent.isPending}
+        />
+      </div>
+      <div className="space-y-2">
+        <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+          Short description
+        </label>
+        <textarea
+          value={detailsDescription}
+          onChange={event => setDetailsDescription(event.target.value)}
+          className={textareaClassName}
+          placeholder={t('home.defaultAgentDescription')}
+          disabled={agentReadOnly || updateAgent.isPending}
+        />
+      </div>
+      <HomeDialogActions
+        onClose={onClose}
+        onSave={() => void handleSaveDetails()}
+        saveDisabled={agentReadOnly || !detailsName.trim()}
+        saving={updateAgent.isPending}
+      />
+    </div>
+  );
+
+  const securityContent = (() => {
+    if (activeSecurityItem === 'websites') {
+      return (
+        <div className="space-y-5">
+          <SectionIntro
+            title="Websites"
+            description="Review and edit the browser websites this agent can access."
+          />
+          {loading ? (
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+              Loading profile access...
+            </div>
+          ) : error ? (
+            <ReadOnlyNotice message={error} />
+          ) : !browserProfile ? (
+            <ReadOnlyNotice message="No browser profile is assigned to this agent." />
+          ) : (
+            <>
+              {browserReadOnly ? (
+                <ReadOnlyNotice message="This browser profile is managed or default. Open the Browser page for advanced edits." />
+              ) : null}
+              <BrowserSecurityCard
+                name={browserProfile.name}
+                description={browserProfile.description}
+                allowedOrigins={browserOrigins}
+                onOriginsChange={browserReadOnly ? undefined : setBrowserOrigins}
+                disabled={browserReadOnly || profileSaving}
+                variant="settings"
+                showProfileTypePrefix={false}
+                addButtonLabel="Add website"
+              />
+            </>
+          )}
+          <HomeDialogActions
+            onClose={onClose}
+            onSave={
+              browserProfile && !browserReadOnly ? () => void handleSaveWebsites() : undefined
+            }
+            saveDisabled={!browserProfile || browserReadOnly}
+            saving={profileSaving}
+            secondaryLabel={browserProfile ? 'Open browser profile' : undefined}
+            onSecondary={
+              browserProfile ? () => openProfileManager('browser', browserProfile.id) : undefined
+            }
+          />
+        </div>
+      );
+    }
+
+    if (activeSecurityItem === 'folders') {
+      return (
+        <div className="space-y-5">
+          <SectionIntro
+            title="Folders"
+            description="Review and edit the folders this agent can read from and write to."
+          />
+          {loading ? (
+            <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+              Loading profile access...
+            </div>
+          ) : error ? (
+            <ReadOnlyNotice message={error} />
+          ) : !terminalProfile ? (
+            <ReadOnlyNotice message="No terminal profile is assigned to this agent." />
+          ) : (
+            <>
+              {terminalReadOnly ? (
+                <ReadOnlyNotice message="This terminal profile is managed or default. Open the Containers page for advanced edits." />
+              ) : null}
+              <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
+                <div className="mb-4 flex items-center gap-3">
+                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
+                    <FolderOpen className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-white">{terminalProfile.name}</div>
+                    <div className="text-xs text-slate-400">
+                      Read access: {folderSummary.readDirectories.length} • Write access:{' '}
+                      {folderSummary.writeDirectories.length}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+                      Read access
+                    </label>
+                    <textarea
+                      value={readDirectories.join('\n')}
+                      onChange={event =>
+                        setReadDirectories(
+                          event.target.value
+                            .split('\n')
+                            .map(entry => entry.trim())
+                            .filter(Boolean)
+                        )
+                      }
+                      className={codeTextareaClassName}
+                      placeholder="${session}"
+                      disabled={terminalReadOnly || profileSaving}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <label className="text-xs font-semibold uppercase tracking-[0.08em] text-slate-400">
+                      Write access
+                    </label>
+                    <textarea
+                      value={writeDirectories.join('\n')}
+                      onChange={event =>
+                        setWriteDirectories(
+                          event.target.value
+                            .split('\n')
+                            .map(entry => entry.trim())
+                            .filter(Boolean)
+                        )
+                      }
+                      className={codeTextareaClassName}
+                      placeholder="${session}"
+                      disabled={terminalReadOnly || profileSaving}
+                    />
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+          <HomeDialogActions
+            onClose={onClose}
+            onSave={
+              terminalProfile && !terminalReadOnly ? () => void handleSaveFolders() : undefined
+            }
+            saveDisabled={!terminalProfile || terminalReadOnly}
+            saving={profileSaving}
+            secondaryLabel={terminalProfile ? 'Open terminal profile' : undefined}
+            onSecondary={
+              terminalProfile
+                ? () => openProfileManager('container', terminalProfile.id)
+                : undefined
+            }
+          />
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Apps"
+          description="Review and edit the desktop applications this agent can control."
+        />
+        {loading ? (
+          <div className="rounded-2xl border border-slate-800/70 bg-slate-950/60 px-4 py-5 text-sm text-slate-300">
+            Loading profile access...
+          </div>
+        ) : error ? (
+          <ReadOnlyNotice message={error} />
+        ) : !desktopProfile ? (
+          <ReadOnlyNotice message="No desktop app profile is assigned to this agent." />
+        ) : (
+          <>
+            {appsReadOnly ? (
+              <ReadOnlyNotice message="This app profile is managed or default. Open the Apps page for advanced edits." />
+            ) : null}
+            <DesktopAppSecurityCard
+              name={desktopProfile.name}
+              description={desktopProfile.description}
+              allowedAppIds={appIds}
+              onAppIdsChange={appsReadOnly ? undefined : setAppIds}
+              disabled={appsReadOnly || profileSaving}
+              variant="settings"
+              showProfileTypePrefix={false}
+            />
+          </>
+        )}
+        <HomeDialogActions
+          onClose={onClose}
+          onSave={desktopProfile && !appsReadOnly ? () => void handleSaveApps() : undefined}
+          saveDisabled={!desktopProfile || appsReadOnly}
+          saving={profileSaving}
+          secondaryLabel={desktopProfile ? 'Open app profile' : undefined}
+          onSecondary={
+            desktopProfile ? () => openProfileManager('desktop', desktopProfile.id) : undefined
+          }
+        />
+      </div>
+    );
+  })();
+
+  const intelligenceContent =
+    activeIntelligenceItem === 'memories' ? (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Memories"
+          description="Review long-term memory, app and website memories, facts, and learning proposals."
+        />
+        <div className="rounded-[24px] border border-slate-800/70 bg-slate-950/55 p-5">
+          <div className="flex items-start gap-3">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-2xl border border-slate-700/70 bg-slate-900/80 text-sky-200">
+              <MessageSquareText className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-semibold text-white">Agent memory editor</div>
+              <p className="mt-1 text-sm leading-6 text-slate-400">
+                Open the full memory workspace to review overall learnings, facts, website and app
+                memories, mishearings, and proposals for {agent.name}.
+              </p>
+            </div>
+          </div>
+          <div className="mt-5 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setMemoryDialogOpen(true)}
+              className={primaryButtonClassName}
+            >
+              Open memory editor
+            </button>
+          </div>
+        </div>
+        <HomeDialogActions onClose={onClose} />
+      </div>
+    ) : (
+      <div className="space-y-5">
+        <SectionIntro
+          title="Instructions"
+          description="Edit the system prompt that shapes how this agent behaves."
+        />
+        {agentReadOnly ? (
+          <ReadOnlyNotice message="This agent is managed and its instructions are read-only here." />
+        ) : null}
+        <textarea
+          value={instructionsValue}
+          onChange={event => setInstructionsValue(event.target.value)}
+          className="min-h-[320px] w-full rounded-2xl border border-slate-700/70 bg-slate-950/70 px-4 py-4 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-500 focus:border-sky-400/60"
+          placeholder={t('agents.detailsTab.systemPromptPlaceholder')}
+          disabled={agentReadOnly || updateAgent.isPending}
+        />
+        <HomeDialogActions
+          onClose={onClose}
+          onSave={() => void handleSaveInstructions()}
+          saveDisabled={agentReadOnly}
+          saving={updateAgent.isPending}
+        />
+      </div>
+    );
+
+  return (
+    <>
+      <Dialog
+        isOpen={activeDialog === 'details'}
+        onClose={onClose}
+        maxWidth="6xl"
+        showCloseButton={false}
+        headerContent={null}
+        contentClassName="p-0"
+        contentScrollable={false}
+      >
+        <SettingsSectionShell
+          activeItemId="details"
+          items={detailsItems}
+          onItemSelect={() => {}}
+          onClose={onClose}
+        >
+          {detailsContent}
+        </SettingsSectionShell>
+      </Dialog>
+
+      <Dialog
+        isOpen={activeDialog === 'security'}
+        onClose={onClose}
+        maxWidth="6xl"
+        showCloseButton={false}
+        headerContent={null}
+        contentClassName="p-0"
+        contentScrollable={false}
+      >
+        <SettingsSectionShell
+          activeItemId={activeSecurityItem}
+          items={securityItems}
+          onItemSelect={itemId => setActiveSecurityItem(itemId as HomeAgentSecurityItemKey)}
+          onClose={onClose}
+        >
+          {securityContent}
+        </SettingsSectionShell>
+      </Dialog>
+
+      <Dialog
+        isOpen={activeDialog === 'intelligence'}
+        onClose={onClose}
+        maxWidth="6xl"
+        showCloseButton={false}
+        headerContent={null}
+        contentClassName="p-0"
+        contentScrollable={false}
+      >
+        <SettingsSectionShell
+          activeItemId={activeIntelligenceItem}
+          items={intelligenceItems}
+          onItemSelect={itemId => setActiveIntelligenceItem(itemId as HomeAgentIntelligenceItemKey)}
+          onClose={onClose}
+        >
+          {intelligenceContent}
+        </SettingsSectionShell>
+      </Dialog>
+
+      <AgentMemoryDialog
+        isOpen={memoryDialogOpen}
+        onClose={() => setMemoryDialogOpen(false)}
+        agentId={agent.id}
+        agentName={agent.name}
+      />
+    </>
+  );
+}

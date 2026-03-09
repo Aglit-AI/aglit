@@ -69,6 +69,13 @@ export const AnchoredDialog = memo(function AnchoredDialog({
       if (dialogRef.current?.contains(target)) {
         return;
       }
+      if (
+        target instanceof Element &&
+        target.closest('[data-dialog-root="true"]') &&
+        !dialogRef.current?.contains(target)
+      ) {
+        return;
+      }
       onClose();
     };
 

@@ -1550,7 +1550,15 @@ try {
         current.systemPrompt !== packagedAgent.systemPrompt ||
         JSON.stringify(current.categories ?? []) !==
           JSON.stringify(packagedAgent.categories ?? []) ||
-        JSON.stringify(current.toolIds ?? []) !== JSON.stringify(packagedAgent.toolIds ?? []);
+        JSON.stringify(current.toolIds ?? []) !== JSON.stringify(packagedAgent.toolIds ?? []) ||
+        JSON.stringify(current.securityConfig ?? null) !==
+          JSON.stringify(packagedAgent.securityConfig ?? null) ||
+        JSON.stringify(current.toolIdToAgentSpecificToolContext ?? {}) !==
+          JSON.stringify(packagedAgent.toolIdToAgentSpecificToolContext ?? {}) ||
+        JSON.stringify(current.examplePhrases ?? []) !==
+          JSON.stringify(packagedAgent.examplePhrases ?? []) ||
+        JSON.stringify(current.introductionPhrases ?? []) !==
+          JSON.stringify(packagedAgent.introductionPhrases ?? []);
 
       if (shouldRefresh) {
         this.userCreatedAgents.set(packagedAgent.id, {

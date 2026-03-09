@@ -796,6 +796,13 @@ export const resolveAgentId = (): string => {
   return process.env.AGLIT_AGENT_ID || process.env.AGENT_ID || 'root-agent';
 };
 
+const resolveBrowserProfileId = (): string | undefined => {
+  return (
+    toNonEmptyString(process.env.AGLIT_BROWSER_PROFILE_ID) ||
+    toNonEmptyString(process.env.BROWSER_PROFILE_ID)
+  );
+};
+
 // Generate a random session ID for this process (persists across calls within same run)
 const processSessionId = `tool-${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
 
@@ -970,6 +977,10 @@ export async function runTool(request: ToolRunRequest): Promise<unknown> {
   // Callers can override by explicitly setting openInBackground/background/active.
   if (request.toolName === 'p1_browser') {
     const action = typeof requestArgs.action === 'string' ? requestArgs.action : undefined;
+    const inheritedBrowserProfileId = resolveBrowserProfileId();
+    if (!toNonEmptyString(requestArgs.browserProfileId) && inheritedBrowserProfileId) {
+      requestArgs.browserProfileId = inheritedBrowserProfileId;
+    }
     const hasExplicitFocusPreference =
       Object.prototype.hasOwnProperty.call(requestArgs, 'openInBackground') ||
       Object.prototype.hasOwnProperty.call(requestArgs, 'background') ||

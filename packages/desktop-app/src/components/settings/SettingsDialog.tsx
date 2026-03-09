@@ -2539,6 +2539,7 @@ export const SettingsDialog = memo(function SettingsDialog({
                 </div>
               ) : (
                 <button
+                  type="button"
                   onClick={
                     updateStatus.version
                       ? async () => {
@@ -2931,6 +2932,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             <div className="text-center py-8">
               <p className="text-red-400 text-sm">{systemBugError}</p>
               <button
+                type="button"
                 onClick={refreshSystemBugReports}
                 className="mt-3 px-4 py-2 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
               >
@@ -2973,6 +2975,7 @@ export const SettingsDialog = memo(function SettingsDialog({
 
           <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-700/50">
             <button
+              type="button"
               onClick={handleCopySubmitApiSnippet}
               className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
             >
@@ -2980,6 +2983,7 @@ export const SettingsDialog = memo(function SettingsDialog({
             </button>
             {canAccessGetBugsApi && (
               <button
+                type="button"
                 onClick={handleOpenGetApi}
                 className="px-3 py-1.5 text-xs font-medium text-slate-200 bg-slate-700/50 hover:bg-slate-700/70 border border-slate-600/40 rounded-lg transition-colors"
               >

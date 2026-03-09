@@ -50,6 +50,7 @@ interface ElectronAPI {
       sessionId?: string;
       streamId: string;
       model?: string;
+      autoApproveTools?: boolean;
       suppressUserMessageLog?: boolean;
       voiceMode?: boolean;
     }) => Promise<{ success: boolean; streamId: string }>;

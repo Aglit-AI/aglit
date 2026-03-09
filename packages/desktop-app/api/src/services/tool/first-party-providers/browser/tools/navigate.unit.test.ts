@@ -81,4 +81,35 @@ describe('NavigateTool electron automation runtime', () => {
     );
     expect(browserService.navigateToUrl).not.toHaveBeenCalled();
   });
+
+  it('rejects top-level navigation when the URL is outside the restricted profile allowlist', async () => {
+    const browserService = createBrowserServiceMock();
+    const browserProfileService = createBrowserProfileServiceMock();
+    browserProfileService.getProfile.mockResolvedValue({
+      id: 'restricted-profile',
+      settings: {
+        securitySettings: {
+          allowedOrigins: ['https://chatgpt.com/*', 'https://*.oaistatic.com/*'],
+        },
+      },
+    } as any);
+
+    const tool = new NavigateTool(
+      browserService as unknown as BrowserService,
+      browserProfileService as unknown as BrowserProfileService
+    );
+
+    const runResult = await (tool as any).executeWithBrowser({
+      agentId: 'root-agent',
+      url: 'https://www.reddit.com/search/?q=bikes',
+      browserProfileId: 'restricted-profile',
+    });
+
+    expect(runResult.result.isError).toBe(true);
+    expect((runResult.result.content?.[0] as any)?.text).toContain(
+      'is outside browser profile "restricted-profile" allowed origins'
+    );
+    expect((runResult.result as any)?._meta?.reason).toBe('origin_not_allowed');
+    expect(browserService.navigateToUrl).not.toHaveBeenCalled();
+  });
 });

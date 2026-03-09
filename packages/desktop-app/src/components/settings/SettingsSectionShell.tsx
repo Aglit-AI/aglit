@@ -11,7 +11,7 @@ interface SettingsSectionShellItem {
 }
 
 interface SettingsSectionShellProps {
-  sectionLabel: string;
+  sectionLabel?: string;
   activeItemId: string;
   items: SettingsSectionShellItem[];
   onItemSelect: (itemId: string) => void;
@@ -38,7 +38,9 @@ export function SettingsSectionShell({
         <X className="h-4 w-4" />
       </button>
       <aside className="border-r border-slate-800/90 bg-slate-900/95 p-3.5 sm:p-4">
-        <p className="px-3 pb-2 text-[11px] font-medium text-slate-500">{sectionLabel}</p>
+        {sectionLabel ? (
+          <p className="px-3 pb-2 text-[11px] font-medium text-slate-500">{sectionLabel}</p>
+        ) : null}
 
         <div className="space-y-1">
           {items.map(item => {

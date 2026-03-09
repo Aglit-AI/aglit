@@ -3,8 +3,8 @@ import { AglitSelector } from '@/components/aglit/AglitSelector';
 import { ChatDialog } from '@/components/chat/dialog/ChatDialog';
 import { ROOT_AGENT_ID } from '@/components/chat/dialog/types';
 import type { ChatUIMode } from '@/components/chat/dialog/types';
+import { HomeAgentCard } from '@/components/home/HomeAgentCard';
 import { HomeAglitWidgetsRow } from '@/components/home/HomeAglitWidgetsRow';
-import { VoiceBarsIcon } from '@/components/icons/VoiceBarsIcon';
 import { SecureImage, SecureVideo } from '@/components/shared/SecureMedia';
 import { useAglitWorkspace } from '@/hooks/useAglitWorkspace';
 import { useHomePersonalization } from '@/hooks/useHomePersonalization';
@@ -34,7 +34,6 @@ import {
   type CSSProperties,
   type RefObject,
   type WheelEvent,
-  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -54,7 +53,6 @@ import {
   CalendarClock,
   ChevronRight,
   Globe,
-  MessageSquare,
   PlayCircle,
   Smartphone,
   Sparkles,
@@ -137,76 +135,6 @@ type LaunchOptions = {
   examplePhraseTagFilter?: string | string[] | null;
 };
 
-// Memoized agent card to prevent unnecessary re-renders during scroll
-// Matches the web/mobile app design: no icon, description, no example phrases
-const AgentCard = memo(function AgentCard({
-  agent,
-  onLaunchAgent,
-  onNavigateToAgent,
-  examplePhraseTagFilter,
-  defaultDescription,
-}: {
-  agent: Agent;
-  onLaunchAgent: (
-    agentId: string,
-    examplePhrase?: AgentExamplePhrase | string,
-    options?: LaunchOptions,
-    mode?: ChatUIMode
-  ) => void;
-  onNavigateToAgent: (agentId: string) => void;
-  examplePhraseTagFilter?: string | string[] | null;
-  defaultDescription: string;
-}) {
-  const { t } = useTypedTranslation();
-  const trimmedDescription = agent.shortDescription?.trim() || agent.description?.trim();
-  const displayDescription = trimmedDescription
-    ? `${trimmedDescription.slice(0, 160)}${trimmedDescription.length > 160 ? '…' : ''}`
-    : defaultDescription;
-
-  const launchOptions = useMemo<LaunchOptions | undefined>(() => {
-    if (typeof examplePhraseTagFilter === 'undefined') {
-      return undefined;
-    }
-    return { examplePhraseTagFilter };
-  }, [examplePhraseTagFilter]);
-
-  return (
-    <article
-      key={agent.id}
-      className="flex h-full flex-col justify-between rounded-xl border border-sky-400/25 bg-slate-950/70 p-3.5 transition hover:border-sky-400/45 hover:bg-slate-950/85 sm:rounded-2xl sm:p-4"
-    >
-      <div className="space-y-2.5">
-        <button
-          type="button"
-          onClick={() => onNavigateToAgent(agent.id)}
-          className="text-[15px] font-semibold text-slate-50 line-clamp-2 text-left transition-colors hover:text-sky-200 cursor-pointer focus:outline-none sm:text-base"
-        >
-          {agent.name}
-        </button>
-        <p className="text-xs text-slate-300 line-clamp-3 sm:text-sm">{displayDescription}</p>
-      </div>
-      <div className="mt-4 grid grid-cols-2 gap-1.5 sm:mt-5 sm:gap-2">
-        <button
-          type="button"
-          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'text')}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-blue-400/40 bg-gradient-to-r from-sky-500 via-blue-500 to-indigo-500 px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-[0_10px_25px_-12px_rgba(37,99,235,0.7)] transition hover:border-blue-300/60 hover:shadow-[0_14px_28px_-14px_rgba(37,99,235,0.8)] sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
-        >
-          <MessageSquare size={13} />
-          {t('toolRequest.chat')}
-        </button>
-        <button
-          type="button"
-          onClick={() => onLaunchAgent(agent.id, undefined, launchOptions, 'voice')}
-          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-600/60 bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-semibold text-slate-100 shadow-[0_8px_18px_-10px_rgba(15,23,42,0.8)] transition hover:border-slate-500/70 hover:bg-slate-900 sm:rounded-xl sm:px-3 sm:py-2 sm:text-xs"
-        >
-          <VoiceBarsIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
-          {t('webApp.appPortal.speak')}
-        </button>
-      </div>
-    </article>
-  );
-});
-
 export function HomePage({ onNavigateToAgents }: HomePageProps) {
   const { t } = useTypedTranslation();
   usePerformanceMonitor('HomePage');
@@ -227,6 +155,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
   }, [t]);
   const agents = useAgentStore(state => state.agents);
   const refreshAgents = useAgentStore(state => state.refreshAgents);
+  const developerModeEnabled = useProviderSettingsStore(state => state.developerModeEnabled);
   const setCurrentView = usePageStore(state => state.setCurrentView);
   const loadRecentConversations = useSessionHistoryStore(state => state.loadRecentConversations);
   const { data: tasks = [] } = useTasks();
@@ -1148,8 +1077,9 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
                         key={agent.id}
                         className="min-w-[14.5rem] shrink-0 basis-[14.5rem] max-w-[14.5rem] sm:min-w-[16rem] sm:basis-[16rem] sm:max-w-[16rem]"
                       >
-                        <AgentCard
+                        <HomeAgentCard
                           agent={agent}
+                          developerModeEnabled={developerModeEnabled}
                           onLaunchAgent={handleLaunchAgent}
                           onNavigateToAgent={handleNavigateToAgent}
                           examplePhraseTagFilter={

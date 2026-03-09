@@ -420,11 +420,12 @@ export const en = {
         checkoutOverlay: 'Upgrading to {{plan}}...',
         footer: 'Plans renew automatically. Cancel anytime from account settings.',
         free: {
-          name: 'Free Trial',
+          name: 'Free Personal Use',
           price: '$0/month',
-          description: 'Free 1 month trial to test out features',
+          description: 'Free to play around and explore',
           features: {
-            desktopAccess: 'Desktop app access',
+            desktopAccess: 'Desktop access',
+            noAds: 'No ads',
           },
         },
         pro: {
@@ -432,9 +433,11 @@ export const en = {
           price: '$5/month',
           description: 'For individual creators and power users',
           features: {
-            personalUse: 'Agents and chats can be enabled for personal use',
+            personalUse: 'Personal-use rights',
             allFree: 'Everything in Free',
-            anywhereAccess: 'Anywhere access for agents and chats',
+            noAds: 'No ads',
+            mobileAccess: 'Mobile access',
+            anywhereAccess: 'Anywhere access',
             unlimitedAgents: 'Unlimited agents & tools',
             prioritySupport: 'Priority support',
           },
@@ -442,21 +445,24 @@ export const en = {
         business: {
           name: 'Business Plan',
           price: '$20/month',
-          description: 'Pet seat. For teams applying agents in their business',
+          description:
+            'Per seat. Put powerful agents into real company workflows with shared access built in.',
           features: {
-            businessUse: 'Agents can be used for business purposes',
-            anywhereAccess: 'Anywhere access for agents and chats',
+            businessUse: 'Business-use rights',
+            anywhereAccess: 'Anywhere access',
             allPro: 'Everything in Pro',
-            teamSeats: 'Up to 5 team seats',
+            teamSeats: 'Up to 5 seats',
             teamManagement: 'Team management',
-            advancedSecurity: 'Advanced security controls',
+            advancedSecurity: 'Advanced security',
+            agentsInCode: 'Agents in code & shared resources',
+            skillsAgentsTools: 'Shared skills, agents & tools',
           },
         },
         enterprise: {
           name: 'Enterprise Plan',
-          price: '$50/month',
+          price: '$1,000/month',
           description:
-            'Per seat. Comprehensive solution for large organizations. Minimum of 20 seats and 1 year commitment',
+            'Includes 50 seats. A white-glove launch for teams ready to scale agents across the company.',
           seatsLabel: 'Enterprise Seats',
           addSeatsTitle: 'Add Enterprise Seats',
           addSeatsDescription:
@@ -464,16 +470,15 @@ export const en = {
           addSeatsCta: 'Add {{count}} Seat',
           addSeatsCta_other: 'Add {{count}} Seats',
           features: {
-            resellRights:
-              'Full rights to resell, license, or embed agents or chats into commercial offerings',
-            selfHosting: 'Self hosting and on premise management',
-            starterAgents: '3 starter agents created for you per year',
+            resellRights: 'Resell & embed rights',
+            selfHosting: 'Self-hosting & on-prem',
+            starterTasks: '3 starter automations',
             allBusiness: 'Everything in Business',
             unlimitedSeats: 'Unlimited team seats',
-            dedicatedSupport: 'Dedicated support',
+            customerSupport: 'Priority support',
             customIntegrations: 'Custom integrations',
             sso: 'SSO & advanced auth',
-            mdmPolicies: 'Configurable MDM policies',
+            customCompanyAgent: 'Custom company agent',
           },
         },
         dialog: {

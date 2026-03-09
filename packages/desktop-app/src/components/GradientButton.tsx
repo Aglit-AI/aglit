@@ -2,7 +2,7 @@ import React, { memo } from 'react';
 
 interface GradientButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   children: React.ReactNode;
-  onClick?: () => void;
+  onClick?: React.MouseEventHandler<HTMLButtonElement>;
   variant?: 'primary' | 'primary-light' | 'secondary';
   size?: 'sm' | 'md' | 'lg';
   className?: string;
@@ -16,6 +16,7 @@ export const GradientButton = memo(function GradientButton({
   size = 'md',
   className = '',
   disabled = false,
+  type,
   ...props
 }: GradientButtonProps) {
   const baseClasses =
@@ -51,10 +52,11 @@ export const GradientButton = memo(function GradientButton({
 
   return (
     <button
+      {...props}
+      type={type ?? 'button'}
       onClick={disabled ? undefined : onClick}
       disabled={disabled}
       className={`${baseClasses} ${variantClasses} ${sizeClasses[size]} ${className}`}
-      {...props}
     >
       {children}
     </button>

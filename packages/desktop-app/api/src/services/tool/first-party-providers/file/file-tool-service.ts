@@ -274,11 +274,22 @@ export async function ensureSessionReadLink(params: {
   const sessionPath = buildSessionPath(agentId, sessionId);
   const normalizedSource = path.resolve(sourcePath);
 
+  const assertReadableFile = (candidatePath: string): void => {
+    const handle = fs.openSync(candidatePath, 'r');
+    try {
+      const probe = Buffer.alloc(1);
+      fs.readSync(handle, probe, 0, 1, 0);
+    } finally {
+      fs.closeSync(handle);
+    }
+  };
+
   const normalizeForCompare = (value: string): string =>
     process.platform === 'win32' ? value.toLowerCase() : value;
 
   const sessionPrefix = normalizeForCompare(`${sessionPath}${path.sep}`);
   if (normalizeForCompare(normalizedSource).startsWith(sessionPrefix)) {
+    assertReadableFile(normalizedSource);
     return { sessionReadPath: normalizedSource, linkType: 'source' };
   }
 
@@ -293,7 +304,16 @@ export async function ensureSessionReadLink(params: {
   const linkPath = path.join(mirrorDir, fileName);
 
   if (fs.existsSync(linkPath)) {
-    return { sessionReadPath: linkPath, linkType: 'existing' };
+    try {
+      assertReadableFile(linkPath);
+      return { sessionReadPath: linkPath, linkType: 'existing' };
+    } catch {
+      try {
+        fs.unlinkSync(linkPath);
+      } catch {
+        // Ignore cleanup failures and retry link creation below.
+      }
+    }
   }
 
   const attempts: Array<{ type: SessionReadLinkType; create: () => void }> =
@@ -313,6 +333,7 @@ export async function ensureSessionReadLink(params: {
   for (const attempt of attempts) {
     try {
       attempt.create();
+      assertReadableFile(linkPath);
       return { sessionReadPath: linkPath, linkType: attempt.type };
     } catch (error) {
       lastError = error;

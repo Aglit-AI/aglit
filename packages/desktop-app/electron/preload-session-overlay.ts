@@ -455,6 +455,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
       sessionId?: string;
       streamId: string;
       model?: string;
+      autoApproveTools?: boolean;
       voiceMode?: boolean;
     }) => ipcRenderer.invoke('provider-invocations:stream', args),
     onExecuteOneShotStream: (streamId: string, callback: (data: unknown) => void) => {

@@ -363,6 +363,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
   private actionToolsCache: Map<string, ActionToolMetadata> = new Map();
   private actionToolDirectories: Map<string, string> = new Map();
   private actionToolsInitialized = false;
+  private actionToolsMetadataSignature = '';
   private actionToolsWatchTimer: NodeJS.Timeout | null = null;
   private hasEditableActionToolsOverlay = false;
 
@@ -491,6 +492,31 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     return count;
   }
 
+  private getActionToolMetadataSignature(): string {
+    const parts: string[] = [];
+    for (const toolsRoot of this.actionToolsRoots) {
+      if (!fs.existsSync(toolsRoot)) continue;
+      const toolDirs = fs
+        .readdirSync(toolsRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name)
+        .sort();
+      for (const toolDir of toolDirs) {
+        const metadataPath = this.resolveActionToolMetadataPathForRoot(toolsRoot, toolDir);
+        if (!metadataPath) {
+          continue;
+        }
+        try {
+          const stat = fs.statSync(metadataPath);
+          parts.push(`${toolDir}:${metadataPath}:${stat.size}:${Math.trunc(stat.mtimeMs)}`);
+        } catch {
+          parts.push(`${toolDir}:${metadataPath}:missing`);
+        }
+      }
+    }
+    return parts.join('|');
+  }
+
   private getPeerDistToolsPath(candidatePath: string): string | null {
     const normalized = path.normalize(candidatePath);
     const marker = `${path.sep}src${path.sep}tools`;
@@ -552,11 +578,19 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     if (discoveredCount !== this.actionToolsCache.size) {
       this.invalidateActionToolsCache(`metadata-count-mismatch:${discoveredCount}`);
       await this.loadActionTools();
+      return;
+    }
+
+    const signature = this.getActionToolMetadataSignature();
+    if (signature !== this.actionToolsMetadataSignature) {
+      this.invalidateActionToolsCache('metadata-signature-changed');
+      await this.loadActionTools();
     }
   }
 
   private invalidateActionToolsCache(reason: string): void {
     this.actionToolsInitialized = false;
+    this.actionToolsMetadataSignature = '';
     this.actionToolsCache.clear();
     this.actionToolDirectories.clear();
     this.listToolsCache = null;
@@ -1007,6 +1041,7 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
 
     console.log(`[ACTION-TOOLS] Loaded ${this.actionToolsCache.size} action tools`);
+    this.actionToolsMetadataSignature = this.getActionToolMetadataSignature();
   }
 
   /**
@@ -2175,6 +2210,13 @@ export class LocalToolsProviderService implements ToolProviderAdapter {
     }
     if (execution.context?.agentId) {
       environmentVariables.AGLIT_AGENT_ID = execution.context.agentId;
+    }
+    const browserProfileIdArg =
+      typeof (normalizedArguments as Record<string, unknown>).browserProfileId === 'string'
+        ? (normalizedArguments as Record<string, string>).browserProfileId.trim()
+        : '';
+    if (browserProfileIdArg) {
+      environmentVariables.AGLIT_BROWSER_PROFILE_ID = browserProfileIdArg;
     }
     const parentReason =
       typeof (normalizedArguments as Record<string, unknown>).x_aglit_ai_tool_reason === 'string'

@@ -5995,6 +5995,7 @@ async function initializeServices() {
                   reconnect?: boolean;
                   voiceMode?: boolean;
                   hidden?: boolean;
+                  autoApproveTools?: boolean;
                 }
               ) => {
                 const {
@@ -6007,6 +6008,7 @@ async function initializeServices() {
                   reconnect,
                   voiceMode,
                   hidden,
+                  autoApproveTools,
                 } = args || {};
 
                 // If reconnect is true with sessionId, skip query validation
@@ -6155,6 +6157,10 @@ async function initializeServices() {
 
                 if (hidden) {
                   requestBody.hidden = hidden;
+                }
+
+                if (typeof autoApproveTools === 'boolean') {
+                  requestBody.autoApproveTools = autoApproveTools;
                 }
 
                 const req: any = Object.assign(requestEmitter, {

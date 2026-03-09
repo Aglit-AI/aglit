@@ -260,4 +260,63 @@ describe('PersonalizationService', () => {
       await fsPromises.rm(sourceDir, { recursive: true, force: true });
     }
   });
+
+  it('keeps deleted backgrounds removed across later refreshes for the same photo-tool combo', async () => {
+    const sourceDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'aglit-delete-source-'));
+    const sourcePhotoPath = path.join(sourceDir, 'portrait.jpg');
+    const firstOutputPath = path.join(sourceDir, 'first-output.png');
+    const secondOutputPath = path.join(sourceDir, 'second-output.png');
+
+    await fsPromises.writeFile(sourcePhotoPath, 'source-photo', 'utf-8');
+    await fsPromises.writeFile(firstOutputPath, 'first-output', 'utf-8');
+    await fsPromises.writeFile(secondOutputPath, 'second-output', 'utf-8');
+
+    try {
+      const firstWrite = await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: firstOutputPath,
+            mediaType: 'image',
+            prompt: 'Anime portrait wallpaper',
+            provider: 'chatgpt',
+            toolName: 'custom_web_chatgpt',
+            source: 'photo_edit',
+            originalPhotoFilePath: sourcePhotoPath,
+          },
+        ],
+      });
+
+      expect(firstWrite.backgrounds).toHaveLength(1);
+
+      const removed = await service.removeHomeBackground({
+        agentId: 'root-agent',
+        filePath: firstWrite.backgrounds?.[0]?.filePath,
+      });
+
+      expect(removed.backgrounds ?? []).toHaveLength(0);
+      expect(removed.removedBackgroundFingerprints ?? []).toHaveLength(1);
+
+      const secondWrite = await service.setHomeBackgrounds({
+        agentId: 'root-agent',
+        items: [
+          {
+            filePath: secondOutputPath,
+            mediaType: 'image',
+            prompt: 'Another anime portrait wallpaper',
+            provider: 'chatgpt',
+            toolName: 'custom_web_chatgpt',
+            source: 'photo_edit',
+            originalPhotoFilePath: sourcePhotoPath,
+          },
+        ],
+      });
+
+      expect(secondWrite.backgrounds ?? []).toHaveLength(0);
+      expect(secondWrite.removedBackgroundFingerprints ?? []).toHaveLength(1);
+      expect(secondWrite.backgroundHistory ?? []).toHaveLength(1);
+    } finally {
+      await fsPromises.rm(sourceDir, { recursive: true, force: true });
+    }
+  });
 });

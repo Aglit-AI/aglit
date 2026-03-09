@@ -193,6 +193,7 @@ const buildMetadata = (params: {
   outputSchema: Record<string, unknown>;
   website?: string;
   appId?: string;
+  appIcon?: string;
   sampleUtterances?: SampleUtteranceConfig[];
   entryPoint: string;
   language: string;
@@ -217,6 +218,7 @@ const buildMetadata = (params: {
     : {}),
   ...(params.website ? { website: params.website } : {}),
   ...(params.appId ? { appId: params.appId } : {}),
+  ...(params.appIcon ? { appIcon: params.appIcon } : {}),
   ...(params.dependencyAlias ? { dependencyAlias: params.dependencyAlias } : {}),
   ...(params.dependencies ? { dependencies: params.dependencies } : {}),
   ...(params.isReadOnly !== undefined ? { isReadOnly: params.isReadOnly } : {}),
@@ -364,6 +366,10 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     typeof spec['x-tool-app-id'] === 'string' && spec['x-tool-app-id'].trim()
       ? spec['x-tool-app-id'].trim()
       : undefined;
+  const appIcon =
+    typeof spec['x-tool-app-icon'] === 'string' && spec['x-tool-app-icon'].trim()
+      ? spec['x-tool-app-icon'].trim()
+      : undefined;
   const dependencyAlias =
     typeof spec['x-tool-dependency-alias'] === 'string' && spec['x-tool-dependency-alias'].trim()
       ? spec['x-tool-dependency-alias'].trim()
@@ -452,6 +458,7 @@ const syncSpec = (specPath: string, toolPackage: ToolPackage): string => {
     ...(sampleUtterances ? { sampleUtterances } : {}),
     ...(website ? { website } : {}),
     ...(appId ? { appId } : {}),
+    ...(appIcon ? { appIcon } : {}),
   });
 
   fs.writeFileSync(path.join(distToolDir, 'metadata.json'), `${JSON.stringify(metadata, null, 2)}\n`, 'utf-8');
