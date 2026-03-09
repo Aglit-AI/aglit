@@ -8,6 +8,7 @@ type MobileTopBarProps = {
   badgeTitle: string;
   badgeSubtitle: string;
   logoSource: ImageSourcePropType;
+  logoUsesWorkspaceIcon: boolean;
   isRestoringSession: boolean;
   onOpenNav: () => void;
   onOpenWorkspacePicker: () => void;
@@ -20,6 +21,7 @@ export function MobileTopBar({
   badgeTitle,
   badgeSubtitle,
   logoSource,
+  logoUsesWorkspaceIcon,
   isRestoringSession,
   onOpenNav,
   onOpenWorkspacePicker,
@@ -42,15 +44,22 @@ export function MobileTopBar({
           onPress={onOpenWorkspacePicker}
           activeOpacity={0.88}
           accessibilityRole="button"
-          accessibilityLabel="Select Aglit workspace"
+          accessibilityLabel="Select workspace"
         >
-          <Image source={logoSource} style={styles.topBarAglitSelectorLogo} resizeMode="contain" />
+          <Image
+            source={logoSource}
+            style={[
+              styles.topBarAglitSelectorLogo,
+              logoUsesWorkspaceIcon ? styles.topBarAglitSelectorLogoImage : null,
+            ]}
+            resizeMode="contain"
+          />
           <View style={styles.topBarAglitSelectorText}>
-            <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
-              {badgeTitle}
-            </Text>
             <Text style={styles.topBarAglitSelectorSubtitle} numberOfLines={1}>
               {badgeSubtitle}
+            </Text>
+            <Text style={styles.topBarAglitSelectorTitle} numberOfLines={1}>
+              {badgeTitle}
             </Text>
           </View>
           <ChevronDown size={15} color="#7dd3fc" strokeWidth={2.2} />

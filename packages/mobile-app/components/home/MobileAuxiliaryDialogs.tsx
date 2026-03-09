@@ -1,5 +1,6 @@
 import {
   ActivityIndicator,
+  Image,
   Modal,
   SafeAreaView,
   ScrollView,
@@ -19,6 +20,8 @@ type PickerSection = {
     id: string;
     title: string;
     subtitle: string;
+    kind?: 'default' | 'reference';
+    logoSource?: any;
   }>;
 };
 
@@ -48,6 +51,19 @@ export function ChatLandingAglitPickerModal({
   onRefresh: () => void;
   onSelect: (id: string) => void;
 }) {
+  const getWorkspaceGlyph = (option: PickerSection['options'][number]): string => {
+    if (option.kind === 'default') {
+      return 'A';
+    }
+    const letters = option.title
+      .split(/\s+/)
+      .map(part => part.trim()[0] ?? '')
+      .join('')
+      .slice(0, 2)
+      .toUpperCase();
+    return letters || 'A';
+  };
+
   if (!visible) {
     return null;
   }
@@ -60,9 +76,9 @@ export function ChatLandingAglitPickerModal({
             <View style={styles.chatLandingPickerSheet}>
               <View style={styles.chatLandingPickerHeader}>
                 <View style={styles.chatLandingPickerHeaderText}>
-                  <Text style={styles.chatLandingPickerTitle}>Aglit Workspaces</Text>
+                  <Text style={styles.chatLandingPickerTitle}>Workspaces</Text>
                   <Text style={styles.chatLandingPickerSubtitle}>
-                    Choose an Aglit workspace. Chat still opens with its primary assistant.
+                    Choose a workspace. Chat still opens with its primary assistant.
                   </Text>
                 </View>
                 <TouchableOpacity
@@ -74,7 +90,7 @@ export function ChatLandingAglitPickerModal({
                   disabled={refreshing}
                   activeOpacity={0.82}
                   accessibilityRole="button"
-                  accessibilityLabel="Refresh Aglit workspaces"
+                  accessibilityLabel="Refresh workspaces"
                 >
                   {refreshing ? (
                     <ActivityIndicator size="small" color="#7dd3fc" />
@@ -104,15 +120,33 @@ export function ChatLandingAglitPickerModal({
                             onPress={() => onSelect(option.id)}
                             activeOpacity={0.88}
                           >
+                            <View
+                              style={[
+                                styles.chatLandingPickerOptionBadge,
+                                isSelected && styles.chatLandingPickerOptionBadgeActive,
+                              ]}
+                            >
+                              {option.logoSource ? (
+                                <Image
+                                  source={option.logoSource}
+                                  style={styles.chatLandingPickerOptionBadgeImage}
+                                  resizeMode="contain"
+                                />
+                              ) : (
+                                <Text style={styles.chatLandingPickerOptionBadgeText}>
+                                  {getWorkspaceGlyph(option)}
+                                </Text>
+                              )}
+                            </View>
                             <View style={styles.chatLandingPickerOptionText}>
-                              <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
-                                {option.title}
-                              </Text>
                               <Text
                                 style={styles.chatLandingPickerOptionSubtitle}
                                 numberOfLines={1}
                               >
                                 {option.subtitle}
+                              </Text>
+                              <Text style={styles.chatLandingPickerOptionTitle} numberOfLines={1}>
+                                {option.title}
                               </Text>
                             </View>
                             {isSelected ? (

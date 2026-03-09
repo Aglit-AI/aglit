@@ -1,5 +1,5 @@
 import { AppState, Platform } from 'react-native';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 
 import * as SecureStore from 'expo-secure-store';
 
@@ -53,6 +53,8 @@ export function useMobileBootstrapAndWebViewRuntime(props: any) {
     encryptionKeysStorageKey,
     csrfTokenRef,
   } = props;
+  const didBootstrapRef = useRef(false);
+  const syncMountedWebViewBridgeStateRef = useRef<(reason: string) => boolean>(() => false);
 
   const syncMountedWebViewBridgeState = useCallback(
     (reason: string): boolean => {
@@ -201,6 +203,10 @@ true;
   );
 
   useEffect(() => {
+    syncMountedWebViewBridgeStateRef.current = syncMountedWebViewBridgeState;
+  }, [syncMountedWebViewBridgeState]);
+
+  useEffect(() => {
     if (!mountedChatTarget) {
       return;
     }
@@ -263,6 +269,13 @@ true;
   }, [setAppLifecycleState, setChatReady, syncMountedWebViewAppState]);
 
   useEffect(() => {
+    if (didBootstrapRef.current) {
+      return () => {
+        clearRefreshTimer();
+      };
+    }
+    didBootstrapRef.current = true;
+
     const bootstrap = async () => {
       try {
         const storedRefreshToken = await SecureStore.getItemAsync(refreshTokenStorageKey);
@@ -318,13 +331,17 @@ true;
           remoteSessionTokenRef.current = activeSession.sessionToken;
           remoteSessionIdRef.current = activeSession.sessionId;
           console.log('[auth] Restored remote session token for active device');
-          if (!syncMountedWebViewBridgeState('bootstrap-restore-active-remote-session')) {
+          if (
+            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-active-remote-session')
+          ) {
             setWebViewReloadKey((prev: number) => prev + 1);
           }
         } else if (storedRemoteSessionToken) {
           remoteSessionTokenRef.current = storedRemoteSessionToken;
           console.log('[auth] Restored remote session token from legacy storage');
-          if (!syncMountedWebViewBridgeState('bootstrap-restore-legacy-remote-session')) {
+          if (
+            !syncMountedWebViewBridgeStateRef.current('bootstrap-restore-legacy-remote-session')
+          ) {
             setWebViewReloadKey((prev: number) => prev + 1);
           }
         }
@@ -382,7 +399,7 @@ true;
                     console.warn('[auth] Failed to sync encryption key to shared keychain:', err)
                   );
               }
-              if (!syncMountedWebViewBridgeState('bootstrap-restore-encryption-keys')) {
+              if (!syncMountedWebViewBridgeStateRef.current('bootstrap-restore-encryption-keys')) {
                 setWebViewReloadKey((prev: number) => prev + 1);
               }
             }
@@ -407,7 +424,7 @@ true;
             encryptionKeysStorageKey,
             JSON.stringify(encryptionKeysRef.current)
           ).catch(() => {});
-          if (!syncMountedWebViewBridgeState('bootstrap-refresh-server-public-key')) {
+          if (!syncMountedWebViewBridgeStateRef.current('bootstrap-refresh-server-public-key')) {
             setWebViewReloadKey((prev: number) => prev + 1);
           }
         }
@@ -472,7 +489,6 @@ true;
     sharedKeychainModule,
     signingKeysRef,
     signingKeysStorageKey,
-    syncMountedWebViewBridgeState,
     activeRemoteDeviceStorageKey,
     userEmailStorageKey,
   ]);

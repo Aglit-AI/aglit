@@ -1,27 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { HomeBackgroundPersonalization } from '@aglit-ai/types';
-import * as MediaLibrary from 'expo-media-library';
 
-const INITIAL_DEVICE_PHOTO_BATCH_SIZE = 48;
-const DEVICE_PHOTO_BATCH_SIZE = 24;
+type MediaLibraryModule = typeof import('expo-media-library');
+
+const INITIAL_DEVICE_PHOTO_BATCH_SIZE = 6;
+const DEVICE_PHOTO_BATCH_SIZE = 4;
 const AUTOLOAD_DEVICE_PHOTOS = false;
 
-const toDevicePhotoSuggestion = (
-  asset: MediaLibrary.Asset
-): HomeBackgroundPersonalization | null => {
+let cachedMediaLibrary: MediaLibraryModule | null | undefined;
+
+const getMediaLibrary = (): MediaLibraryModule | null => {
+  if (cachedMediaLibrary !== undefined) {
+    return cachedMediaLibrary;
+  }
+  try {
+    cachedMediaLibrary = require('expo-media-library') as MediaLibraryModule;
+  } catch {
+    cachedMediaLibrary = null;
+  }
+  return cachedMediaLibrary;
+};
+
+const toDevicePhotoSuggestion = (asset: {
+  id?: string;
+  uri?: string | null;
+}): HomeBackgroundPersonalization | null => {
   const assetUrl = asset.uri?.trim();
-  if (!assetUrl) {
+  const assetId = typeof asset.id === 'string' ? asset.id.trim() : '';
+  if (!assetUrl || !assetId) {
     return null;
   }
 
   return {
     mediaType: 'image',
-    filePath: asset.id,
+    filePath: assetId,
     assetUrl,
     thumbnailAssetUrl: assetUrl,
     originalPhotoAssetUrl: assetUrl,
-    originalPhotoFilePath: asset.id,
+    originalPhotoFilePath: assetId,
     provider: 'device-photo-library',
   };
 };
@@ -41,8 +58,20 @@ const mergeUniquePhotos = (
   return Array.from(merged.values());
 };
 
-const hasPhotoPermission = (permission: MediaLibrary.PermissionResponse | null): boolean =>
+const hasPhotoPermission = (permission: any): boolean =>
   permission?.granted === true || permission?.accessPrivileges === 'limited';
+
+const canUseMediaLibrary = (): boolean =>
+  (() => {
+    const mediaLibrary = getMediaLibrary();
+    return Boolean(
+      mediaLibrary &&
+      typeof mediaLibrary.isAvailableAsync === 'function' &&
+      typeof mediaLibrary.getPermissionsAsync === 'function' &&
+      typeof mediaLibrary.requestPermissionsAsync === 'function' &&
+      typeof mediaLibrary.getAssetsAsync === 'function'
+    );
+  })();
 
 export const useMobilePhotoSuggestionLibrary = ({ enabled }: { enabled: boolean }) => {
   const [photos, setPhotos] = useState<HomeBackgroundPersonalization[]>([]);
@@ -63,16 +92,20 @@ export const useMobilePhotoSuggestionLibrary = ({ enabled }: { enabled: boolean 
 
       loadingRef.current = true;
       try {
-        if (!(await MediaLibrary.isAvailableAsync())) {
+        const mediaLibrary = getMediaLibrary();
+        if (!mediaLibrary || !canUseMediaLibrary()) {
+          return [];
+        }
+        if (!(await mediaLibrary.isAvailableAsync())) {
           return [];
         }
 
-        let permission = await MediaLibrary.getPermissionsAsync(false, ['photo']);
+        let permission = await mediaLibrary.getPermissionsAsync(false, ['photo']);
         if (!hasPhotoPermission(permission)) {
           if (!permission.canAskAgain) {
             return [];
           }
-          permission = await MediaLibrary.requestPermissionsAsync(false, ['photo']);
+          permission = await mediaLibrary.requestPermissionsAsync(false, ['photo']);
         }
         if (!hasPhotoPermission(permission)) {
           return [];
@@ -83,11 +116,11 @@ export const useMobilePhotoSuggestionLibrary = ({ enabled }: { enabled: boolean 
           hasNextPageRef.current = true;
         }
 
-        const page = await MediaLibrary.getAssetsAsync({
+        const page = await mediaLibrary.getAssetsAsync({
           first: options?.reset ? INITIAL_DEVICE_PHOTO_BATCH_SIZE : DEVICE_PHOTO_BATCH_SIZE,
           after: options?.reset ? undefined : (endCursorRef.current ?? undefined),
-          mediaType: MediaLibrary.MediaType.photo,
-          sortBy: [[MediaLibrary.SortBy.creationTime, false]],
+          mediaType: mediaLibrary.MediaType.photo,
+          sortBy: [[mediaLibrary.SortBy.creationTime, false]],
         });
         const nextPhotos = page.assets
           .map(toDevicePhotoSuggestion)
@@ -118,7 +151,10 @@ export const useMobilePhotoSuggestionLibrary = ({ enabled }: { enabled: boolean 
       hasNextPageRef.current = true;
       return;
     }
-    void loadMorePhotos({ reset: true });
+    const timer = setTimeout(() => {
+      void loadMorePhotos({ reset: true });
+    }, 1200);
+    return () => clearTimeout(timer);
   }, [enabled, loadMorePhotos]);
 
   return {

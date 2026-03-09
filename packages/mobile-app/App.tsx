@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ScrollView as ScrollViewType } from 'react-native';
+import type { ImageSourcePropType, ScrollView as ScrollViewType } from 'react-native';
 import {
   ActivityIndicator,
   Alert,
@@ -1484,6 +1484,7 @@ type HomeTrackedReference = {
   companyName?: string;
   organizationName?: string;
   teamName?: string;
+  companyLogoUrl?: string;
   primaryAssistantAgentId?: string;
   primaryAssistantName?: string;
   primaryAssistantShortDescription?: string;
@@ -1501,6 +1502,7 @@ type ChatLandingAglitOption = {
   companyName?: string;
   organizationName?: string;
   teamName?: string;
+  companyLogoUrl?: string;
   primaryAssistantAgentId: string;
   primaryAssistantName: string;
   primaryAssistantShortDescription: string;
@@ -2270,6 +2272,22 @@ const getChatLandingWorkspaceScopeLine = (option: ChatLandingAglitOption): strin
   return getChatLandingWorkspaceHierarchyLine(option);
 };
 
+const getChatLandingWorkspaceScopeFallback = (option: ChatLandingAglitOption): string => {
+  if (option.kind === 'default') {
+    return 'Aglit AI';
+  }
+
+  return (
+    firstNonEmptyString(
+      option.companyName,
+      option.companyId,
+      option.organizationName,
+      option.organizationId,
+      option.label
+    ) || 'Managed workspace'
+  );
+};
+
 const getChatLandingAglitSectionKey = (
   option: ChatLandingAglitOption
 ): ChatLandingAglitSection['key'] => {
@@ -2314,25 +2332,41 @@ const getPreferredChatLandingAglitId = (options: readonly ChatLandingAglitOption
   );
 };
 
-const getChatLandingBadgeTitle = (option: ChatLandingAglitOption): string => {
-  if (option.kind === 'default') {
-    return 'Default';
+const resolveChatLandingWorkspaceLogoUri = (
+  option: ChatLandingAglitOption,
+  remoteAccessApiUrl: string,
+  activeRemoteDeviceId: string | null,
+  appendRemoteAccessDeviceId: (url: string, deviceId?: string | null) => string
+): string | null => {
+  if (option.kind !== 'reference') {
+    return null;
   }
 
+  const rawLogo = option.companyLogoUrl?.trim() || '';
+  if (/^https?:\/\//i.test(rawLogo)) {
+    return rawLogo;
+  }
+
+  if (rawLogo) {
+    const normalizedLogoPath = rawLogo.startsWith('/') ? rawLogo : `/${rawLogo}`;
+    return appendRemoteAccessDeviceId(
+      `${remoteAccessApiUrl}${normalizedLogoPath}`,
+      activeRemoteDeviceId
+    );
+  }
+
+  return appendRemoteAccessDeviceId(
+    `${remoteAccessApiUrl}/system/package-resources/references/${encodeURIComponent(option.id)}/icon`,
+    activeRemoteDeviceId
+  );
+};
+
+const getChatLandingBadgeTitle = (option: ChatLandingAglitOption): string => {
   return getChatLandingPrimaryWorkspaceName(option);
 };
 
 const getChatLandingBadgeSubtitle = (option: ChatLandingAglitOption): string => {
-  if (option.kind === 'default') {
-    return 'Default';
-  }
-
-  const companyLabel = firstNonEmptyString(option.companyName, option.companyId);
-  const hierarchyLine = getChatLandingWorkspaceHierarchyLine(option);
-  const parts = [companyLabel, hierarchyLine].filter(
-    (part): part is string => typeof part === 'string' && part.trim().length > 0
-  );
-  return parts.join(' > ') || 'Workspace';
+  return getChatLandingWorkspaceScopeLine(option) ?? getChatLandingWorkspaceScopeFallback(option);
 };
 
 const matchesAgentId = (agentId: string, candidateId: string): boolean => {
@@ -5875,6 +5909,7 @@ true;
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,
     chatLandingPersonalization,
+    defaultChatLandingBackgroundPersonalization,
     chatLandingFeedTaskItems,
     chatLandingUseWorkspaceTaskRailOnly,
     chatLandingPersonalizeDialogOpen,
@@ -6880,6 +6915,47 @@ true;
       })),
     };
   }, [chatLandingPersonalization, resolveChatLandingRenderableAssetUrl]);
+  const resolvedChatLandingBackgroundPersonalization = useMemo<HomePersonalization | null>(() => {
+    const activeBackgrounds = chatLandingPersonalization?.backgrounds ?? [];
+    const sourcePersonalization =
+      activeBackgrounds.length > 0
+        ? chatLandingPersonalization
+        : defaultChatLandingBackgroundPersonalization;
+    if (!sourcePersonalization) {
+      return null;
+    }
+
+    return {
+      ...sourcePersonalization,
+      backgrounds: (sourcePersonalization.backgrounds ?? [])
+        .map((background: HomeBackgroundPersonalization) => ({
+          ...background,
+          assetUrl: resolveChatLandingRenderableAssetUrl(background.assetUrl) ?? '',
+          thumbnailAssetUrl: resolveChatLandingRenderableAssetUrl(background.thumbnailAssetUrl),
+          originalPhotoAssetUrl: resolveChatLandingRenderableAssetUrl(
+            background.originalPhotoAssetUrl
+          ),
+        }))
+        .filter(
+          (background: HomeBackgroundPersonalization) => background.assetUrl.trim().length > 0
+        ),
+      music: (sourcePersonalization.music ?? []).map((track: HomeMusicPersonalization) => ({
+        ...track,
+        assetUrl: resolveChatLandingRenderableAssetUrl(track.assetUrl),
+        filePath: resolveChatLandingRenderableAssetUrl(track.filePath) ?? track.filePath,
+        albumArtAssetUrl: resolveChatLandingRenderableAssetUrl(track.albumArtAssetUrl),
+        albumArtUrl: resolveChatLandingRenderableAssetUrl(track.albumArtUrl),
+        originalAudioAssetUrl: resolveChatLandingRenderableAssetUrl(track.originalAudioAssetUrl),
+        originalAudioFilePath:
+          resolveChatLandingRenderableAssetUrl(track.originalAudioFilePath) ??
+          track.originalAudioFilePath,
+      })),
+    };
+  }, [
+    chatLandingPersonalization,
+    defaultChatLandingBackgroundPersonalization,
+    resolveChatLandingRenderableAssetUrl,
+  ]);
   const handleSelectChatLandingSuggestionMessage = useCallback(
     (message: string) => {
       void handleSubmitChatLanding(message);
@@ -6900,9 +6976,13 @@ true;
   });
   const {
     pageBackgroundSource: chatLandingPageBackgroundSource,
+    pageBackgroundKey: chatLandingPageBackgroundKey,
+    isPageBackgroundLoading: chatLandingPageBackgroundLoading,
+    activeBackgroundDetails: chatLandingActiveBackgroundDetails,
     renderableSuggestionItems: renderableChatLandingSuggestionItems,
   } = useMobileChatLandingMediaAssets({
-    personalization: resolvedChatLandingPersonalization,
+    personalization: resolvedChatLandingBackgroundPersonalization,
+    devicePhotos: chatLandingMobilePhotos,
     suggestionItems: chatLandingSuggestionItems,
     hasSession,
     rotateIntervalMs: MOBILE_HOME_BACKGROUND_ROTATE_INTERVAL_MS,
@@ -6975,6 +7055,14 @@ true;
       }
       return;
     }
+    if (
+      !hasUserSelectedChatLandingAglitRef.current &&
+      preferredOption &&
+      selectedChatLandingAglitId !== preferredChatLandingAglitId
+    ) {
+      setSelectedChatLandingAglitId(preferredChatLandingAglitId);
+      setSelectedHomeScopeValue(buildHomeScopeValueForChatLandingAglit(preferredOption));
+    }
   }, [chatLandingAglitOptions, preferredChatLandingAglitId, selectedChatLandingAglitId]);
 
   useEffect(() => {
@@ -7018,12 +7106,60 @@ true;
         label: section.label,
         options: section.options.map(option => ({
           id: option.id,
-          title: getChatLandingBadgeTitle(option),
-          subtitle: getChatLandingBadgeSubtitle(option),
+          title: getChatLandingPrimaryWorkspaceName(option),
+          subtitle:
+            getChatLandingWorkspaceScopeLine(option) ??
+            getChatLandingWorkspaceScopeFallback(option),
+          kind: option.kind,
+          logoSource: (() => {
+            const uri = resolveChatLandingWorkspaceLogoUri(
+              option,
+              REMOTE_ACCESS_API_URL,
+              activeRemoteDeviceId,
+              appendRemoteAccessDeviceId
+            );
+            if (!uri) {
+              return null;
+            }
+            return {
+              uri,
+              headers: chatLandingPreviewImageHeaders,
+            } as ImageSourcePropType;
+          })(),
         })),
       })),
-    [chatLandingAglitSections]
+    [
+      activeRemoteDeviceId,
+      appendRemoteAccessDeviceId,
+      chatLandingAglitSections,
+      chatLandingPreviewImageHeaders,
+      REMOTE_ACCESS_API_URL,
+    ]
   );
+  const chatLandingTopBarLogoUri = useMemo(
+    () =>
+      resolveChatLandingWorkspaceLogoUri(
+        selectedChatLandingAglit,
+        REMOTE_ACCESS_API_URL,
+        activeRemoteDeviceId,
+        appendRemoteAccessDeviceId
+      ),
+    [
+      activeRemoteDeviceId,
+      appendRemoteAccessDeviceId,
+      REMOTE_ACCESS_API_URL,
+      selectedChatLandingAglit,
+    ]
+  );
+  const chatLandingTopBarLogoSource = useMemo<ImageSourcePropType>(() => {
+    if (!chatLandingTopBarLogoUri) {
+      return require('./assets/icon-trimmed.png');
+    }
+    return {
+      uri: chatLandingTopBarLogoUri,
+      headers: chatLandingPreviewImageHeaders,
+    };
+  }, [chatLandingPreviewImageHeaders, chatLandingTopBarLogoUri]);
   const handleSelectChatLandingAglit = useCallback(
     (id: string) => {
       const option = chatLandingAglitOptions.find(candidate => candidate.id === id);
@@ -7478,6 +7614,9 @@ true;
           hasSession={hasSession}
           styles={styles}
           backgroundSource={chatLandingPageBackgroundSource}
+          backgroundKey={chatLandingPageBackgroundKey}
+          backgroundLoading={chatLandingPageBackgroundLoading}
+          activeBackgroundDetails={chatLandingActiveBackgroundDetails}
           windowWidth={windowWidth}
           windowHeight={windowHeight}
           badgeTitle={chatLandingBadgeTitle}
@@ -7492,7 +7631,8 @@ true;
           mainScrollEnabled={mainScrollEnabled}
           refreshing={refreshing}
           onRefresh={handlePullToRefresh}
-          topBarLogoSource={require('./assets/icon-trimmed.png')}
+          topBarLogoSource={chatLandingTopBarLogoSource}
+          topBarLogoUsesWorkspaceIcon={Boolean(chatLandingTopBarLogoUri)}
           topBarSpacer={<View style={styles.topBarSpacer} />}
           unauthenticatedContent={unauthenticatedContent}
           mainPageContent={mainPageContent}

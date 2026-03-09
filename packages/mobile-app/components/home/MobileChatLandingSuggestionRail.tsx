@@ -298,14 +298,24 @@ const MobileChatLandingSuggestionCard = ({
   ) : null;
   const glassOverlays = (
     <>
+      <View style={styles.glassInnerBorder} />
       <LinearGradient
-        colors={['rgba(255,255,255,0.18)', 'rgba(255,255,255,0.05)', 'rgba(255,255,255,0.01)']}
-        locations={[0, 0.3, 1]}
-        start={{ x: 0.1, y: 0 }}
-        end={{ x: 0.9, y: 1 }}
+        colors={['rgba(255,255,255,0.24)', 'rgba(255,255,255,0.08)', 'rgba(255,255,255,0.01)']}
+        locations={[0, 0.24, 1]}
+        start={{ x: 0.05, y: 0 }}
+        end={{ x: 0.95, y: 1 }}
         style={styles.glassHighlight}
       />
+      <LinearGradient
+        colors={['rgba(186,230,253,0.14)', 'rgba(125,211,252,0.03)', 'rgba(2,6,23,0)']}
+        locations={[0, 0.42, 1]}
+        start={{ x: 0, y: 0.12 }}
+        end={{ x: 1, y: 0.88 }}
+        style={styles.glassTint}
+      />
+      <View style={styles.glassTopSheen} />
       <View style={styles.glassGlowTopLeft} />
+      <View style={styles.glassGlowCenterLeft} />
       <View style={styles.glassGlowBottomRight} />
     </>
   );
@@ -850,50 +860,81 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
     shadowColor: '#020617',
-    shadowOpacity: 0.42,
-    shadowRadius: 22,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 6,
+    shadowOpacity: 0.5,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 18 },
+    elevation: 8,
   },
   tallCardFrame: {
     height: TALL_CARD_HEIGHT,
     overflow: 'hidden',
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderColor: 'rgba(255,255,255,0.22)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
     shadowColor: '#020617',
-    shadowOpacity: 0.42,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 16 },
-    elevation: 7,
+    shadowOpacity: 0.52,
+    shadowRadius: 30,
+    shadowOffset: { width: 0, height: 20 },
+    elevation: 9,
+  },
+  glassInnerBorder: {
+    position: 'absolute',
+    top: 1,
+    right: 1,
+    bottom: 1,
+    left: 1,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
   },
   glassHighlight: {
     ...StyleSheet.absoluteFillObject,
   },
+  glassTint: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  glassTopSheen: {
+    position: 'absolute',
+    top: 0,
+    left: 12,
+    right: 12,
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    opacity: 0.7,
+  },
   glassGlowTopLeft: {
     position: 'absolute',
-    left: -18,
-    top: -20,
-    width: 96,
-    height: 62,
+    left: -14,
+    top: -18,
+    width: 108,
+    height: 66,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.08)',
+    backgroundColor: 'rgba(255,255,255,0.10)',
+  },
+  glassGlowCenterLeft: {
+    position: 'absolute',
+    left: -8,
+    top: 12,
+    width: 78,
+    height: 42,
+    borderRadius: 999,
+    backgroundColor: 'rgba(56,189,248,0.10)',
   },
   glassGlowBottomRight: {
     position: 'absolute',
-    right: -20,
-    bottom: -22,
-    width: 92,
-    height: 58,
+    right: -22,
+    bottom: -24,
+    width: 104,
+    height: 66,
     borderRadius: 999,
-    backgroundColor: 'rgba(125,211,252,0.08)',
+    backgroundColor: 'rgba(125,211,252,0.10)',
   },
   imageCard: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
   },
   imageCardBackdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -914,12 +955,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderColor: 'rgba(255,255,255,0.20)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     shadowColor: '#0f172a',
-    shadowOpacity: 0.26,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
   },
   imageThumb: {
     height: '100%',
@@ -953,7 +994,7 @@ const styles = StyleSheet.create({
     lineHeight: 14,
   },
   musicCard: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
   },
   waveRow: {
     ...StyleSheet.absoluteFillObject,
@@ -973,10 +1014,10 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFillObject,
   },
   compactCard: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
   },
   newsCard: {
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.085)',
   },
   newsGlowTop: {
     position: 'absolute',
@@ -1012,12 +1053,12 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: 11,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.18)',
-    backgroundColor: 'rgba(255,255,255,0.10)',
+    borderColor: 'rgba(255,255,255,0.20)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     shadowColor: '#0f172a',
-    shadowOpacity: 0.24,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 7 },
   },
   musicIconTile: {
     backgroundColor: 'rgba(34,211,238,0.08)',
@@ -1150,9 +1191,9 @@ const styles = StyleSheet.create({
     zIndex: 2,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.14)',
-    backgroundColor: 'rgba(2,6,23,0.42)',
-    paddingHorizontal: 5,
+    borderColor: 'rgba(255,255,255,0.18)',
+    backgroundColor: 'rgba(2,6,23,0.46)',
+    paddingHorizontal: 6,
     paddingVertical: 4,
   },
   previewOverlay: {

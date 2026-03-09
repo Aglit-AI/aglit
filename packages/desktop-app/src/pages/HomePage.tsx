@@ -541,7 +541,7 @@ export function HomePage({ onNavigateToAgents }: HomePageProps) {
     selectedWorkspace.kind === 'reference' ? selectedWorkspace.referenceId : null;
   const personalizationAgentId = selectedWorkspace.primaryAssistantAgentId || ROOT_AGENT_ID;
   const { personalization: homePersonalization, setPersonalization: setHomePersonalization } =
-    useHomePersonalization(personalizationReferenceId ?? personalizationAgentId);
+    useHomePersonalization(personalizationReferenceId);
   const theme = homePersonalization?.theme;
   const pageSurfaceStyle = useMemo<CSSProperties | undefined>(() => {
     if (!theme) {

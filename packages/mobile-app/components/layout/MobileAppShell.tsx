@@ -11,6 +11,9 @@ export function MobileAppShell(props: {
   hasSession: boolean;
   styles: any;
   backgroundSource: any;
+  backgroundKey?: string;
+  backgroundLoading?: boolean;
+  activeBackgroundDetails?: any;
   windowWidth: number;
   windowHeight: number;
   badgeTitle: string;
@@ -26,6 +29,7 @@ export function MobileAppShell(props: {
   refreshing: boolean;
   onRefresh: () => void;
   topBarLogoSource: any;
+  topBarLogoUsesWorkspaceIcon: boolean;
   topBarSpacer: ReactNode;
   unauthenticatedContent: ReactNode;
   mainPageContent: ReactNode;
@@ -35,6 +39,9 @@ export function MobileAppShell(props: {
     hasSession,
     styles,
     backgroundSource,
+    backgroundKey,
+    backgroundLoading,
+    activeBackgroundDetails,
     windowWidth,
     windowHeight,
     badgeTitle,
@@ -50,6 +57,7 @@ export function MobileAppShell(props: {
     refreshing,
     onRefresh,
     topBarLogoSource,
+    topBarLogoUsesWorkspaceIcon,
     topBarSpacer,
     unauthenticatedContent,
     mainPageContent,
@@ -64,6 +72,9 @@ export function MobileAppShell(props: {
       <MobileAppBackground
         hasSession={hasSession}
         backgroundSource={backgroundSource}
+        backgroundKey={backgroundKey}
+        backgroundLoading={backgroundLoading}
+        activeBackgroundDetails={activeBackgroundDetails}
         windowWidth={windowWidth}
         windowHeight={windowHeight}
       />
@@ -75,6 +86,7 @@ export function MobileAppShell(props: {
             badgeTitle={badgeTitle}
             badgeSubtitle={badgeSubtitle}
             logoSource={topBarLogoSource}
+            logoUsesWorkspaceIcon={topBarLogoUsesWorkspaceIcon}
             isRestoringSession={isRestoringSession}
             onOpenNav={onOpenNav}
             onOpenWorkspacePicker={onOpenWorkspacePicker}

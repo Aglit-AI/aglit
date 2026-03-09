@@ -127,6 +127,7 @@ export function useMobileHomeResources(props: any) {
           const companyName = toTrimmedString(reference?.companyName) || displayName;
           const organizationName = toTrimmedString(reference?.organizationName);
           const teamName = toTrimmedString(reference?.teamName);
+          const companyLogoUrl = toTrimmedString(reference?.companyLogoUrl);
           const primaryAssistantAgentId = toTrimmedString(reference?.primaryAssistantAgentId);
           const primaryAssistantName = toTrimmedString(reference?.primaryAssistantName);
           const primaryAssistantShortDescription = toTrimmedString(
@@ -153,6 +154,7 @@ export function useMobileHomeResources(props: any) {
             companyName,
             organizationName,
             teamName,
+            companyLogoUrl,
             primaryAssistantAgentId,
             primaryAssistantName,
             primaryAssistantShortDescription,
@@ -245,7 +247,7 @@ export function useMobileHomeResources(props: any) {
       const rawData = await response.json().catch(() => null);
       const data = decryptResponseData(rawData) as { success?: boolean; error?: string };
       if (data?.success === false) {
-        throw new Error(data.error || 'Failed to refresh Aglit workspaces.');
+        throw new Error(data.error || 'Failed to refresh workspaces.');
       }
 
       const [referencesResult, agentsResult] = await Promise.allSettled([
@@ -264,7 +266,7 @@ export function useMobileHomeResources(props: any) {
         );
       }
     } catch (error) {
-      console.warn('[refreshChatLandingAglits] Failed to refresh Aglit workspaces:', error);
+      console.warn('[refreshChatLandingAglits] Failed to refresh workspaces:', error);
       const reason = getRemoteSessionErrorReason(error);
       const needsKeyReset =
         (typeof reason === 'string' && remoteCredentialResetReasons.has(reason)) ||

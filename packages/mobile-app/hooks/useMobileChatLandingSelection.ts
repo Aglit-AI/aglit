@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useMobilePhotoSuggestionLibrary } from '../components/home/useMobilePhotoSuggestionLibrary';
 import { useMobileChatLandingFeed } from './useMobileChatLandingFeed';
@@ -50,6 +50,7 @@ export function useMobileChatLandingSelection(props: any) {
     referenceMatchesManagedSource,
     firstNonEmptyString,
   } = props;
+  const shouldPrewarmPersistentChat = false;
 
   const chatLandingAglitOptions = useMemo(() => {
     const byId = new Map<string, any>();
@@ -118,6 +119,7 @@ export function useMobileChatLandingSelection(props: any) {
         companyName: reference.companyName,
         organizationName: reference.organizationName,
         teamName: reference.teamName,
+        companyLogoUrl: reference.companyLogoUrl,
         primaryAssistantAgentId: resolvedAssistantId,
         primaryAssistantName:
           firstNonEmptyString(
@@ -266,6 +268,10 @@ export function useMobileChatLandingSelection(props: any) {
     ) ?? rootAgentId;
 
   const [chatLandingPersonalization, setChatLandingPersonalization] = useState<any | null>(null);
+  const [
+    defaultChatLandingBackgroundPersonalization,
+    setDefaultChatLandingBackgroundPersonalization,
+  ] = useState<any | null>(null);
   const [chatLandingFeedTaskItems, setChatLandingFeedTaskItems] = useState<any[]>([]);
   const [chatLandingUseWorkspaceTaskRailOnly, setChatLandingUseWorkspaceTaskRailOnly] =
     useState(false);
@@ -314,6 +320,17 @@ export function useMobileChatLandingSelection(props: any) {
     remoteCredentialResetReasons,
     resetRemoteAccessCredentials,
   });
+  const loadChatLandingFeedRef = useRef(loadChatLandingFeed);
+
+  useEffect(() => {
+    loadChatLandingFeedRef.current = loadChatLandingFeed;
+  }, [loadChatLandingFeed]);
+
+  const loadChatLandingFeedStable = useCallback(
+    (agentId?: string | null, referenceId?: string | null) =>
+      loadChatLandingFeedRef.current(agentId, referenceId),
+    []
+  );
 
   const selectedChatLandingAgentName = useMemo(
     () =>
@@ -348,7 +365,13 @@ export function useMobileChatLandingSelection(props: any) {
   ]);
 
   useEffect(() => {
-    if (activeChat || warmingChatTarget || mountedChatTarget || !landingPrewarmChatTarget) {
+    if (
+      !shouldPrewarmPersistentChat ||
+      activeChat ||
+      warmingChatTarget ||
+      mountedChatTarget ||
+      !landingPrewarmChatTarget
+    ) {
       return;
     }
     console.log('[chat] prewarming persistent WebView target', {
@@ -361,6 +384,7 @@ export function useMobileChatLandingSelection(props: any) {
     landingPrewarmChatTarget,
     mountedChatTarget,
     setMountedChatTarget,
+    shouldPrewarmPersistentChat,
     warmingChatTarget,
   ]);
 
@@ -403,20 +427,77 @@ export function useMobileChatLandingSelection(props: any) {
   useEffect(() => {
     if (!hasSession || !selectedChatLandingAgentId) {
       setChatLandingPersonalization(null);
+      setDefaultChatLandingBackgroundPersonalization(null);
       setChatLandingFeedTaskItems([]);
       setChatLandingUseWorkspaceTaskRailOnly(false);
       return;
     }
-    void loadChatLandingFeed(
+    void loadChatLandingFeedStable(
       selectedChatLandingAgentId,
       selectedChatLandingAglit.kind === 'reference' ? selectedChatLandingAglit.id : null
     );
   }, [
     hasSession,
-    loadChatLandingFeed,
+    loadChatLandingFeedStable,
     selectedChatLandingAgentId,
     selectedChatLandingAglit.id,
     selectedChatLandingAglit.kind,
+  ]);
+
+  useEffect(() => {
+    if (!hasSession || !rootAgentId) {
+      setDefaultChatLandingBackgroundPersonalization(null);
+      return;
+    }
+
+    let cancelled = false;
+    const loadDefaultBackgroundPersonalization = async () => {
+      const filePath = `/session-assets/${encodeURIComponent(
+        rootAgentId
+      )}/${encodeURIComponent(homePersonalizationSessionId)}/home-personalization.json`;
+      try {
+        const result = await executeFileTool(
+          {
+            action: 'view',
+            file_path: filePath,
+          },
+          `UI: Load default mobile background personalization for ${rootAgentId}`
+        );
+        if (cancelled) {
+          return;
+        }
+        const contentArray = Array.isArray(result.content)
+          ? (result.content as Array<Record<string, unknown>>)
+          : [];
+        const firstText = contentArray.find(
+          item => item?.type === 'text' && typeof item.text === 'string'
+        ) as { text?: string } | undefined;
+        const parsed =
+          parseHomePersonalizationPayload(result) ??
+          (firstText?.text ? parseHomePersonalizationText(firstText.text) : null);
+        setDefaultChatLandingBackgroundPersonalization(parsed);
+      } catch (error) {
+        if (!cancelled) {
+          console.warn(
+            '[mobile chat landing] failed to load default background personalization',
+            error
+          );
+          setDefaultChatLandingBackgroundPersonalization(null);
+        }
+      }
+    };
+
+    void loadDefaultBackgroundPersonalization();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    executeFileTool,
+    hasSession,
+    homePersonalizationSessionId,
+    parseHomePersonalizationPayload,
+    parseHomePersonalizationText,
+    rootAgentId,
   ]);
 
   return {
@@ -427,6 +508,7 @@ export function useMobileChatLandingSelection(props: any) {
     selectedChatLandingAgentId,
     selectedChatLandingAgentName,
     chatLandingPersonalization,
+    defaultChatLandingBackgroundPersonalization,
     chatLandingFeedTaskItems,
     chatLandingUseWorkspaceTaskRailOnly,
     chatLandingPersonalizeDialogOpen,
@@ -434,7 +516,7 @@ export function useMobileChatLandingSelection(props: any) {
     chatLandingRefreshingSuggestions,
     setChatLandingRefreshingSuggestions,
     chatLandingPersonalizationWasRunningRef,
-    loadChatLandingFeed,
+    loadChatLandingFeed: loadChatLandingFeedStable,
     chatLandingTitleLabel,
     chatLandingMobilePhotos,
     loadMoreChatLandingMobilePhotos,
